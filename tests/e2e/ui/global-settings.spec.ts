@@ -217,4 +217,25 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await expect(page.getByText('Client Certificates (mTLS)')).toHaveCount(0);
     await expect(page.getByTestId('cert-add-btn')).toHaveCount(0);
   });
+
+  test('rapid setting changes reach the server in order even when an earlier save is slow', async ({ page }) => {
+    await registerUser(page, 'ordered');
+    await page.getByTestId('settings-btn').click();
+    let puts = 0;
+    await page.route('**/auth/settings', async (route) => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      // Hold only the first PUT so a second, unserialized one would land first and be overwritten.
+      if (puts++ === 0) await new Promise((r) => setTimeout(r, 1500));
+      await route.continue();
+    });
+    await page.locator('#followRedirects').uncheck();
+    await page.locator('#verifySsl').check();
+    await expect.poll(() => puts).toBeGreaterThanOrEqual(2);
+    await page.waitForTimeout(2500);
+    await page.unroute('**/auth/settings');
+    await page.reload();
+    await page.getByTestId('settings-btn').click();
+    await expect(page.locator('#followRedirects')).not.toBeChecked();
+    await expect(page.locator('#verifySsl')).toBeChecked();
+  });
 });

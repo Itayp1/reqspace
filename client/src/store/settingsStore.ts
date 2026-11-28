@@ -58,6 +58,9 @@ export const getLocalProxyConfig = () => {
   };
 };
 
+// Saves go out one at a time, each carrying the latest full settings, so a slow earlier PUT can't land last and overwrite a newer one.
+let saveChain: Promise<unknown> = Promise.resolve();
+
 export const useSettingsStore = create<SettingsStore>()(
   persist(
     (set) => ({
@@ -90,7 +93,7 @@ export const useSettingsStore = create<SettingsStore>()(
           next.timeout = Number.isFinite(t) ? Math.min(Math.max(t, 0), 3600000) : 0;
         }
         const previous = state.settings;
-        api.put('/auth/settings', next).catch((err) => {
+        saveChain = saveChain.then(() => api.put('/auth/settings', useSettingsStore.getState().settings)).catch((err) => {
           console.error(err);
           // Don't leave the UI looking saved when the server rejected / never got it (P2.4):
           // roll back just the keys this call changed and tell the user.
