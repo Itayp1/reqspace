@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { startNewRequest } from '../helpers';
+import { startNewRequest, registerUser } from '../helpers';
 
 /**
  * `SharedCollectionPage`, the public page a share link opens. `share.spec.ts`
@@ -12,12 +12,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
   const ts = Date.now();
 
   async function register(page: Page, name: string, email: string) {
-    await page.goto('/register');
-    await page.getByTestId('register-name').fill(name);
-    await page.getByTestId('register-email').fill(email);
-    await page.getByTestId('register-password').fill('password123');
-    await page.getByTestId('register-submit').click();
-    await expect(page.getByTestId('workspace-select')).toBeVisible({ timeout: 15000 });
+    await registerUser(page, 'reg', name, email);
   }
 
   test('the public share page lists the requests and can run one', async ({ page, context }) => {

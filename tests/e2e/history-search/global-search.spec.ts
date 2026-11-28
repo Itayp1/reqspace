@@ -23,19 +23,13 @@ test.describe('Global Search', () => {
   const UNIQUE_URL = `https://unique-${ts}.example.com/needle`;
 
   test.beforeEach(async ({ page }) => {
-    await page.goto('/register');
-    await page.getByTestId('register-name').fill('Search User');
-    await page.getByTestId('register-email').fill(`search_${ts}@example.com`);
-    await page.getByTestId('register-password').fill('password123');
-    await page.getByTestId('register-submit').click();
     // Registering twice with the same address fails on the second test, so
     // fall back to logging the same user in.
-    if (!(await page.getByTestId('workspace-select').isVisible({ timeout: 5000 }).catch(() => false))) {
-      await page.goto('/login');
-      await page.getByTestId('login-email').fill(`search_${ts}@example.com`);
-      await page.getByTestId('login-password').fill('password123');
-      await page.getByTestId('login-submit').click();
-    }
+    const email = `search_${ts}@example.com`;
+    const creds = { email, password: 'password123' };
+    const reg = await page.request.post('/api/auth/register', { data: { name: 'Search User', ...creds } });
+    if (!reg.ok()) await page.request.post('/api/auth/login', { data: creds });
+    await page.goto('/');
     await expect(page.getByTestId('workspace-select')).toBeVisible();
   });
 

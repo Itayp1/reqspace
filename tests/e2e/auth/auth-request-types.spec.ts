@@ -60,12 +60,7 @@ test.describe('Auth types', () => {
   }
 
   test('set up a collection, a folder and requests', async ({ page }) => {
-    await page.goto('/register');
-    await page.getByTestId('register-name').fill('Auth User');
-    await page.getByTestId('register-email').fill(EMAIL);
-    await page.getByTestId('register-password').fill('password123');
-    await page.getByTestId('register-submit').click();
-    await expect(page).toHaveURL(/.*\/$/);
+    await registerUser(page, 'authtypes', 'Auth User', EMAIL);
 
     await page.getByTestId('new-collection-empty-btn').click();
     await page.getByTestId('prompt-input').fill(COLLECTION);

@@ -4,10 +4,10 @@ import { API_URL } from './fixtures';
 /**
  * Registers a fresh account and lands on the app with its personal workspace. Goes through the API
  * (the session cookie lands in the page's context) so the SPA loads once instead of twice and no
- * form is filled; use registerUserUi for tests of the register screen itself.
+ * form is filled; pass fixedEmail when later tests log back in with it; use registerUserUi for tests of the register screen itself.
  */
-export async function registerUser(page: Page, prefix: string, name = 'Test User'): Promise<string> {
-  const email = `${prefix}_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
+export async function registerUser(page: Page, prefix: string, name = 'Test User', fixedEmail?: string): Promise<string> {
+  const email = fixedEmail ?? `${prefix}_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
   const res = await page.request.post('/api/auth/register', { data: { name, email, password: 'password123' } });
   expect(res.ok(), `register ${email}: ${res.status()} ${await res.text()}`).toBeTruthy();
   await page.goto('/');

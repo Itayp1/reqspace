@@ -36,12 +36,7 @@ test.describe('Collection Actions', () => {
   }
 
   test('set up two workspaces and a documented collection', async ({ page }) => {
-    await page.goto('/register');
-    await page.getByTestId('register-name').fill('Collection User');
-    await page.getByTestId('register-email').fill(EMAIL);
-    await page.getByTestId('register-password').fill('password123');
-    await page.getByTestId('register-submit').click();
-    await expect(page).toHaveURL(/.*\/$/);
+    await registerUser(page, 'colact', 'Collection User', EMAIL);
 
     for (const name of [TARGET_WS, SOURCE_WS]) {
       await page.getByTestId('new-workspace-btn').click();

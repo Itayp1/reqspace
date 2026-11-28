@@ -1,4 +1,5 @@
 import { test, expect } from '../fixtures';
+import { registerUser } from '../helpers';
 
 /**
  * Client certificates (mTLS), desktop only.
@@ -19,12 +20,7 @@ test.describe('Certificates', () => {
 
   test('a client certificate persists across a reload, and only metadata comes back', async ({ page }) => {
     test.skip(process.env.REQSPACE_TARGET !== 'electron', 'client certificates UI is desktop-only');
-    await page.goto('/register');
-    await page.getByTestId('register-name').fill('Cert User');
-    await page.getByTestId('register-email').fill(`cert_${ts}@example.com`);
-    await page.getByTestId('register-password').fill('password123');
-    await page.getByTestId('register-submit').click();
-    await expect(page).toHaveURL(/.*\/$/);
+    await registerUser(page, 'cert', 'Cert User', `cert_${ts}@example.com`);
 
     await page.getByTestId('settings-btn').click();
     await expect(page.getByText('No client certificates configured.')).toBeVisible();

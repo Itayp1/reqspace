@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { startNewRequest } from '../helpers';
+import { startNewRequest, registerUser } from '../helpers';
 
 /**
  * Variable scopes below the environment level had no e2e coverage:
@@ -26,12 +26,7 @@ test.describe('Variable Scopes', () => {
   }
 
   test('register, and give a collection its own variables', async ({ page }) => {
-    await page.goto('/register');
-    await page.getByTestId('register-name').fill('Scope User');
-    await page.getByTestId('register-email').fill(EMAIL);
-    await page.getByTestId('register-password').fill('password123');
-    await page.getByTestId('register-submit').click();
-    await expect(page).toHaveURL(/.*\/$/);
+    await registerUser(page, 'varscope', 'Scope User', EMAIL);
 
     await page.getByTestId('new-collection-empty-btn').click();
     await page.getByTestId('prompt-input').fill(COLLECTION);

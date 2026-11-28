@@ -128,12 +128,7 @@ test.describe('Smart Fork (collection fork + auto-sync)', () => {
   const ts = Date.now();
 
   async function register(page: Page, name: string, email: string) {
-    await page.goto('/register');
-    await page.getByTestId('register-name').fill(name);
-    await page.getByTestId('register-email').fill(email);
-    await page.getByTestId('register-password').fill('password123');
-    await page.getByTestId('register-submit').click();
-    await expect(page.getByTestId('workspace-select')).toBeVisible({ timeout: 15000 });
+    await registerUser(page, 'reg', name, email);
   }
 
   test('forking with copy-variables and copy-environment carries both across', async ({ browser }) => {

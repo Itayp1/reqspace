@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { selectWorkspace, expectWorkspaceListed } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser } from '../helpers';
 
 /**
  * Profile variables are the user's own values (phone, email, ...) and must
@@ -50,12 +50,7 @@ test.describe('Profile variables across workspaces', () => {
   }
 
   test('set up two workspaces and a profile variable in A', async ({ page }) => {
-    await page.goto('/register');
-    await page.getByTestId('register-name').fill('Profile WS User');
-    await page.getByTestId('register-email').fill(EMAIL);
-    await page.getByTestId('register-password').fill('password123');
-    await page.getByTestId('register-submit').click();
-    await expect(page).toHaveURL(/.*\/$/);
+    await registerUser(page, 'profilews', 'Profile WS User', EMAIL);
 
     for (const name of [WS_A, WS_B]) {
       await page.getByTestId('new-workspace-btn').click();

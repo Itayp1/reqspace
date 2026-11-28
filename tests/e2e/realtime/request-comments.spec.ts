@@ -27,12 +27,7 @@ test.describe('Request comments', () => {
   }
 
   test('a comment survives a reload and shows its author', async ({ page }) => {
-    await page.goto('/register');
-    await page.getByTestId('register-name').fill('Comment Owner');
-    await page.getByTestId('register-email').fill(OWNER);
-    await page.getByTestId('register-password').fill('password123');
-    await page.getByTestId('register-submit').click();
-    await expect(page).toHaveURL(/.*\/$/);
+    await registerUser(page, 'comment', 'Comment Owner', OWNER);
 
     await page.getByTestId('new-collection-empty-btn').click();
     await page.getByTestId('prompt-input').fill(COLLECTION);
