@@ -123,8 +123,11 @@ export function withElectron(base: any): any {
       const userData = makeUserDataDir();
       const app = await launchDesktopApp(userData, desktopTransport);
       await use(app);
-      await app.close().catch(() => {});
-      fs.rmSync(userData, { recursive: true, force: true });
+      // app.close() can hang on Windows (it then eats the whole test timeout); give it a few seconds, then kill the process.
+      await Promise.race([app.close().catch(() => {}), new Promise((r) => setTimeout(r, 5_000))]);
+      try { app.process().kill(); } catch { /* already gone */ }
+      // Windows may still hold files for a moment after the process is gone; retry, and never fail the test over a temp dir.
+      try { fs.rmSync(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* temp dir, cleaned by the OS later */ }
     },
     context: async ({ electronApp, browser }: any, use: (c: unknown) => Promise<void>) => {
       const context = electronApp.context();
