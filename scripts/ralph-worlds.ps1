@@ -46,7 +46,8 @@ You own the Electron e2e world '$w' (tests/e2e/$w/). Read CLAUDE.md and docs/pla
    Another agent runs another world at the same time on other ports: never touch their ports, never kill processes you did not start, never run the full suite.
 2. Classify every failure: (a) test bug or browser-only assumption, (b) Electron fixture limitation (tests/e2e/electron-target.ts), (c) real app bug, (d) load flakiness (re-run that single test alone; 0xC0000142 / 'Process failed to launch' = machine load, not a bug).
 3. Fix (a) in the spec and (b) in the fixture with the smallest change; re-run only the touched specs. Do NOT fix (c): describe it. Do not edit playwright.config.ts or other worlds' specs. Do not commit and do not edit the plan: the Ralph script commits.
-4. Write docs/plans/electron-results/$w.md: first line exactly 'STATUS: GREEN' (all pass or only proven-load flakes) or 'STATUS: OPEN', then pass/fail counts, a table of each failure with its class, what you changed, and any app bugs for the user.
+4. Keep a short progress log: append one line `HH:mm:ss <what you are doing / just finished / what is next>` to $env:TEMP/el/$w.progress.log (use Add-Content) at every step: before each test run, after its result, before each fix, when stuck. The user reads it to see whether you are stuck or going wrong, so be brief and honest.
+5. Write docs/plans/electron-results/$w.md: first line exactly 'STATUS: GREEN' (all pass or only proven-load flakes) or 'STATUS: OPEN', then pass/fail counts, a table of each failure with its class, what you changed, and any app bugs for the user.
 "@
     $jobs += Start-Job -ArgumentList $prompt, $Model, (Get-Location).Path -ScriptBlock {
       param($p, $m, $dir)

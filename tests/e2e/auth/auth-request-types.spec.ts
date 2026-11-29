@@ -47,6 +47,14 @@ test.describe('Auth types', () => {
     await node.getByTestId('action-menu-btn').click();
   }
 
+  /** Click Save and wait for the PUT: reloading before it lands drops the change (slow on Electron). */
+  async function saveRequest(page: Page) {
+    const saved = page.waitForResponse(r => r.request().method() === 'PUT' && /\/requests\/[^/?]+$/.test(r.url()));
+    await page.getByTestId('request-save-btn').click();
+    await saved;
+    await expect(page.getByTestId('dirty-indicator')).toBeHidden();
+  }
+
   /** Reload, re-open the collection, and select the request by name. */
   async function reloadAndOpen(page: Page, requestName: string) {
     await page.reload();
@@ -98,8 +106,7 @@ test.describe('Auth types', () => {
     await page.getByTestId('auth-apikey-key').fill('X-Api-Key');
     await page.getByTestId('auth-apikey-value').fill('secret-key-value');
     await expect(page.getByTestId('auth-apikey-in-header')).toBeChecked();
-    await page.getByTestId('request-save-btn').click();
-    await expect(page.getByTestId('dirty-indicator')).toBeHidden();
+    await saveRequest(page);
 
     await reloadAndOpen(page, 'ApiKey Header Req');
     await expect(page.getByTestId('auth-type-select')).toHaveValue('apikey');
@@ -123,8 +130,7 @@ test.describe('Auth types', () => {
     await page.getByTestId('auth-apikey-key').fill('access_token');
     await page.getByTestId('auth-apikey-value').fill('query-token-123');
     await page.getByTestId('auth-apikey-in-query').check();
-    await page.getByTestId('request-save-btn').click();
-    await expect(page.getByTestId('dirty-indicator')).toBeHidden();
+    await saveRequest(page);
 
     await reloadAndOpen(page, 'ApiKey Query Req');
     await expect(page.getByTestId('auth-apikey-key')).toHaveValue('access_token');
@@ -149,8 +155,7 @@ test.describe('Auth types', () => {
     await page.getByTestId('req-tab-authorization').click();
     await page.getByTestId('auth-type-select').selectOption('oauth2');
     await page.getByTestId('auth-oauth2-token').fill('oauth-access-token');
-    await page.getByTestId('request-save-btn').click();
-    await expect(page.getByTestId('dirty-indicator')).toBeHidden();
+    await saveRequest(page);
 
     await reloadAndOpen(page, 'OAuth Req');
     await expect(page.getByTestId('auth-type-select')).toHaveValue('oauth2');
@@ -198,8 +203,7 @@ test.describe('Auth types', () => {
     await page.getByTestId('auth-type-select').selectOption('inherit');
     await expect(page.getByTestId('req-tab-authorization')).toBeVisible();
     await page.getByTestId('request-url-input').fill('http://localhost:12345/echo');
-    await page.getByTestId('request-save-btn').click();
-    await expect(page.getByTestId('dirty-indicator')).toBeHidden();
+    await saveRequest(page);
 
     await reloadAndOpen(page, 'Inherit Req');
     await expect(page.getByTestId('auth-type-select')).toHaveValue('inherit');

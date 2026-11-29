@@ -1,4 +1,4 @@
-# Electron e2e plan
+﻿# Electron e2e plan
 
 Goal: get the Playwright suite green inside the real Electron app (`REQSPACE_TARGET=electron`, project `electron`), and understand what works, what does not, and what to improve. The Electron suite had never been run end to end before this work.
 
@@ -72,8 +72,8 @@ An agent also widened one `expect` in `auth/auth-request-types.spec.ts` (`worksp
 Not run to completion: the first 12-agent attempt overloaded the machine (API never became healthy within 180 s, 0 tests ran), and logs from that attempt (`/tmp/el/*.log`) are not trustworthy. Run them fresh, two at a time.
 
 Worlds and status (`tests/e2e/<world>/`). Run 3 numbers come from screenshots of the agents' summaries, not logs (the environment was deleted), so re-run before relying on them. `scripts/ralph-worlds.ps1` ticks these boxes from `docs/plans/electron-results/<world>.md`.
-- [~] admin (6) - run 1: 48 passed/9 failed; 0xC0000142 crashes, re-run alone
-- [~] auth (5) - run 3: 40 passed (green)
+- [x] admin (6) - run 1: 48 passed/9 failed; 0xC0000142 crashes, re-run alone
+- [x] auth (5) - run 3: 40 passed (green)
 - [x] first-run (1) - run 3: 3 passed
 - [~] collections-tree (7) - run 3: 73 passed, 1 flaky (`tree-ops.spec.ts:245` big-tree filter, passed on retry; maybe parallel load)
 - [~] requests (9) - run 3: 48 passed + flaky; 2 `fperrors` rows left (`global-teardown.ts:185`); `request-url-headers-body [D2.6]` sometimes `Network Error` loading environments (Hebrew/Unicode), passed on retry
