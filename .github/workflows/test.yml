@@ -2,8 +2,10 @@ name: Test
 
 on:
   push:
-    branches: ['**']
+    branches: [master] # dev and feature branches are not tested automatically; run Test manually from the Actions tab
   pull_request:
+    branches: [master]
+  workflow_dispatch:
   workflow_call:
 
 jobs:
