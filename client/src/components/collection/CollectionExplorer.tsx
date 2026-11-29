@@ -1,4 +1,4 @@
-import React, { Fragment, useState, useRef, useEffect, useMemo, useCallback, createContext, useContext } from 'react';
+import React, { Fragment, startTransition, useState, useRef, useEffect, useMemo, useCallback, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useCollectionStore } from '../../store/collectionStore';
@@ -168,6 +168,20 @@ const InlineCreateRow = ({
 const EDITOR_ONLY_ACTIONS = new Set([
   'New Folder', 'Rename', 'Edit Settings', 'Duplicate', 'Move to...', 'Delete',
 ]);
+
+// Mounting thousands of rows in one commit froze the UI for 1-2 s (opening a big collection, clearing the filter).
+// Everything is already in the store; only the DOM is built in slices, the first rows at once and the rest on
+// following ticks as low-priority updates. Shrinking (filtering) restarts the count so clearing the filter is sliced too.
+const useProgressive = <T,>(items: T[], first = 100, step = 250): T[] => {
+  const [n, setN] = useState(first);
+  useEffect(() => {
+    if (items.length < n) { setN(Math.max(first, items.length)); return; }
+    if (n >= items.length) return;
+    const t = setTimeout(() => startTransition(() => setN(c => c + step)), 0);
+    return () => clearTimeout(t);
+  }, [n, items.length, first, step]);
+  return n >= items.length ? items : items.slice(0, n);
+};
 
 // Ids of the tree items that survive the current filter (null = no filter).
 // Folders on the way to a match stay visible and are forced open.
@@ -383,7 +397,8 @@ const FolderNode = ({
 
   const shown = <T extends { _id: string }>(items: T[]) => (visibleIds ? items.filter(i => visibleIds.has(i._id)) : items);
   const childFolders = shown(Array.isArray(foldersByCollection[folder._id]) ? foldersByCollection[folder._id] as Folder[] : []);
-  const childRequests = shown(Array.isArray(requestsByFolder[folder._id]) ? requestsByFolder[folder._id] as ApiRequest[] : []);
+  const allChildRequests = shown(Array.isArray(requestsByFolder[folder._id]) ? requestsByFolder[folder._id] as ApiRequest[] : []);
+  const childRequests = useProgressive(allChildRequests);
   const isLoading = requestsByFolder[folder._id] === 'loading' || foldersByCollection[folder._id] === 'loading';
   
   useEffect(() => {
@@ -600,7 +615,8 @@ const CollectionNodeImpl = ({
 
   const shown = <T extends { _id: string }>(items: T[]) => (visibleIds ? items.filter(i => visibleIds.has(i._id)) : items);
   const childFolders = shown(Array.isArray(foldersOfCollection) ? foldersOfCollection as Folder[] : []);
-  const childRequests = shown(Array.isArray(requestsOfCollection) ? requestsOfCollection as ApiRequest[] : []);
+  const allChildRequests = shown(Array.isArray(requestsOfCollection) ? requestsOfCollection as ApiRequest[] : []);
+  const childRequests = useProgressive(allChildRequests);
   const isLoading = foldersOfCollection === 'loading' || requestsOfCollection === 'loading';
 
   useEffect(() => {
