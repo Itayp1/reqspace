@@ -2,7 +2,7 @@ name: Publish Docker Image
 
 on:
   push:
-    branches: ['**']
+    branches: [master, dev]
   workflow_dispatch: # Allows manual trigger from GitHub UI
 
 jobs:
@@ -23,27 +23,14 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      # One version per image: the package.json version (bumped by hand before every push).
-      #   master -> X.Y.Z + latest            dev -> X.Y.Z-dev + dev
-      #   other branches -> branch name only  (+ sha-<short> on all)
+      # One tag per image, the package.json version (bumped by hand before every push):
+      #   master -> X.Y.Z        dev -> X.Y.Z-dev        (no latest, no sha, no branch tags)
       - name: Compute version
         id: ver
         run: |
           pkg=$(node -p "require('./package.json').version")
-          if [ "${{ github.ref_name }}" = "master" ]; then v="$pkg"; elif [ "${{ github.ref_name }}" = "dev" ]; then v="$pkg-dev"; else v=""; fi
-          echo "v=${v:-$pkg-${{ github.ref_name }}}" | tr '/' '-' >> "$GITHUB_OUTPUT"
-          echo "tag=$v" >> "$GITHUB_OUTPUT"
-
-      - name: Extract metadata (tags, labels) for Docker
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: itayp/reqspace
-          tags: |
-            type=raw,value=latest,enable=${{ github.ref_name == 'master' }}
-            type=ref,event=branch
-            type=sha,format=short
-            type=raw,value=${{ steps.ver.outputs.tag }},enable=${{ github.ref_name == 'master' || github.ref_name == 'dev' }}
+          if [ "${{ github.ref_name }}" = "master" ]; then v="$pkg"; else v="$pkg-dev"; fi
+          echo "v=$v" >> "$GITHUB_OUTPUT"
 
       - name: Build and push Docker Image
         uses: docker/build-push-action@v5
@@ -51,7 +38,6 @@ jobs:
           build-args: APP_VERSION=${{ steps.ver.outputs.v }}
           context: .
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          tags: itayp/reqspace:${{ steps.ver.outputs.v }}
           cache-from: type=registry,ref=itayp/reqspace:buildcache
           cache-to: type=registry,ref=itayp/reqspace:buildcache,mode=max

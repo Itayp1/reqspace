@@ -49,7 +49,7 @@ For every assigned bug, you MUST adhere to the following sequence:
 - Only the skills are installed; the plugin hooks (per-prompt injection, ledger, webhook) are deliberately not.
 
 ## Docker Hub version tag
-- One version per image: the exact `version` of root `package.json`. `.github/workflows/docker-publish.yml` publishes (`itayp/reqspace`): from `master` -> `X.Y.Z` + `latest`; from `dev` -> `X.Y.Z-dev` + `dev`; other branches -> branch-name tag only; every push also gets `sha-<short>`. There is no run-number tag any more. `.github/workflows/deploy.yml` (master -> GHCR) uses the same `package.json` version.
+- One tag per image: the exact `version` of root `package.json`. `.github/workflows/docker-publish.yml` runs only on `master` and `dev` and publishes (`itayp/reqspace`): `master` -> `X.Y.Z`; `dev` -> `X.Y.Z-dev`. No `latest`, no `sha-*`, no branch tags (only the `buildcache` tag stays, for build cache). `.github/workflows/deploy.yml` (master -> GHCR) uses the same `package.json` version.
 - **Always bump the tag (the patch of `version` in root `package.json`) before EVERY `git push`** (any branch, even a small follow-up or a docs/test-only commit): bump, commit, then push. Check `git show origin/dev:package.json` first so the number is higher than what is already on the remote; afterwards confirm local and `origin/dev` show the same version.
 - **When to promote:** `dev` after spot-check tests (the smallest slice covering the change). `master` only after the user has verified the Electron build AND the browser e2e suite; the user promotes master, never do it on your own.
 - To raise the minor/major, edit `version` in root `package.json` (`chore: release X.Y.0`). Electron releases trigger on an `X.Y.0` bump on master.

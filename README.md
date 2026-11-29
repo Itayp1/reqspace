@@ -32,7 +32,7 @@ The fastest way to get Reqspace running is via Docker. The image is automaticall
 
 ```bash
 # Run the application on port 3005
-docker run -p 3005:3005 -d itayp/reqspace:latest
+docker run -p 3005:3005 -d itayp/reqspace:<version>
 ```
 Access the application at http://localhost:3005.
 
