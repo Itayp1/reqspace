@@ -72,21 +72,21 @@ An agent also widened one `expect` in `auth/auth-request-types.spec.ts` (`worksp
 Not run to completion: the first 12-agent attempt overloaded the machine (API never became healthy within 180 s, 0 tests ran), and logs from that attempt (`/tmp/el/*.log`) are not trustworthy. Run them fresh, two at a time.
 
 Worlds and status (`tests/e2e/<world>/`). Run 3 numbers come from screenshots of the agents' summaries, not logs (the environment was deleted), so re-run before relying on them. `scripts/ralph-worlds.ps1` ticks these boxes from `docs/plans/electron-results/<world>.md`.
-- [x] admin (6) - run 1: 48 passed/9 failed; 0xC0000142 crashes, re-run alone
-- [x] auth (5) - run 3: 40 passed (green)
+- [x] admin (6) - ralph: 57 passed, 1 skipped; 1 load flake (`admin-data-import-export:6` near the 15 s limit)
+- [x] auth (5) - ralph: green; race in `auth-request-types` fixed (`saveRequest` helper waits for `PUT /requests/:id`)
 - [x] first-run (1) - run 3: 3 passed
-- [~] collections-tree (7) - run 3: 73 passed, 1 flaky (`tree-ops.spec.ts:245` big-tree filter, passed on retry; maybe parallel load)
-- [x] requests (9) - run 3: 48 passed + flaky; 2 `fperrors` rows left (`global-teardown.ts:185`); `request-url-headers-body [D2.6]` sometimes `Network Error` loading environments (Hebrew/Unicode), passed on retry
+- [~] collections-tree (7) - ralph: 48 pass, **`tree-ops.spec.ts:245` [C7.6] fails 4/4 in Electron** (one 0.4-2.3 s stall per run while filtering a 2000-request tree; suspected app perf, unproven). Re-run alone on an idle machine, then profile the filter render if it still fails
+- [x] requests (9) - ralph: 73 passed; `console-drawer:9` got `test.slow()` (~25 s in Electron); no fperrors
 - [x] realtime (8) - run 3: 40-47 passed
-- [x] platform (11) - not started; begin with `electron-app` and `transport`
-- [x] ui (7) - run 3: 35 passed + 2 flaky. `global-settings.spec.ts:69` fixed (1fe3056 + wait for last PUT). `history-and-theme.spec.ts:10` timeout on `POST /history` (cold start, unverified). Teardown `PUT /auth/settings` returned 500 twice (cause not checked)
+- [x] platform (11) - ralph: 122 passed, 1 load flake (`seeded-perf:61`, passes alone); no app bugs
+- [x] ui (7) - ralph: green; `global-settings-certificates` now uses `desktopTransport: 'real'`; `tab-bar:82` flaked once
 - [x] variables-environments (7) - run 3: 47 passed
-- [x] workspaces-rbac-share (11) - run 3: 52 passed + flake. `share-links.spec.ts:5` got `auth.type` none instead of bearer on 1st try (fix lost; re-investigate)
+- [x] workspaces-rbac-share (11) - ralph: 53 passed; `AbortError` allowed in `workspace-lifecycle` (reload aborts requests); idea: client could ignore `AbortError` instead of logging to fperrors
 - [x] scripts (1) - run 3: 18 passed
 - [x] history-search (4) - run 3: 29 passed
 - [x] import-export (2) - run 3: 21 passed
-- [x] oauth (3) - not started
-- [x] runner (3) - was running when the session died
+- [x] oauth (3) - ralph: 20 passed
+- [x] runner (3) - ralph: 20 passed
 
 Cross-cutting findings (run 3):
 - `ENOENT` in `test-results`: two agents wrote the same folder. Give each agent its own `REQSPACE_RESULTS_DIR` / `--output` (ralph-worlds.ps1 does).
@@ -96,6 +96,9 @@ Cross-cutting findings (run 3):
 Open question: if the stack cannot start in 180 s even with two at a time, check whether the API blocks before `listen` (DB init with `DB_STORAGE_PATH`) rather than just being slow.
 
 When all worlds are green: restore the timeout/retries, run one final `node scripts/run-e2e-targets.js --electron-only --shards=2`, and decide whether Electron e2e belongs in a release workflow (it is not in CI today).
+
+## Ralph round results (2026-11-29, 2 agents at a time, 15 s, retries 0)
+All worlds green in Electron except collections-tree C7.6 (open, possible app perf issue). Details in `docs/plans/electron-results/<world>.md`. Not yet done: restore nothing (config was never edited), run `node scripts/run-e2e-targets.js --electron-only --shards=2` once, decide on a release-workflow job. The `PUT /auth/settings` 500 from run 3 did not show up again.
 
 ## Automation
 `pwsh scripts/ralph-worlds.ps1` runs the unchecked worlds, 2 `claude -p` agents at a time (own ports 3310/3311, 5380/5381, own results dir), each running its world in Electron, fixing test/fixture bugs and reporting app bugs in `docs/plans/electron-results/<world>.md`. After each pair the script ticks the boxes and commits. Never run it unprompted (Electron e2e rule).
