@@ -1,5 +1,9 @@
 name: Docker Hub cleanup (one-off)
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: [.github/workflows/dockerhub-cleanup.yml]
 jobs:
   cleanup:
     runs-on: ubuntu-latest
