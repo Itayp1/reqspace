@@ -41,11 +41,16 @@ interface MoveConfig {
 
 // ג”€ג”€ Action Menu ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
 
+type MenuOpt = { label: string; onClick: () => void; danger?: boolean; separator?: boolean };
+
 const ActionMenu = ({
-  options,
+  options: optionsProp,
 }: {
-  options: { label: string; onClick: () => void; danger?: boolean; separator?: boolean }[];
+  // A function is called only when the menu opens (tree rows build their menus lazily).
+  options: MenuOpt[] | (() => MenuOpt[]);
 }) => {
+  const [opened, setOpened] = useState<MenuOpt[]>([]);
+  const options = typeof optionsProp === 'function' ? opened : optionsProp;
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
@@ -53,6 +58,8 @@ const ActionMenu = ({
 
   const toggle = () => {
     if (!isOpen && menuRef.current) {
+      const options = typeof optionsProp === 'function' ? optionsProp() : optionsProp;
+      setOpened(options);
       // Fixed + portal so the sidebar's overflow cannot clip it and it never fades with the row.
       const r = menuRef.current.getBoundingClientRect();
       const h = Math.min(window.innerHeight - 16, options.length * 36 + options.filter(o => o.separator).length * 9 + 8);
@@ -73,8 +80,9 @@ const ActionMenu = ({
 
   // Close on Escape
   useEffect(() => {
+    if (!isOpen) return; // one listener per open menu, not one per tree row
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
+      if (e.key === 'Escape') {
         setIsOpen(false);
         // Return focus to trigger button
         (menuRef.current?.querySelector('[data-testid="action-menu-btn"]') as HTMLElement)?.focus();
@@ -170,17 +178,23 @@ const EDITOR_ONLY_ACTIONS = new Set([
 ]);
 
 // Mounting thousands of rows in one commit froze the UI for 1-2 s (opening a big collection, clearing the filter).
-// Everything is already in the store; only the DOM is built in slices, the first rows at once and the rest on
-// following ticks as low-priority updates. Shrinking (filtering) restarts the count so clearing the filter is sliced too.
-const useProgressive = <T,>(items: T[], first = 100, step = 250): T[] => {
-  const [n, setN] = useState(first);
+// Everything is already in the store; only the DOM is built in slices: the first rows at once, the rest on following
+// ticks as low-priority updates. A list that grows by more than one step (opening, clearing the filter) is sliced again
+// from its old length; a small change (a new or moved request) shows at once. Pass NO_ROWS while the parent is closed.
+const NO_ROWS: never[] = [];
+const useProgressive = <T,>(items: T[], first = 100, step = 100): T[] => {
+  const [limit, setLimit] = useState(first);
+  const [prevLen, setPrevLen] = useState(items.length);
+  if (items.length !== prevLen) {
+    setPrevLen(items.length);
+    if (items.length > prevLen + step && limit >= prevLen) setLimit(Math.max(first, prevLen));
+  }
   useEffect(() => {
-    if (items.length < n) { setN(Math.max(first, items.length)); return; }
-    if (n >= items.length) return;
-    const t = setTimeout(() => startTransition(() => setN(c => c + step)), 0);
+    if (limit >= items.length) return;
+    const t = setTimeout(() => startTransition(() => setLimit(c => c + step)), 0);
     return () => clearTimeout(t);
-  }, [n, items.length, first, step]);
-  return n >= items.length ? items : items.slice(0, n);
+  }, [limit, items.length, step]);
+  return limit >= items.length ? items : items.slice(0, limit);
 };
 
 // Ids of the tree items that survive the current filter (null = no filter).
@@ -221,15 +235,16 @@ const RequestNodeImpl = ({
   onMove: (id: string, name: string) => void;
 }) => {
   const navigate = useNavigate();
-  const { setActiveRequest, activeRequest } = useRequestStore();
-  const { renameRequest } = useCollectionStore();
+  // Selectors, not whole stores: every row used to re-render on any request/collection store change.
+  const isActive = useRequestStore(st => st.activeRequest?._id === request._id);
+  const { setActiveRequest } = useRequestStore.getState();
+  const { renameRequest } = useCollectionStore.getState();
   const canEdit = useCanEdit();
   const [isRenaming, setIsRenaming] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const { showContextMenu } = useContextMenu();
     
   
-  const isActive = activeRequest?._id === request._id;
 
   const handleClick = async (e: React.MouseEvent) => {
     if (isRenaming) return;
@@ -291,7 +306,7 @@ const RequestNodeImpl = ({
     }
   };
 
-  const menuOptions = forRole(canEdit, [
+  const menuOptions = () => forRole(canEdit, [
     { label: 'Rename', onClick: () => setIsRenaming(true) },
     { label: 'Duplicate', onClick: () => onDuplicate(request._id) },
     { label: 'Move to...', onClick: () => onMove(request._id, request.name) },
@@ -328,7 +343,7 @@ const RequestNodeImpl = ({
         ids.splice(ids.indexOf(request._id), 0, dragged.id);
         await useCollectionStore.getState().reorderItems('request', ids.map((id, i) => ({ id, order: i })));
       }}
-      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions }); }}
+      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions() }); }}
       className={`flex items-center group px-2 py-1.5 rounded cursor-pointer transition-opacity ${
         isDragging ? 'opacity-30 bg-gray-200 dark:bg-gray-800' : ''
       } ${isActive ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-white' : 'hover:bg-gray-200 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-400'}`}
@@ -366,7 +381,7 @@ const RequestNode = React.memo(RequestNodeImpl, (prev, next) => prev.request ===
 // Global Search asks the tree to expand these folders; nodes mounted later read it on mount.
 export const revealState = { open: new Set<string>() };
 
-const FolderNode = ({
+const FolderNodeImpl = ({
   folder,
   collectionId,
   onDelete,
@@ -393,13 +408,16 @@ const FolderNode = ({
   const canEdit = useCanEdit();
   const visibleIds = useContext(FilterContext);
   const isOpen = isOpenState || !!visibleIds;
-  const { foldersByCollection, requestsByFolder, createFolder, createRequest, renameFolder, duplicateRequest, moveRequest, moveFolder, loadFolderChildren } = useCollectionStore();
+  // Own children only (a whole-store subscription re-rendered every folder on any change); actions are stable.
+  const foldersOfFolder = useCollectionStore(st => st.foldersByCollection[folder._id]);
+  const requestsOfFolder = useCollectionStore(st => st.requestsByFolder[folder._id]);
+  const { createFolder, createRequest, renameFolder, duplicateRequest, moveRequest, moveFolder, loadFolderChildren } = useCollectionStore.getState();
 
   const shown = <T extends { _id: string }>(items: T[]) => (visibleIds ? items.filter(i => visibleIds.has(i._id)) : items);
-  const childFolders = shown(Array.isArray(foldersByCollection[folder._id]) ? foldersByCollection[folder._id] as Folder[] : []);
-  const allChildRequests = shown(Array.isArray(requestsByFolder[folder._id]) ? requestsByFolder[folder._id] as ApiRequest[] : []);
-  const childRequests = useProgressive(allChildRequests);
-  const isLoading = requestsByFolder[folder._id] === 'loading' || foldersByCollection[folder._id] === 'loading';
+  const childFolders = shown(Array.isArray(foldersOfFolder) ? foldersOfFolder as Folder[] : []);
+  const allChildRequests = shown(Array.isArray(requestsOfFolder) ? requestsOfFolder as ApiRequest[] : []);
+  const childRequests = useProgressive(isOpen ? allChildRequests : NO_ROWS);
+  const isLoading = requestsOfFolder === 'loading' || foldersOfFolder === 'loading';
   
   useEffect(() => {
     if (isOpen) {
@@ -555,6 +573,7 @@ const FolderNode = ({
     </div>
   );
 };
+const FolderNode = React.memo(FolderNodeImpl);
 
 // ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ Collection Node ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
 
@@ -616,7 +635,7 @@ const CollectionNodeImpl = ({
   const shown = <T extends { _id: string }>(items: T[]) => (visibleIds ? items.filter(i => visibleIds.has(i._id)) : items);
   const childFolders = shown(Array.isArray(foldersOfCollection) ? foldersOfCollection as Folder[] : []);
   const allChildRequests = shown(Array.isArray(requestsOfCollection) ? requestsOfCollection as ApiRequest[] : []);
-  const childRequests = useProgressive(allChildRequests);
+  const childRequests = useProgressive(isOpen ? allChildRequests : NO_ROWS);
   const isLoading = foldersOfCollection === 'loading' || requestsOfCollection === 'loading';
 
   useEffect(() => {

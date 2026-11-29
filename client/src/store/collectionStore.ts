@@ -4,6 +4,9 @@ import api from '../api/axios';
 import { useToastStore } from './toastStore';
 import { toRequestPayload } from '../utils/requestPayload';
 
+const runWhenIdle = (fn: () => void) =>
+  typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 0);
+
 // The server broadcasts create/duplicate events to every socket in the
 // workspace, including the one that made the REST call — so the client that
 // just created an item can also receive its own creation as a socket echo
@@ -437,8 +440,9 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       set({ collections, ...buildTree(collections, folders, requests) });
       await syncOpenTabsLocation();
 
-      // Detached: a stuck IndexedDB must not keep the server tree from reaching the UI.
-      void (async () => {
+      // Detached: a stuck IndexedDB must not keep the server tree from reaching the UI. Started when the browser is
+      // idle so the ~100 ms write of a big tree does not land on the first render.
+      runWhenIdle(() => void (async () => {
       const localIds = (await cachePromise).ids;
       // Replace rather than merge, so items deleted elsewhere don't linger in
       // the cache and reappear on the next cold start.
@@ -457,7 +461,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
         await db.folders.bulkPut(folders);
         await db.requests.bulkPut(requests);
       });
-      })().catch(console.error);
+      })().catch(console.error));
     } catch (e) {
       if (seq !== workspaceLoadSeq) return;
       console.error(e);

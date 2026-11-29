@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useMemo, useState } from 'react';
 import { ContextMenu } from './ContextMenu';
 
 interface ContextMenuConfig {
@@ -22,9 +22,11 @@ export const useContextMenu = () => {
 
 export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [config, setConfig] = useState<ContextMenuConfig | null>(null);
+  // Stable value: a new object on every open/close re-rendered every tree row that uses the context.
+  const value = useMemo(() => ({ showContextMenu: setConfig, hideContextMenu: () => setConfig(null) }), []);
 
   return (
-    <ContextMenuContext.Provider value={{ showContextMenu: setConfig, hideContextMenu: () => setConfig(null) }}>
+    <ContextMenuContext.Provider value={value}>
       {children}
       {config && (
         <ContextMenu
