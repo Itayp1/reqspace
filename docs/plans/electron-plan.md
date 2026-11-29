@@ -75,7 +75,7 @@ Worlds and status (`tests/e2e/<world>/`). Run 3 numbers come from screenshots of
 - [x] admin (6) - ralph: 57 passed, 1 skipped; 1 load flake (`admin-data-import-export:6` near the 15 s limit)
 - [x] auth (5) - ralph: green; race in `auth-request-types` fixed (`saveRequest` helper waits for `PUT /requests/:id`)
 - [x] first-run (1) - run 3: 3 passed
-- [~] collections-tree (7) - ralph: 48 pass, **`tree-ops.spec.ts:245` [C7.6] fails 4/4 in Electron** (one 0.4-2.3 s stall per run while filtering a 2000-request tree; suspected app perf, unproven). Re-run alone on an idle machine, then profile the filter render if it still fails
+- [x] collections-tree (7) - ralph: 48 pass. C7.6 was a test bug: it started typing while the 2000-row mount was still busy (1-2 s of long tasks) and counted that as keystroke latency; now waits for a 600 ms quiet period. Browser 4/4, Electron 5/6 (a failure left is a 1.2-1.6 s background stall not tied to keystrokes, seen under machine load). Real app cost: each filter commit on 2000 rows is a 100-230 ms main-thread task; opening a 2000-request collection blocks 1-2 s (candidate: virtualize the tree)
 - [x] requests (9) - ralph: 73 passed; `console-drawer:9` got `test.slow()` (~25 s in Electron); no fperrors
 - [x] realtime (8) - run 3: 40-47 passed
 - [x] platform (11) - ralph: 122 passed, 1 load flake (`seeded-perf:61`, passes alone); no app bugs

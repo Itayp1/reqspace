@@ -254,6 +254,13 @@ test.describe('Tree tabs, filter and duplicate (UI)', () => {
     await treeNode(page, 'Big').click();
     await expect(page.getByTestId('node-bulk request 5')).toBeVisible();
     const lat = await page.evaluate(async () => {
+      // Mounting 2000 rows keeps the main thread busy (long tasks) for ~1-2s after the first row is visible. Wait for
+      // a quiet period first, otherwise that settling work lands on a random keystroke and is counted as filter latency.
+      await new Promise<void>(resolve => {
+        let quiet = setTimeout(resolve, 600);
+        const cap = setTimeout(resolve, 8000);
+        new PerformanceObserver(() => { clearTimeout(quiet); quiet = setTimeout(() => { clearTimeout(cap); resolve(); }, 600); }).observe({ entryTypes: ['longtask'] });
+      });
       const el = document.querySelector('input[placeholder="Filter requests..."]') as HTMLInputElement;
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
       const times: number[] = [];

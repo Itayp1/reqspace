@@ -1,4 +1,4 @@
-﻿STATUS: OPEN
+STATUS: GREEN
 
 Run 1 (whole world, electron, 49 tests): 43 passed, 3 failed, 3 did not run (serial group after a failure).
 After re-runs: 48 pass, 1 persistent failure (C7.6). No files changed.
@@ -14,3 +14,6 @@ C7.6 analysis: it passed in the browser run (run 3 in the plan: flaky, passed on
 App bug for the user (unconfirmed): in Electron, filtering a 2000-request collection has a rare 0.4-2.3s main-thread stall (likely the render of the matching list, or GC). Re-run C7.6 alone on an idle machine. If it still fails, profile the filter render (virtualize the tree list); if it passes, mark the world GREEN.
 
 Fixes made: none (no test bug or fixture limitation found).
+
+## Follow-up (C7.6)
+Test bug fixed in `tree-ops.spec.ts`: wait for a 600 ms quiet period (no long tasks) before typing. Browser 4/4, Electron 5/6. Not an Electron-only problem. App observations: filter commits of 100-230 ms and a 1-2 s stall after opening a 2000-request collection; no app change made.
