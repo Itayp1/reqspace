@@ -4,7 +4,8 @@ import { makeUser } from './invite-helpers';
 
 test.describe('Workspace Management', () => {
   // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
-  test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
+  // page.reload() aborts in-flight requests; Electron reports "AbortError: The connection was closed"
+  test.use({ allowFpErrors: [/server-auth|status code 40[013]|AbortError/] });
 
   const timestamp = Date.now();
   test('should register, login, create, edit, switch and delete a workspace', async ({ page }) => {

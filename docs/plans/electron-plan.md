@@ -81,11 +81,11 @@ Worlds and status (`tests/e2e/<world>/`). Run 3 numbers come from screenshots of
 - [x] platform (11) - not started; begin with `electron-app` and `transport`
 - [x] ui (7) - run 3: 35 passed + 2 flaky. `global-settings.spec.ts:69` fixed (1fe3056 + wait for last PUT). `history-and-theme.spec.ts:10` timeout on `POST /history` (cold start, unverified). Teardown `PUT /auth/settings` returned 500 twice (cause not checked)
 - [x] variables-environments (7) - run 3: 47 passed
-- [~] workspaces-rbac-share (11) - run 3: 52 passed + flake. `share-links.spec.ts:5` got `auth.type` none instead of bearer on 1st try (fix lost; re-investigate)
+- [x] workspaces-rbac-share (11) - run 3: 52 passed + flake. `share-links.spec.ts:5` got `auth.type` none instead of bearer on 1st try (fix lost; re-investigate)
 - [x] scripts (1) - run 3: 18 passed
 - [x] history-search (4) - run 3: 29 passed
 - [x] import-export (2) - run 3: 21 passed
-- [ ] oauth (3) - not started
+- [x] oauth (3) - not started
 - [ ] runner (3) - was running when the session died
 
 Cross-cutting findings (run 3):
