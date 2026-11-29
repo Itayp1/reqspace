@@ -49,11 +49,11 @@ For every assigned bug, you MUST adhere to the following sequence:
 - Only the skills are installed; the plugin hooks (per-prompt injection, ledger, webhook) are deliberately not.
 
 ## Docker Hub version tag
-- Every push (any branch) must publish a version tag to Docker Hub (`itayp/reqspace`), not just `latest`/branch/sha. `.github/workflows/docker-publish.yml` does it: `<major>.<minor>` from root `package.json` + `.<github.run_number>`, so the patch part rises automatically on every push.
-- It also publishes the exact `package.json` version (e.g. `1.6.4`), so always bump the fix number in `package.json` before pushing.
-- **Before EVERY `git push` (any branch, even a small follow-up or a docs/test-only commit):** bump the patch of `version` in root `package.json`, commit it, then push. Check `git show origin/dev:package.json` first so the number is higher than what is already on the remote; afterwards confirm local and `origin/dev` show the same version.
+- One version per image: the exact `version` of root `package.json`. `.github/workflows/docker-publish.yml` publishes (`itayp/reqspace`): from `master` -> `X.Y.Z` + `latest`; from `dev` -> `X.Y.Z-dev` + `dev`; other branches -> branch-name tag only; every push also gets `sha-<short>`. There is no run-number tag any more. `.github/workflows/deploy.yml` (master -> GHCR) uses the same `package.json` version.
+- **Always bump the tag (the patch of `version` in root `package.json`) before EVERY `git push`** (any branch, even a small follow-up or a docs/test-only commit): bump, commit, then push. Check `git show origin/dev:package.json` first so the number is higher than what is already on the remote; afterwards confirm local and `origin/dev` show the same version.
+- **When to promote:** `dev` after spot-check tests (the smallest slice covering the change). `master` only after the user has verified the Electron build AND the browser e2e suite; the user promotes master, never do it on your own.
 - To raise the minor/major, edit `version` in root `package.json` (`chore: release X.Y.0`). Electron releases trigger on an `X.Y.0` bump on master.
-- After pushing, check the Actions run is green and the tag exists on Docker Hub; if the workflow lacks the "Compute version" step, the tag will not appear.
+- After pushing, check the Actions run is green and the expected tag exists on Docker Hub.
 
 ## Finishing a worktree or branch
 - Whenever work in a worktree or branch is finished: merge it into `dev` and push `dev`. Do this every time, without being asked.

@@ -23,11 +23,16 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      # One version per image: the package.json version (bumped by hand before every push).
+      #   master -> X.Y.Z + latest            dev -> X.Y.Z-dev + dev
+      #   other branches -> branch name only  (+ sha-<short> on all)
       - name: Compute version
         id: ver
         run: |
-          echo "v=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')").${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-          echo "pkg=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          pkg=$(node -p "require('./package.json').version")
+          if [ "${{ github.ref_name }}" = "master" ]; then v="$pkg"; elif [ "${{ github.ref_name }}" = "dev" ]; then v="$pkg-dev"; else v=""; fi
+          echo "v=${v:-$pkg-${{ github.ref_name }}}" | tr '/' '-' >> "$GITHUB_OUTPUT"
+          echo "tag=$v" >> "$GITHUB_OUTPUT"
 
       - name: Extract metadata (tags, labels) for Docker
         id: meta
@@ -35,11 +40,10 @@ jobs:
         with:
           images: itayp/reqspace
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref_name == 'master' }}
             type=ref,event=branch
             type=sha,format=short
-            type=raw,value=${{ steps.ver.outputs.v }}
-            type=raw,value=${{ steps.ver.outputs.pkg }}
+            type=raw,value=${{ steps.ver.outputs.tag }},enable=${{ github.ref_name == 'master' || github.ref_name == 'dev' }}
 
       - name: Build and push Docker Image
         uses: docker/build-push-action@v5

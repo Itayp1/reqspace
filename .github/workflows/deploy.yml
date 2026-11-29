@@ -25,10 +25,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Unique, readable version per image: <package.json major.minor>.<run number>, e.g. 1.4.87.
+      # Version per image = package.json version (bumped by hand before every push).
       - name: Compute version
         id: ver
-        run: echo "v=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')").${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+        run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
       - uses: docker/build-push-action@v6
         with:
