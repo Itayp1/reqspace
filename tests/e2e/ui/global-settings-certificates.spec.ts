@@ -11,6 +11,8 @@ import { registerUser } from '../helpers';
  */
 test.describe('Certificates', () => {
   test.describe.configure({ mode: 'serial' });
+  // The certificates form renders only when the preload bridge (window.electron) exists; the default Electron transport hides it.
+  test.use({ desktopTransport: 'real' } as any);
 
   const ts = Date.now();
 
