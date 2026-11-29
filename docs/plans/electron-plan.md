@@ -86,7 +86,7 @@ Worlds and status (`tests/e2e/<world>/`). Run 3 numbers come from screenshots of
 - [x] history-search (4) - run 3: 29 passed
 - [x] import-export (2) - run 3: 21 passed
 - [x] oauth (3) - not started
-- [ ] runner (3) - was running when the session died
+- [x] runner (3) - was running when the session died
 
 Cross-cutting findings (run 3):
 - `ENOENT` in `test-results`: two agents wrote the same folder. Give each agent its own `REQSPACE_RESULTS_DIR` / `--output` (ralph-worlds.ps1 does).
