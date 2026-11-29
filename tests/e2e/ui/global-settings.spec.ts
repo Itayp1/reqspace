@@ -79,7 +79,10 @@ test.describe('Global Settings', () => {
     await expect(page.getByTestId('proxy-username-input')).toBeHidden();
     await page.getByTestId('proxy-auth-checkbox').check();
     await page.getByTestId('proxy-username-input').fill('proxyuser');
+    // Saves are queued; the response to the last one means everything above reached the server.
+    const lastSave = page.waitForResponse((r) => r.url().includes('/auth/settings') && r.request().method() === 'PUT');
     await page.getByTestId('proxy-password-input').fill('proxypass');
+    await lastSave;
 
     await page.reload();
     await page.getByTestId('settings-btn').click();

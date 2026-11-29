@@ -71,24 +71,31 @@ An agent also widened one `expect` in `auth/auth-request-types.spec.ts` (`worksp
 ### Other worlds
 Not run to completion: the first 12-agent attempt overloaded the machine (API never became healthy within 180 s, 0 tests ran), and logs from that attempt (`/tmp/el/*.log`) are not trustworthy. Run them fresh, two at a time.
 
-Worlds and status (`tests/e2e/<world>/`):
-- [~] admin (6 specs) - run twice, see above; 5-6 tests to re-run on an idle machine
-- [~] auth (5) - run once; re-run after the EPERM fix
-- [ ] collections-tree (7)
-- [ ] requests (9)
-- [ ] realtime (8) - start with `connections-real-servers`
-- [ ] platform (11) - start with `electron-app` and `transport`
-- [ ] ui (7) - `global-settings-certificates` is Electron-only and its register step (now `registerUser(...)`) was never executed
-- [ ] variables-environments (7)
-- [ ] workspaces-rbac-share (11) - second users use `context.browser().newContext()`, which the fixture routes to plain Chromium
-- [ ] first-run (1) and scripts (1) - first-run may expect a server with no admin; global-setup now creates one in Electron runs
-- [ ] history-search (4) + import-export (2) - downloads go through the fixture's `waitForEvent('download')` emulation
-- [ ] oauth (3) + runner (3)
+Worlds and status (`tests/e2e/<world>/`). Run 3 numbers come from screenshots of the agents' summaries, not logs (the environment was deleted), so re-run before relying on them. `scripts/ralph-worlds.ps1` ticks these boxes from `docs/plans/electron-results/<world>.md`.
+- [~] admin (6) - run 1: 48 passed/9 failed; 0xC0000142 crashes, re-run alone
+- [~] auth (5) - run 3: 40 passed (green)
+- [x] first-run (1) - run 3: 3 passed
+- [~] collections-tree (7) - run 3: 73 passed, 1 flaky (`tree-ops.spec.ts:245` big-tree filter, passed on retry; maybe parallel load)
+- [~] requests (9) - run 3: 48 passed + flaky; 2 `fperrors` rows left (`global-teardown.ts:185`); `request-url-headers-body [D2.6]` sometimes `Network Error` loading environments (Hebrew/Unicode), passed on retry
+- [x] realtime (8) - run 3: 40-47 passed
+- [ ] platform (11) - not started; begin with `electron-app` and `transport`
+- [~] ui (7) - run 3: 35 passed + 2 flaky. `global-settings.spec.ts:69` fixed (1fe3056 + wait for last PUT). `history-and-theme.spec.ts:10` timeout on `POST /history` (cold start, unverified). Teardown `PUT /auth/settings` returned 500 twice (cause not checked)
+- [x] variables-environments (7) - run 3: 47 passed
+- [~] workspaces-rbac-share (11) - run 3: 52 passed + flake. `share-links.spec.ts:5` got `auth.type` none instead of bearer on 1st try (fix lost; re-investigate)
+- [x] scripts (1) - run 3: 18 passed
+- [x] history-search (4) - run 3: 29 passed
+- [x] import-export (2) - run 3: 21 passed
+- [ ] oauth (3) - not started
+- [ ] runner (3) - was running when the session died
+
+Cross-cutting findings (run 3):
+- `ENOENT` in `test-results`: two agents wrote the same folder. Give each agent its own `REQSPACE_RESULTS_DIR` / `--output` (ralph-worlds.ps1 does).
+- `PUT /auth/settings` 500 in ui teardown: server-side, not yet investigated (class c until proven otherwise).
+- Fast-fail settings are no longer edited into `playwright.config.ts`; pass `--retries=0` and `REQSPACE_ELECTRON_TIMEOUT_MS=15000` on the command line.
 
 Open question: if the stack cannot start in 180 s even with two at a time, check whether the API blocks before `listen` (DB init with `DB_STORAGE_PATH`) rather than just being slow.
 
 When all worlds are green: restore the timeout/retries, run one final `node scripts/run-e2e-targets.js --electron-only --shards=2`, and decide whether Electron e2e belongs in a release workflow (it is not in CI today).
 
-## Uncommitted work at the time of writing (not in this commit)
-- `playwright.config.ts`: the TEMP fast-fail values above.
-- `tests/e2e/auth/auth-request-types.spec.ts`: an unreviewed edit by the auth-world agent; check `git diff` before keeping it.
+## Automation
+`pwsh scripts/ralph-worlds.ps1` runs the unchecked worlds, 2 `claude -p` agents at a time (own ports 3310/3311, 5380/5381, own results dir), each running its world in Electron, fixing test/fixture bugs and reporting app bugs in `docs/plans/electron-results/<world>.md`. After each pair the script ticks the boxes and commits. Never run it unprompted (Electron e2e rule).

@@ -33,7 +33,8 @@ test.describe('Auth types', () => {
     await page.getByTestId('login-email').fill(EMAIL);
     await page.getByTestId('login-password').fill('password123');
     await page.getByTestId('login-submit').click();
-    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    // Workspace load can take ~8s on a busy machine; the default 5s expect timeout is too tight here.
+    await expect(page.getByTestId('workspace-select')).toBeVisible({ timeout: 15000 });
   }
 
   function container(page: Page, nodeName: string) {
