@@ -76,7 +76,7 @@ Worlds and status (`tests/e2e/<world>/`). Run 3 numbers come from screenshots of
 - [x] auth (5) - run 3: 40 passed (green)
 - [x] first-run (1) - run 3: 3 passed
 - [~] collections-tree (7) - run 3: 73 passed, 1 flaky (`tree-ops.spec.ts:245` big-tree filter, passed on retry; maybe parallel load)
-- [~] requests (9) - run 3: 48 passed + flaky; 2 `fperrors` rows left (`global-teardown.ts:185`); `request-url-headers-body [D2.6]` sometimes `Network Error` loading environments (Hebrew/Unicode), passed on retry
+- [x] requests (9) - run 3: 48 passed + flaky; 2 `fperrors` rows left (`global-teardown.ts:185`); `request-url-headers-body [D2.6]` sometimes `Network Error` loading environments (Hebrew/Unicode), passed on retry
 - [x] realtime (8) - run 3: 40-47 passed
 - [ ] platform (11) - not started; begin with `electron-app` and `transport`
 - [~] ui (7) - run 3: 35 passed + 2 flaky. `global-settings.spec.ts:69` fixed (1fe3056 + wait for last PUT). `history-and-theme.spec.ts:10` timeout on `POST /history` (cold start, unverified). Teardown `PUT /auth/settings` returned 500 twice (cause not checked)

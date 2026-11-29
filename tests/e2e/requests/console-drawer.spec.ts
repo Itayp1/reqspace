@@ -7,6 +7,7 @@ import { registerAndOpenRequest } from './seed';
 test.describe('Cookies & Console', () => {
 
   test('the Console logs script output, resolved auth, the real URL, and clears', async ({ page }) => {
+    test.slow(); // Monaco script editor + register setup exceed a 15 s budget in Electron
     await registerAndOpenRequest(page, 'console');
 
     await page.route('https://console-target.example.com/**', (route) =>
