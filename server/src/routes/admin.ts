@@ -19,6 +19,7 @@ import { isPrivateOrReservedHost, SsrfBlockedError } from '../utils/ssrf';
 import { Op, fn, col } from 'sequelize';
 import { OAUTH_PROVIDERS, OAUTH_HOST_FIELD, configKey, missingOAuthFields } from '../utils/oauthProviders';
 import { testRedis } from '../utils/redisAdapter';
+import { buildServerEnvironment } from '../utils/serverEnvironment';
 
 const router = Router();
 router.use(authenticate, requireSuperAdmin);
@@ -290,6 +291,11 @@ function maskConfigSecrets(config: any) {
 router.get('/config', async (_req: AuthRequest, res: Response) => {
   const config = await SystemConfigRepository.getConfig();
   return res.json(maskConfigSecrets(config));
+});
+
+router.get('/environment', async (_req: AuthRequest, res: Response) => {
+  res.set('Cache-Control', 'no-store');
+  return res.json(await buildServerEnvironment());
 });
 
 router.put('/config', validate(schemas.updateConfigSchema), async (req: AuthRequest, res: Response) => {

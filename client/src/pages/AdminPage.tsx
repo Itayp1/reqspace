@@ -7,6 +7,7 @@ import { apiErrorMessage } from '../utils/apiError';
 import { Shield, ShieldOff, Trash2, Ban, X, ChevronDown } from 'lucide-react';
 import { AddUserModal } from '../components/admin/AddUserModal';
 import { ErrorsPanel } from '../components/admin/ErrorsPanel';
+import { ServerEnvPanel } from '../components/admin/ServerEnvPanel';
 import { SystemBackupPanel } from '../components/admin/SystemBackupPanel';
 import { customConfirm } from '../utils/dialog';
 import { useEscape } from '../hooks/useEscape';
@@ -45,7 +46,7 @@ export default function AdminPage() {
     if (configRef.current) undoStack.current.push(configRef.current);
     setConfigRaw(next);
   };
-  const [activeTab, setActiveTab] = useState<'users' | 'workspaces' | 'logs' | 'settings' | 'errors'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'workspaces' | 'logs' | 'settings' | 'errors' | 'server'>('users');
   const [loading, setLoading] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(null);
@@ -181,7 +182,7 @@ export default function AdminPage() {
       </div>
 
       <div role="tablist" aria-label="Admin sections" className="flex border-b border-border mb-6">
-        {['users', 'workspaces', 'logs', 'settings', 'errors'].map(tab => (
+        {['users', 'workspaces', 'logs', 'settings', 'errors', 'server'].map(tab => (
           <button 
             key={tab}
             role="tab"
@@ -387,6 +388,7 @@ export default function AdminPage() {
         )}
 
         {activeTab === 'errors' && <ErrorsPanel />}
+        {activeTab === 'server' && <ServerEnvPanel />}
 
         {!loading && activeTab === 'settings' && config && (
           <div className="p-8 max-w-2xl space-y-6">

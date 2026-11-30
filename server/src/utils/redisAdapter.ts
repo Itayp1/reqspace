@@ -37,12 +37,18 @@ export async function testRedis(cfg: IRedisSettings): Promise<string | null> {
  * the REDIS_URL env var wins, else the admin's saved settings. A failed check is logged
  * and the server keeps Socket.IO's in-memory adapter, so a bad Redis never blocks startup.
  */
+/** What attachRedisAdapter did at boot, for the admin Server view. */
+export const redisState: { source: 'env' | 'settings' | 'none'; adapter: 'off' | 'active' | 'failed'; error?: string } = { source: 'none', adapter: 'off' };
+
 export async function attachRedisAdapter(io: Server): Promise<void> {
   const cfg = (await SystemConfigRepository.getConfig())?.server.redis;
   const url = process.env.REDIS_URL;
   if (!url && !(cfg?.enabled && cfg.host)) return;
+  redisState.source = url ? 'env' : 'settings';
 
   const failure = url ? await testRedis(urlToSettings(url)) : await testRedis(cfg!);
+  redisState.adapter = failure ? 'failed' : 'active';
+  redisState.error = failure || undefined;
   if (failure) {
     console.warn(`⚠️  Redis unavailable (${failure}); realtime events stay on this pod only.`);
     return;
