@@ -477,6 +477,14 @@ export default function AdminPage() {
                       Allows users to register using a local email and password stored in the database.
                     </div>
                   )}
+                  <div className="mt-3 ml-6">
+                    <label htmlFor="admin-allowed-domains" className="block text-xs font-semibold mb-1">Allowed email domains (password and SSO sign-up)</label>
+                    <input autoComplete="off" id="admin-allowed-domains" data-testid="admin-allowed-domains" type="text"
+                      key={(config.auth?.allowedEmailDomains || []).join(',')}
+                      defaultValue={(config.auth?.allowedEmailDomains || []).map((d: string) => d.replace(/^@/, '')).join(', ')}
+                      onBlur={e => setConfig({...config, auth: {...config.auth, allowedEmailDomains: e.target.value.split(/[\s,]+/).map(d => d.trim().replace(/^@/, '').toLowerCase()).filter(Boolean).map(d => '@' + d)}})}
+                      className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="example.com, gmail.com (empty = any domain)" />
+                  </div>
                 </div>
 
                 <div className="p-4 border border-border rounded-lg bg-surface">

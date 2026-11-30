@@ -29,7 +29,7 @@ export function signToken(userId: string, ttlDays: number, tokenVersion = 0): st
 // "Never" opts back out for self-hosted deployments that are
 // intentionally HTTP-only on a trusted network (e.g. behind Tailscale). The
 // choice ('auto' | 'on' | 'off') lives in Admin > Settings > Server.
-function cookieSecure(): boolean {
+export function cookieSecure(): boolean {
   const mode = getServerSettings().cookieSecure;
   if (mode !== 'auto') return mode === 'on';
   return process.env.NODE_ENV === 'production';

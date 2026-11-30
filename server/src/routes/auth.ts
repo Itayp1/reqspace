@@ -7,7 +7,7 @@ import { BCRYPT_ROUNDS } from '../utils/bcryptRounds';
 import crypto from 'crypto';
 import { UserRepository } from '../repositories/UserRepository';
 import { SystemConfigRepository, getServerSettings } from '../repositories/SystemConfigRepository';
-import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, createPersonalWorkspace, isOfflineMode } from '../middleware/auth';
+import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, createPersonalWorkspace, isOfflineMode, cookieSecure } from '../middleware/auth';
 import { logAudit } from '../repositories/AuditLogRepository';
 import { rateLimit } from '../middleware/rateLimit';
 import { noteRouteError } from '../utils/errorReporter';
@@ -300,7 +300,7 @@ router.get('/state', async (req: Request, res: Response) => {
   res.set('Cache-Control', 'no-store');
   res.cookie(`oauth_state_${state.slice(0, 16)}`, state, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
+    secure: cookieSecure(),
     sameSite: 'lax',
     path: '/',
     maxAge: 10 * 60 * 1000,
@@ -362,6 +362,10 @@ const oauthLogin = (provider: OAuthProviderId) => async (req: Request, res: Resp
       // The admin-configured custom SSO vouches for its users, so it may create them even when open registration is off.
       if (!config?.auth?.allowSelfRegistration && provider !== 'custom') {
         return res.status(403).json({ message: 'Self registration is disabled' });
+      }
+      const domains = config?.auth?.allowedEmailDomains || [];
+      if (domains.length && !domains.includes('@' + (userData.email.split('@')[1] || '').toLowerCase())) {
+        return res.status(403).json({ message: 'Email domain not allowed' });
       }
       let created = false;
       try {
