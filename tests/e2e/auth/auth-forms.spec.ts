@@ -89,3 +89,30 @@ test('primary submit button has >= 4.5:1 contrast for white text', async ({ page
   }, bg);
   expect((1.05) / (lum(rgb) + 0.05)).toBeGreaterThanOrEqual(4.5);
 });
+
+// Admin password login off + no self-registration: nobody can use a password, so the
+// "Sign in with a password" fallback must not be offered; with registration on it stays.
+test.describe('login password fallback', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  const mockConfig = async (page: any, allowSelfRegistration: boolean) => {
+    await page.route('**/api/auth/config', async (route: any) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      await route.fulfill({ response: res, json: { ...body, needsSetup: false, adminLoginDisabled: true, allowSelfRegistration, customOAuth: { enabled: true, clientId: 'x', authorizeUrl: 'http://idp.test/auth', name: 'SSO' } } });
+    });
+  };
+
+  test('hidden when admin login is disabled and self-registration is off', async ({ page }) => {
+    await mockConfig(page, false);
+    await page.goto('/login');
+    await expect(page.getByTestId('oauth-custom')).toBeVisible();
+    await expect(page.getByTestId('login-show-password')).toHaveCount(0);
+  });
+
+  test('shown when self-registration is on', async ({ page }) => {
+    await mockConfig(page, true);
+    await page.goto('/login');
+    await expect(page.getByTestId('login-show-password')).toBeVisible();
+  });
+});

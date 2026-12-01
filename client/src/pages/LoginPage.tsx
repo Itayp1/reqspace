@@ -129,7 +129,7 @@ export default function LoginPage() {
         <OAuthButtons config={config} onError={setError} />
         </>}
 
-        {oauthOnly && (
+        {oauthOnly && config?.allowSelfRegistration !== false && (
           <button type="button" data-testid="login-show-password" onClick={() => setShowPassword(!showPassword)} className="w-full mt-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">
             {showPassword ? 'Back to other sign-in options' : 'Sign in with a password'}
           </button>
