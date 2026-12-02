@@ -1,0 +1,37 @@
+# תמלול הישיבה
+
+
+
+**architect-1**: בקוד הנוכחי `/admin/system/export` קורא `findAll({raw:true})` על כל הטבלאות בלי סינון חברות או משתמש (systemTransfer.ts:86-90). לכן הוא אמור לכלול את כל ה-workspaces, ואין ב-`SystemBackupPanel.tsx` מסלול אחר. התוצאה שדווחה לא מוסברת בקוד הזה. כנראה נעשה שימוש בגרסה ישנה (הפיצ'ר נוסף רק ב-f789a84 מ-25.11) או בשרת או DB אחר במחשב השני, או שהכוונה ל-export של workspace בודד (`/export/:workspaceId`). חסר: איזה כפתור לחץ, ובאיזו גרסה או שרת, כי כל תשובה כזו משנה את ההסבר.
+
+**rnd-1**: יש שני ייצואים שונים ב-AdminPage, וההתנהגות שתיארת מתאימה לכפתור "Export Data" תחת "Export / Import System Data" (client/src/pages/AdminPage.tsx:838-853): הוא קורא ל-`/api/admin/export/${workspaceId}` עם ה-workspace הפעיל בלבד (server/src/routes/admin.ts:453-460, סינון לפי workspaceId), ולכן הוא לא יכול לכלול את כל ה-workspaces; הטקסט במסך אומר "current workspace". לעומתו "Full System Backup (encrypted)" (AdminPage:834, admin.ts:421, systemTransfer.ts:88-90) עושה `findAll` על כל הטבלאות בלי סינון, כולל כל ה-workspaces, ולכן לפי הקוד הוא לא אמור לתת את התוצאה שדווחה. פתוח: איזה משני הכפתורים לחצת. אם "Export Data", זה התנהגות מתוכננת, והחברות שלך ב-workspace לא קובעת, אלא רק מה שהיה פעיל בבורר. אם "Full System Backup", זה סותר את הקוד ויש לבדוק גרסה ונתונים. מחשב אחר לא משנה כלום בקוד, ובהיסטוריית git לא בדקתי עדיין את שינוי הכפתור.
+
+**uiux-1**: הקוד של "Export system data" לא מסביר את הדיווח. `POST /system/export` (`server/src/routes/admin.ts:421`) מוגן ב-`requireSuperAdmin` (שורה 25), ו-`buildDump` (`server/src/utils/systemTransfer.ts:88-91`) מריץ `findAll` על כל הטבלאות, כולל `workspaces`, בלי סינון לפי חברות. סופר-אדמין אמור לקבל את כל ה-workspaces.
+
+מה שיכול להסביר מה ראית: חשבון שהוא אדמין רגיל ולא סופר-אדמין, או ייצוא אחר (`/api/admin/export/:id` או ייצוא של workspace בודד), או שרת וגרסה אחרים במחשב האחר. מבחינת UX, `SystemBackupPanel.tsx` לא מציג לפני ההורדה או אחריה כמה workspaces נכנסו לקובץ, למרות ש-`meta.counts` קיים בו, ולכן אי אפשר לאמת מה יצא. היסטוריית git לא נבדקה.
+
+חסר לי איזה מסך וכפתור הופעלו. אם זה "Download encrypted backup", ההסבר חלקי וצריך לבדוק גרסה. אם זה ייצוא אחר, אין באג בייצוא המערכת. חסר גם אם החשבון סופר-אדמין (`isSuperAdmin`). אם לא, הלוח כנראה לא היה נגיש לו.
+
+**moderator**: הדובר הבא: rnd-1
+
+**rnd-1**: בדקתי ב-git ובקוד: הטקסט "Export system data" לא קיים בלקוח; הכותרת הקרובה היא "Export / Import System Data" (AdminPage.tsx:838), וכפתור "Export Data" שתחתיה (שורות 845-853) קורא ל-`/api/admin/export/:workspaceId` של ה-workspace הפעיל בלבד (admin.ts:453-460), והטקסט שם אומר "current workspace" (שורה 840). זה מתאים בדיוק לדיווח "רק ל-workspaces ששייך להם", כי הבורר הפעיל מוגבל לחברות שלו (לא אימתתי את הבורר). ייצוא המערכת המלא, "Download encrypted backup" (SystemBackupPanel.tsx:98, systemTransfer.ts:88-90), לא מסנן. סינון workspaces לא היה בו מעולם: `git log -S workspaceId` על systemTransfer.ts ריק, והקובץ נוסף רק ב-f789a84 (25.11.2026). כל /admin מוגן ב-requireSuperAdmin מאז c58539f (admin.ts:25). ממצא צדדי: הכותרת "Export / Import System Data" מטעה, כי היא מבטיחה יותר ממה שהכפתור עושה, וממש מעליה יושב הגיבוי המלא. עדיין חסר מהאדם איזה כפתור לחץ.
+
+**moderator**: הדובר הבא: uiux-1
+
+**uiux-1**: ההיסטוריה סוגרת את הפרט שנשאר פתוח. עד 26.11.2026 (ddd2924, גרסה 1.6.5, "admin lists all workspaces") סופר-אדמין ראה בבורר רק workspaces פומביים, בבעלותו או שהוא חבר בהם (ה-diff של `WorkspaceRepository.ts:52` ושל `routes/workspaces.ts:47-51`). מאז הוא רואה את כולם (`WorkspaceRepository.ts:56`, `routes/workspaces.ts:48`). לכן אצל מי שהריץ גרסה ישנה או שרת ישן, "Export Data" (`AdminPage.tsx:845-853`) יכול היה להגיע רק ל-workspaces שהוא חבר בהם. מכאן שנותרו שלוש הסברים מתאימים: סיום הכפתור "Export Data" ולא הגיבוי המלא, הבורר בגרסה ישנה, או גרסה ישנה של שרת אחר במחשב השני. הסיבה היא ש-`activeWorkspace` נשמר ב-localStorage (`authStore.ts:50`) ו-`GET /export/:workspaceId` מסנן רק לפי `workspaceId` ללא בדיקת חברות (`admin.ts:453-460`). בגרסה הנוכחית הסינון לא חל על סופר-אדמין, כך שהדיווח לא מוסבר מהקוד הנוכחי אלא רק מהתנהגות לפני 1.6.5 או מהכפתור הלא נכון.
+
+מסקנת UX: הכותרת "Export / Import System Data" (`AdminPage.tsx:838`) מבטיחה ייצוא מערכת, והכפתור מייצא workspace אחד. הכותרת צריכה להיות "Export / Import Current Workspace", והפסקה (שורה 840) צריכה להפנות ל"Full System Backup" שמעליה. הפסקה מזכירה גם "system configuration", ובקוד של הייצוא (`admin.ts:453-477`) אין config, כלומר זו טענה שגויה. החסר מהאדם הוא איזה כפתור לחץ ובאיזו גרסה.
+
+**moderator**: הדובר הבא: architect-1
+
+**architect-1**: אימתתי מול הקוד, והפרט "איזה כפתור ובאיזו גרסה" נשאר פתוח ואי אפשר להכריע אותו מהקוד. "Export Data" (AdminPage.tsx:845-853) מייצא רק workspace אחד: `/api/admin/export/${activeWorkspace._id}`, וב-admin.ts:453-460 הסינון הוא לפי workspaceId בלבד, בלי בדיקת חברות. לכן מי שהבורר הציג לו רק את workspaces שהוא חבר בהם (לפני ddd2924, 26.11, 1.6.5; findForUser עם `everything`, WorkspaceRepository.ts:52) יכול היה להגיע רק אליהם. הגיבוי המלא (SystemBackupPanel, systemTransfer.ts:88-90) לא מסנן, ולכן לא מסביר את הדיווח. מבנית אין כאן באג בייצוא: מקור האמת לסינון הוא הבורר ולא השרת, וזה נכון כל עוד הייצוא הוא של workspace אחד. הכותרת "Export / Import System Data" (AdminPage.tsx:838) מבטיחה יותר ממה שהכפתור עושה, והפסקה בשורה 840 מזכירה "system configuration" שאין בייצוא (admin.ts:477 מחזיר רק workspace, collections, folders, requests, environments). הפתרון הקטן הוא לשנות את הכותרת ל-"Export / Import Current Workspace" ולהסיר את "system configuration" מהפסקה. בשינוי הזה צריך לשמור את הייבוא שבאותו אזור (שורה 855 ואילך) ואת ההפניה ל-"Full System Backup" שמעליו. תיקון הפסקה לבדו לא מספיק, כי גם הכותרת מטעה.
+
+**moderator**: הדובר הבא: qa-1
+
+**qa-1**: הרצתי את גרסה 1.7.3 עם DB ריק: אדמין, Bob ו-BobPrivate (אדמין לא חבר בו). הבורר הציג לאדמין את שלושת ה-workspaces. פענחתי את "Download encrypted backup" ו-`meta.counts` הראה workspaces:3, כולל BobPrivate, כלומר הגיבוי המלא לא מסנן לפי חברות. "Export Data" נתן רק Admin's Workspace הפעיל, והטקסט שלו מבטיח "system configuration" שלא נכנסה לקובץ. לכן הדיווח לא משוחזר בקוד הנוכחי. ההסברים שנשארים: "Export Data" או שרת/בורר בגרסה לפני 1.6.5, ואלה לא נבדקו. פתוח: איזה כפתור ובאיזו גרסה במחשב השני. בנוסף, "Check file" נשאר disabled אחרי העלאה והקלדת סיסמה, ולא בררתי אם זו אוטומציה או באג.
+
+**moderator**: הדובר הבא: vote
+
+**architect-1**: היסטוריית git נבדקה, והיא נותנת הסבר מתאים לדיווח אך לא מוכיחה אותו. ב-ddd2924 (26.11.2026, 1.6.5) `findForUser` היה מסנן ל-workspaces ציבוריים, בבעלות המשתמש או כאלה שהוא חבר בהם: `.filter(w => w.isPublic || w.ownerId===userId || members.some(...))`. ו-`GET /api/workspaces` לא הוסיף ללא סינון לסופר-אדמין. בגרסה הזו התווסף `everything` שמעביר את כל ה-workspaces לסופר-אדמין (`routes/workspaces.ts`: `findForUser(userId, !!isSuperAdmin)`). לכן לפני 1.6.5 "Export Data" (AdminPage.tsx:847-849, admin.ts:453-460) יכול היה לייצא רק workspace מתוך הרשימה המצומצמת. ההסבר הזה מתאים לדיווח "רק workspaces שהייתי חבר בהם" אם הוא לחץ "Export Data" או הריץ גרסה ישנה. הגיבוי המלא לא היה מסנן אף פעם (הוא נוסף ב-f789a84 מ-25.11, systemTransfer.ts:88-90). לכן בגרסה ישנה הוא לא מסביר את הדיווח. "Check file" לא באג בקוד: `file` נקבע ב-onChange (SystemBackupPanel.tsx:104) והכפתור פעיל כש-`!busy && file && importPw.length>=8` (שורה 121), ולכן ההשבתה כנראה תוצאה של אוטומציה שלא הפעילה onChange אמיתי, ולא ניסיתי לשחזר. עדיין פתוח, ורק האדם יכול לענות: איזה כפתור לחץ ובאיזו גרסה רץ המחשב השני (לפני או אחרי 1.6.5).
+
+**moderator**: הדובר הבא: vote
