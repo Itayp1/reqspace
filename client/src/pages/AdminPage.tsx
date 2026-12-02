@@ -31,7 +31,7 @@ function Section({ title, testId, children }: { title: string; testId?: string; 
 }
 
 export default function AdminPage() {
-  const { user } = useAuthStore();
+  const { user, activeWorkspace } = useAuthStore();
   const [users, setUsers] = useState<any[]>([]);
   const [workspaces, setWorkspaces] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
@@ -853,6 +853,9 @@ export default function AdminPage() {
                 >
                   Export Data
                 </button>
+                <span data-testid="export-data-workspace-name" className="text-sm text-text-muted">
+                  {activeWorkspace?.name ?? 'No active workspace'}
+                </span>
                 <div className="relative">
                   <input autoComplete="off" 
                     data-testid="import-data-input"
