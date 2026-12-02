@@ -49,6 +49,12 @@ describe('system transfer', () => {
     await expect(decryptDump(Buffer.from('{"nope":1}'), 'x')).rejects.toBeInstanceOf(TransferError);
   });
 
+  it('buildDump includes workspaces the admin is not a member of', async () => {
+    const dump = await buildDump({ includeHistory: false });
+    expect(dump.tables.workspaces.map((w: any) => w.id)).toContain(ids.ws);
+    expect(dump.meta.counts.workspaces).toBe(dump.tables.workspaces.length);
+  });
+
   it('merge skips what exists and reuses accounts with the same email', async () => {
     const dump = await buildDump({ includeHistory: false });
     // Same data under a different user id for bob: should be mapped onto the existing bob.
