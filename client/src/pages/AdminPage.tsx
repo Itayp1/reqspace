@@ -31,7 +31,7 @@ function Section({ title, testId, children }: { title: string; testId?: string; 
 }
 
 export default function AdminPage() {
-  const { user } = useAuthStore();
+  const { user, activeWorkspace } = useAuthStore();
   const [users, setUsers] = useState<any[]>([]);
   const [workspaces, setWorkspaces] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
@@ -835,10 +835,10 @@ export default function AdminPage() {
               <SystemBackupPanel />
             </Section>
 
-            <Section title="Export / Import System Data">
+            <Section title="Export / Import Active Workspace">
               <p className="text-sm text-text-muted mb-4">
-                Exporting data will download a full JSON dump of the current workspace, environments, collections, globals, and system configuration.
-                You can use this file to import the exact state into another Reqspace instance.
+                This applies to the active workspace{activeWorkspace?.name ? ` (${activeWorkspace.name})` : ''}. Included: collections, folders, requests, and environments. Not included: system settings, globals, and secret values (secrets are emptied).
+                To export all workspaces, use "Full System Backup" above.
               </p>
               <div className="flex gap-4">
                 <button 
@@ -850,7 +850,7 @@ export default function AdminPage() {
                   }}
                   className="bg-surface border border-border px-4 py-2 rounded hover:bg-border transition text-sm"
                 >
-                  Export Data
+                  Export Data{activeWorkspace?.name ? ` — ${activeWorkspace.name}` : ''}
                 </button>
                 <div className="relative">
                   <input autoComplete="off" 
