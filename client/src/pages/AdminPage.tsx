@@ -867,7 +867,7 @@ export default function AdminPage() {
                       reader.onload = async (event) => {
                         try {
                           const dump = JSON.parse(event.target?.result as string);
-                          if (!(await customConfirm('Confirm Import', 'This will insert all dumped collections, environments, and globals into the current workspace. Proceed?'))) return;
+                          if (!(await customConfirm('Confirm Import', 'This will insert all dumped collections, folders, requests, and environments into the current workspace. Proceed?'))) return;
                           
                           try {
                             await api.post(`/admin/import/${workspaceId}`, dump);
