@@ -835,10 +835,9 @@ export default function AdminPage() {
               <SystemBackupPanel />
             </Section>
 
-            <Section title="Export / Import System Data">
+            <Section title="Export / Import Current Workspace">
               <p className="text-sm text-text-muted mb-4">
-                Exporting data will download a full JSON dump of the current workspace, environments, collections, globals, and system configuration.
-                You can use this file to import the exact state into another Reqspace instance.
+                Exports the active workspace only: its collections, folders, requests and environments, as a JSON file. Secret variable values are left blank. Globals, system settings and users are not included. To export every workspace, use Full System Backup above.
               </p>
               <div className="flex gap-4">
                 <button 
@@ -867,7 +866,7 @@ export default function AdminPage() {
                       reader.onload = async (event) => {
                         try {
                           const dump = JSON.parse(event.target?.result as string);
-                          if (!(await customConfirm('Confirm Import', 'This will insert all dumped collections, environments, and globals into the current workspace. Proceed?'))) return;
+                          if (!(await customConfirm('Confirm Import', 'This will insert all dumped collections and environments into the current workspace. Proceed?'))) return;
                           
                           try {
                             await api.post(`/admin/import/${workspaceId}`, dump);
