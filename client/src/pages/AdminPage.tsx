@@ -837,7 +837,7 @@ export default function AdminPage() {
 
             <Section title="Export / Import Current Workspace">
               <p className="text-sm text-text-muted mb-4">
-                Exports the active workspace only: its collections, folders, requests and environments, as a JSON file. Secret variable values are left blank. Globals, system settings and users are not included. To export every workspace, use Full System Backup above.
+                Exports the active workspace only: its collections, folders, requests and environments, as a JSON file. Secret variable values are left blank. The workspace record is included with its owner and member list (user IDs and roles). Globals, system settings and user accounts are not included. To export every workspace, use Full System Backup above.
               </p>
               <div className="flex gap-4">
                 <button 
@@ -866,7 +866,7 @@ export default function AdminPage() {
                       reader.onload = async (event) => {
                         try {
                           const dump = JSON.parse(event.target?.result as string);
-                          if (!(await customConfirm('Confirm Import', 'This will insert all dumped collections and environments into the current workspace. Proceed?'))) return;
+                          if (!(await customConfirm('Confirm Import', 'This will import the dumped collections and environments into the current workspace. If the workspace already has data, you will be asked next whether to add to it or replace it. Proceed?'))) return;
                           
                           try {
                             await api.post(`/admin/import/${workspaceId}`, dump);
