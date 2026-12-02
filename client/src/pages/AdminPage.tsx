@@ -835,10 +835,12 @@ export default function AdminPage() {
               <SystemBackupPanel />
             </Section>
 
-            <Section title="Export / Import System Data">
+            <Section title="Export / Import Active Workspace">
               <p className="text-sm text-text-muted mb-4">
-                Exporting data will download a full JSON dump of the current workspace, environments, collections, globals, and system configuration.
-                You can use this file to import the exact state into another Reqspace instance.
+                Export Data downloads a JSON file of the active workspace only: its collections, folders, requests and environments.
+                Secret variable values are left blank. System settings and other workspaces are not included.
+                To export the whole system, use Full System Backup above.
+                The file can be imported into a workspace in another Reqspace instance with the Import button.
               </p>
               <div className="flex gap-4">
                 <button 
