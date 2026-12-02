@@ -835,9 +835,9 @@ export default function AdminPage() {
               <SystemBackupPanel />
             </Section>
 
-            <Section title="Export / Import System Data">
+            <Section title="Export current workspace">
               <p className="text-sm text-text-muted mb-4">
-                Exporting data will download a full JSON dump of the current workspace, environments, collections, globals, and system configuration.
+                Downloads a JSON export of the current workspace: its environments, collections and globals. To export all workspaces, use the Full System Backup panel above.
                 You can use this file to import the exact state into another Reqspace instance.
               </p>
               <div className="flex gap-4">
@@ -850,7 +850,7 @@ export default function AdminPage() {
                   }}
                   className="bg-surface border border-border px-4 py-2 rounded hover:bg-border transition text-sm"
                 >
-                  Export Data
+                  Export current workspace
                 </button>
                 <div className="relative">
                   <input autoComplete="off" 
