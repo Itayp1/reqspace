@@ -38,6 +38,11 @@ const formatXml = (xml: string) => {
   return formatted.trim();
 };
 
+/** Over this a body is not rendered: it is downloaded as a file instead. */
+const AUTO_DOWNLOAD_BYTES = 5 * 1024 * 1024;
+// Outside the component, so switching tabs does not download the same response again.
+const autoDownloaded = new WeakSet<object>();
+
 export const ResponseViewer: React.FC = () => {
   const { activeResponse, activeRequest, isLoading } = useRequestStore();
   const { cookies } = useCookieStore();
@@ -51,7 +56,6 @@ export const ResponseViewer: React.FC = () => {
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const [wordWrap, setWordWrap] = useState<boolean>(false);
-  const [forceRenderLarge, setForceRenderLarge] = useState<boolean>(false);
 
   const requestDomain = useMemo(() => {
     try {
@@ -175,21 +179,23 @@ export const ResponseViewer: React.FC = () => {
     return 'text';
   }, [format, isJson, isHtml, isXml]);
 
-  useEffect(() => {
-    setForceRenderLarge(false);
-  }, [activeRequest?._id, activeRequest?.tabId]);
-
   const notSavedMatch = /^\[Response body not saved to history: ([\d.]+) MB, over the 512 KB limit\]$/.exec(body || '');
   const isNotSavedToHistory = !!notSavedMatch;
   const notSavedSize = notSavedMatch?.[1];
 
-  const isLargeResponse = !!size && size > 5 * 1024 * 1024;
+  const isLargeResponse = !!size && size > AUTO_DOWNLOAD_BYTES;
+
+  useEffect(() => {
+    if (!isLargeResponse || !activeResponse || oversized || autoDownloaded.has(activeResponse)) return;
+    autoDownloaded.add(activeResponse);
+    handleDownload();
+  }, [activeResponse, isLargeResponse, oversized]);
 
   const displayBody = useMemo(() => {
     if (!body) return '';
     if (bodyMode === 'raw') return body;
-    // Skip the parse/prettify until the user opts in to rendering a large body.
-    if (isLargeResponse && !forceRenderLarge) return body;
+    // A large body is never rendered, so don't spend time parsing it.
+    if (isLargeResponse) return '';
 
     if (isJson && (format === 'Auto' || format === 'JSON')) {
       try {
@@ -220,7 +226,7 @@ export const ResponseViewer: React.FC = () => {
     }
 
     return body;
-  }, [body, bodyMode, isJson, isXml, jsonFilter, format, isLargeResponse, forceRenderLarge]);
+  }, [body, bodyMode, isJson, isXml, jsonFilter, format, isLargeResponse]);
 
   if (isLoading) {
     return (
@@ -299,7 +305,7 @@ export const ResponseViewer: React.FC = () => {
         </div>
       </div>
 
-      {activeTab === 'body' && (
+      {activeTab === 'body' && !isLargeResponse && (
         <div className="flex items-center justify-between border-b border-border p-1.5 text-xs">
           <div className="flex space-x-1">
             {(['pretty', 'raw', 'preview'] as BodyMode[]).map((mode) => (
@@ -423,32 +429,17 @@ export const ResponseViewer: React.FC = () => {
                   )}
                 </div>
               </div>
-            ) : isLargeResponse && !forceRenderLarge ? (
+            ) : isLargeResponse ? (
               <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-background text-text">
-                <div role="alert" className="bg-surface p-6 rounded-lg border border-border max-w-md text-center">
-                  <h3 className="text-text font-semibold mb-2 text-lg">Response too large</h3>
-                  <p className="text-sm mb-4">
-                    The response is <strong>{formatSize(size || 0)}</strong>. Rendering large payloads may cause the browser to freeze or crash.
+                <div role="status" data-testid="large-response-saved" className="bg-surface p-6 rounded-lg border border-border max-w-md text-center">
+                  <h3 className="text-text font-semibold mb-2 text-lg">Response downloaded as a file</h3>
+                  <p className="text-sm">
+                    The response is <strong>{formatSize(size || 0)}</strong>, over {formatSize(AUTO_DOWNLOAD_BYTES)}, so it was saved to your downloads instead of being shown.
                   </p>
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    data-testid="large-response-save"
-                    onClick={handleDownload}
-                    className="px-4 py-2 bg-primary-strong hover:opacity-90 text-white rounded text-sm font-medium transition-colors"
-                  >
-                    Save to file
-                  </button>
-                  <button
-                    onClick={() => setForceRenderLarge(true)}
-                    className="px-4 py-2 border border-border hover:bg-surface-hover rounded text-sm font-medium transition-colors"
-                  >
-                    Render Anyway
-                  </button>
-                  </div>
                 </div>
               </div>
             ) : null}
-            {isImage ? (
+            {oversized || isLargeResponse ? null : isImage ? (
               <div className="w-full h-full flex items-center justify-center bg-surface p-4">
                 <img src={`data:${contentType};base64,${activeResponse?.body}`} alt="Response" className="max-w-full max-h-full object-contain shadow-lg" />
               </div>

@@ -211,7 +211,36 @@ test.describe('[I2.1] response Headers tab', () => {
   });
 });
 
-test('a 100MB JSON response shows "too large", keeps the page responsive and saves to a file', async ({ page }) => {
+test('a response over 5MB is downloaded once, with no choice and without rendering it', async ({ page }) => {
+  const big = 'a'.repeat(6 * 1024 * 1024);
+  const srv = http.createServer((_q, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain', 'access-control-allow-origin': '*' });
+    res.end(big);
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  let downloads = 0;
+  page.on('download', () => downloads++);
+  try {
+    await seedRequest(page, 'autosave', `http://127.0.0.1:${(srv.address() as any).port}/big`);
+    const downloading = page.waitForEvent('download', { timeout: 30_000 });
+    await page.getByTestId('request-send-btn').click();
+    expect(statSync(await (await downloading).path()).size).toBe(big.length);
+
+    await expect(page.getByTestId('large-response-saved')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Render Anyway' })).toHaveCount(0);
+    await expect(page.getByTestId('response-body-viewer').locator('.monaco-editor')).toHaveCount(0);
+    // Leaving the body tab and coming back must not download it again.
+    await page.getByTestId('response-tab-headers').click();
+    await page.getByTestId('response-tab-body').click();
+    await expect(page.getByTestId('large-response-saved')).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(downloads).toBe(1);
+  } finally {
+    srv.close();
+  }
+});
+
+test('a 100MB JSON response is saved to a file automatically and keeps the page responsive', async ({ page }) => {
   test.setTimeout(240_000);
   // A real server: Playwright's route.fulfill cannot carry 100MB over its debug pipe.
   const item = JSON.stringify({ id: 1, name: 'x'.repeat(90), tags: ['a', 'b', 'c'] });
@@ -225,18 +254,16 @@ test('a 100MB JSON response shows "too large", keeps the page responsive and sav
 
   try {
     await seedRequest(page, 'bigresp', url);
+    const downloading = page.waitForEvent('download', { timeout: 120_000 });
     await page.getByTestId('request-send-btn').click();
 
-    await expect(page.getByText('Response too large')).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByTestId('large-response-saved')).toBeVisible({ timeout: 120_000 });
     // The main thread must not be frozen by a JSON.parse/stringify of the whole body.
     const t0 = Date.now();
     await page.evaluate(() => new Promise((res) => requestAnimationFrame(() => res(null))));
     expect(Date.now() - t0).toBeLessThan(2000);
 
-    const [download] = await Promise.all([
-      page.waitForEvent('download', { timeout: 60_000 }),
-      page.getByTestId('large-response-save').click(),
-    ]);
+    const download = await downloading;
     expect(statSync(await download.path()).size).toBeGreaterThan(90 * 1024 * 1024);
   } finally {
     srv.close();
