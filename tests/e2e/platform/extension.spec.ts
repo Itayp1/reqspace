@@ -1,6 +1,7 @@
 import { test as base, chromium, expect, API_URL } from '../fixtures';
 import path from 'path';
 import http from 'node:http';
+import { statSync } from 'node:fs';
 import { seedRequest } from '../requests/seed';
 
 const extensionPath = path.join(__dirname, '../../../extension');
@@ -130,3 +131,37 @@ test('a 230 MB response streams through the real extension: stalls at the cap, s
     srv.close();
   }
 });
+
+test('the popup loads without errors, lists the allowed origins and its Test button answers', async ({ context, extensionId, baseURL }) => {
+  await context.route('https://httpbin.org/**', (route: any) => route.fulfill({ status: 200, body: '{}' }));
+  const popup = await context.newPage();
+  const errors: string[] = [];
+  popup.on('pageerror', (e: Error) => errors.push(e.message));
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await expect(popup.locator('#allowedOrigins')).toContainText(new URL(baseURL!).origin);
+  await popup.locator('#testBtn').click();
+  await expect(popup.locator('#testResult')).toContainText('Reachable');
+  await popup.locator('#originInput').fill('https://added.example:8443/path');
+  await popup.locator('#originInput').press('Enter');
+  await expect(popup.locator('#allowedOrigins')).toContainText('https://added.example:8443');
+  expect(errors).toEqual([]);
+});
+
+test('a 6 MB response through the real extension is downloaded automatically', async ({ page }) => {
+  test.setTimeout(120_000);
+  // No CORS header, so only the extension can deliver it.
+  const big = 'a'.repeat(6 * 1024 * 1024);
+  const srv = http.createServer((_q, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(big); });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    await seedRequest(page, 'extauto', `http://127.0.0.1:${(srv.address() as any).port}/big`);
+    const downloading = page.waitForEvent('download', { timeout: 60_000 });
+    await page.getByTestId('request-send-btn').click();
+    expect(statSync(await (await downloading).path()).size).toBe(big.length);
+    await expect(page.getByTestId('large-response-saved')).toBeVisible();
+  } finally {
+    srv.closeAllConnections();
+    srv.close();
+  }
+});
+

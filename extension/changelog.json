@@ -1,5 +1,11 @@
 [
   {
+    "version": "1.1.1",
+    "changes": [
+      "Fixed the popup: the allowed origins list, the Test button and the Options button work again, and an origin can be added from the popup."
+    ]
+  },
+  {
     "version": "1.1.0",
     "changes": [
       "Large responses are streamed to the page in chunks instead of one huge message, so a very big body no longer crashes the tab.",
