@@ -37,6 +37,7 @@ async function init() {
     remove.addEventListener('click', async () => {
       await chrome.storage.local.set({ originAllowlist: (await getList()).filter((o) => o !== origin) });
       init();
+checkPage();
     });
     pill.append(label, remove);
     originsEl.appendChild(pill);
@@ -61,30 +62,39 @@ document.getElementById('originForm').addEventListener('submit', async (e) => {
   if (!list.includes(origin)) await chrome.storage.local.set({ originAllowlist: [...list, origin] });
   input.value = '';
   init();
+checkPage();
 });
 
-// ── Test button ───────────────────────────────────────────────────────────────
+// ── Status of the current tab ─────────────────────────────────────────────────
+async function pageStatus() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const page = await chrome.tabs.sendMessage(tab.id, { type: 'PAGE_STATUS' });
+    if (page?.reqspace) {
+      return page.allowed
+        ? { ok: true, text: '✓ Active on this Reqspace page' }
+        : { ok: false, text: `✗ Reqspace page found, but ${page.origin} is not allowed. Add it above.` };
+    }
+  } catch (e) { /* no content script in this tab (browser page, or opened before the extension was loaded) */ }
+  return { ok: false, text: '✗ No Reqspace page in this tab. If it is Reqspace, refresh the page.' };
+}
+
+async function checkPage() {
+  const status = await pageStatus();
+  const state = status.ok ? 'active' : 'inactive';
+  document.getElementById('statusDot').className = `status-dot ${state}`;
+  const label = document.getElementById('statusLabel');
+  label.className = `status-label ${state}`;
+  label.textContent = status.ok ? 'Active' : 'Not connected';
+  document.getElementById('statusSub').textContent = status.ok ? 'Connected to this Reqspace page' : 'Not connected to the current tab';
+  return status;
+}
+
 document.getElementById('testBtn').addEventListener('click', async () => {
   const resultEl = document.getElementById('testResult');
-  resultEl.style.color = '#a5b4fc';
-  resultEl.textContent = 'Testing…';
-
-  try {
-    // Try to fetch a well-known CORS-restricted endpoint directly
-    const start = Date.now();
-    const res = await fetch('https://httpbin.org/get', { method: 'GET' });
-    const ms = Date.now() - start;
-    if (res.ok) {
-      resultEl.style.color = '#22c55e';
-      resultEl.textContent = `✓ Reachable — ${ms}ms`;
-    } else {
-      resultEl.style.color = '#f59e0b';
-      resultEl.textContent = `⚠ HTTP ${res.status}`;
-    }
-  } catch (e) {
-    resultEl.style.color = '#ef4444';
-    resultEl.textContent = `✗ ${e.message}`;
-  }
+  const status = await checkPage();
+  resultEl.style.color = status.ok ? '#22c55e' : '#f59e0b';
+  resultEl.textContent = status.text;
 });
 
 // ── Options button ────────────────────────────────────────────────────────────
@@ -93,3 +103,4 @@ document.getElementById('optionsBtn').addEventListener('click', () => {
 });
 
 init();
+checkPage();

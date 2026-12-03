@@ -132,19 +132,44 @@ test('a 230 MB response streams through the real extension: stalls at the cap, s
   }
 });
 
-test('the popup loads without errors, lists the allowed origins and its Test button answers', async ({ context, extensionId, baseURL }) => {
-  await context.route('https://httpbin.org/**', (route: any) => route.fulfill({ status: 200, body: '{}' }));
+test('the popup loads without errors, lists the allowed origins and adds one', async ({ context, extensionId, baseURL }) => {
   const popup = await context.newPage();
   const errors: string[] = [];
   popup.on('pageerror', (e: Error) => errors.push(e.message));
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
   await expect(popup.locator('#allowedOrigins')).toContainText(new URL(baseURL!).origin);
-  await popup.locator('#testBtn').click();
-  await expect(popup.locator('#testResult')).toContainText('Reachable');
   await popup.locator('#originInput').fill('https://added.example:8443/path');
   await popup.locator('#originInput').press('Enter');
   await expect(popup.locator('#allowedOrigins')).toContainText('https://added.example:8443');
   expect(errors).toEqual([]);
+});
+
+test('the popup Test button says whether the current tab is a connected Reqspace page', async ({ context, extensionId, page, baseURL }) => {
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  // Click without focusing the popup: like the real popup, it must report on the tab behind it.
+  const testTab = async (tab: any) => {
+    await tab.bringToFront();
+    await popup.evaluate(() => { document.getElementById('testResult')!.textContent = ''; document.getElementById('testBtn')!.click(); });
+  };
+  const result = popup.locator('#testResult');
+
+  await page.goto('/');
+  await testTab(page);
+  await expect(result).toContainText('Active on this Reqspace page');
+  await expect(popup.locator('#statusLabel')).toHaveText('Active');
+
+  const other = await context.newPage();
+  await context.route('https://other.test/**', (route: any) => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>other</p>' }));
+  await other.goto('https://other.test/');
+  await testTab(other);
+  await expect(result).toContainText('No Reqspace page');
+  await expect(popup.locator('#statusLabel')).toHaveText('Not connected');
+
+  await popup.evaluate(() => (globalThis as any).chrome.storage.local.set({ originAllowlist: [] }));
+  await page.reload();
+  await testTab(page);
+  await expect(result).toContainText(`${new URL(baseURL!).origin} is not allowed`);
 });
 
 test('a 6 MB response through the real extension is downloaded automatically', async ({ page }) => {

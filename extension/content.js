@@ -33,9 +33,20 @@ async function addOrigin() {
   pong();
 }
 
+// Only the Reqspace app posts these messages (it pings on load), so seeing one marks the page as Reqspace.
+let isReqspacePage = false;
+
+// The popup's Test button asks about the tab behind it.
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type !== 'PAGE_STATUS') return;
+  isAllowed().then((allowed) => sendResponse({ reqspace: isReqspacePage, allowed, origin: window.location.origin }));
+  return true; // async
+});
+
 window.addEventListener('message', async (event) => {
   if (event.source !== window) return;
   if (!event.data || event.data.source !== 'reqspace-client') return;
+  isReqspacePage = true;
   if (!(await isAllowed())) {
     if (event.data.type === 'REQSPACE_PING') notAllowed();
     if (event.data.type === 'REQSPACE_ADD_ORIGIN') await addOrigin();
