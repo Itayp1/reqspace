@@ -838,7 +838,8 @@ export default function AdminPage() {
             <Section title="Export / Import Active Workspace">
               <p className="text-sm text-text-muted mb-4">
                 Export Data downloads a JSON file of the active workspace only: its collections, folders, requests, and environments.
-                For a full export of the whole system, use Full System Backup above.
+                Values of secret environment variables are left blank in this file.
+                To export the whole system (all workspaces, users and settings), use Full System Backup above; request history is included there only if you tick "Include request history".
                 You can use this file to import the workspace data into another Reqspace instance.
               </p>
               <div className="flex gap-4">
