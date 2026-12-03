@@ -56,7 +56,8 @@ test.describe('Import / Export', () => {
     await settingsTab.click();
     await expandAdminSections(page);
 
-    // Export Data
+    // Export Data: the screen says it covers the active workspace only
+    await expect(page.getByText('Exports the active workspace only')).toBeVisible();
     const downloadPromise = page.waitForEvent('download');
     await page.getByTestId('export-data-btn').click();
     const download = await downloadPromise;
@@ -79,7 +80,7 @@ test.describe('Import / Export', () => {
     // not a native dialog — it opens only after the file's been read, and
     // the POST only fires once the user confirms it.
     await page.getByTestId('import-data-input').setInputFiles(importPath);
-    await expect(page.locator('#confirm-modal-description')).toContainText('This will insert all dumped');
+    await expect(page.locator('#confirm-modal-description')).toContainText('This will import the dumped collections and environments');
 
     // The workspace already has data, so the server asks for an explicit
     // choice: add alongside (append) or replace (overwrite).
