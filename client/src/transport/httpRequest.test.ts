@@ -62,7 +62,7 @@ describe('response size cap (maxBytes)', () => {
     const buffered = r.oversized.chunks.reduce((n: number, c: Buffer) => n + c.length, 0);
     expect(buffered).toBe(1200);
     let rest = 0;
-    await new Promise<void>((done) => { r.oversized.res.on('data', (c: Buffer) => { rest += c.length; }); r.oversized.res.on('end', done); });
+    await new Promise<void>((done) => { r.oversized.res.on('data', (c: Buffer) => { rest += c.length; }); r.oversized.res.on('end', done); r.oversized.res.resume(); });
     srv.close();
     expect(buffered + rest).toBe(1800);
   });

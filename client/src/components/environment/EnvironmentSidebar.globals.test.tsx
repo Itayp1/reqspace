@@ -3,12 +3,17 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ContextMenuProvider } from '../common/ContextMenuProvider';
 
-vi.mock('../../store/environmentStore', () => ({
-  useEnvironmentStore: () => ({
+vi.mock('../../store/environmentStore', () => {
+  const useEnvironmentStore = () => ({
     environments: [],
     setEnvironments: vi.fn(),
-  }),
-}));
+  });
+  useEnvironmentStore.getState = () => ({
+    applyEnvironmentUpserted: vi.fn(),
+    applyEnvironmentDeleted: vi.fn(),
+  });
+  return { useEnvironmentStore };
+});
 
 vi.mock('../../store/requestStore', () => ({
   useRequestStore: () => ({

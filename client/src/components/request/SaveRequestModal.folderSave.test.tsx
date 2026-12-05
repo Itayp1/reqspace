@@ -94,7 +94,7 @@ describe('SaveRequestModal folder save', () => {
       root.render(<SaveRequestModal onClose={() => {}} />);
     });
 
-    const folderRow = Array.from(container.querySelectorAll('div')).find(el => el.textContent === 'Inner Folder');
+    const folderRow = Array.from(container.querySelectorAll('button')).find(el => el.textContent === 'Inner Folder');
     expect(folderRow).toBeTruthy();
     await act(async () => {
       folderRow!.click();
