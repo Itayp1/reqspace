@@ -104,11 +104,32 @@ export function SocketSync() {
       window.dispatchEvent(new CustomEvent('workspace-members-changed', { detail: p.workspaceId })));
     socket.on('workspace:reordered', (payload) => useCollectionStore.getState().applyWorkspaceReordered(payload));
 
-    socket.on('environment:created', (env) => useEnvironmentStore.getState().applyEnvironmentUpserted(env));
+    // The server blanks secret values in environment events, so applying one would wipe the
+    // values this user holds. An event that carries secrets reloads from the API instead,
+    // which answers with the values this user may see.
+    const applyEnvironmentEvent = (env: any) => {
+      if (!env.variables?.some((v: any) => v?.isSecret || v?.type === 'secret')) {
+        useEnvironmentStore.getState().applyEnvironmentUpserted(env);
+        return;
+      }
+      const workspaceId = useAuthStore.getState().activeWorkspace?._id;
+      if (!workspaceId) return;
+      if (env.isGlobal) {
+        api.get(`/workspaces/${workspaceId}/global-environment`)
+          .then((res) => useEnvironmentStore.getState().setGlobalEnvironment({ ...res.data, isGlobal: true }))
+          .catch(() => {});
+      } else {
+        api.get(`/workspaces/${workspaceId}/environments`)
+          .then((res) => useEnvironmentStore.getState().setEnvironments(res.data))
+          .catch(() => {});
+      }
+    };
+
+    socket.on('environment:created', applyEnvironmentEvent);
     socket.on('environment:deleted', (id) => useEnvironmentStore.getState().applyEnvironmentDeleted(id));
 
     socket.on('environment:updated', (updatedEnv: any) => {
-      useEnvironmentStore.getState().applyEnvironmentUpserted(updatedEnv);
+      applyEnvironmentEvent(updatedEnv);
       const requestStore = useRequestStore.getState();
       const tabExists = requestStore.tabs.some(t => t.tabId === updatedEnv._id);
       if (tabExists) {

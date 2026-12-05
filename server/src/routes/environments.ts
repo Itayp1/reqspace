@@ -35,10 +35,14 @@ export function maskSecretVariables(variables: any, role?: string): any {
   });
 }
 
+function blankSecrets<T extends { variables?: any }>(env: T): T {
+  if (!Array.isArray(env.variables)) return env;
+  return { ...env, variables: maskSecretVariables(env.variables, 'viewer') };
+}
+
 function maskSecretsForViewer<T extends { variables?: any }>(env: T, req: AuthRequest): T {
   const role = (req as AuthRequest & { workspaceRole?: string }).workspaceRole;
-  if (role !== 'viewer' || !Array.isArray(env.variables)) return env;
-  return { ...env, variables: maskSecretVariables(env.variables, role) };
+  return role === 'viewer' ? blankSecrets(env) : env;
 }
 
 // "X (Copy)", then "X (Copy 2)", ... so repeated copies into one workspace stay distinguishable.
@@ -76,7 +80,7 @@ router.put('/workspaces/:workspaceId/global-environment', validate(schemas.updat
   async (req: AuthRequest, res: Response) => {
     const global = await EnvironmentRepository.upsertGlobal(req.params.workspaceId, req.body.variables);
     logAudit(String(req.user!._id), 'environment.global.update', { targetType: 'Workspace', targetId: req.params.workspaceId });
-    emitToWorkspace(req.params.workspaceId, 'environment:updated', { ...global, isGlobal: true });
+    emitToWorkspace(req.params.workspaceId, 'environment:updated', { ...blankSecrets(global), isGlobal: true });
     return res.json(global);
   }
 );
@@ -90,7 +94,7 @@ router.post('/workspaces/:workspaceId/environments', validate(schemas.createEnvi
       createdBy: req.user!._id
     });
     logAudit(String(req.user!._id), 'environment.create', { targetType: 'Workspace', targetId: req.params.workspaceId, details: { environmentId: env._id, name: env.name } });
-    emitToWorkspace(req.params.workspaceId, 'environment:created', env);
+    emitToWorkspace(req.params.workspaceId, 'environment:created', blankSecrets(env));
     return res.status(201).json(env);
   }
 );
@@ -101,7 +105,7 @@ router.put('/environments/:id', validate(schemas.updateEnvironmentSchema),
     const env = await EnvironmentRepository.update(req.params.id, req.body);
     if (!env) return res.status(404).json({ message: 'Not found' });
     logAudit(String(req.user!._id), 'environment.update', { targetType: 'Workspace', targetId: req.params.workspaceId, details: { environmentId: req.params.id, name: env.name } });
-    emitToWorkspace(req.params.workspaceId, 'environment:updated', env);
+    emitToWorkspace(req.params.workspaceId, 'environment:updated', blankSecrets(env));
     return res.json(env);
   }
 );
@@ -128,7 +132,7 @@ router.post('/environments/:id/duplicate', validate(schemas.duplicateEnvironment
       variables: maskSecretsForViewer(source, req).variables || [],
       createdBy: String(req.user!._id),
     });
-    emitToWorkspace(targetWorkspaceId, 'environment:created', env);
+    emitToWorkspace(targetWorkspaceId, 'environment:created', blankSecrets(env));
     return res.status(201).json(env);
   }
 );
