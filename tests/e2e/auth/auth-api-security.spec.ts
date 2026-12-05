@@ -174,6 +174,36 @@ test.describe('Auth account flows and login rate limit (API)', () => {
       }
       expect(blocked, 'rotating XFF must not reset the limit').toBe(true);
     });
+
+    test('[SEC16] a stranger\'s failed logins do not lock out a device that logged in before', async () => {
+      const { ctx: owner, email } = await newUser('s16');
+      const password = 'password123';
+
+      // The owner logs in from their own device: it gets the rs_device cookie.
+      const ownerLogin = await owner.post('/api/auth/login', { data: { email, password } });
+      expect(ownerLogin.status()).toBe(200);
+
+      // A stranger (no cookies) guesses 20 wrong passwords for that email.
+      const stranger = await anon();
+      for (let i = 0; i < 20; i++) {
+        const res = await stranger.post('/api/auth/login', { data: { email, password: `wrong-${i}` } });
+        expect(res.status(), `wrong password #${i + 1}`).toBe(401);
+      }
+      expect((await stranger.post('/api/auth/login', { data: { email, password } })).status(),
+        'the stranger is locked out').toBe(429);
+
+      // The owner's known device is not locked out by the stranger's failures.
+      expect((await owner.post('/api/auth/login', { data: { email, password } })).status(),
+        'the known device still logs in').toBe(200);
+
+      // A forged rs_device value does not earn the exemption.
+      const forged = await pwRequest.newContext({
+        baseURL: API_URL,
+        extraHTTPHeaders: { 'X-Forwarded-For': ip(), Cookie: 'rs_device=forged-value' },
+      });
+      expect((await forged.post('/api/auth/login', { data: { email, password } })).status(),
+        'a forged device cookie stays limited').toBe(429);
+    });
   });
 
 });

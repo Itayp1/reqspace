@@ -11,6 +11,7 @@ import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, 
 import { logAudit } from '../repositories/AuditLogRepository';
 import { rateLimit } from '../middleware/rateLimit';
 import { noteRouteError } from '../utils/errorReporter';
+import { getJwtSecret } from '../utils/secrets';
 import { fetchIdentity, isOAuthProvider, configKey, OAuthProviderId, OAUTH_PROVIDERS, missingOAuthFields, allowedRedirectUris } from '../utils/oauthProviders';
 
 const router = Router();
@@ -104,6 +105,21 @@ const FAILED_LOGIN_MAX = 20;
 const FAILED_LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const failedLogins = new Map<string, { count: number; resetAt: number }>();
 function loginKey(email: unknown) { return String(email ?? '').trim().toLowerCase(); }
+// SEC16: a device that logged in before gets its own counter, so a stranger's failures
+// for the same email can't lock it out. The cookie is an HMAC, so it can't be forged.
+const DEVICE_COOKIE = 'rs_device';
+const DEVICE_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+function deviceToken(key: string): string | null {
+  const secret = getJwtSecret();
+  return secret ? crypto.createHmac('sha256', secret).update('device:' + key).digest('hex') : null;
+}
+function isKnownDevice(req: Request, key: string): boolean {
+  const given = req.cookies?.[DEVICE_COOKIE];
+  const expected = deviceToken(key);
+  if (typeof given !== 'string' || !expected) return false;
+  const a = Buffer.from(given), b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 function loginBlocked(key: string) {
   const f = failedLogins.get(key);
   if (f && f.resetAt <= Date.now()) { failedLogins.delete(key); return false; }
@@ -127,13 +143,14 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
   }
 
   const lk = loginKey(email);
-  if (loginBlocked(lk)) {
+  const fk = isKnownDevice(req, lk) ? 'device:' + lk : lk;
+  if (loginBlocked(fk)) {
     return res.status(429).json({ message: 'Too many login attempts — please try again later.' });
   }
 
   const user = await UserRepository.findByEmail(email);
   if (!user || !user.passwordHash) {
-    noteLoginFailure(lk);
+    noteLoginFailure(fk);
     return res.status(401).json({ message: 'Invalid credentials' });
   }
 
@@ -144,11 +161,11 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
 
   const valid = await bcrypt.compare(password, user.passwordHash);
   if (!valid) {
-    noteLoginFailure(lk);
+    noteLoginFailure(fk);
     await logAudit(user._id as any, 'auth.login_failed', { ip: req.ip, details: { reason: 'bad_password' } });
     return res.status(401).json({ message: 'Invalid credentials' });
   }
-  failedLogins.delete(lk);
+  failedLogins.delete(fk);
 
   if (user.isSuperAdmin && adminLoginDisabled(config)) {
     await logAudit(user._id as any, 'auth.login_failed', { ip: req.ip, details: { reason: 'admin_login_disabled' } });
@@ -161,6 +178,8 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
   const ttlDays = config?.auth.jwtTtlDays ?? 7;
   const token = signToken(String(user._id), ttlDays, user.tokenVersion ?? 0);
   setCookieToken(res, token, ttlDays);
+  const device = deviceToken(lk);
+  if (device) res.cookie(DEVICE_COOKIE, device, { httpOnly: true, secure: cookieSecure(), sameSite: 'lax', path: '/api/auth', maxAge: DEVICE_MAX_AGE_MS });
 
   return res.json({
     user: {
