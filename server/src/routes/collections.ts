@@ -324,6 +324,10 @@ router.get('/collections/:collectionId/requests', checkPermission('collection', 
   let requests;
   if (req.query.folderId !== undefined) {
     const folderId = req.query.folderId === 'null' ? null : String(req.query.folderId);
+    if (folderId !== null) {
+      const folder = await FolderRepository.findById(folderId);
+      if (!folder || folder.collectionId !== req.params.collectionId) return res.status(404).json({ message: 'Folder not found' });
+    }
     requests = folderId === null
       ? (await RequestRepository.findByCollection(req.params.collectionId)).filter(r => r.folderId === null)
       : await RequestRepository.findByFolder(folderId);
