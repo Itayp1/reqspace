@@ -35,6 +35,24 @@ test.describe('extension download', () => {
       expect(buf.subarray(zipStart, zipStart + 4).toString('hex')).toBe('504b0304');
       expect(buf.includes(Buffer.from('manifest.json'))).toBeTruthy();
     });
+
+    test('SEC17 the signed .crx download is rate limited per IP @ratelimit', async () => {
+      test.skip(process.env.DISABLE_RATE_LIMIT === 'true', 'needs the limiters on: DISABLE_RATE_LIMIT=false npx playwright test -g @ratelimit');
+      const randomIp = () => `10.${230 + Math.floor(Math.random() * 20)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
+      const ip = randomIp();
+      const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip } });
+      const first = await ctx.get('/extension/reqspace-transport.crx');
+      expect(first.status()).toBe(200);
+      let limited = false;
+      for (let i = 0; i < 24 && !limited; i++) {
+        const res = await ctx.get('/extension/reqspace-transport.crx');
+        if (res.status() === 429) limited = true;
+      }
+      expect(limited, 'more than 20 .crx downloads per minute from one IP must get 429').toBe(true);
+
+      const other = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': randomIp() } });
+      expect((await other.get('/extension/reqspace-transport.crx')).status(), 'another IP is not affected').toBe(200);
+    });
   });
 
   test.describe('extension crx zip download', () => {

@@ -393,6 +393,8 @@ app.use('/api', forksRouter);
 // Chrome no longer allows installing a self-hosted .crx outside the Web Store.
 const extensionZipPath = path.resolve(__dirname, '../../reqspace-transport.zip');
 const extensionDirPath = path.resolve(__dirname, '../../extension');
+// SEC17: every .zip/.crx download zips (and signs) the package, so cap them per IP.
+const extensionDownloadLimiter = rateLimit({ windowMs: 60_000, max: 20, message: 'Too many extension downloads - please try again later.' });
 // The installed extension compares its version with this one (newest first changelog, public like the zip).
 app.get('/extension/version.json', (_req, res) => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -407,7 +409,7 @@ app.get('/extension/version.json', (_req, res) => {
     return res.status(404).json({ error: 'The browser extension package is not available on this server' });
   }
 });
-app.get('/extension/reqspace-transport.zip', (_req, res) => {
+app.get('/extension/reqspace-transport.zip', extensionDownloadLimiter, (_req, res) => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const fs = require('fs');
   // Production/Docker ship a prebuilt zip; in dev/Electron, zip the extension folder on the fly.
@@ -420,7 +422,7 @@ app.get('/extension/reqspace-transport.zip', (_req, res) => {
 });
 
 // Signed CRX3 built from the same zip; the key persists next to the DB so the extension ID stays stable.
-app.get(['/extension/reqspace-transport.crx', '/extension/reqspace-transport-crx.zip'], async (req, res) => {
+app.get(['/extension/reqspace-transport.crx', '/extension/reqspace-transport-crx.zip'], extensionDownloadLimiter, async (req, res) => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const fs = require('fs');
   const hasDir = fs.existsSync(path.join(extensionDirPath, 'manifest.json'));
