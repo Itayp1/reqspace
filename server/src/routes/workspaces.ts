@@ -90,10 +90,17 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
     const { SqlUser } = await import('../db/sql-models');
     const users = await SqlUser.findAll({ where: { id: userIds }, attributes: ['id', 'name', 'email'], raw: true });
     const userMap = new Map(users.map((u: any) => [u.id, u]));
+    // Emails are for owners and super admins only; everyone else sees names.
+    const seeEmails = !!req.user?.isSuperAdmin || (req as AuthRequest & { workspaceRole?: UserRole }).workspaceRole === 'owner';
 
     const enriched = logs.map(l => {
       const u = userMap.get(String(l.userId));
-      return { ...l, userId: u ? { _id: u.id, name: u.name, email: u.email } : l.userId };
+      const entry: any = { ...l, userId: u ? { _id: u.id, name: u.name, email: seeEmails ? u.email : undefined } : l.userId };
+      if (!seeEmails && entry.details && typeof entry.details === 'object') {
+        const { email: _email, ...details } = entry.details;
+        entry.details = details;
+      }
+      return entry;
     });
     res.json(enriched);
   } catch (err) {

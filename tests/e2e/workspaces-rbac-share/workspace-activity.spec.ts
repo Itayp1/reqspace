@@ -72,4 +72,24 @@ test.describe('Workspace activity API', () => {
     expect(second).toHaveLength(1);
     expect(second[0]._id ?? second[0].id).not.toBe(first[0]._id ?? first[0].id);
   });
+
+  test('[SEC13] a viewer sees no member emails in the activity log, the owner still does', async () => {
+    const owner = await makeUser('sec13o');
+    const viewer = await makeUser('sec13v');
+    const wsId = await makeWorkspace(owner.ctx);
+    await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } });
+    await viewer.ctx.get('/api/workspaces'); // the pending invite becomes a membership
+    await owner.ctx.put(`/api/workspaces/${wsId}/members/${viewer.id}`, { data: { role: 'editor' } });
+
+    const viewerRes = await viewer.ctx.get(`/api/workspaces/${wsId}/activity`);
+    expect(viewerRes.ok()).toBeTruthy();
+    const viewerText = await viewerRes.text();
+    const viewerLog: any[] = JSON.parse(viewerText);
+    expect(viewerLog.some((l) => l.userId?.name)).toBe(true); // names are still shown
+    expect(viewerText).not.toContain(owner.email);
+    expect(viewerText).not.toContain(viewer.email);
+
+    const ownerText = await (await owner.ctx.get(`/api/workspaces/${wsId}/activity`)).text();
+    expect(ownerText).toContain(owner.email);
+  });
 });
