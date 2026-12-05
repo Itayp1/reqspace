@@ -208,7 +208,12 @@ router.post('/import/wsdl', validate(schemas.importWsdlSchema), requireWorkspace
     const source = path.join(tmpDir, 'service.wsdl');
     fs.writeFileSync(source, wsdlText);
 
-    const client = await soap.createClientAsync(source);
+    // soap would otherwise follow xsd:import/include locations to http URLs and local files.
+    const client = await soap.createClientAsync(source, {
+      wsdl_options: {
+        overrideImportLocation: () => { throw new Error('External WSDL/XSD imports are not allowed'); },
+      },
+    });
     const description = client.describe();
     
     // Create Collection
