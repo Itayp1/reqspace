@@ -148,16 +148,21 @@ io.on('connection', (socket) => {
   });
 
   socket.on('leave:workspace', (workspaceId: string) => {
+    if (typeof workspaceId !== 'string') return;
     authorizedWorkspaces.delete(workspaceId);
     socket.leave('workspace:' + workspaceId);
   });
 
-  socket.on('presence:open', ({ workspaceId, requestId, user }) => {
-    if (!socket.rooms.has('workspace:' + workspaceId)) return;
+  socket.on('presence:open', (payload) => {
+    if (!payload || typeof payload !== 'object') return;
+    const { workspaceId, requestId, user } = payload;
+    if (typeof workspaceId !== 'string' || !socket.rooms.has('workspace:' + workspaceId)) return;
     socket.to('workspace:' + workspaceId).emit('presence:open', { requestId, user });
   });
-  socket.on('presence:close', ({ workspaceId, requestId, user }) => {
-    if (!socket.rooms.has('workspace:' + workspaceId)) return;
+  socket.on('presence:close', (payload) => {
+    if (!payload || typeof payload !== 'object') return;
+    const { workspaceId, requestId, user } = payload;
+    if (typeof workspaceId !== 'string' || !socket.rooms.has('workspace:' + workspaceId)) return;
     socket.to('workspace:' + workspaceId).emit('presence:close', { requestId, user });
   });
 });
