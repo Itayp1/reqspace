@@ -409,7 +409,7 @@ test.describe('extension streaming transport', () => {
     await expect(page.getByTestId('oversized-response')).toBeVisible({ timeout: 120_000 });
     await page.getByTestId('oversized-discard').click();
     await expect(page.getByTestId('oversized-result')).toContainText('Discarded');
-    expect(await page.evaluate(() => (window as any).__ext.cancelled)).toBe(true);
+    await expect.poll(() => page.evaluate(() => (window as any).__ext.cancelled)).toBe(true);
   });
 });
 
