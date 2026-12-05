@@ -3,7 +3,7 @@ FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-# Build dependencies for native modules (better-sqlite3, sqlite3, bcrypt).
+# Build dependencies for native modules (sqlite3; better-sqlite3 is test-only).
 RUN apk add --no-cache python3 make g++ zip && corepack enable
 
 # Install with the lockfile (reproducible) before copying source, so the
