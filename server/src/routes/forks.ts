@@ -35,6 +35,7 @@ import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
+import { UserRepository } from '../repositories/UserRepository';
 import { SqlCollectionFork, SqlForkItemHash, SqlEnvironment } from '../db/sql-models';
 import { emitToWorkspace } from '../socketUtils';
 import { createHash } from 'crypto';
@@ -342,6 +343,17 @@ export function syncForksOfCollection(sourceCollectionId: string): Promise<void>
   return run;
 }
 
+// Whether the owner of the fork's workspace can still read the source
+// workspace (or is a superadmin). Checked on every sync, not only at fork time.
+async function forkOwnerCanReadSource(forkedWorkspaceId: string, sourceWorkspaceId: string): Promise<boolean> {
+  const forkWs = await WorkspaceRepository.findById(forkedWorkspaceId);
+  if (!forkWs) return false;
+  const owner = await UserRepository.findById(String(forkWs.ownerId));
+  if (!owner) return false;
+  if (owner.isSuperAdmin) return true;
+  return (await getUserWorkspaceRole(String(owner._id), sourceWorkspaceId)) !== null;
+}
+
 async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void> {
   const forks = await SqlCollectionFork.findAll({ where: { sourceCollectionId } });
   if (forks.length === 0) return;
@@ -378,6 +390,9 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
       // Load forked collection
       const forkedCol = await CollectionRepository.findById(forkedColId);
       if (!forkedCol) continue;
+      // The fork owner lost access to the source (e.g. was removed from it):
+      // stop syncing so new source content, secrets included, does not reach them.
+      if (!(await forkOwnerCanReadSource(forkedCol.workspaceId, sourceCol.workspaceId))) continue;
 
       const forkedFolders = await FolderRepository.findByCollection(forkedColId);
       const forkedRequests = await RequestRepository.findByCollection(forkedColId);
