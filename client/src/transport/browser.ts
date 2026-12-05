@@ -105,6 +105,7 @@ export class BrowserTransport implements Transport {
     const fetchOptions: RequestInit = {
       method: req.method.toUpperCase(),
       headers,
+      credentials: 'omit', // scripts reach this via pm.sendRequest: never send the viewer's cookie
     };
     
     if (!['GET', 'HEAD'].includes(req.method.toUpperCase()) && req.body !== undefined) {

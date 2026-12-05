@@ -438,6 +438,11 @@ const clientDistPath = process.env.CLIENT_DIST_PATH
   ? path.resolve(__dirname, '..', process.env.CLIENT_DIST_PATH)
   : path.resolve(__dirname, '../../client/dist');
 
+// The script sandbox worker (built as assets/worker-*.js) gets the same CSP as the dev server; it is appended, helmet's header stays.
+app.use((req, res, next) => {
+  if (/assets[\\/]worker-.*\.js$/.test(req.path)) res.append('Content-Security-Policy', "connect-src 'none'; worker-src 'none'");
+  next();
+});
 app.use(express.static(clientDistPath));
 app.get('*', (_req, res) => {
   res.sendFile(path.join(clientDistPath, 'index.html'));

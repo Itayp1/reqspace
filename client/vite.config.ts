@@ -12,6 +12,18 @@ logger.error = (msg, options) => {
   logError(msg, options);
 };
 
+// The script sandbox worker must not reach the API (its cookie-bearing fetch); pm.sendRequest is the only way out.
+const SANDBOX_CSP = "connect-src 'none'; worker-src 'none'";
+const sandboxCspMiddleware = (req: any, res: any, next: () => void) => {
+  if (req.url?.includes('sandbox/worker')) res.setHeader('Content-Security-Policy', SANDBOX_CSP);
+  next();
+};
+const sandboxCsp = {
+  name: 'sandbox-csp',
+  configureServer(server: any) { server.middlewares.use(sandboxCspMiddleware); },
+  configurePreviewServer(server: any) { server.middlewares.use(sandboxCspMiddleware); },
+};
+
 // Unique per build: baked into the bundle and written to dist/version.json, which the server announces over the socket.
 const BUILD_ID = String(Date.now());
 
@@ -26,6 +38,7 @@ export default defineConfig({
   plugins: [
     tailwindcss(),
     react(),
+    sandboxCsp,
     {
       name: 'version-file',
       apply: 'build',
