@@ -7,7 +7,7 @@ export const requestAuthSchema = z.object({
   header: z.object({ key: z.string(), value: z.string() }).optional(),
   apikey: z.object({ key: z.string(), value: z.string(), in: z.enum(['header', 'query']) }).optional(),
   ntlm: z.object({ username: z.string().optional(), password: z.string().optional(), domain: z.string().optional(), workstation: z.string().optional() }).optional(),
-  oauth2: z.record(z.any()).optional()
+  oauth2: z.record(z.string(), z.any()).optional()
 }).strict();
 
 export const createCollectionSchema = z.object({
@@ -79,7 +79,7 @@ export const requestSettingsSchema = z.object({
   verifySsl: z.boolean().optional(),
   timeout: z.number().int().min(0).max(3600000).optional(),
   encodeUrl: z.boolean().optional(),
-  connection: z.record(z.any()).optional()
+  connection: z.record(z.string(), z.any()).optional()
 }).strict();
 
 export const createRequestSchema = z.object({

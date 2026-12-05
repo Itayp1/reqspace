@@ -56,7 +56,7 @@ export const updateSettingsSchema = z.object({
   proxyPassword: z.string().max(512).optional(),
   saveHistory: z.boolean().optional(),
   sendCookies: z.boolean().optional(),
-  shortcuts: z.record(z.string().max(64)).optional(),
+  shortcuts: z.record(z.string(), z.string().max(64)).optional(),
   // Sidebar collection order per workspace id.
   collectionSort: z.record(z.string().max(36), z.enum(['manual', 'created', 'updated', 'name'])).optional(),
   // Pinned sidebar collection ids per workspace id.

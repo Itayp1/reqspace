@@ -124,7 +124,7 @@ export const testSmtpSchema = z.object({
   fromAddress: z.string().optional(),
 }).strict();
 
-export const importDumpSchema = z.record(z.any()); // passthrough because multer adds fields
+export const importDumpSchema = z.record(z.string(), z.any()); // passthrough because multer adds fields
 
 export const systemExportSchema = z.object({
   password: z.string().min(8).max(256),

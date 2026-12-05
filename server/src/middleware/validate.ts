@@ -1,14 +1,14 @@
 import { Request, Response, NextFunction, RequestHandler } from 'express';
-import { ZodTypeAny } from 'zod';
+import { z, ZodTypeAny } from 'zod';
 import { noteRouteError } from '../utils/errorReporter';
 
 export function validate(schema: ZodTypeAny): RequestHandler {
   return function validateMiddleware(req: Request, res: Response, next: NextFunction) {
     try {
       // only strict() if it's an object schema, else just parse
-      const isObject = schema.constructor.name === 'ZodObject';
+      const isObject = schema instanceof z.ZodObject;
       // An explicit .passthrough() schema is respected; everything else is forced strict.
-      const passthrough = isObject && (schema as any)._def?.unknownKeys === 'passthrough';
+      const passthrough = isObject && (schema as any).def.catchall?.def.type === 'unknown';
       const parsed = isObject && !passthrough ? (schema as any).strict().safeParse(req.body) : schema.safeParse(req.body);
       if (!parsed.success) {
         return res.status(400).json({ 
