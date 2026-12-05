@@ -9,9 +9,7 @@ async function makeUserWithEmail(email: string) {
   const ctx = await newCtx();
   const reg = await ctx.post('/api/auth/register', { data: { name: 'sec08 invitee', email, password: PASSWORD } });
   expect(reg.ok(), 'register').toBeTruthy();
-  const login = await ctx.post('/api/auth/login', { data: { email, password: PASSWORD } });
-  expect(login.ok(), 'login').toBeTruthy();
-  const { user } = await login.json();
+  const { user } = await reg.json();
   return { ctx, email, id: user.id as string };
 }
 
@@ -27,6 +25,7 @@ test.describe('SEC08: invites created by a removed or demoted owner', () => {
     await second.ctx.get('/api/workspaces');
     const { token } = await createLink(second.ctx, ws, { role: 'owner' });
     const pendingEmail = `sec08_pending_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
+    const pending = await makeUserWithEmail(pendingEmail); // registered before the invite (SEC15); its first authenticated request comes later
     expect((await second.ctx.post(`/api/workspaces/${ws}/members`, { data: { email: pendingEmail, role: 'editor' } })).status()).toBe(201);
 
     // First owner removes the second owner.
@@ -40,7 +39,6 @@ test.describe('SEC08: invites created by a removed or demoted owner', () => {
     expect((await members(owner.ctx, ws)).some(m => m.userId._id === joiner.id)).toBe(false);
 
     // The pending email invite from the removed owner does not turn into a membership.
-    const pending = await makeUserWithEmail(pendingEmail);
     await pending.ctx.get('/api/workspaces');
     expect((await members(owner.ctx, ws)).some(m => m.userId._id === pending.id)).toBe(false);
   });
@@ -55,6 +53,7 @@ test.describe('SEC08: invites created by a removed or demoted owner', () => {
     await second.ctx.get('/api/workspaces');
     const { token } = await createLink(second.ctx, ws, { role: 'editor' });
     const pendingEmail = `sec08_dem_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
+    const pending = await makeUserWithEmail(pendingEmail); // registered before the invite (SEC15); its first authenticated request comes later
     expect((await second.ctx.post(`/api/workspaces/${ws}/members`, { data: { email: pendingEmail, role: 'editor' } })).status()).toBe(201);
 
     // First owner demotes the second owner to viewer.
@@ -64,7 +63,6 @@ test.describe('SEC08: invites created by a removed or demoted owner', () => {
     expect((await joiner.ctx.post(`/api/invite-links/${token}/accept`)).status()).toBe(410);
     expect((await members(owner.ctx, ws)).some(m => m.userId._id === joiner.id)).toBe(false);
 
-    const pending = await makeUserWithEmail(pendingEmail);
     await pending.ctx.get('/api/workspaces');
     expect((await members(owner.ctx, ws)).some(m => m.userId._id === pending.id)).toBe(false);
   });
@@ -80,8 +78,8 @@ test.describe('SEC08: invites created by a removed or demoted owner', () => {
     expect((await members(owner.ctx, ws)).find(m => m.userId._id === joiner.id)?.role).toBe('editor');
 
     const pendingEmail = `sec08_ok_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
+    const pending = await makeUserWithEmail(pendingEmail); // registered before the invite (SEC15); its first authenticated request comes later
     expect((await owner.ctx.post(`/api/workspaces/${ws}/members`, { data: { email: pendingEmail, role: 'viewer' } })).status()).toBe(201);
-    const pending = await makeUserWithEmail(pendingEmail);
     await pending.ctx.get('/api/workspaces');
     expect((await members(owner.ctx, ws)).find(m => m.userId._id === pending.id)?.role).toBe('viewer');
   });

@@ -79,43 +79,47 @@ export const io = new SocketIOServer(server, {
  * Verifies the socket's auth cookie against the DB, the same way the HTTP auth does
  * (active status and matching tokenVersion, so logout / password change revoke it).
  * `revoked` is true only when a validly signed token was rejected (SEC12).
+ * Throws when the DB lookup fails, so a transient error never counts as a verdict.
  */
 async function checkSocketAuth(socket: import('socket.io').Socket): Promise<{ userId: string | null; revoked: boolean }> {
+  const anonymous = { userId: null, revoked: false };
+  const token = socket.handshake.headers.cookie
+    ?.split(';')
+    .map(part => part.trim())
+    .find(part => part.startsWith('token='))
+    ?.slice('token='.length);
+  const secret = getJwtSecret();
+  if (!token || !secret) return anonymous;
+  let payload: jwt.JwtPayload;
   try {
-    const cookieHeader = socket.handshake.headers.cookie;
-    if (!cookieHeader) return { userId: null, revoked: false };
-    const token = cookieHeader
-      .split(';')
-      .map(part => part.trim())
-      .find(part => part.startsWith('token='))
-      ?.slice('token='.length);
-    if (!token) return { userId: null, revoked: false };
-    const secret = getJwtSecret();
-    if (!secret) return { userId: null, revoked: false };
-    const payload = jwt.verify(token, secret) as jwt.JwtPayload;
-    if (!payload.sub) return { userId: null, revoked: false };
-    const user = await UserRepository.findById(String(payload.sub));
-    if (!user || user.status !== 'active' || (payload.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
-      return { userId: null, revoked: true };
-    }
-    return { userId: String(payload.sub), revoked: false };
+    payload = jwt.verify(token, secret) as jwt.JwtPayload;
   } catch {
-    return { userId: null, revoked: false };
+    return anonymous;
   }
+  if (!payload.sub) return anonymous;
+  const user = await UserRepository.findById(String(payload.sub));
+  if (!user || user.status !== 'active' || (payload.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
+    return { userId: null, revoked: true };
+  }
+  return { userId: String(payload.sub), revoked: false };
 }
 
 import { workspaceRoleCache, superAdminCache } from './utils/cache';
 
 // A socket with no cookie still connects (anonymous); a revoked token is refused in the connection handler.
 io.use(async (socket, next) => {
-  const { userId, revoked } = await checkSocketAuth(socket);
-  socket.data.userId = userId;
-  socket.data.revoked = revoked;
+  try {
+    Object.assign(socket.data, await checkSocketAuth(socket));
+  } catch {
+    socket.data.retry = true;
+  }
   next();
 });
 
 io.on('connection', (socket) => {
   if (socket.data.revoked) { socket.disconnect(true); return; }
+  // The user could not be loaded: drop the transport only, so the client reconnects on its own.
+  if (socket.data.retry) { socket.conn.close(); return; }
   const userId = socket.data.userId;
   // Per-user room: lets the server push user-targeted events (e.g. workspace
   // access revoked) to every tab/device of that user.
@@ -125,19 +129,13 @@ io.on('connection', (socket) => {
     const { buildId } = JSON.parse(require('fs').readFileSync(path.join(clientDistPath, 'version.json'), 'utf8'));
     if (buildId) socket.emit('version', { buildId });
   } catch { /* no version.json (dev / old build) */ }
-  // A suspended (or deleted) user must not be able to (re)open a live socket (A9.3).
-  if (userId) {
-    UserRepository.findById(userId)
-      .then((u) => { if (!u || u.status !== 'active') socket.disconnect(true); })
-      .catch(() => {});
-  }
   const MAX_ROOMS = 50;
 
   const authorizedWorkspaces = new Set<string>();
   // Periodic token check
   const tokenInterval = setInterval(async () => {
-    const { userId: currentUserId } = await checkSocketAuth(socket);
-    if (!currentUserId || currentUserId !== userId) {
+    const check = await checkSocketAuth(socket).catch(() => null);
+    if (check && (!check.userId || check.userId !== userId)) {
       socket.disconnect(true);
     }
   }, 60000);
