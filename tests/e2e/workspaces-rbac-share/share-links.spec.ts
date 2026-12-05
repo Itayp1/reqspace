@@ -36,9 +36,9 @@ test.describe('Share Links', () => {
     // Add Test Script
     await page.getByTestId('req-tab-tests').click();
     await page.getByTestId('monaco-editor-container').locator('.monaco-editor').first().click();
-    await page.keyboard.press('Control+A');
+    await page.keyboard.press('ControlOrMeta+A');
     await page.evaluate((text) => navigator.clipboard.writeText(text), 'pm.test("leak", function() { pm.expect(1).to.eql(1); });');
-    await page.keyboard.press('Control+V');
+    await page.keyboard.press('ControlOrMeta+V');
     
     await expect(page.locator('.view-lines')).toContainText('leak');
 

@@ -255,7 +255,7 @@ test.describe('Admin settings that change the saved config', () => {
     await box.click();
     await expect(box).toBeChecked({ checked: !before });
     await page.getByTestId('admin-dashboard-title').click(); // focus off the checkbox
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await expect(box).toBeChecked({ checked: before });
     await page.keyboard.press('Control+s');
     await expect(page.getByText('Config saved')).toBeVisible();

@@ -49,9 +49,9 @@ test.describe('Script Execution', () => {
     await page.getByTestId('req-tab-pre-request-script').click();
     await page.getByTestId('monaco-editor-container').locator('.monaco-editor').first().click();
     
-    await page.keyboard.press('Control+A');
+    await page.keyboard.press('ControlOrMeta+A');
     await page.evaluate((text) => navigator.clipboard.writeText(text), 'pm.environment.set("myvar", "123");');
-    await page.keyboard.press('Control+V');
+    await page.keyboard.press('ControlOrMeta+V');
 
     // 5. Send Request
     await page.getByTestId('request-send-btn').click();
@@ -81,9 +81,9 @@ test.describe('Script Execution', () => {
     await page.getByTestId('req-tab-tests').click();
     await page.getByTestId('monaco-editor-container').locator('.monaco-editor').first().click();
     
-    await page.keyboard.press('Control+A');
+    await page.keyboard.press('ControlOrMeta+A');
     await page.evaluate((text) => navigator.clipboard.writeText(text), 'pm.test("Should fail", function() { pm.expect(1).to.eql(2); });\npm.test("Should pass", function() { pm.expect(1).to.eql(1); });');
-    await page.keyboard.press('Control+V');
+    await page.keyboard.press('ControlOrMeta+V');
 
     // 3. Send Request
     await page.getByTestId('request-send-btn').click();
@@ -114,9 +114,9 @@ test.describe('Script Execution', () => {
     await page.getByTestId('req-tab-pre-request-script').click();
     await page.getByTestId('monaco-editor-container').locator('.monaco-editor').first().click();
     
-    await page.keyboard.press('Control+A');
+    await page.keyboard.press('ControlOrMeta+A');
     await page.evaluate((text) => navigator.clipboard.writeText(text), `pm.sendRequest('https://httpbin.org/status/201', function (err, res) { pm.globals.set("sr_code", res.code); });`);
-    await page.keyboard.press('Control+V');
+    await page.keyboard.press('ControlOrMeta+V');
 
     // We need to wait for sendRequest to finish before the main request is sent.
     await page.getByTestId('request-send-btn').click();
@@ -139,17 +139,17 @@ test.describe('Script Execution', () => {
     await page.getByTestId('req-tab-pre-request-script').click();
     await page.getByTestId('monaco-editor-container').locator('.monaco-editor').first().click();
     
-    await page.keyboard.press('Control+A');
+    await page.keyboard.press('ControlOrMeta+A');
     await page.evaluate((text) => navigator.clipboard.writeText(text), 'var my_isolated_var = "hello";');
-    await page.keyboard.press('Control+V');
+    await page.keyboard.press('ControlOrMeta+V');
 
     // Test script trying to access it
     await page.getByTestId('req-tab-tests').click();
     await page.getByTestId('monaco-editor-container').locator('.monaco-editor').first().click();
     
-    await page.keyboard.press('Control+A');
+    await page.keyboard.press('ControlOrMeta+A');
     await page.evaluate((text) => navigator.clipboard.writeText(text), 'pm.test("Isolated var is undefined", function() { pm.expect(typeof my_isolated_var).to.eql("undefined"); });');
-    await page.keyboard.press('Control+V');
+    await page.keyboard.press('ControlOrMeta+V');
 
     await page.getByTestId('request-send-btn').click();
     await expect(page.getByTestId('response-status')).toContainText('200 OK', { timeout: 10000 });

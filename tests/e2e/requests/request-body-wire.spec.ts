@@ -101,9 +101,9 @@ test.describe('Edge Cases', () => {
       "number": 42
     }`;
     await page.getByTestId('monaco-editor-container').locator('.monaco-editor').first().click();
-    await page.keyboard.press('Control+A');
+    await page.keyboard.press('ControlOrMeta+A');
     await page.evaluate((text) => navigator.clipboard.writeText(text), jsonWithComments);
-    await page.keyboard.press('Control+V');
+    await page.keyboard.press('ControlOrMeta+V');
 
     // Send request
     await page.getByTestId('request-send-btn').click();

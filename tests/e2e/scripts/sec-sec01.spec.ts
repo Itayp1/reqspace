@@ -31,7 +31,6 @@ test.describe('SEC01 scripts act with the viewer session', () => {
 
     await page.getByTestId('req-tab-tests').click();
     await page.getByTestId('monaco-editor-container').locator('.monaco-editor').first().click();
-    // Typed, not pasted: Control+V is Meta+V on macOS, so the clipboard paste used by scripts.spec never lands there.
     await page.keyboard.press('ControlOrMeta+A');
     await page.keyboard.insertText(SCRIPT);
 
