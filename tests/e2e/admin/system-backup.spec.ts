@@ -27,6 +27,19 @@ test.describe('Full system backup (admin)', () => {
     expect((await merged.json()).skipped.users).toBeGreaterThan(0);
   });
 
+  test('a backup whose authentication tag was shortened is refused', async () => {
+    const admin = await apiAsAdmin();
+    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } });
+    expect(exp.status()).toBe(200);
+    const envelope = JSON.parse((await exp.body()).toString());
+    envelope.tag = Buffer.from(envelope.tag, 'base64').subarray(0, 4).toString('base64');
+    const res = await admin.post('/api/admin/system/import/preview?mode=merge', {
+      data: Buffer.from(JSON.stringify(envelope)),
+      headers: { 'content-type': 'application/octet-stream', 'x-transfer-password': pw('backup-pass-1') },
+    });
+    expect(res.status()).toBe(422);
+  });
+
   test('export needs a password of at least 8 characters and an admin', async ({ request }) => {
     const admin = await apiAsAdmin();
     expect((await admin.post('/api/admin/system/export', { data: { password: 'short' } })).status()).toBe(400);

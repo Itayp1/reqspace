@@ -62,7 +62,7 @@ export async function decryptDump(file: Buffer, password: string): Promise<Syste
   if (env.version !== VERSION) throw new TransferError(`Unsupported export version ${env.version} (this server reads version ${VERSION}).`);
   try {
     const key = await scrypt(password, Buffer.from(env.salt, 'base64'), 32, KDF);
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(env.iv, 'base64'));
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(env.iv, 'base64'), { authTagLength: 16 });
     decipher.setAuthTag(Buffer.from(env.tag, 'base64'));
     const gz = Buffer.concat([decipher.update(Buffer.from(env.data, 'base64')), decipher.final()]);
     return JSON.parse((await gunzip(gz)).toString('utf8'));

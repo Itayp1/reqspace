@@ -38,7 +38,7 @@ export function open(sealed: string): string {
   const iv = Buffer.from(ivB64, 'base64');
   const authTag = Buffer.from(authB64, 'base64');
   
-  const decipher = crypto.createDecipheriv(ALGO, key, iv);
+  const decipher = crypto.createDecipheriv(ALGO, key, iv, { authTagLength: 16 });
   decipher.setAuthTag(authTag);
   
   let decrypted = decipher.update(cipherB64, 'base64', 'utf8');
