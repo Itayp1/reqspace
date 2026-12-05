@@ -60,6 +60,8 @@ test('first SSO login gets a personal workspace, kept after re-login', async ({ 
   expect(personal[0].name).toBe("Sso Personal's Workspace");
   await expectWorkspaceListed(page, "Sso Personal's Workspace");
 
+  // Leave the app first: a live page reacts to the logout with 401s and its own redirect, which aborts goto.
+  await page.goto('about:blank');
   await page.request.post('/api/auth/logout');
   await page.goto('/login');
   await page.getByTestId('oauth-custom').click();
