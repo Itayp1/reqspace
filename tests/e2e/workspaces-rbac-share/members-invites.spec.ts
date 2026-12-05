@@ -236,7 +236,7 @@ async function register(prefix: string) {
 
 const emailsOf = async (res: any) => ((await res.json()) as Array<{ email: string }>).map(u => u.email);
 
-test('search hides strangers, and an invite does not reveal whether the account exists', async () => {
+test('SEC15 search hides strangers, and an invite does not reveal whether the account exists', async () => {
   const ownerEmail = await register('dirowner');
   const strangerEmail = await register('dirstranger');
   const owner = await apiAs(ownerEmail);
@@ -260,17 +260,28 @@ test('search hides strangers, and an invite does not reveal whether the account 
   expect(detail.members.map((m: any) => m.userId?.email)).not.toContain(strangerEmail);
   expect(detail.invites.map((i: any) => i.email).sort()).toEqual([ghostEmail, strangerEmail].sort());
 
-  // The existing user joins on their next request; the other one on registering.
+  // The existing user (registered before the invite) joins on their next request.
   const stranger = await apiAs(strangerEmail);
   expect((await stranger.get('/api/workspaces')).ok()).toBeTruthy();
-  const anon = await playwrightRequest.newContext({ baseURL: API_URL });
-  expect((await anon.post('/api/auth/register', { data: { name: 'Ghost', email: ghostEmail, password: 'password123' } })).status()).toBe(201);
-  expect((await anon.get('/api/workspaces')).ok()).toBeTruthy();
-  await anon.dispose();
+
+  // SEC15: a self-registered account does not claim an invite that was sent before it existed.
+  const ghost = await playwrightRequest.newContext({ baseURL: API_URL });
+  expect((await ghost.post('/api/auth/register', { data: { name: 'Ghost', email: ghostEmail, password: 'password123' } })).status()).toBe(201);
+  expect((await ghost.get('/api/workspaces')).ok()).toBeTruthy();
 
   detail = await (await owner.get(`/api/workspaces/${ws._id}`)).json();
-  const members = detail.members.map((m: any) => [m.userId?.email, m.role]);
+  let members = detail.members.map((m: any) => [m.userId?.email, m.role]);
   expect(members).toContainEqual([strangerEmail, 'editor']);
+  expect(members).not.toContainEqual([ghostEmail, 'viewer']);
+  expect(detail.invites.map((i: any) => i.email)).toEqual([ghostEmail]);
+
+  // Invited again after registering: the ghost now joins on the next request.
+  expect((await owner.post(`/api/workspaces/${ws._id}/members`, { data: { email: ghostEmail, role: 'viewer' } })).status()).toBe(201);
+  expect((await ghost.get('/api/workspaces')).ok()).toBeTruthy();
+  await ghost.dispose();
+
+  detail = await (await owner.get(`/api/workspaces/${ws._id}`)).json();
+  members = detail.members.map((m: any) => [m.userId?.email, m.role]);
   expect(members).toContainEqual([ghostEmail, 'viewer']);
   expect(detail.invites).toEqual([]);
 

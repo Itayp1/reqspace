@@ -68,7 +68,7 @@ router.post('/register', validate(schemas.registerSchema), registerLimiter, asyn
       name,
       email: email.toLowerCase(),
       passwordHash,
-      authType: 'password', isSuperAdmin: false,
+      authType: 'password', isSuperAdmin: false, selfRegistered: true,
     });
   } catch (err: any) {
     // Concurrent registration with the same email loses the check-then-insert

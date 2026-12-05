@@ -22,6 +22,7 @@ export interface IUserRecord {
   mustChangePassword?: boolean;
   lastLoginAt?: Date | null;
   tokenVersion: number;
+  selfRegistered?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -43,6 +44,7 @@ function sqlToRecord(u: SqlUser): IUserRecord {
     mustChangePassword: u.mustChangePassword,
     lastLoginAt: u.lastLoginAt,
     tokenVersion: u.tokenVersion ?? 0,
+    selfRegistered: !!u.selfRegistered,
     createdAt: u.createdAt,
     updatedAt: u.updatedAt,
   };
@@ -67,6 +69,7 @@ export const UserRepository = {
     isSuperAdmin?: boolean;
     status?: string;
     mustChangePassword?: boolean;
+    selfRegistered?: boolean;
   }): Promise<IUserRecord> {
     const u = await SqlUser.create({
       id: uuidv4(),

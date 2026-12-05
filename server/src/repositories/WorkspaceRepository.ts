@@ -94,9 +94,9 @@ export const WorkspaceRepository = {
 
   /** Saves a pending invite, or changes its role if one is already pending for that email. */
   async upsertInvite(workspaceId: string, email: string, role: string, invitedBy: string): Promise<void> {
-    const existing = await SqlWorkspaceInvite.findOne({ where: { workspaceId, email } });
-    if (existing) await existing.update({ role, invitedBy });
-    else await SqlWorkspaceInvite.create({ workspaceId, email, role, invitedBy });
+    // Replace, not update: a re-sent invite must count as new (SEC15).
+    await SqlWorkspaceInvite.destroy({ where: { workspaceId, email } });
+    await SqlWorkspaceInvite.create({ workspaceId, email, role, invitedBy });
   },
 
   async listInvites(workspaceId: string): Promise<Array<{ email: string; role: string; invitedAt: Date }>> {
@@ -119,7 +119,10 @@ export const WorkspaceRepository = {
   async redeemInvites(userId: string, email: string): Promise<string[]> {
     const invites = await SqlWorkspaceInvite.findAll({ where: { email: email.toLowerCase() } });
     const joined: string[] = [];
+    const user = invites.length ? await UserRepository.findById(userId) : null;
     for (const inv of invites) {
+      // SEC15: a self-registered account has not proven the email, so it skips invites sent before it existed (they stay pending).
+      if (user?.selfRegistered && inv.createdAt <= user.createdAt) continue;
       // Delete first: only the request that removes the row adds the member, so parallel requests can't add it twice.
       if (!(await SqlWorkspaceInvite.destroy({ where: { id: inv.id } }))) continue;
       const ws = await this.findById(inv.workspaceId);

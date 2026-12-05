@@ -20,6 +20,7 @@ export class SqlUser extends Model {
   declare mustChangePassword: boolean;
   declare lastLoginAt: Date | null;
   declare tokenVersion: number;
+  declare selfRegistered: boolean;
   declare createdAt: Date;
   declare updatedAt: Date;
 }
@@ -292,6 +293,7 @@ export function initSqlModels() {
     mustChangePassword: { type: DataTypes.BOOLEAN, defaultValue: false },
     lastLoginAt: { type: DataTypes.DATE, allowNull: true },
     tokenVersion: { type: DataTypes.INTEGER, defaultValue: 0, allowNull: false },
+    selfRegistered: { type: DataTypes.BOOLEAN, defaultValue: false, allowNull: false },
   }, { sequelize: sq, tableName: 'users', timestamps: true });
 
   SqlWorkspace.init({
