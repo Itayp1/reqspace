@@ -16,6 +16,7 @@ import {
   initSqlModels, SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment,
 } from '../db/sql-models';
 import { buildDump, encryptDump, decryptDump, previewImport, applyImport, TransferError } from '../utils/systemTransfer';
+import { open } from '../utils/cryptoBox';
 
 const ids = { admin: uuidv4(), bob: uuidv4(), ws: uuidv4(), col: uuidv4(), parent: uuidv4(), child: uuidv4(), req: uuidv4(), env: uuidv4() };
 
@@ -76,7 +77,7 @@ describe('system transfer', () => {
     const env = await SqlEnvironment.findByPk(ids.env);
     expect(JSON.parse(env!.variables)[0].currentValue).toBe('secret-v');
     const bob = await SqlUser.findByPk(ids.bob);
-    expect(JSON.parse(bob!.clientCertificates)[0].passphrase).toBe('PASS');
+    expect(open(JSON.parse(bob!.clientCertificates)[0].passphrase)).toBe('PASS');
   });
 
   it('refuses a file without an active admin', async () => {
