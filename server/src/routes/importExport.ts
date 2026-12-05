@@ -160,15 +160,21 @@ router.post('/requests/import/raw-http', validate(schemas.importRawHttpSchema), 
   const chunkedIdx = headers.findIndex(h => h.key.toLowerCase() === 'transfer-encoding' && /chunked/i.test(h.value));
   if (chunkedIdx !== -1) {
     headers.splice(chunkedIdx, 1);
+    // Sticky regex + lookahead: the hex run cannot backtrack, so each line is scanned once (linear).
+    const sizeLine = /\s*([0-9a-fA-F]+)(?![0-9a-fA-F])[^\n]*\n/y;
     let decoded = '';
-    let rest = body;
+    let pos = 0;
     for (;;) {
-      const m = /^\s*([0-9a-fA-F]+)[^\n]*\n/.exec(rest);
+      sizeLine.lastIndex = pos;
+      const m = sizeLine.exec(body);
       if (!m) break;
       const size = parseInt(m[1], 16);
       if (size === 0) break;
-      decoded += rest.substr(m[0].length, size);
-      rest = rest.slice(m[0].length + size).replace(/^\r?\n/, '');
+      const dataStart = sizeLine.lastIndex;
+      decoded += body.substr(dataStart, size);
+      pos = dataStart + size;
+      if (body.startsWith('\r\n', pos)) pos += 2;
+      else if (body[pos] === '\n') pos += 1;
     }
     body = decoded;
   }
