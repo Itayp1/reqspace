@@ -12,10 +12,18 @@ spec:
       labels:
         app: reqspace-web
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000 # "node" in node:22-alpine
+        runAsGroup: 1000
       containers:
       - name: reqspace-web
         image: reqspace-web:latest
         imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
         ports:
         - containerPort: 3005
         envFrom:
