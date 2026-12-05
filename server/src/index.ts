@@ -75,30 +75,47 @@ export const io = new SocketIOServer(server, {
   path: '/ws',
   });
 
-/** Verifies the socket's auth cookie and returns the userId, or null. */
-function getSocketUserId(socket: import('socket.io').Socket): string | null {
+/**
+ * Verifies the socket's auth cookie against the DB, the same way the HTTP auth does
+ * (active status and matching tokenVersion, so logout / password change revoke it).
+ * `revoked` is true only when a validly signed token was rejected (SEC12).
+ */
+async function checkSocketAuth(socket: import('socket.io').Socket): Promise<{ userId: string | null; revoked: boolean }> {
   try {
     const cookieHeader = socket.handshake.headers.cookie;
-    if (!cookieHeader) return null;
+    if (!cookieHeader) return { userId: null, revoked: false };
     const token = cookieHeader
       .split(';')
       .map(part => part.trim())
       .find(part => part.startsWith('token='))
       ?.slice('token='.length);
-    if (!token) return null;
+    if (!token) return { userId: null, revoked: false };
     const secret = getJwtSecret();
-    if (!secret) return null;
+    if (!secret) return { userId: null, revoked: false };
     const payload = jwt.verify(token, secret) as jwt.JwtPayload;
-    return payload.sub ? String(payload.sub) : null;
+    if (!payload.sub) return { userId: null, revoked: false };
+    const user = await UserRepository.findById(String(payload.sub));
+    if (!user || user.status !== 'active' || (payload.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
+      return { userId: null, revoked: true };
+    }
+    return { userId: String(payload.sub), revoked: false };
   } catch {
-    return null;
+    return { userId: null, revoked: false };
   }
 }
 
 import { workspaceRoleCache, superAdminCache } from './utils/cache';
 
+// A socket with no cookie still connects (anonymous); a revoked token is refused in the connection handler.
+io.use(async (socket, next) => {
+  const { userId, revoked } = await checkSocketAuth(socket);
+  socket.data.userId = userId;
+  socket.data.revoked = revoked;
+  next();
+});
+
 io.on('connection', (socket) => {
-  socket.data.userId = getSocketUserId(socket);
+  if (socket.data.revoked) { socket.disconnect(true); return; }
   const userId = socket.data.userId;
   // Per-user room: lets the server push user-targeted events (e.g. workspace
   // access revoked) to every tab/device of that user.
@@ -118,8 +135,8 @@ io.on('connection', (socket) => {
 
   const authorizedWorkspaces = new Set<string>();
   // Periodic token check
-  const tokenInterval = setInterval(() => {
-    const currentUserId = getSocketUserId(socket);
+  const tokenInterval = setInterval(async () => {
+    const { userId: currentUserId } = await checkSocketAuth(socket);
     if (!currentUserId || currentUserId !== userId) {
       socket.disconnect(true);
     }

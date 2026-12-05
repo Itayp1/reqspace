@@ -180,6 +180,8 @@ router.post('/logout', validate(require('zod').z.any()), authenticate, async (re
   // Bump tokenVersion so any previously issued JWT is rejected on next use
   // (A4.2 — stolen tokens stop working immediately after logout).
   await UserRepository.update(String(user._id), { tokenVersion: (user.tokenVersion ?? 0) + 1 } as any);
+  const { disconnectUserSockets } = await import('../socketUtils');
+  disconnectUserSockets(String(user._id));
   clearAuthCookie(res);
   return res.json({ message: 'Logged out' });
 });
@@ -288,6 +290,8 @@ router.post('/change-password', validate(schemas.changePasswordSchema), authenti
   const cfg = await SystemConfigRepository.getConfig();
   const ttlDays = cfg?.auth.jwtTtlDays ?? 7;
   setCookieToken(res, signToken(String(user._id), ttlDays, newTokenVersion), ttlDays);
+  const { closeUserTransports } = await import('../socketUtils');
+  res.on('finish', () => { closeUserTransports(String(user._id)).catch(() => {}); });
   await logAudit(user._id as any, 'auth.change_password', { details: { forced: !!user.mustChangePassword } });
   return res.json({ message: 'Password changed successfully' });
 });

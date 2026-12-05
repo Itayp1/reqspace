@@ -39,3 +39,8 @@ export function revokeWorkspaceAccess(userId: string, workspaceId: string) {
 export function disconnectUserSockets(userId: string) {
   io.in('user:' + userId).disconnectSockets(true);
 }
+
+/** Drops the transport of every socket of a user; a legitimate tab reconnects with its new cookie (SEC12). */
+export async function closeUserTransports(userId: string) {
+  for (const s of await io.in('user:' + userId).fetchSockets()) (s as any).conn?.close();
+}

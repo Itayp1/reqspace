@@ -133,6 +133,52 @@ test.describe('workspace access over the socket', () => {
         sock.close();
       }
     });
+
+    test('[SEC12] a logged-out token opens no socket, and its live socket is dropped', async () => {
+      const owner = await newUser('sec12o');
+      const member = await newUser('sec12m');
+      const wsId = await seedWorkspace(owner.ctx);
+      expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: member.email, role: 'editor' } })).status()).toBe(201);
+      await member.ctx.get('/api/workspaces'); // a pending invite becomes a membership on the invitee's next request
+      const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
+      const oldCookie = await cookieFor(member.email);
+      const before = await connectSocket(oldCookie, wsId);
+      const socks: Socket[] = [before];
+      try {
+        let beforeDropped = false;
+        before.on('disconnect', () => { beforeDropped = true; });
+        const out = await fetch(`${API_URL}/api/auth/logout`, { method: 'POST', headers: { Cookie: oldCookie } });
+        expect(out.ok, 'logout').toBeTruthy();
+        await expect.poll(() => beforeDropped, { timeout: 5000 }).toBe(true);
+
+        // the logged-out token must not be able to open a new socket that receives workspace events
+        const stale = io(API_URL, { path: '/ws', extraHeaders: { Cookie: oldCookie }, transports: ['websocket'], reconnection: false });
+        socks.push(stale);
+        const got: string[] = [];
+        let staleDropped = false;
+        stale.on('request:created', () => got.push('request:created'));
+        stale.on('disconnect', () => { staleDropped = true; });
+        stale.on('connect_error', () => { staleDropped = true; });
+        stale.on('connect', () => stale.emit('join:workspace', wsId));
+        await new Promise(r => setTimeout(r, 500));
+        const r = await owner.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'after-logout', method: 'GET', url: 'https://x.test' } });
+        expect(r.ok()).toBeTruthy();
+        await new Promise(r2 => setTimeout(r2, 1000));
+        expect(got).toEqual([]);
+        expect(staleDropped, 'stale socket dropped').toBe(true);
+
+        // a fresh login still gets live events
+        const fresh = await connectSocket(await cookieFor(member.email), wsId);
+        socks.push(fresh);
+        const freshGot: string[] = [];
+        fresh.on('request:created', () => freshGot.push('request:created'));
+        const r3 = await owner.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'after-login', method: 'GET', url: 'https://x.test' } });
+        expect(r3.ok()).toBeTruthy();
+        await expect.poll(() => freshGot.length, { timeout: 5000 }).toBe(1);
+      } finally {
+        socks.forEach(s => s.close());
+      }
+    });
   });
 
 });
