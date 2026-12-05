@@ -1,6 +1,6 @@
 import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/admin.schemas';
-import { Router, Response } from 'express';
+import express, { Router, Response } from 'express';
 import { authenticate, AuthRequest, requireSuperAdmin, createPersonalWorkspace } from '../middleware/auth';
 import { disconnectUserSockets } from '../socketUtils';
 import { UserRepository } from '../repositories/UserRepository';
@@ -430,8 +430,9 @@ router.post('/system/export', validate(schemas.systemExportSchema), async (req: 
   } catch (e) { return transferErr(res, e); }
 });
 
-// The body is the raw file (parsed by express.raw in index.ts, which allows far more than the JSON limit).
-router.post('/system/import/preview', validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
+// The body is the raw file. rawBackup runs after the superadmin check above, so an anonymous request never gets its body read (SEC09).
+const rawBackup = express.raw({ type: () => true, limit: process.env.SYSTEM_IMPORT_MAX_SIZE || '500mb' });
+router.post('/system/import/preview', rawBackup, validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
   const pw = transferPassword(req);
   if (!pw || !Buffer.isBuffer(req.body)) return res.status(400).json({ message: 'A file and its password are required.' });
   try {
@@ -439,7 +440,7 @@ router.post('/system/import/preview', validate(schemas.systemImportSchema), asyn
   } catch (e) { return transferErr(res, e); }
 });
 
-router.post('/system/import', validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
+router.post('/system/import', rawBackup, validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
   const pw = transferPassword(req);
   if (!pw || !Buffer.isBuffer(req.body)) return res.status(400).json({ message: 'A file and its password are required.' });
   const mode = req.query.mode === 'merge' ? 'merge' : 'replace';
