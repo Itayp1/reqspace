@@ -10,6 +10,7 @@ import { SqlHistory, SqlUser } from '../db/sql-models';
 import { sanitizeRequestSnapshot } from '../utils/historySnapshot';
 import { UserRepository } from '../repositories/UserRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
+import { FolderRepository } from '../repositories/FolderRepository';
 
 const router = Router();
 router.use(authenticate);
@@ -152,6 +153,10 @@ router.post('/history/:id/save', validate(schemas.saveHistorySchema), requireRol
 
   const { collectionId, folderId, name } = req.body;
   if (!collectionId) return res.status(400).json({ message: 'collectionId required' });
+  if (folderId) {
+    const folder = await FolderRepository.findById(folderId);
+    if (!folder || folder.collectionId !== collectionId) return res.status(404).json({ message: 'Not found' });
+  }
 
   // Idempotent: saving the same history entry into the same collection/folder
   // again returns the request created the first time. Concurrent saves are
