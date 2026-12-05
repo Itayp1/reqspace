@@ -25,16 +25,20 @@ function checkEnvPermission(minRole: 'viewer' | 'editor') {
 // Secret variables keep their values for editors/owners only; read-only members
 // still see the variable (key, flags) but not its value.
 const SECRET_VALUE_FIELDS = ['value', 'initialValue', 'currentValue'];
-function maskSecretsForViewer<T extends { variables?: any }>(env: T, req: AuthRequest): T {
-  const role = (req as AuthRequest & { workspaceRole?: string }).workspaceRole;
-  if (role !== 'viewer' || !Array.isArray(env.variables)) return env;
-  const variables = env.variables.map((v: any) => {
+export function maskSecretVariables(variables: any, role?: string): any {
+  if (role !== 'viewer' || !Array.isArray(variables)) return variables;
+  return variables.map((v: any) => {
     if (!v || !(v.isSecret === true || v.type === 'secret')) return v;
     const masked = { ...v };
     for (const f of SECRET_VALUE_FIELDS) if (f in masked) masked[f] = '';
     return masked;
   });
-  return { ...env, variables };
+}
+
+function maskSecretsForViewer<T extends { variables?: any }>(env: T, req: AuthRequest): T {
+  const role = (req as AuthRequest & { workspaceRole?: string }).workspaceRole;
+  if (role !== 'viewer' || !Array.isArray(env.variables)) return env;
+  return { ...env, variables: maskSecretVariables(env.variables, role) };
 }
 
 // "X (Copy)", then "X (Copy 2)", ... so repeated copies into one workspace stay distinguishable.

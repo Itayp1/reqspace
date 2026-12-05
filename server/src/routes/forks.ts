@@ -36,6 +36,8 @@ import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { UserRepository } from '../repositories/UserRepository';
+import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
+import { maskSecretVariables } from './environments';
 import { SqlCollectionFork, SqlForkItemHash, SqlEnvironment } from '../db/sql-models';
 import { emitToWorkspace } from '../socketUtils';
 import { createHash } from 'crypto';
@@ -285,7 +287,8 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
 
     // 6. Copy environment if requested
     if (copyEnvironmentId) {
-      const sourceEnv = await SqlEnvironment.findByPk(copyEnvironmentId);
+      // EnvironmentRepository parses the JSON `variables` column into an array.
+      const sourceEnv = await EnvironmentRepository.findById(copyEnvironmentId);
       // IDOR guard: only copy an environment the caller can actually see — it
       // must belong to the source collection's workspace (the one they were
       // just checked against above), not an arbitrary workspace they can name.
@@ -294,7 +297,8 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
           id: uuidv4(),
           workspaceId: targetWorkspaceId,
           name: `${sourceEnv.name} (Fork)`,
-          variables: sourceEnv.variables,
+          // Same masking as GET /environments: a viewer of the source workspace gets secret values blanked.
+          variables: JSON.stringify(maskSecretVariables(sourceEnv.variables, sourceRole ?? undefined)),
           createdBy: userId,
         });
       }
