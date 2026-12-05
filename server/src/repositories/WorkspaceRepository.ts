@@ -2,6 +2,7 @@ import { decodeCursor, encodeCursor, getCursorWhere } from '../utils/pagination'
 import { Op } from 'sequelize';
 import crypto from 'crypto';
 import { SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink } from '../db/sql-models';
+import { UserRepository } from './UserRepository';
 import { v4 as uuidv4 } from 'uuid';
 
 export interface IWorkspaceMemberRecord {
@@ -107,6 +108,13 @@ export const WorkspaceRepository = {
     return (await SqlWorkspaceInvite.destroy({ where: { workspaceId, email } })) > 0;
   },
 
+  /** An invite only grants access while its creator is still an owner of the workspace (or a superadmin). */
+  async inviterCanGrant(ws: IWorkspaceRecord, inviterId: string): Promise<boolean> {
+    if (ws.members.some(m => String(m.userId) === String(inviterId) && m.role === 'owner')) return true;
+    const inviter = await UserRepository.findById(String(inviterId));
+    return !!inviter?.isSuperAdmin;
+  },
+
   /** Turns the user's pending invites into memberships; returns the ids of the workspaces joined. */
   async redeemInvites(userId: string, email: string): Promise<string[]> {
     const invites = await SqlWorkspaceInvite.findAll({ where: { email: email.toLowerCase() } });
@@ -116,6 +124,7 @@ export const WorkspaceRepository = {
       if (!(await SqlWorkspaceInvite.destroy({ where: { id: inv.id } }))) continue;
       const ws = await this.findById(inv.workspaceId);
       if (!ws || ws.members.some(m => String(m.userId) === userId)) continue;
+      if (!(await this.inviterCanGrant(ws, inv.invitedBy))) continue;
       await this.update(ws.id, { members: [...ws.members, { userId, role: inv.role, joinedAt: new Date(), invitedBy: inv.invitedBy }] });
       joined.push(ws.id);
     }
