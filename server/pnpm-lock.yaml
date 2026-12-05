@@ -28,9 +28,6 @@ importers:
       bcryptjs:
         specifier: ^2.4.3
         version: 2.4.3
-      better-sqlite3:
-        specifier: ^13.0.3
-        version: 13.0.3
       compression:
         specifier: ^1.8.2
         version: 1.8.2
@@ -146,6 +143,9 @@ importers:
       '@types/uuid':
         specifier: ^10.0.0
         version: 10.0.0
+      better-sqlite3:
+        specifier: ^13.0.3
+        version: 13.0.3
       jest:
         specifier: ^30.5.2
         version: 30.5.2(@types/node@22.20.2)(ts-node@10.9.2(@types/node@22.20.2)(typescript@5.9.3))

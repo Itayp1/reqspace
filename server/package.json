@@ -47,7 +47,6 @@
   "dependencies": {
     "@socket.io/redis-adapter": "^8.3.0",
     "bcryptjs": "^2.4.3",
-    "better-sqlite3": "^13.0.3",
     "compression": "^1.8.2",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
@@ -88,6 +87,7 @@
     "@types/nodemailer": "^8.0.2",
     "@types/supertest": "^7.2.1",
     "@types/uuid": "^10.0.0",
+    "better-sqlite3": "^13.0.3",
     "jest": "^30.5.2",
     "supertest": "^7.2.2",
     "ts-jest": "^29.4.12",
