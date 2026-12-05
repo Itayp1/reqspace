@@ -63,6 +63,9 @@ export function allowedRedirectUris(provider: OAuthProviderId, redirectHost = ''
   return [`${u.origin}/auth/${provider}/callback`];
 }
 
+/** Microsoft's tenant id for personal (consumer) accounts. */
+const PERSONAL_MICROSOFT_TID = '9188040d-6c67-4c5b-b112-36a304b66dad';
+
 /** Tenant is interpolated into a URL path, so it must be a plain identifier. */
 export function safeTenant(tenant: string | undefined): string {
   const t = (tenant || '').trim();
@@ -162,5 +165,12 @@ export async function fetchIdentity(
   if (claims.aud !== cfg.clientId) throw new Error('id_token audience mismatch');
   const email = claims.email || (String(claims.preferred_username || '').includes('@') ? claims.preferred_username : '');
   if (!email) throw new Error('no email');
+  // On a multi-tenant endpoint any tenant admin can write any address into the email claim,
+  // so accept it only when Microsoft marks it verified or the account is a personal Microsoft account.
+  const multiTenant = ['common', 'organizations', 'consumers'].includes(tenant);
+  const verified = claims.xms_edov === true || claims.xms_edov === 'true' || claims.xms_edov === 1;
+  if (multiTenant && !verified && claims.tid !== PERSONAL_MICROSOFT_TID) {
+    throw new Error('email not verified (add the xms_edov optional claim, or set a specific tenant)');
+  }
   return { email, name: claims.name };
 }
