@@ -292,9 +292,29 @@ async function changeDbFolder() {
   app.exit(0);
 }
 
+// Switching mode does not move any data: each mode has its own. Tell the user before it happens.
+function confirmModeSwitch(toOffline) {
+  const choice = dialog.showMessageBoxSync(mainWindow, {
+    type: 'warning',
+    title: 'reqSpace',
+    buttons: ['Cancel', toOffline ? 'Switch to offline' : 'Switch to a server'],
+    defaultId: 0,
+    cancelId: 0,
+    message: toOffline ? 'Switch to offline mode?' : 'Switch to a server?',
+    detail: 'Your data is not moved automatically between offline and server mode. '
+      + 'To keep what you have built, first export all your workspaces (and collections) here, '
+      + 'then switch and import them in the other mode. '
+      + 'Offline data stays on this computer and comes back when you switch back.\n\n'
+      + 'Tip: export a workspace from the Admin page, or a single collection from its menu in the sidebar.',
+  });
+  return choice === 1;
+}
+
 // Back to the first-run question (connect to a server, or work offline). Only the mode is
 // forgotten; the database folder choice is kept so local data is never orphaned.
 function changeMode() {
+  const cfg = readConfig() || {};
+  if (cfg.mode && !confirmModeSwitch(cfg.mode !== 'local')) return;
   const { mode: _mode, url: _url, offline: _offline, ...rest } = readConfig() || {};
   if (serverProcess) { serverProcess.kill(); serverProcess = null; }
   writeConfig(rest);
@@ -304,6 +324,7 @@ function changeMode() {
 
 // Straight to offline (no setup question); the database folder choice is kept.
 ipcMain.on('reqspace:work-offline', () => {
+  if (!confirmModeSwitch(true)) return;
   if (serverProcess) { serverProcess.kill(); serverProcess = null; }
   const { url: _url, ...rest } = readConfig() || {};
   writeConfig({ ...rest, mode: 'local', offline: true });
