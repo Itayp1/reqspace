@@ -7,6 +7,7 @@ import { ExtensionInstallPrompt } from '../common/ExtensionInstallPrompt';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useRequestStore } from '../../store/requestStore';
 import { Terminal, Menu, X, ChevronsRight } from 'lucide-react';
+import { isTopLayerOpen } from '../../utils/escapeLayer';
 
 export default function MainLayout() {
   const { isOpen, toggleIsOpen, logs } = useConsoleStore();
@@ -20,9 +21,10 @@ export default function MainLayout() {
   useEffect(() => { setIsSidebarOpen(false); }, [activeTabId]);
   useEffect(() => {
     if (!isSidebarOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) setIsSidebarOpen(false); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    // Capture phase: checked before an open dialog/menu handles (and unmounts on) the same Escape (UX-202).
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !isTopLayerOpen(e)) setIsSidebarOpen(false); };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [isSidebarOpen]);
   useEffect(() => { localStorage.setItem('sidebarCollapsed', collapsed ? '1' : '0'); }, [collapsed]);
   useEffect(() => { localStorage.setItem('sidebarWidth', String(width)); }, [width]);
@@ -109,14 +111,14 @@ export default function MainLayout() {
           <ConsoleDrawer />
         </div>
         {/* Bottom Status Bar */}
-        <div className="h-6 bg-surface border-t border-border flex items-center justify-between px-3 text-[11px] text-text-muted select-none shrink-0" role="status" aria-live="polite">
+        <div className="h-6 max-sm:h-9 pointer-coarse:h-9 bg-surface border-t border-border flex items-center justify-between px-3 text-[11px] text-text-muted select-none shrink-0" role="status" aria-live="polite">
           <button
             data-testid="console-toggle-btn"
             onClick={toggleIsOpen}
             aria-label={isOpen ? 'Close console drawer' : 'Open console drawer'}
             aria-expanded={isOpen}
             aria-controls="console-drawer"
-            className={`flex items-center gap-1.5 px-2 py-0.5 rounded hover:bg-border transition-colors ${
+            className={`flex items-center gap-1.5 px-2 py-0.5 max-sm:min-h-8 pointer-coarse:min-h-8 rounded hover:bg-border transition-colors ${
               isOpen ? 'text-primary-strong dark:text-primary font-semibold' : 'text-text-muted hover:text-text'
             }`}
           >

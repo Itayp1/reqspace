@@ -9,8 +9,11 @@
   --color-background: #ffffff;
   --color-surface: #f9f9f9;
   --color-border: #e6e6e6;
+  /* Hover/selected row fill: lighter than border so muted, primary-strong and method
+     text keep AA (>= 4.5:1) on it (UX-208) */
+  --color-hover: #f0f0f0;
   --color-text: #212121;
-  --color-text-muted: #6b6b6b;
+  --color-text-muted: #636363; /* 4.8:1 on border fill, 6.0:1 on white (UX-208/210) */
   
   /* Method colours on white text-contrast >= 4.5:1; brighter variants for dark in html.dark below */
   --color-get: #0a7d37;
@@ -24,8 +27,9 @@ html.dark {
   --color-background: #121417;
   --color-surface: #1e2227;
   --color-border: #2d333b;
+  --color-hover: #262b31;
   --color-text: #e6edf3;
-  --color-text-muted: #8b949e;
+  --color-text-muted: #959ea8; /* 4.7:1 on border fill, 5.9:1 on surface */
   --color-get: #0cbb52;
   --color-post: #ffb400;
   --color-put: #5aaeff;
@@ -38,6 +42,31 @@ html.dark {
 html.dark select option {
   background-color: var(--color-surface);
   color: var(--color-text);
+}
+
+/* Placeholders: one AA colour app-wide (UX-210). Unlayered, so it beats Tailwind's
+   50%-opacity preflight default and per-component placeholder opacity utilities. */
+::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
+/* Dark theme: white text on the bright pass/fail fills is 2.5:1; dark text is 8:1 (UX-211) */
+html.dark [data-testid="test-result-status"] {
+  color: var(--color-background);
+}
+
+/* Touch: checkboxes are 13px; make them 20px and the whole label row a 32px target (UX-214) */
+@media (pointer: coarse) {
+  input[type="checkbox"], input[type="radio"] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+  label:has(> input[type="checkbox"]), label:has(> input[type="radio"]), input[type="checkbox"] + label, input[type="radio"] + label {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2rem;
+  }
 }
 
 body {

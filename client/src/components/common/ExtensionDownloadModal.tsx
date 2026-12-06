@@ -18,7 +18,7 @@ export function ExtensionDownloadModal() {
   useEffect(() => {
     if (!showDownloadModal) return;
     closeRef.current?.focus();
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') setShowDownloadModal(false); };
+    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setShowDownloadModal(false); } };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [showDownloadModal, setShowDownloadModal]);
@@ -53,7 +53,7 @@ export function ExtensionDownloadModal() {
           <button
             ref={closeRef}
             onClick={() => setShowDownloadModal(false)}
-            className="text-text-muted hover:text-text p-1 rounded hover:bg-border transition-colors focus-visible:ring-2 focus-visible:ring-primary"
+            className="text-text-muted hover:text-text p-1 rounded hover:bg-hover transition-colors focus-visible:ring-2 focus-visible:ring-primary"
             aria-label="Close"
           >
             <X size={18} aria-hidden="true" />
@@ -83,7 +83,7 @@ export function ExtensionDownloadModal() {
             <a
               href="/extension/reqspace-transport-crx.zip"
               download="reqspace-transport-crx.zip"
-              className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-border transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
+              className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
             >
               <Download size={16} aria-hidden="true" />
               Download Extension (.crx in a .zip)
@@ -98,7 +98,7 @@ export function ExtensionDownloadModal() {
                   type="button"
                   onClick={() => { navigator.clipboard?.writeText('chrome://extensions'); setCopied(true); }}
                   title="Copy link (browsers block opening chrome:// links from web pages)"
-                  className="inline-flex items-center gap-1 text-text bg-border px-1.5 py-0.5 rounded text-[11px] font-mono hover:bg-border/70 focus-visible:ring-2 focus-visible:ring-primary"
+                  className="inline-flex items-center gap-1 text-text bg-border px-1.5 py-0.5 rounded text-[11px] font-mono hover:bg-hover/70 focus-visible:ring-2 focus-visible:ring-primary"
                 >
                   chrome://extensions {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
                 </button>
@@ -137,14 +137,14 @@ export function ExtensionDownloadModal() {
           {/* The desktop (Electron) app needs no extension: it sends requests without CORS limits. */}
           <a
             href="https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Setup.exe"
-            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-border transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
+            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
           >
             <Download size={16} aria-hidden="true" />
             Or download the Desktop app (Windows)
           </a>
           <a
             href="https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Portable.exe"
-            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-border transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
+            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
           >
             <Download size={16} aria-hidden="true" />
             Desktop app, standalone (Windows, no install)
@@ -155,7 +155,7 @@ export function ExtensionDownloadModal() {
         <div className="shrink-0 px-6 py-4 border-t border-border">
           <button
             onClick={() => setShowDownloadModal(false)}
-            className="w-full py-2.5 text-sm text-text border border-border rounded hover:bg-border transition-colors focus-visible:ring-2 focus-visible:ring-primary"
+            className="w-full py-2.5 pointer-coarse:py-3 text-sm text-text border border-border rounded hover:bg-hover transition-colors focus-visible:ring-2 focus-visible:ring-primary"
           >
             Dismiss
           </button>

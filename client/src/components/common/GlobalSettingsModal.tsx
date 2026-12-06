@@ -146,7 +146,7 @@ function ClientCertificatesManager() {
             <input autoComplete="new-password" type="password" data-testid="cert-passphrase-input" value={passphrase} onChange={e => setPassphrase(e.target.value)} className="w-full bg-surface border border-border p-1.5 rounded text-sm" />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button onClick={() => setIsAdding(false)} className="px-3 py-1 text-xs hover:bg-border rounded">Cancel</button>
+            <button onClick={() => setIsAdding(false)} className="px-3 py-1 text-xs hover:bg-hover rounded">Cancel</button>
             <button data-testid="cert-save-btn" onClick={handleAdd} className="px-3 py-1 text-xs bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium">Save Certificate</button>
           </div>
         </div>
@@ -169,7 +169,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
       <div className="bg-background rounded-lg shadow-xl w-[500px] max-h-[min(640px,90vh)] max-w-[95vw] flex flex-col border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <h2 className="text-lg font-bold">Global Settings</h2>
-          <button data-testid="global-settings-close-btn" onClick={onClose} aria-label="Close" className="p-1 hover:bg-border rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <button data-testid="global-settings-close-btn" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
@@ -219,7 +219,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
 
               <div className="flex items-center justify-between gap-6">
                 <div>
-                  <label htmlFor="saveHistory" className="text-sm font-medium block">Save Request History</label>
+                  <label htmlFor="saveHistory" className="text-sm font-medium block">Save request history</label>
                   <p className="text-xs text-text-muted">
                     {settings.saveHistory !== false
                       ? 'Sent requests are recorded in the History panel.'
@@ -276,7 +276,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   type="button"
                   data-testid="shortcuts-reset-btn"
                   onClick={() => updateSettings({ shortcuts: { ...DEFAULT_SHORTCUTS } })}
-                  className="px-2 py-1 text-xs border border-border rounded hover:bg-border whitespace-nowrap"
+                  className="px-2 py-1 text-xs border border-border rounded hover:bg-hover whitespace-nowrap"
                 >Reset to default</button>
               </div>
             </div>

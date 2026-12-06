@@ -7,7 +7,7 @@ interface Link { id: string; role: string; singleUse: boolean; expiresAt: string
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const select = 'p-2 border border-border rounded bg-surface text-text focus-visible:ring-2 focus-visible:ring-primary/40';
-const secondaryBtn = 'border border-border px-4 py-2 rounded hover:bg-border focus-visible:ring-2 focus-visible:ring-primary';
+const secondaryBtn = 'border border-border px-4 py-2 rounded hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary';
 
 function expiresIn(iso: string): string {
   const mins = Math.max(1, Math.round((new Date(iso).getTime() - Date.now()) / 60000));

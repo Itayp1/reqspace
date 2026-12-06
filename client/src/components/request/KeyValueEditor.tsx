@@ -83,7 +83,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
   };
 
   const cell = 'border-r border-border';
-  const field = 'w-full p-2 bg-transparent text-text placeholder:text-text-muted/60 focus-visible:bg-surface';
+  const field = 'w-full p-2 bg-transparent text-text placeholder:text-text-muted focus-visible:bg-surface';
 
   return (
     <div className="w-full text-sm flex flex-col h-full min-h-[160px]">
@@ -91,7 +91,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
         <button
           type="button"
           onClick={() => setIsBulkEdit(!isBulkEdit)}
-          className="text-xs font-medium text-primary-strong dark:text-primary hover:underline rounded"
+          className="text-xs font-medium text-primary-strong dark:text-primary hover:underline rounded pointer-coarse:min-h-8 max-sm:min-h-8 px-2"
         >
           {isBulkEdit ? 'Key-Value Edit' : 'Bulk Edit'}
         </button>
@@ -133,7 +133,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                         aria-label={`Enable ${rowName}`}
                         checked={item.enabled}
                         onChange={(e) => updateItem(i, 'enabled', e.target.checked)}
-                        className="w-4 h-4 cursor-pointer accent-primary"
+                        className="w-4 h-4 pointer-coarse:w-6 pointer-coarse:h-6 max-sm:w-6 max-sm:h-6 cursor-pointer accent-primary"
                       />
                     )}
                   </div>
@@ -147,7 +147,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                       spellCheck={false}
                       value={item.key}
                       onChange={(e) => updateItem(i, 'key', e.target.value)}
-                      className={`${field} font-mono text-xs`}
+                      className={`${field} font-sans text-sm`}
                     />
                     {allowFiles && (
                       <select
@@ -191,7 +191,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                         placeholder="Value"
                         value={item.value}
                         onChange={(val) => updateItem(i, 'value', val)}
-                        className="w-full h-full bg-transparent placeholder:text-text-muted/60"
+                        className="w-full h-full bg-transparent"
                         style={{ padding: '0.5rem' }}
                       />
                     )}
@@ -214,7 +214,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                         aria-label={`Delete ${rowName}`}
                         title="Delete"
                         onClick={() => deleteItem(i)}
-                        className="text-text-muted hover:text-delete opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                        className="text-text-muted hover:text-delete opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity pointer-coarse:p-1 max-sm:p-1"
                       >
                         <Trash2 size={16} aria-hidden="true" />
                       </button>

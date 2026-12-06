@@ -34,6 +34,9 @@ export default function LoginPage() {
     api.get('/auth/config').then(res => setConfig(res.data)).catch(console.error);
   }, []);
 
+  // autoFocus ran before /auth/config answered: on the setup screen move focus to Name (UX-215).
+  useEffect(() => { if (config?.needsSetup) nameRef.current?.focus(); }, [config?.needsSetup]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return; // ignore double-clicks while a login is in flight (A1.10)
@@ -75,7 +78,7 @@ export default function LoginPage() {
         <SecretsSetup />
         <div className="flex flex-col items-center mb-6">
           <img src="/reqspace-logo.jpg" alt="Reqspace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
-          <h1 className="text-2xl font-bold text-center text-balance">{config?.needsSetup ? 'Create the admin account' : 'Login to Reqspace'}</h1>
+          <h1 className="text-2xl font-bold text-center text-balance">{config?.needsSetup ? 'Create the admin account' : 'Sign in to Reqspace'}</h1>
         </div>
         
         {error && <div id="login-error" data-testid="login-error" role="alert" className="bg-red-50 text-red-700 border border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-900 p-2 rounded mb-4 text-sm">{error}</div>}

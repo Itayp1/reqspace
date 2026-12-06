@@ -59,7 +59,7 @@ export const InlineNameInput = ({
         type="button"
         data-testid="prompt-submit"
         aria-label="Confirm"
-        className="p-1.5 rounded text-primary-strong dark:text-primary hover:bg-border focus-visible:ring-1 focus-visible:ring-primary focus:outline-none shrink-0"
+        className="p-1.5 pointer-coarse:p-2.5 rounded text-primary-strong dark:text-primary hover:bg-hover focus-visible:ring-1 focus-visible:ring-primary focus:outline-none shrink-0"
         onMouseDown={e => e.preventDefault()}
         onClick={(e) => {
           e.stopPropagation();
@@ -73,7 +73,7 @@ export const InlineNameInput = ({
         data-testid="prompt-cancel"
         aria-label="Cancel"
         title="Cancel (Esc)"
-        className="p-1.5 rounded text-text-muted hover:text-text hover:bg-border focus-visible:ring-1 focus-visible:ring-primary focus:outline-none shrink-0"
+        className="p-1.5 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:ring-1 focus-visible:ring-primary focus:outline-none shrink-0"
         onMouseDown={e => e.preventDefault()}
         onClick={(e) => {
           e.stopPropagation();

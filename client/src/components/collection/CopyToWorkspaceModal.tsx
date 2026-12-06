@@ -44,7 +44,7 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
   }, [selectedWorkspaceId, type]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !isLoading) onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !isLoading) { e.preventDefault(); onClose(); } };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose, isLoading]);
@@ -114,6 +114,7 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
             <label className="block text-sm font-medium mb-1 text-text">Target Workspace</label>
             <select
               data-testid="copy-target-workspace-select"
+              aria-label="Target workspace"
               value={selectedWorkspaceId}
               onChange={(e) => setSelectedWorkspaceId(e.target.value)}
               className="w-full p-2 text-sm border border-border rounded bg-surface text-text outline-none focus:border-primary"
@@ -136,6 +137,7 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
               <label className="block text-sm font-medium mb-1 text-text">Target Collection</label>
               <select
                 data-testid="copy-target-collection-select"
+                aria-label="Target collection"
                 value={selectedCollectionId}
                 onChange={(e) => setSelectedCollectionId(e.target.value)}
                 className="w-full p-2 text-sm border border-border rounded bg-surface text-text outline-none focus:border-primary"

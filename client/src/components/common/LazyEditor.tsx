@@ -9,7 +9,7 @@ export default function LazyEditor({ placeholder, ...props }: EditorProps & { pl
     <Suspense fallback={<div className="p-2 text-xs text-text-muted">Loading editor…</div>}>
       <MonacoEditor
         {...props}
-        theme={props.theme === 'vs-dark' ? 'reqspace-dark' : props.theme}
+        theme={props.theme === 'vs-dark' ? 'reqspace-dark' : !props.theme || props.theme === 'light' || props.theme === 'vs' ? 'reqspace-light' : props.theme}
         // No overview ruler: on an empty editor it only drew a stray mark at the top right (UX-013).
         options={{ overviewRulerLanes: 0, overviewRulerBorder: false, hideCursorInOverviewRuler: true, ...props.options }}
       />

@@ -25,7 +25,7 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) { e.preventDefault(); onClose(); } };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose, busy]);
@@ -55,7 +55,7 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
         className="bg-background rounded-lg shadow-xl w-full max-w-[460px] border border-border flex flex-col">
         <div className="flex items-center justify-between p-4 border-b border-border">
           <h2 id="dup-ws-title" className="text-lg font-bold">Duplicate Workspace</h2>
-          <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="p-1 hover:bg-border rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="p-1 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
         <div className="p-4 space-y-4">
           <div>
@@ -83,7 +83,7 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
           {error && <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 p-2 rounded text-sm">{error}</div>}
         </div>
         <div className="flex justify-end gap-2 p-4 border-t border-border text-sm">
-          <button type="button" onClick={onClose} disabled={busy} className="px-4 py-2 rounded hover:bg-border">Cancel</button>
+          <button type="button" onClick={onClose} disabled={busy} className="px-4 py-2 rounded hover:bg-hover">Cancel</button>
           <button type="submit" data-testid="duplicate-workspace-submit" disabled={busy} className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-60">
             {busy ? 'Duplicating…' : 'Duplicate Workspace'}
           </button>

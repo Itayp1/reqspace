@@ -1,4 +1,4 @@
-import type { HTMLAttributes } from 'react';
+import { useEffect, useRef, useState, type HTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 
 /**
@@ -18,8 +18,20 @@ interface ModalOverlayProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 export function ModalOverlay({ top, z = MODAL_Z, className = '', children, ...rest }: ModalOverlayProps) {
+  // UX-213: give focus back to the opener when the modal unmounts (skipped if it is gone
+  // or something else already took focus).
+  // Captured during render: autoFocus inside the modal runs at commit, before effects.
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  const self = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = self.current;
+    return () => {
+      const a = document.activeElement;
+      if (opener && opener !== document.body && opener.isConnected && (!a || a === document.body || a === document.documentElement || !!el?.contains(a))) opener.focus();
+    };
+  }, [opener]);
   return createPortal(
-    <div {...rest} className={`fixed inset-0 ${z} bg-black/50 flex justify-center p-4 ${top ? 'items-start pt-24' : 'items-center'} ${className}`}>
+    <div ref={self} data-modal-overlay {...rest} className={`fixed inset-0 ${z} bg-black/50 flex justify-center p-4 ${top ? 'items-start pt-24' : 'items-center'} ${className}`}>
       {children}
     </div>,
     document.body,

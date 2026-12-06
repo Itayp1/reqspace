@@ -111,7 +111,7 @@ export default function ForcePasswordChangeModal() {
             type="button"
             data-testid="force-pw-sign-out"
             onClick={signOut}
-            className="w-full text-sm text-text-muted hover:underline rounded focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="w-full pointer-coarse:py-2.5 text-sm text-text-muted hover:underline rounded focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             Sign out
           </button>

@@ -462,6 +462,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               type="number"
               min="0"
               step="100"
+              aria-label="Delay between requests in milliseconds"
               value={delayMs}
               onChange={e => setDelayMs(Number(e.target.value))}
               className="h-7 bg-background border border-border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right"
@@ -475,6 +476,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               type="number"
               min="1"
               max={MAX_ITERATIONS}
+              aria-label="Iterations"
               value={iterationsText}
               data-testid="collection-runner-iterations"
               aria-invalid={!iterationsValid}
@@ -538,7 +540,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               type="button"
               data-testid="collection-runner-data-file-btn"
               onClick={() => dataFileInputRef.current?.click()}
-              className="h-7 px-3 rounded border border-border bg-surface text-text hover:bg-border transition-colors"
+              className="h-7 px-3 rounded border border-border bg-surface text-text hover:bg-hover transition-colors"
             >
               Choose file
             </button>

@@ -80,7 +80,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         <div className="flex items-center">
         {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <button
           data-testid="import-btn"
-          className="text-text-muted hover:text-text p-1"
+          className="text-text-muted hover:text-text p-1 max-md:p-2 pointer-coarse:p-2"
           title="Import"
           aria-label="Import collection"
           onClick={() => setShowImportModal(true)}
@@ -139,7 +139,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           aria-controls="panel-collections"
           id="tab-collections"
           data-testid="tab-collections"
-          className={`flex-1 p-2 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'collections' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+          className={`flex-1 p-2 max-md:min-h-10 pointer-coarse:min-h-10 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'collections' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
           onClick={() => setActiveTab('collections')}
         >
           <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" /> Collections
@@ -150,7 +150,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           aria-controls="panel-environments"
           id="tab-environments"
           data-testid="tab-environments"
-          className={`flex-1 p-2 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'environments' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+          className={`flex-1 p-2 max-md:min-h-10 pointer-coarse:min-h-10 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'environments' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
           onClick={() => setActiveTab('environments')}
           title="Environments"
         >
@@ -162,7 +162,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           aria-controls="panel-history"
           id="tab-history"
           data-testid="tab-history"
-          className={`flex-1 p-2 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'history' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+          className={`flex-1 p-2 max-md:min-h-10 pointer-coarse:min-h-10 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'history' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
           onClick={() => setActiveTab('history')}
         >
           <Clock className="w-3.5 h-3.5" aria-hidden="true" /> History
@@ -194,14 +194,14 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           </div>
           <div className="flex items-center gap-1">
             {user?.isSuperAdmin && (
-              <Link data-testid="admin-dashboard-link" to="/admin" className="p-1 hover:bg-border rounded text-text-muted hover:text-text transition-colors" title="System Settings (admin)" aria-label="System administration settings">
+              <Link data-testid="admin-dashboard-link" to="/admin" className="p-1 max-md:p-1.5 pointer-coarse:p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors" title="System Settings (admin)" aria-label="System administration settings">
                 <Shield className="w-5 h-5" aria-hidden="true" />
               </Link>
             )}
             <button 
               data-testid="logout-btn"
               onClick={handleLogout}
-              className="p-1 hover:bg-red-500/10 rounded text-text-muted hover:text-red-400 transition-colors"
+              className="p-1 max-md:p-1.5 pointer-coarse:p-1.5 hover:bg-red-500/10 rounded text-text-muted hover:text-red-400 transition-colors"
               title="Logout"
               aria-label="Log out of your account"
             >

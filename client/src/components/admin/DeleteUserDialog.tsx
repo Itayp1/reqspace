@@ -263,7 +263,7 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
           )}
           <div className="flex flex-wrap gap-3 justify-end">
             <button ref={cancelRef} type="button" data-testid="confirm-cancel-btn" onClick={onClose} disabled={busy}
-              className={`px-4 py-2 text-sm rounded-lg hover:bg-border border border-border transition-colors disabled:opacity-60 ${FOCUS}`}>
+              className={`px-4 py-2 text-sm rounded-lg hover:bg-hover border border-border transition-colors disabled:opacity-60 ${FOCUS}`}>
               Cancel
             </button>
             {!plan && error ? (

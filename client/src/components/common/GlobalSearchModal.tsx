@@ -9,7 +9,7 @@ import { Search, X, Folder, FileJson } from 'lucide-react';
 function highlight(text: string, q: string) {
   const i = q ? text.toLowerCase().indexOf(q) : -1;
   if (i < 0) return text;
-  return <>{text.slice(0, i)}<mark className="bg-primary/25 text-inherit rounded-sm">{text.slice(i, i + q.length)}</mark>{text.slice(i + q.length)}</>;
+  return <>{text.slice(0, i)}<mark className="bg-primary/25 text-text rounded-sm">{text.slice(i, i + q.length)}</mark>{text.slice(i + q.length)}</>;
 }
 
 interface GlobalSearchModalProps {
@@ -87,7 +87,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
 
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') { e.preventDefault(); onClose(); }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
@@ -155,6 +155,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
             aria-controls={resultsId}
             aria-activedescendant={activeIndex >= 0 ? `search-result-${activeIndex}` : undefined}
             aria-autocomplete="list"
+            aria-label="Search collections, folders, requests, or URLs"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}

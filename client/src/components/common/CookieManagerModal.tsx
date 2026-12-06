@@ -31,7 +31,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [isOpen, onClose]);
@@ -80,7 +80,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
           <button
             onClick={onClose}
             aria-label="Close"
-            className="p-1 hover:bg-border text-text-muted hover:text-text rounded transition"
+            className="p-1 hover:bg-hover text-text-muted hover:text-text rounded transition"
           >
             <X size={18} />
           </button>
@@ -152,7 +152,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                       className={`group flex items-center justify-between px-3 py-2 text-xs cursor-pointer border-l-2 transition ${
                         isSelected
                           ? 'border-primary bg-border text-text font-medium'
-                          : 'border-transparent text-text-muted hover:bg-border hover:text-text'
+                          : 'border-transparent text-text-muted hover:bg-hover hover:text-text'
                       }`}
                     >
                       <div className="flex items-center gap-2 truncate">
@@ -332,7 +332,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
           <button
             data-testid="cookie-close-btn"
             onClick={onClose}
-            className="self-end sm:self-auto px-4 py-2 text-sm border border-border rounded hover:bg-border text-text transition"
+            className="self-end sm:self-auto px-4 py-2 text-sm border border-border rounded hover:bg-hover text-text transition"
           >
             Close
           </button>

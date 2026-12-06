@@ -44,7 +44,7 @@ export const ConsoleDrawer: React.FC = () => {
 
   const getMethodColor = (method?: string) => {
     switch (method?.toUpperCase()) {
-      case 'GET': return 'text-green-600 dark:text-green-400';
+      case 'GET': return 'text-get';
       case 'POST': return 'text-yellow-600 dark:text-yellow-400';
       case 'PUT': return 'text-blue-600 dark:text-blue-400';
       case 'DELETE': return 'text-red-600 dark:text-red-400';
@@ -80,7 +80,7 @@ export const ConsoleDrawer: React.FC = () => {
           <button
             data-testid="console-reveal-btn"
             onClick={() => setRevealSecrets(v => !v)}
-            className="px-1.5 py-0.5 text-[10px] text-text-muted hover:text-text hover:bg-border rounded transition-colors focus-visible:ring-2 focus-visible:ring-primary"
+            className="px-1.5 py-0.5 pointer-coarse:px-2.5 pointer-coarse:py-2 max-sm:px-2.5 max-sm:py-2 text-[10px] text-text-muted hover:text-text hover:bg-border rounded transition-colors focus-visible:ring-2 focus-visible:ring-primary"
             title="Toggle masking of Authorization / API key / Cookie headers"
           >
             {revealSecrets ? 'Hide secrets' : 'Show secrets'}
@@ -88,7 +88,7 @@ export const ConsoleDrawer: React.FC = () => {
           <button
             data-testid="console-clear-btn"
             onClick={clearLogs}
-            className="p-1 text-text-muted hover:text-text hover:bg-border rounded transition-colors"
+            className="p-1 pointer-coarse:p-2 max-sm:p-2 text-text-muted hover:text-text hover:bg-border rounded transition-colors"
             title="Clear Console"
             aria-label="Clear Console"
           >
@@ -97,7 +97,7 @@ export const ConsoleDrawer: React.FC = () => {
           <button
             data-testid="console-close-btn"
             onClick={() => setIsOpen(false)}
-            className="p-1 text-text-muted hover:text-text hover:bg-border rounded transition-colors"
+            className="p-1 pointer-coarse:p-2 max-sm:p-2 text-text-muted hover:text-text hover:bg-border rounded transition-colors"
             title="Close Console"
             aria-label="Close Console"
           >
@@ -140,7 +140,7 @@ export const ConsoleDrawer: React.FC = () => {
                         </span>
                       )}
                       {log.status !== undefined && (
-                        <span className={`font-semibold shrink-0 ${log.status >= 200 && log.status < 400 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+                        <span className={`font-semibold shrink-0 ${log.status >= 200 && log.status < 400 ? 'text-get' : 'text-red-600 dark:text-red-400'}`}>
                           {log.status}
                         </span>
                       )}

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { X, UserPlus, Trash2 } from 'lucide-react';
+import { useScrollFade } from '../common/useScrollFade';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useAuthStore } from '../../store/authStore';
 import api from '../../api/axios';
@@ -49,19 +50,8 @@ function activityText(log: { action: string; details?: any }) {
 export default function WorkspaceSettingsModal({ onClose }: { onClose: () => void }) {
   const { activeWorkspace, workspaces, setWorkspaces, setActiveWorkspace, user } = useAuthStore();
   const [activeTab, setActiveTab] = useState<'general' | 'members' | 'links' | 'activity'>('general');
-  // On a phone the tab row is wider than the dialog: fade the cut edge while more tabs are off-screen (UX-056).
-  const tabsRef = useRef<HTMLDivElement>(null);
-  const [tabsOverflow, setTabsOverflow] = useState(false);
-  const checkTabsOverflow = () => {
-    const el = tabsRef.current;
-    if (el) setTabsOverflow(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
-  };
-  // Tabs appear once the role is known, so re-measure after every render (a no-op when unchanged).
-  useEffect(checkTabsOverflow);
-  useEffect(() => {
-    window.addEventListener('resize', checkTabsOverflow);
-    return () => window.removeEventListener('resize', checkTabsOverflow);
-  }, []);
+  // On a phone the tab row is wider than the dialog: fade the cut edge while more tabs are off-screen (UX-056/220).
+  const tabsFade = useScrollFade();
   const [name, setName] = useState(activeWorkspace?.name || '');
   const [description, setDescription] = useState('');
   const [isPublic, setIsPublic] = useState(activeWorkspace?.isPublic || false);
@@ -224,7 +214,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
   // The confirm dialog (rendered inside this one) owns Escape while it is open.
   useEffect(() => {
     if (confirmConfig.isOpen || showDuplicate) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose, confirmConfig.isOpen, showDuplicate]);
@@ -234,17 +224,14 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
       <div role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="bg-background rounded-lg shadow-xl w-full max-w-[600px] min-h-[360px] max-h-[min(640px,100%)] flex flex-col border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <h2 id="ws-settings-title" className="text-lg font-bold">Workspace Settings</h2>
-          <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 hover:bg-border rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
         <div
-          ref={tabsRef}
-          onScroll={checkTabsOverflow}
+          {...tabsFade}
           role="tablist"
           aria-label="Workspace settings sections"
-          data-overflow={tabsOverflow || undefined}
           className="flex border-b border-border overflow-x-auto scrollbar-hide shrink-0"
-          style={tabsOverflow ? { maskImage: 'linear-gradient(to right, black calc(100% - 4rem), transparent)', WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 4rem), transparent)' } : undefined}
         >
           <button 
             className={`px-3 sm:px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 ${activeTab === 'general' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
@@ -342,7 +329,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
                   <button
                     data-testid="duplicate-workspace-btn"
                     onClick={() => setShowDuplicate(true)}
-                    className="border border-border px-4 py-2 rounded hover:bg-border transition"
+                    className="border border-border px-4 py-2 rounded hover:bg-hover transition"
                   >
                     Duplicate Workspace…
                   </button>
@@ -516,7 +503,8 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
                         return (
                           <div className="flex items-start justify-between gap-2 text-text-muted">
                             <span>{verb}{name && <> <strong className="text-text">“{name}”</strong></>}{extra}</span>
-                            <code className="shrink-0 text-[10px] text-text-muted" title="Action code">{log.action}</code>
+                            {/* Raw codes mix legacy snake_case and dotted names: not shown, kept for assistive tech / tests (UX-219). */}
+                            <code className="sr-only">{log.action}</code>
                           </div>
                         );
                       })()}

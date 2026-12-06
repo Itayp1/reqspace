@@ -74,7 +74,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             ref={cancelBtnRef}
             data-testid="confirm-cancel-btn"
             onClick={onCancel}
-            className="px-4 py-2 text-sm rounded-lg text-text hover:bg-border border border-border transition-colors"
+            className="px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border transition-colors"
           >
             Cancel
           </button>

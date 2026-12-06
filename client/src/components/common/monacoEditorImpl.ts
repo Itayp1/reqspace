@@ -41,4 +41,17 @@ monaco.editor.defineTheme('reqspace-dark', {
   },
 });
 
+// Light theme: Monaco's 'vs' bracket-pair colour 2 (#319331) is 3.9:1 on white; these keep
+// all three bracket levels >= 4.5:1 (UX-211). LazyEditor maps 'light' / 'vs' to it.
+monaco.editor.defineTheme('reqspace-light', {
+  base: 'vs',
+  inherit: true,
+  rules: [],
+  colors: {
+    'editorBracketHighlight.foreground1': '#0431fa',
+    'editorBracketHighlight.foreground2': '#267326',
+    'editorBracketHighlight.foreground3': '#7b3814',
+  },
+});
+
 export { default } from '@monaco-editor/react';

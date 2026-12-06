@@ -162,11 +162,11 @@ export default function TopBar() {
 
   return (
     <>
-      <header className="min-h-[3rem] py-2 border-b border-border bg-surface flex flex-nowrap items-center justify-end px-4 gap-x-2 lg:gap-x-3 min-w-0" aria-label="Application toolbar">
+      <header className="min-h-[3rem] py-2 border-b border-border bg-surface flex flex-nowrap items-center justify-end px-2 sm:px-4 gap-x-1 sm:gap-x-2 lg:gap-x-3 min-w-0" aria-label="Application toolbar">
         {/* Theme Toggle Button */}
         <button
           onClick={toggleTheme}
-          className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors"
+          className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
           title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
           aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
         >
@@ -176,7 +176,7 @@ export default function TopBar() {
         {/* Cookies Manager Button */}
         <button
           onClick={() => setIsCookieModalOpen(true)}
-          className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors flex items-center gap-1 text-xs"
+          className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
           title="Manage Cookies"
           aria-label="Manage cookies"
         >
@@ -188,7 +188,7 @@ export default function TopBar() {
         {!(window as any).electron && (
           <button
             onClick={() => setShowDownloadModal(true)}
-            className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors flex items-center gap-1 text-xs"
+            className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
             title="Download desktop app / browser extension"
             aria-label="Download desktop app or browser extension"
             data-testid="get-app-btn"
@@ -198,16 +198,16 @@ export default function TopBar() {
           </button>
         )}
 
-        <div className="h-4 w-px bg-border my-auto mx-1" aria-hidden="true" />
+        <div className="hidden sm:block h-4 w-px bg-border my-auto mx-1" aria-hidden="true" />
 
         {/* Unified Environment Selector & Quick Look */}
-        <div className="flex items-center gap-1 bg-surface border border-border rounded pl-2 relative min-w-0" ref={eyeRef}>
+        <div className="flex items-center gap-1 bg-surface border border-border rounded pl-1 sm:pl-2 relative min-w-0 flex-1 sm:flex-initial" ref={eyeRef}>
           <label htmlFor="env-select" className="hidden lg:inline text-xs text-text-muted font-medium">Env:</label>
           <select
             id="env-select"
             data-testid="env-select"
             style={{ colorScheme: theme }}
-            className="p-1 text-sm bg-transparent text-text min-w-[9rem] max-w-[14rem] truncate focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded cursor-pointer"
+            className="p-1 text-sm bg-transparent text-text min-w-0 w-full sm:w-auto sm:min-w-[9rem] max-w-[14rem] max-sm:min-h-8 truncate focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded cursor-pointer"
             value={activeEnvironmentId || ''}
             onChange={(e) => setActiveEnvironmentId(e.target.value || null)}
             aria-label="Active environment"
@@ -218,10 +218,10 @@ export default function TopBar() {
             ))}
           </select>
 
-          <div className="h-4 w-px bg-border my-auto mx-1" aria-hidden="true" />
+          <div className="h-4 w-px bg-border my-auto mx-0.5 sm:mx-1 shrink-0" aria-hidden="true" />
 
           <button
-            className="p-1.5 hover:bg-border rounded-r text-text-muted hover:text-text transition-colors flex items-center gap-1"
+            className="p-1.5 hover:bg-border rounded-r text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
             title="Environment Quick Look & Edit"
             aria-label="Environment quick look and edit"
             aria-expanded={isQuickLookOpen}
@@ -327,14 +327,12 @@ export default function TopBar() {
           })()}
         </div>
 
-        <div className="h-4 w-px bg-border my-auto mx-1" aria-hidden="true" />
-
-
+        <div className="hidden sm:block h-4 w-px bg-border my-auto mx-1" aria-hidden="true" />
 
         {/* Action Buttons */}
-        <div className="flex items-center space-x-1">
+        <div className="flex items-center gap-1 shrink-0">
           <button
-            className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text"
+            className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
             title="Global Search (Ctrl+K)"
             aria-label="Global search (Ctrl+K)"
             aria-keyshortcuts="Control+K"
@@ -344,7 +342,7 @@ export default function TopBar() {
           </button>
           <button
             data-testid="settings-btn"
-            className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text"
+            className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
             title="General Settings"
             aria-label="Open general settings"
             onClick={() => setIsSettingsModalOpen(true)}

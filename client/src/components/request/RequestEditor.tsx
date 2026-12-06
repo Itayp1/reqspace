@@ -30,7 +30,7 @@ export function RequestEditor() {
 
   if (!activeRequest) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center bg-gray-50 dark:bg-gray-900 text-gray-400 p-8 h-full">
+      <div className="flex-1 flex flex-col items-center justify-center bg-background text-text-muted p-8 h-full">
         <p className="mb-4 text-sm">Select a request from the sidebar or start fresh</p>
         <button
           data-testid="create-request-btn"
@@ -181,9 +181,11 @@ export function RequestEditor() {
             const global = (globalSettings as any)[key];
             return (
               <div className="flex items-center gap-3 text-sm">
-                <label className="w-56 text-gray-700 dark:text-gray-300">{label}</label>
+                <label htmlFor={`req-setting-${key}`} className="w-56 text-gray-700 dark:text-gray-300">{label}</label>
                 <select
+                  id={`req-setting-${key}`}
                   data-testid={`req-setting-${key}`}
+                  aria-label={label}
                   value={typeof value === 'boolean' ? String(value) : 'default'}
                   onChange={(e) => (e.target.value === 'default' ? clear(key) : set({ [key]: e.target.value === 'true' }))}
                   className="border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
@@ -202,11 +204,13 @@ export function RequestEditor() {
               {boolRow('verifySsl', 'Verify SSL certificates')}
               {boolRow('encodeUrl', 'Encode URL automatically')}
               <div className="flex items-center gap-3 text-sm">
-                <label className="w-56 text-gray-700 dark:text-gray-300">Request timeout (ms, 0 = none)</label>
+                <label htmlFor="req-setting-timeout" className="w-56 text-gray-700 dark:text-gray-300">Request timeout (ms, 0 = none)</label>
                 <input
                   type="number"
                   min={0}
+                  id="req-setting-timeout"
                   data-testid="req-setting-timeout"
+                  aria-label="Request timeout in milliseconds"
                   placeholder={`Global: ${globalSettings.timeout ?? 0}`}
                   value={typeof rs.timeout === 'number' ? rs.timeout : ''}
                   onChange={(e) => (e.target.value === '' ? clear('timeout') : set({ timeout: Math.max(0, Math.trunc(Number(e.target.value)) || 0) }))}

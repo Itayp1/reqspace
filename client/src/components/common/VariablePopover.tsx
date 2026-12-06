@@ -42,7 +42,7 @@ export function VariablePopover({ name, canWrite, onClose }: { name: string; can
   const canEdit = writable(scope);
   return (
     <div ref={ref} data-testid="variable-popover" role="dialog" aria-label={`Variable ${name}`}
-      onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
+      onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } }}
       className="absolute left-0 top-full mt-1 z-50 w-72 bg-background text-text border border-border rounded-lg shadow-2xl p-3 text-xs flex flex-col gap-2">
       <div className="font-mono font-semibold break-all">{name}</div>
       <div data-testid="variable-popover-source" className="text-text-muted">
@@ -69,7 +69,7 @@ export function VariablePopover({ name, canWrite, onClose }: { name: string; can
         </div>
       )}
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={onClose} className="px-2 py-1 rounded hover:bg-border">Close</button>
+        <button type="button" onClick={onClose} className="px-2 py-1 rounded hover:bg-hover">Close</button>
         <button type="button" data-testid="variable-popover-save" onClick={save} disabled={busy || !canEdit}
           className="px-2 py-1 rounded bg-primary-strong text-white disabled:opacity-60">Save</button>
       </div>

@@ -199,6 +199,7 @@ export function LoadTestModal({ onClose }: Props) {
               <input
                 type="number"
                 data-testid="load-test-iterations"
+                aria-label="Iterations"
                 min="1"
                 max={MAX_ITERATIONS}
                 value={Number.isNaN(iterations) ? '' : iterations}
@@ -212,6 +213,7 @@ export function LoadTestModal({ onClose }: Props) {
               <input
                 type="number"
                 data-testid="load-test-concurrency"
+                aria-label="Concurrency"
                 min="1"
                 max={MAX_CONCURRENCY}
                 value={Number.isNaN(concurrency) ? '' : concurrency}

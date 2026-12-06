@@ -66,7 +66,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, onSelect, onJ
         onKeyDown={(e) => {
           if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); openList(); }
         }}
-        className="w-full flex items-center justify-between gap-1 p-2 bg-background border border-border rounded text-sm text-left hover:bg-border outline-none focus-visible:ring-1 focus-visible:ring-primary"
+        className="w-full flex items-center justify-between gap-1 p-2 bg-background border border-border rounded text-sm text-left hover:bg-hover outline-none focus-visible:ring-1 focus-visible:ring-primary"
       >
         <span className="truncate" title={active?.name}>{active?.name ?? ''}</span>
         <ChevronDown className="w-4 h-4 shrink-0 text-text-muted" aria-hidden="true" />
@@ -106,7 +106,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, onSelect, onJ
                 onClick={() => pick(ws)}
                 className={clsx(
                   'px-2 py-1.5 text-sm cursor-pointer truncate',
-                  i === hi && 'bg-border',
+                  i === hi && 'bg-hover',
                   ws._id === activeId && 'font-semibold text-primary-strong dark:text-primary'
                 )}
               >
@@ -121,7 +121,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, onSelect, onJ
               data-testid="workspace-join-link-btn"
               onClick={() => { close(true); onJoinWithLink(); }}
               onBlur={(e) => { if (!rootRef.current?.contains(e.relatedTarget as Node)) setOpen(false); }}
-              className="w-full flex items-center gap-2 px-2 py-2 text-sm text-text-muted border-t border-border hover:bg-border hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+              className="w-full flex items-center gap-2 px-2 py-2 text-sm text-text-muted border-t border-border hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
             >
               <Link2 className="w-4 h-4" aria-hidden="true" /> Join with Invite Link…
             </button>

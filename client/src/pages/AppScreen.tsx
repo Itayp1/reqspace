@@ -94,7 +94,7 @@ export default function AppScreen() {
               const max = root.clientHeight - root.firstElementChild!.getBoundingClientRect().height - 10 - 300;
               setResponseH(Math.max(120, Math.min(max, h + (e.key === 'ArrowUp' ? 20 : -20))));
             }}
-            className="h-2.5 shrink-0 cursor-row-resize select-none touch-none bg-surface border-y border-border flex items-center justify-center hover:bg-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
+            className="h-2.5 shrink-0 cursor-row-resize select-none touch-none bg-surface border-y border-border flex items-center justify-center hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
             <div className="w-10 h-1 bg-text-muted/40 rounded-full" />
           </div>
           <div data-testid="response-pane" style={responseH == null ? undefined : { flex: `0 0 ${responseH}px` }} className="flex-[1_1_0%] flex min-h-[120px] bg-background">

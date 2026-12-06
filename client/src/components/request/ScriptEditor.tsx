@@ -27,8 +27,8 @@ export function ScriptEditor({ value, onChange }: ScriptEditorProps) {
   };
 
   return (
-    <div className="flex h-full gap-4">
-      <div data-testid="monaco-editor-container" className="flex-1 h-full min-h-[200px] border border-border rounded-md overflow-hidden bg-background pt-2">
+    <div className="flex h-full gap-4 max-sm:flex-col max-sm:gap-2">
+      <div data-testid="monaco-editor-container" className="flex-1 h-full min-h-[200px] max-sm:min-h-[220px] border border-border rounded-md overflow-hidden bg-background pt-2">
         <Editor
           height="100%"
           language="javascript"
@@ -44,7 +44,7 @@ export function ScriptEditor({ value, onChange }: ScriptEditorProps) {
           }}
         />
       </div>
-      <div className="w-56 shrink-0 flex flex-col border border-border rounded-md bg-surface">
+      <div className="w-56 max-sm:w-full shrink-0 flex flex-col border border-border rounded-md bg-surface max-sm:max-h-24">
         <div className="p-2 border-b border-border text-sm font-semibold text-text">
           Snippets
         </div>
@@ -55,7 +55,7 @@ export function ScriptEditor({ value, onChange }: ScriptEditorProps) {
               type="button"
               onClick={() => insertSnippet(snippet.code)}
               title="Insert snippet"
-              className="block w-full text-left text-xs text-text px-2 py-1.5 rounded hover:bg-border/50 hover:text-primary"
+              className="block w-full text-left text-xs text-text px-2 py-1.5 max-sm:py-2.5 rounded hover:bg-border/50 hover:text-primary"
             >
               {snippet.label}
             </button>

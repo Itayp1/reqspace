@@ -248,7 +248,7 @@ export const ResponseViewer: React.FC = () => {
         {activeRequest && (
           <>
             <p className="text-text-muted text-sm">Hit Send to get a response</p>
-            <p className="text-text-muted/70 text-xs">
+            <p className="text-text-muted text-xs">
               {keys.map((k, i) => <React.Fragment key={i}>{i > 0 && '+'}<kbd className="font-mono">{k}</kbd></React.Fragment>)} sends from anywhere in the request
             </p>
           </>
@@ -270,7 +270,7 @@ export const ResponseViewer: React.FC = () => {
               role="tab"
               aria-selected={activeTab === tab}
               onClick={() => setActiveTab(tab)}
-              className={`px-3 py-1.5 border-b-2 font-medium capitalize text-xs whitespace-nowrap shrink-0 ${
+              className={`px-3 py-1.5 pointer-coarse:py-2.5 max-sm:py-2.5 border-b-2 font-medium capitalize text-xs whitespace-nowrap shrink-0 ${
                 activeTab === tab
                   ? 'border-primary text-text'
                   : 'border-transparent text-text-muted hover:text-text'
@@ -324,7 +324,7 @@ export const ResponseViewer: React.FC = () => {
                 key={mode}
                 aria-pressed={bodyMode === mode}
                 onClick={() => setBodyMode(mode)}
-                className={`px-2 py-1 rounded transition capitalize ${
+                className={`px-2 py-1 pointer-coarse:px-3 pointer-coarse:py-2 max-sm:px-3 max-sm:py-2 rounded transition capitalize ${
                   bodyMode === mode
                     ? 'bg-border text-text font-medium'
                     : 'text-text-muted hover:bg-surface hover:text-text'
@@ -341,7 +341,7 @@ export const ResponseViewer: React.FC = () => {
                 aria-label="Response format"
                 value={format}
                 onChange={(e) => setFormat(e.target.value as FormatType)}
-                className="appearance-none bg-transparent text-text pl-2 pr-6 py-1 rounded cursor-pointer w-full"
+                className="appearance-none bg-transparent text-text pl-2 pr-6 py-1 pointer-coarse:py-2 max-sm:py-2 rounded cursor-pointer w-full"
               >
                 <option value="Auto">Auto</option>
                 <option value="JSON">JSON</option>
@@ -356,7 +356,7 @@ export const ResponseViewer: React.FC = () => {
               onClick={() => setWordWrap(!wordWrap)}
               aria-pressed={wordWrap}
               aria-label="Wrap lines"
-              className={`p-1 rounded transition ${
+              className={`p-1 pointer-coarse:p-2 max-sm:p-2 rounded transition ${
                 wordWrap 
                   ? 'bg-border text-text' 
                   : 'text-text-muted hover:bg-surface'
@@ -372,7 +372,7 @@ export const ResponseViewer: React.FC = () => {
                 setIsCopied(true);
                 setTimeout(() => setIsCopied(false), 2000);
               }}
-              className="p-1 text-text-muted hover:bg-surface rounded transition"
+              className="p-1 pointer-coarse:p-2 max-sm:p-2 text-text-muted hover:bg-surface rounded transition"
               title="Copy response"
               aria-label="Copy response"
             >

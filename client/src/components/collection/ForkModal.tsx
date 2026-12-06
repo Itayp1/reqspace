@@ -36,7 +36,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
   }, [activeWorkspace?._id]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
@@ -162,7 +162,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
           <button
             data-testid="fork-cancel-btn"
             onClick={onClose}
-            className="px-4 py-1.5 text-sm rounded border border-border hover:bg-border"
+            className="px-4 py-1.5 text-sm rounded border border-border hover:bg-hover"
           >
             Cancel
           </button>

@@ -189,14 +189,14 @@ export const RequestTabBar: React.FC = () => {
                 <AlertTriangle data-testid="conflict-indicator" aria-label="Conflicted with server version" className="w-3 h-3 text-amber-500 shrink-0"><title>Conflicted with server version</title></AlertTriangle>
               )}
               {tab.isDirty && !tab.isConflicted && (
-                <div data-testid="dirty-indicator" role="img" aria-label="Unsaved changes" className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" title="Unsaved changes" />
+                <div data-testid="dirty-indicator" role="img" aria-label="Unsaved changes" className="w-1.5 h-1.5 rounded-full bg-primary-strong dark:bg-primary shrink-0" title="Unsaved changes" />
               )}
               
               <div className="flex items-center">
                 <button
                   data-testid="close-tab-btn"
                   onClick={(e) => handleClose(e, tab)}
-                  className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary p-0.5 hover:bg-border rounded text-text-muted hover:text-text transition-opacity"
+                  className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary p-0.5 pointer-coarse:p-2 max-sm:p-2 pointer-coarse:opacity-100 hover:bg-border rounded text-text-muted hover:text-text transition-opacity"
                   title="Close Tab"
                   aria-label="Close Tab"
                 >
@@ -210,7 +210,7 @@ export const RequestTabBar: React.FC = () => {
         <button
           data-testid="new-tab-btn"
           onClick={newTab}
-          className="p-1 text-text-muted hover:text-text hover:bg-border rounded transition-colors ml-1"
+          className="p-1 pointer-coarse:p-2.5 max-sm:p-2.5 text-text-muted hover:text-text hover:bg-border rounded transition-colors ml-1"
           title="New Request Tab"
           aria-label="New Request Tab"
         >
@@ -219,7 +219,7 @@ export const RequestTabBar: React.FC = () => {
         <button
           data-testid="new-connection-btn"
           onClick={useRequestStore.getState().newConnectionTab}
-          className="p-1 text-text-muted hover:text-text hover:bg-border rounded transition-colors ml-1 text-xs flex items-center gap-1"
+          className="p-1 pointer-coarse:py-2.5 max-sm:py-2.5 text-text-muted hover:text-text hover:bg-border rounded transition-colors ml-1 text-xs flex items-center gap-1"
           title="New Connection Tab"
           aria-label="New Connection Tab"
         >

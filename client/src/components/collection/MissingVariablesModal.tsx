@@ -99,7 +99,7 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
             <h2 id="missing-vars-title" className="text-lg font-bold">Missing Variables</h2>
             <p id="missing-vars-sub" className="text-sm text-text-muted">{missing.length} variable{missing.length > 1 ? 's' : ''} used in this run {missing.length > 1 ? "aren't" : "isn't"} defined in any scope.</p>
           </div>
-          <button type="button" onClick={onCancel} disabled={busy} aria-label="Close" className="p-1 hover:bg-border rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <button type="button" onClick={onCancel} disabled={busy} aria-label="Close" className="p-1 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
         <div className="p-4 overflow-y-auto space-y-3">
           {!canWrite && <p className="text-sm text-text-muted">You have view-only access, so these are saved to your Personal variables only (visible only to you, in all workspaces).</p>}
@@ -148,8 +148,8 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
           <div aria-live="polite">{error && <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 p-2 rounded text-sm">{error}</div>}</div>
         </div>
         <div className="flex justify-end gap-2 p-4 border-t border-border">
-          <button type="button" onClick={onCancel} disabled={busy} className="px-4 py-2 rounded hover:bg-border">Cancel</button>
-          <button type="button" onClick={onRunAnyway} disabled={busy} title="Requests that use these variables will send the text as written, for example {{apiKey}}." className="px-4 py-2 rounded border border-border hover:bg-border">Run Anyway</button>
+          <button type="button" onClick={onCancel} disabled={busy} className="px-4 py-2 rounded hover:bg-hover">Cancel</button>
+          <button type="button" onClick={onRunAnyway} disabled={busy} title="Requests that use these variables will send the text as written, for example {{apiKey}}." className="px-4 py-2 rounded border border-border hover:bg-hover">Run Anyway</button>
           <button type="button" data-testid="missing-variables-create" onClick={create} disabled={busy} className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-60">
             {busy ? 'Creating…' : `Create & Run (${missing.length})`}
           </button>

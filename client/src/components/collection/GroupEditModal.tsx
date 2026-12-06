@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Plus } from 'lucide-react';
+import { useScrollFade } from '../common/useScrollFade';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
 import api from '../../api/axios';
@@ -25,6 +26,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
     ? collections.find(c => c._id === id)
     : allFolders.find(f => f._id === id);
 
+  const tabsFade = useScrollFade();
   const [activeTab, setActiveTab] = useState<'variables' | 'auth' | 'prerequest' | 'test'>(type === 'collection' ? 'variables' : 'auth');
   const [variables, setVariables] = useState<any[]>(type === 'collection' && item ? (item as any).variables || [] : []);
   const [preRequestScript, setPreRequestScript] = useState<string>(item?.preRequestScript || '');
@@ -38,7 +40,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
@@ -93,7 +95,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           <button aria-label="Close" onClick={onClose} className="p-1 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><X size={16} aria-hidden="true" /></button>
         </div>
 
-        <div className="flex border-b border-border px-4 pt-2 overflow-x-auto">
+        <div {...tabsFade} className="flex border-b border-border px-4 pt-2 overflow-x-auto scrollbar-hide">
           {type === 'collection' && (
             <button
               data-testid="group-edit-variables-tab"

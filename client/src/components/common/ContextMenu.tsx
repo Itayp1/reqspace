@@ -29,7 +29,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
     const handleClick = () => onClose();
     // Scrolling the menu's own list must not close it.
     const handleScroll = (e: Event) => { if (!menuRef.current?.contains(e.target as Node)) onClose(); };
-    const handleKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const handleKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
     // A right/middle click elsewhere fires no 'click', so also close on any press outside the menu, and on blur (alt-tab, iframe).
     const handlePointerDown = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) onClose(); };
     document.addEventListener('keydown', handleKeyDown);

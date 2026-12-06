@@ -172,6 +172,7 @@ export default function HistorySidebar() {
             <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-text-muted" />
             <input
               type="text"
+              aria-label="Search history"
               placeholder="Search history..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -236,19 +237,19 @@ export default function HistorySidebar() {
                   <span className={`text-[11px] font-bold font-mono shrink-0 ${getMethodColor(item.requestSnapshot.method)}`}>
                     {item.requestSnapshot.method}
                   </span>
-                  <span className={`font-medium shrink-0 ${item.responseSnapshot?.status >= 400 ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}>
+                  <span className={`font-medium shrink-0 ${item.responseSnapshot?.status >= 400 ? 'text-red-600 dark:text-red-400' : 'text-get'}`}>
                     {item.responseSnapshot?.status}
                   </span>
-                  <span className="ml-auto whitespace-nowrap truncate">{new Date(item.createdAt).toLocaleString()}</span>
+                  <span className="ml-auto whitespace-nowrap truncate pointer-coarse:max-w-[55%]">{new Date(item.createdAt).toLocaleString()}</span>
                 </div>
                 <div className="mt-0.5 font-mono text-xs text-text truncate" title={item.requestSnapshot.url}>
                   {String(item.requestSnapshot.url ?? '').replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')}
                 </div>
                 {/* Visible on hover or keyboard focus, over the time; opacity (not display) keeps them tabbable.
                     Absolutely placed, so they no longer take width from the URL. */}
-                <div className="absolute right-2 top-1 flex items-center gap-1">
+                <div className="absolute right-2 top-1 flex items-center gap-1 bg-background rounded">
                   <button
-                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 bg-background p-1 text-text-muted hover:text-blue-400 hover:bg-blue-500/10 rounded transition-colors"
+                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 bg-background p-1 pointer-coarse:p-2 text-text-muted hover:text-blue-400 hover:bg-blue-500/10 rounded transition-colors"
                     onClick={(e) => handleSaveFromHistory(item, e)}
                     title="Save to Collection"
                     aria-label="Save to collection"
@@ -256,7 +257,7 @@ export default function HistorySidebar() {
                     <Save className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                   <button
-                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 bg-background p-1 text-text-muted hover:text-red-500 hover:bg-red-500/10 rounded transition-colors"
+                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 bg-background p-1 pointer-coarse:p-2 text-text-muted hover:text-red-500 hover:bg-red-500/10 rounded transition-colors"
                     onClick={(e) => handleDelete(item._id, e)}
                     title="Delete"
                     aria-label="Delete"

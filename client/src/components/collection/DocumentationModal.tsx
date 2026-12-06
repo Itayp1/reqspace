@@ -49,9 +49,9 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
 
   const renderRequestDocs = (request: any, level: number = 0) => {
     return (
-      <div key={request._id} data-testid={`doc-request-${request.name}`} className={`mb-8 ${level > 0 ? 'ml-6 border-l border-border pl-4' : ''}`}>
-        <h3 className="text-base font-semibold text-text flex items-center gap-2 mb-2">
-          <span className={`font-mono text-xs font-semibold px-2 py-0.5 rounded bg-surface border border-border ${
+      <div key={request._id} data-testid={`doc-request-${request.name}`} className={`mb-8 ${level > 0 ? 'ml-3 sm:ml-6 border-l border-border pl-3 sm:pl-4' : ''}`}>
+        <h3 className="text-base font-semibold text-text flex items-start sm:items-center gap-2 mb-2 min-w-0 break-words">
+          <span className={`shrink-0 font-mono text-xs font-semibold px-2 py-0.5 rounded bg-surface border border-border ${
             request.method === 'GET' ? 'text-get' :
             request.method === 'POST' ? 'text-post' :
             request.method === 'PUT' ? 'text-put' :
@@ -60,7 +60,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
           {request.name}
         </h3>
         
-        <div className="bg-surface border border-border rounded p-3 mb-4 font-mono text-xs text-text break-all overflow-x-auto">
+        <div className="bg-surface border border-border rounded p-3 mb-4 font-mono text-xs text-text whitespace-nowrap overflow-x-auto sm:whitespace-normal sm:break-all">
           {request.url || 'No URL specified'}
         </div>
 
@@ -143,9 +143,9 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
     const childRequests = requests.filter(r => r.folderId === folderId);
 
     return (
-      <div key={folderId} data-testid={`doc-folder-${folder.name}`} className={`mb-10 ${level > 0 ? 'ml-6 border-l border-border pl-4' : ''}`}>
-        <h2 className="text-lg font-semibold text-text mb-4 pb-2 border-b border-border flex items-center gap-2">
-          <FolderIcon size={18} className="text-text-muted" aria-hidden="true" />
+      <div key={folderId} data-testid={`doc-folder-${folder.name}`} className={`mb-10 ${level > 0 ? 'ml-3 sm:ml-6 border-l border-border pl-3 sm:pl-4' : ''}`}>
+        <h2 className="text-lg font-semibold text-text mb-4 pb-2 border-b border-border flex items-center gap-2 min-w-0 break-words">
+          <FolderIcon size={18} className="text-text-muted shrink-0" aria-hidden="true" />
           {folder.name}
         </h2>
         {childFolders.map(f => renderFolderDocs(f._id, level + 1))}
@@ -173,12 +173,12 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             <BookOpen className="text-text-muted shrink-0" size={18} aria-hidden="true" />
             <span className="truncate" title={collectionName}>{collectionName} Documentation</span>
           </h2>
-          <button data-testid="documentation-close-btn" aria-label="Close" onClick={onClose} className="p-1 rounded text-text-muted hover:text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+          <button data-testid="documentation-close-btn" aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-2 rounded text-text-muted hover:text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
             <X size={18} aria-hidden="true" />
           </button>
         </div>
         
-        <div className="p-8 overflow-y-auto flex-1 bg-background">
+        <div className="p-4 sm:p-8 overflow-y-auto flex-1 bg-background">
           <div className="max-w-3xl mx-auto">
             {rootFolders.map(f => renderFolderDocs(f._id, 0))}
             {rootRequests.map(r => renderRequestDocs(r, 0))}

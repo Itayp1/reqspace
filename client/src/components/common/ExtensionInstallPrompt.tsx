@@ -97,7 +97,7 @@ export function ExtensionInstallPrompt() {
         <button
           onClick={() => { localStorage.setItem(UPDATE_DISMISSED_KEY, update.latest); setUpdate(null); }}
           aria-label="Dismiss"
-          className="p-1 rounded hover:bg-border text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary"
+          className="p-1 pointer-coarse:p-2 rounded hover:bg-hover text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary"
         >
           <X size={16} aria-hidden="true" />
         </button>
@@ -145,12 +145,12 @@ export function ExtensionInstallPrompt() {
       <a
         href="/extension/reqspace-transport.zip"
         download="reqspace-transport.zip"
-        className="hidden lg:inline-flex shrink-0 items-center gap-1 px-3 py-1 rounded-md border border-border text-text hover:bg-border font-medium focus-visible:ring-2 focus-visible:ring-primary"
+        className="hidden lg:inline-flex shrink-0 items-center gap-1 px-3 py-1 rounded-md border border-border text-text hover:bg-hover font-medium focus-visible:ring-2 focus-visible:ring-primary"
       >
         <Download size={14} aria-hidden="true" />
         Download
       </a>
-      <button onClick={dismiss} aria-label="Dismiss" className="shrink-0 p-1 rounded hover:bg-border text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary">
+      <button onClick={dismiss} aria-label="Dismiss" className="shrink-0 p-1 pointer-coarse:p-2 rounded hover:bg-hover text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary">
         <X size={16} aria-hidden="true" />
       </button>
     </div>

@@ -441,7 +441,7 @@ export const ConnectionEditor: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full bg-background overflow-hidden">
-      <div className="flex items-center gap-2 p-2 border-b border-border">
+      <div className="flex flex-wrap items-center gap-2 p-2 border-b border-border">
         <select
           data-testid="connection-protocol-select"
           aria-label="Protocol"
@@ -460,7 +460,7 @@ export const ConnectionEditor: React.FC = () => {
           aria-label={protocol === 'KAFKA' ? 'Kafka brokers' : 'Connection URL'}
           autoComplete="off"
           spellCheck={false}
-          className="flex-1 min-w-0 h-[38px] px-3 py-1 bg-surface text-text border border-border rounded text-sm font-mono placeholder:font-sans"
+          className="flex-[1_1_14rem] min-w-0 h-[38px] px-3 py-1 bg-surface text-text border border-border rounded text-sm font-mono placeholder:font-sans"
           placeholder={protocol === 'KAFKA' ? 'Brokers, e.g. localhost:9092,broker2:9092' : 'Enter connection URL, e.g. ws://localhost:8080…'}
           value={rawUrl}
           onChange={(e) => updateActiveRequest({ url: e.target.value })}
@@ -527,17 +527,17 @@ export const ConnectionEditor: React.FC = () => {
         </div>
       )}
       {protocol === 'WS' && (
-        <div className="px-3 py-2 border-b border-border text-xs flex items-center gap-2">
+        <div className="px-3 py-2 border-b border-border text-xs flex flex-wrap items-center gap-2">
           <input
             data-testid="connection-ws-protocols-input"
             aria-label="WebSocket sub-protocols"
-            className={`flex-1 ${INPUT_CLS}`}
+            className={`flex-[1_1_16rem] min-w-0 max-sm:w-full max-sm:py-2 ${INPUT_CLS}`}
             placeholder="Sub-protocols (Sec-WebSocket-Protocol), comma separated, supports {{var}}…"
             value={conn.wsProtocols ?? ''}
             onChange={(e) => updateConn({ wsProtocols: e.target.value })}
             disabled={connected}
           />
-          <span className="text-text-muted">Browsers cannot send custom headers on a WebSocket; pass a token via a sub-protocol or the URL.</span>
+          <span className="text-text-muted flex-[1_1_16rem]">Browsers cannot send custom headers on a WebSocket; pass a token via a sub-protocol or the URL.</span>
         </div>
       )}
       {protocol === 'WS' && (
@@ -623,11 +623,11 @@ export const ConnectionEditor: React.FC = () => {
       <div className="flex-1 flex flex-col p-4 overflow-hidden min-h-0">
         <div className="flex items-center gap-3 mb-2 text-xs text-text-muted">
           <span data-testid="connection-unread-count">Unread: {unread}</span>
-          <button data-testid="connection-mark-all-read" type="button" className="text-primary-strong dark:text-primary hover:underline disabled:text-text-muted disabled:dark:text-text-muted disabled:no-underline disabled:cursor-default" disabled={unread === 0} onClick={() => setRead(messages.filter(m => m.type === 'received' && !m.read).map(m => m.id), true)}>Mark all read</button>
+          <button data-testid="connection-mark-all-read" type="button" className="text-primary-strong dark:text-primary hover:underline pointer-coarse:min-h-8 max-sm:min-h-8 pointer-coarse:px-2 max-sm:px-2 disabled:text-text-muted disabled:dark:text-text-muted disabled:no-underline disabled:cursor-default" disabled={unread === 0} onClick={() => setRead(messages.filter(m => m.type === 'received' && !m.read).map(m => m.id), true)}>Mark all read</button>
         </div>
         <div data-testid="connection-message-log"className="flex-1 overflow-y-auto border border-border rounded p-2 mb-4 bg-surface font-mono text-sm flex flex-col gap-1">
           {messages.length === 0 ? (
-            <div className="text-text-muted text-center mt-4">No messages yet. Connect to start.</div>
+            <div className="text-text-muted text-center mt-4 font-sans">No messages yet. Connect to start.</div>
           ) : (
             messages.map((m) => (
               <div key={m.id} data-testid={`connection-msg-${m.type}`} data-read={m.type === 'received' ? String(m.read) : undefined} className={`p-1 rounded ${m.type === 'received' && !m.read ? 'font-semibold ' : ''}${
@@ -639,7 +639,7 @@ export const ConnectionEditor: React.FC = () => {
                 <span className="text-[10px] text-text-muted flex items-center gap-2 mb-0.5">
                   {m.time.toLocaleTimeString()}
                   {m.type === 'received' && (
-                    <button data-testid="connection-msg-read-toggle" type="button" className="text-primary-strong dark:text-primary hover:underline" onClick={() => setRead([m.id], !m.read)}>
+                    <button data-testid="connection-msg-read-toggle" type="button" className="pointer-coarse:py-2 max-sm:py-2 text-primary-strong dark:text-primary hover:underline" onClick={() => setRead([m.id], !m.read)}>
                       {m.read ? 'Mark unread' : 'Mark read'}
                     </button>
                   )}
@@ -650,7 +650,7 @@ export const ConnectionEditor: React.FC = () => {
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {protocol === 'SOCKETIO' && (
             <input
               type="text"
@@ -674,7 +674,7 @@ export const ConnectionEditor: React.FC = () => {
             data-testid="connection-message-input"
             aria-label="Message"
             autoComplete="off"
-            className="flex-1 px-3 py-2 bg-surface text-text border border-border rounded text-sm font-mono placeholder:font-sans disabled:opacity-60"
+            className="flex-[1_1_12rem] min-w-0 px-3 py-2 bg-surface text-text border border-border rounded text-sm font-mono placeholder:font-sans disabled:opacity-60"
             placeholder="Type a message to send…"
             value={inputMsg}
             onChange={(e) => setInputMsg(e.target.value)}

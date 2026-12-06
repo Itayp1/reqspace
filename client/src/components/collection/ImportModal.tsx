@@ -1,3 +1,4 @@
+import { FilePicker } from '../common/FilePicker';
 import { useEscape } from '../../hooks/useEscape';
 import React, { useState, useEffect } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
@@ -433,7 +434,7 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
           <h2 className="text-base font-semibold">Import</h2>
-          <button data-testid="import-close" aria-label="Close" onClick={onClose} className="p-1 hover:bg-surface rounded text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary/40 outline-none">
+          <button data-testid="import-close" aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-2 hover:bg-surface rounded text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary/40 outline-none">
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
@@ -577,14 +578,7 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
                 placeholder='http://www.dneonline.com/calculator.asmx?wsdl'
               />
               <label htmlFor="import-wsdl-file" className={`${labelClass} mt-3`}>Or upload / paste a WSDL document</label>
-              <input
-                id="import-wsdl-file"
-                data-testid="import-wsdl-file"
-                type="file"
-                accept=".wsdl,.xml"
-                onChange={handleWsdlFile}
-                className="text-xs text-text-muted mb-2"
-              />
+              <FilePicker id="import-wsdl-file" testId="import-wsdl-file" accept=".wsdl,.xml" label="WSDL file" onChange={handleWsdlFile} />
               <textarea
                 aria-label="WSDL document"
                 data-testid="import-wsdl-text"

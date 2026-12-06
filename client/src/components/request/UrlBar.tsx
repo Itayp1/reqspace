@@ -790,7 +790,7 @@ export function UrlBar() {
           </span>
         )}
         {isUnsaved && !isRenamingTitle && (
-          <span className="text-xs text-gray-400">{activeRequest.collectionId ? 'Unsaved changes' : 'Unsaved'}</span>
+          <span className="text-xs text-text-muted">{activeRequest.collectionId ? 'Unsaved changes' : 'Unsaved'}</span>
         )}
       </div>
 
@@ -813,6 +813,7 @@ export function UrlBar() {
             <VariableInput
               className="flex-1"
               data-testid="request-url-input"
+              aria-label="Request URL"
               multilineOnFocus
               readOnly={!!activeWorkspace && !['editor', 'owner'].includes(activeWorkspace.myRole) && !useAuthStore.getState().user?.isSuperAdmin}
               value={activeRequest.url}
@@ -828,7 +829,7 @@ export function UrlBar() {
         {/* Cookie Manager Button */}
         <button
           onClick={() => setIsCookieModalOpen(true)}
-          className="flex items-center justify-center p-2 border border-gray-300 dark:border-gray-700 text-gray-500 dark:text-gray-400 rounded-md hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+          className="flex items-center justify-center p-2 pointer-coarse:min-w-9 pointer-coarse:min-h-9 border border-gray-300 dark:border-gray-700 text-gray-500 dark:text-gray-400 rounded-md hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
           title="Manage Cookies"
           aria-label="Manage Cookies"
         >
@@ -839,7 +840,7 @@ export function UrlBar() {
         <button
           data-testid="codegen-btn"
           onClick={() => setIsCodeGenOpen(true)}
-          className="p-2 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+          className="p-2 pointer-coarse:min-w-9 pointer-coarse:min-h-9 flex items-center justify-center text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
           title="Code Snippet"
           aria-label="Generate code"
         >
@@ -870,7 +871,7 @@ export function UrlBar() {
                 aria-haspopup="menu"
                 aria-expanded={isSaveMenuOpen}
                 aria-label="Save options"
-                className={`px-1.5 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 rounded-r-md ${
+                className={`px-1.5 pointer-coarse:px-3 max-sm:px-3 min-h-9 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 rounded-r-md ${
                   isDirty
                     ? 'text-orange-600 hover:bg-orange-50 dark:hover:bg-orange-900/20'
                     : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'

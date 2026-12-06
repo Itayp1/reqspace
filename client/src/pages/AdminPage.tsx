@@ -13,6 +13,7 @@ import { SecretsEncryptionPanel } from '../components/admin/SecretsEncryptionPan
 import { SystemBackupPanel } from '../components/admin/SystemBackupPanel';
 import { customConfirm } from '../utils/dialog';
 import { useEscape } from '../hooks/useEscape';
+import { useScrollFade } from '../components/common/useScrollFade';
 import { useToastStore } from '../store/toastStore';
 import { OAUTH_LABELS, OAUTH_PROVIDERS, redirectUrlFor } from '../utils/oauth';
 
@@ -33,6 +34,7 @@ function Section({ title, testId, children }: { title: string; testId?: string; 
 }
 
 export default function AdminPage() {
+  const tabsFade = useScrollFade();
   const { user } = useAuthStore();
   const [users, setUsers] = useState<any[]>([]);
   const [workspaces, setWorkspaces] = useState<any[]>([]);
@@ -190,12 +192,12 @@ export default function AdminPage() {
     <div className="flex-1 flex flex-col min-w-0 min-h-screen bg-surface p-4 sm:p-8">
       <div className="flex items-start justify-between gap-2 mb-6">
         <h1 data-testid="admin-dashboard-title" className="text-3xl font-bold">Super Admin Dashboard</h1>
-        <button type="button" data-testid="admin-close" onClick={() => navigate('/')} aria-label="Close admin and go back" title="Back to app" className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-text-muted hover:text-text hover:bg-border ${FOCUS}`}>
+        <button type="button" data-testid="admin-close" onClick={() => navigate('/')} aria-label="Close admin and go back" title="Back to app" className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-text-muted hover:text-text hover:bg-hover ${FOCUS}`}>
           <X size={18} aria-hidden="true" /><span className="text-sm">Close</span>
         </button>
       </div>
 
-      <div role="tablist" aria-label="Admin sections" className="flex border-b border-border mb-6 overflow-x-auto">
+      <div {...tabsFade} role="tablist" aria-label="Admin sections" className="flex border-b border-border mb-6 overflow-x-auto">
         {['users', 'workspaces', 'logs', 'settings', 'errors', 'server'].map(tab => (
           <button 
             key={tab}
@@ -230,7 +232,7 @@ export default function AdminPage() {
                   value={userSearch}
                   onChange={e => setUserSearch(e.target.value)}
                 />
-                <button type="submit" data-testid="admin-user-search-btn" className="px-3 py-2 border border-border rounded text-sm hover:bg-border">Search</button>
+                <button type="submit" data-testid="admin-user-search-btn" className="px-3 py-2 border border-border rounded text-sm hover:bg-hover">Search</button>
               </form>
               <button
                 data-testid="admin-add-user-btn"
@@ -256,7 +258,7 @@ export default function AdminPage() {
                 {users.map(u => (
                   <tr key={u._id} data-testid={`user-row-${u.name}`} className="border-b border-border last:border-0 hover:bg-surface">
                     <td className="p-3">{u.name}</td>
-                    <td className="p-3 break-all">{u.email}</td>
+                    <td className="p-3 min-w-[14rem] max-w-xs truncate" title={u.email}>{u.email}</td>
                     <td className="p-3" data-testid={`user-status-${u.name}`}>
                       {u.status === 'suspended' ? <span className="text-red-600 dark:text-red-400 font-bold">Suspended</span> : <span className="text-green-700 dark:text-green-400">Active</span>}
                     </td>
@@ -267,21 +269,21 @@ export default function AdminPage() {
                     {/* The flex box sits inside the cell: a flex <td> stops being a table cell and its buttons got clipped (UX-065). */}
                     <td className="p-3"><div className="flex gap-x-3 gap-y-1 whitespace-nowrap">
                       {u.isSuperAdmin ? (u._id === user?.id ? null : /* the server refuses revoking yourself */
-                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u._id)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-border rounded whitespace-nowrap ${FOCUS}`} title="Revoke Admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Revoke Admin</span></button>
+                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u._id)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Revoke Admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Revoke Admin</span></button>
                       ) : (
-                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u._id)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-border rounded whitespace-nowrap ${FOCUS}`} title="Make Admin"><Shield className="w-4 h-4" /><span className="text-xs">Make Admin</span></button>
+                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u._id)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make Admin"><Shield className="w-4 h-4" /><span className="text-xs">Make Admin</span></button>
                       )}
                       {u._id !== user?.id && (<>
                       <button
                         data-testid={`user-suspend-${u.name}`}
                         onClick={() => handleSuspend(u._id, u.status !== 'suspended', u.name)}
-                        className={`flex items-center gap-1 p-1 text-text-muted hover:text-red-500 hover:bg-border rounded ${FOCUS}`}
+                        className={`flex items-center gap-1 p-1 text-text-muted hover:text-red-500 hover:bg-hover rounded ${FOCUS}`}
                         title={u.status === 'suspended' ? 'Reactivate' : 'Suspend'}
                         aria-label={u.status === 'suspended' ? 'Reactivate user' : 'Suspend user'}
                       >
                         <Ban className="w-4 h-4" aria-hidden="true" /><span className="text-xs">{u.status === 'suspended' ? 'Reactivate' : 'Suspend'}</span>
                       </button>
-                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-red-500 hover:bg-border rounded ${FOCUS}`} title="Delete user" aria-label="Delete user">
+                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-red-500 hover:bg-hover rounded ${FOCUS}`} title="Delete user" aria-label="Delete user">
                         <Trash2 className="w-4 h-4" aria-hidden="true" /><span className="text-xs">Delete</span>
                       </button>
                       </>)}
@@ -320,7 +322,7 @@ export default function AdminPage() {
                 }
               }}
             >
-              <input data-testid="admin-new-workspace-name" value={newWorkspaceName} onChange={e => setNewWorkspaceName(e.target.value)} placeholder="New workspace name" className="flex-1 min-w-0 p-2 border border-border rounded bg-surface text-sm" />
+              <input data-testid="admin-new-workspace-name" aria-label="New workspace name" value={newWorkspaceName} onChange={e => setNewWorkspaceName(e.target.value)} placeholder="New workspace name" className="flex-1 min-w-0 p-2 border border-border rounded bg-surface text-sm" />
               <button data-testid="admin-new-workspace-btn" type="submit" disabled={!newWorkspaceName.trim()} className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover transition text-sm disabled:opacity-50 whitespace-nowrap shrink-0">Create workspace</button>
             </form>
             <table className="w-full text-left text-sm">
@@ -367,7 +369,7 @@ export default function AdminPage() {
               <input data-testid="audit-filter-action" className="p-2 border border-border rounded bg-background text-sm" aria-label="Action" placeholder="Action, e.g. auth.login…" value={logFilters.action} onChange={e => setLogFilters({ ...logFilters, action: e.target.value })} />
               <label className="flex items-center gap-1 text-xs text-text-muted">From <input data-testid="audit-filter-from" type="date" aria-label="From date" className="p-2 border border-border rounded bg-background text-sm" value={logFilters.from} onChange={e => setLogFilters({ ...logFilters, from: e.target.value })} /></label>
               <label className="flex items-center gap-1 text-xs text-text-muted">To <input data-testid="audit-filter-to" type="date" aria-label="To date" className="p-2 border border-border rounded bg-background text-sm" value={logFilters.to} onChange={e => setLogFilters({ ...logFilters, to: e.target.value })} /></label>
-              <button type="submit" data-testid="audit-filter-apply" className="px-3 py-2 border border-border rounded text-sm hover:bg-border">Filter</button>
+              <button type="submit" data-testid="audit-filter-apply" className="px-3 py-2 border border-border rounded text-sm hover:bg-hover">Filter</button>
             </form>
             <table className="w-full text-left text-sm">
               <thead className="bg-surface border-b border-border">
@@ -421,11 +423,11 @@ export default function AdminPage() {
         )}
 
         {!loading && activeTab === 'settings' && config && (
-          <div className="p-8 max-w-2xl space-y-6">
+          <div className="p-4 sm:p-8 max-w-3xl w-full space-y-6">
             <Section title="User Registration & Authentication" testId="admin-settings-title">
               <div className="space-y-6">
                 
-                {/* 1. Email (SMTP) */}
+                {/* Email (SMTP) */}
                 <div className="p-4 border border-border rounded-lg bg-surface">
                   <div className="flex items-center gap-2 mb-2">
                     <input autoComplete="off" 
@@ -435,7 +437,7 @@ export default function AdminPage() {
                       checked={config.auth?.smtp?.enabled || false} 
                       onChange={e => setConfig({...config, auth: {...config.auth, smtp: {...config.auth?.smtp, enabled: e.target.checked}}})}
                     />
-                    <label htmlFor="admin-smtp-enabled" className="text-sm font-bold">1. Email (SMTP Configuration)</label>
+                    <label htmlFor="admin-smtp-enabled" className="text-sm font-bold">Email (SMTP configuration)</label>
                   </div>
                   {config.auth?.smtp?.enabled && (
                     <div className="space-y-3 mt-3 ml-6 border-l-2 border-border pl-4">
@@ -492,9 +494,9 @@ export default function AdminPage() {
                   )}
                 </div>
 
-                {/* 2. Sign-up: OAuth sign-in or an emailed link (no direct password sign-up) */}
+                {/* Sign-up: OAuth sign-in or an emailed link (no direct password sign-up) */}
                 <div className="p-4 border border-border rounded-lg bg-surface">
-                  <div className="text-sm font-bold">2. Sign-up</div>
+                  <div className="text-sm font-bold">Sign-up</div>
                   <div className="mt-2 text-xs text-text-muted">
                     Anyone who signs in with an enabled provider, or opens the sign-up link emailed to them (needs SMTP), gets an account. There is no password sign-up without one of these. Admins can also create users.
                   </div>
@@ -524,8 +526,8 @@ export default function AdminPage() {
                   </div>
                 </div>
 
-                {/* 3-6. OAuth sign-in providers (each with its own redirect hostname) */}
-                {OAUTH_PROVIDERS.map((provider, i) => {
+                {/* OAuth sign-in providers (each with its own redirect hostname) */}
+                {OAUTH_PROVIDERS.map((provider) => {
                   const key = `${provider}OAuth`;
                   const label = OAUTH_LABELS[provider];
                   const p = config.auth?.[key] || {};
@@ -534,7 +536,7 @@ export default function AdminPage() {
                     <div key={provider} className="p-4 border border-border rounded-lg bg-surface">
                       <div className="flex items-center gap-2 mb-2">
                         <input autoComplete="off" type="checkbox" id={`admin-${provider}-enabled`} data-testid={`admin-${provider}-enabled`} checked={p.enabled || false} onChange={e => setP({ enabled: e.target.checked })} />
-                        <label htmlFor={`admin-${provider}-enabled`} className="text-sm font-bold">{i + 3}. {provider === 'microsoft' ? 'Microsoft (Azure / Entra ID)' : provider === 'custom' ? 'Custom OAuth2 / OIDC' : label} OAuth</label>
+                        <label htmlFor={`admin-${provider}-enabled`} className="text-sm font-bold">{provider === 'microsoft' ? 'Microsoft (Azure / Entra ID)' : provider === 'custom' ? 'Custom OAuth2 / OIDC' : label} OAuth</label>
                       </div>
                       {p.enabled && (
                         <div className="space-y-3 mt-3 ml-6 border-l-2 border-border pl-4">
@@ -872,7 +874,7 @@ export default function AdminPage() {
                     if (!workspaceId) return useToastStore.getState().addToast('error', 'No active workspace selected.');
                     window.location.href = `/api/admin/export/${workspaceId}`;
                   }}
-                  className="bg-surface border border-border px-4 py-2 rounded hover:bg-border transition text-sm"
+                  className="bg-surface border border-border px-4 py-2 rounded hover:bg-hover transition text-sm"
                 >
                   Export Data
                 </button>
@@ -915,7 +917,7 @@ export default function AdminPage() {
                     className="absolute inset-0 opacity-0 cursor-pointer w-full"
                     title="Import Data"
                   />
-                  <button className="bg-surface border border-border px-4 py-2 rounded hover:bg-border transition text-sm">
+                  <button className="bg-surface border border-border px-4 py-2 rounded hover:bg-hover transition text-sm">
                     Import Data
                   </button>
                 </div>
@@ -1034,6 +1036,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                   <input 
                     type="text" 
                     required 
+                    aria-label="User email or name"
                     value={email} 
                     onChange={e => setEmail(e.target.value)}
                     className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm"
@@ -1048,6 +1051,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                       runner / tester / admin options were always rejected. */}
                   <select
                     data-testid="admin-perm-invite-role"
+                    aria-label="Role"
                     value={role}
                     onChange={e => setRole(e.target.value)}
                     className="w-32 bg-background border border-border rounded px-3 py-1.5 text-sm"

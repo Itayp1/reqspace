@@ -25,7 +25,7 @@ function toError(e: any): Err {
 }
 
 const btnPrimary = 'w-full bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2';
-const btnSecondary = 'w-full border border-border px-4 py-2 rounded hover:bg-border focus-visible:ring-2 focus-visible:ring-primary';
+const btnSecondary = 'w-full border border-border px-4 py-2 rounded hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary';
 
 export default function InvitePage() {
   const { token = '' } = useParams();

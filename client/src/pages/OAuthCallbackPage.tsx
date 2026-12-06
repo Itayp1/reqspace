@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import api from '../api/axios';
 import { useAuthStore } from '../store/authStore';
 import { OAUTH_LABELS, type OAuthProvider } from '../utils/oauth';
@@ -64,7 +64,7 @@ export default function OAuthCallbackPage() {
             <h1 className="text-2xl font-bold text-balance">OAuth Error</h1>
           </div>
           <p role="alert" className="text-text-muted mb-6 break-words">{error}</p>
-          <button type="button" onClick={() => navigate('/login')} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">Back to login</button>
+          <Link to="/login" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to login</Link>
         </div>
       </div>
     );

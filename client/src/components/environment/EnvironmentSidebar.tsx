@@ -74,10 +74,10 @@ export default function EnvironmentSidebar() {
         <span>Environments</span>
         <button
           data-testid="new-env-btn"
-          className="p-1 hover:bg-border rounded text-text-muted hover:text-text transition-colors"
+          className="p-1 pointer-coarse:p-2.5 hover:bg-hover rounded text-text-muted hover:text-text transition-colors"
           onClick={() => setCreating(true)}
-          aria-label="New Environment"
-          title="New Environment"
+          aria-label="New environment"
+          title="New environment"
         >
           <Plus size={16} aria-hidden="true" />
         </button>
@@ -86,7 +86,7 @@ export default function EnvironmentSidebar() {
         {(
           <div
             data-testid="env-globals-btn"
-            className="p-2 text-sm rounded cursor-pointer hover:bg-border transition flex items-center"
+            className="p-2 text-sm rounded cursor-pointer hover:bg-hover transition flex items-center"
             onClick={() => openEnvironmentTab('global', 'Globals (Common)')}
           >
             <Globe size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
@@ -96,7 +96,7 @@ export default function EnvironmentSidebar() {
         
         <div
           data-testid="env-profile-variables-btn"
-          className="p-2 text-sm rounded cursor-pointer hover:bg-border transition flex items-center"
+          className="p-2 text-sm rounded cursor-pointer hover:bg-hover transition flex items-center"
           onClick={() => openEnvironmentTab('profile-variables', 'Profile Variables')}
         >
           <Braces size={14} className="mr-2 shrink-0 text-text-muted" aria-hidden="true" />
@@ -126,7 +126,7 @@ export default function EnvironmentSidebar() {
             return (
               <div
                 key={env._id}
-                className="group p-2 text-sm rounded cursor-pointer hover:bg-border transition flex justify-between items-center"
+                className="group p-2 text-sm rounded cursor-pointer hover:bg-hover transition flex justify-between items-center"
                 onClick={() => openEnvironmentTab(env._id, env.name)}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -160,7 +160,7 @@ export default function EnvironmentSidebar() {
                 onClick={() => setCreating(true)}
                 className="inline-flex items-center gap-1 px-3 py-1.5 text-xs rounded bg-primary-strong hover:bg-primary-strong-hover text-white"
               >
-                <Plus size={12} aria-hidden="true" /> Create Environment
+                <Plus size={12} aria-hidden="true" /> Create environment
               </button>
             </div>
           )}

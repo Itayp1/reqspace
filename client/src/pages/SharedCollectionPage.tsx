@@ -106,9 +106,9 @@ export default function SharedCollectionPage() {
               {req.method}
             </span>
             {/* Below sm the URL goes under the name, so neither is squeezed to a single letter (UX-024). */}
-            <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3 min-w-0">
-              <span data-testid="shared-request-name" className="font-medium truncate sm:shrink-0 sm:max-w-[50%]">{req.name}</span>
-              <span data-testid="shared-request-url" title={req.url} className="text-text-muted text-sm font-mono truncate">{req.url}</span>
+            <div className="flex flex-1 flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3 min-w-0">
+              <span data-testid="shared-request-name" title={req.name} className="font-medium truncate sm:shrink-0 sm:max-w-[65%]">{req.name}</span>
+              <span data-testid="shared-request-url" title={req.url} className="text-text-muted text-sm font-mono truncate sm:flex-1 sm:min-w-0">{req.url}</span>
             </div>
           </div>
           <button
@@ -144,11 +144,11 @@ export default function SharedCollectionPage() {
       <>
         {subFolders.map(f => (
           <section key={'f' + f.key} data-testid="shared-folder" data-depth={depth} aria-label={f.name}>
-            <h2 data-testid="shared-folder-name" className="flex items-center gap-2 text-sm font-semibold text-text mb-3 break-words">
+            <h2 data-testid="shared-folder-name" className="flex items-center gap-2 text-sm font-semibold text-text mb-3 min-w-0 break-words">
               <FolderIcon size={16} className="text-text-muted shrink-0" aria-hidden="true" />
               {f.name}
             </h2>
-            <div className="space-y-4 ml-2 pl-3 sm:pl-4 border-l border-border">{renderLevel(f.key, depth + 1)}</div>
+            <div className="space-y-4 ml-1 sm:ml-2 pl-3 sm:pl-4 border-l border-border">{renderLevel(f.key, depth + 1)}</div>
           </section>
         ))}
         {reqs.map(({ req, index }: any) => renderRequest(req, index))}
