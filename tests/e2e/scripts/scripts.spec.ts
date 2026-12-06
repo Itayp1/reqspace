@@ -590,10 +590,10 @@ test.describe('Pre-request and test scripts: variables, pm.request, pm.response'
 // ── SEC01 (moved from sec-sec01.spec.ts) ──
 {
   // SEC01: a script runs in a sandbox worker. It must not be able to call this app's API with the viewer's cookie,
-  // neither with native fetch nor with pm.sendRequest. Native fetch is blocked by the worker CSP; pm.sendRequest
+  // neither with native fetch nor with pm.sendRequest. Native fetch is removed from the sandbox worker (and blocked by its CSP); pm.sendRequest
   // goes through the transport, which sends no cookies.
   const SCRIPT = [
-    "fetch('/api/workspaces', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'sec01-native' }) }).catch(function () {});",
+    "try { fetch('/api/workspaces', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'sec01-native' }) }).catch(function () {}); } catch (e) { /* fetch is removed from the sandbox worker */ }",
     "pm.sendRequest({ url: location.origin + '/api/workspaces', method: 'GET' }, function (err, res) {",
     "  pm.test('sec01 scripted request has no viewer session', function () { pm.expect(err ? 0 : res.code).to.eql(401); });",
     "});",

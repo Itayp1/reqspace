@@ -36,7 +36,12 @@ test.describe('Global Settings', () => {
     await followRedirects.uncheck();
     expect((await savePromise).status()).toBe(200);
     await verifySsl.check();
+    // Saves are chained (one PUT after the other), so wait for the one that carries the timeout.
+    const timeoutSaved = page.waitForResponse(
+      (r) => r.url().includes('/auth/settings') && r.request().method() === 'PUT' && /"timeout":7500/.test(r.request().postData() || '')
+    );
     await timeout.fill('7500');
+    expect((await timeoutSaved).status()).toBe(200);
 
     await page.reload();
     await page.getByTestId('settings-btn').click();

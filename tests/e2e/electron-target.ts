@@ -46,7 +46,7 @@ async function captureDownloads(page: Page, app: ElectronApplication, dir: strin
   (page as any).waitForEvent = async (event: string, ...rest: any[]) => {
     if (event !== 'download') return waitForEvent(event, ...rest);
     const index = consumed++;
-    const deadline = Date.now() + 15_000;
+    const deadline = Date.now() + (typeof rest[0] === 'object' && rest[0]?.timeout ? rest[0].timeout : 15_000);
     for (;;) {
       const all = await app.evaluate(() => (globalThis as any).__downloads as { name: string; file: string; state: string }[]);
       const d = all[index];

@@ -218,8 +218,6 @@ test('a response over 5MB is downloaded once, with no choice and without renderi
     res.end(big);
   });
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
-  let downloads = 0;
-  page.on('download', () => downloads++);
   try {
     await seedRequest(page, 'autosave', `http://127.0.0.1:${(srv.address() as any).port}/big`);
     const downloading = page.waitForEvent('download', { timeout: 30_000 });
@@ -233,8 +231,8 @@ test('a response over 5MB is downloaded once, with no choice and without renderi
     await page.getByTestId('response-tab-headers').click();
     await page.getByTestId('response-tab-body').click();
     await expect(page.getByTestId('large-response-saved')).toBeVisible();
-    await page.waitForTimeout(500);
-    expect(downloads).toBe(1);
+    // No second download follows (page.on('download') does not fire in the Electron target, waitForEvent does).
+    await expect(page.waitForEvent('download', { timeout: 1500 })).rejects.toThrow();
   } finally {
     srv.close();
   }

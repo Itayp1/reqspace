@@ -101,8 +101,10 @@ test.describe('proxy transport', () => {
       // Extension side: background.js builds the chrome.proxy rule from that payload.
       const setCalls: any[] = [];
       const chromeStub: any = {
-        runtime: { onMessage: { addListener() {} } },
-        storage: { local: { get: async () => ({}) } },
+        runtime: { onMessage: { addListener() {} }, onInstalled: { addListener() {} }, onStartup: { addListener() {} } },
+        storage: { local: { get: async (defaults: any) => defaults || {} }, onChanged: { addListener() {} } },
+        scripting: { unregisterContentScripts: async () => {}, registerContentScripts: async () => {} },
+        tabs: { query: async () => [] },
         declarativeNetRequest: { getSessionRules: async () => [], updateSessionRules: async () => {} },
         webRequest: { onHeadersReceived: { addListener() {} } },
         proxy: { settings: { get: async () => ({ levelOfControl: 'controllable_by_this_extension', value: { mode: 'system' } }), set: async (a: any) => { setCalls.push(a); }, clear: async () => {} } },
