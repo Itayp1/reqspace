@@ -7,6 +7,13 @@ import { installGlobalErrorHandlers } from './utils/errorReporter'
 
 installGlobalErrorHandlers()
 
+// A focused number field changes its value when the mouse wheel turns over it, so scrolling a form silently
+// edits ports and limits. Dropping the focus first lets the wheel scroll the page instead.
+document.addEventListener('wheel', () => {
+  const el = document.activeElement;
+  if (el instanceof HTMLInputElement && el.type === 'number') el.blur();
+}, { passive: true, capture: true });
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>

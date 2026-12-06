@@ -140,6 +140,19 @@ test.describe('Admin settings that change the saved config', () => {
     await revertPromise;
   });
 
+  test('[WHEEL1] scrolling the page over a focused number field does not change its value', async ({ page }) => {
+    await openAdminTab(page, 'settings');
+    await expandAdminSections(page);
+    const smtp = page.getByTestId('admin-smtp-enabled');
+    if (!(await smtp.isChecked())) await smtp.check();
+    const port = page.getByTestId('admin-smtp-port');
+    await port.fill('587');
+    await port.hover();
+    await page.mouse.wheel(0, 300);
+    await page.mouse.wheel(0, 300);
+    await expect(port).toHaveValue('587');
+  });
+
   test('SMTP and Google OAuth settings are saved; Test Connection reports a failure', async ({ page }) => {
     const ts = Date.now();
     await openAdminTab(page, 'settings');
