@@ -9,10 +9,8 @@ test.describe("History Logging", () => {
   let workspaceId = "";
 
   test.beforeAll(async ({ request }) => {
-    // Fast API-based register, ahead of every test's UI login below.
-    await request.post("/api/auth/register", {
-      data: { name: "History User", email: testEmail, password: testPassword },
-    });
+    // Fast API-based account creation (admin API), ahead of every test's UI login below.
+    await registerApi(request, { name: "History User", email: testEmail, password: testPassword });
   });
 
   test.beforeEach(async ({ page }) => {
