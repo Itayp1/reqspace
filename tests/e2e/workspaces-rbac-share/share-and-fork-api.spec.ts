@@ -93,6 +93,15 @@ test.describe('Share links and forks (API + share page)', () => {
     expect((await owner.ctx.delete(`/api/share/${id}`)).status()).toBe(200);
   });
 
+  test('[SEC-SHARE2] share ids are long and unguessable (120 bits); short legacy ids are not served', async () => {
+    const u = await newUser('sh2');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared');
+    const id = await share(u.ctx, colId);
+    expect(id).toMatch(/^[A-Za-z0-9_-]{20}$/);
+    expect((await u.ctx.get(`/api/share/${id}`)).status()).toBe(200);
+    expect((await u.ctx.get('/api/share/0123456789ab')).status()).toBe(404);
+  });
+
   test('[M1.7] invalid share ids (NUL byte, long, SQLi, traversal) answer 404, never 500', async () => {
     const a = await newCtx();
     for (const bad of ['%00', 'a'.repeat(1000), '%27%20OR%201=1--', '%2e%2e%2fadmin', 'zz%00zz']) {

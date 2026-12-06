@@ -5,6 +5,16 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 
 let mainWindow;
+
+// IPC is answered only for the app's own top-level page, never for a sub-frame or another window.
+const fromAppFrame = (e) => !!mainWindow && e.sender === mainWindow.webContents && e.senderFrame === mainWindow.webContents.mainFrame;
+for (const m of ['handle', 'on', 'once']) {
+  const orig = ipcMain[m].bind(ipcMain);
+  ipcMain[m] = (channel, fn) => orig(channel, (e, ...a) => {
+    if (!fromAppFrame(e)) { if (m === 'handle') throw new Error('Blocked: untrusted sender'); return undefined; }
+    return fn(e, ...a);
+  });
+}
 let serverProcess;
 
 // ── Single instance (T10.1) ──────────────────────────────────────────────────

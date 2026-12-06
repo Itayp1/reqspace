@@ -299,7 +299,8 @@ app.use('/api', (req, res, next) => {
 // the error handler set res.locals.errorRecorded so they are not recorded twice.
 app.use((req, res, next) => {
   // req.path is relative to whichever router is current when 'finish' fires, so take the full path now.
-  const fullPath = req.originalUrl.split('?')[0];
+  // Invite-link tokens are credentials: keep them out of the stored error rows.
+  const fullPath = req.originalUrl.split('?')[0].replace(/(\/api\/invite-links\/)[^/]+/, '$1:token');
   res.on('finish', () => {
     const authFailure = (res.statusCode === 401 || res.statusCode === 403) && getServerSettings().captureAuthFailures
       && !/^\/api\/auth\/(me|login|logout)$/.test(fullPath);

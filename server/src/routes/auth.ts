@@ -17,6 +17,7 @@ import jwt from 'jsonwebtoken';
 import { fetchIdentity, isOAuthProvider, configKey, OAuthProviderId, OAUTH_PROVIDERS, missingOAuthFields, allowedRedirectUris } from '../utils/oauthProviders';
 
 const router = Router();
+const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', BCRYPT_ROUNDS);
 
 async function needsSetup() {
   return (await UserRepository.list({ isSuperAdmin: true })).items.length === 0;
@@ -231,13 +232,10 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
 
   const user = await UserRepository.findByEmail(email);
   if (!user || !user.passwordHash) {
+    // Same work as a real check, so the response time does not tell whether the account exists.
+    await bcrypt.compare(password, DUMMY_HASH);
     noteLoginFailure(fk);
     return res.status(401).json({ message: 'Invalid credentials' });
-  }
-
-  if (user.status !== 'active') {
-    await logAudit(user._id as any, 'auth.login_failed', { ip: req.ip, details: { reason: 'suspended' } });
-    return res.status(403).json({ message: 'Account suspended' });
   }
 
   const valid = await bcrypt.compare(password, user.passwordHash);
@@ -247,6 +245,12 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
     return res.status(401).json({ message: 'Invalid credentials' });
   }
   failedLogins.delete(fk);
+
+  // Only someone who knows the password learns the account is suspended.
+  if (user.status !== 'active') {
+    await logAudit(user._id as any, 'auth.login_failed', { ip: req.ip, details: { reason: 'suspended' } });
+    return res.status(403).json({ message: 'Account suspended' });
+  }
 
   if (user.isSuperAdmin && adminLoginDisabled(config)) {
     await logAudit(user._id as any, 'auth.login_failed', { ip: req.ip, details: { reason: 'admin_login_disabled' } });
@@ -595,7 +599,7 @@ router.post('/certificates', validate(schemas.addCertificateSchema), authenticat
     return res.status(201).json(safeCerts);
   } catch (err: any) {
     noteRouteError(res, err);
-    return res.status(500).json({ message: err.message });
+    return res.status(500).json({ message: 'Could not update certificates' });
   }
 });
 
@@ -615,7 +619,7 @@ router.delete('/certificates/:id', authenticate, async (req: AuthRequest, res: R
     return res.json(safeCerts);
   } catch (err: any) {
     noteRouteError(res, err);
-    return res.status(500).json({ message: err.message });
+    return res.status(500).json({ message: 'Could not update certificates' });
   }
 });
 

@@ -65,7 +65,7 @@ export async function decryptDump(file: Buffer, password: string): Promise<Syste
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(env.iv, 'base64'), { authTagLength: 16 });
     decipher.setAuthTag(Buffer.from(env.tag, 'base64'));
     const gz = Buffer.concat([decipher.update(Buffer.from(env.data, 'base64')), decipher.final()]);
-    return JSON.parse((await gunzip(gz)).toString('utf8'));
+    return JSON.parse((await gunzip(gz, { maxOutputLength: 2 * 1024 ** 3 })).toString('utf8'));
   } catch {
     throw new TransferError('Wrong password, or the file is damaged.', 422); // not 401: the client treats that as a lost session
   }

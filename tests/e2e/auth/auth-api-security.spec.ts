@@ -22,6 +22,16 @@ test.describe('Auth API & Security Edge Cases', () => {
     expect(response.status()).toBe(401);
   });
 
+  test('[SEC-ENUM1] a wrong password never reveals that an account is suspended', async () => {
+    const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
+    const u = await makeUser('enum');
+    const admin = await apiAsAdmin();
+    expect((await admin.post(`/api/admin/users/${u.id}/suspend`, { data: { suspended: true } })).ok()).toBeTruthy();
+    const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.99.3.4' } });
+    expect((await ctx.post('/api/auth/login', { data: { email: u.email, password: 'wrong-password' } })).status()).toBe(401);
+    expect((await ctx.post('/api/auth/login', { data: { email: u.email, password: 'password123' } })).status()).toBe(403);
+  });
+
   test('the legacy X-Auth-User header no longer authenticates, and header mode is not a setting', async () => {
     const ctx = await pwRequest.newContext({
       baseURL: API_URL,

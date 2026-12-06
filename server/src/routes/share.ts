@@ -16,7 +16,8 @@ const shareGetLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: () => getServ
 
 // Ids are short hex strings; anything else (NUL bytes, quotes, a 1000-char id)
 // cannot exist, so answer 404 without ever reaching the database.
-const SHORT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+// 20 base64url characters = 120 random bits. Older 12-character ids (48 bits) are no longer served.
+const SHORT_ID_RE = /^[A-Za-z0-9_-]{20}$/;
 
 // Secrets people paste into URLs: ?access_token=..., ?api_key=..., user:pass@host.
 const SENSITIVE_QUERY_RE = /auth|token|key|secret|cookie|pass|signature|credential|session/i;
@@ -97,7 +98,7 @@ router.post('/collection/:id', validate(schemas.createShareSchema), authenticate
     }
   }
 
-  const shortId = crypto.randomBytes(6).toString('hex');
+  const shortId = crypto.randomBytes(15).toString('base64url');
   const expiresAt = new Date();
   expiresAt.setDate(expiresAt.getDate() + days);
   const token = crypto.randomBytes(32).toString('hex');

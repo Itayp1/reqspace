@@ -19,6 +19,13 @@ In scope: authentication and authorization, secret storage, the desktop app's IP
 Out of scope: findings that need an already-compromised server or machine, and denial of service by an
 authenticated admin.
 
+## Running behind a reverse proxy
+
+By default the server trusts no proxy headers, so every client appears to come from the proxy's address and shares one
+login rate-limit bucket. Behind Traefik, nginx, a Cloudflare Tunnel or similar, set **Admin > Settings > Server > trust
+proxy** to the number of proxies between the browser and the app. Too low and users share limits; too high and clients
+can forge their address with `X-Forwarded-For`. The right number depends on your deployment.
+
 ## Known dependency advisories (accepted)
 
 `pnpm audit` in `server/` reports `tar` (< 8) advisories, reached through `sqlite3 -> node-gyp -> tar`. They concern
