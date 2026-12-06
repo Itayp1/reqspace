@@ -453,6 +453,31 @@ app.use('/api', (_req, res) => {
   res.status(404).json({ message: 'Not found' });
 });
 
+// robots.txt for the sign-in-only app: crawlers may see the public entry (/ and /login), everything private or API is off limits.
+// Served by a route (not a file) so the SPA fallback below can never answer it with index.html. Content lives on the docs site, so no Sitemap here.
+export const ROBOTS_TXT = [
+  'User-agent: *',
+  'Allow: /$',
+  'Allow: /login',
+  'Disallow: /api/',
+  'Disallow: /admin',
+  'Disallow: /invite/',
+  'Disallow: /share/',
+  'Disallow: /register',
+  'Disallow: /auth/',
+  'Disallow: /extension/',
+  '',
+  '# Product documentation: https://reqspace-docs.aidigitalservices.org',
+  '',
+].join('\n');
+app.get('/robots.txt', (_req, res) => {
+  res.type('text/plain; charset=utf-8').send(ROBOTS_TXT);
+});
+// The app has no sitemap (the docs site does); a real 404 beats the SPA's index.html for crawlers.
+app.get('/sitemap.xml', (_req, res) => {
+  res.status(404).type('text/plain').send('Not found');
+});
+
 // Serve client static files (production)
 const clientDistPath = process.env.CLIENT_DIST_PATH
   ? path.resolve(__dirname, '..', process.env.CLIENT_DIST_PATH)
