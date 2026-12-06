@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Folder as FolderIcon, ChevronRight, ChevronDown } from 'lucide-react';
 import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
 import type { Folder } from '../../store/collectionStore';
+import { ModalOverlay } from '../common/ModalOverlay';
 
 interface MoveRequestModalProps {
   requestId: string;
@@ -99,7 +100,7 @@ export const MoveRequestModal: React.FC<MoveRequestModalProps> = ({ requestId, r
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[200]" onClick={onClose}>
+    <ModalOverlay onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-labelledby="move-req-title" className="bg-surface border border-border rounded-lg shadow-xl w-full max-w-sm overflow-hidden flex flex-col max-h-[80vh]" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between gap-2 p-4 border-b border-border">
           <h2 id="move-req-title" className="text-sm font-semibold text-text truncate">Move “{requestName}”</h2>
@@ -147,7 +148,7 @@ export const MoveRequestModal: React.FC<MoveRequestModalProps> = ({ requestId, r
           </button>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 };
 

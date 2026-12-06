@@ -1,0 +1,27 @@
+import type { HTMLAttributes } from 'react';
+import { createPortal } from 'react-dom';
+
+/**
+ * The one backdrop every modal uses (UX-005): portalled to <body> so no transformed or
+ * z-indexed ancestor can trap it, and z-[100] so it covers the sidebar (z-40) and the
+ * mobile header. Layers above it: ConfirmModal (z-[200]), context menus (z-[9999]),
+ * toasts (z-[10000]). Two open modals share z-[100]; the later one is later in <body>, so it is on top.
+ */
+export const MODAL_Z = 'z-[100]';
+export const CONFIRM_Z = 'z-[200]';
+
+interface ModalOverlayProps extends HTMLAttributes<HTMLDivElement> {
+  /** Pin the dialog near the top instead of centring it (search palette). */
+  top?: boolean;
+  /** Stacking layer; ConfirmModal passes CONFIRM_Z. */
+  z?: string;
+}
+
+export function ModalOverlay({ top, z = MODAL_Z, className = '', children, ...rest }: ModalOverlayProps) {
+  return createPortal(
+    <div {...rest} className={`fixed inset-0 ${z} bg-black/50 flex justify-center p-4 ${top ? 'items-start pt-24' : 'items-center'} ${className}`}>
+      {children}
+    </div>,
+    document.body,
+  );
+}

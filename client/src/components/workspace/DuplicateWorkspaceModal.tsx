@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { X } from 'lucide-react';
 import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
@@ -49,8 +49,8 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
     }
   };
 
-  return createPortal(
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-[10000]">
+  return (
+    <ModalOverlay>
       <form role="dialog" aria-modal="true" aria-labelledby="dup-ws-title" onSubmit={submit}
         className="bg-background rounded-lg shadow-xl w-full max-w-[460px] border border-border flex flex-col">
         <div className="flex items-center justify-between p-4 border-b border-border">
@@ -62,7 +62,7 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
             <label htmlFor="dup-ws-name" className="block text-sm font-medium mb-1">New Workspace Name</label>
             <input id="dup-ws-name" data-testid="duplicate-workspace-name" autoFocus autoComplete="off" value={name} disabled={busy}
               onChange={e => setName(e.target.value)} onFocus={e => e.target.select()}
-              className="w-full p-2 border border-border rounded bg-surface focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none" />
+              className="w-full p-2 text-sm border border-border rounded bg-surface focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none" />
           </div>
           <fieldset disabled={busy} className="space-y-2">
             <legend className="text-sm font-medium mb-1">What to include</legend>
@@ -70,7 +70,7 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
               const off = o.key === 'includeMembers' && workspace.isPersonal;
               return (
                 <label key={o.key} className={`flex items-start gap-2 text-sm ${off ? 'opacity-60' : ''}`}>
-                  <input type="checkbox" className="mt-0.5" data-testid={`duplicate-${o.key}`} checked={include[o.key] && !off} disabled={off}
+                  <input type="checkbox" className="mt-0.5 accent-primary" data-testid={`duplicate-${o.key}`} checked={include[o.key] && !off} disabled={off}
                     onChange={e => setInclude(p => ({ ...p, [o.key]: e.target.checked }))} />
                   <span>{o.label}
                     <span className="block text-xs text-text-muted">{off ? 'Personal workspaces have no other members.' : 'hint' in o ? o.hint : ''}</span>
@@ -82,14 +82,13 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
           <p className="text-xs text-text-muted">You will be the owner of the copy. Profile variables are personal and are not copied.</p>
           {error && <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 p-2 rounded text-sm">{error}</div>}
         </div>
-        <div className="flex justify-end gap-2 p-4 border-t border-border">
+        <div className="flex justify-end gap-2 p-4 border-t border-border text-sm">
           <button type="button" onClick={onClose} disabled={busy} className="px-4 py-2 rounded hover:bg-border">Cancel</button>
           <button type="submit" data-testid="duplicate-workspace-submit" disabled={busy} className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-60">
             {busy ? 'Duplicating…' : 'Duplicate Workspace'}
           </button>
         </div>
       </form>
-    </div>,
-    document.body,
+    </ModalOverlay>
   );
 }

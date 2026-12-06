@@ -2,6 +2,7 @@ import { useEscape } from '../../hooks/useEscape';
 import React, { useState } from 'react';
 import { X, Play, StopCircle, Activity } from 'lucide-react';
 import { useRequestStore, type ActiveRequest } from '../../store/requestStore';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { useSettingsStore, getLocalProxyConfig } from '../../store/settingsStore';
 import { sendRequest } from '../../transport';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
@@ -179,15 +180,15 @@ export function LoadTestModal({ onClose }: Props) {
   };
 
   return (
-    <div data-testid="load-test-modal" role="dialog" aria-modal="true" className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+    <ModalOverlay data-testid="load-test-modal" role="dialog" aria-modal="true" aria-labelledby="load-test-title">
       <div className="bg-background text-text rounded-lg shadow-xl w-[600px] max-w-[95vw] border border-border flex flex-col">
         <div className="flex items-center justify-between p-4 border-b border-border">
-          <div className="flex items-center gap-2 text-text font-semibold">
-            <Activity className="w-5 h-5 text-orange-500" />
+          <h2 id="load-test-title" className="flex items-center gap-2 text-text text-lg font-semibold">
+            <Activity className="w-5 h-5 text-primary-strong dark:text-primary" aria-hidden="true" />
             Load Tester
-          </div>
-          <button onClick={onClose} className="p-1 text-text-muted hover:text-text rounded">
-            <X className="w-5 h-5" />
+          </h2>
+          <button onClick={onClose} aria-label="Close" className="p-1 text-text-muted hover:text-text rounded">
+            <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
         
@@ -203,7 +204,7 @@ export function LoadTestModal({ onClose }: Props) {
                 value={Number.isNaN(iterations) ? '' : iterations}
                 onChange={e => setIterations(e.target.value === '' ? NaN : Number(e.target.value))}
                 disabled={isRunning}
-                className="w-full p-2 border border-border rounded bg-transparent outline-none"
+                className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent outline-none focus:border-primary"
               />
             </div>
             <div>
@@ -216,7 +217,7 @@ export function LoadTestModal({ onClose }: Props) {
                 value={Number.isNaN(concurrency) ? '' : concurrency}
                 onChange={e => setConcurrency(e.target.value === '' ? NaN : Number(e.target.value))}
                 disabled={isRunning}
-                className="w-full p-2 border border-border rounded bg-transparent outline-none"
+                className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent outline-none focus:border-primary"
               />
             </div>
           </div>
@@ -236,7 +237,7 @@ export function LoadTestModal({ onClose }: Props) {
                 <div className="text-xs text-text-muted uppercase">Failed</div>
               </div>
               <div>
-                <div className="text-2xl font-bold text-blue-500">{results.avgTime}ms</div>
+                <div className="text-2xl font-bold text-text">{results.avgTime}ms</div>
                 <div className="text-xs text-text-muted uppercase">Avg Response</div>
               </div>
             </div>
@@ -250,8 +251,8 @@ export function LoadTestModal({ onClose }: Props) {
           </div>
           
           {isRunning && (
-            <div className="w-full bg-gray-200 rounded-full h-2.5 dark:bg-gray-700">
-              <div className="bg-orange-600 h-2.5 rounded-full transition-all duration-200" style={{ width: `${Math.min(100, (progress / iterations) * 100)}%` }}></div>
+            <div className="w-full bg-border rounded-full h-2.5">
+              <div className="bg-primary-strong h-2.5 rounded-full transition-all duration-200" style={{ width: `${Math.min(100, (progress / iterations) * 100)}%` }}></div>
             </div>
           )}
         </div>
@@ -271,6 +272,6 @@ export function LoadTestModal({ onClose }: Props) {
           )}
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

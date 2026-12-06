@@ -61,3 +61,13 @@ test.describe('Modal and menu keyboard handling (source checks)', () => {
     expect(p).toMatch(/doneRef/);
   });
 });
+
+/** UX-005: a modal opened from the top bar covers the sidebar, so the sidebar cannot be clicked behind it. */
+test('Global Settings modal covers the sidebar', async ({ page }) => {
+  await registerUser(page, 'uxcover');
+  await page.getByTestId('settings-btn').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  const box = await page.getByTestId('workspace-settings-btn').boundingBox();
+  const topElementIsSidebar = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('#sidebar-nav'), { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 });
+  expect(topElementIsSidebar).toBe(false);
+});

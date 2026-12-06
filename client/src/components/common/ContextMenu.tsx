@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 interface ContextMenuProps {
@@ -19,23 +19,32 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   const [position, setPosition] = useState({ x, y });
   const menuRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  // Only one menu at a time (UX-006): the request tab menu closes on any window click, so tell it
+  // before this menu starts listening for clicks itself. Other menus close on the mousedown that opened this one.
+  // Layout effect declared first, so it runs before the listeners below are attached.
+  useLayoutEffect(() => { window.dispatchEvent(new MouseEvent('click')); }, []);
+
+  useLayoutEffect(() => {
     const handleResize = () => onClose();
     const handleClick = () => onClose();
-    const handleScroll = () => onClose();
+    // Scrolling the menu's own list must not close it.
+    const handleScroll = (e: Event) => { if (!menuRef.current?.contains(e.target as Node)) onClose(); };
     const handleKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     // A right/middle click elsewhere fires no 'click', so also close on any press outside the menu, and on blur (alt-tab, iframe).
     const handlePointerDown = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) onClose(); };
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('mousedown', handlePointerDown, true);
+    // Another right-click anywhere (also the keyboard menu key) opens a different menu: close this one.
+    window.addEventListener('contextmenu', handlePointerDown, true);
     window.addEventListener('blur', handleResize);
     window.addEventListener('resize', handleResize);
     window.addEventListener('click', handleClick);
     window.addEventListener('scroll', handleScroll, true);
 
     // Ensure menu stays within viewport (clamp both edges, not just overflow correction)
-    const menuWidth = 160;
-    const menuHeight = Math.min(items.length * 36 + items.filter(i => i.separator).length * 9 + 8, window.innerHeight - 8);
+    // Measured: the menu grows to its longest label (min 12rem, max 20rem).
+    const menuWidth = menuRef.current?.offsetWidth || 192;
+    const menuHeight = Math.min(menuRef.current?.offsetHeight || items.length * 36 + items.filter(i => i.separator).length * 9 + 8, window.innerHeight - 8);
     let newX = x;
     let newY = y;
 
@@ -52,6 +61,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('mousedown', handlePointerDown, true);
+      window.removeEventListener('contextmenu', handlePointerDown, true);
       window.removeEventListener('blur', handleResize);
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('click', handleClick);
@@ -63,7 +73,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
     <div
       ref={menuRef}
       role="menu"
-      className="fixed z-[9999] w-40 py-1 max-h-[calc(100vh-8px)] overflow-y-auto bg-background border border-border shadow-xl rounded-md"
+      className="fixed z-[9999] min-w-48 w-max max-w-80 py-1 max-h-[calc(100vh-8px)] overflow-y-auto bg-background border border-border shadow-xl rounded-md"
       style={{ left: position.x, top: position.y }}
       onClick={(e) => e.stopPropagation()}
     >
@@ -73,7 +83,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
         <button
           role="menuitem"
           data-testid="context-menu-item"
-          className={`w-full flex items-center gap-2 px-3 py-2 text-xs text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary transition-colors ${
+          className={`w-full flex items-center gap-2 px-3 py-2 text-sm text-left whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary transition-colors ${
             item.danger
               ? 'text-red-600 dark:text-red-400 hover:bg-red-500/15 focus-visible:bg-red-500/15 hover:text-red-700 focus-visible:text-red-700 dark:hover:text-red-300 dark:focus-visible:text-red-300'
               : 'text-text hover:bg-primary/15 focus-visible:bg-primary/15 hover:text-primary-strong focus-visible:text-primary-strong dark:hover:text-primary dark:focus-visible:text-primary'
@@ -84,7 +94,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
           }}
         >
           {item.icon}
-          {item.label}
+          <span className="truncate">{item.label}</span>
         </button>
         </React.Fragment>
       ))}

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { useEscape } from '../../hooks/useEscape';
 import { X, Play, CheckCircle, XCircle, Loader2 } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
@@ -423,9 +423,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   const failedCount = results.filter(r => r.passed === false).length;
   const totalTime = results.reduce((acc, r) => acc + (r.time || 0), 0);
 
-  return createPortal(
+  return (
     <>
-    <div data-testid="collection-runner-modal" role="dialog" aria-modal="true" aria-label={`Run ${collectionName}`} className="fixed inset-0 bg-black/60 flex items-center justify-center z-[200]" onClick={onClose}>
+    <ModalOverlay data-testid="collection-runner-modal" role="dialog" aria-modal="true" aria-label={`Run ${collectionName}`} onClick={onClose}>
       <div
         className="bg-background border border-border rounded-xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[85vh] overflow-hidden"
         onClick={e => e.stopPropagation()}
@@ -444,7 +444,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           <div className="flex items-center gap-2">
             <span className="text-text-muted">Environment:</span>
             <select
-              className="bg-background border border-border rounded px-2 py-1 text-text focus-visible:outline-none focus-visible:border-primary"
+              className="h-7 bg-background border border-border rounded px-2 text-text focus-visible:outline-none focus-visible:border-primary"
               aria-label="Environment"
               value={activeEnvironmentId || ''}
               onChange={e => setActiveEnvironmentId(e.target.value || null)}
@@ -464,7 +464,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               step="100"
               value={delayMs}
               onChange={e => setDelayMs(Number(e.target.value))}
-              className="bg-background border border-border rounded px-2 py-1 text-text w-16 focus-visible:outline-none focus-visible:border-primary text-right"
+              className="h-7 bg-background border border-border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right"
             />
             <span className="text-text-muted">ms</span>
           </div>
@@ -479,7 +479,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               data-testid="collection-runner-iterations"
               aria-invalid={!iterationsValid}
               onChange={e => setIterationsText(e.target.value)}
-              className={`bg-background border rounded px-2 py-1 text-text w-16 focus-visible:outline-none focus-visible:border-primary text-right ${iterationsValid ? 'border-border' : 'border-red-500'}`}
+              className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right ${iterationsValid ? 'border-border' : 'border-red-500'}`}
             />
             {!iterationsValid && (
               <span data-testid="collection-runner-iterations-error" className="text-red-600 dark:text-red-400">
@@ -489,7 +489,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-text-muted">Data File:</span>
+            <span className="text-text-muted">Data file:</span>
             <input
               key={dataInputKey}
               type="file"
@@ -538,7 +538,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               type="button"
               data-testid="collection-runner-data-file-btn"
               onClick={() => dataFileInputRef.current?.click()}
-              className="px-2 py-1 rounded border border-border bg-surface text-text hover:bg-border transition-colors"
+              className="h-7 px-3 rounded border border-border bg-surface text-text hover:bg-border transition-colors"
             >
               Choose file
             </button>
@@ -563,7 +563,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             <button
               data-testid="collection-runner-stop-btn"
               onClick={stopRun}
-              className="flex items-center gap-1.5 px-4 py-1.5 rounded bg-red-600 hover:bg-red-700 text-white font-medium transition-colors"
+              className="h-7 flex items-center gap-1.5 px-4 rounded bg-red-600 hover:bg-red-700 text-white font-medium transition-colors"
             >
               <Loader2 size={13} className="animate-spin" />
               Stop
@@ -573,7 +573,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               data-testid="collection-runner-run-btn"
               onClick={runAll}
               disabled={runnable.length === 0 || !iterationsValid}
-              className="flex items-center gap-1.5 px-4 py-1.5 rounded bg-primary-strong hover:bg-primary/90 text-white font-medium disabled:opacity-50 transition-colors"
+              className="h-7 flex items-center gap-1.5 px-4 rounded bg-primary-strong hover:bg-primary-strong-hover text-white font-medium disabled:opacity-50 transition-colors"
             >
               <Play size={13} />
               Run
@@ -624,7 +624,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                   <div className="flex items-center gap-2 min-w-0 flex-1">
                     {results.length === 0 && (
                       <input
-                        type="checkbox"
+                        type="checkbox" className="accent-primary"
                         data-testid="collection-runner-select"
                         checked={!excludedIds.has(row.id)}
                         onChange={() => toggleExcluded(row.id)}
@@ -696,7 +696,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
       {/* Outside the backdrop: React events bubble through portals, and a backdrop click closes the runner. */}
       {missing && (
         <MissingVariablesModal
@@ -707,8 +707,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           onCancel={() => setMissing(null)}
         />
       )}
-    </>,
-    document.body
+    </>
   );
 };
 

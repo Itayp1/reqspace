@@ -39,24 +39,24 @@ export function AddUserModal({ onClose, onSuccess }: { onClose: () => void, onSu
     <div data-testid="add-user-modal" role="dialog" aria-modal="true" aria-label="Add New User" onKeyDown={e => { if (e.key === 'Escape') onClose(); }} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4">
       <div className="bg-background rounded-xl shadow-2xl w-full max-w-md flex flex-col border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border">
-          <h2 className="text-xl font-bold flex items-center gap-2"><UserPlus size={20} /> Add New User</h2>
+          <h2 className="text-lg font-bold flex items-center gap-2"><UserPlus size={18} aria-hidden="true" /> Add New User</h2>
           <button data-testid="add-user-close-btn" onClick={onClose} aria-label="Close" className="p-1 text-text-muted hover:text-text rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X size={20} aria-hidden="true" /></button>
         </div>
 
         <form noValidate onSubmit={handleSubmit} className="p-6 flex flex-col gap-4">
-          {error && <div role="alert" className="p-3 bg-red-100 text-red-700 rounded-md text-sm">{error}</div>}
+          {error && <div role="alert" className="p-3 bg-red-50 text-red-700 border border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-900 rounded-md text-sm">{error}</div>}
 
           <div>
             <label htmlFor="add-user-name" className="block text-sm font-semibold mb-1">Name</label>
-            <input id="add-user-name" data-testid="add-user-name" type="text" required autoFocus autoComplete="off" value={name} onChange={e => setName(e.target.value)} className="w-full bg-surface border border-border rounded px-3 py-2" placeholder="John Doe" />
+            <input id="add-user-name" data-testid="add-user-name" type="text" required autoFocus autoComplete="off" value={name} onChange={e => setName(e.target.value)} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40" placeholder="John Doe" />
           </div>
           <div>
             <label htmlFor="add-user-email" className="block text-sm font-semibold mb-1">Email</label>
-            <input id="add-user-email" data-testid="add-user-email" type="email" required autoComplete="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} className="w-full bg-surface border border-border rounded px-3 py-2" placeholder="john@example.com" />
+            <input id="add-user-email" data-testid="add-user-email" type="email" required autoComplete="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40" placeholder="john@example.com" />
           </div>
           <div>
             <label htmlFor="add-user-password" className="block text-sm font-semibold mb-1">Temporary Password</label>
-            <input id="add-user-password" data-testid="add-user-password" type="password" required autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} className="w-full bg-surface border border-border rounded px-3 py-2" placeholder="Choose a password…" />
+            <input id="add-user-password" data-testid="add-user-password" type="password" required autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40" placeholder="Choose a password…" />
             <p className="text-xs text-text-muted mt-1">The user must change this password at first login.</p>
           </div>
 

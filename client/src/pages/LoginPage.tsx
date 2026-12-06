@@ -1,5 +1,5 @@
 import { takeReturnTo } from '../utils/returnTo';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import api from '../api/axios';
 import { apiErrorMessage } from '../utils/apiError';
@@ -16,6 +16,17 @@ export default function LoginPage() {
   const [config, setConfig] = useState<any>(null);
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  // Fields the last error points at: marked aria-invalid, the first one gets the focus (UX-018).
+  const [invalid, setInvalid] = useState<Array<'name' | 'email' | 'password'>>([]);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const flagInvalid = (fields: Array<'name' | 'email' | 'password'>) => {
+    setInvalid(fields);
+    const first = { name: nameRef, email: emailRef, password: passwordRef }[fields[0]]?.current;
+    first?.focus();
+    first?.select();
+  };
   const navigate = useNavigate();
   const setUser = useAuthStore((state) => state.setUser);
 
@@ -29,9 +40,11 @@ export default function LoginPage() {
     // noValidate on the form: browser bubbles use the browser language (QA-54)
     if (!email.trim() || !password || (config?.needsSetup && !name.trim())) {
       setError(config?.needsSetup ? 'Enter a name, an email and a password.' : 'Enter your username or email and your password.');
+      flagInvalid([...(config?.needsSetup && !name.trim() ? ['name' as const] : []), ...(!email.trim() ? ['email' as const] : []), ...(!password ? ['password' as const] : [])]);
       return;
     }
     setError('');
+    setInvalid([]);
     setSubmitting(true);
     try {
       const res = config?.needsSetup
@@ -48,6 +61,8 @@ export default function LoginPage() {
     } catch (err: any) {
       setError(apiErrorMessage(err, 'Login failed'));
       setSubmitting(false);
+      // Wrong credentials: the server does not say which field, so both are marked and the password is retyped.
+      if (!config?.needsSetup && err?.response?.status === 401) flagInvalid(['password', 'email']);
     }
   };
 
@@ -63,7 +78,7 @@ export default function LoginPage() {
           <h1 className="text-2xl font-bold text-center text-balance">{config?.needsSetup ? 'Create the admin account' : 'Login to Reqspace'}</h1>
         </div>
         
-        {error && <div data-testid="login-error" role="alert" className="bg-delete/10 dark:bg-red-950 text-delete p-2 rounded mb-4 text-sm">{error}</div>}
+        {error && <div id="login-error" data-testid="login-error" role="alert" className="bg-red-50 text-red-700 border border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-900 p-2 rounded mb-4 text-sm">{error}</div>}
 
         {config?.adminLoginDisabled && !config.needsSetup && (
           <p role="status" className="text-xs text-text-muted text-center mb-4">
@@ -80,10 +95,13 @@ export default function LoginPage() {
               name="name"
               autoComplete="name"
               data-testid="setup-name"
+              ref={nameRef}
+              aria-invalid={invalid.includes('name') || undefined}
+              aria-describedby={error ? 'login-error' : undefined}
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-red-600 dark:aria-[invalid=true]:border-red-400"
               required
             />
           </div>
@@ -98,10 +116,13 @@ export default function LoginPage() {
             spellCheck={false}
             autoFocus={!config?.needsSetup}
             data-testid="login-email"
+            ref={emailRef}
+            aria-invalid={invalid.includes('email') || undefined}
+            aria-describedby={error ? 'login-error' : undefined}
             type="text"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-red-600 dark:aria-[invalid=true]:border-red-400"
             placeholder="you@example.com"
             required
           />
@@ -114,19 +135,22 @@ export default function LoginPage() {
             name="password"
             autoComplete={config?.needsSetup ? 'new-password' : 'current-password'}
             data-testid="login-password"
+            ref={passwordRef}
+            aria-invalid={invalid.includes('password') || undefined}
+            aria-describedby={error ? 'login-error' : undefined}
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="w-full p-2 border border-border rounded bg-background text-text focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-red-600 dark:aria-[invalid=true]:border-red-400"
             required
           />
         </div>
 
-        <button data-testid="login-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition mb-4 disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
-          {submitting ? (config?.needsSetup ? 'Creating…' : 'Signing in…') : config?.needsSetup ? 'Create admin' : 'Sign In'}
+        <button data-testid="login-submit" type="submit" disabled={submitting} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
+          {submitting ? (config?.needsSetup ? 'Creating…' : 'Signing in…') : config?.needsSetup ? 'Create admin' : 'Sign in'}
         </button>
 
-        <OAuthButtons config={config} onError={setError} />
+        {enabledOAuthProviders(config).length > 0 && <div className="mt-4"><OAuthButtons config={config} onError={setError} /></div>}
         </>}
 
         {oauthOnly && (

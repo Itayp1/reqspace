@@ -2,6 +2,7 @@ import { useEscape } from '../../hooks/useEscape';
 import React, { useState, useMemo } from 'react';
 import { X, Copy, Check } from 'lucide-react';
 import { useRequestStore } from '../../store/requestStore';
+import { ModalOverlay } from '../common/ModalOverlay';
 
 interface CodeGenModalProps {
   onClose: () => void;
@@ -71,7 +72,7 @@ export const CodeGenModal: React.FC<CodeGenModalProps> = ({ onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[200]" onClick={onClose}>
+    <ModalOverlay onClick={onClose}>
       <div
         data-testid="codegen-modal"
         role="dialog"
@@ -123,7 +124,7 @@ export const CodeGenModal: React.FC<CodeGenModalProps> = ({ onClose }) => {
           </button>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 };
 

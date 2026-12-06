@@ -45,10 +45,10 @@ export default function RegisterPage() {
         <div className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border text-center">
           <div className="flex flex-col items-center mb-6">
             <img src="/reqspace-logo.jpg" alt="Reqspace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
-            <h1 className="text-2xl font-bold text-center text-balance">Registration Disabled</h1>
+            <h1 className="text-2xl font-bold text-center text-balance">Registration disabled</h1>
           </div>
           <p className="text-text-muted mb-6">Accounts are created by sign-in with a provider or by an emailed link, and neither is set up here. Please contact the administrator.</p>
-          <Link to="/login" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to Login</Link>
+          <Link to="/login" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to login</Link>
         </div>
       </div>
     );
@@ -76,7 +76,7 @@ export default function RegisterPage() {
             </div>
           ) : (
             <>
-              {error && <div data-testid="register-error" role="alert" className="bg-delete/10 dark:bg-red-950 text-delete p-2 rounded mb-4 text-sm">{error}</div>}
+              {error && <div data-testid="register-error" role="alert" className="bg-red-50 text-red-700 border border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-900 p-2 rounded mb-4 text-sm">{error}</div>}
               <div className="mb-6">
                 <label htmlFor="register-email" className="block text-sm font-medium mb-1">Email</label>
                 <input

@@ -5,6 +5,7 @@ import { useToastStore } from '../../store/toastStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import { toRequestPayload } from '../../utils/requestPayload';
+import { ModalOverlay } from '../common/ModalOverlay';
 
 export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
   const { collections, foldersByCollection, openCollection, loadCollectionChildren, loadFolderChildren, createCollection, createFolder, applyRequestUpserted } = useCollectionStore();
@@ -173,8 +174,8 @@ export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[100]">
-      <div role="dialog" aria-modal="true" aria-labelledby="save-req-title" className="bg-surface border border-border rounded-lg shadow-xl w-full max-w-md overflow-hidden flex flex-col h-[500px]">
+    <ModalOverlay>
+      <div role="dialog" aria-modal="true" aria-labelledby="save-req-title" className="bg-surface border border-border rounded-lg shadow-xl w-full max-w-md overflow-hidden flex flex-col max-h-[min(500px,90vh)]">
         <div className="flex items-center justify-between p-4 border-b border-border">
           <h2 id="save-req-title" className="text-lg font-semibold text-text">Save Request</h2>
           <button type="button" onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text transition-colors rounded focus-visible:ring-2 focus-visible:ring-primary">
@@ -190,7 +191,7 @@ export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
               id="save-req-name"
               data-testid="save-req-name-input"
               autoComplete="off"
-              className="w-full p-2 border border-border rounded bg-transparent text-text focus:border-primary outline-none"
+              className="w-full h-9 px-2 text-sm border border-border rounded bg-transparent text-text focus:border-primary outline-none"
               placeholder="Request name…"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -262,6 +263,6 @@ export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
           </div>
         </form>
       </div>
-    </div>
+    </ModalOverlay>
   );
 };

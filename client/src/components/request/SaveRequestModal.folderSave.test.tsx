@@ -94,13 +94,13 @@ describe('SaveRequestModal folder save', () => {
       root.render(<SaveRequestModal onClose={() => {}} />);
     });
 
-    const folderRow = Array.from(container.querySelectorAll('button')).find(el => el.textContent === 'Inner Folder');
+    const folderRow = Array.from(document.body.querySelectorAll('button')).find(el => el.textContent === 'Inner Folder');
     expect(folderRow).toBeTruthy();
     await act(async () => {
       folderRow!.click();
     });
 
-    const submit = container.querySelector('[data-testid="save-req-submit-btn"]') as HTMLButtonElement;
+    const submit = document.body.querySelector('[data-testid="save-req-submit-btn"]') as HTMLButtonElement;
     expect(submit.disabled).toBe(false);
     await act(async () => {
       submit.click();

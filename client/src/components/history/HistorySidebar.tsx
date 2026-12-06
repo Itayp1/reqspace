@@ -9,6 +9,7 @@ import { customConfirm } from '../../utils/dialog';
 import { SaveRequestModal } from '../request/SaveRequestModal';
 import { useSettingsStore } from '../../store/settingsStore';
 import { subscribeHistoryUpdated } from '../../utils/historySync';
+import { parseUrlParams } from '../../utils/urlParams';
 
 const PAGE_SIZE = 50;
 
@@ -101,7 +102,7 @@ export default function HistorySidebar() {
     headers: Object.entries(item.requestSnapshot.headers || {}).map(([k, v]) => ({
       key: k, value: String(v ?? ''), enabled: true, description: '',
     })),
-    params: item.requestSnapshot.params || [],
+    params: item.requestSnapshot.params?.length ? item.requestSnapshot.params : parseUrlParams(item.requestSnapshot.rawUrl ?? item.requestSnapshot.url ?? ''),
     auth: { type: 'none' as const },
     body: bodyFromSnapshot(item.requestSnapshot.body),
   });
@@ -206,7 +207,7 @@ export default function HistorySidebar() {
                   updateSettings({ saveHistory: true });
                 }
               }}
-              className="cursor-pointer"
+              className="cursor-pointer accent-primary"
             />
           </div>
         </div>
@@ -232,18 +233,18 @@ export default function HistorySidebar() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 overflow-hidden">
                     <div className="flex items-center gap-2 mb-0.5">
-                      <span className={`text-[11px] font-bold w-10 shrink-0 ${getMethodColor(item.requestSnapshot.method)}`}>
+                      <span className={`text-[11px] font-bold font-mono w-14 shrink-0 truncate ${getMethodColor(item.requestSnapshot.method)}`}>
                         {item.requestSnapshot.method}
                       </span>
                       <span className="flex-1 min-w-0 font-mono text-xs text-text truncate" title={item.requestSnapshot.url}>
-                        {item.requestSnapshot.url}
+                        {String(item.requestSnapshot.url ?? '').replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')}
                       </span>
                     </div>
-                    <div className="text-[10px] text-text-muted mt-0.5 pl-12 flex gap-2">
+                    <div className="text-[10px] text-text-muted mt-0.5 pl-16 flex gap-2 min-w-0">
                       <span className={`font-medium ${item.responseSnapshot?.status >= 400 ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}>
                         {item.responseSnapshot?.status}
                       </span>
-                      <span>{new Date(item.createdAt).toLocaleString()}</span>
+                      <span className="whitespace-nowrap truncate">{new Date(item.createdAt).toLocaleString()}</span>
                     </div>
                   </div>
                   {/* Visible on hover or keyboard focus; opacity (not display) keeps them tabbable */}

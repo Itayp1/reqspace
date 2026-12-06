@@ -93,12 +93,12 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         const varName = part.slice(2, -2);
         const exists = allVars.some(v => v.key === varName) || DYNAMIC_VARS.includes(varName);
         return (
-          <span key={i} data-var={varName} className={exists ? "text-orange-500" : "text-amber-700 dark:text-amber-400 underline decoration-dashed decoration-1 underline-offset-2"}>
+          <span key={i} data-var={varName} className={exists ? "text-primary-strong dark:text-primary" : "text-amber-700 dark:text-amber-400 underline decoration-dashed decoration-1 underline-offset-2"}>
             {part}
           </span>
         );
       }
-      return <span key={i} className="text-gray-900 dark:text-gray-100">{part}</span>;
+      return <span key={i} className="text-text">{part}</span>;
     });
   };
 
@@ -267,7 +267,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         onSelect={syncScrollSoon}
         onFocus={() => { setFocused(true); syncScrollSoon(); }}
         onBlur={() => { setFocused(false); syncScrollSoon(); }}
-        className={`relative z-10 bg-transparent text-transparent caret-gray-900 dark:caret-gray-100 outline-none w-full px-4 py-2 text-sm font-sans placeholder-gray-400 dark:placeholder-gray-600 focus:placeholder-transparent ${multilineOnFocus ? 'resize-none leading-5 block' : ''} ${wrapped ? 'break-all' : ''}`}
+        className={`relative z-10 bg-transparent text-transparent caret-text outline-none w-full px-4 py-2 text-sm font-sans placeholder-text-muted focus:placeholder-transparent ${multilineOnFocus ? 'resize-none leading-5 block' : ''} ${wrapped ? 'break-all' : ''}`}
         {...props}
         style={{ ...style }}
       />
@@ -325,7 +325,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
             <div
               key={v}
               onMouseDown={(e) => { e.preventDefault(); insertVariable(v); }}
-              className={`${idx === selectedIdx ? 'bg-surface ' : ''}px-3 py-1.5 hover:bg-surface cursor-pointer flex items-center justify-between text-orange-600 dark:text-orange-400 hover:text-orange-700 dark:hover:text-orange-300 font-mono`}
+              className={`${idx === selectedIdx ? 'bg-surface ' : ''}px-3 py-1.5 hover:bg-surface cursor-pointer flex items-center justify-between text-primary-strong dark:text-primary font-mono`}
             >
               <span>{`{{${v}}}`}</span>
             </div>

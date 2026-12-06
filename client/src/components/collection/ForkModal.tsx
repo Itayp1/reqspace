@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { GitFork, X } from 'lucide-react';
 import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
@@ -72,7 +73,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={onClose}>
+    <ModalOverlay onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
@@ -146,7 +147,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
               type="checkbox"
               checked={copyVars}
               onChange={e => setCopyVars(e.target.checked)}
-              className="rounded border-border text-primary-strong dark:text-primary"
+              className="rounded border-border text-primary-strong dark:text-primary accent-primary"
             />
             Copy Collection Variables
           </label>
@@ -176,6 +177,6 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
           </button>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { ModalOverlay, CONFIRM_Z } from './ModalOverlay';
 
 interface ConfirmModalProps {
   title: string;
@@ -46,8 +47,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   }, [onCancel]);
 
   return (
-    <div
-      className="fixed inset-0 bg-black/60 flex items-center justify-center z-[200]"
+    <ModalOverlay
+      z={CONFIRM_Z}
       onClick={onCancel}
       role="presentation"
       aria-hidden="false"
@@ -86,7 +87,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 };
 

@@ -49,17 +49,23 @@ export default function OAuthCallbackPage() {
         window.location.reload(); // To fetch workspaces (same as password login)
       })
       .catch(err => {
-        console.error(err);
+        // A refused sign-in (4xx) is shown below and the API layer records 5xx; only log what has no response.
+        if (!err?.response) console.error(err);
         setError(err.response?.data?.message || 'Authentication failed');
       });
   }, [searchParams, navigate, setUser, provider, label]);
 
   if (error) {
     return (
-      <div className="flex flex-col h-screen items-center justify-center bg-surface gap-4">
-        <div className="text-red-500 font-bold text-xl">OAuth Error</div>
-        <div className="text-text">{error}</div>
-        <button onClick={() => navigate('/login')} className="px-4 py-2 bg-primary-strong text-white rounded mt-4 hover:bg-primary-strong-hover transition">Back to Login</button>
+      <div className="flex h-screen items-center justify-center bg-surface">
+        <div className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border text-center">
+          <div className="flex flex-col items-center mb-4">
+            <img src="/reqspace-logo.jpg" alt="Reqspace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
+            <h1 className="text-2xl font-bold text-balance">OAuth Error</h1>
+          </div>
+          <p role="alert" className="text-text-muted mb-6 break-words">{error}</p>
+          <button type="button" onClick={() => navigate('/login')} className="w-full bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover transition focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">Back to login</button>
+        </div>
       </div>
     );
   }
@@ -68,7 +74,7 @@ export default function OAuthCallbackPage() {
     <div className="flex h-screen items-center justify-center bg-surface">
       <div className="flex flex-col items-center gap-4 text-text-muted">
         <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-primary"></div>
-        <span>Authenticating with {label}...</span>
+        <span>Authenticating with {label}…</span>
       </div>
     </div>
   );

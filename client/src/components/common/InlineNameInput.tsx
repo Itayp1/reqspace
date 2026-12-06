@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Check } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 
 // Inline name field for tree rows: Enter saves, Esc cancels, blur saves when
 // there is text and cancels when empty. Used for rename and for "new ..." rows.
@@ -43,7 +43,7 @@ export const InlineNameInput = ({
         placeholder={placeholder}
         autoComplete="off"
         spellCheck={false}
-        className="flex-1 bg-background text-text text-xs px-1 py-0.5 rounded border border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary min-w-0"
+        className="flex-1 h-8 bg-background text-text text-sm px-2 rounded border border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary min-w-0"
         value={val}
         onChange={e => setVal(e.target.value)}
         onKeyDown={e => {
@@ -59,14 +59,28 @@ export const InlineNameInput = ({
         type="button"
         data-testid="prompt-submit"
         aria-label="Confirm"
-        className="p-0.5 rounded text-primary-strong dark:text-primary hover:bg-border focus-visible:ring-1 focus-visible:ring-primary focus:outline-none shrink-0"
+        className="p-1.5 rounded text-primary-strong dark:text-primary hover:bg-border focus-visible:ring-1 focus-visible:ring-primary focus:outline-none shrink-0"
         onMouseDown={e => e.preventDefault()}
         onClick={(e) => {
           e.stopPropagation();
           finish(true);
         }}
       >
-        <Check size={14} />
+        <Check size={14} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        data-testid="prompt-cancel"
+        aria-label="Cancel"
+        title="Cancel (Esc)"
+        className="p-1.5 rounded text-text-muted hover:text-text hover:bg-border focus-visible:ring-1 focus-visible:ring-primary focus:outline-none shrink-0"
+        onMouseDown={e => e.preventDefault()}
+        onClick={(e) => {
+          e.stopPropagation();
+          finish(false);
+        }}
+      >
+        <X size={14} aria-hidden="true" />
       </button>
     </div>
   );

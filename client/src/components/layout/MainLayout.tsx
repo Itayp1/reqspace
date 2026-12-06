@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
 import { ConsoleDrawer } from './ConsoleDrawer';
@@ -10,6 +10,7 @@ import { Terminal, Menu, X, ChevronsRight } from 'lucide-react';
 
 export default function MainLayout() {
   const { isOpen, toggleIsOpen, logs } = useConsoleStore();
+  const onAdminPage = useLocation().pathname.startsWith('/admin');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebarCollapsed') === '1');
   const [width, setWidth] = useState(() => Number(localStorage.getItem('sidebarWidth')) || 256);
@@ -93,7 +94,8 @@ export default function MainLayout() {
       {/* Main Content Area */}
       <main id="main-content" className="flex-1 flex flex-col min-w-0 h-full relative z-0" tabIndex={-1}>
         <TopBar />
-        <ExtensionInstallPrompt />
+        {/* Not on the admin pages: no requests are sent there (UX-031). */}
+        {!onAdminPage && <ExtensionInstallPrompt />}
         <div className="flex-1 overflow-hidden flex flex-col min-h-0">
           <div className="flex-1 overflow-y-auto min-h-0">
             <Outlet />
@@ -101,26 +103,26 @@ export default function MainLayout() {
           <ConsoleDrawer />
         </div>
         {/* Bottom Status Bar */}
-        <div className="h-6 bg-gray-100 dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 flex items-center justify-between px-3 text-[11px] text-gray-600 dark:text-gray-400 select-none shrink-0" role="status" aria-live="polite">
+        <div className="h-6 bg-surface border-t border-border flex items-center justify-between px-3 text-[11px] text-text-muted select-none shrink-0" role="status" aria-live="polite">
           <button
             data-testid="console-toggle-btn"
             onClick={toggleIsOpen}
             aria-label={isOpen ? 'Close console drawer' : 'Open console drawer'}
             aria-expanded={isOpen}
             aria-controls="console-drawer"
-            className={`flex items-center gap-1.5 px-2 py-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-800 transition-colors ${
-              isOpen ? 'text-blue-600 dark:text-blue-400 font-semibold' : 'text-gray-600 dark:text-gray-400'
+            className={`flex items-center gap-1.5 px-2 py-0.5 rounded hover:bg-border transition-colors ${
+              isOpen ? 'text-primary-strong dark:text-primary font-semibold' : 'text-text-muted hover:text-text'
             }`}
           >
             <Terminal size={11} aria-hidden="true" />
             <span>Console</span>
             {logs.length > 0 && (
-              <span className="bg-gray-200 dark:bg-gray-800 px-1 rounded text-[10px] text-gray-700 dark:text-gray-300" aria-label={`${logs.length} log entries`}>
+              <span className="bg-border px-1 rounded text-[10px] text-text" aria-label={`${logs.length} log entries`}>
                 {logs.length}
               </span>
             )}
           </button>
-          <div className="flex items-center gap-3 text-gray-500" aria-label="Connection status">
+          <div className="flex items-center gap-3 text-text-muted" aria-label="Connection status">
             <span>Online</span>
           </div>
         </div>

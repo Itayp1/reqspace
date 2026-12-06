@@ -131,8 +131,11 @@ export default function AdminPage() {
   };
   const handlePromote = (id: string) => runUserAction(() => api.post(`/admin/users/${id}/promote`), 'User is now a super admin');
   const handleRevoke = (id: string) => runUserAction(() => api.post(`/admin/users/${id}/revoke`), 'Super admin role revoked');
-  const handleSuspend = (id: string, suspend: boolean) =>
+  // Suspending signs the user out at once, so it asks first; reactivating is harmless and stays one click.
+  const handleSuspend = async (id: string, suspend: boolean, name?: string) => {
+    if (suspend && !(await customConfirm('Suspend user', `Suspend ${name || 'this user'}? They are signed out at once and cannot sign in until reactivated.`, 'Suspend'))) return;
     runUserAction(() => api.post(`/admin/users/${id}/suspend`, { suspended: suspend }), suspend ? 'User suspended' : 'User reactivated');
+  };
   const handleUserDeleted = async () => {
     setUserToDelete(null);
     fetchUsers();
@@ -184,22 +187,22 @@ export default function AdminPage() {
   });
 
   return (
-    <div className="flex-1 flex flex-col bg-surface p-8">
-      <div className="flex items-start justify-between mb-6">
+    <div className="flex-1 flex flex-col min-w-0 min-h-screen bg-surface p-4 sm:p-8">
+      <div className="flex items-start justify-between gap-2 mb-6">
         <h1 data-testid="admin-dashboard-title" className="text-3xl font-bold">Super Admin Dashboard</h1>
         <button type="button" data-testid="admin-close" onClick={() => navigate('/')} aria-label="Close admin and go back" title="Back to app" className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-text-muted hover:text-text hover:bg-border ${FOCUS}`}>
           <X size={18} aria-hidden="true" /><span className="text-sm">Close</span>
         </button>
       </div>
 
-      <div role="tablist" aria-label="Admin sections" className="flex border-b border-border mb-6">
+      <div role="tablist" aria-label="Admin sections" className="flex border-b border-border mb-6 overflow-x-auto">
         {['users', 'workspaces', 'logs', 'settings', 'errors', 'server'].map(tab => (
           <button 
             key={tab}
             role="tab"
             aria-selected={activeTab === tab}
             data-testid={`admin-tab-${tab}`}
-            className={`px-6 py-3 font-medium capitalize ${FOCUS} ${activeTab === tab ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'}`}
+            className={`px-6 py-3 font-medium capitalize whitespace-nowrap shrink-0 ${FOCUS} ${activeTab === tab ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'}`}
             onClick={() => setActiveTab(tab as any)}
           >
             {tab}
@@ -207,7 +210,7 @@ export default function AdminPage() {
         ))}
       </div>
 
-      <div className="flex-1 bg-background rounded-lg border border-border shadow-sm overflow-hidden flex flex-col">
+      <div className="flex-1 min-w-0 bg-background rounded-lg border border-border shadow-sm overflow-hidden flex flex-col">
         {loading && (
           <div className="flex-1 flex flex-col items-center justify-center py-20 gap-3 text-text-muted">
             <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-primary"></div>
@@ -217,11 +220,11 @@ export default function AdminPage() {
 
         {!loading && activeTab === 'users' && (
           <div className="flex flex-col h-full">
-            <div className="p-4 border-b border-border flex justify-between gap-2 bg-surface">
-              <form className="flex gap-2" onSubmit={e => { e.preventDefault(); fetchUsers(userSearch); }}>
+            <div className="p-4 border-b border-border flex flex-wrap justify-between gap-2 bg-surface">
+              <form className="flex gap-2 min-w-0" onSubmit={e => { e.preventDefault(); fetchUsers(userSearch); }}>
                 <input
                   data-testid="admin-user-search"
-                  className="p-2 border border-border rounded bg-background text-sm"
+                  className="p-2 border border-border rounded bg-background text-sm min-w-0"
                   aria-label="Search users"
                   placeholder="Search name or email…"
                   value={userSearch}
@@ -231,7 +234,7 @@ export default function AdminPage() {
               </form>
               <button
                 data-testid="admin-add-user-btn"
-                className="bg-primary-strong text-white px-4 py-2 rounded-md font-semibold text-sm hover:bg-primary-strong-hover transition"
+                className={`bg-primary-strong text-white px-4 py-2 rounded-md font-semibold text-sm hover:bg-primary-strong-hover transition whitespace-nowrap shrink-0 ${FOCUS}`}
                 onClick={() => setIsAddUserModalOpen(true)}
               >
                 + Add User
@@ -261,16 +264,17 @@ export default function AdminPage() {
                       {u.isSuperAdmin ? <Shield className="w-5 h-5 text-green-500" aria-hidden="true" /> : <ShieldOff className="w-5 h-5 text-text-muted" aria-hidden="true" />}
                     </td>
                     <td className="p-4 whitespace-nowrap text-text-muted">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : ''}</td>
-                    <td className="p-4 flex flex-wrap gap-x-3 gap-y-1 whitespace-nowrap">
+                    {/* The flex box sits inside the cell: a flex <td> stops being a table cell and its buttons got clipped (UX-065). */}
+                    <td className="p-4"><div className="flex gap-x-3 gap-y-1 whitespace-nowrap">
                       {u.isSuperAdmin ? (u._id === user?.id ? null : /* the server refuses revoking yourself */
-                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u._id)} className={`flex items-center gap-1 p-1 text-orange-500 hover:bg-border rounded ${FOCUS}`} title="Revoke Admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Revoke Admin</span></button>
+                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u._id)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-border rounded whitespace-nowrap ${FOCUS}`} title="Revoke Admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Revoke Admin</span></button>
                       ) : (
-                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u._id)} className={`flex items-center gap-1 p-1 text-green-500 hover:bg-border rounded ${FOCUS}`} title="Make Admin"><Shield className="w-4 h-4" /><span className="text-xs">Make Admin</span></button>
+                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u._id)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-border rounded whitespace-nowrap ${FOCUS}`} title="Make Admin"><Shield className="w-4 h-4" /><span className="text-xs">Make Admin</span></button>
                       )}
                       {u._id !== user?.id && (<>
                       <button
                         data-testid={`user-suspend-${u.name}`}
-                        onClick={() => handleSuspend(u._id, u.status !== 'suspended')}
+                        onClick={() => handleSuspend(u._id, u.status !== 'suspended', u.name)}
                         className={`flex items-center gap-1 p-1 text-text-muted hover:text-red-500 hover:bg-border rounded ${FOCUS}`}
                         title={u.status === 'suspended' ? 'Reactivate' : 'Suspend'}
                         aria-label={u.status === 'suspended' ? 'Reactivate user' : 'Suspend user'}
@@ -281,7 +285,7 @@ export default function AdminPage() {
                         <Trash2 className="w-4 h-4" aria-hidden="true" /><span className="text-xs">Delete</span>
                       </button>
                       </>)}
-                    </td>
+                    </div></td>
                   </tr>
                 ))}
                 {users.length === 0 && (
@@ -301,7 +305,7 @@ export default function AdminPage() {
         {!loading && activeTab === 'workspaces' && (
           <div className="overflow-x-auto">
             <form
-              className="flex gap-2 p-4 border-b border-border"
+              className="flex flex-wrap gap-2 p-4 border-b border-border"
               onSubmit={async (e) => {
                 e.preventDefault();
                 const name = newWorkspaceName.trim();
@@ -316,8 +320,8 @@ export default function AdminPage() {
                 }
               }}
             >
-              <input data-testid="admin-new-workspace-name" value={newWorkspaceName} onChange={e => setNewWorkspaceName(e.target.value)} placeholder="New workspace name" className="flex-1 p-2 border border-border rounded bg-surface text-sm" />
-              <button data-testid="admin-new-workspace-btn" type="submit" disabled={!newWorkspaceName.trim()} className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover transition text-sm disabled:opacity-50">Create workspace</button>
+              <input data-testid="admin-new-workspace-name" value={newWorkspaceName} onChange={e => setNewWorkspaceName(e.target.value)} placeholder="New workspace name" className="flex-1 min-w-0 p-2 border border-border rounded bg-surface text-sm" />
+              <button data-testid="admin-new-workspace-btn" type="submit" disabled={!newWorkspaceName.trim()} className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover transition text-sm disabled:opacity-50 whitespace-nowrap shrink-0">Create workspace</button>
             </form>
             <table className="w-full text-left text-sm">
               <thead className="bg-surface border-b border-border">
@@ -342,7 +346,7 @@ export default function AdminPage() {
                       <button
                         data-testid={`admin-manage-permissions-${w.name}`}
                         onClick={() => setSelectedWorkspaceId(w._id)}
-                        className={`text-primary-strong dark:text-primary hover:underline text-sm font-semibold ${FOCUS}`}
+                        className={`text-primary-strong dark:text-primary hover:underline text-sm font-semibold whitespace-nowrap ${FOCUS}`}
                       >
                         Manage Permissions
                       </button>
@@ -382,7 +386,15 @@ export default function AdminPage() {
                     <td className="p-4 font-bold">{l.action}</td>
                     <td className="p-4">{(typeof l.userId === 'object' ? (l.userId?.name || l.userId?.email) : l.userId) || 'System'}</td>
                     <td className="p-4 whitespace-nowrap" title={l.targetId || undefined}>{l.targetType || l.targetId ? `${l.targetType || '—'}${l.targetId ? ` (${l.targetName || String(l.targetId).slice(0, 8)})` : ''}` : '—'}</td>
-                    <td className="p-4 font-mono text-xs max-w-xs truncate" title={l.details ? JSON.stringify(l.details, null, 2) : undefined}>{l.details ? JSON.stringify(l.details) : ''}</td>
+                    <td className="p-4 font-mono text-xs max-w-xs">
+                      {l.details ? (
+                        // Long JSON was cut off with no way to read it: the summary line opens the full, wrapped value (UX-070).
+                        <details>
+                          <summary className={`cursor-pointer truncate rounded ${FOCUS}`} title="Show all details">{JSON.stringify(l.details)}</summary>
+                          <pre className="mt-2 whitespace-pre-wrap break-all">{JSON.stringify(l.details, null, 2)}</pre>
+                        </details>
+                      ) : ''}
+                    </td>
                   </tr>
                 ))}
                 {auditLogs.length === 0 && (
@@ -402,7 +414,7 @@ export default function AdminPage() {
 
         {activeTab === 'errors' && <ErrorsPanel />}
         {activeTab === 'server' && (
-          <div className="space-y-6">
+          <div className="p-4 sm:p-8 space-y-6">
             <ServerEnvPanel />
             <SecretsEncryptionPanel />
           </div>
@@ -1007,7 +1019,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
         </div>
         
         <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-6">
-          {error && <div role="alert" className="p-3 bg-red-100 text-red-700 rounded-md text-sm">{error}</div>}
+          {error && <div role="alert" className="p-3 bg-red-50 text-red-700 border border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-900 rounded-md text-sm">{error}</div>}
           
           {loading ? (
             <div className="flex items-center justify-center py-10 flex-col gap-3 text-text-muted">
@@ -1049,12 +1061,8 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                   Add Member
                 </button>
               </form>
-              <p className="-mt-3 text-xs text-text-muted">
+              <p data-testid="admin-perm-role-help" className="-mt-3 text-xs text-text-muted">
                 <strong>Viewer</strong> can read. <strong>Editor</strong> can also change requests and collections. <strong>Owner</strong> can also manage members and delete the workspace. A workspace always keeps at least one Owner.
-              </p>
-
-              <p data-testid="admin-perm-role-help" className="text-xs text-text-muted -mt-3">
-                Viewer: read only. Editor: can create and change collections and requests. Owner: editor plus managing members and settings; the last owner cannot be demoted.
               </p>
 
               {workspace && (

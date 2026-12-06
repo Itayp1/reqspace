@@ -109,7 +109,7 @@ describe('SaveRequestModal autoselect', () => {
       root.render(<SaveRequestModal onClose={() => {}} />);
     });
 
-    const submit = container.querySelector('[data-testid="save-req-submit-btn"]') as HTMLButtonElement | null;
+    const submit = document.body.querySelector('[data-testid="save-req-submit-btn"]') as HTMLButtonElement | null;
     expect(submit).toBeTruthy();
     expect(submit!.disabled).toBe(false);
 

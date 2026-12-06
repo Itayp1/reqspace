@@ -1,6 +1,6 @@
 import { useEscape } from '../../hooks/useEscape';
 import React, { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { X, UploadCloud, FileUp, Braces, Terminal, FileText, FileCode } from 'lucide-react';
 import * as yaml from 'js-yaml';
 import api from '../../api/axios';
@@ -427,9 +427,9 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
     { id: 'wsdl', label: 'WSDL (SOAP)', Icon: FileCode },
   ] as const;
 
-  return createPortal(
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[9999]">
-      <div role="dialog" aria-modal="true" aria-label="Import" className="bg-background text-text rounded-lg shadow-2xl w-[640px] max-w-[95vw] h-[480px] max-h-[90vh] flex flex-col border border-border">
+  return (
+    <ModalOverlay>
+      <div role="dialog" aria-modal="true" aria-label="Import" className="bg-background text-text rounded-lg shadow-2xl w-[640px] max-w-full min-h-[min(480px,90vh)] max-h-[90vh] flex flex-col border border-border">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
           <h2 className="text-base font-semibold">Import</h2>
@@ -439,7 +439,7 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
         </div>
 
         {/* Tab Navigation */}
-        <div role="tablist" aria-label="Import source" className="flex border-b border-border px-5 gap-2 overflow-x-auto">
+        <div role="tablist" aria-label="Import source" className="flex flex-wrap border-b border-border px-3 sm:px-5 gap-x-2">
           {tabs.map(({ id, label, Icon }) => (
             <button
               key={id}
@@ -469,7 +469,7 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
 
           {activeTab === 'file' && (
             <div className="flex-1 flex flex-col">
-              <label className="flex-1 flex flex-col items-center justify-center border-2 border-dashed border-border hover:border-primary/60 focus-within:border-primary rounded-lg p-8 text-center bg-surface hover:bg-surface/70 transition-colors cursor-pointer relative">
+              <label className="flex-1 min-h-40 flex flex-col items-center justify-center border-2 border-dashed border-border hover:border-primary/60 focus-within:border-primary rounded-lg p-8 text-center bg-surface hover:bg-surface/70 transition-colors cursor-pointer relative">
                 <input
                   data-testid="import-file-input"
                   type="file"
@@ -623,7 +623,6 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
           </button>
         </div>
       </div>
-    </div>,
-    document.body
+    </ModalOverlay>
   );
 }

@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect, useReducer } from 'react';
 import { MAX_RESPONSE_BYTES } from '../../transport/browser';
 import { useRequestStore } from '../../store/requestStore';
 import { useCookieStore } from '../../store/cookieStore';
+import { useSettingsStore } from '../../store/settingsStore';
 import type { CookieItem } from '../../store/cookieStore';
 import Editor from '../common/LazyEditor';
 import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info } from 'lucide-react';
@@ -238,18 +239,28 @@ export const ResponseViewer: React.FC = () => {
   }
 
   if (!activeResponse) {
+    // Matches how the shortcut is matched: ctrl also means Cmd, so show ⌘ on macOS.
+    const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+    const keys = (useSettingsStore.getState().settings.shortcuts?.send || 'ctrl+enter').split('+')
+      .map((k) => (/^(ctrl|meta|cmd)$/i.test(k) ? (isMac ? '⌘' : 'Ctrl') : k.charAt(0).toUpperCase() + k.slice(1)));
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-1 bg-background h-full">
-        <p className="text-text-muted text-sm">Hit Send to get a response</p>
-        <p className="text-text-muted/70 text-xs"><kbd className="font-mono">Ctrl</kbd>+<kbd className="font-mono">Enter</kbd> sends from anywhere in the request</p>
+        {activeRequest && (
+          <>
+            <p className="text-text-muted text-sm">Hit Send to get a response</p>
+            <p className="text-text-muted/70 text-xs">
+              {keys.map((k, i) => <React.Fragment key={i}>{i > 0 && '+'}<kbd className="font-mono">{k}</kbd></React.Fragment>)} sends from anywhere in the request
+            </p>
+          </>
+        )}
       </div>
     );
   }
 
   return (
     <div className="flex-1 flex flex-col h-full bg-background border-l border-border">
-      <div className="flex items-center justify-between border-b border-border text-sm px-2">
-        <div role="tablist" aria-label="Response sections" className="flex pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 border-b border-border text-sm px-2">
+        <div role="tablist" aria-label="Response sections" className="flex pt-1 min-w-0 max-w-full overflow-x-auto scrollbar-hide">
           {(['body', 'cookies', 'headers', 'test_results', 'visualizer'] as TabType[]).map((tab) => {
             if (tab === 'visualizer' && !activeResponse.visualizerData) return null;
             return (
@@ -259,7 +270,7 @@ export const ResponseViewer: React.FC = () => {
               role="tab"
               aria-selected={activeTab === tab}
               onClick={() => setActiveTab(tab)}
-              className={`px-3 py-1.5 border-b-2 font-medium capitalize text-xs ${
+              className={`px-3 py-1.5 border-b-2 font-medium capitalize text-xs whitespace-nowrap shrink-0 ${
                 activeTab === tab
                   ? 'border-primary text-text'
                   : 'border-transparent text-text-muted hover:text-text'
@@ -273,7 +284,7 @@ export const ResponseViewer: React.FC = () => {
           })}
         </div>
 
-        <div className="flex space-x-4 items-center text-xs font-mono">
+        <div className="flex flex-wrap gap-x-4 gap-y-1 py-1 items-center text-xs font-mono min-w-0">
           <div className="flex items-center space-x-1.5">
             <span className="text-text-muted">Status:</span>
             <span data-testid="response-status" className={`font-semibold ${getStatusColor(status || 0)}`}>
@@ -306,7 +317,7 @@ export const ResponseViewer: React.FC = () => {
       </div>
 
       {activeTab === 'body' && !isLargeResponse && (
-        <div className="flex items-center justify-between border-b border-border p-1.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border p-1.5 text-xs">
           <div className="flex space-x-1">
             {(['pretty', 'raw', 'preview'] as BodyMode[]).map((mode) => (
               <button
@@ -324,7 +335,7 @@ export const ResponseViewer: React.FC = () => {
             ))}
           </div>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <div className="relative group flex items-center bg-surface rounded">
               <select
                 aria-label="Response format"
@@ -369,7 +380,7 @@ export const ResponseViewer: React.FC = () => {
             </button>
 
             {isJson && (format === 'Auto' || format === 'JSON') && (
-              <div className="flex items-center border border-border rounded px-1.5 py-0.5 ml-2 focus-within:border-primary">
+              <div className="flex items-center border border-border rounded px-1.5 py-0.5 focus-within:border-primary">
                 <Search className="w-3 h-3 text-text-muted mr-1" aria-hidden="true" />
                 <input
                   type="text"

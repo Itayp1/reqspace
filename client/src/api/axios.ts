@@ -26,6 +26,8 @@ api.interceptors.response.use(
     // While a password change is forced, every data call is refused on purpose and the change-password dialog
     // already explains why; a toast (and a fault record) per call is just noise.
     if (status === 403 && error.response?.data?.code === 'PASSWORD_CHANGE_REQUIRED') return Promise.reject(error);
+    // A stale or reused OAuth callback: the callback page explains it inline; nothing went wrong in the app.
+    if (status === 403 && error.response?.data?.code === 'OAUTH_STATE_INVALID') return Promise.reject(error);
     // 401 from the session probe / login attempt is normal for a signed-out visitor; every other
     // 401/403 means the session or a permission is wrong and is worth a record.
     if ((status === 401 || status === 403) && !/^\/api\/(auth\/(me|login|logout)|errors)$/.test(url)) {
@@ -36,7 +38,7 @@ api.interceptors.response.use(
       window.dispatchEvent(new CustomEvent('unauthorized'));
     } else if (error.response?.status === 403) {
       // Handle forbidden (the sign-in/setup/register forms show their own inline error; a toast would repeat it)
-      if (/^\/api\/auth\/(setup|login|register)$/.test(url)) return Promise.reject(error);
+      if (/^\/api\/auth\/(setup|login|register|google|github|microsoft|custom)$/.test(url)) return Promise.reject(error);
       const message = error.response.data?.message || 'You do not have permission to perform this action.';
       useToastStore.getState().addToast('error', message);
     } else if (

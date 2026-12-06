@@ -39,11 +39,11 @@ function VariableTable({
     <div ref={tableRef} className="flex-1 overflow-y-auto border border-border rounded">
       <table className="w-full text-left border-collapse text-sm">
         <thead>
-          <tr className="bg-surface border-b border-border sticky top-0 z-10 text-xs font-semibold uppercase text-text-muted">
-            <th className="p-2 w-8"></th>
-            <th className="p-2 border-l border-border">VARIABLE</th>
-            <th className="p-2 border-l border-border w-24">TYPE</th>
-            <th className="p-2 border-l border-border">VALUE</th>
+          <tr className="bg-surface border-b border-border sticky top-0 z-10 text-xs font-medium text-text-muted">
+            <th className="p-2 w-8"><span className="sr-only">Enabled</span></th>
+            <th className="p-2 border-l border-border">Variable</th>
+            <th className="p-2 border-l border-border w-24">Type</th>
+            <th className="p-2 border-l border-border">Value</th>
             <th className="p-2 w-16"></th>
           </tr>
         </thead>
@@ -52,7 +52,7 @@ function VariableTable({
             <tr key={v.id} className="border-b border-border hover:bg-surface group">
               <td className="p-2 text-center">
                 <input
-                  type="checkbox"
+                  type="checkbox" className="accent-primary"
                   aria-label={`Enable ${v.key || 'variable'}`}
                   checked={v.enabled}
                   onChange={(e) => onUpdate(v.id, 'enabled', e.target.checked)}
@@ -223,7 +223,7 @@ export default function ProfileVariablesEditor() {
       {/* Header: same layout as the environment editor (title left; Export and Save right) */}
       <div className="flex justify-between items-center gap-4 mb-4">
         <div className="min-w-0">
-          <h2 className="text-xl font-bold">Profile Variables</h2>
+          <h2 className="text-lg font-bold">Profile Variables</h2>
           <p className="text-sm text-text-muted">
             Available across <strong>all workspaces</strong>. Use for personal values like phone, email, or API keys.
           </p>

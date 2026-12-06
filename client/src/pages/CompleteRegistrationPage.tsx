@@ -16,6 +16,8 @@ export default function CompleteRegistrationPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // A new link only helps when email sign-up is on; otherwise /register is a dead end (UX-020).
+  const [registrationOpen, setRegistrationOpen] = useState<boolean | null>(null);
   const navigate = useNavigate();
   const setUser = useAuthStore((s) => s.setUser);
 
@@ -24,6 +26,11 @@ export default function CompleteRegistrationPage() {
       .then((res) => { setEmail(res.data.email); setState('ready'); })
       .catch((err) => { setBadReason(apiErrorMessage(err, 'This link is invalid or has expired')); setState('bad'); });
   }, [token]);
+
+  useEffect(() => {
+    if (state !== 'bad' || registrationOpen !== null) return;
+    api.get('/auth/config').then((res) => setRegistrationOpen(!!res.data?.emailRegistration)).catch(() => setRegistrationOpen(false));
+  }, [state, registrationOpen]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,7 +61,14 @@ export default function CompleteRegistrationPage() {
           {state === 'bad' && (
             <>
               <p role="alert" className="text-text-muted mb-6">{badReason}</p>
-              <Link to="/register" data-testid="register-new-link" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Get a new link</Link>
+              {registrationOpen
+                ? <Link to="/register" data-testid="register-new-link" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Get a new link</Link>
+                : registrationOpen === false && (
+                  <>
+                    <p data-testid="register-new-link" className="text-sm text-text-muted mb-4">Ask your administrator for a new link.</p>
+                    <Link to="/login" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to login</Link>
+                  </>
+                )}
             </>
           )}
         </div>
@@ -68,7 +82,7 @@ export default function CompleteRegistrationPage() {
         <div className="flex flex-col items-center mb-6">{logo}
           <h1 className="text-2xl font-bold text-center text-balance">Choose your name and password</h1>
         </div>
-        {error && <div data-testid="register-error" role="alert" className="bg-delete/10 dark:bg-red-950 text-delete p-2 rounded mb-4 text-sm">{error}</div>}
+        {error && <div data-testid="register-error" role="alert" className="bg-red-50 text-red-700 border border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-900 p-2 rounded mb-4 text-sm">{error}</div>}
         <div className="mb-4">
           <label htmlFor="complete-email" className="block text-sm font-medium mb-1">Email</label>
           <input id="complete-email" data-testid="complete-email" type="email" value={email} readOnly className="w-full p-2 border border-border rounded bg-surface text-text-muted" />

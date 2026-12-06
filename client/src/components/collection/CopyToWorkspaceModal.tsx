@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { useAuthStore } from '../../store/authStore';
 import { useCollectionStore, uniqueName } from '../../store/collectionStore';
 import api from '../../api/axios';
@@ -99,11 +99,11 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
   };
 
   // Portal: inside the sidebar, fixed positioning resolved against a transformed ancestor and pinned the panel top-left (QA-72).
-  return createPortal(
-    <div data-testid="copy-to-workspace-modal" role="dialog" aria-modal="true" aria-label={`Copy ${type}`} className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-surface rounded-lg shadow-xl w-[400px] border border-border flex flex-col overflow-hidden">
+  return (
+    <ModalOverlay data-testid="copy-to-workspace-modal" role="dialog" aria-modal="true" aria-label={`Copy ${type}`}>
+      <div className="bg-surface rounded-lg shadow-xl w-full max-w-[400px] border border-border flex flex-col overflow-hidden">
         <div className="p-4 border-b border-border bg-surface">
-          <h2 className="text-lg font-bold text-text">Copy {type === 'collection' ? 'Collection' : type === 'environment' ? 'Environment' : 'Request'}</h2>
+          <h2 className="text-lg font-bold text-text">Copy {type === 'collection' ? 'Collection' : type === 'environment' ? 'Environment' : 'Request'} to Workspace</h2>
           <p className="text-xs text-text-muted mt-1 truncate">Copying: {sourceName}</p>
         </div>
         
@@ -142,7 +142,7 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
                 disabled={targetCollections.length === 0}
                 title={targetCollections.length === 0 ? 'This workspace has no collections; one will be created for the copy' : undefined}
               >
-                {targetCollections.length === 0 && <option value="">New collection "Copied requests" will be created</option>}
+                {targetCollections.length === 0 && <option value="">New collection “Copied requests” will be created</option>}
                 {targetCollections.map(c => (
                   <option key={c._id} value={c._id}>{c.name}</option>
                 ))}
@@ -169,7 +169,6 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
           </button>
         </div>
       </div>
-    </div>,
-    document.body
+    </ModalOverlay>
   );
 }

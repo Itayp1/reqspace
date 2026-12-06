@@ -19,6 +19,7 @@ import { CookieManagerModal } from '../common/CookieManagerModal';
 import type { KeyValueItem, ActiveRequest } from '../../store/requestStore';
 
 import { fileToBase64 } from '../../utils/fileToBase64';
+import { parseUrlParams } from '../../utils/urlParams';
 import { resolveAllVariables } from '../../utils/variables';
 import { applyRequestAuth, folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
 import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
@@ -52,31 +53,11 @@ function ViewerForkModal({ onClose, onCopy }: { onClose: () => void, onCopy: () 
 }
 
 const IGNORED_MISSING = new Set<string>();
+const SHOWN_TRANSPORT_WARNINGS = new Set<string>();
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
 
 // ── URL ↔ Params Sync ─────────────────────────────────────────────────────────
-
-function parseUrlParams(url: string): KeyValueItem[] {
-  try {
-    const withoutHash = url.split('#')[0];
-    const questionIdx = withoutHash.indexOf('?');
-    if (questionIdx === -1) return [];
-    const queryString = withoutHash.slice(questionIdx + 1);
-    if (!queryString) return [];
-    return queryString.split('&').map((pair) => {
-      const [key, ...rest] = pair.split('=');
-      return {
-        key: decodeURIComponent(key || ''),
-        value: decodeURIComponent(rest.join('=') || ''),
-        enabled: true,
-        description: '',
-      };
-    }).filter(p => p.key);
-  } catch {
-    return [];
-  }
-}
 
 function buildUrlWithParams(baseUrl: string, params: KeyValueItem[]): string {
   const hashIdx = baseUrl.indexOf('#');
@@ -193,8 +174,10 @@ export function UrlBar() {
     const close = (e: MouseEvent) => {
       if (saveMenuRef.current && !saveMenuRef.current.contains(e.target as Node)) setIsSaveMenuOpen(false);
     };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsSaveMenuOpen(false); };
     document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc); };
   }, [isSaveMenuOpen]);
 
   const handleUrlChange = useCallback((newUrl: string) => {
@@ -489,7 +472,11 @@ export function UrlBar() {
       if (getTransport() instanceof BrowserTransport) {
         const warnings = getBrowserTransportWarnings(reqPayload);
         warnings.forEach((message) => useConsoleStore.getState().addLog({ type: 'warn', message }));
-        warnings.forEach((message) => useToastStore.getState().addToast('info', message));
+        // Toast each warning once per session; the Console still logs it on every send.
+        warnings.filter((m) => !SHOWN_TRANSPORT_WARNINGS.has(m)).forEach((message) => {
+          SHOWN_TRANSPORT_WARNINGS.add(message);
+          useToastStore.getState().addToast('info', message);
+        });
       }
 
       const res = await sendRequest(reqPayload);
@@ -808,8 +795,9 @@ export function UrlBar() {
       </div>
 
       {/* URL Bar */}
-      <div className="flex flex-col md:flex-row md:items-center gap-2 px-3 py-2 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800">
-        <div className="flex bg-gray-100 dark:bg-gray-900 rounded-md border border-gray-300 dark:border-gray-700 flex-1 overflow-hidden transition-colors focus-within:border-primary">
+      {/* The URL keeps at least 20rem; when the buttons do not fit beside it they wrap to one compact row below. */}
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800">
+        <div className="flex bg-gray-100 dark:bg-gray-900 rounded-md border border-gray-300 dark:border-gray-700 flex-[1_1_20rem] min-w-0 overflow-hidden transition-colors focus-within:border-primary">
           <select
             data-testid="method-select"
             aria-label="HTTP method"
@@ -821,7 +809,7 @@ export function UrlBar() {
               <option key={m} value={m}>{m}</option>
             ))}
           </select>
-          <div className="relative flex-1 flex items-center">
+          <div className="relative flex-1 min-w-0 flex items-center">
             <VariableInput
               className="flex-1"
               data-testid="request-url-input"
@@ -836,6 +824,7 @@ export function UrlBar() {
           </div>
         </div>
 
+        <div className="flex items-center gap-2 ml-auto shrink-0">
         {/* Cookie Manager Button */}
         <button
           onClick={() => setIsCookieModalOpen(true)}
@@ -859,7 +848,7 @@ export function UrlBar() {
 
         {/* Save Button Group (Only for Editors) */}
         {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || useAuthStore.getState().user?.isSuperAdmin) && (
-          <div ref={saveMenuRef} className="relative flex flex-1 md:flex-none items-stretch">
+          <div ref={saveMenuRef} className="relative flex items-stretch">
             <div className={`flex flex-1 items-stretch rounded-md border divide-x transition-colors ${isDirty ? 'border-orange-400 divide-orange-400' : 'border-gray-300 dark:border-gray-700 divide-gray-300 dark:divide-gray-700'}`}>
               <button
                 data-testid="request-save-btn"
@@ -916,7 +905,7 @@ export function UrlBar() {
         )}
 
         {/* Send Button */}
-        <div className="flex gap-1 w-full md:w-auto justify-end">
+        <div className="flex gap-1">
           {isLoading ? (
             <button
               onClick={() => {
@@ -925,7 +914,7 @@ export function UrlBar() {
                   (window as any).__abortController = null;
                 }
               }}
-              className="flex flex-1 md:flex-none items-center justify-center gap-2 px-6 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 text-sm font-medium transition-colors outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-1"
+              className="flex items-center justify-center gap-2 px-4 sm:px-6 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 text-sm font-medium transition-colors outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-1"
             >
               <Activity size={16} className="opacity-0" />
               <span>Cancel</span>
@@ -944,13 +933,14 @@ export function UrlBar() {
               <button
                 data-testid="request-send-btn"
                 onClick={handleSend}
-                className="flex flex-1 md:flex-none items-center justify-center gap-2 px-6 py-2 bg-primary-strong text-white rounded-md hover:bg-primary-strong-hover text-sm font-medium transition-colors outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-1"
+                className="flex items-center justify-center gap-2 px-4 sm:px-6 py-2 bg-primary-strong text-white rounded-md hover:bg-primary-strong-hover text-sm font-medium transition-colors outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-1"
               >
                 <Play size={16} />
                 Send
               </button>
             </>
           )}
+        </div>
         </div>
       </div>
 

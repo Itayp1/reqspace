@@ -126,23 +126,25 @@ export function ExtensionInstallPrompt() {
   return (
     <div
       data-testid="extension-install-prompt"
-      className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 text-sm bg-primary/10 border-b border-primary/30 text-text"
+      className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1 px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm bg-primary/10 border-b border-primary/30 text-text"
     >
-      <Puzzle size={16} className="text-primary-strong dark:text-primary shrink-0" aria-hidden="true" />
-      <span className="flex-1 min-w-[200px]">
+      <Puzzle size={16} className="hidden sm:block text-primary-strong dark:text-primary shrink-0" aria-hidden="true" />
+      {/* Small screens: one short line plus the buttons, not a 200px block (UX-031). */}
+      <span className="flex-1 min-w-0 sm:min-w-[200px]">
         <span className="font-semibold">Extension not active.</span>{' '}
-        Requests to servers that block CORS will fail until the Reqspace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.
+        <span className="sm:hidden">CORS-blocked requests will fail.</span>
+        <span className="hidden sm:inline">Requests to servers that block CORS will fail until the Reqspace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.</span>
       </span>
       <button
         onClick={() => setShowDownloadModal(true)}
-        className="px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        className="px-2 sm:px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         How to install
       </button>
       <a
         href="/extension/reqspace-transport.zip"
         download="reqspace-transport.zip"
-        className="inline-flex items-center gap-1 px-3 py-1 rounded-md border border-border text-text hover:bg-border font-medium focus-visible:ring-2 focus-visible:ring-primary"
+        className="hidden sm:inline-flex items-center gap-1 px-3 py-1 rounded-md border border-border text-text hover:bg-border font-medium focus-visible:ring-2 focus-visible:ring-primary"
       >
         <Download size={14} aria-hidden="true" />
         Download

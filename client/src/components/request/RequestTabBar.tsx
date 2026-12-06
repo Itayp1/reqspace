@@ -28,9 +28,22 @@ export const RequestTabBar: React.FC = () => {
 
   useEffect(() => {
     const handleClickOutside = () => setContextMenu(null);
+    const handleEscape = (e: KeyboardEvent) => { if (e.key === 'Escape') setContextMenu(null); };
     window.addEventListener('click', handleClickOutside);
-    return () => window.removeEventListener('click', handleClickOutside);
+    // Capture phase: any other right-click (e.g. the URL field's menu) closes this one first; a tab's own handler then reopens it.
+    window.addEventListener('contextmenu', handleClickOutside, true);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      window.removeEventListener('click', handleClickOutside);
+      window.removeEventListener('contextmenu', handleClickOutside, true);
+      window.removeEventListener('keydown', handleEscape);
+    };
   }, []);
+
+  // On a narrow screen the active tab can sit outside the scrolled strip.
+  useEffect(() => {
+    if (activeTabId) document.querySelector(`[data-testid="tab-${CSS.escape(activeTabId)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeTabId]);
 
   const getMethodColor = (method?: string) => {
     switch (method?.toUpperCase()) {
@@ -39,7 +52,7 @@ export const RequestTabBar: React.FC = () => {
       case 'PUT': return 'text-put';
       case 'DELETE': return 'text-delete';
       case 'PATCH': return 'text-patch';
-      default: return 'text-gray-400';
+      default: return 'text-text-muted';
     }
   };
 
@@ -124,7 +137,7 @@ export const RequestTabBar: React.FC = () => {
   };
 
   return (
-    <div className="flex items-center bg-gray-100 dark:bg-gray-950 border-b border-gray-200 dark:border-gray-800 overflow-x-auto scrollbar-hide px-2 h-9 select-none relative">
+    <div className="flex items-center bg-surface border-b border-border overflow-x-auto scrollbar-hide px-2 h-9 select-none relative">
       <div className="flex items-center gap-1 flex-1 min-w-0">
         {tabs.map((tab) => {
           const isActive = tab.tabId === activeTabId;
@@ -152,8 +165,8 @@ export const RequestTabBar: React.FC = () => {
               onClick={() => selectTab(tab.tabId!)}
               className={`group relative flex items-center gap-2 px-3 py-1 text-xs rounded-t cursor-pointer border-t-2 transition-colors max-w-[180px] shrink-0 ${
                 isActive
-                  ? 'bg-white dark:bg-gray-900 border-blue-500 text-gray-900 dark:text-gray-100 font-medium shadow-xs'
-                  : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-200/50 dark:hover:bg-gray-900/50'
+                  ? 'bg-background border-primary text-text font-medium shadow-xs'
+                  : 'border-transparent text-text-muted hover:text-text hover:bg-background/60'
               }`}
             >
               {dropPos && (
@@ -165,7 +178,7 @@ export const RequestTabBar: React.FC = () => {
                 />
               )}
               {tab.tabType === 'environment' ? (
-                <Settings className="w-3 h-3 text-orange-500 shrink-0" />
+                <Settings className="w-3 h-3 text-primary shrink-0" />
               ) : (
                 <span className={`text-[10px] font-bold ${getMethodColor(tab.method)} shrink-0`}>
                   {tab.method || 'GET'}
@@ -176,14 +189,14 @@ export const RequestTabBar: React.FC = () => {
                 <AlertTriangle data-testid="conflict-indicator" aria-label="Conflicted with server version" className="w-3 h-3 text-amber-500 shrink-0"><title>Conflicted with server version</title></AlertTriangle>
               )}
               {tab.isDirty && !tab.isConflicted && (
-                <div data-testid="dirty-indicator" role="img" aria-label="Unsaved changes" className="w-1.5 h-1.5 rounded-full bg-orange-400 shrink-0" title="Unsaved changes" />
+                <div data-testid="dirty-indicator" role="img" aria-label="Unsaved changes" className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" title="Unsaved changes" />
               )}
               
               <div className="flex items-center">
                 <button
                   data-testid="close-tab-btn"
                   onClick={(e) => handleClose(e, tab)}
-                  className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-orange-400 p-0.5 hover:bg-gray-200 dark:hover:bg-gray-700 rounded text-gray-500 hover:text-gray-800 dark:hover:text-gray-200 transition-opacity"
+                  className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary p-0.5 hover:bg-border rounded text-text-muted hover:text-text transition-opacity"
                   title="Close Tab"
                   aria-label="Close Tab"
                 >
@@ -197,7 +210,7 @@ export const RequestTabBar: React.FC = () => {
         <button
           data-testid="new-tab-btn"
           onClick={newTab}
-          className="p-1 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-200/60 dark:hover:bg-gray-800 rounded transition-colors ml-1"
+          className="p-1 text-text-muted hover:text-text hover:bg-border rounded transition-colors ml-1"
           title="New Request Tab"
           aria-label="New Request Tab"
         >
@@ -206,7 +219,7 @@ export const RequestTabBar: React.FC = () => {
         <button
           data-testid="new-connection-btn"
           onClick={useRequestStore.getState().newConnectionTab}
-          className="p-1 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-200/60 dark:hover:bg-gray-800 rounded transition-colors ml-1 text-xs flex items-center gap-1"
+          className="p-1 text-text-muted hover:text-text hover:bg-border rounded transition-colors ml-1 text-xs flex items-center gap-1"
           title="New Connection Tab"
           aria-label="New Connection Tab"
         >
@@ -217,16 +230,16 @@ export const RequestTabBar: React.FC = () => {
 
       {contextMenu && (
         <div 
-          className="fixed z-50 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded shadow-lg py-1 min-w-[160px] text-sm text-gray-700 dark:text-gray-200"
+          className="fixed z-50 bg-background border border-border rounded shadow-lg py-1 min-w-[180px] whitespace-nowrap text-sm text-text"
           style={{ top: contextMenu.y, left: contextMenu.x }}
         >
           {tabs.find(t => t.tabId === contextMenu.tabId)?.tabType !== 'environment' && (
-            <div data-testid="tab-menu-duplicate" className="px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer" onClick={() => { const id = contextMenu.tabId; setContextMenu(null); duplicateTab(id); }}>Duplicate Tab</div>
+            <div data-testid="tab-menu-duplicate" className="px-3 py-1.5 hover:bg-surface cursor-pointer" onClick={() => { const id = contextMenu.tabId; setContextMenu(null); duplicateTab(id); }}>Duplicate Tab</div>
           )}
-          <div data-testid="tab-menu-close" className="px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer" onClick={() => { const id = contextMenu.tabId; void runCloseAction([id], () => closeTab(id)); }}>Close Tab</div>
-          <div data-testid="tab-menu-close-others" className="px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer" onClick={() => { const id = contextMenu.tabId; void runCloseAction(tabIdsWhere((i, p) => i !== p, id), () => closeOtherTabs(id)); }}>Close Other Tabs</div>
-          <div data-testid="tab-menu-close-right" className="px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer" onClick={() => { const id = contextMenu.tabId; void runCloseAction(tabIdsWhere((i, p) => i > p, id), () => closeAllToRight(id)); }}>Close All to the Right</div>
-          <div data-testid="tab-menu-close-left" className="px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer" onClick={() => { const id = contextMenu.tabId; void runCloseAction(tabIdsWhere((i, p) => i < p, id), () => closeAllToLeft(id)); }}>Close All to the Left</div>
+          <div data-testid="tab-menu-close" className="px-3 py-1.5 hover:bg-surface cursor-pointer" onClick={() => { const id = contextMenu.tabId; void runCloseAction([id], () => closeTab(id)); }}>Close Tab</div>
+          <div data-testid="tab-menu-close-others" className="px-3 py-1.5 hover:bg-surface cursor-pointer" onClick={() => { const id = contextMenu.tabId; void runCloseAction(tabIdsWhere((i, p) => i !== p, id), () => closeOtherTabs(id)); }}>Close Other Tabs</div>
+          <div data-testid="tab-menu-close-right" className="px-3 py-1.5 hover:bg-surface cursor-pointer" onClick={() => { const id = contextMenu.tabId; void runCloseAction(tabIdsWhere((i, p) => i > p, id), () => closeAllToRight(id)); }}>Close All to the Right</div>
+          <div data-testid="tab-menu-close-left" className="px-3 py-1.5 hover:bg-surface cursor-pointer" onClick={() => { const id = contextMenu.tabId; void runCloseAction(tabIdsWhere((i, p) => i < p, id), () => closeAllToLeft(id)); }}>Close All to the Left</div>
         </div>
       )}
     </div>

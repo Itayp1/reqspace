@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useExtensionStore } from '../../store/extensionStore';
 import { X, Download, Puzzle, Copy, Check } from 'lucide-react';
+import { ModalOverlay } from './ModalOverlay';
 
 /**
  * Modal that appears when the user tries to send a request but the
@@ -25,8 +26,7 @@ export function ExtensionDownloadModal() {
   if (!showDownloadModal) return null;
 
   return (
-    <div
-      className="fixed inset-0 bg-black/50 flex items-center justify-center z-[300] p-4"
+    <ModalOverlay
       onClick={() => setShowDownloadModal(false)}
       role="presentation"
     >
@@ -161,6 +161,6 @@ export function ExtensionDownloadModal() {
           </button>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

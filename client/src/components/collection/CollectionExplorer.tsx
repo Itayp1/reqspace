@@ -58,13 +58,14 @@ const ActionMenu = ({
 
   const toggle = () => {
     if (!isOpen && menuRef.current) {
+      window.dispatchEvent(new MouseEvent('click')); // one menu at a time: closes the tab menu (the trigger stops its own click)
       const options = typeof optionsProp === 'function' ? optionsProp() : optionsProp;
       setOpened(options);
       // Fixed + portal so the sidebar's overflow cannot clip it and it never fades with the row.
       const r = menuRef.current.getBoundingClientRect();
       const h = Math.min(window.innerHeight - 16, options.length * 36 + options.filter(o => o.separator).length * 9 + 8);
       const top = Math.max(8, Math.min(r.bottom + 4, window.innerHeight - h - 8));
-      setPos({ top, left: Math.max(8, r.right - 160), maxH: window.innerHeight - top - 8 });
+      setPos({ top, left: Math.max(8, r.right - 192), maxH: window.innerHeight - top - 8 });
     }
     setIsOpen(!isOpen);
   };
@@ -96,7 +97,7 @@ const ActionMenu = ({
     <div className="relative flex items-center" ref={menuRef} onClick={(e) => e.stopPropagation()}>
       <button
         data-testid="action-menu-btn"
-        className="p-1 hover:bg-gray-200 dark:hover:bg-gray-700 rounded text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        className="p-1 hover:bg-border rounded text-text-muted hover:text-text cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         onClick={(e) => { e.stopPropagation(); toggle(); }}
         aria-label="Item actions"
         aria-haspopup="menu"
@@ -110,7 +111,7 @@ const ActionMenu = ({
           role="menu"
           aria-label="Item actions menu"
           style={{ top: pos.top, left: pos.left, maxHeight: pos.maxH }}
-          className="fixed z-[9999] w-40 overflow-y-auto bg-background border border-border rounded shadow-xl py-1"
+          className="fixed z-[9999] w-48 overflow-y-auto bg-background border border-border rounded-md shadow-xl py-1"
           onClick={(e) => e.stopPropagation()}
         >
           {options.map((opt, idx) => (
@@ -119,7 +120,7 @@ const ActionMenu = ({
             <button
               role="menuitem"
               data-testid={`action-menu-${opt.label.replace(/\s+/g, '-').toLowerCase()}`}
-              className={`w-full text-left px-3 py-2 text-xs cursor-pointer hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${opt.danger ? 'text-red-600 dark:text-red-400' : 'text-text'}`}
+              className={`w-full text-left px-3 py-2 text-sm whitespace-nowrap truncate cursor-pointer hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${opt.danger ? 'text-red-600 dark:text-red-400' : 'text-text'}`}
               onClick={(e) => { e.stopPropagation(); opt.onClick(); setIsOpen(false); }}
             >
               {opt.label}
@@ -151,8 +152,8 @@ const InlineCreateRow = ({
   onCreate: (name: string) => unknown;
   onDone: () => void;
 }) => (
-  <div className="flex items-center px-2 py-1.5 rounded bg-gray-200 dark:bg-gray-800">
-    <span className="mr-2 shrink-0 text-gray-500 dark:text-gray-400 inline-flex">{icon}</span>
+  <div className="flex items-center px-2 py-1.5 rounded bg-border">
+    <span className="mr-2 shrink-0 text-text-muted inline-flex">{icon}</span>
     <InlineNameInput
       testId="prompt-input"
       label={label}
@@ -174,7 +175,7 @@ const InlineCreateRow = ({
 // Actions that write to the workspace; viewers must not be offered them (the
 // server would answer 403 "Requires editor role").
 const EDITOR_ONLY_ACTIONS = new Set([
-  'New Folder', 'Rename', 'Edit Settings', 'Duplicate', 'Move to...', 'Delete',
+  'New Folder', 'Rename', 'Edit Settings', 'Duplicate', 'Move to…', 'Delete',
 ]);
 
 // Mounting thousands of rows in one commit froze the UI for 1-2 s (opening a big collection, clearing the filter).
@@ -210,7 +211,7 @@ const useCanEdit = () => {
 const forRole = <T extends { label: string }>(canEdit: boolean, options: T[]) =>
   canEdit ? options : options.filter(o => !EDITOR_ONLY_ACTIONS.has(o.label));
 
-const getMethodColor = (method: string) => {
+export const getMethodColor = (method: string) => {
   switch (method?.toUpperCase()) {
     case 'GET': return 'text-get';
     case 'POST': return 'text-post';
@@ -309,7 +310,7 @@ const RequestNodeImpl = ({
   const menuOptions = () => forRole(canEdit, [
     { label: 'Rename', onClick: () => setIsRenaming(true) },
     { label: 'Duplicate', onClick: () => onDuplicate(request._id) },
-    { label: 'Move to...', onClick: () => onMove(request._id, request.name) },
+    { label: 'Move to…', onClick: () => onMove(request._id, request.name) },
     { label: 'Copy to Workspace', onClick: () => {
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'request', id: request._id, name: request.name } });
       window.dispatchEvent(event);
@@ -345,8 +346,8 @@ const RequestNodeImpl = ({
       }}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions() }); }}
       className={`flex items-center group px-2 py-1.5 rounded cursor-pointer transition-opacity ${
-        isDragging ? 'opacity-30 bg-gray-200 dark:bg-gray-800' : ''
-      } ${isActive ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-white' : 'hover:bg-gray-200 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-400'}`}
+        isDragging ? 'opacity-30 bg-border' : ''
+      } ${isActive ? 'bg-border text-text' : 'hover:bg-border text-text-muted'}`}
       onClick={handleClick}
       onDoubleClick={() => { if (canEdit) setIsRenaming(true); }}
     >
@@ -488,18 +489,18 @@ const FolderNodeImpl = ({
         onDrop={handleDrop}
         className={`flex items-center group px-2 py-1.5 rounded cursor-pointer transition-all ${
           isDragOver
-            ? 'bg-blue-600/20 border border-blue-500 text-blue-700 dark:text-blue-300'
+            ? 'bg-primary/15 border border-primary text-text'
             : isDragging
-            ? 'opacity-30 bg-gray-200 dark:bg-gray-800'
-            : 'hover:bg-gray-200 dark:hover:bg-gray-800'
+            ? 'opacity-30 bg-border'
+            : 'hover:bg-border'
         }`}
         onClick={(e) => { if (!isRenaming) { e.stopPropagation(); setIsOpen(!isOpenState); } }}
         onDoubleClick={() => { if (canEdit) setIsRenaming(true); }}
       >
-        <span className="mr-1 text-gray-500 dark:text-gray-400 shrink-0">
+        <span className="mr-1 text-text-muted shrink-0">
           {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </span>
-        <FolderIcon size={13} className="mr-2 text-gray-700 dark:text-gray-300 shrink-0" />
+        <FolderIcon size={13} className="mr-2 text-text shrink-0" />
         {isRenaming ? (
           <InlineRename
             value={folder.name}
@@ -517,8 +518,8 @@ const FolderNodeImpl = ({
       </div>
 
       {isOpen && (
-        <div className="pl-3 ml-2 border-l border-gray-200 dark:border-gray-800/50 mt-0.5">
-          {isLoading && <div className="text-gray-500 text-xs py-1 px-2 ml-4">Loading...</div>}
+        <div className="pl-3 ml-2 border-l border-border mt-0.5">
+          {isLoading && <div className="text-text-muted text-xs py-1 px-2 ml-4">Loading…</div>}
           {!isLoading && childFolders.map(childFolder => (
             <FolderNode
               key={childFolder._id}
@@ -561,7 +562,7 @@ const FolderNodeImpl = ({
           <button
             type="button"
             data-testid="add-request-row"
-            className="w-full flex items-center gap-1.5 px-2 py-1 text-xs text-gray-500 dark:text-gray-600 hover:text-gray-700 dark:hover:text-gray-400 cursor-pointer rounded hover:bg-gray-200 dark:hover:bg-gray-800 mt-0.5"
+            className="w-full flex items-center gap-1.5 px-2 py-1 text-xs text-text-muted hover:text-text cursor-pointer rounded hover:bg-border mt-0.5"
             onClick={() => setCreating('request')}
             style={{ display: isLoading || !canEdit ? 'none' : 'flex' }}
           >
@@ -753,16 +754,16 @@ const CollectionNodeImpl = ({
           onDrop={handleDrop}
         className={`flex items-center group px-2 py-1.5 rounded cursor-pointer transition-all ${
           isDragOver
-            ? 'bg-blue-600/20 border border-blue-500 text-blue-700 dark:text-blue-300'
-            : 'hover:bg-gray-200 dark:hover:bg-gray-800'
+            ? 'bg-primary/15 border border-primary text-text'
+            : 'hover:bg-border'
         }`}
         onClick={(e) => { if (!isRenaming) { e.stopPropagation(); onToggle(); } }}
         onDoubleClick={() => { if (canEdit) setIsRenaming(true); }}
       >
-        <span className="mr-1 text-gray-500 dark:text-gray-400 shrink-0">
+        <span className="mr-1 text-text-muted shrink-0">
           {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </span>
-        <FolderIcon size={13} className="mr-2 text-gray-700 dark:text-gray-300 shrink-0" />
+        <FolderIcon size={13} className="mr-2 text-text shrink-0" />
         {isRenaming ? (
           <InlineRename
             value={collection.name}
@@ -770,7 +771,7 @@ const CollectionNodeImpl = ({
             onCancel={() => setIsRenaming(false)}
           />
         ) : (
-          <span data-testid={`node-${collection.name}`} title={collection.name} className="flex-1 min-w-0 break-words text-sm font-medium text-gray-800 dark:text-gray-200">{collection.name}</span>
+          <span data-testid={`node-${collection.name}`} title={collection.name} className="flex-1 min-w-0 break-words text-sm font-medium text-text">{collection.name}</span>
         )}
         {!isRenaming && forkSyncError && (
           <span title={`Fork sync is failing: ${forkSyncError}`} className="shrink-0 mx-1 inline-flex">
@@ -790,8 +791,8 @@ const CollectionNodeImpl = ({
               aria-pressed={isPinned}
               title={isPinned ? 'Unpin' : 'Pin to Top'}
               onClick={(e) => { e.stopPropagation(); togglePin(); }}
-              className={`p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
-                isPinned ? 'text-primary-strong dark:text-primary' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
+              className={`p-1 rounded hover:bg-border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
+                isPinned ? 'text-primary-strong dark:text-primary' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 text-text-muted hover:text-text'
               }`}
             >
               <Pin size={12} aria-hidden="true" className={isPinned ? 'fill-current' : ''} />
@@ -803,7 +804,7 @@ const CollectionNodeImpl = ({
                 aria-label={`Settings for ${collection.name}`}
                 title="Collection Settings"
                 onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('edit-group', { detail: { type: 'collection', id: collection._id, name: collection.name } })); }}
-                className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+                className="p-1 rounded hover:bg-border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 text-text-muted hover:text-text"
               >
                 <Settings size={12} aria-hidden="true" />
               </button>
@@ -814,8 +815,8 @@ const CollectionNodeImpl = ({
       </div>
 
       {isOpen && (
-        <div className="ml-4 border-l border-gray-200 dark:border-gray-800 pl-2">
-          {isLoading && <div className="text-gray-500 text-xs py-1 px-2 ml-4">Loading...</div>}
+        <div className="ml-4 border-l border-border pl-2">
+          {isLoading && <div className="text-text-muted text-xs py-1 px-2 ml-4">Loading…</div>}
           {!isLoading && childFolders.map(folder => (
             <FolderNode
               key={folder._id}
@@ -866,7 +867,7 @@ const CollectionNodeImpl = ({
           <button
             type="button"
             data-testid="add-request-row"
-            className="w-full flex items-center gap-1.5 px-2 py-1 text-xs text-gray-500 dark:text-gray-600 hover:text-gray-700 dark:hover:text-gray-400 cursor-pointer rounded hover:bg-gray-200 dark:hover:bg-gray-800 mt-0.5"
+            className="w-full flex items-center gap-1.5 px-2 py-1 text-xs text-text-muted hover:text-text cursor-pointer rounded hover:bg-border mt-0.5"
             onClick={() => setCreating('request')}
             style={{ display: isLoading || !canEdit ? 'none' : 'flex' }}
           >
@@ -900,11 +901,11 @@ const TreeFilterInput = ({ onChange }: { onChange: (debounced: string) => void }
         placeholder="Filter requests..."
         value={value}
         onChange={e => setValue(e.target.value)}
-        className="flex-1 bg-transparent text-xs text-gray-700 dark:text-gray-300 placeholder-gray-600 outline-none py-1"
+        className="flex-1 bg-transparent text-xs text-text placeholder-text-muted outline-none py-1"
       />
       {value && (
-        <button onClick={() => setValue('')} className="text-gray-500 hover:text-gray-700 dark:hover:text-gray-300">
-          <X size={12} />
+        <button onClick={() => setValue('')} aria-label="Clear filter" className="text-text-muted hover:text-text">
+          <X size={12} aria-hidden="true" />
         </button>
       )}
     </>
@@ -1054,9 +1055,10 @@ export const CollectionExplorer: React.FC = () => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${name.replace(/s+/g, '_')}.reqSpace_collection.json`;
+      a.download = `${name.replace(/\s+/g, '_')}.reqSpace_collection.json`;
       a.click();
       URL.revokeObjectURL(url);
+      useToastStore.getState().addToast('success', `Exported “${name}”`);
     } catch (err: any) {
       useToastStore.getState().addToast('error', err?.response?.data?.message || 'Export failed');
     }
@@ -1166,17 +1168,19 @@ export const CollectionExplorer: React.FC = () => {
 
   return (
     <>
-      <div className="w-full h-full text-sm text-gray-700 dark:text-gray-300 bg-gray-50 dark:bg-gray-900 flex flex-col">
+      <div className="w-full h-full text-sm text-text bg-surface flex flex-col">
         {/* Header */}
-        <div className="p-3 border-b border-gray-200 dark:border-gray-800 font-semibold text-gray-900 dark:text-gray-100 flex justify-between items-center">
+        <div className="p-3 border-b border-border font-semibold text-text flex justify-between items-center">
           <span>Collections</span>
+          <label htmlFor="collection-sort-select" className="ml-auto mr-1 text-xs font-normal text-text-muted">Sort</label>
           <select
+            id="collection-sort-select"
             data-testid="collection-sort-select"
             aria-label="Sort collections"
             title="Sort collections"
             value={sortMode}
             onChange={(e) => setSortMode(e.target.value as CollectionSort)}
-            className="ml-auto mr-2 bg-transparent text-xs font-normal text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white cursor-pointer rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+            className="mr-2 bg-transparent text-xs font-normal text-text-muted hover:text-text cursor-pointer rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
           >
             <option value="manual">Manual</option>
             <option value="created">Created</option>
@@ -1185,18 +1189,19 @@ export const CollectionExplorer: React.FC = () => {
           </select>
           {canEdit && <button
             data-testid="new-collection-btn"
-            className="text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors"
+            className="p-1 rounded hover:bg-border text-text-muted hover:text-text transition-colors"
             title="New Collection"
+            aria-label="New collection"
             onClick={handleCreateCollection}
           >
-            <Plus size={16} />
+            <Plus size={16} aria-hidden="true" />
           </button>}
         </div>
 
         {/* Search Input */}
-        <div className="px-2 py-1.5 border-b border-gray-200 dark:border-gray-800">
-          <div className="flex items-center bg-gray-200 dark:bg-gray-800 rounded px-2 gap-1">
-            <Search size={12} className="text-gray-500 shrink-0" />
+        <div className="px-2 py-1.5 border-b border-border">
+          <div className="flex items-center bg-border rounded px-2 gap-1">
+            <Search size={12} className="text-text-muted shrink-0" />
             <TreeFilterInput onChange={setDebouncedFilter} />
           </div>
         </div>
@@ -1205,19 +1210,19 @@ export const CollectionExplorer: React.FC = () => {
         <div className="p-2 flex-1 overflow-y-auto space-y-0.5">
           {collections.length === 0 && !creatingCollection ? (
             <div className="text-center mt-8 px-4">
-              <FolderIcon size={32} className="mx-auto text-gray-300 dark:text-gray-700 mb-3" />
-              <p className="text-xs text-gray-500 mb-3">No collections yet.</p>
+              <FolderIcon size={32} className="mx-auto text-text-muted/50 mb-3" />
+              <p className="text-xs text-text-muted mb-3">No collections yet.</p>
               {canEdit && <button
                 data-testid="new-collection-empty-btn"
                 onClick={handleCreateCollection}
-                className="px-3 py-1.5 text-xs rounded bg-primary-strong hover:bg-primary/90 text-white"
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs rounded bg-primary-strong hover:bg-primary-strong-hover text-white"
               >
-                + Create Collection
+                <Plus size={12} aria-hidden="true" /> Create Collection
               </button>}
             </div>
           ) : filteredCollections.length === 0 && collections.length > 0 ? (
             <div className="text-center mt-8 px-4">
-              <p className="text-xs text-gray-500">No results for "{debouncedFilter}"</p>
+              <p className="text-xs text-text-muted">No results for "{debouncedFilter}"</p>
             </div>
           ) : (
             <FilterContext.Provider value={visibleIds}>

@@ -1,5 +1,5 @@
 import { useEscape } from '../../hooks/useEscape';
-import { createPortal } from 'react-dom';
+import { ModalOverlay } from './ModalOverlay';
 import { X, Trash2, Plus, Upload } from 'lucide-react';
 import { useSettingsStore, isValidProxyUrl } from '../../store/settingsStore';
 import { isExtensionInstalled } from '../../transport';
@@ -129,14 +129,14 @@ function ClientCertificatesManager() {
             <div className="flex-1">
               <label className="flex items-center justify-between text-xs mb-1">
                 <span>Certificate (.pem / .crt)</span>
-                <label className="text-orange-600 dark:text-orange-400 cursor-pointer hover:underline flex items-center gap-1"><Upload size={10}/> Upload File <input type="file" className="hidden" accept=".pem,.crt" onChange={e => handleFileUpload(e, setCert)} /></label>
+                <label className="text-primary-strong dark:text-primary cursor-pointer hover:underline flex items-center gap-1"><Upload size={10}/> Upload File <input type="file" className="hidden" accept=".pem,.crt" onChange={e => handleFileUpload(e, setCert)} /></label>
               </label>
               <textarea data-testid="cert-cert-input" value={cert} onChange={e => setCert(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-[10px] font-mono resize-none" />
             </div>
             <div className="flex-1">
               <label className="flex items-center justify-between text-xs mb-1">
                 <span>Private Key (.key)</span>
-                <label className="text-orange-600 dark:text-orange-400 cursor-pointer hover:underline flex items-center gap-1"><Upload size={10}/> Upload File <input type="file" className="hidden" accept=".pem,.key" onChange={e => handleFileUpload(e, setKey)} /></label>
+                <label className="text-primary-strong dark:text-primary cursor-pointer hover:underline flex items-center gap-1"><Upload size={10}/> Upload File <input type="file" className="hidden" accept=".pem,.key" onChange={e => handleFileUpload(e, setKey)} /></label>
               </label>
               <textarea data-testid="cert-key-input" value={key} onChange={e => setKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-[10px] font-mono resize-none" />
             </div>
@@ -151,7 +151,7 @@ function ClientCertificatesManager() {
           </div>
         </div>
       ) : (
-        <button data-testid="cert-add-btn" onClick={() => setIsAdding(true)} className="flex items-center gap-1 text-sm text-orange-500 hover:text-orange-400 font-medium">
+        <button data-testid="cert-add-btn" onClick={() => setIsAdding(true)} className="flex items-center gap-1 text-sm text-primary-strong dark:text-primary hover:underline font-medium">
           <Plus size={16} /> Add Certificate
         </button>
       )}
@@ -164,9 +164,9 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
   const { settings, updateSettings } = useSettingsStore();
   const proxyUrlInvalid = settings.proxyEnabled && !isValidProxyUrl(settings.proxyUrl || '');
 
-  return createPortal(
-    <div role="dialog" aria-modal="true" aria-label="Global Settings" className="fixed inset-0 bg-black/50 flex items-center justify-center z-[9999]">
-      <div className="bg-background rounded-lg shadow-xl w-[500px] h-[500px] max-h-[90vh] max-w-[95vw] flex flex-col border border-border">
+  return (
+    <ModalOverlay role="dialog" aria-modal="true" aria-label="Global Settings">
+      <div className="bg-background rounded-lg shadow-xl w-[500px] max-h-[min(640px,90vh)] max-w-[95vw] flex flex-col border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <h2 className="text-lg font-bold">Global Settings</h2>
           <button data-testid="global-settings-close-btn" onClick={onClose} aria-label="Close" className="p-1 hover:bg-border rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
@@ -184,7 +184,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   <p className="text-xs text-text-muted">Automatically follow HTTP 3xx responses.</p>
                 </div>
                 <input
-                  type="checkbox"
+                  type="checkbox" className="accent-primary"
                   id="followRedirects"
                   checked={settings.followRedirects}
                   onChange={(e) => updateSettings({ followRedirects: e.target.checked })}
@@ -197,7 +197,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   <p className="text-xs text-text-muted">Reject unauthorized TLS certificates.</p>
                 </div>
                 <input
-                  type="checkbox"
+                  type="checkbox" className="accent-primary"
                   id="verifySsl"
                   checked={settings.verifySsl}
                   onChange={(e) => updateSettings({ verifySsl: e.target.checked })}
@@ -210,7 +210,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   <p className="text-xs text-text-muted">Attach matching cookies from the Cookie Jar to outgoing requests.</p>
                 </div>
                 <input
-                  type="checkbox"
+                  type="checkbox" className="accent-primary"
                   id="sendCookies"
                   checked={settings.sendCookies === true}
                   onChange={(e) => updateSettings({ sendCookies: e.target.checked })}
@@ -227,7 +227,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   </p>
                 </div>
                 <input
-                  type="checkbox"
+                  type="checkbox" className="accent-primary"
                   id="saveHistory"
                   checked={settings.saveHistory !== false}
                   onChange={(e) => updateSettings({ saveHistory: e.target.checked })}
@@ -271,7 +271,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
               <ShortcutField name="save" />
               <ShortcutField name="send" />
               <div className="flex items-center justify-between pt-1">
-                <p className="text-xs text-text-muted">e.g. ctrl+k, ctrl+shift+p. Browser-reserved keys (ctrl+t, ctrl+w...) and duplicates are rejected.</p>
+                <p className="text-xs text-text-muted">e.g. ctrl+k, ctrl+shift+p. Browser-reserved keys (ctrl+t, ctrl+w…) and duplicates are rejected.</p>
                 <button
                   type="button"
                   data-testid="shortcuts-reset-btn"
@@ -289,7 +289,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
               <div className="flex items-center gap-2 mb-2">
                 <input
                   data-testid="proxy-enable-checkbox"
-                  type="checkbox"
+                  type="checkbox" className="accent-primary"
                   id="proxyEnabled"
                   checked={settings.proxyEnabled}
                   onChange={(e) => updateSettings({ proxyEnabled: e.target.checked })}
@@ -326,7 +326,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                     />
                   </div>
                   {isPureBrowser() && (
-                    <p data-testid="proxy-browser-warning" className="text-xs text-yellow-500">
+                    <p data-testid="proxy-browser-warning" className="text-xs text-amber-700 dark:text-amber-400">
                       A plain browser can't route requests through a proxy. The proxy applies only with the Reqspace Desktop app or browser extension transport.
                     </p>
                   )}
@@ -334,7 +334,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   <div className="flex items-center gap-2 pt-2">
                     <input
                       data-testid="proxy-auth-checkbox"
-                      type="checkbox"
+                      type="checkbox" className="accent-primary"
                       id="proxyAuthEnabled"
                       checked={settings.proxyAuthEnabled}
                       onChange={(e) => updateSettings({ proxyAuthEnabled: e.target.checked })}
@@ -381,7 +381,6 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
 
         </div>
       </div>
-    </div>,
-    document.body
+    </ModalOverlay>
   );
 }

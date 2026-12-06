@@ -1,9 +1,16 @@
 import { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalOverlay } from './ModalOverlay';
 import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
-import { revealState } from '../collection/CollectionExplorer';
+import { revealState, getMethodColor } from '../collection/CollectionExplorer';
 import { Search, X, Folder, FileJson } from 'lucide-react';
+
+/** Wraps the first match of `q` in a <mark> (UX-063); text content stays the same. */
+function highlight(text: string, q: string) {
+  const i = q ? text.toLowerCase().indexOf(q) : -1;
+  if (i < 0) return text;
+  return <>{text.slice(0, i)}<mark className="bg-primary/25 text-inherit rounded-sm">{text.slice(i, i + q.length)}</mark>{text.slice(i + q.length)}</>;
+}
 
 interface GlobalSearchModalProps {
   onClose: () => void;
@@ -124,9 +131,9 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
   const resultsId = 'global-search-results';
 
   // Portal: rendered inside the TopBar the backdrop sat under the sidebar's stacking context.
-  return createPortal(
-    <div
-      className="fixed inset-0 bg-black/50 flex items-start justify-center pt-24 z-50"
+  return (
+    <ModalOverlay
+      top
       onClick={onClose}
       role="presentation"
     >
@@ -179,19 +186,18 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
               role="option"
               aria-selected={index === activeIndex}
               onClick={() => (item.type === 'request' ? handleOpenRequest(item._id) : handleReveal(item))}
-              className={`p-3 mx-2 my-1 rounded-md flex items-center gap-3 cursor-pointer hover:bg-surface
- ${index === activeIndex ? 'bg-surface ring-2 ring-primary' : ''}`}
+              className={`p-3 mx-2 my-1 rounded-md flex items-center gap-3 cursor-pointer ${index === activeIndex ? 'bg-primary/15 ring-2 ring-primary' : 'hover:bg-surface'}`}
               aria-label={`${item.type}: ${item.name}${item.url ? ` — ${item.url}` : ''}`}
             >
-              {item.type === 'collection' && <Folder className="text-orange-500 w-5 h-5" aria-hidden="true" />}
-              {item.type === 'folder' && <Folder className="text-yellow-500 w-5 h-5" aria-hidden="true" />}
-              {item.type === 'request' && <FileJson className="text-blue-500 w-5 h-5" aria-hidden="true" />}
+              {item.type === 'collection' && <Folder className="text-primary-strong dark:text-primary w-5 h-5" aria-hidden="true" />}
+              {item.type === 'folder' && <Folder className="text-text-muted w-5 h-5" aria-hidden="true" />}
+              {item.type === 'request' && <FileJson className="text-text-muted w-5 h-5" aria-hidden="true" />}
               
               <div className="flex-1 overflow-hidden">
                 <div className="font-medium truncate text-text">
-                  {item.name}
+                  {highlight(item.name, q)}
                   {item.type === 'request' && item.method && (
-                    <span className="ml-2 text-xs px-2 py-0.5 bg-border rounded text-text-muted" aria-label={item.method}>
+                    <span className={`ml-2 text-xs font-semibold px-2 py-0.5 bg-surface border border-border rounded ${getMethodColor(item.method)}`} aria-label={item.method}>
                       {item.method}
                     </span>
                   )}
@@ -200,14 +206,13 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
                   <div data-testid="search-result-path" className="text-xs text-text-muted truncate mt-0.5">{pathOf(item)}</div>
                 )}
                 {item.type === 'request' && item.url && (
-                  <div className="text-xs text-text-muted truncate mt-0.5">{item.url}</div>
+                  <div className="text-xs text-text-muted truncate mt-0.5">{highlight(item.url, q)}</div>
                 )}
               </div>
             </div>
           ))}
         </div>
       </div>
-    </div>,
-    document.body
+    </ModalOverlay>
   );
 }

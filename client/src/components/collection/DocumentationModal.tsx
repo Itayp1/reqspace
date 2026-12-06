@@ -1,6 +1,7 @@
 import { useEscape } from '../../hooks/useEscape';
+import { ModalOverlay } from '../common/ModalOverlay';
 import React, { useEffect, useState } from 'react';
-import { X, BookOpen, Eye, EyeOff } from 'lucide-react';
+import { X, BookOpen, Folder as FolderIcon, Eye, EyeOff } from 'lucide-react';
 import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
 
 interface DocumentationModalProps {
@@ -144,7 +145,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
     return (
       <div key={folderId} data-testid={`doc-folder-${folder.name}`} className={`mb-10 ${level > 0 ? 'ml-6 border-l border-border pl-4' : ''}`}>
         <h2 className="text-lg font-semibold text-text mb-4 pb-2 border-b border-border flex items-center gap-2">
-          <BookOpen size={18} className="text-text-muted" aria-hidden="true" />
+          <FolderIcon size={18} className="text-text-muted" aria-hidden="true" />
           {folder.name}
         </h2>
         {childFolders.map(f => renderFolderDocs(f._id, level + 1))}
@@ -159,7 +160,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
   const rootRequests = requests.filter(r => r.collectionId === collectionId && !r.folderId);
 
   return (
-    <div data-testid="documentation-modal" className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[200]" onClick={onClose}>
+    <ModalOverlay data-testid="documentation-modal" onClick={onClose}>
       <div 
         role="dialog"
         aria-modal="true"
@@ -190,6 +191,6 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
           </div>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 };

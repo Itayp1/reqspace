@@ -303,7 +303,7 @@ app.use((req, res, next) => {
   const fullPath = req.originalUrl.split('?')[0].replace(/(\/api\/invite-links\/)[^/]+/, '$1:token');
   res.on('finish', () => {
     const authFailure = (res.statusCode === 401 || res.statusCode === 403) && getServerSettings().captureAuthFailures
-      && !/^\/api\/auth\/(me|login|logout)$/.test(fullPath);
+      && !/^\/api\/auth\/(me|login|logout)$/.test(fullPath) && !res.locals.expectedAuthFailure;
     if ((res.statusCode < 500 && !authFailure) || res.locals.errorRecorded || fullPath === '/api/health') return;
     const cause = res.locals.routeError;
     const causeError = cause instanceof Error ? cause : cause != null ? new Error(String(cause)) : null;

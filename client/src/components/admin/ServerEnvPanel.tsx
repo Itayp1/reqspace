@@ -3,6 +3,7 @@ import { CheckCircle2, Circle, MinusCircle, Lock, Copy, RefreshCw } from 'lucide
 import api from '../../api/axios';
 import { apiErrorMessage } from '../../utils/apiError';
 import { useToastStore } from '../../store/toastStore';
+import { OAUTH_LABELS, type OAuthProvider } from '../../utils/oauth';
 
 // Read-only view of GET /api/admin/environment. Every value arrives already masked by the server.
 interface EnvRow { name: string; group: string; description: string; sensitive: boolean; status: 'set' | 'default' | 'not_set'; value: string | null }
@@ -77,7 +78,12 @@ export function ServerEnvPanel() {
   }
   if (!data) return <div className="text-text-muted text-sm">Loading…</div>;
 
-  const { runtime, database, redis, features } = data;
+  const { runtime, database, redis } = data;
+  // The server capitalises the provider id ("Github"); use the app's own brand labels ("GitHub").
+  const features = data.features.map((f) => {
+    const brand = f.id.startsWith('oauth-') && f.id !== 'oauth-custom' ? OAUTH_LABELS[f.id.slice(6) as OAuthProvider] : undefined;
+    return brand ? { ...f, label: brand } : f;
+  });
   const sso = features.filter((f) => f.id.startsWith('oauth-') && f.configured).map((f) => f.label);
   const smtp = features.find((f) => f.id === 'smtp');
   const redisStatus = redis.source === 'none' ? 'Not configured' : redis.adapter === 'active' ? 'Connected' : redis.adapter === 'failed' ? 'Unreachable' : 'Configured (restart to apply)';
@@ -132,7 +138,7 @@ export function ServerEnvPanel() {
 
         {groups.length === 0 && (
           <div data-testid="server-env-empty" className="text-sm text-text-muted">
-            No variables match{q ? ` "${q}"` : ''}. <button onClick={() => { setQ(''); setFilter('all'); }} className={`underline ${FOCUS}`}>Clear</button>
+            No variables match{q ? ` “${q}”` : ''}. <button onClick={() => { setQ(''); setFilter('all'); }} className={`underline ${FOCUS}`}>Clear</button>
           </div>
         )}
 

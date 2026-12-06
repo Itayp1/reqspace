@@ -24,11 +24,11 @@ function QuickVarRow({ v, shown, hidden, canWrite, onSave }: {
     <div className="flex items-center gap-1.5">
       <span className="text-text-muted font-mono truncate w-1/3" title={v.key}>{v.key}</span>
       {draft === null ? (
-        <span className="text-text font-mono truncate flex-1 text-right" title={hidden ? 'Secret value hidden' : real}>{shown}</span>
+        <span className="text-text font-mono truncate flex-1" title={hidden ? 'Secret value hidden' : real}>{shown}</span>
       ) : (
         <input autoFocus aria-label={`Value of ${v.key}`} value={draft} onChange={e => setDraft(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setDraft(null); }}
-          className="flex-1 min-w-0 p-0.5 border border-border rounded bg-surface font-mono text-right" />
+          onKeyDown={e => { if (e.key === 'Enter') save(); if (e.key === 'Escape') { e.preventDefault(); setDraft(null); } }}
+          className="flex-1 min-w-0 p-0.5 border border-border rounded bg-surface font-mono" />
       )}
       <button type="button" className={icon} title="Copy value" aria-label={`Copy ${v.key} value`}
         onClick={() => navigator.clipboard?.writeText(real).then(() => useToastStore.getState().addToast('success', 'Copied'))}>
@@ -91,8 +91,11 @@ export default function TopBar() {
         setIsQuickLookOpen(false);
       }
     };
+    // Escape closes it too (UX-006); an inline value edit handles its own Escape first.
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) setIsQuickLookOpen(false); };
     document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', handler); document.removeEventListener('keydown', onKey); };
   }, [isQuickLookOpen]);
 
   useEffect(() => {
@@ -159,7 +162,7 @@ export default function TopBar() {
 
   return (
     <>
-      <header className="min-h-[3rem] py-2 border-b border-border bg-surface flex flex-wrap items-center justify-end px-4 gap-x-3 gap-y-2" aria-label="Application toolbar">
+      <header className="min-h-[3rem] py-2 border-b border-border bg-surface flex flex-nowrap items-center justify-end px-4 gap-x-2 lg:gap-x-3 min-w-0" aria-label="Application toolbar">
         {/* Theme Toggle Button */}
         <button
           onClick={toggleTheme}
@@ -178,7 +181,7 @@ export default function TopBar() {
           aria-label="Manage cookies"
         >
           <Cookie className="w-4 h-4 text-primary-strong dark:text-primary" aria-hidden="true" />
-          <span className="hidden sm:inline" aria-hidden="true">Cookies</span>
+          <span className="hidden lg:inline" aria-hidden="true">Cookies</span>
         </button>
 
         {/* Always-available download of the browser extension / desktop app (not shown inside the desktop app). */}
@@ -191,20 +194,20 @@ export default function TopBar() {
             data-testid="get-app-btn"
           >
             <Download className="w-4 h-4 text-primary-strong dark:text-primary" aria-hidden="true" />
-            <span className="hidden sm:inline" aria-hidden="true">Get app</span>
+            <span className="hidden lg:inline" aria-hidden="true">Get app</span>
           </button>
         )}
 
         <div className="h-4 w-px bg-border my-auto mx-1" aria-hidden="true" />
 
         {/* Unified Environment Selector & Quick Look */}
-        <div className="flex items-center gap-1 bg-surface border border-border rounded pl-2 relative" ref={eyeRef}>
-          <label htmlFor="env-select" className="text-xs text-text-muted font-medium">Env:</label>
+        <div className="flex items-center gap-1 bg-surface border border-border rounded pl-2 relative min-w-0" ref={eyeRef}>
+          <label htmlFor="env-select" className="hidden lg:inline text-xs text-text-muted font-medium">Env:</label>
           <select
             id="env-select"
             data-testid="env-select"
             style={{ colorScheme: theme }}
-            className="p-1 text-sm bg-transparent text-text max-w-[120px] truncate focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded cursor-pointer"
+            className="p-1 text-sm bg-transparent text-text min-w-[9rem] max-w-[14rem] truncate focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded cursor-pointer"
             value={activeEnvironmentId || ''}
             onChange={(e) => setActiveEnvironmentId(e.target.value || null)}
             aria-label="Active environment"

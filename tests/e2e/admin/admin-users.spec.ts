@@ -47,6 +47,7 @@ test.describe('Admin management', () => {
 
     await openAdmin(page, 'users');
     await page.getByTestId(`user-suspend-${NAME}`).click();
+    await page.getByTestId('confirm-btn').click(); // Suspend asks first (UX-066); Reactivate below does not
     await expect(page.getByTestId(`user-status-${NAME}`)).toHaveText('Suspended');
     expect((await userApi.get('/api/auth/me')).status()).toBe(401);
     expect((await userApi.post('/api/auth/login', { data: { email: EMAIL, password: 'password123' } })).status()).toBe(403);

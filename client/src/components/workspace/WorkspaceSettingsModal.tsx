@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import { X, UserPlus, Trash2 } from 'lucide-react';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { useAuthStore } from '../../store/authStore';
 import api from '../../api/axios';
 import { UserAutocomplete } from '../common/UserAutocomplete';
@@ -13,6 +13,38 @@ import { InviteLinksTab } from './InviteLinksTab';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// The server logs action codes; show them as words (UX-055). Unknown codes fall back to the code with spaces.
+const ACTION_TEXT: Record<string, string> = {
+  create_request: 'created request',
+  'collection.create': 'created collection',
+  'collection.update': 'updated collection',
+  'collection.delete': 'deleted a collection',
+  'folder.create': 'created folder',
+  'folder.delete': 'deleted folder',
+  'environment.create': 'created environment',
+  'environment.update': 'updated environment',
+  'environment.delete': 'deleted an environment',
+  'environment.global.update': 'updated the global variables',
+  'workspace.update': 'updated the workspace settings',
+  'workspace.duplicate': 'duplicated the workspace as',
+  'workspace.delete': 'deleted the workspace',
+  'workspace.member.invite': 'invited',
+  'workspace.invite.cancel': 'revoked the invite for',
+  'workspace.invite_link.create': 'created an invite link',
+  'workspace.invite_link.revoke': 'revoked an invite link',
+  'workspace.invite_link.accept': 'joined with an invite link',
+  'workspace.member.role_change': 'changed a member’s role',
+  'workspace.member.leave': 'left the workspace',
+  'workspace.member.remove': 'removed a member',
+};
+function activityText(log: { action: string; details?: any }) {
+  const d = log.details || {};
+  const verb = ACTION_TEXT[log.action] ?? log.action.replace(/[._]/g, ' ');
+  const name = d.requestName || d.name || d.email;
+  const extra = log.action === 'workspace.member.role_change' && d.oldRole && d.newRole ? ` (${d.oldRole} → ${d.newRole})` : '';
+  return { verb, name: typeof name === 'string' ? name : '', extra };
+}
 
 export default function WorkspaceSettingsModal({ onClose }: { onClose: () => void }) {
   const { activeWorkspace, workspaces, setWorkspaces, setActiveWorkspace, user } = useAuthStore();
@@ -184,17 +216,17 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose, confirmConfig.isOpen, showDuplicate]);
 
-  return createPortal(
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[9999]">
-      <div role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="bg-background rounded-lg shadow-xl w-full max-w-[600px] h-[500px] max-h-full flex flex-col border border-border">
+  return (
+    <ModalOverlay>
+      <div role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="bg-background rounded-lg shadow-xl w-full max-w-[600px] min-h-[360px] max-h-[min(640px,100%)] flex flex-col border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <h2 id="ws-settings-title" className="text-lg font-bold">Workspace Settings</h2>
           <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 hover:bg-border rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
-        <div role="tablist" aria-label="Workspace settings sections" className="flex border-b border-border">
+        <div role="tablist" aria-label="Workspace settings sections" className="flex border-b border-border overflow-x-auto scrollbar-hide shrink-0">
           <button 
-            className={`px-4 py-2 font-medium ${activeTab === 'general' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
+            className={`px-3 sm:px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 ${activeTab === 'general' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
             role="tab"
             aria-selected={activeTab === 'general'}
             data-testid="workspace-general-tab"
@@ -204,7 +236,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
           </button>
           <button
             data-testid="workspace-members-tab"
-            className={`px-4 py-2 font-medium ${activeTab === 'members' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
+            className={`px-3 sm:px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 ${activeTab === 'members' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
             role="tab"
             aria-selected={activeTab === 'members'}
             onClick={() => setActiveTab('members')}
@@ -214,7 +246,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
           {isOwner && (
             <button
               data-testid="workspace-links-tab"
-              className={`px-4 py-2 font-medium ${activeTab === 'links' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
+              className={`px-3 sm:px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 ${activeTab === 'links' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
               role="tab"
               aria-selected={activeTab === 'links'}
               onClick={() => setActiveTab('links')}
@@ -223,7 +255,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
             </button>
           )}
           <button
-            className={`px-4 py-2 font-medium ${activeTab === 'activity' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
+            className={`px-3 sm:px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 ${activeTab === 'activity' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
             role="tab"
             aria-selected={activeTab === 'activity'}
             data-testid="workspace-activity-tab"
@@ -253,7 +285,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
                   type="text" 
                   value={name} 
                   onChange={e => { edited.current.name = true; setName(e.target.value); }} 
-                  className="w-full p-2 border border-border rounded bg-surface disabled:opacity-60 focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none"
+                  className="w-full p-2 text-sm border border-border rounded bg-surface disabled:opacity-60 focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none"
                   disabled={!isOwner}
                 />
               </div>
@@ -263,13 +295,13 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
                   id="ws-desc"
                   value={description} 
                   onChange={e => { edited.current.description = true; setDescription(e.target.value); }}
-                  className="w-full p-2 border border-border rounded bg-surface h-24 resize-none disabled:opacity-60 focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none"
+                  className="w-full p-2 text-sm border border-border rounded bg-surface h-24 resize-none disabled:opacity-60 focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none"
                   disabled={!isOwner}
                 />
               </div>
               <div className="flex items-center gap-2">
                 <input 
-                  type="checkbox" 
+                  type="checkbox" className="accent-primary" 
                   id="isPublic" 
                   checked={isPublic} 
                   onChange={e => { edited.current.isPublic = true; setIsPublic(e.target.checked); }} 
@@ -278,7 +310,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
                 <label htmlFor="isPublic" className="text-sm font-medium">Public Workspace (Visible to all users)</label>
               </div>
               {isOwner && (
-                <div className="flex gap-2 pt-2 border-t border-border">
+                <div className="flex flex-wrap gap-2 pt-2 border-t border-border text-sm">
                   <button 
                     data-testid="workspace-save-btn"
                     onClick={handleUpdate}
@@ -316,8 +348,8 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
           {activeTab === 'members' && (
             <div>
               {isOwner && (
-                <form onSubmit={handleAddMember} noValidate className="flex gap-2 items-start">
-                  <div className="flex-1">
+                <form onSubmit={handleAddMember} noValidate className="flex flex-col sm:flex-row gap-2 sm:items-start text-sm">
+                  <div className="flex-1 min-w-0">
                     <UserAutocomplete
                       value={inviteEmail}
                       onChange={v => { setInviteEmail(v); setEmailError(''); }}
@@ -354,7 +386,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
                 <p className="text-xs text-text-muted mt-2 mb-4">Suggestions show only people you already share a workspace with. Type a full email to invite someone new. They join the next time they sign in.</p>
               )}
 
-              <div className="border border-border rounded overflow-hidden">
+              <div className="border border-border rounded overflow-x-auto">
                 <table className="w-full text-sm text-left">
                   <thead className="bg-surface border-b border-border">
                     <tr>
@@ -433,7 +465,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
                       executeRemoveMember(user.id);
                     }
                   })}
-                  className="bg-red-500 text-white px-4 py-2 rounded hover:bg-red-600 transition"
+                  className="mt-4 bg-red-600 text-white text-sm px-4 py-2 rounded hover:bg-red-700 transition"
                 >
                   Leave Workspace
                 </button>
@@ -447,7 +479,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
 
           {activeTab === 'activity' && (
             <div className="space-y-4">
-              <h3 className="font-semibold text-lg border-b border-border pb-2">Workspace Activity</h3>
+              <h3 className="font-semibold text-base border-b border-border pb-2">Workspace Activity</h3>
               {activityLogs.length === 0 ? (
                 <p className="text-text-muted text-sm text-center py-8">No recent activity found.</p>
               ) : (
@@ -458,12 +490,15 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
                         <span className="font-medium text-text">{log.userId?.name || 'Unknown User'}</span>
                         <span className="text-text-muted text-xs">{new Date(log.createdAt).toLocaleString()}</span>
                       </div>
-                      <div className="text-text-muted">
-                        Performed <span className="font-semibold text-primary-strong dark:text-primary">{log.action}</span>
-                        {log.details?.requestName && (
-                          <span> on request: <strong>{log.details.requestName}</strong></span>
-                        )}
-                      </div>
+                      {(() => {
+                        const { verb, name, extra } = activityText(log);
+                        return (
+                          <div className="flex items-start justify-between gap-2 text-text-muted">
+                            <span>{verb}{name && <> <strong className="text-text">“{name}”</strong></>}{extra}</span>
+                            <code className="shrink-0 text-[10px] text-text-muted" title="Action code">{log.action}</code>
+                          </div>
+                        );
+                      })()}
                     </div>
                   ))}
                 </div>
@@ -484,7 +519,6 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
           onCancel={() => setConfirmConfig(prev => ({ ...prev, isOpen: false }))}
         />
       )}
-    </div>,
-    document.body
+    </ModalOverlay>
   );
 }

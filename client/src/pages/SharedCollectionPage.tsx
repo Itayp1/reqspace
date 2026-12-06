@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import api from '../api/axios';
 import { Play, GitFork } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
@@ -76,7 +76,18 @@ export default function SharedCollectionPage() {
   };
 
   if (error) {
-    return <div data-testid="shared-collection-error" role="alert" className="flex h-screen items-center justify-center bg-background text-delete font-semibold text-xl p-8 text-center text-balance">{error}</div>;
+    return (
+      <div className="flex h-screen items-center justify-center bg-surface">
+        <div className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border text-center">
+          <div className="flex flex-col items-center mb-4">
+            <img src="/reqspace-logo.jpg" alt="Reqspace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
+            <h1 className="text-2xl font-bold text-balance">This link does not work</h1>
+          </div>
+          <p data-testid="shared-collection-error" role="alert" className="text-text-muted mb-6 break-words">{error}</p>
+          <Link to={isAuthenticated ? '/' : '/login'} className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">{isAuthenticated ? 'Back to Reqspace' : 'Back to login'}</Link>
+        </div>
+      </div>
+    );
   }
 
   if (!data) {
@@ -84,7 +95,7 @@ export default function SharedCollectionPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background text-text p-8">
+    <div className="min-h-screen bg-background text-text p-4 sm:p-8">
       <div className="max-w-4xl mx-auto">
         <div className="mb-6">
           <h1 data-testid="shared-collection-name" className="text-2xl font-bold mb-1 break-words">{data.collection.name}</h1>
@@ -96,7 +107,7 @@ export default function SharedCollectionPage() {
               disabled={forking}
               className="mt-3 inline-flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 rounded text-sm font-medium hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
             >
-              <GitFork size={16} aria-hidden="true" /> Fork to My Workspace
+              <GitFork size={16} aria-hidden="true" /> Fork to my workspace
             </button>
           )}
         </div>
@@ -104,13 +115,17 @@ export default function SharedCollectionPage() {
         <div className="space-y-4">
           {data.requests.map((req: any, index: number) => (
             <div key={index} data-testid="shared-request-row" className="border border-border rounded-lg bg-surface overflow-hidden">
-              <div className="p-4 flex items-center justify-between border-b border-border bg-background">
+              {/* Only a row with a result needs the divider: otherwise it doubled the card's own bottom edge (UX-026). */}
+              <div className={'p-4 flex items-center justify-between bg-background' + (results[index] ? ' border-b border-border' : '')}>
                 <div className="flex items-center gap-3 min-w-0">
                   <span className={'text-xs font-bold px-2 py-1 rounded shrink-0 ' + (METHOD_STYLE[req.method] ?? 'bg-text-muted/20 text-text-muted')}>
                     {req.method}
                   </span>
-                  <span data-testid="shared-request-name" className="font-medium truncate">{req.name}</span>
-                  <span data-testid="shared-request-url" title={req.url} className="text-text-muted text-sm font-mono truncate">{req.url}</span>
+                  {/* Below sm the URL goes under the name, so neither is squeezed to a single letter (UX-024). */}
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3 min-w-0">
+                    <span data-testid="shared-request-name" className="font-medium truncate sm:shrink-0 sm:max-w-[50%]">{req.name}</span>
+                    <span data-testid="shared-request-url" title={req.url} className="text-text-muted text-sm font-mono truncate">{req.url}</span>
+                  </div>
                 </div>
                 <button
                   data-testid="shared-request-run-btn"

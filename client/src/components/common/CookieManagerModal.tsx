@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalOverlay } from './ModalOverlay';
 import { X, Trash2, Plus, Globe, Cookie, ShieldCheck } from 'lucide-react';
 import { useCookieStore } from '../../store/cookieStore';
 
@@ -68,8 +68,8 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
   };
 
   // Portal: an ancestor with a transform/filter made `fixed` relative to the sidebar and clipped the dialog on the left.
-  return createPortal(
-    <div data-testid="cookie-manager-modal" role="dialog" aria-modal="true" aria-label="Manage Cookies" className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+  return (
+    <ModalOverlay data-testid="cookie-manager-modal" role="dialog" aria-modal="true" aria-label="Manage Cookies">
       <div className="bg-background border border-border rounded-lg shadow-2xl w-full max-w-5xl h-[560px] max-h-[90vh] flex flex-col overflow-hidden text-text">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border bg-surface">
@@ -87,9 +87,9 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
         </div>
 
         {/* Content Body: Sidebar + Main Table */}
-        <div className="flex flex-1 min-h-0">
-          {/* Domains Sidebar */}
-          <div className="w-56 border-r border-border bg-surface flex flex-col">
+        <div className="flex flex-col md:flex-row flex-1 min-h-0">
+          {/* Domains Sidebar (stacked above the cookies on small screens) */}
+          <div className="w-full md:w-56 max-h-40 md:max-h-none shrink-0 border-b md:border-b-0 md:border-r border-border bg-surface flex flex-col">
             <div className="p-3 border-b border-border flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wider text-text-muted">Domains</span>
               <button
@@ -186,10 +186,10 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
           {/* Cookies Details Panel */}
           <div className="flex-1 flex flex-col bg-background min-h-0">
             {/* Action Bar */}
-            <div className="px-5 py-3 border-b border-border flex items-center justify-between bg-surface">
-              <div className="flex items-center gap-2">
+            <div className="px-3 md:px-5 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2 bg-surface">
+              <div className="flex items-center gap-2 min-w-0">
                 <span className="text-xs text-text-muted">Domain:</span>
-                <span className="text-xs font-semibold text-text">{activeDomain || 'None'}</span>
+                <span className="text-xs font-semibold text-text truncate">{domains.includes(activeDomain) ? activeDomain : 'None'}</span>
               </div>
               <div className="flex items-center gap-2">
               <button
@@ -214,16 +214,16 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
             </div>
 
             {/* Cookies Table */}
-            <div className="flex-1 overflow-y-auto p-4">
+            <div className="flex-1 overflow-auto p-2 md:p-4">
               {domainCookies.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-text-muted text-xs">
                   <Cookie size={32} className="text-text-muted mb-2" />
                   <p>No cookies for {activeDomain || 'this domain'}.</p>
-                  <p className="text-[11px] text-text-muted mt-1">Click "Add Cookie" above to create one.</p>
+                  <p className="text-[11px] text-text-muted mt-1">Click “Add Cookie” above to create one.</p>
                 </div>
               ) : (
-                <div className="border border-border rounded-md overflow-hidden">
-                  <table className="w-full text-left text-xs">
+                <div className="border border-border rounded-md overflow-x-auto">
+                  <table className="w-full min-w-[640px] text-left text-xs">
                     <thead className="bg-surface text-text-muted border-b border-border font-semibold">
                       <tr>
                         <th className="px-3 py-2 w-1/4">Name</th>
@@ -290,7 +290,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               checked={cookie.httpOnly}
                               onChange={(e) => updateCookie(cookie.id, { httpOnly: e.target.checked })}
                               aria-label="HttpOnly"
-                              className="rounded border-border text-primary-strong dark:text-primary focus:ring-0 cursor-pointer"
+                              className="rounded border-border text-primary-strong dark:text-primary focus:ring-0 cursor-pointer accent-primary"
                             />
                           </td>
                           <td className="px-2 py-1.5 text-center">
@@ -299,7 +299,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               checked={cookie.secure}
                               onChange={(e) => updateCookie(cookie.id, { secure: e.target.checked })}
                               aria-label="Secure"
-                              className="rounded border-border text-primary-strong dark:text-primary focus:ring-0 cursor-pointer"
+                              className="rounded border-border text-primary-strong dark:text-primary focus:ring-0 cursor-pointer accent-primary"
                             />
                           </td>
                           <td className="px-2 py-1.5 text-center">
@@ -324,7 +324,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-border bg-surface flex justify-between items-center text-xs text-text-muted">
+        <div className="px-3 md:px-5 py-3 border-t border-border bg-surface flex flex-col sm:flex-row gap-2 justify-between sm:items-center text-xs text-text-muted">
           <div className="flex items-center gap-1.5">
             <ShieldCheck size={14} className="text-emerald-600 dark:text-emerald-400" />
             <span>Cookies matching request hostnames are automatically attached when sent.</span>
@@ -332,13 +332,12 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
           <button
             data-testid="cookie-close-btn"
             onClick={onClose}
-            className="px-4 py-1.5 bg-border hover:bg-border text-text rounded font-medium transition"
+            className="self-end sm:self-auto px-4 py-2 text-sm border border-border rounded hover:bg-border text-text transition"
           >
             Close
           </button>
         </div>
       </div>
-    </div>,
-    document.body
+    </ModalOverlay>
   );
 };

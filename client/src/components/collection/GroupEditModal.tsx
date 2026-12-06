@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { X, Plus } from 'lucide-react';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
 import api from '../../api/axios';
 import { ScriptEditor } from '../request/ScriptEditor';
@@ -83,8 +83,8 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
   };
   handleSaveRef.current = handleSave;
 
-  return createPortal(
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[200]" onClick={onClose}>
+  return (
+    <ModalOverlay onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={`Edit ${type} ${name}`} className="bg-background text-text border border-border rounded-lg shadow-2xl w-full max-w-3xl flex flex-col h-[70vh] overflow-hidden" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
           <div>
@@ -131,10 +131,10 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
             <div className="flex-1 overflow-y-auto border border-border rounded bg-background">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-border text-text-muted bg-surface">
-                    <th className="p-2 w-8"></th>
-                    <th className="p-2">VARIABLE</th>
-                    <th className="p-2">VALUE</th>
+                  <tr className="border-b border-border text-text-muted bg-surface font-medium">
+                    <th className="p-2 w-8"><span className="sr-only">Enabled</span></th>
+                    <th className="p-2">Variable</th>
+                    <th className="p-2">Value</th>
                     <th className="p-2 w-10"></th>
                   </tr>
                 </thead>
@@ -157,7 +157,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
                   ))}
                   <tr className="hover:bg-surface cursor-pointer" onClick={handleAddVar} data-testid="group-add-var-btn">
                     <td className="p-2"></td>
-                    <td className="p-2 text-text-muted" colSpan={3}>+ Add a new variable</td>
+                    <td className="p-2 text-text-muted font-sans text-sm" colSpan={3}><span className="inline-flex items-center gap-1"><Plus className="w-4 h-4" aria-hidden="true" />Add Variable</span></td>
                   </tr>
                 </tbody>
               </table>
@@ -199,12 +199,11 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
 
         <div className="px-5 py-3 border-t border-border flex justify-end gap-2 shrink-0">
           <button onClick={onClose} className="px-4 py-2 text-sm text-text hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
-          <button data-testid="group-edit-save-btn" onClick={handleSave} disabled={loading} className="px-4 py-2 text-sm bg-primary-strong hover:bg-primary/90 text-white rounded font-medium disabled:opacity-50 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background">
+          <button data-testid="group-edit-save-btn" onClick={handleSave} disabled={loading} className="px-4 py-2 text-sm bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium disabled:opacity-50 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background">
             {loading ? 'Saving…' : 'Save'}
           </button>
         </div>
       </div>
-    </div>,
-    document.body
+    </ModalOverlay>
   );
 };

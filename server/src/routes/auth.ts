@@ -356,7 +356,9 @@ const oauthLogin = (provider: OAuthProviderId) => async (req: Request, res: Resp
     crypto.timingSafeEqual(Buffer.from(state, 'hex'), Buffer.from(cookieState, 'hex'));
     
   if (!ok) {
-    return res.status(403).json({ message: 'Invalid or expired OAuth state' });
+    // A stale or reused callback link (back button, second tab) is an expected outcome, not a fault worth a record.
+    res.locals.expectedAuthFailure = true;
+    return res.status(403).json({ message: 'Invalid or expired OAuth state', code: 'OAUTH_STATE_INVALID' });
   }
 
   const config = await SystemConfigRepository.getConfig();

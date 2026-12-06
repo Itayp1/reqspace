@@ -69,8 +69,9 @@ export default function EnvironmentSidebar() {
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-surface">
-      <div className="p-2 flex justify-between items-center border-b border-border">
-        <span className="text-xs font-semibold text-text-muted uppercase">Environments</span>
+      {/* Same header style as the Collections panel (UX-033). */}
+      <div className="p-3 flex justify-between items-center border-b border-border font-semibold text-sm text-text">
+        <span>Environments</span>
         <button
           data-testid="new-env-btn"
           className="p-1 hover:bg-border rounded text-text-muted hover:text-text transition-colors"
@@ -78,7 +79,7 @@ export default function EnvironmentSidebar() {
           aria-label="New Environment"
           title="New Environment"
         >
-          <Plus className="w-3.5 h-3.5" />
+          <Plus size={16} aria-hidden="true" />
         </button>
       </div>
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
@@ -151,6 +152,18 @@ export default function EnvironmentSidebar() {
               </div>
             );
           })}
+          {environments.length === 0 && !creating && (
+            <div data-testid="env-empty-state" className="text-center mt-6 px-4">
+              <Layers size={28} className="mx-auto text-text-muted/50 mb-2" aria-hidden="true" />
+              <p className="text-xs text-text-muted mb-3">No environments yet. Use one to switch values like base URLs and tokens.</p>
+              <button
+                onClick={() => setCreating(true)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs rounded bg-primary-strong hover:bg-primary-strong-hover text-white"
+              >
+                <Plus size={12} aria-hidden="true" /> Create Environment
+              </button>
+            </div>
+          )}
           {creating && (
             <div className="p-2 rounded bg-border flex items-center">
               <InlineNameInput

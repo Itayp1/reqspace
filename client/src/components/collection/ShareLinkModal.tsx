@@ -1,6 +1,6 @@
 import { useEscape } from '../../hooks/useEscape';
 import { useState, useEffect, useCallback } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { X, Copy, Check } from 'lucide-react';
 import api from '../../api/axios';
 import { useToastStore } from '../../store/toastStore';
@@ -67,8 +67,8 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
     setTimeout(() => setCopied(false), 2000);
   };
 
-  return createPortal(
-    <div data-testid="share-link-modal" className="fixed inset-0 z-[150] flex items-center justify-center bg-black/60 backdrop-blur-sm">
+  return (
+    <ModalOverlay data-testid="share-link-modal">
       <div role="dialog" aria-modal="true" aria-label={`Share ${collectionName}`} className="bg-background text-text border border-border rounded-lg shadow-2xl p-6 w-[440px] max-w-[95vw]">
         <div className="flex items-center justify-between gap-3 mb-4">
           <h2 className="text-base font-semibold truncate min-w-0" title={collectionName}>Share “{collectionName}”</h2>
@@ -185,7 +185,6 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
           </div>
         )}
       </div>
-    </div>,
-    document.body
+    </ModalOverlay>
   );
 }

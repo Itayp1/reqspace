@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useAuthStore } from '../../store/authStore';
-import api from '../../api/axios';
+import api, { beginSignOut } from '../../api/axios';
 import { Shield } from 'lucide-react';
 
 export default function ForcePasswordChangeModal() {
@@ -15,8 +15,9 @@ export default function ForcePasswordChangeModal() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (password.length < 5) {
-      setError('Password must be at least 5 characters long.');
+    // Same rule as the server (POST /auth/change-password): at least 8 characters.
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.');
       return;
     }
     if (password !== confirmPassword) {
@@ -36,20 +37,30 @@ export default function ForcePasswordChangeModal() {
     }
   };
 
+  // The only way out of a forced change is to leave: same steps as the sidebar's sign-out.
+  const signOut = async () => {
+    beginSignOut();
+    try { await api.post('/auth/logout'); } catch { /* still leave locally */ }
+    setUser(null);
+    window.location.href = '/login';
+  };
+
+  const invalid = !!error;
+
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm">
-      <div role="dialog" aria-modal="true" aria-labelledby="force-pw-title" className="bg-surface border border-border rounded-lg shadow-2xl p-8 max-w-md w-full">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+      <div role="dialog" aria-modal="true" aria-labelledby="force-pw-title" className="bg-surface border border-border rounded-lg shadow-2xl p-6 sm:p-8 max-w-md w-full">
         <div className="flex justify-center mb-6 text-primary-strong dark:text-primary">
           <Shield className="w-12 h-12" aria-hidden="true" />
         </div>
-        <h2 id="force-pw-title" className="text-2xl font-bold text-center mb-2">Change Your Password</h2>
+        <h2 id="force-pw-title" className="text-2xl font-bold text-center mb-2">Change your password</h2>
         <p className="text-text-muted text-center text-sm mb-6">
-          For security reasons, choose a new password before you continue. It must be at least 5 characters.
+          For security reasons, choose a new password before you continue. It must be at least 8 characters.
         </p>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <div>
-            <label htmlFor="force-pw-new" className="block text-sm font-medium mb-1">New Password</label>
+            <label htmlFor="force-pw-new" className="block text-sm font-medium mb-1">New password</label>
             <input
               id="force-pw-new"
               name="new-password"
@@ -60,12 +71,12 @@ export default function ForcePasswordChangeModal() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full p-2.5 bg-background border border-border rounded focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none"
-              required
-              minLength={5}
+              aria-invalid={invalid || undefined}
+              aria-describedby={invalid ? 'force-pw-error' : undefined}
             />
           </div>
           <div>
-            <label htmlFor="force-pw-confirm" className="block text-sm font-medium mb-1">Confirm Password</label>
+            <label htmlFor="force-pw-confirm" className="block text-sm font-medium mb-1">Confirm password</label>
             <input
               id="force-pw-confirm"
               name="confirm-password"
@@ -75,12 +86,12 @@ export default function ForcePasswordChangeModal() {
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               className="w-full p-2.5 bg-background border border-border rounded focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none"
-              required
-              minLength={5}
+              aria-invalid={invalid || undefined}
+              aria-describedby={invalid ? 'force-pw-error' : undefined}
             />
           </div>
           
-          {error && <div role="alert" className="text-red-500 text-sm text-center p-2 bg-red-500/10 rounded border border-red-500/20">{error}</div>}
+          {error && <div id="force-pw-error" role="alert" className="bg-red-50 text-red-700 border border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-900 p-2 rounded text-sm text-center">{error}</div>}
 
           <button
             data-testid="change-password-submit"
@@ -88,7 +99,15 @@ export default function ForcePasswordChangeModal() {
             disabled={loading}
             className="w-full bg-primary-strong text-white p-2.5 rounded font-bold hover:bg-primary-strong-hover transition disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
           >
-            {loading ? 'Updating…' : 'Update Password'}
+            {loading ? 'Updating…' : 'Update password'}
+          </button>
+          <button
+            type="button"
+            data-testid="force-pw-sign-out"
+            onClick={signOut}
+            className="w-full text-sm text-text-muted hover:underline rounded focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            Sign out
           </button>
         </form>
       </div>

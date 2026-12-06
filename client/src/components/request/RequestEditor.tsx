@@ -186,7 +186,7 @@ export function RequestEditor() {
                   data-testid={`req-setting-${key}`}
                   value={typeof value === 'boolean' ? String(value) : 'default'}
                   onChange={(e) => (e.target.value === 'default' ? clear(key) : set({ [key]: e.target.value === 'true' }))}
-                  className="px-2 py-1 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded"
+                  className="border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
                 >
                   <option value="default">Use global setting ({global === false ? 'off' : 'on'})</option>
                   <option value="true">On</option>
@@ -210,7 +210,7 @@ export function RequestEditor() {
                   placeholder={`Global: ${globalSettings.timeout ?? 0}`}
                   value={typeof rs.timeout === 'number' ? rs.timeout : ''}
                   onChange={(e) => (e.target.value === '' ? clear('timeout') : set({ timeout: Math.max(0, Math.trunc(Number(e.target.value)) || 0) }))}
-                  className="w-40 px-2 py-1 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded"
+                  className="w-40 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
                 />
               </div>
             </div>

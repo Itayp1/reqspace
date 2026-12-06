@@ -90,6 +90,7 @@ test.describe('Import', () => {
     const downloadPromise = page.waitForEvent('download');
     await page.getByTestId('action-menu-export').click();
     const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe('Imported_Pets.reqSpace_collection.json'); // whitespace only, not the letter s
     const exported = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
     expect(exported.info.schema).toContain('schema.getpostman.com');
     expect(JSON.stringify(exported)).toContain('Delete Pet');

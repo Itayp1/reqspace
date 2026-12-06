@@ -134,6 +134,7 @@ export function EnvironmentTabEditor() {
     document.body.appendChild(downloadAnchorNode);
     downloadAnchorNode.click();
     downloadAnchorNode.remove();
+    void import('../../store/toastStore').then(({ useToastStore }) => useToastStore.getState().addToast('success', `Exported “${env.name || 'Globals'}”`));
   };
 
   const handleCopyToWorkspace = async () => {
@@ -159,23 +160,24 @@ export function EnvironmentTabEditor() {
 
   return (
     <div className="flex-1 flex flex-col p-4 bg-background min-h-0">
-      <div className="flex justify-between items-center gap-4 mb-4">
+      <div className="flex flex-wrap justify-between items-center gap-x-4 gap-y-2 mb-4">
         <input
           type="text"
           value={name}
           onChange={e => { setName(e.target.value); markDirty(localVars, e.target.value); }}
-          className="min-w-0 text-xl font-bold bg-transparent border-b border-transparent focus:border-primary focus-visible:outline-none"
+          className="min-w-0 flex-1 basis-40 text-lg font-bold bg-transparent border-b border-transparent focus:border-primary focus-visible:outline-none"
           aria-label="Environment name"
           readOnly={isGlobal}
         />
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <label className="flex items-center gap-2 border-r border-border pr-3 text-sm text-text-muted">
-            Active environment
+            <span className="hidden lg:inline">Active environment</span>
             <select
+              aria-label="Active environment"
               data-testid="env-active-select"
               value={activeEnvironmentId || ''}
               onChange={e => setActiveEnvironmentId(e.target.value || null)}
-              className="px-2 py-1.5 border border-border rounded bg-surface text-sm text-text"
+              className="px-2 py-1.5 border border-border rounded bg-surface text-sm text-text max-w-[11rem] truncate"
             >
               <option value="">No environment</option>
               {environments.map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
@@ -188,7 +190,7 @@ export function EnvironmentTabEditor() {
                 value={targetWorkspaceId}
                 onChange={e => setTargetWorkspaceId(e.target.value)}
                 aria-label="Copy environment to workspace"
-                className="px-2 py-1.5 border border-border rounded bg-surface text-sm"
+                className="px-2 py-1.5 border border-border rounded bg-surface text-sm max-w-[11rem] truncate"
               >
                 <option value="">Copy to Workspace…</option>
                 {workspaces.map(w => <option key={w._id} value={w._id}>{w.name}</option>)}
@@ -217,7 +219,7 @@ export function EnvironmentTabEditor() {
             data-testid="env-save-btn"
             onClick={handleSave}
             disabled={saving || !activeRequest?.isDirty}
-            className="flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 rounded hover:bg-primary/90 transition text-sm font-medium disabled:opacity-50"
+            className="flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 rounded hover:bg-primary-strong-hover transition text-sm font-medium disabled:bg-border disabled:text-text-muted disabled:cursor-not-allowed"
           >
             <Save className="w-4 h-4" aria-hidden="true" />
             {saving ? 'Saving…' : 'Save'}
@@ -225,15 +227,16 @@ export function EnvironmentTabEditor() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto border border-border rounded">
-        <table className="w-full text-left border-collapse text-sm">
+      <div className="flex-1 overflow-auto border border-border rounded">
+        {/* Scrolls sideways on small screens instead of crushing the value columns (UX-052). */}
+        <table className="w-full min-w-[640px] text-left border-collapse text-sm">
           <thead>
-            <tr className="bg-surface border-b border-border sticky top-0 z-10 text-xs font-semibold uppercase text-text-muted">
-              <th className="p-2 w-8"></th>
-              <th className="p-2 border-l border-border">VARIABLE</th>
-              <th className="p-2 border-l border-border w-24">TYPE</th>
-              <th className="p-2 border-l border-border">INITIAL VALUE</th>
-              <th className="p-2 border-l border-border">CURRENT VALUE</th>
+            <tr className="bg-surface border-b border-border sticky top-0 z-10 text-xs font-medium text-text-muted">
+              <th className="p-2 w-8"><span className="sr-only">Enabled</span></th>
+              <th className="p-2 border-l border-border">Variable</th>
+              <th className="p-2 border-l border-border w-24">Type</th>
+              <th className="p-2 border-l border-border">Initial value</th>
+              <th className="p-2 border-l border-border">Current value</th>
               <th className="p-2 w-16"></th>
             </tr>
           </thead>
@@ -243,7 +246,7 @@ export function EnvironmentTabEditor() {
               return (
                 <tr key={i} className="border-b border-border hover:bg-surface group">
                   <td className="p-2 text-center">
-                    <input type="checkbox" aria-label={`Enable ${v.key || 'variable'}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} />
+                    <input type="checkbox" className="accent-primary" aria-label={`Enable ${v.key || 'variable'}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} />
                   </td>
                   <td className="p-0 border-l border-border relative">
                     <VariableNameInput data-testid={`env-var-key-${i}`} value={v.key} onChange={val => handleUpdateVar(i, 'key', val)} getSuggestions={q => suggestVariableNames(q, localVars.filter((_, j) => j !== i).map(x => x.key), 'This environment', envId)} className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary" placeholder="New key" aria-label="Variable name" />

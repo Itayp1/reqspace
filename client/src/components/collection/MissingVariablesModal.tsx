@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { X } from 'lucide-react';
 import { useEscape } from '../../hooks/useEscape';
 import api from '../../api/axios';
@@ -90,8 +90,8 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
 
   const setAll = (scope: Scope) => setRows(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, { ...v, scope, envId: v.envId || defaultEnvId }])));
 
-  return createPortal(
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-[210]">
+  return (
+    <ModalOverlay>
       <div role="dialog" aria-modal="true" aria-labelledby="missing-vars-title" aria-describedby="missing-vars-sub" data-testid="missing-variables-modal"
         className="bg-background rounded-lg shadow-xl w-full max-w-[720px] max-h-full flex flex-col border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border">
@@ -134,7 +134,7 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
                         value={r.value} disabled={busy} onChange={e => patch(m.name, { value: e.target.value })}
                         className="w-full p-1 border border-border rounded bg-surface font-mono" />
                       <div className="flex gap-3 mt-1 text-xs text-text-muted">
-                        <label className="flex items-center gap-1"><input type="checkbox" aria-label={`Mark ${m.name} as secret`} checked={r.secret} disabled={busy} onChange={e => patch(m.name, { secret: e.target.checked })} />Secret</label>
+                        <label className="flex items-center gap-1"><input type="checkbox" className="accent-primary" aria-label={`Mark ${m.name} as secret`} checked={r.secret} disabled={busy} onChange={e => patch(m.name, { secret: e.target.checked })} />Secret</label>
                         {r.secret && <button type="button" aria-label={`${show[m.name] ? 'Hide' : 'Show'} value of ${m.name}`} onClick={() => setShow(s => ({ ...s, [m.name]: !s[m.name] }))} className="underline">{show[m.name] ? 'Hide' : 'Show'}</button>}
                         {failed.has(m.name) && <span role="alert" className="text-red-600 dark:text-red-400">Couldn't save</span>}
                       </div>
@@ -155,7 +155,6 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
           </button>
         </div>
       </div>
-    </div>,
-    document.body,
+    </ModalOverlay>
   );
 }

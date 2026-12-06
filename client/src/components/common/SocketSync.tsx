@@ -21,7 +21,10 @@ export function SocketSync() {
     const socketUrl = window.location.origin;
     // withCredentials is required so the auth cookie reaches the server ג€” it
     // authenticates the socket and authorizes which workspace rooms it may join.
-    const socket = io(socketUrl, { path: '/ws', withCredentials: true, transports: ['websocket'] });
+    // autoConnect off + connect on the next tick (UX-015): StrictMode's mount/unmount/mount in dev
+    // cancels the first timer, so no socket is closed mid-handshake ("closed before the connection is established").
+    const socket = io(socketUrl, { path: '/ws', withCredentials: true, transports: ['websocket'], autoConnect: false });
+    const connectTimer = setTimeout(() => socket.connect(), 0);
     socketRef.current = socket;
 
     socket.on('connect', () => {
@@ -199,6 +202,7 @@ export function SocketSync() {
     });
 
     return () => {
+      clearTimeout(connectTimer);
       socket.disconnect();
     };
   }, [activeWorkspace, isAuthenticated]);
