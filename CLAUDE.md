@@ -60,3 +60,10 @@ For every assigned bug, you MUST adhere to the following sequence:
 - Whenever work in a worktree or branch is finished: merge it into `dev` and push `dev`. Do this every time, without being asked.
 - `master` only when the user asks for it. Never merge or push `master` on your own; if unsure, ask with the AskUserQuestion tool (interactive), not in plain text.
 - Before the commit and push that promotes work to `dev`, bump the fix (patch) number of `version` in root `package.json` (e.g. `1.5.0` -> `1.5.1`).
+
+## Keep the docs site up to date (reqspaceDocs)
+- The public docs site is the sibling repo `reqspaceDocs` (`../reqspaceDocs`, github.com/Itayp1/reqspaceDocs, live at https://reqspace-docs.aidigitalservices.org).
+- **Every significant change must be reflected there in the same task**: anything a user or operator sees or does differently, such as install/run commands, environment variables and their defaults, configuration, databases, auth/OAuth, deployment, or a new or removed feature. Bug fixes and internal refactors with no visible change need no docs update.
+- Where: the pages in `src/content/docs/en/*.md` (each starts with a `<!-- Source: reference/reqspace-README.md lines ... -->` note: keep the line numbers right), and `reference/reqspace-README.md`, a copy of this repo's `README.md` (refresh it with `cp`).
+- Run `npm test` there (Astro build + `tests/*.test.mjs`), commit on `dev` and push `dev`; the `Test` action runs on it.
+- The live site deploys only from `main` (`deploy.yml`: tests, then GHCR image and Coolify redeploy). Ask the user before moving `dev` to `main`.
