@@ -9,6 +9,7 @@ Never commit the demo password to this public repo: paste it only into the dashb
 - [ ] Trader declaration: **non-trader**.
 - [ ] Zip rebuilt from the committed `extension/` (version 1.2.3 or higher).
 - [ ] Store icon: `docs/store-assets/store-icon-128.png` (96x96 art with 16 px padding).
+- [x] Small promo tile (required, 440x280): `docs/store-assets/promo-small-440x280.jpg`. The marquee (1400x560) is optional and not used.
 - [ ] Screenshots (1280x800, upload in this order): `screenshot-1-send-request.png`, `screenshot-2-cors-blocked.png`, `screenshot-3-allow-site.png`, `screenshot-4-active.png`, `screenshot-5-options.png`.
 - [x] Support email: peretz.itay@gmail.com (in `PRIVACY.md`; also paste in the Support field).
 - [ ] Demo account works on https://reqspace.aidigitalservices.org (log in once yourself).
