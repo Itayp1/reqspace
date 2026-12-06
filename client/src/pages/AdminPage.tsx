@@ -478,25 +478,14 @@ export default function AdminPage() {
                   )}
                 </div>
 
-                {/* 2. Self Registration */}
+                {/* 2. Sign-up: OAuth sign-in or an emailed link (no direct password sign-up) */}
                 <div className="p-4 border border-border rounded-lg bg-surface">
-                  <div className="flex items-center gap-2">
-                    <input autoComplete="off" 
-                      type="checkbox" 
-                      id="admin-self-registration"
-                      data-testid="admin-self-registration"
-                      checked={config.auth?.allowSelfRegistration || false} 
-                      onChange={e => setConfig({...config, auth: {...config.auth, allowSelfRegistration: e.target.checked}})}
-                    />
-                    <label htmlFor="admin-self-registration" className="text-sm font-bold">2. Self Registration (Local DB Users)</label>
+                  <div className="text-sm font-bold">2. Sign-up</div>
+                  <div className="mt-2 text-xs text-text-muted">
+                    Anyone who signs in with an enabled provider, or opens the sign-up link emailed to them (needs SMTP), gets an account. There is no password sign-up without one of these. Admins can also create users.
                   </div>
-                  {config.auth?.allowSelfRegistration && (
-                    <div className="mt-2 ml-6 text-xs text-text-muted">
-                      Allows users to register using a local email and password stored in the database.
-                    </div>
-                  )}
-                  <div className="mt-3 ml-6">
-                    <label htmlFor="admin-allowed-domains" className="block text-xs font-semibold mb-1">Allowed email domains (password and SSO sign-up)</label>
+                  <div className="mt-3">
+                    <label htmlFor="admin-allowed-domains" className="block text-xs font-semibold mb-1">Allowed email domains (sign-up by email link and SSO)</label>
                     <input autoComplete="off" id="admin-allowed-domains" data-testid="admin-allowed-domains" type="text"
                       key={(config.auth?.allowedEmailDomains || []).join(',')}
                       defaultValue={(config.auth?.allowedEmailDomains || []).map((d: string) => d.replace(/^@/, '')).join(', ')}

@@ -1,20 +1,38 @@
 import { test, expect } from '../fixtures';
 
+// The register screen depends on whether the server can mail a sign-up link; mock that answer.
+const mockEmailRegistration = (page: any, emailRegistration: boolean) =>
+  page.route('**/api/auth/config', async (route: any) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), needsSetup: false, emailRegistration } });
+  });
+
 // Signed-out context: the register and login pages must state the password rule up front
 // (QA-65) and the error banner must have a dark-mode variant.
 test.describe('signed-out forms', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
-  test('register shows the 8-character password rule next to the field', async ({ page }) => {
-    await page.goto('/register');
-    await expect(page.getByTestId('register-password')).toHaveAttribute('aria-describedby', 'register-password-hint');
-    await expect(page.locator('#register-password-hint')).toHaveText('At least 8 characters.');
-  });
-
   test('register error banner has a dark variant', async ({ page }) => {
+    await mockEmailRegistration(page, true);
     await page.goto('/register');
     await page.getByTestId('register-submit').click();
     await expect(page.getByTestId('register-error')).toHaveClass(/dark:bg-red-950/);
+  });
+
+  test('without a mail server the register page says sign-up is not available, and login has no Register link', async ({ page }) => {
+    await mockEmailRegistration(page, false);
+    await page.goto('/register');
+    await expect(page.getByText('Registration Disabled')).toBeVisible();
+    await expect(page.getByTestId('register-email')).toHaveCount(0);
+    await page.goto('/login');
+    await expect(page.getByTestId('login-submit')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Register' })).toHaveCount(0);
+  });
+
+  test('with a mail server the login page offers Register', async ({ page }) => {
+    await mockEmailRegistration(page, true);
+    await page.goto('/login');
+    await expect(page.getByRole('link', { name: 'Register' })).toBeVisible();
   });
 
   test('login error banner has a dark variant', async ({ page }) => {
@@ -36,36 +54,27 @@ test.describe('validation messages', () => {
   });
 
   test('register: an empty submit shows an in-app message', async ({ page }) => {
+    await mockEmailRegistration(page, true);
     await page.goto('/register');
     await page.getByTestId('register-submit').click();
-    await expect(page.getByTestId('register-error')).toHaveText('Enter a name, an email and a password.');
-  });
-
-  test('register: a too-short password names the rule instead of "Invalid request body"', async ({ page }) => {
-    await page.goto('/register');
-    await page.getByTestId('register-name').fill('Short Pw');
-    await page.getByTestId('register-email').fill(`short_${Date.now()}@example.com`);
-    await page.getByTestId('register-password').fill('abc');
-    await page.getByTestId('register-submit').click();
-    await expect(page.getByTestId('register-error')).toContainText('Password must be at least 8 characters');
+    await expect(page.getByTestId('register-error')).toHaveText('Enter your email.');
   });
 });
 
-// QA-75: RegisterPage had no submitting state, so a double click sent /auth/register twice.
+// QA-75: the register form had no submitting state, so a double click sent the request twice.
 test.describe('register double submit', () => {
   test.use({ allowFpErrors: [/status code 400/] });
 
-  test('double-clicking Create Account sends one register request', async ({ page }) => {
+  test('double-clicking the sign-up link button sends one request', async ({ page }) => {
+    await mockEmailRegistration(page, true);
     let calls = 0;
-    await page.route('**/api/auth/register', async (route) => {
+    await page.route('**/api/auth/register/request', async (route) => {
       calls++;
       await new Promise((r) => setTimeout(r, 500));
       await route.fulfill({ status: 400, json: { message: 'Registration blocked' } });
     });
     await page.goto('/register');
-    await page.getByTestId('register-name').fill('Dbl Click');
     await page.getByTestId('register-email').fill('dbl@example.com');
-    await page.getByTestId('register-password').fill('password123');
     await page.getByTestId('register-submit').dblclick();
     await expect(page.getByTestId('register-error')).toBeVisible();
     expect(calls).toBe(1);
@@ -90,29 +99,19 @@ test('primary submit button has >= 4.5:1 contrast for white text', async ({ page
   expect((1.05) / (lum(rgb) + 0.05)).toBeGreaterThanOrEqual(4.5);
 });
 
-// Admin password login off + no self-registration: nobody can use a password, so the
-// "Sign in with a password" fallback must not be offered; with registration on it stays.
+// Admin password login off: other users (admin-created or signed up by email link) still have passwords,
+// so the "Sign in with a password" fallback stays available next to the SSO button.
 test.describe('login password fallback', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
-  const mockConfig = async (page: any, allowSelfRegistration: boolean) => {
+  test('shown when admin login is disabled and SSO is on', async ({ page }) => {
     await page.route('**/api/auth/config', async (route: any) => {
       const res = await route.fetch();
       const body = await res.json();
-      await route.fulfill({ response: res, json: { ...body, needsSetup: false, adminLoginDisabled: true, allowSelfRegistration, customOAuth: { enabled: true, clientId: 'x', authorizeUrl: 'http://idp.test/auth', name: 'SSO' } } });
+      await route.fulfill({ response: res, json: { ...body, needsSetup: false, adminLoginDisabled: true, customOAuth: { enabled: true, clientId: 'x', authorizeUrl: 'http://idp.test/auth', name: 'SSO' } } });
     });
-  };
-
-  test('hidden when admin login is disabled and self-registration is off', async ({ page }) => {
-    await mockConfig(page, false);
     await page.goto('/login');
     await expect(page.getByTestId('oauth-custom')).toBeVisible();
-    await expect(page.getByTestId('login-show-password')).toHaveCount(0);
-  });
-
-  test('shown when self-registration is on', async ({ page }) => {
-    await mockConfig(page, true);
-    await page.goto('/login');
     await expect(page.getByTestId('login-show-password')).toBeVisible();
   });
 });
@@ -124,7 +123,7 @@ test.describe('email sign-up screens', () => {
   test('the register page asks only for an email, then says to check the inbox', async ({ page }) => {
     await page.route('**/api/auth/config', async (route) => {
       const res = await route.fetch();
-      await route.fulfill({ response: res, json: { ...(await res.json()), needsSetup: false, allowSelfRegistration: true, emailRegistration: true } });
+      await route.fulfill({ response: res, json: { ...(await res.json()), needsSetup: false, emailRegistration: true } });
     });
     await page.route('**/api/auth/register/request', (route) => route.fulfill({ status: 202, json: { message: 'sent' } }));
     await page.goto('/register');

@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures';
+import { test, expect, registerApi } from '../fixtures';
 import { apiAsAdmin, expectWorkspaceListed } from '../helpers';
 import { startMockIdp, enableCustomProvider, disableCustomProvider, type MockIdp } from '../mock-idp';
 
@@ -139,7 +139,7 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
 
   test('a user who signed up with email and password gets the same account through SSO, and the password keeps working', async ({ page, request }) => {
     const email = `both_${Date.now()}@example.com`;
-    const reg = await request.post('/api/auth/register', { data: { name: 'Both Ways', email, password: 'password123' } });
+    const reg = await registerApi(request, { name: 'Both Ways', email, password: 'password123' });
     expect(reg.ok(), await reg.text()).toBeTruthy();
     const idBefore = (await (await request.get('/api/auth/me')).json()).id;
     await page.context().clearCookies();
@@ -186,22 +186,11 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
 });
 
 /**
- * With self registration off, a user the custom SSO provider vouches for is still created on first
- * sign-in, while open (password) registration stays closed.
+ * A user the custom SSO provider vouches for is created on first sign-in, while
+ * there is no password sign-up route at all.
  */
-test.describe('custom SSO with self registration off', () => {
-  // the register call is refused on purpose; the app records it in fperrors
-  test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
-
-  test.afterAll(async () => {
-    const admin = await apiAsAdmin();
-    await admin.put('/api/admin/config', { data: { auth: { allowSelfRegistration: true } } });
-  });
-
-  test('custom SSO creates the user even when self registration is off', async ({ page }) => {
-    const admin = await apiAsAdmin();
-    await admin.put('/api/admin/config', { data: { auth: { allowSelfRegistration: false } } });
-
+test.describe('custom SSO sign-up', () => {
+  test('custom SSO creates the user on first sign-in', async ({ page }) => {
     const email = `sso_auto_${Date.now()}@example.com`;
     idp.mode = 'allow';
     idp.userinfo = { email, name: 'Auto Created', email_verified: true };
@@ -212,10 +201,10 @@ test.describe('custom SSO with self registration off', () => {
     const me = await (await page.request.get('/api/auth/me')).json();
     expect(me.email).toBe(email);
 
-    // password registration is still closed
+    // there is no password sign-up
     const reg = await page.request.post('/api/auth/register', {
       data: { name: 'Nope', email: `nope_${Date.now()}@example.com`, password: 'Sup3rSecret!pass' },
     });
-    expect(reg.status()).toBe(403);
+    expect(reg.status()).toBe(404);
   });
 });

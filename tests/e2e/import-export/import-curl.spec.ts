@@ -1,4 +1,4 @@
-import { test, expect, API_URL } from '../fixtures';
+import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
 import { registerUser } from '../helpers';
 import { parseCurl } from '../../../server/src/utils/curlParser';
@@ -78,7 +78,7 @@ test.describe('cURL import through the API and the URL bar (manual-test regressi
   async function newUser(prefix: string) {
     const email = `${uniq(prefix)}@example.com`;
     const ctx = await anon();
-    const res = await ctx.post('/api/auth/register', { data: { name: 'QA User', email, password: 'password123' } });
+    const res = await registerApi(ctx, { name: 'QA User', email, password: 'password123' });
     expect(res.status(), 'register').toBe(201);
     const wsList = await (await ctx.get('/api/workspaces')).json();
     const ws = wsList.find((w: any) => w.isPersonal) ?? wsList[0];

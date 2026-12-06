@@ -1,4 +1,4 @@
-import { test, expect, API_URL } from '../fixtures';
+import { test, expect, API_URL, registerApi } from '../fixtures';
 import { loginAdminUi, apiAs, apiAsAdmin, registerUser } from '../helpers';
 import { request as playwrightRequest, type APIRequestContext } from '@playwright/test';
 
@@ -22,7 +22,7 @@ const ip = () => `10.${200 + (seq++ % 50)}.${Math.floor(Math.random() * 250)}.${
 test('admin workspace list includes private workspaces of other users', async () => {
   const email = `ws_owner_${Date.now()}@example.com`;
   const anon = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.7.7' } });
-  const reg = await anon.post('/api/auth/register', { data: { name: 'Owner', email, password: 'password123' } });
+  const reg = await registerApi(anon, { name: 'Owner', email, password: 'password123' });
   expect(reg.ok(), await reg.text()).toBeTruthy();
   const owner = await apiAs(email);
   const name = `Private ${Date.now()}`;
@@ -39,7 +39,7 @@ test('the Workspaces tab renders and Manage Permissions adds, re-roles and remov
   const ts = Date.now();
   const EMAIL = `managed_ws_${ts}@example.com`;
   const anon = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.0.11' } });
-  expect((await anon.post('/api/auth/register', { data: { name: `Managed WS ${ts}`, email: EMAIL, password: 'password123' } })).status()).toBe(201);
+  expect((await registerApi(anon, { name: `Managed WS ${ts}`, email: EMAIL, password: 'password123' })).status()).toBe(201);
   await anon.dispose();
 
   const admin = await apiAsAdmin();
@@ -136,7 +136,7 @@ test.describe('Q6.5 audit log escaping (API)', () => {
     const marker = `q65_${Date.now()}_${Math.floor(Math.random() * 1e5)}`;
     const name = `<img src=x onerror=alert(1)>${marker}`;
     const ctx = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
-    const reg = await ctx.post('/api/auth/register', { data: { name: 'QA User', email: `${marker}@example.com`, password: 'password123' } });
+    const reg = await registerApi(ctx, { name: 'QA User', email: `${marker}@example.com`, password: 'password123' });
     expect(reg.status(), 'register').toBe(201);
     const wsList = await (await ctx.get('/api/workspaces')).json();
     const wsId = (Array.isArray(wsList) ? wsList : wsList.workspaces)[0]._id ?? (Array.isArray(wsList) ? wsList : wsList.workspaces)[0].id;
@@ -172,7 +172,7 @@ async function anon(): Promise<APIRequestContext> {
 async function newUser(prefix: string) {
   const email = `${uniq(prefix)}@example.com`;
   const ctx = await anon();
-  const res = await ctx.post('/api/auth/register', { data: { name: 'QA User', email, password: 'password123' } });
+  const res = await registerApi(ctx, { name: 'QA User', email, password: 'password123' });
   expect(res.status(), 'register').toBe(201);
   const body = await res.json();
   return { ctx, email, id: (body.user?.id ?? body.user?._id) as string };

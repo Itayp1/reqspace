@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures';
+import { test, expect, registerApi } from '../fixtures';
 import { startNewRequest, registerUser, apiAs } from '../helpers';
 
 /**
@@ -27,7 +27,7 @@ test.describe('Global Search', () => {
     // fall back to logging the same user in.
     const email = `search_${ts}@example.com`;
     const creds = { email, password: 'password123' };
-    const reg = await page.request.post('/api/auth/register', { data: { name: 'Search User', ...creds } });
+    const reg = await registerApi(page.request, { name: 'Search User', ...creds });
     if (!reg.ok()) await page.request.post('/api/auth/login', { data: creds });
     await page.goto('/');
     await expect(page.getByTestId('workspace-select')).toBeVisible();

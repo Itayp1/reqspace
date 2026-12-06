@@ -12,7 +12,7 @@ test.beforeAll(async () => {
   idp = await startMockIdp();
   await enableCustomProvider(idp);
   const admin = await apiAsAdmin();
-  await admin.put('/api/admin/config', { data: { auth: { allowSelfRegistration: true, allowedEmailDomains: ['@allowed.test'] } } });
+  await admin.put('/api/admin/config', { data: { auth: { allowedEmailDomains: ['@allowed.test'] } } });
 });
 
 test.afterAll(async () => {

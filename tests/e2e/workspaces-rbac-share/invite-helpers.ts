@@ -1,4 +1,4 @@
-import { expect, API_URL, request as pwRequest, type APIRequestContext, type Page } from '../fixtures';
+import { expect, API_URL, request as pwRequest, type APIRequestContext, type Page, registerApi } from '../fixtures';
 
 export const PASSWORD = 'password123';
 let seq = 0;
@@ -14,7 +14,7 @@ export async function newCtx(): Promise<APIRequestContext> {
 export async function makeUser(prefix: string) {
   const ctx = await newCtx();
   const email = `${prefix}_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
-  const reg = await ctx.post('/api/auth/register', { data: { name: `${prefix} user`, email, password: PASSWORD } });
+  const reg = await registerApi(ctx, { name: `${prefix} user`, email, password: PASSWORD });
   expect(reg.ok(), 'register').toBeTruthy();
   const login = await ctx.post('/api/auth/login', { data: { email, password: PASSWORD } });
   expect(login.ok(), 'login').toBeTruthy();

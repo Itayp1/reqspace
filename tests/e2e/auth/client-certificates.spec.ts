@@ -1,4 +1,4 @@
-import { test, expect, API_URL } from '../fixtures';
+import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
 import crypto from 'crypto';
 
@@ -15,7 +15,7 @@ test.describe('Client certificates (API)', () => {
   async function newUserCtx(prefix: string) {
     const email = `${uniq(prefix)}@example.com`;
     const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': `10.${180 + (seq % 40)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` } });
-    const res = await ctx.post('/api/auth/register', { data: { name: 'QA', email, password: 'password123' } });
+    const res = await registerApi(ctx, { name: 'QA', email, password: 'password123' });
     expect(res.status()).toBe(201);
     return { ctx, email };
   }

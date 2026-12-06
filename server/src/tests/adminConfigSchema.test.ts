@@ -8,7 +8,6 @@ const uiPayload = {
   auth: {
     mode: 'login' as const,
     headerName: 'X-Auth-User',
-    allowSelfRegistration: true,
     allowedEmailDomains: [] as string[],
     jwtTtlDays: 7,
     jwtRefreshHoursBeforeExpiry: 24,
@@ -41,7 +40,12 @@ describe('updateConfigSchema', () => {
   });
 
   it('still accepts a partial auth update', () => {
-    const parsed = updateConfigSchema.strict().safeParse({ auth: { allowSelfRegistration: true } });
+    const parsed = updateConfigSchema.strict().safeParse({ auth: { allowedEmailDomains: ['@example.test'] } });
     expect(parsed.success).toBe(true);
+  });
+
+  it('drops the retired allowSelfRegistration setting', () => {
+    const parsed = updateConfigSchema.strict().safeParse({ auth: { allowSelfRegistration: true } });
+    expect(parsed.success && parsed.data.auth).not.toHaveProperty('allowSelfRegistration');
   });
 });

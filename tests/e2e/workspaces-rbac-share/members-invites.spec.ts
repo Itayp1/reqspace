@@ -1,4 +1,4 @@
-import { test, expect, API_URL, request as playwrightRequest } from '../fixtures';
+import { test, expect, API_URL, request as playwrightRequest, registerApi } from '../fixtures';
 import { registerUser, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed } from '../helpers';
 import { makeUser, makeWorkspace, members, openSettingsTab, PASSWORD, newCtx, createLink } from './invite-helpers';
 test.describe('email validation, owner role, revoke', () => {
@@ -227,7 +227,7 @@ test.describe('App shell', () => {
 async function register(prefix: string) {
   const email = `${prefix}_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
   const anon = await playwrightRequest.newContext({ baseURL: API_URL });
-  const reg = await anon.post('/api/auth/register', { data: { name: `Dir ${prefix}`, email, password: 'password123' } });
+  const reg = await registerApi(anon, { name: `Dir ${prefix}`, email, password: 'password123' });
   expect(reg.status(), await reg.text()).toBe(201);
   await anon.dispose();
   return email;
@@ -263,24 +263,16 @@ test('SEC15 search hides strangers, and an invite does not reveal whether the ac
   const stranger = await apiAs(strangerEmail);
   expect((await stranger.get('/api/workspaces')).ok()).toBeTruthy();
 
-  // SEC15: a self-registered account does not claim an invite that was sent before it existed.
+  // There is no password sign-up any more: an account an admin creates (or one opened through an emailed
+  // link or SSO, where the address is proven) joins the invites already pending for its email.
   const ghost = await playwrightRequest.newContext({ baseURL: API_URL });
-  expect((await ghost.post('/api/auth/register', { data: { name: 'Ghost', email: ghostEmail, password: 'password123' } })).status()).toBe(201);
-  expect((await ghost.get('/api/workspaces')).ok()).toBeTruthy();
-
-  detail = await (await owner.get(`/api/workspaces/${ws._id}`)).json();
-  let members = detail.members.map((m: any) => [m.userId?.email, m.role]);
-  expect(members).toContainEqual([strangerEmail, 'editor']);
-  expect(members).not.toContainEqual([ghostEmail, 'viewer']);
-  expect(detail.invites.map((i: any) => i.email)).toEqual([ghostEmail]);
-
-  // Invited again after registering: the ghost now joins on the next request.
-  expect((await owner.post(`/api/workspaces/${ws._id}/members`, { data: { email: ghostEmail, role: 'viewer' } })).status()).toBe(201);
+  expect((await registerApi(ghost, { name: 'Ghost', email: ghostEmail, password: 'password123' })).status()).toBe(201);
   expect((await ghost.get('/api/workspaces')).ok()).toBeTruthy();
   await ghost.dispose();
 
   detail = await (await owner.get(`/api/workspaces/${ws._id}`)).json();
-  members = detail.members.map((m: any) => [m.userId?.email, m.role]);
+  const members = detail.members.map((m: any) => [m.userId?.email, m.role]);
+  expect(members).toContainEqual([strangerEmail, 'editor']);
   expect(members).toContainEqual([ghostEmail, 'viewer']);
   expect(detail.invites).toEqual([]);
 
@@ -295,7 +287,7 @@ test('SEC15 search hides strangers, and an invite does not reveal whether the ac
 test('a registered user is found by typing their full email', async () => {
   const email = `Search_${Date.now()}_User@example.com`; // typed in mixed case; registration stores it lowercased
   const anon = await playwrightRequest.newContext({ baseURL: API_URL });
-  const reg = await anon.post('/api/auth/register', { data: { name: 'Search Target', email, password: 'password123' } });
+  const reg = await registerApi(anon, { name: 'Search Target', email, password: 'password123' });
   expect(reg.status(), await reg.text()).toBe(201);
   await anon.dispose();
 
@@ -343,7 +335,7 @@ test.describe('Leaving a workspace', () => {
   /** Registers a user with a known email and returns a logged-in API context. */
   async function makeUserWithEmail(email: string) {
     const ctx = await newCtx();
-    const reg = await ctx.post('/api/auth/register', { data: { name: 'sec08 invitee', email, password: PASSWORD } });
+    const reg = await registerApi(ctx, { name: 'sec08 invitee', email, password: PASSWORD });
     expect(reg.ok(), 'register').toBeTruthy();
     const { user } = await reg.json();
     return { ctx, email, id: user.id as string };

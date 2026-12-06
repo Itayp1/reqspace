@@ -454,7 +454,7 @@ describe('AuditLogRepository (SQL)', () => {
 describe('SystemConfigRepository (SQL)', () => {
   it('returns null before config exists', async () => {
     const cfg = await SystemConfigRepository.ensure();
-    expect(cfg.auth.allowSelfRegistration).toBe(false); // password sign-up is opt-in (SEC-REG1)
+    expect('allowSelfRegistration' in cfg.auth).toBe(false); // there is no password sign-up setting any more
     expect(cfg.history.cleanupPolicy).toBe('fifo');
   });
 
@@ -465,9 +465,9 @@ describe('SystemConfigRepository (SQL)', () => {
 
   it('updates config', async () => {
     const updated = await SystemConfigRepository.updateConfig({
-      auth: { allowSelfRegistration: false }
+      auth: { allowedEmailDomains: ['@example.test'] }
     });
-    expect(updated!.auth.allowSelfRegistration).toBe(false);
+    expect(updated!.auth.allowedEmailDomains).toEqual(['@example.test']);
   });
 
   it('stores the custom OAuth provider in the database', async () => {

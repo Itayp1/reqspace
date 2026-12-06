@@ -8,7 +8,6 @@ export interface ISystemConfigRecord {
   _id: string;
   id: string;
   auth: {
-    allowSelfRegistration: boolean;
     /** Block password login for super-admins (use OAuth). Overridden by env ALLOW_ADMIN_LOGIN=true. */
     disableAdminLogin?: boolean;
     allowedEmailDomains: string[];
@@ -143,7 +142,7 @@ export function getServerSettings(): IServerSettings {
 // Header (X-Auth-User) authentication was removed. Stored configs may still carry
 // its fields; drop them so they are never written back.
 function normalizeAuth(auth: any) {
-  const { mode: _mode, headerName: _headerName, ...rest } = auth || {};
+  const { mode: _mode, headerName: _headerName, allowSelfRegistration: _selfReg, ...rest } = auth || {};
   return rest;
 }
 
@@ -198,9 +197,6 @@ function sqlToRecord(c: SqlSystemConfig): ISystemConfigRecord {
 
 const DEFAULT_CONFIG = {
   auth: {
-    // Default closed: a fresh deployment should not be open to public password signup
-    // until an admin explicitly enables it (CR#24). SSO providers the admin enabled can still create users.
-    allowSelfRegistration: false,
     allowedEmailDomains: [] as string[],
     jwtTtlDays: 7,
     jwtRefreshHoursBeforeExpiry: 24,

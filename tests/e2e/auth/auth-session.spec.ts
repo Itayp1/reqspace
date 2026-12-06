@@ -1,11 +1,10 @@
-import { test, expect, API_URL } from '../fixtures';
+import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
 import { apiAsAdmin, registerUser } from '../helpers';
 
 
 test.describe('Authentication', () => {
   const timestamp = Date.now();
-  const testEmail = `testuser_${timestamp}@example.com`;
   const testPassword = 'password123';
   // The login tests get their own account instead of relying on the register test above: when a
   // test fails, Playwright starts a new worker, `timestamp` changes and the account the earlier
@@ -14,7 +13,7 @@ test.describe('Authentication', () => {
 
   test.beforeAll(async () => {
     const api = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': `10.55.${timestamp % 250}.${(timestamp >> 3) % 250 + 1}` } });
-    const res = await api.post('/api/auth/register', { data: { name: 'Login User', email: loginEmail, password: testPassword } });
+    const res = await registerApi(api, { name: 'Login User', email: loginEmail, password: testPassword });
     expect([201, 409]).toContain(res.status());
     await api.dispose();
   });
@@ -25,19 +24,6 @@ test.describe('Authentication', () => {
     await page.fill('[data-testid="login-password"]', 'wrongpass');
     await page.click('[data-testid="login-submit"]');
     await expect(page.locator('[data-testid="login-error"]')).toBeVisible();
-  });
-
-  test('should register a new user successfully', async ({ page }) => {
-    await page.goto('/register');
-    await page.fill('[data-testid="register-name"]', 'Test User');
-    await page.fill('[data-testid="register-email"]', testEmail);
-    await page.fill('[data-testid="register-password"]', testPassword);
-    await page.click('[data-testid="register-submit"]');
-
-    // RegisterPage does a full window.location.reload() after navigating —
-    // give it more than the default 5s so a slow reload isn't flagged as a failure.
-    await expect(page).toHaveURL(/.*\/$/, { timeout: 15000 });
-    await expect(page.locator('[data-testid="logout-btn"]')).toBeVisible();
   });
 
   // Rarely (about 1 run in 500, Electron only) the app issues one workspace-tree request after the session cookie is
@@ -198,7 +184,7 @@ async function anon(): Promise<APIRequestContext> {
 async function newUser(prefix: string) {
   const email = `${uniq(prefix)}@example.com`;
   const ctx = await anon();
-  const res = await ctx.post('/api/auth/register', { data: { name: 'QA User', email, password: 'password123' } });
+  const res = await registerApi(ctx, { name: 'QA User', email, password: 'password123' });
   expect(res.status(), 'register').toBe(201);
   const body = await res.json();
   return { ctx, email, id: (body.user?.id ?? body.user?._id) as string };

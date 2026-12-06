@@ -1,4 +1,4 @@
-import { test, expect, API_URL, fetchFpErrorsSince } from '../fixtures';
+import { test, expect, API_URL, fetchFpErrorsSince, registerApi } from '../fixtures';
 import net, { type AddressInfo } from 'net';
 import { apiAsAdmin } from '../helpers';
 
@@ -41,9 +41,7 @@ test.describe('API performance', () => {
       const pass = 'password123';
       
       const regStart = Date.now();
-      const regRes = await request.post('/api/auth/register', {
-        data: { name: 'Perf User', email, password: pass }
-      });
+      const regRes = await registerApi(request, { name: 'Perf User', email, password: pass });
       const regTime = Date.now() - regStart;
       
       // Registration involves bcrypt hashing, which is intentionally slow (cost factor).

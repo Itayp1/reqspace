@@ -3,7 +3,7 @@ export {};
 const port = process.env.TEST_PORT || process.env.PORT || 3005;
 const BASE_URL = `http://127.0.0.1:${port}`;
 
-describe('E2E Auth - Registration and Login', () => {
+describe('E2E Auth - Account creation and Login', () => {
   let email = '';
   const password = 'password123';
 
@@ -21,44 +21,41 @@ describe('E2E Auth - Registration and Login', () => {
       await new Promise(r => setTimeout(r, 1000));
     }
     if (!healthy) throw new Error('Server not healthy');
+  }, 35000);
 
-    // Self-registration now defaults to closed (CR#24). Enable it as the admin
-    // would, so the registration flow below can run. On a fresh server the
-    // seeded superadmin is admin/admin.
+  it('creates a user through the admin API who is not a superadmin (SEC-13)', async () => {
+    email = `test-${Date.now()}@example.com`;
     const adminLogin = await fetch(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: 'admin', password: 'admin123456' }),
     });
     const adminCookie = adminLogin.headers.get('set-cookie')?.split(';')[0] || '';
-    await fetch(`${BASE_URL}/api/admin/config`, {
-      method: 'PUT',
+    const created = await fetch(`${BASE_URL}/api/admin/users`, {
+      method: 'POST',
       headers: { 'Content-Type': 'application/json', cookie: adminCookie },
-      body: JSON.stringify({ auth: { allowSelfRegistration: true } }),
+      body: JSON.stringify({ name: 'Test User', email, password: 'temporary-pass-1' }),
     });
-  }, 35000);
+    expect(created.status).toBe(201);
+    expect(((await created.json()) as any).isSuperAdmin).toBe(false);
 
-  it('should register a new user and ensure they are not superadmin (SEC-13)', async () => {
-    email = `test-${Date.now()}@example.com`;
-    const regRes = await fetch(`${BASE_URL}/api/auth/register`, {
+    // first sign-in is with the one-time password; the user then picks their own
+    const first = await fetch(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Test User', email, password })
+      body: JSON.stringify({ email, password: 'temporary-pass-1' }),
     });
+    expect(first.status).toBe(200);
+    const cookie = first.headers.get('set-cookie')?.split(';')[0] || '';
+    const changed = await fetch(`${BASE_URL}/api/auth/change-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ newPassword: password }),
+    });
+    expect(changed.status).toBe(200);
 
-    const regData = await regRes.json() as any;
-    expect(regRes.status).toBe(201);
-    expect(regData.user.email).toBe(email);
-    expect(regData.user.isSuperAdmin).toBe(false);
-
-    // Verify in database via an admin route or /me with the cookie
-    const cookie = regRes.headers.get('set-cookie')?.split(';')[0] || '';
-    
     // Assert 403 from an admin-only route
-    const adminRes = await fetch(`${BASE_URL}/api/admin/config`, {
-      method: 'GET',
-      headers: { cookie }
-    });
+    const adminRes = await fetch(`${BASE_URL}/api/admin/config`, { headers: { cookie: changed.headers.get('set-cookie')?.split(';')[0] || cookie } });
     expect(adminRes.status).toBe(403);
   });
 

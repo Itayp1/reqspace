@@ -1,4 +1,4 @@
-import { test, expect, request as pwRequest, API_URL } from '../fixtures';
+import { test, expect, request as pwRequest, API_URL, registerApi } from '../fixtures';
 import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed, registerUser } from '../helpers';
 import { makeUser } from './invite-helpers';
 
@@ -58,7 +58,7 @@ test.describe('Workspace duplicate', () => {
   async function user(name: string) {
     const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
     const email = `${name}${Date.now()}${Math.floor(Math.random() * 1000)}@example.com`;
-    expect((await ctx.post('/api/auth/register', { data: { name, email, password: 'password123' } })).ok()).toBeTruthy();
+    expect((await registerApi(ctx, { name, email, password: 'password123' })).ok()).toBeTruthy();
     expect((await ctx.post('/api/auth/login', { data: { email, password: 'password123' } })).ok()).toBeTruthy();
     return { ctx, email };
   }

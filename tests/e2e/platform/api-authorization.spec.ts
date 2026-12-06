@@ -1,4 +1,4 @@
-import { test, expect, request as pwRequest, APIRequestContext, API_URL } from '../fixtures';
+import { test, expect, request as pwRequest, APIRequestContext, API_URL, registerApi } from '../fixtures';
 
 // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
 test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
@@ -40,12 +40,9 @@ test.describe('TEST-4: API Authorization Layer', () => {
     }
     if (!adminLoginRes.ok()) throw new Error(`Superadmin login failed: ${await adminLoginRes.text()}`);
 
-    // Ensure self-registration is enabled (other tests might disable it)
-    await superadminReq.put('/api/admin/config', { data: { auth: { allowSelfRegistration: true } } });
-
     const createUser = async (reqCtx: APIRequestContext, name: string) => {
       const email = `${name.toLowerCase()}${Date.now()}${Math.floor(Math.random() * 1000)}@example.com`;
-      const regRes = await reqCtx.post('/api/auth/register', { data: { name, email, password: 'password123' } });
+      const regRes = await registerApi(reqCtx, { name, email, password: 'password123' });
       if (!regRes.ok()) throw new Error(`Register failed for ${email} with status ${regRes.status()}: ${await regRes.text()}`);
       const loginRes = await reqCtx.post('/api/auth/login', { data: { email, password: 'password123' } });
       if (!loginRes.ok()) throw new Error(`Login failed for ${email} with status ${loginRes.status()}: ${await loginRes.text()}`);

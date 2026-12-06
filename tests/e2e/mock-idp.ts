@@ -55,7 +55,6 @@ export async function enableCustomProvider(idp: MockIdp, name = 'Acme SSO') {
   const res = await admin.put('/api/admin/config', {
     data: {
       auth: {
-        allowSelfRegistration: true,
         customOAuth: {
           enabled: true, name, clientId: 'acme-client', clientSecret: 'acme-secret',
           authorizeUrl: `${idp.url}/authorize`, tokenUrl: `${idp.url}/token`, userinfoUrl: `${idp.url}/userinfo`,

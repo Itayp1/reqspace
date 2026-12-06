@@ -21,11 +21,24 @@ async function newUser(browser, label) {
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
   const email = `${label}.${rnd()}@manual.test`;
-  const r = await ctx.request.post(`${BASE}/api/auth/register`, { data: { name: label, email, password: PASS } });
-  if (!r.ok()) throw new Error(`register ${label} ${r.status()}`);
+  const r = await createUser(ctx, label, email);
+  if (!r.ok()) throw new Error(`create ${label} ${r.status()}`);
   await page.goto(`${BASE}/`);
   await page.getByTestId('workspace-select').waitFor();
   return { ctx, page, email };
+}
+
+// There is no password sign-up: an admin creates the account (one-time password), the user signs in and replaces it.
+async function createUser(ctx, name, email) {
+  const admin = await ctx.request.post(`${BASE}/api/auth/login`, { data: { email: process.env.ADMIN_EMAIL || 'admin', password: process.env.ADMIN_PASSWORD || 'admin123456' } });
+  if (!admin.ok()) return admin;
+  const temp = `tmp-${Math.random().toString(36).slice(2)}-pw`;
+  const made = await ctx.request.post(`${BASE}/api/admin/users`, { data: { name, email, password: temp } });
+  if (!made.ok()) return made;
+  await ctx.request.post(`${BASE}/api/auth/logout`);
+  const login = await ctx.request.post(`${BASE}/api/auth/login`, { data: { email, password: temp } });
+  if (!login.ok()) return login;
+  return ctx.request.post(`${BASE}/api/auth/change-password`, { data: { newPassword: PASS } });
 }
 
 async function json(res) { return res.json(); }
@@ -445,8 +458,8 @@ async function main() {
     await scenario('S4d registering an existing email is refused with a message', async () => {
       const A = await newUser(browser, 'dupmailA');
       const ctx = await browser.newContext();
-      const r = await ctx.request.post(`${BASE}/api/auth/register`, { data: { name: 'Again', email: A.email, password: PASS } });
-      expect(r.ok(), 'second register must fail').toBe(false);
+      const r = await createUser(ctx, 'Again', A.email);
+      expect(r.ok(), 'second create must fail').toBe(false);
       expect(r.status()).toBeLessThan(500);
       await ctx.close(); await A.ctx.close();
     });

@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures';
+import { test, expect, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
 import { API_URL } from '../fixtures';
 
@@ -19,7 +19,7 @@ const hist = (url: string, status = 200) => ({
 async function newUser(prefix: string, base: number, span: number) {
   const email = `${uniq(prefix)}@example.com`;
   const ctx: APIRequestContext = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip(base, span) } });
-  const res = await ctx.post('/api/auth/register', { data: { name: 'QA User', email, password: 'password123' } });
+  const res = await registerApi(ctx, { name: 'QA User', email, password: 'password123' });
   expect(res.status(), 'register').toBe(201);
   const wsList = await (await ctx.get('/api/workspaces')).json();
   const ws = wsList.find((w: any) => w.isPersonal) ?? wsList[0];

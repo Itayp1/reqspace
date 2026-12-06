@@ -1,4 +1,4 @@
-import { test, expect, API_URL } from '../fixtures';
+import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
@@ -155,7 +155,7 @@ test.describe('Environments API: duplicate names and secrets', () => {
   async function newUser(prefix: string) {
     const email = `${uniq(prefix)}@example.com`;
     const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
-    const res = await ctx.post('/api/auth/register', { data: { name: 'QA', email, password: 'password123' } });
+    const res = await registerApi(ctx, { name: 'QA', email, password: 'password123' });
     expect(res.status()).toBe(201);
     return { ctx, email };
   }

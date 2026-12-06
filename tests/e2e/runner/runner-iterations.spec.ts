@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures';
+import { test, expect, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
 import { API_URL } from '../fixtures';
 import { startNewRequest, registerUser, createCollectionUi, addViaMenu, treeNode, openNodeMenu } from '../helpers';
@@ -150,7 +150,7 @@ const ip = () => `10.${200 + Math.floor(Math.random() * 40)}.${Math.floor(Math.r
 
 async function newUser() {
   const ctx: APIRequestContext = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
-  const res = await ctx.post('/api/auth/register', { data: { name: 'Iter User', email: `iter_${ts}@example.com`, password: 'password123' } });
+  const res = await registerApi(ctx, { name: 'Iter User', email: `iter_${ts}@example.com`, password: 'password123' });
   expect(res.status(), 'register').toBe(201);
   const wsList = await (await ctx.get('/api/workspaces')).json();
   const ws = wsList.find((w: any) => w.isPersonal) ?? wsList[0];

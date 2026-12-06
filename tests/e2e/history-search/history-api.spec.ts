@@ -1,4 +1,4 @@
-import { test, expect, API_URL } from '../fixtures';
+import { test, expect, API_URL, registerApi } from '../fixtures';
 import http from 'node:http';
 import { seedRequest } from '../requests/seed';
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
@@ -58,7 +58,7 @@ const uniq = (p: string) => `${p}_${Date.now()}_${seq++}_${Math.floor(Math.rando
 const ip = () => `10.${200 + (seq % 50)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
 async function newUser(prefix: string): Promise<APIRequestContext> {
   const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
-  const res = await ctx.post('/api/auth/register', { data: { name: 'QA User', email: `${uniq(prefix)}@example.com`, password: 'password123' } });
+  const res = await registerApi(ctx, { name: 'QA User', email: `${uniq(prefix)}@example.com`, password: 'password123' });
   expect(res.status(), 'register').toBe(201);
   return ctx;
 }
@@ -162,7 +162,7 @@ test.describe('History filtering and clearing (API)', () => {
 
   async function newUser(prefix: string) {
     const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
-    const res = await ctx.post('/api/auth/register', { data: { name: 'QA User', email: `${uniq(prefix)}@example.com`, password: 'password123' } });
+    const res = await registerApi(ctx, { name: 'QA User', email: `${uniq(prefix)}@example.com`, password: 'password123' });
     expect(res.status(), 'register').toBe(201);
     const wsList = await (await ctx.get('/api/workspaces')).json();
     const list = Array.isArray(wsList) ? wsList : wsList.workspaces;

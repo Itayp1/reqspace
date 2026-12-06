@@ -33,80 +33,6 @@ function adminLoginDisabled(config: { auth?: { disableAdminLogin?: boolean } } |
 const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many login attempts — please try again later.' });
 const registerLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many accounts created from this address — please try again later.' });
 
-// ── POST /api/auth/register ─────────────────────────────────────────────────
-router.post('/register', validate(schemas.registerSchema), registerLimiter, async (req: Request, res: Response) => {
-  const config = await SystemConfigRepository.ensure();
-
-  if (!config?.auth?.allowSelfRegistration) {
-    return res.status(403).json({ message: 'Self-registration is disabled' });
-  }
-
-  // With a working mail server, sign-up goes through /register/request so the address is proven first.
-  if (smtpReady(config.auth.smtp)) {
-    return res.status(403).json({ message: 'Registration needs an email link. Enter your email to get one.' });
-  }
-
-  const { name, email, password } = req.body;
-
-  if (!name || !email || !password) {
-    return res.status(400).json({ message: 'name, email and password are required' });
-  }
-
-  if (typeof password !== 'string' || password.length < 8) {
-    return res.status(400).json({ message: 'Password must be at least 8 characters' });
-  }
-
-  // Domain whitelist check
-  const domains = config.auth.allowedEmailDomains;
-  if (domains.length > 0) {
-    const domain = email.split('@')[1]?.toLowerCase();
-    if (!domain || !domains.includes('@' + domain)) {
-      return res.status(403).json({ message: 'Email domain not allowed' });
-    }
-  }
-
-  const existing = await UserRepository.findByEmail(email);
-  if (existing) {
-    return res.status(409).json({ message: 'Email already registered' });
-  }
-
-  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-  let user;
-  try {
-    user = await UserRepository.create({
-      name,
-      email: email.toLowerCase(),
-      passwordHash,
-      authType: 'password', isSuperAdmin: false, selfRegistered: true,
-    });
-  } catch (err: any) {
-    // Concurrent registration with the same email loses the check-then-insert
-    // race on the unique index — report it as a duplicate, not a 500 (A2.7).
-    if (err?.name === 'SequelizeUniqueConstraintError') {
-      return res.status(409).json({ message: 'Email already registered' });
-    }
-    throw err;
-  }
-
-  // Auto-create personal workspace
-  await createPersonalWorkspace(user);
-
-  await logAudit(user._id as any, 'user.register', {
-    ip: req.ip,
-    details: { email },
-  });
-
-  const token = signToken(String(user._id), config.auth.jwtTtlDays, 0);
-  setCookieToken(res, token, config.auth.jwtTtlDays);
-
-  return res.status(201).json({
-    message: 'Registered successfully',
-    // Session lives in the httpOnly cookie set above — the client never
-    // reads a token field (grepped: unused), so it isn't echoed here too.
-    user: { id: user._id, name: user.name, email: user.email, isSuperAdmin: user.isSuperAdmin },
-  });
-});
-
 // R5.5: per-account throttle on FAILED logins, independent of the client IP, so
 // rotating source addresses (spoofed X-Forwarded-For, botnets) can't brute-force one account.
 const FAILED_LOGIN_MAX = 20;
@@ -161,7 +87,7 @@ function signupEmail(token: unknown): string | null {
 
 router.post('/register/request', validate(schemas.requestRegistrationSchema), registerLimiter, async (req: Request, res: Response) => {
   const config = await SystemConfigRepository.ensure();
-  if (!config?.auth?.allowSelfRegistration || !smtpReady(config.auth.smtp)) {
+  if (!smtpReady(config.auth.smtp)) {
     return res.status(403).json({ message: 'Registration by email is not available' });
   }
   const email = String(req.body.email).toLowerCase();
@@ -194,7 +120,6 @@ router.get('/register/verify', async (req: Request, res: Response) => {
 
 router.post('/register/complete', validate(schemas.completeRegistrationSchema), registerLimiter, async (req: Request, res: Response) => {
   const config = await SystemConfigRepository.ensure();
-  if (!config?.auth?.allowSelfRegistration) return res.status(403).json({ message: 'Self-registration is disabled' });
   const email = signupEmail(req.body.token);
   if (!email) return res.status(400).json({ message: 'This link is invalid or has expired' });
   const passwordHash = await bcrypt.hash(req.body.password, BCRYPT_ROUNDS);
@@ -319,8 +244,7 @@ router.get('/config', async (_req: Request, res: Response) => {
   const config = await SystemConfigRepository.getConfig();
   const out: Record<string, unknown> = {
     mode: isOfflineMode() ? 'offline' : 'login',
-    allowSelfRegistration: config?.auth?.allowSelfRegistration ?? false,
-    emailRegistration: !!config?.auth?.allowSelfRegistration && smtpReady(config?.auth?.smtp),
+    emailRegistration: smtpReady(config?.auth?.smtp),
     needsSetup: await needsSetup(),
     adminLoginDisabled: adminLoginDisabled(config),
   };

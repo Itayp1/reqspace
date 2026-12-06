@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures';
+import { test, expect, registerApi } from '../fixtures';
 import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed } from '../helpers';
 const uuidv4 = () => require('crypto').randomUUID();
 
@@ -191,9 +191,7 @@ test.describe('Full CRUD / Rename Matrix', () => {
 
   test.beforeAll(async ({ request }) => {
     // Fast register to prep user
-    await request.post('/api/auth/register', {
-      data: { name: 'Matrix Tester', email, password: pass }
-    });
+    await registerApi(request, { name: 'Matrix Tester', email, password: pass });
   });
 
   test('Matrix Test: Rename Workspace, Collection, Request, Variable, and Parameter', async ({ page }) => {

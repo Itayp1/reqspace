@@ -1,3 +1,4 @@
+import { registerApi } from './fixtures';
 /**
  * Bulk data for the search-latency check. Rows go straight into the SQLite file the e2e server runs on
  * (6.2M rows is not reachable over HTTP), owned by one registered "perf" user, and are deleted again
@@ -46,7 +47,7 @@ export async function seedPerfData(apiUrl: string, dbPath: string): Promise<Perf
   const ctx = await request.newContext({ baseURL: apiUrl, extraHTTPHeaders: { 'X-Forwarded-For': '10.255.0.3' } });
   let userId: string;
   try {
-    const res = await ctx.post('/api/auth/register', { data: { name: 'Perf User', email, password: PERF.password } });
+    const res = await registerApi(ctx, { name: 'Perf User', email, password: PERF.password });
     if (!res.ok()) throw new Error(`perf seed: register answered ${res.status()}: ${await res.text()}`);
     const body = await res.json();
     userId = String(body.user?._id ?? body.user?.id ?? body._id);

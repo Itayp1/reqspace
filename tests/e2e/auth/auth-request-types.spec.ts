@@ -1,4 +1,4 @@
-import { test, expect, API_URL, type Page } from '../fixtures';
+import { test, expect, API_URL, type Page, registerApi } from '../fixtures';
 import { startNewRequest, registerUser } from '../helpers';
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
 
@@ -300,7 +300,7 @@ test.describe('Auth tokens (mock server)', () => {
   async function newUser(prefix: string) {
     const email = `${uniq(prefix)}@example.com`;
     const ctx = await anon();
-    const res = await ctx.post('/api/auth/register', { data: { name: 'QA', email, password: 'password123' } });
+    const res = await registerApi(ctx, { name: 'QA', email, password: 'password123' });
     expect(res.status()).toBe(201);
     return { ctx, email };
   }

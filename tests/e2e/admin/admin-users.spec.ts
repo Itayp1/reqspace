@@ -1,4 +1,4 @@
-import { test, expect, request as pwRequest, API_URL } from '../fixtures';
+import { test, expect, request as pwRequest, API_URL, registerApi } from '../fixtures';
 import type { APIRequestContext } from '@playwright/test';
 import { loginAdminUi, apiAs, apiAsAdmin, expectToast } from '../helpers';
 
@@ -23,7 +23,7 @@ test.describe('Admin management', () => {
 
   test('set up a user to manage', async () => {
     const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.0.9' } });
-    const res = await ctx.post('/api/auth/register', { data: { name: NAME, email: EMAIL, password: 'password123' } });
+    const res = await registerApi(ctx, { name: NAME, email: EMAIL, password: 'password123' });
     expect(res.status()).toBe(201);
     await ctx.dispose();
   });
@@ -91,7 +91,7 @@ test('deleting a user with content asks what to do with each workspace', async (
   const name = `Owner ${tag}`;
   const email = `${tag}@example.com`;
   const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.0.11' } });
-  expect((await ctx.post('/api/auth/register', { data: { name, email, password: 'password123' } })).status()).toBe(201);
+  expect((await registerApi(ctx, { name, email, password: 'password123' })).status()).toBe(201);
   const ids: Record<string, string> = {};
   for (const ws of [`Keep ${tag}`, `Drop ${tag}`]) {
     const created = await (await ctx.post('/api/workspaces', { data: { name: ws } })).json();
@@ -226,7 +226,7 @@ async function anon(): Promise<APIRequestContext> {
 async function newUser(prefix: string) {
   const email = `${uniq(prefix)}@example.com`;
   const ctx = await anon();
-  const res = await ctx.post('/api/auth/register', { data: { name: 'QA User', email, password: 'password123' } });
+  const res = await registerApi(ctx, { name: 'QA User', email, password: 'password123' });
   expect(res.status(), 'register').toBe(201);
   const body = await res.json();
   return { ctx, email, id: (body.user?.id ?? body.user?._id) as string };

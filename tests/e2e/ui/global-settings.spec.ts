@@ -1,4 +1,4 @@
-import { test, expect, API_URL } from '../fixtures';
+import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
 import { registerUser } from '../helpers';
 
@@ -146,7 +146,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
   async function newUser(prefix: string) {
     const email = `${prefix}_${Date.now()}_${seq++}_${Math.floor(Math.random() * 1e5)}@example.com`;
     const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': `10.${200 + (seq % 50)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` } });
-    const res = await ctx.post('/api/auth/register', { data: { name: 'QA User', email, password: 'password123' } });
+    const res = await registerApi(ctx, { name: 'QA User', email, password: 'password123' });
     expect(res.status(), 'register').toBe(201);
     return { ctx, email };
   }

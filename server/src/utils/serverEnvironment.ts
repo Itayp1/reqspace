@@ -109,7 +109,7 @@ export async function buildServerEnvironment() {
     }),
     { id: 'smtp', group: 'Email', label: 'SMTP', configured: !!(smtp?.enabled && smtp.host), detail: smtp?.enabled && smtp.host ? `${smtp.host}:${smtp.port}${smtp.user ? ` as ${smtp.user}` : ''}` : 'Off' },
     { id: 'proxy', group: 'Network', label: 'Outbound proxy', configured: !!(config?.proxy?.enabled && config.proxy.url), detail: config?.proxy?.enabled && config.proxy.url ? maskUrl(config.proxy.url) : 'Off' },
-    { id: 'self-registration', group: 'Sign-in', label: 'Self registration', configured: !!config?.auth?.allowSelfRegistration, detail: config?.auth?.allowedEmailDomains?.length ? `Domains: ${config.auth.allowedEmailDomains.join(', ')}` : 'Any domain' },
+    { id: 'email-sign-up', group: 'Sign-in', label: 'Sign-up by email link', configured: !!(smtp?.enabled && smtp.host), detail: config?.auth?.allowedEmailDomains?.length ? `Domains: ${config.auth.allowedEmailDomains.join(', ')}` : 'Any domain' },
     { id: 'user-directory', group: 'Users', label: 'Global user search', configured: /^(1|true|yes)$/i.test(process.env.USER_DIRECTORY_GLOBAL ?? ''), detail: 'Off = users only find people they share a workspace with' },
     { id: 'rate-limit', group: 'Network', label: 'Rate limits', configured: !!server.rateLimit.enabled, detail: `Login ${server.rateLimit.loginMax}/15 min, store: ${redisUrl ? 'Redis' : 'memory'}` },
     { id: 'cookie-secure', group: 'Network', label: 'Secure cookies', configured: server.cookieSecure === 'on' || (server.cookieSecure === 'auto' && process.env.NODE_ENV === 'production'), detail: `Mode: ${server.cookieSecure}` },

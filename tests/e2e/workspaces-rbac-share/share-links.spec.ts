@@ -1,4 +1,4 @@
-import { test, expect, API_URL, request as pwRequest, type APIRequestContext } from '../fixtures';
+import { test, expect, API_URL, request as pwRequest, type APIRequestContext, registerApi } from '../fixtures';
 import { registerUser, createCollectionUi, openNodeMenu, startNewRequest } from '../helpers';
 
 test.describe('Share Links', () => {
@@ -134,7 +134,7 @@ test.describe('Share link M1.4', () => {
   test('[M1.4] share link exposes no server-side request execution (no proxy, so no SSRF surface)', async ({ baseURL }) => {
     const owner = await anon();
     const email = `m14_${Date.now()}_${Math.floor(Math.random() * 1e5)}@example.com`;
-    expect((await owner.post('/api/auth/register', { data: { name: 'QA', email, password: 'password123' } })).status()).toBe(201);
+    expect((await registerApi(owner, { name: 'QA', email, password: 'password123' })).status()).toBe(201);
     const wsList = await (await owner.get('/api/workspaces')).json();
     const wsId = idOf(wsList.find((w: any) => w.isPersonal) ?? wsList[0]);
     const col = await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'M14 col' } })).json();

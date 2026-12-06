@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 const port = process.env.TEST_PORT || process.env.PORT || 3005;
 const BASE_URL = `http://127.0.0.1:${port}`;
 
-describe('SEC-1: Self-registered users are not superadmins', () => {
+describe('SEC-1: Created users are not superadmins; no password sign-up', () => {
   let cookie: string;
   const testEmail = `bob.${uuidv4()}@example.com`;
 
@@ -19,45 +19,34 @@ describe('SEC-1: Self-registered users are not superadmins', () => {
     if (!healthy) throw new Error('Server not healthy');
   }, 35000);
 
-  let adminCookie = '';
-  const setSelfRegistration = async (on: boolean) => {
+  it('has no password sign-up route', async () => {
+    const res = await fetch(`${BASE_URL}/api/auth/register`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Bob Outsider', email: `closed.${uuidv4()}@example.com`, password: 'Password123!' }),
+    });
+    expect([401, 404]).toContain(res.status); // never 201: the route is gone
+  });
+
+  it('a user created by an admin is not a superadmin and cannot reach admin routes', async () => {
     const login = await fetch(`${BASE_URL}/api/auth/login`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: 'admin', password: 'admin123456' }),
     });
-    adminCookie = login.headers.get('set-cookie')?.split(';')[0] || '';
-    const r = await fetch(`${BASE_URL}/api/admin/config`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json', cookie: adminCookie },
-      body: JSON.stringify({ auth: { allowSelfRegistration: on } }),
+    const adminCookie = login.headers.get('set-cookie')?.split(';')[0] || '';
+    const created = await fetch(`${BASE_URL}/api/admin/users`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ name: 'Bob Outsider', email: testEmail, password: 'Password123!' }),
     });
-    expect(r.status).toBe(200);
-  };
-  const register = (email: string) => fetch(`${BASE_URL}/api/auth/register`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: 'Bob Outsider', email, password: 'Password123!' }),
-  });
+    expect(created.status).toBe(201);
+    expect(((await created.json()) as any).isSuperAdmin).toBe(false);
 
-  it('refuses registration while self-registration is off (the default)', async () => {
-    await setSelfRegistration(false);
-    expect((await register(`closed.${uuidv4()}@example.com`)).status).toBe(403);
-  });
-
-  it('should register a user with isSuperAdmin=false and verify they cannot access admin routes', async () => {
-    await setSelfRegistration(true);
-    const res = await register(testEmail);
-
-    expect(res.status).toBe(201);
-    const body = await res.json() as any;
-    expect(body.user.isSuperAdmin).toBe(false);
-
-    cookie = res.headers.get('set-cookie')?.split(';')[0] || '';
-    
-    const adminRes = await fetch(`${BASE_URL}/api/admin/users`, {
-      headers: { 'Cookie': cookie }
+    const bob = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: testEmail, password: 'Password123!' }),
     });
-    
+    expect(bob.status).toBe(200);
+    cookie = bob.headers.get('set-cookie')?.split(';')[0] || '';
+    const adminRes = await fetch(`${BASE_URL}/api/admin/users`, { headers: { Cookie: cookie } });
     expect(adminRes.status).toBe(403);
   });
-
-  afterAll(async () => { await setSelfRegistration(false); });
 });

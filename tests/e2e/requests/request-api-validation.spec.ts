@@ -1,4 +1,4 @@
-import { test, expect, API_URL } from '../fixtures';
+import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
 
 test.describe('saving a request that was deleted', () => {
@@ -16,7 +16,7 @@ test.describe('saving a request that was deleted', () => {
   async function newUser(prefix: string) {
     const email = `${uniq(prefix)}@example.com`;
     const ctx = await anon();
-    const res = await ctx.post('/api/auth/register', { data: { name: 'QA User', email, password: 'password123' } });
+    const res = await registerApi(ctx, { name: 'QA User', email, password: 'password123' });
     expect(res.status(), 'register').toBe(201);
     const body = await res.json();
     return { ctx, email, id: (body.user?.id ?? body.user?._id) as string };
@@ -76,7 +76,7 @@ test.describe('Q7.7 fork / request update-delete never answer 5xx', () => {
       extraHTTPHeaders: { 'X-Forwarded-For': `10.${200 + Math.floor(Math.random() * 40)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` },
     });
     const email = `q77_${Date.now()}_${Math.floor(Math.random() * 1e5)}@example.com`;
-    expect((await ctx.post('/api/auth/register', { data: { name: 'Q77', email, password: 'password123' } })).status()).toBe(201);
+    expect((await registerApi(ctx, { name: 'Q77', email, password: 'password123' })).status()).toBe(201);
     const personal = idOf((await (await ctx.get('/api/workspaces')).json()).find((w: any) => w.isPersonal));
     const shared = idOf(await (await ctx.post('/api/workspaces', { data: { name: `q77sh${Date.now()}` } })).json());
     const col = idOf(await (await ctx.post(`/api/workspaces/${shared}/collections`, { data: { name: 'c' } })).json());

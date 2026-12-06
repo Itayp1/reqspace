@@ -1,4 +1,4 @@
-import { test, expect, API_URL } from '../fixtures';
+import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
 import { apiAsAdmin, apiAs } from '../helpers';
 
@@ -71,7 +71,7 @@ test.describe('Auth account flows and login rate limit (API)', () => {
   async function newUser(prefix: string) {
     const email = `${uniq(prefix)}@example.com`;
     const ctx = await anon();
-    const res = await ctx.post('/api/auth/register', { data: { name: 'QA User', email, password: 'password123' } });
+    const res = await registerApi(ctx, { name: 'QA User', email, password: 'password123' });
     expect(res.status(), 'register').toBe(201);
     const body = await res.json();
     return { ctx, email, id: (body.user?.id ?? body.user?._id) as string };
@@ -100,38 +100,24 @@ test.describe('Auth account flows and login rate limit (API)', () => {
       }
     });
 
-    test('[A2.5] register validates email, empty name, long name and HTML name', async () => {
-      const ctx = await anon();
+    test('[A2.5] creating a user validates email, empty name and HTML name', async () => {
+      const admin = await apiAsAdmin();
       const base = { password: 'password123' };
       const cases: Array<[string, Record<string, unknown>]> = [
         ['bad email', { name: 'X', email: 'abc' }],
-        ['empty name', { name: '   ', email: `${uniq('a25')}@example.com` }],
-        ['very long name', { name: 'x'.repeat(5000), email: `${uniq('a25')}@example.com` }],
+        ['empty name', { name: '', email: `${uniq('a25')}@example.com` }],
+        ['HTML name', { name: '<img src=x onerror=alert(1)>', email: `${uniq('a25')}@example.com` }],
       ];
       for (const [label, data] of cases) {
-        const res = await ctx.post('/api/auth/register', { data: { ...base, ...data } });
+        const res = await admin.post('/api/admin/users', { data: { ...base, ...data } });
         expect(res.status(), label).toBe(400);
-      }
-      // An HTML name is either rejected or stored escaped — never stored verbatim.
-      const email = `${uniq('a25')}@example.com`;
-      const res = await ctx.post('/api/auth/register', { data: { ...base, name: '<img src=x onerror=alert(1)>', email } });
-      if (res.status() === 201) {
-        const me = await (await ctx.get('/api/auth/me')).json();
-        expect(JSON.stringify(me)).not.toContain('<img');
-      } else {
-        expect(res.status()).toBe(400);
       }
     });
 
-    test('[A2.7] two simultaneous registrations of the same email: one 201, one 409, never 500', async () => {
-      const email = `${uniq('a27')}@example.com`;
-      const [a, b] = await Promise.all([anon(), anon()]);
-      const [ra, rb] = await Promise.all([
-        a.post('/api/auth/register', { data: { name: 'A', email, password: 'password123' } }),
-        b.post('/api/auth/register', { data: { name: 'B', email, password: 'password123' } }),
-      ]);
-      const codes = [ra.status(), rb.status()].sort();
-      expect(codes).toEqual([201, 409]);
+    test('[A2.8] there is no password sign-up route', async () => {
+      const ctx = await anon();
+      const res = await ctx.post('/api/auth/register', { data: { name: 'N', email: `${uniq('a28')}@example.com`, password: 'password123' } });
+      expect([401, 404], 'no direct password sign-up').toContain(res.status());
     });
 
     test('[A4.2] logout revokes the token on the server', async () => {
@@ -272,7 +258,7 @@ test.describe('Email-verified registration (SMTP configured)', () => {
     const ctx = await anon();
     const email = `emailreg_${Date.now()}@example.com`;
     expect((await (await ctx.get('/api/auth/config')).json()).emailRegistration).toBe(true);
-    expect((await ctx.post('/api/auth/register', { data: { name: 'N', email, password: 'password123' } })).status()).toBe(403);
+    expect([401, 404], 'no direct password sign-up').toContain((await ctx.post('/api/auth/register', { data: { name: 'N', email, password: 'password123' } })).status());
 
     const before = mails.length;
     expect((await ctx.post('/api/auth/register/request', { data: { email } })).status()).toBe(202);
@@ -290,6 +276,16 @@ test.describe('Email-verified registration (SMTP configured)', () => {
     const login = await (await anon()).post('/api/auth/login', { data: { email, password: 'password123' } });
     expect(login.status()).toBe(200);
     expect((await ctx.post('/api/auth/register/complete', { data: { token, name: 'Again', password: 'password123' } })).status(), 'link is single use').toBe(409);
+
+    // two people opening the same fresh link at once: one account, the other gets 409, never a 500
+    const raced = `emailrace_${Date.now()}@example.com`;
+    const m0 = mails.length;
+    expect((await ctx.post('/api/auth/register/request', { data: { email: raced } })).status()).toBe(202);
+    await expect.poll(() => mails.length).toBe(m0 + 1);
+    const raceToken = tokenFrom(mails[m0]);
+    const [a, b] = await Promise.all([anon(), anon()]);
+    const codes = (await Promise.all([a, b].map((c) => c.post('/api/auth/register/complete', { data: { token: raceToken, name: 'Racer', password: 'password123' } })))).map((r) => r.status()).sort();
+    expect(codes).toEqual([201, 409]);
 
     // asking again for a registered address answers the same, and sends no sign-up link
     const sent = mails.length;

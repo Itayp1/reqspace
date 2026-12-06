@@ -24,8 +24,6 @@ async function applyTestServerSettings(apiUrl: string): Promise<void> {
       data: {
         // OAuth redirects go back to the client port the suite runs on (CLIENT_PORT, default 5173).
         auth: {
-          // The suite registers its users over the API; password sign-up is closed by default.
-          allowSelfRegistration: true,
           ...Object.fromEntries(['google', 'github', 'microsoft', 'custom'].map(
             (p) => [`${p}OAuth`, { redirectHost: `http://localhost:${process.env.CLIENT_PORT || '5173'}` }],
           )),

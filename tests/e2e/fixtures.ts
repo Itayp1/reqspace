@@ -134,3 +134,41 @@ export async function expandAdminSections(page: import('@playwright/test').Page)
   await page.getByTestId('admin-section-toggle').first().waitFor();
   while (await closed.count()) await closed.first().click();
 }
+
+let adminCookie: Promise<string> | null = null;
+/** One admin session per worker, reused for every user the suite creates. */
+async function adminSessionCookie(): Promise<string> {
+  adminCookie ??= (async () => {
+    const c = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.255.0.3' } });
+    try {
+      const res = await c.post('/api/auth/login', { data: { email: 'admin', password: 'admin123456' } });
+      if (!res.ok()) throw new Error(`registerApi: admin login answered ${res.status()}`);
+      return (res.headers()['set-cookie'] || '').split(';')[0];
+    } finally { await c.dispose(); }
+  })();
+  return adminCookie;
+}
+
+/**
+ * Creates a user and leaves `ctx` signed in as that user (there is no password sign-up route).
+ * An admin creates the account with a one-time password, `ctx` logs in with it and replaces it
+ * with `data.password`. The answer mimics the old POST /api/auth/register response (ok/status/json).
+ */
+export async function registerApi(ctx: APIRequestContext, data: { name: string; email: string; password: string }): Promise<{ ok(): boolean; status(): number; json(): Promise<any>; text(): Promise<string> }> {
+  const failed = (status: number, body: unknown) => ({ ok: () => false, status: () => status, json: async () => body, text: async () => JSON.stringify(body) });
+  const admin = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { cookie: await adminSessionCookie() } });
+  let userId: string;
+  const temp = `tmp-${Math.random().toString(36).slice(2)}-pw`;
+  try {
+    const created = await admin.post('/api/admin/users', { data: { name: data.name, email: data.email, password: temp } });
+    if (!created.ok()) return failed(created.status(), await created.json().catch(() => ({})));
+    const row = await created.json();
+    userId = row.id ?? row._id;
+  } finally { await admin.dispose(); }
+  const login = await ctx.post('/api/auth/login', { data: { email: data.email, password: temp } });
+  if (!login.ok()) return failed(login.status(), await login.json().catch(() => ({})));
+  const changed = await ctx.post('/api/auth/change-password', { data: { newPassword: data.password } });
+  if (!changed.ok()) return failed(changed.status(), await changed.json().catch(() => ({})));
+  const body = { message: 'Registered successfully', user: { id: userId, _id: userId, name: data.name, email: data.email, isSuperAdmin: false } };
+  return { ok: () => true, status: () => 201, json: async () => body, text: async () => JSON.stringify(body) };
+}

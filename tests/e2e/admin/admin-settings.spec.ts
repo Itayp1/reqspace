@@ -59,9 +59,9 @@ test('Admin login and dashboard', async ({ page }) => {
 test('clicking a Settings checkbox label toggles it', async ({ page }) => {
   await openAdminTab(page, 'settings');
   await expandAdminSections(page);
-  const box = page.getByTestId('admin-self-registration');
+  const box = page.getByTestId('admin-disable-admin-login');
   const before = await box.isChecked();
-  await page.getByText('2. Self Registration (Local DB Users)').click();
+  await page.getByText('Disable admin password login').click();
   await expect(box).toBeChecked({ checked: !before });
 });
 

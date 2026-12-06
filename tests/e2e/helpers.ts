@@ -1,29 +1,16 @@
 import { expect, type Page, type Locator, type APIRequestContext, request as playwrightRequest } from '@playwright/test';
-import { API_URL } from './fixtures';
+import { API_URL, registerApi } from './fixtures';
 
 /**
  * Registers a fresh account and lands on the app with its personal workspace. Goes through the API
  * (the session cookie lands in the page's context) so the SPA loads once instead of twice and no
- * form is filled; pass fixedEmail when later tests log back in with it; use registerUserUi for tests of the register screen itself.
+ * form is filled; pass fixedEmail when later tests log back in with it.
  */
 export async function registerUser(page: Page, prefix: string, name = 'Test User', fixedEmail?: string): Promise<string> {
   const email = fixedEmail ?? `${prefix}_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
-  const res = await page.request.post('/api/auth/register', { data: { name, email, password: 'password123' } });
+  const res = await registerApi(page.request, { name, email, password: 'password123' });
   expect(res.ok(), `register ${email}: ${res.status()} ${await res.text()}`).toBeTruthy();
   await page.goto('/');
-  await expect(page.getByTestId('workspace-select')).toBeVisible();
-  return email;
-}
-
-/** Registers a fresh account through the register form. */
-export async function registerUserUi(page: Page, prefix: string, name = 'Test User'): Promise<string> {
-  const email = `${prefix}_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
-  await page.goto('/register');
-  await page.getByTestId('register-name').fill(name);
-  await page.getByTestId('register-email').fill(email);
-  await page.getByTestId('register-password').fill('password123');
-  await page.getByTestId('register-submit').click();
-  await expect(page).toHaveURL(/.*\/$/);
   await expect(page.getByTestId('workspace-select')).toBeVisible();
   return email;
 }

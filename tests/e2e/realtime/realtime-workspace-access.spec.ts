@@ -1,4 +1,4 @@
-import { test, expect, API_URL } from '../fixtures';
+import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
 import { io, type Socket } from 'socket.io-client';
 import { registerUser, apiAs, apiAsAdmin, treeNode, selectWorkspace } from '../helpers';
@@ -14,7 +14,7 @@ test.describe('workspace access over the socket', () => {
   async function newUser(prefix: string) {
     const email = `${uniq(prefix)}@example.com`;
     const ctx = await anon();
-    const res = await ctx.post('/api/auth/register', { data: { name: 'QA User', email, password: 'password123' } });
+    const res = await registerApi(ctx, { name: 'QA User', email, password: 'password123' });
     expect(res.status(), 'register').toBe(201);
     const body = await res.json();
     return { ctx, email, id: (body.user?.id ?? body.user?._id) as string };
@@ -278,7 +278,7 @@ test.describe('realtime access changes', () => {
     test('a valid presence:open from a member still reaches the other member socket', async () => {
       const ctx = await anon();
       const email = `sec02_${Date.now()}_${seq++}@example.com`;
-      const reg = await ctx.post('/api/auth/register', { data: { name: 'SEC02 User', email, password: 'password123' } });
+      const reg = await registerApi(ctx, { name: 'SEC02 User', email, password: 'password123' });
       expect(reg.status(), 'register').toBe(201);
       const login = await ctx.post('/api/auth/login', { data: { email, password: 'password123' } });
       expect(login.ok(), 'login').toBeTruthy();
@@ -338,12 +338,11 @@ test.describe('realtime access changes', () => {
   async function newUser(request: any, prefix: string) {
     const email = `${prefix}_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
     const forwarded = { 'X-Forwarded-For': `10.251.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` };
-    const res = await request.post(`${API_URL}/api/auth/register`, {
-      data: { name: prefix, email, password: 'password123' },
-      headers: forwarded,
-    });
+    const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: forwarded });
+    const res = await registerApi(ctx, { name: prefix, email, password: 'password123' });
     expect(res.ok(), `register ${email}: ${res.status()} ${await res.text()}`).toBeTruthy();
-    const cookie = res.headersArray().filter(h => h.name.toLowerCase() === 'set-cookie').map(h => h.value.split(';')[0]).join('; ');
+    const cookie = (await ctx.storageState()).cookies.map(c => `${c.name}=${c.value}`).join('; ');
+    await ctx.dispose();
     const wsRes = await request.get(`${API_URL}/api/workspaces`, { headers: { Cookie: cookie, ...forwarded } });
     const wsId = (await wsRes.json())[0]._id as string;
     return { email, cookie, wsId, forwarded };
