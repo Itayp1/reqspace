@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 
 type Smtp = NonNullable<NonNullable<Awaited<ReturnType<typeof SystemConfigRepository.getConfig>>>['auth']['smtp']>;
@@ -7,7 +9,7 @@ export function smtpReady(smtp?: Partial<Smtp> | null): smtp is Smtp {
   return !!(smtp?.enabled && smtp.host?.trim() && smtp.fromAddress?.trim());
 }
 
-export async function sendMail(smtp: Smtp, mail: { to: string; subject: string; text: string; html?: string }): Promise<void> {
+export async function sendMail(smtp: Smtp, mail: { to: string; subject: string; text: string; html?: string; attachments?: { filename: string; path: string; cid: string }[] }): Promise<void> {
   const nodemailer = await import('nodemailer');
   const port = smtp.port || 587;
   const transporter = nodemailer.createTransport({
@@ -28,10 +30,20 @@ export async function sendMail(smtp: Smtp, mail: { to: string; subject: string; 
 
 const escapeHtml = (v: string) => v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 
+/** The logo travels inside the mail (cid image): a link to the app is unreachable from a mail client when the app is private or on localhost. */
+function logoFile(): string | null {
+  const candidates = [
+    path.resolve(__dirname, '../../../client/dist/reqspace-logo.jpg'), // built: server/dist/utils
+    path.resolve(__dirname, '../../../client/public/reqspace-logo.jpg'), // ts-node: server/src/utils
+  ];
+  return candidates.find((f) => fs.existsSync(f)) || null;
+}
+
 /** Sign-up mail in the look of the app (orange brand colour, logo, card, button); inline styles because mail clients drop <style>. */
 export function signupMail(link: string, origin: string) {
   const safeLink = escapeHtml(link);
-  const logo = escapeHtml(`${origin}/reqspace-logo.jpg`);
+  const logoPath = logoFile();
+  const logo = logoPath ? 'cid:reqspace-logo' : escapeHtml(`${origin}/reqspace-logo.jpg`);
   const subject = 'Finish creating your Reqspace account';
   const text = `Open this link to choose your name and password:\n\n${link}\n\nThe link works for one hour. If you did not ask for it, ignore this email.`;
   const html = `<!doctype html><html><body style="margin:0;padding:0;background:#f9f9f9;">
@@ -57,5 +69,6 @@ The link works for one hour and can be used once.<br>If you did not ask for it, 
 Button not working? Copy this address into your browser:<br><span style="word-break:break-all;color:#6b6b6b;">${safeLink}</span>
 </td></tr>
 </table></td></tr></table></body></html>`;
-  return { subject, text, html };
+  const attachments = logoPath ? [{ filename: 'reqspace-logo.jpg', path: logoPath, cid: 'reqspace-logo' }] : undefined;
+  return { subject, text, html, attachments };
 }
