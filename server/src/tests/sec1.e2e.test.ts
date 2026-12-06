@@ -19,16 +19,32 @@ describe('SEC-1: Self-registered users are not superadmins', () => {
     if (!healthy) throw new Error('Server not healthy');
   }, 35000);
 
-  it('should register a user with isSuperAdmin=false and verify they cannot access admin routes', async () => {
-    const res = await fetch(`${BASE_URL}/api/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'Bob Outsider',
-        email: testEmail,
-        password: 'Password123!'
-      })
+  let adminCookie = '';
+  const setSelfRegistration = async (on: boolean) => {
+    const login = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin', password: 'admin123456' }),
     });
+    adminCookie = login.headers.get('set-cookie')?.split(';')[0] || '';
+    const r = await fetch(`${BASE_URL}/api/admin/config`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ auth: { allowSelfRegistration: on } }),
+    });
+    expect(r.status).toBe(200);
+  };
+  const register = (email: string) => fetch(`${BASE_URL}/api/auth/register`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Bob Outsider', email, password: 'Password123!' }),
+  });
+
+  it('refuses registration while self-registration is off (the default)', async () => {
+    await setSelfRegistration(false);
+    expect((await register(`closed.${uuidv4()}@example.com`)).status).toBe(403);
+  });
+
+  it('should register a user with isSuperAdmin=false and verify they cannot access admin routes', async () => {
+    await setSelfRegistration(true);
+    const res = await register(testEmail);
 
     expect(res.status).toBe(201);
     const body = await res.json() as any;
@@ -42,6 +58,6 @@ describe('SEC-1: Self-registered users are not superadmins', () => {
     
     expect(adminRes.status).toBe(403);
   });
+
+  afterAll(async () => { await setSelfRegistration(false); });
 });
-
-

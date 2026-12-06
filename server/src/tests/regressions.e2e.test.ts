@@ -35,15 +35,15 @@ async function login(email: string, password: string): Promise<string> {
   return res.headers.get('set-cookie')!.split(';')[0];
 }
 
+// Self-registration is closed by default, so users are created the way an admin would:
+// create (single-use password), log in, then replace that password.
 async function register(name: string, email: string): Promise<{ cookie: string; id: string }> {
-  const res = await fetch(`${BASE_URL}/api/auth/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, email, password: 'password123' }),
-  });
-  if (res.status !== 201) throw new Error(`register ${email} -> ${res.status} ${await res.text()}`);
-  const data = await res.json() as Json;
-  return { cookie: res.headers.get('set-cookie')!.split(';')[0], id: data.user.id };
+  const created = await call('POST', '/admin/users', admin, { name, email, password: 'temp-password-1' });
+  if (created.status !== 201) throw new Error(`create ${email} -> ${created.status} ${JSON.stringify(created.data)}`);
+  const first = await login(email, 'temp-password-1');
+  const changed = await call('POST', '/auth/change-password', first, { newPassword: 'password123' });
+  if (changed.status !== 200) throw new Error(`change-password ${email} -> ${changed.status}`);
+  return { cookie: await login(email, 'password123'), id: created.data.user?.id ?? created.data._id ?? created.data.id };
 }
 
 const ts = Date.now();
