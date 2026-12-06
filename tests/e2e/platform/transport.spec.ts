@@ -48,6 +48,13 @@ test.describe('proxy transport', () => {
   };
 
   async function setProxy(page: any, on: boolean, url = 'http://127.0.0.1:8080', verifySsl = false) {
+    // Settings are saved to the server asynchronously and win over the local copy on reload,
+    // so wait for the save that carries the final state before reloading.
+    const saved = page.waitForResponse((r: any) => {
+      if (r.request().method() !== 'PUT' || !r.url().includes('/auth/settings')) return false;
+      const body = r.request().postData() || '';
+      return body.includes(`"proxyEnabled":${on}`) && (!on || body.includes(`"proxyUrl":${JSON.stringify(url)}`));
+    });
     await page.getByTestId('settings-btn').click();
     if (verifySsl) await page.locator('#verifySsl').check();
     const cb = page.getByTestId('proxy-enable-checkbox');
@@ -57,6 +64,7 @@ test.describe('proxy transport', () => {
     } else {
       await cb.uncheck();
     }
+    await saved;
     await page.reload(); // settings persist; also closes the modal
   }
 
