@@ -1,6 +1,6 @@
 {
   "name": "reqspace",
-  "version": "1.7.62",
+  "version": "1.7.63",
   "description": "reqSpace Desktop App",
   "main": "main.js",
   "scripts": {
@@ -53,10 +53,16 @@
       }
     ],
     "win": {
-      "target": ["nsis", "portable"]
+      "target": [
+        "nsis",
+        "portable"
+      ]
     },
     "mac": {
-      "target": ["dmg", "zip"],
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.png"
     },
