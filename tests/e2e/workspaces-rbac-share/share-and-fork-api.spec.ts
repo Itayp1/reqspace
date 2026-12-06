@@ -1,7 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from '../fixtures';
 import { apiAsAdmin } from '../helpers';
-import { makeUser, newCtx } from './invite-helpers';
-
+import { makeUser, newCtx, makeWorkspace } from './invite-helpers';
 test.describe('Share links and forks (API + share page)', () => {
   // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
   test.use({ allowFpErrors: [/server-auth|status code 40[013]|Error parsing data file/] });
@@ -121,3 +120,143 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(res.status(), await res.text()).toBe(201);
   });
 });
+
+// ── SEC05 (moved from sec-sec05.spec.ts) ──
+{
+  const idOf = (o: any) => (o.id ?? o._id) as string;
+  let seq = 0;
+  const uniq = (p: string) => `${p}_${Date.now()}_${seq++}_${Math.floor(Math.random() * 1e5)}`;
+
+  async function personalWs(ctx: APIRequestContext): Promise<string> {
+    const list = await (await ctx.get('/api/workspaces')).json();
+    return idOf(list.find((w: any) => w.isPersonal));
+  }
+
+  async function forkRequestsText(ctx: APIRequestContext, forkColId: string): Promise<string> {
+    return (await ctx.get(`/api/collections/${forkColId}/requests`)).text();
+  }
+
+  test.describe('SEC05: a fork stops syncing once its owner lost access to the source', () => {
+    test('a removed fork owner gets no new source requests, while a source request reaches the fork before removal', async () => {
+      const owner = await makeUser('sec05own');
+      const forker = await makeUser('sec05fork');
+      const sharedWs = await makeWorkspace(owner.ctx, uniq('sec05 shared'));
+      const forkerWs = await personalWs(forker.ctx);
+
+      const col = await (await owner.ctx.post(`/api/workspaces/${sharedWs}/collections`, { data: { name: uniq('src') } })).json();
+      const colId = idOf(col);
+
+      // The forker becomes a viewer of the shared workspace, then forks it into their own personal one.
+      const invited = await owner.ctx.post(`/api/workspaces/${sharedWs}/members`, { data: { email: forker.email, role: 'viewer' } });
+      expect(invited.ok(), await invited.text()).toBeTruthy();
+      const fork = await forker.ctx.post(`/api/collections/${colId}/fork`, { data: { targetWorkspaceId: forkerWs, name: uniq('fork') } });
+      expect(fork.status(), await fork.text()).toBe(201);
+      const forkColId = idOf((await fork.json()).fork.collection);
+
+      // Legit case: while the forker still has access, a new source request reaches the fork.
+      const legitName = uniq('legit');
+      const r1 = await owner.ctx.post(`/api/collections/${colId}/requests`, { data: { method: 'GET', name: legitName, url: 'http://x.test/legit' } });
+      expect(r1.ok(), await r1.text()).toBeTruthy();
+      await expect.poll(() => forkRequestsText(forker.ctx, forkColId), { timeout: 15000 }).toContain(legitName);
+
+      // The owner removes the forker from the shared workspace.
+      const removed = await owner.ctx.delete(`/api/workspaces/${sharedWs}/members/${forker.id}`);
+      expect(removed.ok(), await removed.text()).toBeTruthy();
+
+      // A new source request carrying a token must not be synced into the fork any more.
+      const token = uniq('SEC05TOKEN');
+      const r2 = await owner.ctx.post(`/api/collections/${colId}/requests`, {
+        data: { method: 'GET', name: uniq('secret'), url: `http://x.test/secret?access_token=${token}` },
+      });
+      expect(r2.ok(), await r2.text()).toBeTruthy();
+      await new Promise(r => setTimeout(r, 4000));
+
+      expect(await forkRequestsText(forker.ctx, forkColId)).not.toContain(token);
+    });
+  });
+}
+
+// ── SEC06 (moved from sec-sec06.spec.ts) ──
+{
+  // SEC06: forking a collection with copyEnvironmentId copied the source
+  // environment's variables raw, so a viewer of the source workspace received
+  // the secret values in the fork they own.
+  test.describe('SEC06: fork with an environment masks secrets for viewers', () => {
+    const idOf = (o: any) => (o.id ?? o._id) as string;
+
+    const VARIABLES = [
+      { key: 'API_TOKEN', initialValue: 'SEC06SECRET', currentValue: 'SEC06SECRET', isSecret: true, enabled: true },
+      { key: 'BASE_URL', initialValue: 'https://plain.test', currentValue: 'https://plain.test', isSecret: false, enabled: true },
+    ];
+
+    /** Owner of a team workspace with one collection, one environment, and a viewer and personal workspace of their own. */
+    async function setup(prefix: string) {
+      const owner = await makeUser(`${prefix}o`);
+      const viewer = await makeUser(`${prefix}v`);
+      const wsId = idOf(await (await owner.ctx.post('/api/workspaces', { data: { name: `SEC06 ${prefix} ${Date.now()}` } })).json());
+      const addViewer = await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } });
+      expect(addViewer.status(), await addViewer.text()).toBe(201);
+
+      const colRes = await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'SEC06 source' } });
+      expect(colRes.ok(), await colRes.text()).toBeTruthy();
+      const colId = idOf(await colRes.json());
+
+      const envRes = await owner.ctx.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'SEC06 env', variables: VARIABLES } });
+      expect(envRes.ok(), await envRes.text()).toBeTruthy();
+      const envId = idOf(await envRes.json());
+
+      const wsList = await (await viewer.ctx.get('/api/workspaces')).json();
+      const viewerPersonalId = idOf(wsList.find((w: any) => w.isPersonal));
+      return { owner, viewer, wsId, colId, envId, viewerPersonalId };
+    }
+
+    /** Reads the environment copy created by the fork, from the target workspace. */
+    async function forkedEnvVariables(ctx: APIRequestContext, wsId: string) {
+      const envs = await (await ctx.get(`/api/workspaces/${wsId}/environments`)).json();
+      const copy = envs.find((e: any) => e.name === 'SEC06 env (Fork)');
+      expect(copy, 'environment copy exists in the fork target').toBeTruthy();
+      return copy.variables as Array<Record<string, any>>;
+    }
+
+    test('a viewer who forks with an environment gets empty secret values, not the stored secret', async () => {
+      const { viewer, colId, envId, viewerPersonalId } = await setup('sec06a');
+      const res = await viewer.ctx.post(`/api/collections/${colId}/fork`, {
+        data: { targetWorkspaceId: viewerPersonalId, name: 'SEC06 viewer fork', copyEnvironmentId: envId },
+      });
+      expect(res.status(), await res.text()).toBe(201);
+
+      const vars = await forkedEnvVariables(viewer.ctx, viewerPersonalId);
+      const secret = vars.find((v) => v.key === 'API_TOKEN');
+      expect(secret, 'secret variable is still listed').toBeTruthy();
+      for (const f of ['initialValue', 'currentValue']) expect(secret![f], f).toBe('');
+      expect(JSON.stringify(vars)).not.toContain('SEC06SECRET');
+    });
+
+    test('a viewer who forks with an environment still gets the non-secret values', async () => {
+      const { viewer, colId, envId, viewerPersonalId } = await setup('sec06b');
+      const res = await viewer.ctx.post(`/api/collections/${colId}/fork`, {
+        data: { targetWorkspaceId: viewerPersonalId, name: 'SEC06 viewer plain', copyEnvironmentId: envId },
+      });
+      expect(res.status(), await res.text()).toBe(201);
+
+      const vars = await forkedEnvVariables(viewer.ctx, viewerPersonalId);
+      const plain = vars.find((v) => v.key === 'BASE_URL');
+      expect(plain?.initialValue).toBe('https://plain.test');
+      expect(plain?.currentValue).toBe('https://plain.test');
+    });
+
+    test('the owner of the source workspace keeps the secret values in the fork', async () => {
+      const { owner, colId, envId } = await setup('sec06c');
+      const personal = idOf((await (await owner.ctx.get('/api/workspaces')).json()).find((w: any) => w.isPersonal));
+      const res = await owner.ctx.post(`/api/collections/${colId}/fork`, {
+        data: { targetWorkspaceId: personal, name: 'SEC06 owner fork', copyEnvironmentId: envId },
+      });
+      expect(res.status(), await res.text()).toBe(201);
+
+      const vars = await forkedEnvVariables(owner.ctx, personal);
+      const secret = vars.find((v) => v.key === 'API_TOKEN');
+      expect(secret?.initialValue).toBe('SEC06SECRET');
+      expect(secret?.currentValue).toBe('SEC06SECRET');
+    });
+  });
+}
