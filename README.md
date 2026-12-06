@@ -274,7 +274,7 @@ These are **not** environment variables. They live in the `system_config` row (`
 | `auth.googleOAuth.clientId` | Google OAuth application id |
 | `auth.googleOAuth.clientSecret` | Google OAuth application secret |
 | `auth.githubOAuth.clientId` / `clientSecret` | GitHub OAuth app credentials (redirect `<origin>/auth/github/callback`) |
-| `auth.microsoftOAuth.clientId` / `clientSecret` / `tenantId` | Microsoft Azure / Entra ID app registration (redirect `<origin>/auth/microsoft/callback`; scopes `openid email profile`) |
+| `auth.microsoftOAuth.clientId` / `clientSecret` / `tenantId` / `requireVerifiedEmail` | Microsoft Azure / Entra ID app registration (redirect `<origin>/auth/microsoft/callback`; scopes `openid email profile`). With `common`/`organizations`/`consumers`, work and school accounts need the `xms_edov` optional claim on the ID token while `requireVerifiedEmail` is on (default); or set a specific tenant |
 | `auth.customOAuth.*` | Any standard OAuth2/OIDC provider (Keycloak, Okta, Authentik, ...): `name` (button label), `clientId`, `clientSecret`, `authorizeUrl`, `tokenUrl`, `userinfoUrl` (must return a verified `email`), `scope`. Redirect `<origin>/auth/custom/callback` |
 | `auth.smtp.user` | SMTP account |
 | `auth.smtp.pass` | SMTP password |

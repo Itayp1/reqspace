@@ -16,6 +16,8 @@ export interface OAuthProviderConfig {
   redirectHost?: string;
   /** Microsoft only: tenant GUID/domain, or common | organizations | consumers. */
   tenantId?: string;
+  /** Microsoft only: on common/organizations/consumers accept an email only when Entra marks it verified (xms_edov claim). Default true. */
+  requireVerifiedEmail?: boolean;
   /** Custom only: any standard OAuth2 / OIDC authorization-code provider (Keycloak, Okta, Authentik, ...). */
   name?: string;
   authorizeUrl?: string;
@@ -169,8 +171,8 @@ export async function fetchIdentity(
   // so accept it only when Microsoft marks it verified or the account is a personal Microsoft account.
   const multiTenant = ['common', 'organizations', 'consumers'].includes(tenant);
   const verified = claims.xms_edov === true || claims.xms_edov === 'true' || claims.xms_edov === 1;
-  if (multiTenant && !verified && claims.tid !== PERSONAL_MICROSOFT_TID) {
-    throw new Error('email not verified (add the xms_edov optional claim, or set a specific tenant)');
+  if (multiTenant && cfg.requireVerifiedEmail !== false && !verified && claims.tid !== PERSONAL_MICROSOFT_TID) {
+    throw new Error('email not verified (in Azure add the xms_edov optional claim to the ID token, set a specific Tenant ID, or turn off "Require verified email" in Admin)');
   }
   return { email, name: claims.name };
 }

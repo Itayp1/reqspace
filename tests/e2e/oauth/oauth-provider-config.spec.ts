@@ -28,6 +28,9 @@ test.describe('OAuth providers (GitHub, Microsoft) config', () => {
       expect(cfg.auth.githubOAuth.clientId).toBe('gh-client');
       expect(cfg.auth.githubOAuth.clientSecret).not.toBe('gh-secret');
       expect(cfg.auth.microsoftOAuth.tenantId).toBe('contoso.onmicrosoft.com');
+      expect(cfg.auth.microsoftOAuth.requireVerifiedEmail).toBeUndefined(); // unset means on
+      expect((await admin.put('/api/admin/config', { data: { auth: { microsoftOAuth: { requireVerifiedEmail: false } } } })).ok()).toBeTruthy();
+      expect((await (await admin.get('/api/admin/config')).json()).auth.microsoftOAuth.requireVerifiedEmail).toBe(false);
       expect(cfg.auth.microsoftOAuth.clientSecret).not.toBe('ms-secret');
       expect(cfg.auth.headerName).toBeUndefined();
       expect(cfg.auth.mode).toBeUndefined();

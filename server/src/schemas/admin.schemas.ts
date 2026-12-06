@@ -51,6 +51,7 @@ export const updateConfigSchema = z.object({
     }).optional(),
     microsoftOAuth: oauthProviderSchema.extend({
       tenantId: z.string().regex(/^[A-Za-z0-9.-]*$/, 'Invalid tenant').optional(),
+      requireVerifiedEmail: z.boolean().optional(),
     }).optional(),
     smtp: z.object({
       enabled: z.boolean().optional(),

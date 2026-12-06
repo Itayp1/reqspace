@@ -35,6 +35,19 @@ describe('SEC14 Microsoft sign-in email trust', () => {
     expect(id.email).toBe('me@outlook.com');
   });
 
+  it('accepts an unverified email on common when the admin turned requireVerifiedEmail off', async () => {
+    const id_token = 'h.' + Buffer.from(JSON.stringify({ aud: 'cid', email: 'c@corp.com', tid: FOREIGN_TID })).toString('base64url') + '.s';
+    const realFetch = global.fetch;
+    global.fetch = jest.fn(async () => ({ json: async () => ({ id_token }) })) as any;
+    try {
+      const cfg = { enabled: true, clientId: 'cid', clientSecret: 's', tenantId: 'common' };
+      await expect(fetchIdentity('microsoft', cfg, 'code', 'http://x/cb')).rejects.toThrow('email not verified');
+      expect((await fetchIdentity('microsoft', { ...cfg, requireVerifiedEmail: false }, 'code', 'http://x/cb')).email).toBe('c@corp.com');
+    } finally {
+      global.fetch = realFetch;
+    }
+  });
+
   it('accepts any email from a specific tenant without xms_edov', async () => {
     const id = await microsoftIdentity(FOREIGN_TID, { email: 'b@corp.com', tid: FOREIGN_TID });
     expect(id.email).toBe('b@corp.com');

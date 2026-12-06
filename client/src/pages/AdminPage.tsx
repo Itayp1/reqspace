@@ -579,6 +579,12 @@ export default function AdminPage() {
                             <div>
                               <label className="block text-xs mb-1 text-text-muted">Tenant ID (or common / organizations / consumers)</label>
                               <input autoComplete="off" data-testid="admin-microsoft-tenant-id" type="text" value={p.tenantId || ''} onChange={e => setP({ tenantId: e.target.value })} className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="common" />
+                              <div className="flex items-start gap-2 mt-3">
+                                <input autoComplete="off" id="admin-microsoft-require-verified" data-testid="admin-microsoft-require-verified" type="checkbox" className="mt-0.5" checked={p.requireVerifiedEmail !== false} onChange={e => setP({ requireVerifiedEmail: e.target.checked })} />
+                                <label htmlFor="admin-microsoft-require-verified" className="text-xs text-text-muted">
+                                  Require verified email (xms_edov=true). Applies to common / organizations / consumers: work and school accounts sign in only if the <code>xms_edov</code> optional claim is added to the ID token in Azure. Turn off only if you trust every Microsoft tenant, because an admin of any tenant could then sign in as any of your users by email. A specific Tenant ID is not affected.
+                                </label>
+                              </div>
                             </div>
                           )}
                         </div>

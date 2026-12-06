@@ -180,6 +180,31 @@ test.describe('Admin settings that change the saved config', () => {
     await revert;
   });
 
+  test('[SEC14] Microsoft "Require verified email (xms_edov)" is on by default and the choice persists', async ({ page }) => {
+    await openAdminTab(page, 'settings');
+    await expandAdminSections(page);
+    const ms = page.getByTestId('admin-microsoft-enabled');
+    if (!(await ms.isChecked())) await ms.check();
+    const box = page.getByTestId('admin-microsoft-require-verified');
+    await expect(box).toBeChecked();
+    await box.uncheck();
+    const save = page.waitForResponse(r => r.url().includes('/admin/config') && r.request().method() === 'PUT');
+    await page.getByTestId('admin-save-config').click();
+    expect((await save).status()).toBe(200);
+
+    await page.reload();
+    await page.getByTestId('admin-tab-settings').click();
+    await expandAdminSections(page);
+    await expect(page.getByTestId('admin-microsoft-require-verified')).not.toBeChecked();
+
+    // Leave the shared server as found: back on, Microsoft off.
+    await page.getByTestId('admin-microsoft-require-verified').check();
+    await page.getByTestId('admin-microsoft-enabled').uncheck();
+    const revert = page.waitForResponse(r => r.url().includes('/admin/config') && r.request().method() === 'PUT');
+    await page.getByTestId('admin-save-config').click();
+    await revert;
+  });
+
   test('[Q8.1] System Settings has max-records and retention-days fields that persist', async ({ page }) => {
     const admin = await apiAsAdmin();
     const before = await (await admin.get('/api/admin/config')).json();
