@@ -65,3 +65,20 @@ describe('secrets — environment checks', () => {
     expect(() => load().checkEnvSecrets()).not.toThrow();
   });
 });
+
+describe('NODE_ENV default (loadEnv)', () => {
+  const { defaultNodeEnv } = require('../loadEnv') as typeof import('../loadEnv');
+
+  it('is production when NODE_ENV is not set', () => {
+    expect(defaultNodeEnv({})).toBe('production');
+  });
+
+  it('is development only under ts-node-dev (pnpm dev)', () => {
+    expect(defaultNodeEnv({ TS_NODE_DEV: 'true' })).toBe('development');
+  });
+
+  it('keeps an explicit NODE_ENV from the environment', () => {
+    expect(defaultNodeEnv({ NODE_ENV: 'test' })).toBe('test');
+    expect(defaultNodeEnv({ NODE_ENV: 'production', TS_NODE_DEV: 'true' })).toBe('production');
+  });
+});

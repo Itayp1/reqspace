@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../loadEnv';
 import { getDbConfig } from './dbConfig';
 import { connectDb } from './connect';
 import { recordError } from '../utils/errorReporter';

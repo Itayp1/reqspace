@@ -100,17 +100,18 @@ pm2 list               # what's running
 > **If you change code, the build must run before PM2 can serve it.** The server hosts the client bundle,
 > so an un-built client means PM2 keeps serving the previous one.
 
-### Manual build
+### Without Docker (git clone + npm)
 
 ```bash
-cd client && pnpm install && pnpm run build     # → client/dist
-cd ../server && pnpm install && pnpm run build  # → server/dist  (TypeScript)
-
-# Run it (server/.env must be configured)
-NODE_ENV=production node dist/index.js
+git clone <repo> && cd reqspace
+npm run setup    # pnpm install + build, server and client
+npm run start    # serves API and client on :3005
 ```
 
-The server serves the client bundle as well, so the two run as a single unit.
+Needs Node and pnpm (`corepack enable`). Variables come from the process environment (pm2, shell,
+systemd); `server/.env` only fills the ones that are not already set, and is optional. To run it
+under pm2 instead: `pm2 start dist/index.js --name reqspace --cwd server`. The Electron desktop app
+is `npm run start:desktop`.
 
 ### Docker
 
@@ -263,7 +264,7 @@ Set in a `.env` file in the directory the server starts from (gitignored; `serve
 
 | Variable | Purpose | Notes |
 |---|---|---|
-| `NODE_ENV` | `production` enables production behaviour (secure cookies, CORS off, generic error messages) | Set to `production` in the Dockerfile and ConfigMap |
+| `NODE_ENV` | `production` enables production behaviour (secure cookies, CORS off, generic error messages) | Default: `production`. Only `pnpm dev` (ts-node-dev) defaults to `development`; tests set `test` |
 | `PORT` | API listen port | Default `3005` |
 | `CLIENT_DIST_PATH` | Built client to serve | Relative to `server/`; default `../client/dist` |
 | `MAX_BODY_SIZE` | Max JSON/form body size | Default `5mb` |

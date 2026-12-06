@@ -1,3 +1,4 @@
+import './loadEnv';
 import 'express-async-errors';
 import express from 'express';
 import http from 'http';
@@ -11,10 +12,7 @@ import compression from 'compression';
 import path from 'path';
 import { zipDirectory, zipFiles } from './utils/zipDir';
 import { loadOrCreateKey, zipToCrx } from './utils/crx';
-import dotenv from 'dotenv';
 import jwt from 'jsonwebtoken';
-
-dotenv.config();
 
 import authRouter from './routes/auth';
 import workspacesRouter from './routes/workspaces';
