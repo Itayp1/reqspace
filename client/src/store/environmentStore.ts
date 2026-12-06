@@ -44,7 +44,7 @@ function selectionKey(workspaceId: string | null): string | null {
   return base && workspaceId ? `${base}:${workspaceId}` : null;
 }
 
-export const useEnvironmentStore = create<EnvironmentStore>((set) => ({
+export const useEnvironmentStore = create<EnvironmentStore>((set, get) => ({
   environments: [],
   activeEnvironmentId: null,
   globalEnvironment: null,
@@ -62,6 +62,10 @@ export const useEnvironmentStore = create<EnvironmentStore>((set) => ({
     }
   },
   restoreActiveEnvironment: (workspaceId, envs) => {
+    // A pick made from the cached list before this restore ran (first load or just after a
+    // workspace switch) belongs to this workspace if the env is in its list. Keep it instead
+    // of resetting to "No Environment"; ids are unique across workspaces.
+    const picked = get().activeEnvironmentId;
     selectionWorkspaceId = workspaceId;
     let saved: string | null = null;
     try {
@@ -70,7 +74,9 @@ export const useEnvironmentStore = create<EnvironmentStore>((set) => ({
     } catch {
       // ignore
     }
-    set({ activeEnvironmentId: saved && envs.some((e) => e._id === saved) ? saved : null });
+    const exists = (id: string | null) => !!id && envs.some((e) => e._id === id);
+    if (exists(picked)) get().setActiveEnvironmentId(picked);
+    else set({ activeEnvironmentId: exists(saved) ? saved : null });
   },
   setGlobalEnvironment: (globalEnvironment) => set({ globalEnvironment }),
   setUserProfileVariables: (userProfileVariables) => set({ userProfileVariables }),
