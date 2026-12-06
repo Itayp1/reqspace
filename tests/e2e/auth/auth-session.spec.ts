@@ -229,6 +229,33 @@ test.describe('A5.6 forced password change enforced server-side', () => {
   });
 });
 
+test.describe('FORCEPW1 first login with a forced password change', () => {
+  // The server refuses data calls with 403 until the password is changed; those refusals are expected here.
+  test.use({ allowFpErrors: [/server-auth|status code 403/] });
+
+  test('shows only the change-password dialog, no wall of "Password change required" toasts', async ({ page }) => {
+    const admin = await apiAsAdmin();
+    const email = `${uniq('fpw1')}@example.com`;
+    const created = await admin.post('/api/admin/users', { data: { name: 'Forced UI', email, password: 'password123' } });
+    expect(created.ok(), `admin create user: ${created.status()}`).toBeTruthy();
+
+    // A toast lives only 5 s, so record every one that ever shows up instead of looking once at the end.
+    await page.addInitScript(() => {
+      (window as any).__errorToasts = 0;
+      new MutationObserver(() => {
+        document.querySelectorAll('[data-testid="toast-error"]:not([data-seen])').forEach((el) => { el.setAttribute('data-seen', '1'); (window as any).__errorToasts++; });
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await page.goto('/login');
+    await page.getByTestId('login-email').fill(email);
+    await page.getByTestId('login-password').fill('password123');
+    await page.getByTestId('login-submit').click();
+    await expect(page.getByTestId('new-password-input')).toBeVisible({ timeout: 15000 });
+    await page.waitForLoadState('networkidle');
+    expect(await page.evaluate(() => (window as any).__errorToasts)).toBe(0);
+  });
+});
+
 test.describe('A — auth & accounts (UI / sockets)', () => {
   test.use({ allowFpErrors: [/Network Error/] });
 

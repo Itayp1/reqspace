@@ -23,6 +23,9 @@ api.interceptors.response.use(
   (error) => {
     const status = error.response?.status;
     const url = pathOnly(error.config ? api.getUri(error.config) : '');
+    // While a password change is forced, every data call is refused on purpose and the change-password dialog
+    // already explains why; a toast (and a fault record) per call is just noise.
+    if (status === 403 && error.response?.data?.code === 'PASSWORD_CHANGE_REQUIRED') return Promise.reject(error);
     // 401 from the session probe / login attempt is normal for a signed-out visitor; every other
     // 401/403 means the session or a permission is wrong and is worth a record.
     if ((status === 401 || status === 403) && !/^\/api\/(auth\/(me|login|logout)|errors)$/.test(url)) {
