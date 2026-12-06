@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const createShareSchema = z.object({
-  expiresInDays: z.number().nullable().optional()
+  expiresInDays: z.number().int().min(1).max(365).nullable().optional()
 }).strict();
 
 export const forkShareSchema = z.object({

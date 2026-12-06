@@ -67,4 +67,9 @@ describe('sandbox worker', () => {
     expect(r.requestMods.headers).toEqual({ 'X-Stay': '2' });
     expect(r.testResults).toEqual([{ name: 't', passed: true }]);
   });
+  it('gives scripts no network access (fetch, XHR, WebSocket, importScripts) even through globalThis', async () => {
+    const r = await run(`console.log(typeof fetch, typeof self.fetch, typeof globalThis.fetch, typeof XMLHttpRequest, typeof WebSocket, typeof importScripts);`);
+    expect(r.type).toBe('result');
+    expect(r.consoleLines[0].args).toEqual(['undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined']);
+  });
 });

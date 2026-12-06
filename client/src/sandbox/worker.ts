@@ -7,6 +7,17 @@ import * as uuidLib from 'uuid';
 import { buildRequest, buildResponse, requestMods } from './pmApi';
 import { resolveDynamicVars } from '../utils/dynamicVars';
 
+// Untrusted scripts (imported collections) run here, same-origin with the app: take away every way to reach the
+// network, on the global and on its prototypes, so a script cannot call /api with the user's cookie or exfiltrate data.
+// Requests go through pm.sendRequest, which the host performs.
+for (let o: any = self; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
+  for (const k of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts', 'indexedDB', 'caches', 'BroadcastChannel', 'Worker', 'SharedWorker']) {
+    if (Object.prototype.hasOwnProperty.call(o, k)) {
+      try { Object.defineProperty(o, k, { value: undefined, writable: false, configurable: false }); } catch { /* non-configurable: nothing more to do */ }
+    }
+  }
+}
+
 const MAX_LOG_LEN = 10000;
 
 // Console arguments are turned into strings inside the worker: Symbols,

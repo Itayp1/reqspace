@@ -124,9 +124,10 @@ router.get('/collection/:id/links', authenticate, async (req: AuthRequest, res: 
   if (!collection) {
     return res.status(404).json({ message: 'Collection not found' });
   }
+  let workspaceRole: string | null | undefined;
   if (!req.user!.isSuperAdmin) {
-    const role = await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId));
-    if (!role || role === 'viewer') {
+    workspaceRole = await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId));
+    if (!workspaceRole || workspaceRole === 'viewer') {
       return res.status(403).json({ message: 'Editor role required in this workspace to manage share links' });
     }
   }
@@ -139,7 +140,7 @@ router.get('/collection/:id/links', authenticate, async (req: AuthRequest, res: 
       url: '/share/' + l.shortId,
       expiresAt: l.expiresAt,
       createdAt: l.createdAt,
-      canRevoke: req.user!.isSuperAdmin || String(l.createdBy) === String(req.user!._id),
+      canRevoke: req.user!.isSuperAdmin || String(l.createdBy) === String(req.user!._id) || workspaceRole === 'owner',
     })));
 });
 
@@ -197,7 +198,9 @@ router.delete('/:shortId', authenticate, async (req: AuthRequest, res: Response)
     return res.status(404).json({ message: 'Link not found' });
   }
   if (!req.user!.isSuperAdmin && String(link.createdBy) !== String(req.user!._id)) {
-    return res.status(403).json({ message: 'Only the creator can revoke this link' });
+    const col = await SqlCollection.findByPk(link.collectionId);
+    const role = col ? await getUserWorkspaceRole(String(req.user!._id), String(col.workspaceId)) : null;
+    if (role !== 'owner') return res.status(403).json({ message: 'Only the creator or a workspace owner can revoke this link' });
   }
   await link.destroy();
   return res.status(200).json({ message: 'Link revoked' });

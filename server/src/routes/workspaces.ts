@@ -17,7 +17,7 @@ import { AuditLogRepository, logAudit } from '../repositories/AuditLogRepository
 import { workspaceRoleCache } from '../utils/cache';
 import { isValidId } from '../utils/ids';
 import { noteRouteError } from '../utils/errorReporter';
-import { emitToWorkspace, emitToUser, revokeWorkspaceAccess } from '../socketUtils';
+import { emitToWorkspace, emitToUser, revokeWorkspaceAccess, dropNonMemberSockets } from '../socketUtils';
 
 const router = Router();
 router.use(authenticate);
@@ -78,7 +78,11 @@ router.get('/:id', requireWorkspaceRole('viewer'), async (req: AuthRequest, res:
   // Pending invite emails were typed by an owner; only owners see them.
   const isOwner = req.user!.isSuperAdmin || (req as AuthRequest & { workspaceRole?: UserRole }).workspaceRole === 'owner';
   const invites = isOwner ? await WorkspaceRepository.listInvites(req.params.id) : [];
-  return res.json({ ...workspace, members: await enrichMembers(workspace.members), invites });
+  // Member emails are for members only: a public workspace is readable by everyone, but not its roster's contact details.
+  const isMember = req.user!.isSuperAdmin || workspace.members.some(m => String(m.userId) === String(req.user!._id));
+  const members = await enrichMembers(workspace.members);
+  if (!isMember) for (const m of members) if (m.userId && typeof m.userId === 'object') delete (m.userId as { email?: string }).email;
+  return res.json({ ...workspace, members, invites });
 });
 
 router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
@@ -121,6 +125,7 @@ router.put('/:id', validate(schemas.updateWorkspaceSchema), requireWorkspaceRole
   if (!workspace) return res.status(404).json({ message: 'Workspace not found' });
   // Public visibility changes who may access the workspace — drop cached roles.
   if (patch.isPublic !== undefined) workspaceRoleCache.deleteBySuffix(`:${req.params.id}`);
+  if (patch.isPublic === false) await dropNonMemberSockets(req.params.id, workspace.members.map(m => String(m.userId)));
   logAudit(String(req.user!._id), 'workspace.update', {
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip, details: patch,
   });

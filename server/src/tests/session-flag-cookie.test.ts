@@ -1,5 +1,6 @@
 import { Response } from 'express';
-import { setCookieToken, clearAuthCookie, SESSION_FLAG_COOKIE } from '../middleware/auth';
+import { setCookieToken, clearAuthCookie, SESSION_FLAG_COOKIE, authenticate } from '../middleware/auth';
+import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 
 function mockRes() {
   const res = { cookie: jest.fn(), clearCookie: jest.fn() };
@@ -34,5 +35,21 @@ describe('session flag cookie', () => {
     expect(calls.map(([name]) => name).sort()).toEqual(['token', SESSION_FLAG_COOKIE].sort());
     expect(calls.find(([n]) => n === 'token')![1].httpOnly).toBe(true);
     expect(calls.find(([n]) => n === SESSION_FLAG_COOKIE)![1].httpOnly).toBe(false);
+  });
+
+  it('offline mode refuses a loopback request whose Host is not local (DNS rebinding)', async () => {
+    jest.spyOn(SystemConfigRepository, 'getConfig').mockResolvedValue(null as any);
+    process.argv.push('--offline');
+    try {
+      const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+      const next = jest.fn();
+      const req = (host: string) => ({ socket: { remoteAddress: '127.0.0.1' }, headers: { host }, cookies: {} }) as any;
+      await authenticate(req('evil.example:3005'), res as any, next);
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(next).not.toHaveBeenCalled();
+    } finally {
+      process.argv.splice(process.argv.indexOf('--offline'), 1);
+      jest.restoreAllMocks();
+    }
   });
 });

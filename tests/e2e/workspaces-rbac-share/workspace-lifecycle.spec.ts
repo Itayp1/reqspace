@@ -121,4 +121,14 @@ test.describe('Workspace API rules', () => {
     const arr: any[] = Array.isArray(list) ? list : list.workspaces;
     expect(arr.some((w) => (w.id ?? w._id) === id)).toBe(true);
   });
+  test('[SEC-IDOR2] a non-member of a public workspace does not see member emails', async () => {
+    const owner = await makeUser('i2o');
+    const ws = await (await owner.ctx.post('/api/workspaces', { data: { name: `pub_${Date.now()}`, isPublic: true } })).json();
+    const id = ws.id ?? ws._id;
+    const outsider = await makeUser('i2x');
+    const asOutsider = await (await outsider.ctx.get(`/api/workspaces/${id}`)).json();
+    expect(JSON.stringify(asOutsider.members)).not.toContain(owner.email);
+    const asOwner = await (await owner.ctx.get(`/api/workspaces/${id}`)).json();
+    expect(JSON.stringify(asOwner.members)).toContain(owner.email);
+  });
 });

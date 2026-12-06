@@ -78,6 +78,21 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(JSON.stringify(await res.json())).toContain(id);
   });
 
+  test('[SEC-SHARE1] a workspace owner can revoke a link made by an editor, and absurd expiry is rejected', async () => {
+    const owner = await newUser('sh1o');
+    const editor = await newUser('sh1e');
+    const wsId = await makeWorkspace(owner.ctx);
+    expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: editor.email, role: 'editor' } })).status()).toBe(201);
+    await editor.ctx.get('/api/workspaces'); // pending invite becomes a membership on the invitee's next request
+    const { colId } = await mkCollection(owner.ctx, wsId, 'Shared');
+    const id = await share(editor.ctx, colId);
+    const bad = await editor.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 1e9 } });
+    expect(bad.status()).toBe(400);
+    const links = await (await owner.ctx.get(`/api/share/collection/${colId}/links`)).json();
+    expect(links.find((l: any) => l.shortId === id)?.canRevoke).toBe(true);
+    expect((await owner.ctx.delete(`/api/share/${id}`)).status()).toBe(200);
+  });
+
   test('[M1.7] invalid share ids (NUL byte, long, SQLi, traversal) answer 404, never 500', async () => {
     const a = await newCtx();
     for (const bad of ['%00', 'a'.repeat(1000), '%27%20OR%201=1--', '%2e%2e%2fadmin', 'zz%00zz']) {

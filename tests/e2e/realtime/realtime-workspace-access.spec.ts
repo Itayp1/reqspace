@@ -133,6 +133,25 @@ test.describe('workspace access over the socket', () => {
       }
     });
 
+    test('[SEC-IDOR1] making a public workspace private drops sockets of non-members', async () => {
+      const owner = await newUser('i1o');
+      const outsider = await newUser('i1x');
+      const wsId = idOf(await (await owner.ctx.post('/api/workspaces', { data: { name: uniq('pub'), isPublic: true } })).json());
+      const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
+      const sock = await connectSocket(await cookieFor(outsider.email), wsId);
+      try {
+        const got: string[] = [];
+        sock.on('request:created', () => got.push('request:created'));
+        expect((await owner.ctx.put(`/api/workspaces/${wsId}`, { data: { isPublic: false } })).ok()).toBeTruthy();
+        await new Promise(r => setTimeout(r, 500));
+        expect((await owner.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'after-private', method: 'GET', url: 'https://x.test' } })).ok()).toBeTruthy();
+        await new Promise(r => setTimeout(r, 1000));
+        expect(got).toEqual([]);
+      } finally {
+        sock.close();
+      }
+    });
+
     test('[SEC12] a logged-out token opens no socket, and its live socket is dropped', async () => {
       const owner = await newUser('sec12o');
       const member = await newUser('sec12m');

@@ -85,6 +85,12 @@ function isLoopbackPeer(req: Request): boolean {
   return ip === '127.0.0.1' || ip === '::1';
 }
 
+/** The Host header must name this machine; a rebound DNS name (evil.com -> 127.0.0.1) fails it. */
+function isLocalHost(req: Request): boolean {
+  const host = String(req.headers?.host || '').replace(/:\d+$/, '').toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
 const OFFLINE_EMAIL = 'local@reqspace.local';
 
 async function getOrCreateOfflineUser() {
@@ -136,7 +142,7 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
 
     // ── Offline mode: sign in the local user automatically ─────────────────
     if (isOfflineMode()) {
-      if (!isLoopbackPeer(req)) {
+      if (!isLoopbackPeer(req) || !isLocalHost(req)) {
         return res.status(403).json({ message: 'Offline mode is only available from this machine' });
       }
       const user = await getOrCreateOfflineUser();

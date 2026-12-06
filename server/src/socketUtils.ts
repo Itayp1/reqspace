@@ -1,4 +1,5 @@
 import { io } from './index';
+import { UserRepository } from './repositories/UserRepository';
 
 /**
  * Broadcasts a workspace-scoped event to everyone in that workspace's room.
@@ -33,6 +34,17 @@ export function emitToUser(userId: string, event: string, data: unknown) {
 export function revokeWorkspaceAccess(userId: string, workspaceId: string) {
   io.in('user:' + userId).socketsLeave('workspace:' + workspaceId);
   emitToUser(userId, 'workspace:access_revoked', { workspaceId });
+}
+
+/** Removes sockets of users who are neither members nor super admins, e.g. after a workspace stops being public. */
+export async function dropNonMemberSockets(workspaceId: string, memberIds: string[]) {
+  const room = 'workspace:' + workspaceId;
+  for (const s of await io.in(room).fetchSockets()) {
+    const uid = s.data.userId as string | undefined;
+    if (uid && memberIds.includes(uid)) continue;
+    if (uid && (await UserRepository.findById(uid))?.isSuperAdmin) continue;
+    s.leave(room);
+  }
 }
 
 /** Closes every live socket (tab/device) of a user, e.g. when suspended (A9.3). */
