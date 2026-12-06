@@ -12,6 +12,8 @@ import { logAudit } from '../repositories/AuditLogRepository';
 import { rateLimit } from '../middleware/rateLimit';
 import { noteRouteError } from '../utils/errorReporter';
 import { getJwtSecret } from '../utils/secrets';
+import { smtpReady, sendMail } from '../utils/mailer';
+import jwt from 'jsonwebtoken';
 import { fetchIdentity, isOAuthProvider, configKey, OAuthProviderId, OAUTH_PROVIDERS, missingOAuthFields, allowedRedirectUris } from '../utils/oauthProviders';
 
 const router = Router();
@@ -36,6 +38,11 @@ router.post('/register', validate(schemas.registerSchema), registerLimiter, asyn
 
   if (!config?.auth?.allowSelfRegistration) {
     return res.status(403).json({ message: 'Self-registration is disabled' });
+  }
+
+  // With a working mail server, sign-up goes through /register/request so the address is proven first.
+  if (smtpReady(config.auth.smtp)) {
+    return res.status(403).json({ message: 'Registration needs an email link. Enter your email to get one.' });
   }
 
   const { name, email, password } = req.body;
@@ -132,6 +139,80 @@ function noteLoginFailure(key: string) {
   else f.count++;
   if (failedLogins.size > 10000) for (const [k, v] of failedLogins) if (v.resetAt <= now) failedLogins.delete(k);
 }
+
+// ── Email-first registration ────────────────────────────────────────────────
+// 1. POST /register/request   the visitor enters an email; a link is mailed (always answers 202).
+// 2. GET  /register/verify    the page checks the link and shows the address.
+// 3. POST /register/complete  the visitor picks a name and password; the account is created and signed in.
+// The link is a signed, one-hour token holding only the address. It is single use because the account then exists.
+const SIGNUP_TOKEN_TTL = '1h';
+
+function signupEmail(token: unknown): string | null {
+  const secret = getJwtSecret();
+  if (!secret || typeof token !== 'string') return null;
+  try {
+    const p = jwt.verify(token, secret, { algorithms: ['HS256'] }) as jwt.JwtPayload;
+    return p.purpose === 'signup' && typeof p.email === 'string' ? p.email : null;
+  } catch {
+    return null;
+  }
+}
+
+router.post('/register/request', validate(schemas.requestRegistrationSchema), registerLimiter, async (req: Request, res: Response) => {
+  const config = await SystemConfigRepository.ensure();
+  if (!config?.auth?.allowSelfRegistration || !smtpReady(config.auth.smtp)) {
+    return res.status(403).json({ message: 'Registration by email is not available' });
+  }
+  const email = String(req.body.email).toLowerCase();
+  const domains = config.auth.allowedEmailDomains;
+  if (domains.length > 0 && !domains.includes('@' + email.split('@')[1])) {
+    return res.status(403).json({ message: 'Email domain not allowed' });
+  }
+  const secret = getJwtSecret();
+  if (!secret) return res.status(503).json({ message: 'Registration is not available' });
+  // Same answer whether or not the address has an account, so this cannot be used to look people up.
+  if (!(await UserRepository.findByEmail(email))) {
+    const token = jwt.sign({ purpose: 'signup', email }, secret, { algorithm: 'HS256', expiresIn: SIGNUP_TOKEN_TTL });
+    const origin = req.headers.origin || `${req.protocol}://${req.get('host')}`;
+    const link = `${origin}/register/complete?token=${token}`;
+    sendMail(config.auth.smtp, {
+      to: email,
+      subject: 'Finish creating your Reqspace account',
+      text: `Open this link to choose your name and password:\n\n${link}\n\nThe link works for one hour. If you did not ask for it, ignore this email.`,
+    }).catch((e) => console.error('register mail:', e?.message));
+  }
+  return res.status(202).json({ message: 'If this address can register, a link is on its way.' });
+});
+
+router.get('/register/verify', async (req: Request, res: Response) => {
+  const email = signupEmail(req.query.token);
+  if (!email) return res.status(400).json({ message: 'This link is invalid or has expired' });
+  if (await UserRepository.findByEmail(email)) return res.status(409).json({ message: 'This email already has an account' });
+  return res.json({ email });
+});
+
+router.post('/register/complete', validate(schemas.completeRegistrationSchema), registerLimiter, async (req: Request, res: Response) => {
+  const config = await SystemConfigRepository.ensure();
+  if (!config?.auth?.allowSelfRegistration) return res.status(403).json({ message: 'Self-registration is disabled' });
+  const email = signupEmail(req.body.token);
+  if (!email) return res.status(400).json({ message: 'This link is invalid or has expired' });
+  const passwordHash = await bcrypt.hash(req.body.password, BCRYPT_ROUNDS);
+  let user;
+  try {
+    // Not marked selfRegistered: the mailbox was proven, so pending email invites may be accepted.
+    user = await UserRepository.create({ name: req.body.name, email, passwordHash, authType: 'password', isSuperAdmin: false });
+  } catch (err: any) {
+    if (err?.name === 'SequelizeUniqueConstraintError') return res.status(409).json({ message: 'This email already has an account' });
+    throw err;
+  }
+  await createPersonalWorkspace(user);
+  await logAudit(user._id as any, 'user.register', { ip: req.ip, details: { email, method: 'email-link' } });
+  setCookieToken(res, signToken(String(user._id), config.auth.jwtTtlDays, 0), config.auth.jwtTtlDays);
+  return res.status(201).json({
+    message: 'Registered successfully',
+    user: { id: user._id, name: user.name, email: user.email, isSuperAdmin: user.isSuperAdmin },
+  });
+});
 
 // ── POST /api/auth/login ────────────────────────────────────────────────────
 router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: Request, res: Response) => {
@@ -235,6 +316,7 @@ router.get('/config', async (_req: Request, res: Response) => {
   const out: Record<string, unknown> = {
     mode: isOfflineMode() ? 'offline' : 'login',
     allowSelfRegistration: config?.auth?.allowSelfRegistration ?? false,
+    emailRegistration: !!config?.auth?.allowSelfRegistration && smtpReady(config?.auth?.smtp),
     needsSetup: await needsSetup(),
     adminLoginDisabled: adminLoginDisabled(config),
   };

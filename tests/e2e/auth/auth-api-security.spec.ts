@@ -207,3 +207,84 @@ test.describe('Auth account flows and login rate limit (API)', () => {
   });
 
 });
+
+// Email-first sign-up: the user proves the mailbox, then picks a name and password on the page the mail links to.
+test.describe('Email-verified registration (SMTP configured)', () => {
+  const mails: string[] = [];
+  let sink: import('net').Server;
+  let sinkPort = 0;
+
+  /** A one-purpose SMTP server: accepts every message and keeps its decoded text. */
+  test.beforeAll(async () => {
+    const net = await import('net');
+    sink = net.createServer((sock) => {
+      let data = '';
+      let inData = false;
+      sock.write('220 sink ESMTP\r\n');
+      sock.on('data', (chunk) => {
+        const text = chunk.toString();
+        if (inData) {
+          data += text;
+          if (data.endsWith('\r\n.\r\n')) {
+            inData = false;
+            mails.push(data.replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))));
+            data = '';
+            sock.write('250 queued\r\n');
+          }
+          return;
+        }
+        for (const line of text.split('\r\n').filter(Boolean)) {
+          const cmd = line.slice(0, 4).toUpperCase();
+          if (cmd === 'EHLO' || cmd === 'HELO') sock.write('250 sink\r\n');
+          else if (cmd === 'DATA') { inData = true; sock.write('354 go\r\n'); }
+          else if (cmd === 'QUIT') { sock.write('221 bye\r\n'); sock.end(); }
+          else sock.write('250 ok\r\n');
+        }
+      });
+    });
+    await new Promise<void>((r) => sink.listen(0, '127.0.0.1', () => r()));
+    sinkPort = (sink.address() as import('net').AddressInfo).port;
+    const admin = await apiAsAdmin();
+    const res = await admin.put('/api/admin/config', { data: { auth: { smtp: { enabled: true, host: '127.0.0.1', port: sinkPort, user: '', pass: '', fromAddress: 'noreply@reqspace.test' } } } });
+    expect(res.ok(), 'enable smtp').toBeTruthy();
+  });
+
+  test.afterAll(async () => {
+    const admin = await apiAsAdmin();
+    await admin.put('/api/admin/config', { data: { auth: { smtp: { enabled: false } } } });
+    sink.close();
+  });
+
+  const anon = () => pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': `10.88.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` } });
+  const tokenFrom = (mail: string) => mail.match(/\/register\/complete\?token=([\w.-]+)/)?.[1] ?? '';
+
+  test('sign-up needs the emailed link: direct register is closed, the link sets name and password, and it works once', async () => {
+    const ctx = await anon();
+    const email = `emailreg_${Date.now()}@example.com`;
+    expect((await (await ctx.get('/api/auth/config')).json()).emailRegistration).toBe(true);
+    expect((await ctx.post('/api/auth/register', { data: { name: 'N', email, password: 'password123' } })).status()).toBe(403);
+
+    const before = mails.length;
+    expect((await ctx.post('/api/auth/register/request', { data: { email } })).status()).toBe(202);
+    await expect.poll(() => mails.length).toBe(before + 1);
+    const token = tokenFrom(mails[before]);
+    expect(token).not.toBe('');
+    expect(mails[before]).toContain(email);
+
+    expect((await ctx.get(`/api/auth/register/verify?token=${token}`)).status()).toBe(200);
+    expect((await ctx.post('/api/auth/register/complete', { data: { token: 'garbage', name: 'N', password: 'password123' } })).status()).toBe(400);
+    const done = await ctx.post('/api/auth/register/complete', { data: { token, name: 'Mail User', password: 'password123' } });
+    expect(done.status()).toBe(201);
+    expect((await ctx.get('/api/auth/me')).status()).toBe(200);
+
+    const login = await (await anon()).post('/api/auth/login', { data: { email, password: 'password123' } });
+    expect(login.status()).toBe(200);
+    expect((await ctx.post('/api/auth/register/complete', { data: { token, name: 'Again', password: 'password123' } })).status(), 'link is single use').toBe(409);
+
+    // asking again for a registered address answers the same, and sends no sign-up link
+    const sent = mails.length;
+    expect((await ctx.post('/api/auth/register/request', { data: { email } })).status()).toBe(202);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(mails.slice(sent).some((m) => tokenFrom(m))).toBe(false);
+  });
+});

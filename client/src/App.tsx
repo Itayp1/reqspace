@@ -7,6 +7,7 @@ import MainLayout from './components/layout/MainLayout';
 import { SocketSync } from './components/common/SocketSync';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
+import CompleteRegistrationPage from './pages/CompleteRegistrationPage';
 import OAuthCallbackPage from './pages/OAuthCallbackPage';
 import AppScreen from './pages/AppScreen';
 import AdminPage from './pages/AdminPage';
@@ -215,6 +216,7 @@ function App() {
           <Routes>
             <Route path="/login" element={<GuestGuard><LoginPage /></GuestGuard>} />
             <Route path="/register" element={<GuestGuard><RegisterPage /></GuestGuard>} />
+            <Route path="/register/complete" element={<GuestGuard><CompleteRegistrationPage /></GuestGuard>} />
             <Route path="/auth/:provider/callback" element={<OAuthCallbackPage />} />
             <Route path="/share/:shortId" element={<SharedCollectionPage />} />
             

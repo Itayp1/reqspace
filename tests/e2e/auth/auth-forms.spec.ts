@@ -116,3 +116,36 @@ test.describe('login password fallback', () => {
     await expect(page.getByTestId('login-show-password')).toBeVisible();
   });
 });
+
+// Email-first sign-up screens, with the server answers mocked (the real flow is covered in auth-api-security.spec.ts).
+test.describe('email sign-up screens', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('the register page asks only for an email, then says to check the inbox', async ({ page }) => {
+    await page.route('**/api/auth/config', async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: { ...(await res.json()), needsSetup: false, allowSelfRegistration: true, emailRegistration: true } });
+    });
+    await page.route('**/api/auth/register/request', (route) => route.fulfill({ status: 202, json: { message: 'sent' } }));
+    await page.goto('/register');
+    await expect(page.getByTestId('register-password')).toHaveCount(0);
+    await page.getByTestId('register-email').fill('new.person@example.com');
+    await page.getByTestId('register-submit').click();
+    await expect(page.getByTestId('register-sent')).toContainText('new.person@example.com');
+    await expect(page.getByTestId('register-resend')).toBeDisabled();
+  });
+
+  test('the link page shows the proven email read-only and asks for a name and password; a bad link offers a new one', async ({ page }) => {
+    await page.route('**/api/auth/register/verify**', (route) => route.fulfill({ json: { email: 'new.person@example.com' } }));
+    await page.goto('/register/complete?token=abc');
+    await expect(page.getByTestId('complete-email')).toHaveValue('new.person@example.com');
+    await expect(page.getByTestId('complete-email')).toHaveAttribute('readonly', '');
+    await expect(page.getByTestId('complete-name')).toBeVisible();
+    await expect(page.getByTestId('complete-password')).toBeVisible();
+
+    await page.unroute('**/api/auth/register/verify**');
+    await page.route('**/api/auth/register/verify**', (route) => route.fulfill({ status: 400, json: { message: 'This link is invalid or has expired' } }));
+    await page.goto('/register/complete?token=bad');
+    await expect(page.getByTestId('register-new-link')).toBeVisible();
+  });
+});

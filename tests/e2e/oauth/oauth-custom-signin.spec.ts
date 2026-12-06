@@ -137,6 +137,20 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     expect(items.filter((u: any) => u.email === email)).toHaveLength(1);
   });
 
+  test('a user who signed up with email and password gets the same account through SSO, and the password keeps working', async ({ page, request }) => {
+    const email = `both_${Date.now()}@example.com`;
+    const reg = await request.post('/api/auth/register', { data: { name: 'Both Ways', email, password: 'password123' } });
+    expect(reg.ok(), await reg.text()).toBeTruthy();
+    const idBefore = (await (await request.get('/api/auth/me')).json()).id;
+    await page.context().clearCookies();
+    idp.userinfo = { email, name: 'Both Ways', email_verified: true };
+    await page.goto('/login');
+    await page.getByTestId('oauth-custom').click();
+    await expect(page.getByTestId('workspace-select')).toBeVisible({ timeout: 20000 });
+    expect((await (await page.request.get('/api/auth/me')).json()).id).toBe(idBefore);
+    expect((await request.post('/api/auth/login', { data: { email, password: 'password123' } })).ok()).toBeTruthy();
+  });
+
   test('a sign-in the provider denies shows an error and does not log in', async ({ page }) => {
     idp.mode = 'deny';
     idp.userinfo = { email: `denied_${Date.now()}@example.com`, email_verified: true };
