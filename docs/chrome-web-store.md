@@ -86,18 +86,10 @@ Do not tick the other types. The extension keeps none of this data and sends it 
 
 ## 6. Reviewer test instructions (paste into the Test instructions field)
 
-Replace the two placeholders with the real demo account. Do not commit them.
+The dashboard has separate username and password fields, and "additional instructions" is limited to 500 characters (the text below is 486). The demo user has a ready request: collection `tests`, request `example`. Never commit the password.
 
 ```
-Reqspace is a web app; this extension is its helper. Five steps:
-
-1. Install the extension.
-2. Open https://reqspace.aidigitalservices.org/ and sign in with: <DEMO_USER> / <DEMO_PASSWORD>
-3. Click "New request", set GET and the URL https://example.com/ (it sends no CORS headers, so the browser blocks it without the extension), then press Send. Expected: the page says the request was blocked and shows an install/allow dialog.
-4. Click the extension icon (puzzle piece, then Reqspace Transport). The popup shows "Not connected" and this site's address is already filled in. Press Add.
-5. Go back to the Reqspace tab and press Send again. Expected: status 200 and the example.com HTML in the response.
-
-Optional: press the x next to the site in the popup and Send again. The request is blocked again: the extension only works on sites the user allowed and does nothing on any other site.
+Reqspace is a web app; this extension is its helper. 1) Install it. 2) Open https://reqspace.aidigitalservices.org/ and sign in with the credentials above. 3) In the sidebar open collection "tests", request "example" (a ready GET to a site without CORS headers) and press Send: it is blocked and an allow dialog appears. 4) Click the extension icon; the site is prefilled; press Add. 5) Press Send again: status 200 and the response body. Removing the site in the popup blocks it again.
 ```
 
 Verify before submitting: example.com still returns no `Access-Control-Allow-Origin` header, and the exact wording on screen in steps 3 and 5 matches.
