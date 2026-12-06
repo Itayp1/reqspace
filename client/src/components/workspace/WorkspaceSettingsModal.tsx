@@ -49,6 +49,19 @@ function activityText(log: { action: string; details?: any }) {
 export default function WorkspaceSettingsModal({ onClose }: { onClose: () => void }) {
   const { activeWorkspace, workspaces, setWorkspaces, setActiveWorkspace, user } = useAuthStore();
   const [activeTab, setActiveTab] = useState<'general' | 'members' | 'links' | 'activity'>('general');
+  // On a phone the tab row is wider than the dialog: fade the cut edge while more tabs are off-screen (UX-056).
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [tabsOverflow, setTabsOverflow] = useState(false);
+  const checkTabsOverflow = () => {
+    const el = tabsRef.current;
+    if (el) setTabsOverflow(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  };
+  // Tabs appear once the role is known, so re-measure after every render (a no-op when unchanged).
+  useEffect(checkTabsOverflow);
+  useEffect(() => {
+    window.addEventListener('resize', checkTabsOverflow);
+    return () => window.removeEventListener('resize', checkTabsOverflow);
+  }, []);
   const [name, setName] = useState(activeWorkspace?.name || '');
   const [description, setDescription] = useState('');
   const [isPublic, setIsPublic] = useState(activeWorkspace?.isPublic || false);
@@ -224,7 +237,15 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
           <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 hover:bg-border rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
-        <div role="tablist" aria-label="Workspace settings sections" className="flex border-b border-border overflow-x-auto scrollbar-hide shrink-0">
+        <div
+          ref={tabsRef}
+          onScroll={checkTabsOverflow}
+          role="tablist"
+          aria-label="Workspace settings sections"
+          data-overflow={tabsOverflow || undefined}
+          className="flex border-b border-border overflow-x-auto scrollbar-hide shrink-0"
+          style={tabsOverflow ? { maskImage: 'linear-gradient(to right, black calc(100% - 4rem), transparent)', WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 4rem), transparent)' } : undefined}
+        >
           <button 
             className={`px-3 sm:px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 ${activeTab === 'general' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
             role="tab"

@@ -244,28 +244,28 @@ export default function AdminPage() {
               <table className="w-full text-left text-sm">
                 <thead className="bg-surface border-b border-border">
                 <tr>
-                  <th className="p-4">Name</th>
-                  <th className="p-4">Email</th>
-                  <th className="p-4">Status</th>
-                  <th className="p-4">SuperAdmin</th>
-                  <th className="p-4">Created</th>
-                  <th className="p-4">Actions</th>
+                  <th className="p-3">Name</th>
+                  <th className="p-3">Email</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3">SuperAdmin</th>
+                  <th className="p-3">Created</th>
+                  <th className="p-3">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {users.map(u => (
                   <tr key={u._id} data-testid={`user-row-${u.name}`} className="border-b border-border last:border-0 hover:bg-surface">
-                    <td className="p-4">{u.name}</td>
-                    <td className="p-4">{u.email}</td>
-                    <td className="p-4" data-testid={`user-status-${u.name}`}>
+                    <td className="p-3">{u.name}</td>
+                    <td className="p-3 break-all">{u.email}</td>
+                    <td className="p-3" data-testid={`user-status-${u.name}`}>
                       {u.status === 'suspended' ? <span className="text-red-600 dark:text-red-400 font-bold">Suspended</span> : <span className="text-green-700 dark:text-green-400">Active</span>}
                     </td>
-                    <td className="p-4" data-testid={`user-superadmin-${u.name}`} data-superadmin={u.isSuperAdmin ? 'true' : 'false'}>
+                    <td className="p-3" data-testid={`user-superadmin-${u.name}`} data-superadmin={u.isSuperAdmin ? 'true' : 'false'}>
                       {u.isSuperAdmin ? <Shield className="w-5 h-5 text-green-500" aria-hidden="true" /> : <ShieldOff className="w-5 h-5 text-text-muted" aria-hidden="true" />}
                     </td>
-                    <td className="p-4 whitespace-nowrap text-text-muted">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : ''}</td>
+                    <td className="p-3 whitespace-nowrap text-text-muted">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : ''}</td>
                     {/* The flex box sits inside the cell: a flex <td> stops being a table cell and its buttons got clipped (UX-065). */}
-                    <td className="p-4"><div className="flex gap-x-3 gap-y-1 whitespace-nowrap">
+                    <td className="p-3"><div className="flex gap-x-3 gap-y-1 whitespace-nowrap">
                       {u.isSuperAdmin ? (u._id === user?.id ? null : /* the server refuses revoking yourself */
                         <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u._id)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-text hover:bg-border rounded whitespace-nowrap ${FOCUS}`} title="Revoke Admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Revoke Admin</span></button>
                       ) : (

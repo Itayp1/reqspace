@@ -87,13 +87,13 @@ export function RequestEditor() {
               onClick={() => setActiveTab(tab)}
               className={`whitespace-nowrap py-3 px-4 text-sm font-medium border-b-2 transition-colors flex items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 ${
                 activeTab === tab
-                  ? 'border-orange-500 text-orange-600 dark:text-orange-400'
+                  ? 'border-primary text-primary-strong dark:text-primary'
                   : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:border-gray-300'
               }`}
             >
               {tab}
               {badge && (
-                <span className={`text-xs font-mono rounded ${activeTab === tab ? 'text-orange-500' : 'text-gray-400'}`}>
+                <span className={`text-xs font-mono rounded ${activeTab === tab ? 'text-primary-strong dark:text-primary' : 'text-gray-500 dark:text-gray-400'}`}>
                   {badge}
                 </span>
               )}

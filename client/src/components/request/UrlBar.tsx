@@ -861,7 +861,7 @@ export function UrlBar() {
                 title="Save Request"
               >
                 <Save size={16} />
-                Save{isDirty ? '*' : ''}
+                Save
               </button>
 
               <button

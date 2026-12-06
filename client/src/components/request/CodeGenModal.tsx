@@ -87,18 +87,18 @@ export const CodeGenModal: React.FC<CodeGenModalProps> = ({ onClose }) => {
           <button aria-label="Close" onClick={onClose} className="p-1 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><X size={16} aria-hidden="true" /></button>
         </div>
 
-        {/* Language Selector */}
-        <div className="flex flex-wrap gap-1 p-3 border-b border-border flex-shrink-0">
+        {/* Language Selector: an even grid, so a long label never ends up alone on a ragged last line (UX-046). */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-3 border-b border-border flex-shrink-0">
           {LANGUAGES.map(lang => (
             <button
               key={lang.id}
               data-testid={`codegen-lang-${lang.id}`}
               aria-pressed={language === lang.id}
               onClick={() => setLanguage(lang.id)}
-              className={`px-3 py-1.5 text-xs rounded whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+              className={`px-2 py-1.5 text-xs rounded whitespace-nowrap truncate text-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
                 language === lang.id
-                  ? 'bg-primary-strong text-white'
-                  : 'text-text-muted hover:text-text hover:bg-surface'
+                  ? 'border border-primary-strong bg-primary-strong text-white'
+                  : 'border border-border text-text-muted hover:text-text hover:bg-surface'
               }`}
             >
               {lang.label}

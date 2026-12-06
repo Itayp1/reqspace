@@ -163,7 +163,7 @@ export default function HistorySidebar() {
             disabled={filteredHistory.length === 0}
           >
             <Trash2 className="w-3.5 h-3.5" />
-            {isFiltered ? 'Clear Filtered' : 'Clear All'}
+            {isFiltered ? 'Clear filtered' : 'Clear all'}
           </button>
         </div>
 
@@ -228,43 +228,41 @@ export default function HistorySidebar() {
               <div
                 key={item._id}
                 data-testid="history-item"
-                className="px-3 py-2.5 border-b border-border hover:bg-background cursor-pointer group"
+                className="relative px-3 py-2 border-b border-border hover:bg-background cursor-pointer group"
                 onClick={() => handleReplay(item)}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex-1 overflow-hidden">
-                    <div className="flex items-center gap-2 mb-0.5">
-                      <span className={`text-[11px] font-bold font-mono w-14 shrink-0 truncate ${getMethodColor(item.requestSnapshot.method)}`}>
-                        {item.requestSnapshot.method}
-                      </span>
-                      <span className="flex-1 min-w-0 font-mono text-xs text-text truncate" title={item.requestSnapshot.url}>
-                        {String(item.requestSnapshot.url ?? '').replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')}
-                      </span>
-                    </div>
-                    <div className="text-[10px] text-text-muted mt-0.5 pl-16 flex gap-2 min-w-0">
-                      <span className={`font-medium ${item.responseSnapshot?.status >= 400 ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}>
-                        {item.responseSnapshot?.status}
-                      </span>
-                      <span className="whitespace-nowrap truncate">{new Date(item.createdAt).toLocaleString()}</span>
-                    </div>
-                  </div>
-                  {/* Visible on hover or keyboard focus; opacity (not display) keeps them tabbable */}
-                  <div className="flex opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 items-center gap-1 shrink-0">
-                    <button
-                      className="p-1 text-text-muted hover:text-blue-400 hover:bg-blue-500/10 rounded transition-colors opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                      onClick={(e) => handleSaveFromHistory(item, e)}
-                      title="Save to Collection"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      className="p-1 text-text-muted hover:text-red-500 hover:bg-red-500/10 rounded transition-colors opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                      onClick={(e) => handleDelete(item._id, e)}
-                      title="Delete"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                {/* Line 1: method, status and time; line 2: the URL across the full width (UX-054). */}
+                <div className="flex items-center gap-2 min-w-0 text-[10px] text-text-muted">
+                  <span className={`text-[11px] font-bold font-mono shrink-0 ${getMethodColor(item.requestSnapshot.method)}`}>
+                    {item.requestSnapshot.method}
+                  </span>
+                  <span className={`font-medium shrink-0 ${item.responseSnapshot?.status >= 400 ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}>
+                    {item.responseSnapshot?.status}
+                  </span>
+                  <span className="ml-auto whitespace-nowrap truncate">{new Date(item.createdAt).toLocaleString()}</span>
+                </div>
+                <div className="mt-0.5 font-mono text-xs text-text truncate" title={item.requestSnapshot.url}>
+                  {String(item.requestSnapshot.url ?? '').replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')}
+                </div>
+                {/* Visible on hover or keyboard focus, over the time; opacity (not display) keeps them tabbable.
+                    Absolutely placed, so they no longer take width from the URL. */}
+                <div className="absolute right-2 top-1 flex items-center gap-1">
+                  <button
+                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 bg-background p-1 text-text-muted hover:text-blue-400 hover:bg-blue-500/10 rounded transition-colors"
+                    onClick={(e) => handleSaveFromHistory(item, e)}
+                    title="Save to Collection"
+                    aria-label="Save to collection"
+                  >
+                    <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 bg-background p-1 text-text-muted hover:text-red-500 hover:bg-red-500/10 rounded transition-colors"
+                    onClick={(e) => handleDelete(item._id, e)}
+                    title="Delete"
+                    aria-label="Delete"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                 </div>
               </div>
             ))}
@@ -290,7 +288,7 @@ export default function HistorySidebar() {
           message={isFiltered
             ? `Delete the ${filteredHistory.length} history entries matching "${searchQuery.trim()}"? Other entries are kept. This cannot be undone.`
             : 'Are you sure you want to clear all request history? This cannot be undone.'}
-          confirmLabel={isFiltered ? 'Clear Filtered' : 'Clear All'}
+          confirmLabel={isFiltered ? 'Clear filtered' : 'Clear all'}
           onConfirm={handleClearHistory}
           onCancel={() => setShowClearConfirm(false)}
         />

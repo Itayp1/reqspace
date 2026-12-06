@@ -4,7 +4,7 @@ const registered = new Set<string>();
 const LANGS = ['json', 'plaintext', 'text', 'html', 'xml', 'javascript', 'graphql'];
 
 /**
- * Adds `{{` variable completion (environment + dynamic names) and a right-click "Add ENV" action to a Monaco editor.
+ * Adds `{{` variable completion (environment + dynamic names) and a right-click "Insert variable" action to a Monaco editor.
  * `monaco` is passed in (typed loosely) so Monaco stays out of the entry bundle.
  */
 export function setupVariableCompletion(editor: any, monaco: any) {
@@ -31,7 +31,7 @@ export function setupVariableCompletion(editor: any, monaco: any) {
   }
   editor.addAction({
     id: 'reqspace.addEnv',
-    label: 'Add ENV',
+    label: 'Insert variable',
     contextMenuGroupId: '9_cutcopypaste',
     contextMenuOrder: 0,
     run: (ed: any) => {

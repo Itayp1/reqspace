@@ -345,15 +345,19 @@ const RequestNodeImpl = ({
         await useCollectionStore.getState().reorderItems('request', ids.map((id, i) => ({ id, order: i })));
       }}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions() }); }}
-      className={`flex items-center group px-2 py-1.5 rounded cursor-pointer transition-opacity ${
+      className={`flex ${isRenaming ? 'items-center' : 'items-start'} group px-2 py-1.5 rounded cursor-pointer transition-opacity ${
         isDragging ? 'opacity-30 bg-border' : ''
       } ${isActive ? 'bg-border text-text' : 'hover:bg-border text-text-muted'}`}
       onClick={handleClick}
       onDoubleClick={() => { if (canEdit) setIsRenaming(true); }}
     >
-      <span className={`mr-2 text-[10px] font-bold w-12 shrink-0 ${getMethodColor(request.method || 'GET')}`}>
-        {(request.method || 'GET').toUpperCase()}
-      </span>
+      {/* items-start on the row: a name that wraps keeps its method label on its first line (UX-105).
+          While renaming the label steps aside so the input gets the whole row (UX-101). */}
+      {!isRenaming && (
+        <span className={`mr-2 text-[10px] leading-5 font-bold w-12 shrink-0 ${getMethodColor(request.method || 'GET')}`}>
+          {(request.method || 'GET').toUpperCase()}
+        </span>
+      )}
       {isRenaming ? (
         <InlineRename
           value={request.name}
@@ -361,10 +365,10 @@ const RequestNodeImpl = ({
           onCancel={() => setIsRenaming(false)}
         />
       ) : (
-        <span data-testid={`node-${request.name}`} title={request.name} className="flex-1 min-w-0 break-words text-sm">{request.name}</span>
+        <span data-testid={`node-${request.name}`} title={request.name} className="flex-1 min-w-0 break-words text-sm leading-5">{request.name}</span>
       )}
       {!isRenaming && (
-        <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0">
+        <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0 self-center">
           <ActionMenu options={menuOptions} />
         </div>
       )}

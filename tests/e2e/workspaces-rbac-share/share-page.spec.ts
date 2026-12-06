@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { startNewRequest, registerUser } from '../helpers';
+import { startNewRequest, registerUser, createCollectionUi, addViaMenu, openNodeMenu } from '../helpers';
 
 /**
  * `SharedCollectionPage`, the public page a share link opens. `share.spec.ts`
@@ -141,6 +141,32 @@ test.describe('Shared page, viewer fork, fork options', () => {
     // not a bounce to /login.
     await expect(anonPage.getByTestId('shared-collection-error')).toContainText(/not found|expired/i, { timeout: 15000 });
     expect(new URL(anonPage.url()).pathname).toBe(`/share/${shortId}`);
+    await anon.close();
+  });
+
+  test('requests are grouped under their folders in sidebar order (UX-023)', async ({ page, context }) => {
+    await registerUser(page, 'sharegroup', 'Share Group Owner');
+    await createCollectionUi(page, 'Grouped Collection');
+    await addViaMenu(page, 'Grouped Collection', 'new-request', 'Root Req');
+    await addViaMenu(page, 'Grouped Collection', 'new-folder', 'Users');
+    await addViaMenu(page, 'Users', 'new-request', 'List users');
+    await addViaMenu(page, 'Users', 'new-folder', 'Admin');
+    await addViaMenu(page, 'Admin', 'new-request', 'List admins');
+
+    await openNodeMenu(page, 'Grouped Collection');
+    await page.getByTestId('action-menu-share-via-link').click();
+    await page.getByTestId('share-link-generate-btn').click();
+    const shortId = new URL(await page.getByTestId('share-link-result').inputValue()).pathname.split('/').pop()!;
+
+    const anon = await context.browser()!.newContext();
+    const anonPage = await anon.newPage();
+    await anonPage.goto(`/share/${shortId}`);
+    await expect(anonPage.getByTestId('shared-folder-name')).toHaveText(['Users', 'Admin']);
+    // Like the tree: at each level the folders first, then the requests.
+    await expect(anonPage.getByTestId('shared-request-name')).toHaveText(['List admins', 'List users', 'Root Req']);
+    const admin = anonPage.getByRole('region', { name: 'Admin' });
+    await expect(admin.getByTestId('shared-request-name')).toHaveText(['List admins']);
+    await expect(anonPage.getByRole('region', { name: 'Users' }).getByTestId('shared-request-name')).toHaveText(['List admins', 'List users']);
     await anon.close();
   });
 });

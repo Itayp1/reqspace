@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import api from '../api/axios';
-import { Play, GitFork } from 'lucide-react';
+import { Play, GitFork, Folder as FolderIcon } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useToastStore } from '../store/toastStore';
 import { sendRequest, EXTENSION_NOT_INSTALLED_ERROR } from '../transport';
@@ -94,6 +94,68 @@ export default function SharedCollectionPage() {
     return <div role="status" className="flex h-screen items-center justify-center bg-background text-text-muted">Loading shared collection…</div>;
   }
 
+  const byOrder = (a: { order?: number }, b: { order?: number }) => (a.order ?? 0) - (b.order ?? 0);
+  const folders: { key: number; name: string; parent: number | null; order?: number }[] = data.folders ?? [];
+
+  const renderRequest = (req: any, index: number) => (
+      <div key={index} data-testid="shared-request-row" className="border border-border rounded-lg bg-surface overflow-hidden">
+        {/* Only a row with a result needs the divider: otherwise it doubled the card's own bottom edge (UX-026). */}
+        <div className={'p-4 flex items-center justify-between bg-background' + (results[index] ? ' border-b border-border' : '')}>
+          <div className="flex items-center gap-3 min-w-0">
+            <span className={'text-xs font-bold px-2 py-1 rounded shrink-0 ' + (METHOD_STYLE[req.method] ?? 'bg-text-muted/20 text-text-muted')}>
+              {req.method}
+            </span>
+            {/* Below sm the URL goes under the name, so neither is squeezed to a single letter (UX-024). */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3 min-w-0">
+              <span data-testid="shared-request-name" className="font-medium truncate sm:shrink-0 sm:max-w-[50%]">{req.name}</span>
+              <span data-testid="shared-request-url" title={req.url} className="text-text-muted text-sm font-mono truncate">{req.url}</span>
+            </div>
+          </div>
+          <button
+            data-testid="shared-request-run-btn"
+            aria-label={`Run ${req.name}`}
+            onClick={() => executeRequest(req, index)}
+            disabled={executing === index}
+            className="bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover disabled:opacity-50 shrink-0 ml-3 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
+          >
+            <Play size={16} aria-hidden="true" />
+          </button>
+        </div>
+        
+        {results[index] && (
+          <div className="p-4 bg-surface">
+            <pre data-testid="shared-request-result" className="text-xs font-mono text-text overflow-x-auto">
+              {JSON.stringify(results[index], null, 2)}
+            </pre>
+          </div>
+        )}
+      </div>
+  );
+
+  // Same order as the sidebar tree: at each level the folders first, then the
+  // requests, each by their manual order; nested folders are indented (UX-023).
+  const renderLevel = (parent: number | null, depth: number): ReactNode => {
+    const subFolders = folders.filter(f => (f.parent ?? null) === parent).sort(byOrder);
+    const reqs = data.requests
+      .map((req: any, index: number) => ({ req, index }))
+      .filter(({ req }: any) => (req.folder ?? null) === parent)
+      .sort((a: any, b: any) => byOrder(a.req, b.req));
+    return (
+      <>
+        {subFolders.map(f => (
+          <section key={'f' + f.key} data-testid="shared-folder" data-depth={depth} aria-label={f.name}>
+            <h2 data-testid="shared-folder-name" className="flex items-center gap-2 text-sm font-semibold text-text mb-3 break-words">
+              <FolderIcon size={16} className="text-text-muted shrink-0" aria-hidden="true" />
+              {f.name}
+            </h2>
+            <div className="space-y-4 ml-2 pl-3 sm:pl-4 border-l border-border">{renderLevel(f.key, depth + 1)}</div>
+          </section>
+        ))}
+        {reqs.map(({ req, index }: any) => renderRequest(req, index))}
+      </>
+    );
+  };
+
   return (
     <div className="min-h-screen bg-background text-text p-4 sm:p-8">
       <div className="max-w-4xl mx-auto">
@@ -113,40 +175,7 @@ export default function SharedCollectionPage() {
         </div>
 
         <div className="space-y-4">
-          {data.requests.map((req: any, index: number) => (
-            <div key={index} data-testid="shared-request-row" className="border border-border rounded-lg bg-surface overflow-hidden">
-              {/* Only a row with a result needs the divider: otherwise it doubled the card's own bottom edge (UX-026). */}
-              <div className={'p-4 flex items-center justify-between bg-background' + (results[index] ? ' border-b border-border' : '')}>
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className={'text-xs font-bold px-2 py-1 rounded shrink-0 ' + (METHOD_STYLE[req.method] ?? 'bg-text-muted/20 text-text-muted')}>
-                    {req.method}
-                  </span>
-                  {/* Below sm the URL goes under the name, so neither is squeezed to a single letter (UX-024). */}
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3 min-w-0">
-                    <span data-testid="shared-request-name" className="font-medium truncate sm:shrink-0 sm:max-w-[50%]">{req.name}</span>
-                    <span data-testid="shared-request-url" title={req.url} className="text-text-muted text-sm font-mono truncate">{req.url}</span>
-                  </div>
-                </div>
-                <button
-                  data-testid="shared-request-run-btn"
-                  aria-label={`Run ${req.name}`}
-                  onClick={() => executeRequest(req, index)}
-                  disabled={executing === index}
-                  className="bg-primary-strong text-white p-2 rounded hover:bg-primary-strong-hover disabled:opacity-50 shrink-0 ml-3 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
-                >
-                  <Play size={16} aria-hidden="true" />
-                </button>
-              </div>
-              
-              {results[index] && (
-                <div className="p-4 bg-surface">
-                  <pre data-testid="shared-request-result" className="text-xs font-mono text-text overflow-x-auto">
-                    {JSON.stringify(results[index], null, 2)}
-                  </pre>
-                </div>
-              )}
-            </div>
-          ))}
+          {renderLevel(null, 0)}
           {data.requests.length === 0 && (
             <div className="text-center text-text-muted p-8">This collection has no requests.</div>
           )}

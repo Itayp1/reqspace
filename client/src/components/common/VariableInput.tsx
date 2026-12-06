@@ -52,7 +52,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
     ...userProfileVariables.map(v => ({ ...v, currentValue: String(v.value ?? v.currentValue ?? '') })),
   ].filter(v => v.enabled);
 
-  // Right-click on a {{variable}} opens its source/edit popover; elsewhere the Add ENV menu opens.
+  // Right-click on a {{variable}} opens its source/edit popover; elsewhere the Insert-variable menu opens.
   const handleContextMenu = (e: React.MouseEvent<any>) => {
     const pos = e.currentTarget.selectionStart ?? 0;
     const hit = Array.from(value.matchAll(/\{\{([^{}]+)\}\}/g)).find(m => pos >= m.index! && pos <= m.index! + m[0].length);
@@ -173,7 +173,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   const filteredVars = Array.from(new Set([...allVars.map(v => v.key), ...DYNAMIC_VARS]))
     .filter(k => k.toLowerCase().includes(varFilter.toLowerCase()));
 
-  // Right-click > "Add ENV": insert {{name}} at the caret (or over the selection).
+  // Right-click > "Insert <name>": insert {{name}} at the caret (or over the selection).
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const addEnv = (name: string) => {
     const el = inputRef.current;
@@ -312,7 +312,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
           x={menu.x}
           y={menu.y}
           onClose={() => setMenu(null)}
-          items={[...editItems, ...[...Array.from(new Set(allVars.map(v => v.key))), ...DYNAMIC_VARS].map((k, i) => ({ label: `Add ENV: ${k}`, onClick: () => addEnv(k), separator: i === 0 }))]}
+          items={[...editItems, ...[...Array.from(new Set(allVars.map(v => v.key))), ...DYNAMIC_VARS].map((k, i) => ({ label: `Insert ${k}`, onClick: () => addEnv(k), separator: i === 0 }))]}
         />
       )}
 

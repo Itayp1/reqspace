@@ -103,6 +103,27 @@ describe('E2E Share - SEC-0.6', () => {
     expect(req.headers.length).toBe(0);
   });
 
+  it('groups requests by folder without exposing folder ids, auth or scripts (UX-023)', async () => {
+    const post = (path: string, body: any) => fetch(`${BASE_URL}/api${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body),
+    }).then(r => r.json() as any);
+    const parent = await post(`/collections/${collectionId}/folders`, { name: 'Users', preRequestScript: 'secret()' });
+    const child = await post(`/collections/${collectionId}/folders`, { name: 'Admin', parentFolderId: parent._id || parent.id });
+    await post(`/collections/${collectionId}/requests`, { name: 'List admins', method: 'GET', url: 'https://api.example.com/admins', folderId: child._id || child.id });
+
+    const shareData = await post(`/share/collection/${collectionId}`, { expiresInDays: 7 });
+    const getData = await fetch(`${BASE_URL}/api/share/${shareData.shortId}`).then(r => r.json()) as any;
+
+    const users = getData.folders.find((f: any) => f.name === 'Users');
+    const admin = getData.folders.find((f: any) => f.name === 'Admin');
+    expect(users.parent).toBeNull();
+    expect(admin.parent).toBe(users.key);
+    expect(Object.keys(users).sort()).toEqual(['key', 'name', 'order', 'parent']);
+    expect(JSON.stringify(getData)).not.toContain(String(parent._id || parent.id));
+    expect(getData.requests.find((r: any) => r.name === 'List admins').folder).toBe(admin.key);
+    expect(getData.requests.find((r: any) => r.name === 'Secret Req').folder).toBeNull();
+  });
+
   it('should allow creator to revoke link', async () => {
     // 1. Create a share link
     const shareRes = await fetch(`${BASE_URL}/api/share/collection/${collectionId}`, {

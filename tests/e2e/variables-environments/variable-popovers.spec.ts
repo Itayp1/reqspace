@@ -19,7 +19,7 @@ test.describe('variable hover tooltip', () => {
     await page.reload();
     await page.getByTestId('tab-environments').click();
     await page.getByTestId('env-node-Hover Env').click();
-    await page.getByTestId('env-active-select').selectOption({ label: 'Hover Env' });
+    await page.getByTestId('env-select').selectOption({ label: 'Hover Env' });
     await page.getByTestId('tab-collections').click();
     await page.getByTestId('node-Hover Col').click();
     await page.getByTestId('node-Hover Req').click();
@@ -97,7 +97,7 @@ test('right-click on a variable shows its source scope and edits it in that scop
   await expect(page.getByTestId('variable-popover-shadowed')).toContainText('global-both');
 });
 
-/** PASTE1: the right-click menu of a URL/header field offered only "Add ENV"; Paste comes first and inserts the clipboard. */
+/** PASTE1: the right-click menu of a URL/header field offered only the variables ("Insert <name>"); Paste comes first and inserts the clipboard. */
 test('[PASTE1] right-click menu in the URL field starts with Paste, which inserts the clipboard text', async ({ page }) => {
   await registerUser(page, 'ctxpaste');
   await page.getByTestId('create-request-btn').click();

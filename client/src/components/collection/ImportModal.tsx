@@ -483,7 +483,7 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
                   <>
                     <div className="font-medium text-green-600 dark:text-green-400 text-sm mb-1 break-all">✓ {fileName}</div>
                     <div className="text-xs text-text-muted">
-                      Format: <span data-testid="import-detected-format" className="text-primary-strong dark:text-primary font-semibold">{importFormat === 'openapi' ? 'OpenAPI / Swagger' : importFormat === 'environment' ? 'ReqSpace Environment' : 'Reqspace collection'}</span>
+                      Format: <span data-testid="import-detected-format" className="text-primary-strong dark:text-primary font-semibold">{importFormat === 'openapi' ? 'OpenAPI / Swagger' : importFormat === 'environment' ? 'Reqspace environment' : 'Reqspace collection'}</span>
                       {fileQueue.length > 1 ? ` (+${fileQueue.length - 1} more)` : ''}
                     </div>
                     <div className="text-xs text-text-muted mt-1">Click to choose different files</div>

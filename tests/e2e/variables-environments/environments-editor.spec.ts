@@ -178,7 +178,7 @@ test('environment Save confirms with a toast and is disabled when clean', async 
 });
 
 test.describe('environment selector UX', () => {
-  test('the environment editor shows the active environment and switches it', async ({ page }) => {
+  test('the active environment is switched in the top bar; the editor has no second picker (UX-051)', async ({ page }) => {
     await registerUser(page, 'envsel');
     await page.getByTestId('tab-environments').click();
     for (const name of ['EnvA', 'EnvB']) {
@@ -187,11 +187,13 @@ test.describe('environment selector UX', () => {
       await page.getByTestId('prompt-input').press('Enter');
       await expect(page.getByTestId(`env-node-${name}`)).toBeVisible();
     }
-    const select = page.getByTestId('env-active-select');
+    await expect(page.getByTestId('env-save-btn')).toBeVisible();
+    await expect(page.getByTestId('env-active-select')).toHaveCount(0);
+    const select = page.getByTestId('env-select');
     await select.selectOption({ label: 'EnvA' });
-    await expect(page.getByTestId('env-select')).toHaveValue(await select.inputValue());
+    await expect(select.locator('option:checked')).toHaveText('EnvA');
     await select.selectOption({ label: 'EnvB' });
-    await expect(page.getByTestId('env-select').locator('option:checked')).toHaveText('EnvB');
+    await expect(select.locator('option:checked')).toHaveText('EnvB');
   });
 });
 

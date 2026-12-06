@@ -5,7 +5,7 @@ export { resolveDynamicVars };
 
 export const DYNAMIC_VARS = ['$guid', '$randomUUID', '$timestamp', '$isoTimestamp', '$randomInt', '$randomBoolean', '$randomFirstName', '$randomLastName', '$randomEmail', '$randomColor', '$randomWord'];
 
-/** Names offered by `{{` completion and "Add ENV": enabled global, active-environment and profile variables, then the dynamic ones. */
+/** Names offered by `{{` completion and "Insert": enabled global, active-environment and profile variables, then the dynamic ones. */
 export function listVariableNames(): { env: string[]; dynamic: string[] } {
   const { environments, activeEnvironmentId, globalEnvironment, userProfileVariables } = useEnvironmentStore.getState();
   const vars = [

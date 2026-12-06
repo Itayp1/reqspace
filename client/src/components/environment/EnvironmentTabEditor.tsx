@@ -12,7 +12,7 @@ import type { EnvironmentVariable } from '../../store/environmentStore';
 
 export function EnvironmentTabEditor() {
   const { activeRequest, updateActiveRequest, markSaved } = useRequestStore();
-  const { environments, globalEnvironment, setEnvironments, setGlobalEnvironment, activeEnvironmentId, setActiveEnvironmentId } = useEnvironmentStore();
+  const { environments, globalEnvironment, setEnvironments, setGlobalEnvironment } = useEnvironmentStore();
   const { workspaces, activeWorkspace } = useAuthStore();
   
   const envId = activeRequest?.environmentId;
@@ -170,19 +170,7 @@ export function EnvironmentTabEditor() {
           readOnly={isGlobal}
         />
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <label className="flex items-center gap-2 border-r border-border pr-3 text-sm text-text-muted">
-            <span className="hidden lg:inline">Active environment</span>
-            <select
-              aria-label="Active environment"
-              data-testid="env-active-select"
-              value={activeEnvironmentId || ''}
-              onChange={e => setActiveEnvironmentId(e.target.value || null)}
-              className="px-2 py-1.5 border border-border rounded bg-surface text-sm text-text max-w-[11rem] truncate"
-            >
-              <option value="">No environment</option>
-              {environments.map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
-            </select>
-          </label>
+          {/* The active environment is picked in the top bar only; a second select here duplicated it (UX-051). */}
           {!isGlobal && workspaces.length > 1 && (
             <div className="flex items-center gap-2 border-r border-border pr-3">
               <select
@@ -190,9 +178,9 @@ export function EnvironmentTabEditor() {
                 value={targetWorkspaceId}
                 onChange={e => setTargetWorkspaceId(e.target.value)}
                 aria-label="Copy environment to workspace"
-                className="px-2 py-1.5 border border-border rounded bg-surface text-sm max-w-[11rem] truncate"
+                className="w-44 px-2 py-1.5 border border-border rounded bg-surface text-sm truncate"
               >
-                <option value="">Copy to Workspace…</option>
+                <option value="">Copy to workspace…</option>
                 {workspaces.map(w => <option key={w._id} value={w._id}>{w.name}</option>)}
               </select>
               <button
@@ -228,9 +216,10 @@ export function EnvironmentTabEditor() {
       </div>
 
       <div className="flex-1 overflow-auto border border-border rounded">
-        {/* Scrolls sideways on small screens instead of crushing the value columns (UX-052). */}
-        <table className="w-full min-w-[640px] text-left border-collapse text-sm">
-          <thead>
+        {/* Below lg (the editor pane is narrow) each variable is a small card: name, type and actions on the first line,
+            the initial and current values full width under it (UX-052). Same cells, only CSS. */}
+        <table className="w-full lg:min-w-[640px] text-left border-collapse text-sm max-lg:block">
+          <thead className="max-lg:hidden">
             <tr className="bg-surface border-b border-border sticky top-0 z-10 text-xs font-medium text-text-muted">
               <th className="p-2 w-8"><span className="sr-only">Enabled</span></th>
               <th className="p-2 border-l border-border">Variable</th>
@@ -240,18 +229,18 @@ export function EnvironmentTabEditor() {
               <th className="p-2 w-16"></th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="max-lg:block">
             {localVars.map((v, i) => {
               const isRevealed = revealedIndices.has(i);
               return (
-                <tr key={i} className="border-b border-border hover:bg-surface group">
-                  <td className="p-2 text-center">
+                <tr key={i} className="border-b border-border hover:bg-surface group max-lg:grid max-lg:grid-cols-[2rem_minmax(0,1fr)_auto_auto] max-lg:py-1">
+                  <td className="p-2 text-center max-lg:row-span-3">
                     <input type="checkbox" className="accent-primary" aria-label={`Enable ${v.key || 'variable'}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} />
                   </td>
-                  <td className="p-0 border-l border-border relative">
+                  <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:row-start-1">
                     <VariableNameInput data-testid={`env-var-key-${i}`} value={v.key} onChange={val => handleUpdateVar(i, 'key', val)} getSuggestions={q => suggestVariableNames(q, localVars.filter((_, j) => j !== i).map(x => x.key), 'This environment', envId)} className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary" placeholder="New key" aria-label="Variable name" />
                   </td>
-                  <td className="p-1 border-l border-border text-center">
+                  <td className="p-1 border-l border-border text-center max-lg:border-l-0 max-lg:col-start-3 max-lg:row-start-1 max-lg:self-center">
                     <button
                       type="button"
                       onClick={() => handleUpdateVar(i, 'isSecret', !v.isSecret)}
@@ -262,7 +251,8 @@ export function EnvironmentTabEditor() {
                       {v.isSecret ? 'secret' : 'default'}
                     </button>
                   </td>
-                  <td className="p-0 border-l border-border relative">
+                  <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-2 max-lg:flex max-lg:items-center">
+                    <span className="lg:hidden shrink-0 w-14 pl-2 text-xs text-text-muted" aria-hidden="true">Initial</span>
                     <input
                       data-testid={`env-var-initial-${i}`}
                       type={v.isSecret && !isRevealed ? 'password' : 'text'}
@@ -273,7 +263,8 @@ export function EnvironmentTabEditor() {
                       aria-label="Initial value"
                     />
                   </td>
-                  <td className="p-0 border-l border-border relative">
+                  <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-3 max-lg:flex max-lg:items-center">
+                    <span className="lg:hidden shrink-0 w-14 pl-2 text-xs text-text-muted" aria-hidden="true">Current</span>
                     <input
                       data-testid={`env-var-current-${i}`}
                       type={v.isSecret && !isRevealed ? 'password' : 'text'}
@@ -284,7 +275,7 @@ export function EnvironmentTabEditor() {
                       aria-label="Current value"
                     />
                   </td>
-                  <td className="p-2 text-center flex items-center justify-center gap-1">
+                  <td className="p-2 text-center flex items-center justify-center gap-1 max-lg:col-start-4 max-lg:row-start-1">
                     {v.isSecret && (
                       <button
                         type="button"
@@ -296,7 +287,7 @@ export function EnvironmentTabEditor() {
                         {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                       </button>
                     )}
-                    <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="text-text-muted hover:text-red-500 p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
+                    <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="text-text-muted hover:text-red-500 p-0.5 opacity-0 max-lg:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </td>
@@ -304,15 +295,15 @@ export function EnvironmentTabEditor() {
               );
             })}
             {localVars.length === 0 && (
-              <tr>
-                <td colSpan={6} className="p-4 text-center text-text-muted">
+              <tr className="max-lg:block">
+                <td colSpan={6} className="max-lg:block p-4 text-center text-text-muted">
                   No variables yet. Add one, then use it in requests as <code className="font-mono">{'{{name}}'}</code>.
                 </td>
               </tr>
             )}
-            <tr data-testid="add-env-var-btn" className="hover:bg-surface cursor-pointer" onClick={handleAddVar}>
-              <td className="p-2"></td>
-              <td className="p-2 border-l border-border text-text-muted" colSpan={5}>
+            <tr data-testid="add-env-var-btn" className="hover:bg-surface cursor-pointer max-lg:block" onClick={handleAddVar}>
+              <td className="p-2 max-lg:hidden"></td>
+              <td className="p-2 border-l border-border text-text-muted max-lg:block max-lg:border-l-0" colSpan={5}>
                 <span className="inline-flex items-center gap-1"><Plus className="w-4 h-4" aria-hidden="true" />Add Variable</span>
               </td>
             </tr>

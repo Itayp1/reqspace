@@ -126,30 +126,31 @@ export function ExtensionInstallPrompt() {
   return (
     <div
       data-testid="extension-install-prompt"
-      className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1 px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm bg-primary/10 border-b border-primary/30 text-text"
+      className="shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 px-3 sm:px-4 py-1.5 text-xs sm:text-sm bg-primary/10 border-b border-primary/30 text-text"
     >
       <Puzzle size={16} className="hidden sm:block text-primary-strong dark:text-primary shrink-0" aria-hidden="true" />
-      {/* Small screens: one short line plus the buttons, not a 200px block (UX-031). */}
-      <span className="flex-1 min-w-0 sm:min-w-[200px]">
+      {/* Small screens: one short line plus the buttons, not a 200px block (UX-031).
+          From sm up it stays one row: the explanation is cut with an ellipsis and shown whole on hover. */}
+      <span className="flex-1 min-w-0 sm:truncate" title="Requests to servers that block CORS will fail until the Reqspace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.">
         <span className="font-semibold">Extension not active.</span>{' '}
-        <span className="sm:hidden">CORS-blocked requests will fail.</span>
-        <span className="hidden sm:inline">Requests to servers that block CORS will fail until the Reqspace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.</span>
+        <span className="lg:hidden">CORS-blocked requests will fail.</span>
+        <span className="hidden lg:inline">Requests to servers that block CORS will fail until the Reqspace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.</span>
       </span>
       <button
         onClick={() => setShowDownloadModal(true)}
-        className="px-2 sm:px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        className="shrink-0 whitespace-nowrap px-2 sm:px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         How to install
       </button>
       <a
         href="/extension/reqspace-transport.zip"
         download="reqspace-transport.zip"
-        className="hidden sm:inline-flex items-center gap-1 px-3 py-1 rounded-md border border-border text-text hover:bg-border font-medium focus-visible:ring-2 focus-visible:ring-primary"
+        className="hidden lg:inline-flex shrink-0 items-center gap-1 px-3 py-1 rounded-md border border-border text-text hover:bg-border font-medium focus-visible:ring-2 focus-visible:ring-primary"
       >
         <Download size={14} aria-hidden="true" />
         Download
       </a>
-      <button onClick={dismiss} aria-label="Dismiss" className="p-1 rounded hover:bg-border text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary">
+      <button onClick={dismiss} aria-label="Dismiss" className="shrink-0 p-1 rounded hover:bg-border text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary">
         <X size={16} aria-hidden="true" />
       </button>
     </div>

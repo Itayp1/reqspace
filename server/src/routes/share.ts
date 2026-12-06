@@ -7,6 +7,7 @@ import { authenticate, AuthRequest } from '../middleware/auth';
 import { getUserWorkspaceRole } from '../middleware/rbac';
 import { RequestRepository, type IRequestRecord } from '../repositories/RequestRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
+import { FolderRepository } from '../repositories/FolderRepository';
 import { emitToWorkspace } from '../socketUtils';
 import { rateLimit } from '../middleware/rateLimit';
 import { getServerSettings } from '../repositories/SystemConfigRepository';
@@ -70,13 +71,28 @@ router.get('/:shortId', shareGetLimiter, async (req: Request, res: Response) => 
   }
 
   const rawRequests = await RequestRepository.findByCollection(String(collection.id));
-  const safeRequests = rawRequests.map(toSafeRequest);
+  // Folders are exposed by position only (no internal ids, no auth or scripts),
+  // so the page can group requests the way the sidebar does (UX-023).
+  const rawFolders = await FolderRepository.findByCollection(String(collection.id));
+  const folderIndex = new Map(rawFolders.map((f, i) => [f.id, i]));
+  const folders = rawFolders.map((f, i) => ({
+    key: i,
+    name: f.name,
+    parent: f.parentFolderId != null ? (folderIndex.get(f.parentFolderId) ?? null) : null,
+    order: f.order ?? 0,
+  }));
+  const safeRequests = rawRequests.map(r => ({
+    ...toSafeRequest(r),
+    folder: r.folderId != null ? (folderIndex.get(r.folderId) ?? null) : null,
+    order: r.order ?? 0,
+  }));
   
   return res.json({
     collection: {
       name: collection.name,
       description: collection.description
     },
+    folders,
     requests: safeRequests,
     expiresAt: link.expiresAt
   });

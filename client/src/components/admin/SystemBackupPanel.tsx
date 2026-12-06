@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import api from '../../api/axios';
 import { apiErrorMessage } from '../../utils/apiError';
 import { customConfirm } from '../../utils/dialog';
@@ -27,6 +27,7 @@ export function SystemBackupPanel() {
   const [exportPw, setExportPw] = useState('');
   const [includeHistory, setIncludeHistory] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [importPw, setImportPw] = useState('');
   const [mode, setMode] = useState<'replace' | 'merge'>('merge');
   const [applyConfig, setApplyConfig] = useState(false);
@@ -100,9 +101,17 @@ export function SystemBackupPanel() {
 
       <div className="space-y-3 border-t border-border pt-6">
         <h3 className="font-semibold text-sm">Import</h3>
-        <label className="block text-sm">Backup file
-          <input type="file" accept=".rqsx" data-testid="system-import-file" onChange={e => { setFile(e.target.files?.[0] ?? null); setPreview(null); }} className="block mt-1 text-sm" />
-        </label>
+        {/* Same styled picker as the runner's data file instead of the native file input (UX-059). */}
+        <div className="text-sm">
+          <span id="system-import-file-label" className="block">Backup file</span>
+          <div className="mt-1 flex items-center gap-2 min-w-0">
+            <input ref={fileInputRef} type="file" accept=".rqsx" tabIndex={-1} className="sr-only" aria-labelledby="system-import-file-label" data-testid="system-import-file" onChange={e => { setFile(e.target.files?.[0] ?? null); setPreview(null); }} />
+            <button type="button" data-testid="system-import-file-btn" aria-describedby="system-import-file-label" onClick={() => fileInputRef.current?.click()} className="h-8 px-3 rounded border border-border bg-surface text-text hover:bg-border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+              Choose file
+            </button>
+            <span data-testid="system-import-file-name" className={`truncate ${file ? 'text-text' : 'text-text-muted'}`} title={file?.name}>{file ? file.name : 'No file chosen'}</span>
+          </div>
+        </div>
         <label className="block text-sm">Password of the file
           <input type="password" autoComplete="off" data-testid="system-import-password" value={importPw} onChange={e => { setImportPw(e.target.value); setPreview(null); }} className={`${FIELD} mt-1`} />
         </label>

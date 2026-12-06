@@ -180,7 +180,7 @@ export default function TopBar() {
           title="Manage Cookies"
           aria-label="Manage cookies"
         >
-          <Cookie className="w-4 h-4 text-primary-strong dark:text-primary" aria-hidden="true" />
+          <Cookie className="w-4 h-4" aria-hidden="true" />
           <span className="hidden lg:inline" aria-hidden="true">Cookies</span>
         </button>
 
@@ -193,7 +193,7 @@ export default function TopBar() {
             aria-label="Download desktop app or browser extension"
             data-testid="get-app-btn"
           >
-            <Download className="w-4 h-4 text-primary-strong dark:text-primary" aria-hidden="true" />
+            <Download className="w-4 h-4" aria-hidden="true" />
             <span className="hidden lg:inline" aria-hidden="true">Get app</span>
           </button>
         )}

@@ -237,14 +237,14 @@ export function LoadTestModal({ onClose }: Props) {
                 <div className="text-xs text-text-muted uppercase">Failed</div>
               </div>
               <div>
-                <div className="text-2xl font-bold text-text">{results.avgTime}ms</div>
+                <div className="text-2xl font-bold text-text">{results.avgTime} ms</div>
                 <div className="text-xs text-text-muted uppercase">Avg Response</div>
               </div>
             </div>
-            <div className="mt-4 flex justify-between text-xs text-text-muted">
-              <span>Min: {results.minTime || 0}ms</span>
-              <span>Max: {results.maxTime || 0}ms</span>
-              <span data-testid="load-test-p95">p95: {results.p95Time || 0}ms</span>
+            <div className="mt-4 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-text-muted">
+              <span>Min: {results.minTime || 0} ms</span>
+              <span>Max: {results.maxTime || 0} ms</span>
+              <span data-testid="load-test-p95">p95: {results.p95Time || 0} ms</span>
               <span data-testid="load-test-rps">RPS: {results.rps || 0}</span>
               <span data-testid="load-test-total">Total: {results.total}</span>
             </div>

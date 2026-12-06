@@ -58,7 +58,7 @@ test.describe('Tree operations', () => {
     await page.getByTestId('request-save-btn').click();
     await expectToast(page, 'error', 'Save failed: Simulated rejection');
     await expect(page.getByTestId('dirty-indicator')).toHaveCount(1);
-    await expect(page.getByTestId('request-save-btn')).toContainText('Save*');
+    await expect(page.getByTestId('request-save-btn')).toHaveText('Save');
 
     // Once the server accepts it, the same tab saves cleanly.
     await page.unroute('**/api/requests/*');
