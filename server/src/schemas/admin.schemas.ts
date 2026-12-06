@@ -114,6 +114,14 @@ export const suspendUserSchema = z.object({
   suspended: z.boolean(),
 }).strict();
 
+const workspaceIdList = z.array(z.string().min(1).max(36)).max(10_000).optional();
+
+/** DELETE /api/admin/users/:id: what happens to each workspace only that user is in and that has content. */
+export const deleteUserSchema = z.object({
+  transferWorkspaceIds: workspaceIdList,
+  deleteWorkspaceIds: workspaceIdList,
+}).strict();
+
 export const testRedisSchema = redisFields.strict();
 
 export const testSmtpSchema = z.object({

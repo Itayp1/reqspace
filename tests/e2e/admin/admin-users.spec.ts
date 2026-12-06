@@ -86,6 +86,39 @@ test.describe('Admin management', () => {
   });
 });
 
+test('deleting a user with content asks what to do with each workspace', async ({ page }) => {
+  const tag = `del${Date.now()}`;
+  const name = `Owner ${tag}`;
+  const email = `${tag}@example.com`;
+  const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.0.11' } });
+  expect((await ctx.post('/api/auth/register', { data: { name, email, password: 'password123' } })).status()).toBe(201);
+  const ids: Record<string, string> = {};
+  for (const ws of [`Keep ${tag}`, `Drop ${tag}`]) {
+    const created = await (await ctx.post('/api/workspaces', { data: { name: ws } })).json();
+    ids[ws] = created._id;
+    expect((await ctx.post(`/api/workspaces/${created._id}/collections`, { data: { name: 'Content' } })).status()).toBe(201);
+  }
+  await ctx.dispose();
+
+  await openAdmin(page, 'users');
+  await page.getByTestId('admin-user-search').fill(email);
+  await page.getByTestId('admin-user-search-btn').click();
+  await page.getByTestId(`user-delete-${name}`).click();
+
+  const keep = page.getByTestId(`delete-user-transfer-Keep ${tag}`);
+  await expect(keep).not.toBeChecked();
+  await expect(page.getByTestId(`delete-user-transfer-Drop ${tag}`)).not.toBeChecked();
+  await keep.check();
+  await expect(page.getByTestId('delete-user-summary')).toContainText(`Drop ${tag}`);
+  await expect(page.getByTestId('delete-user-summary')).not.toContainText(`Keep ${tag}`);
+  await page.getByTestId('confirm-btn').click();
+  await expectToast(page, 'success', 'User deleted');
+
+  const admin = await apiAsAdmin();
+  expect((await admin.get(`/api/workspaces/${ids[`Keep ${tag}`]}`)).status()).toBe(200);
+  expect((await admin.get(`/api/workspaces/${ids[`Drop ${tag}`]}`)).status()).toBe(404);
+});
+
 test('[Q7.7] concurrent /api/admin/users reads never answer 5xx (SQLITE_BUSY)', async () => {
   const admin = await apiAsAdmin();
   const rs = await Promise.all(Array.from({ length: 40 }, () => admin.get('/api/admin/users')));

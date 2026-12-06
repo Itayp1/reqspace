@@ -2,7 +2,7 @@ import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/admin.schemas';
 import express, { Router, Response } from 'express';
 import { authenticate, AuthRequest, requireSuperAdmin, createPersonalWorkspace } from '../middleware/auth';
-import { disconnectUserSockets } from '../socketUtils';
+import { disconnectUserSockets, emitToUser, emitToWorkspace } from '../socketUtils';
 import { UserRepository } from '../repositories/UserRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
@@ -10,10 +10,11 @@ import { logAudit, AuditLogRepository } from '../repositories/AuditLogRepository
 import { SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment } from '../db/sql-models';
 import { FpErrorRepository } from '../repositories/FpErrorRepository';
 import { CascadeRepository } from '../repositories/CascadeRepository';
+import { planUserDeletion, deleteUserAccount, UserDeletionError, UserDeletionResult } from '../repositories/UserDeletionRepository';
 import { listErrorsQuerySchema } from '../schemas/errors.schemas';
 import { isValidId } from '../utils/ids';
 import { buildDump, encryptDump, decryptDump, previewImport, applyImport, TransferError } from '../utils/systemTransfer';
-import { superAdminCache, workspaceRoleCache } from '../utils/cache';
+import { superAdminCache, workspaceRoleCache, workspaceIdCache } from '../utils/cache';
 import { likeAnyColumn, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
 import { isPrivateOrReservedHost, SsrfBlockedError } from '../utils/ssrf';
 import { Op, fn, col } from 'sequelize';
@@ -148,19 +149,76 @@ router.post('/users/:id/suspend', validate(schemas.suspendUserSchema), async (re
   return res.json(publicUser(updated));
 });
 
-router.delete('/users/:id', (req: AuthRequest, res: Response) => serializeAdminChange(async () => {
+/** The refusals shared by the delete and its preview. Answers the request itself and returns null. */
+async function loadDeletableUser(req: AuthRequest, res: Response) {
   const target = await loadTargetUser(req, res);
-  if (!target) return;
-  if (target.id === req.user!.id) return res.status(400).json({ message: 'You cannot delete your own account' });
-  if (target.isSuperAdmin && (await UserRepository.countSuperAdmins()) <= 1) {
-    return res.status(400).json({ message: 'At least one super admin must remain' });
+  if (!target) return null;
+  if (target.id === req.user!.id) {
+    res.status(400).json({ message: 'You cannot delete your own account' });
+    return null;
   }
-  const result = await CascadeRepository.deleteUserTree(target.id, req.user!.id);
-  superAdminCache.delete(target.id);
-  workspaceRoleCache.deleteByPrefix(`${target.id}:`);
-  await logAudit(req.user!.id, 'admin.user.delete', { targetType: 'User', targetId: target.id, ip: req.ip, details: { email: target.email, ...result } });
-  return res.json({ message: 'User deleted', ...result });
+  if (target.isSuperAdmin && (await UserRepository.countSuperAdmins()) <= 1) {
+    res.status(400).json({ message: 'At least one super admin must remain' });
+    return null;
+  }
+  return target;
+}
+
+/** What deleting this user would do to their workspaces. Changes nothing. */
+router.get('/users/:id/deletion-preview', async (req: AuthRequest, res: Response) => {
+  const target = await loadDeletableUser(req, res);
+  if (!target) return;
+  return res.json(await planUserDeletion(target.id));
+});
+
+// Keeps the audit row within a TEXT column on every database; the counts stay exact.
+const AUDIT_LIST_MAX = 100;
+const auditList = <T extends { name: string }>(items: T[]) => items.slice(0, AUDIT_LIST_MAX).map(i => ({ ...i, name: i.name.slice(0, 80) }));
+
+router.delete('/users/:id', validate(schemas.deleteUserSchema), (req: AuthRequest, res: Response) => serializeAdminChange(async () => {
+  const target = await loadDeletableUser(req, res);
+  if (!target) return;
+  let result: UserDeletionResult;
+  try {
+    result = await deleteUserAccount(target.id, req.user!.id, req.body);
+  } catch (e) {
+    if (!(e instanceof UserDeletionError)) throw e;
+    return res.status(e.status).json({ code: e.code, message: e.message, ...(e.plan ? { plan: e.plan } : {}) });
+  }
+  afterUserDeleted(target.id, req.user!.id, result);
+  const counts = {
+    workspacesDeleted: result.deleted.length,
+    workspacesTransferred: result.transferred.length,
+    workspacesHandedOver: result.handedOver.length,
+    membershipsRemoved: result.membershipsRemoved.length,
+  };
+  await logAudit(req.user!.id, 'admin.user.delete', {
+    targetType: 'User', targetId: target.id, ip: req.ip,
+    details: {
+      email: target.email, ...counts,
+      deleted: auditList(result.deleted), transferredToAdmin: auditList(result.transferred), handedOver: auditList(result.handedOver),
+    },
+  });
+  return res.json({ message: 'User deleted', ...counts, deleted: result.deleted, transferred: result.transferred, handedOver: result.handedOver });
 }));
+
+/** Drops cached permissions and tells open clients. Runs only once the delete is committed. */
+function afterUserDeleted(userId: string, adminId: string, result: UserDeletionResult) {
+  superAdminCache.delete(userId);
+  workspaceRoleCache.deleteByPrefix(`${userId}:`);
+  const kept = [...result.transferred, ...result.handedOver].map(w => w._id).concat(result.membershipsRemoved);
+  for (const id of [...result.deleted.map(w => w._id), ...kept]) workspaceRoleCache.deleteBySuffix(`:${id}`);
+  // Collection/folder/request -> workspace lookups of the deleted workspaces.
+  if (result.deleted.length) workspaceIdCache.clear();
+  disconnectUserSockets(userId);
+  for (const w of result.deleted) emitToWorkspace(w._id, 'workspace:deleted', { workspaceId: w._id, name: w.name });
+  for (const w of result.transferred) emitToUser(adminId, 'workspace:added', { workspaceId: w._id });
+  for (const w of result.handedOver) {
+    emitToUser(w.newOwnerId, 'workspace:added', { workspaceId: w._id });
+    if (w.previousRole !== 'owner') emitToUser(w.newOwnerId, 'workspace:role_changed', { workspaceId: w._id, role: 'owner' });
+  }
+  for (const id of kept) emitToWorkspace(id, 'workspace:members_changed', { workspaceId: id });
+}
 
 router.get('/workspaces', async (req: AuthRequest, res: Response) => {
   const { cursor, limit } = req.query as Record<string, string>;

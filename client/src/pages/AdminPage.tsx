@@ -6,6 +6,7 @@ import api from '../api/axios';
 import { apiErrorMessage } from '../utils/apiError';
 import { Shield, ShieldOff, Trash2, Ban, X, ChevronDown } from 'lucide-react';
 import { AddUserModal } from '../components/admin/AddUserModal';
+import { DeleteUserDialog } from '../components/admin/DeleteUserDialog';
 import { ErrorsPanel } from '../components/admin/ErrorsPanel';
 import { ServerEnvPanel } from '../components/admin/ServerEnvPanel';
 import { SystemBackupPanel } from '../components/admin/SystemBackupPanel';
@@ -51,6 +52,7 @@ export default function AdminPage() {
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(null);
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
+  const [userToDelete, setUserToDelete] = useState<{ _id: string; name: string; email: string } | null>(null);
   const [userSearch, setUserSearch] = useState('');
   const [usersNext, setUsersNext] = useState<string | null>(null);
   const [logFilters, setLogFilters] = useState({ action: '', from: '', to: '' });
@@ -130,10 +132,18 @@ export default function AdminPage() {
   const handleRevoke = (id: string) => runUserAction(() => api.post(`/admin/users/${id}/revoke`), 'Super admin role revoked');
   const handleSuspend = (id: string, suspend: boolean) =>
     runUserAction(() => api.post(`/admin/users/${id}/suspend`, { suspended: suspend }), suspend ? 'User suspended' : 'User reactivated');
-  const handleDeleteUser = async (id: string) => {
-    if (await customConfirm('Confirm Deletion', 'Delete this user? Their personal workspace is deleted too; shared workspaces they own are transferred to you.')) {
-      await runUserAction(() => api.delete(`/admin/users/${id}`), 'User deleted');
-    }
+  const handleUserDeleted = async () => {
+    setUserToDelete(null);
+    fetchUsers();
+    // Workspaces may have been deleted or become ours: bring the app's own list up to date.
+    try {
+      const { data } = await api.get('/workspaces');
+      const auth = useAuthStore.getState();
+      auth.setWorkspaces(data);
+      if (auth.activeWorkspace && !data.some((w: any) => w._id === auth.activeWorkspace!._id)) {
+        auth.setActiveWorkspace(data.find((w: any) => w.isPersonal && w.ownerId === user?.id) || data[0] || null);
+      }
+    } catch (e) { console.error(e); }
   };
 
   const saveConfig = async () => {
@@ -265,7 +275,7 @@ export default function AdminPage() {
                       >
                         <Ban className="w-4 h-4" aria-hidden="true" /><span className="text-xs">{u.status === 'suspended' ? 'Reactivate' : 'Suspend'}</span>
                       </button>
-                      <button data-testid={`user-delete-${u.name}`} onClick={() => handleDeleteUser(u._id)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-red-500 hover:bg-border rounded ${FOCUS}`} title="Delete user" aria-label="Delete user">
+                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-red-500 hover:bg-border rounded ${FOCUS}`} title="Delete user" aria-label="Delete user">
                         <Trash2 className="w-4 h-4" aria-hidden="true" /><span className="text-xs">Delete</span>
                       </button>
                     </td>
@@ -920,6 +930,10 @@ export default function AdminPage() {
         />
       )}
       
+      {userToDelete && (
+        <DeleteUserDialog user={userToDelete} onClose={() => setUserToDelete(null)} onDeleted={handleUserDeleted} />
+      )}
+
       {isAddUserModalOpen && (
         <AddUserModal 
           onClose={() => setIsAddUserModalOpen(false)}
