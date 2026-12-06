@@ -10,7 +10,7 @@ Never commit the demo password to this public repo: paste it only into the dashb
 - [ ] Zip rebuilt from the committed `extension/` (version 1.2.3 or higher).
 - [ ] Store icon: `docs/store-assets/store-icon-128.png` (96x96 art with 16 px padding).
 - [ ] Screenshots (1280x800, upload in this order): `screenshot-1-send-request.png`, `screenshot-2-cors-blocked.png`, `screenshot-3-allow-site.png`, `screenshot-4-active.png`, `screenshot-5-options.png`.
-- [ ] Support email replaces `<SUPPORT_EMAIL>` in `PRIVACY.md` and the Support field.
+- [x] Support email: peretz.itay@gmail.com (in `PRIVACY.md`; also paste in the Support field).
 - [ ] Demo account works on https://reqspace.aidigitalservices.org (log in once yourself).
 
 ## 1. Name and description
@@ -105,7 +105,7 @@ Verify before submitting: example.com still returns no `Access-Control-Allow-Ori
 ## 7. Support, category and risks
 
 - **Homepage URL:** https://github.com/Itayp1/reqspace
-- **Support URL:** https://github.com/Itayp1/reqspace/issues (plus <SUPPORT_EMAIL>)
+- **Support URL:** https://github.com/Itayp1/reqspace/issues (plus peretz.itay@gmail.com)
 - **Category:** Developer Tools
 - **Language:** English
 - **Visibility:** Public, non-trader.

@@ -35,4 +35,4 @@ The use of information received by this extension adheres to the Chrome Web Stor
 The source code is public at https://github.com/Itayp1/reqspace. If this policy changes, the new version will be published at this address with a new effective date.
 
 ## Contact
-<SUPPORT_EMAIL>
+peretz.itay@gmail.com
