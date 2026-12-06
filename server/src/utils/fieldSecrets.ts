@@ -81,6 +81,28 @@ export function openValue(value: string): string {
   }
 }
 
+export type SecretState = 'current' | 'plaintext' | 'previousKey' | 'unreadable';
+export type SecretCounts = Record<SecretState, number>;
+
+/** Where one stored value stands: sealed with the current key, plaintext, sealed with a retired key, or not openable. */
+export function secretState(value: string): SecretState {
+  if (!isEncrypted(value)) return 'plaintext';
+  if (!needsReseal(value)) return 'current';
+  try {
+    open(value);
+    return 'previousKey';
+  } catch {
+    return 'unreadable';
+  }
+}
+
+export const emptyCounts = (): SecretCounts => ({ current: 0, plaintext: 0, previousKey: 0, unreadable: 0 });
+
+/** Adds the state of every secret in a JSON column value to `counts`. */
+export function countJsonSecrets(kind: SecretJsonKind, json: unknown, counts: SecretCounts): void {
+  transform(kind, json, (v) => { counts[secretState(v)]++; return v; });
+}
+
 export const sealJson = (kind: SecretJsonKind, json: unknown) => transform(kind, json, sealValue);
 export const openJson = (kind: SecretJsonKind, json: unknown) => transform(kind, json, openValue);
 

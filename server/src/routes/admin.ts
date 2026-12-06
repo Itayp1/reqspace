@@ -14,8 +14,10 @@ import { planUserDeletion, deleteUserAccount, UserDeletionError, UserDeletionRes
 import { listErrorsQuerySchema } from '../schemas/errors.schemas';
 import { isValidId } from '../utils/ids';
 import { openRowSecrets } from '../utils/fieldSecrets';
+import { secretsStatus, resealAllSecrets } from '../utils/sealAtRest';
+import { getCertKey } from '../utils/secrets';
 import { buildDump, encryptDump, decryptDump, previewImport, applyImport, TransferError } from '../utils/systemTransfer';
-import { superAdminCache, workspaceRoleCache, workspaceIdCache } from '../utils/cache';
+import { superAdminCache, workspaceRoleCache, workspaceIdCache, systemConfigCache } from '../utils/cache';
 import { likeAnyColumn, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
 import { isPrivateOrReservedHost, SsrfBlockedError } from '../utils/ssrf';
 import { Op, fn, col } from 'sequelize';
@@ -355,6 +357,27 @@ router.get('/config', async (_req: AuthRequest, res: Response) => {
 router.get('/environment', async (_req: AuthRequest, res: Response) => {
   res.set('Cache-Control', 'no-store');
   return res.json(await buildServerEnvironment());
+});
+
+router.get('/secrets/status', async (_req: AuthRequest, res: Response) => {
+  res.set('Cache-Control', 'no-store');
+  return res.json(await secretsStatus());
+});
+
+// Seals plaintext secrets and re-seals those sealed with a retired key (key rotation). Started by an admin, never at boot.
+let resealRunning = false;
+router.post('/secrets/reseal', validate(schemas.emptyBodySchema), async (req: AuthRequest, res: Response) => {
+  if (!getCertKey()) return res.status(409).json({ message: 'CERT_ENCRYPTION_KEY is not set on the server, so there is nothing to seal with.' });
+  if (resealRunning) return res.status(409).json({ message: 'Encryption is already running.' });
+  resealRunning = true;
+  try {
+    const { before, after } = await resealAllSecrets();
+    systemConfigCache.delete('global');
+    await logAudit(req.user!.id, 'admin.secrets.reseal', { ip: req.ip, details: { sealed: before.plaintext, resealed: before.previousKey, unreadable: after.unreadable, remaining: after.pending } });
+    return res.json({ before, after });
+  } finally {
+    resealRunning = false;
+  }
 });
 
 router.put('/config', validate(schemas.updateConfigSchema), async (req: AuthRequest, res: Response) => {

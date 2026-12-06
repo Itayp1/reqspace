@@ -163,13 +163,15 @@ The same key also seals the secrets inside your data: values of `secret` variabl
 collection and personal), the secret fields of auth blocks (bearer token, basic password, API key value,
 OAuth2 token/secret, NTLM password) and your personal proxy password. They are sealed on write and opened on
 read, so the app and exports behave as before; a database dump or backup shows only ciphertext. Plaintext
-from older versions is sealed at the next boot. Headers, bodies, URLs and history are **not** encrypted.
+from older versions, and values written before a key existed, are sealed when an admin runs **Admin → Server → Stored secrets → Encrypt stored secrets now** (nothing is changed at startup). Headers, bodies, URLs and history are **not** encrypted.
 
 **Rotating the key:** set the new key in `CERT_ENCRYPTION_KEY` and list the old one(s), comma separated, in
-`CERT_ENCRYPTION_KEY_PREVIOUS`, then restart. Values are read with either and re-sealed with the new key at
-boot. When every value is re-sealed you can remove `CERT_ENCRYPTION_KEY_PREVIOUS`. A value that no listed
+`CERT_ENCRYPTION_KEY_PREVIOUS`, then restart. Values are read with either. Open **Admin → Server → Stored secrets**: it
+shows how many values use the current key, are plaintext, use a previous key, or cannot be opened. Press
+**Encrypt stored secrets now** to re-seal them with the new key. When the counts show nothing pending you can
+remove `CERT_ENCRYPTION_KEY_PREVIOUS`. A value that no listed
 key can open is left untouched (never blanked). Re-sealing is safe to interrupt:
-each value is updated on its own, a mix of old and new keys reads fine while `CERT_ENCRYPTION_KEY_PREVIOUS` is still set, and the next start finishes the job. Remove the old key only after a start that ran to the end.
+each value is updated on its own, a mix of old and new keys reads fine while `CERT_ENCRYPTION_KEY_PREVIOUS` is still set, and pressing the button again finishes the job. Remove the old key only when the panel shows nothing pending.
 
 ## 🖥️ Desktop app (Electron)
 

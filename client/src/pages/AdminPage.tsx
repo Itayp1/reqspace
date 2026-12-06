@@ -9,6 +9,7 @@ import { AddUserModal } from '../components/admin/AddUserModal';
 import { DeleteUserDialog } from '../components/admin/DeleteUserDialog';
 import { ErrorsPanel } from '../components/admin/ErrorsPanel';
 import { ServerEnvPanel } from '../components/admin/ServerEnvPanel';
+import { SecretsEncryptionPanel } from '../components/admin/SecretsEncryptionPanel';
 import { SystemBackupPanel } from '../components/admin/SystemBackupPanel';
 import { customConfirm } from '../utils/dialog';
 import { useEscape } from '../hooks/useEscape';
@@ -398,7 +399,12 @@ export default function AdminPage() {
         )}
 
         {activeTab === 'errors' && <ErrorsPanel />}
-        {activeTab === 'server' && <ServerEnvPanel />}
+        {activeTab === 'server' && (
+          <div className="space-y-6">
+            <ServerEnvPanel />
+            <SecretsEncryptionPanel />
+          </div>
+        )}
 
         {!loading && activeTab === 'settings' && config && (
           <div className="p-8 max-w-2xl space-y-6">

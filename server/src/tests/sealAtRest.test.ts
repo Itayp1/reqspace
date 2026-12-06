@@ -11,7 +11,7 @@ jest.mock('../db/sequelize', () => {
 import { initSqlModels, SqlSystemConfig } from '../db/sql-models';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { systemConfigCache } from '../utils/cache';
-import { sealSystemConfig, sealPendingSecrets } from '../utils/sealAtRest';
+import { sealSystemConfig, sealPendingSecrets, secretsStatus, resealAllSecrets } from '../utils/sealAtRest';
 
 const KEY_A = '0123456789abcdef'.repeat(4);
 const KEY_B = 'fedcba9876543210'.repeat(4);
@@ -151,6 +151,24 @@ describe('sealing secrets inside JSON columns', () => {
 
     // The old key is no longer needed once everything is re-sealed.
     delete process.env.CERT_ENCRYPTION_KEY_PREVIOUS;
+    expect(JSON.parse((await SqlEnvironment.findByPk(env.id)).variables)[1].value).toBe('tok-123');
+  });
+
+  it('status counts values by state and the admin action re-seals them with the current key', async () => {
+    const env = await SqlEnvironment.create({ workspaceId: 'w1', name: 'st', variables: vars, createdBy: 'u1' });
+    const base = await secretsStatus();
+    process.env.CERT_ENCRYPTION_KEY = KEY_B;
+    process.env.CERT_ENCRYPTION_KEY_PREVIOUS = KEY_A;
+    const old = await secretsStatus();
+    expect(old.previousKey).toBeGreaterThanOrEqual(base.current);
+    expect(old.pending).toBe(old.plaintext + old.previousKey);
+    expect(old.keyConfigured).toBe(true);
+
+    const { before, after } = await resealAllSecrets();
+    expect(before.previousKey).toBe(old.previousKey);
+    expect(after.previousKey).toBe(0);
+    expect(after.plaintext).toBe(0);
+    expect(after.pending).toBe(0);
     expect(JSON.parse((await SqlEnvironment.findByPk(env.id)).variables)[1].value).toBe('tok-123');
   });
 });

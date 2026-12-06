@@ -1,8 +1,8 @@
 import { QueryInterface } from 'sequelize';
 import { isEncrypted, needsReseal } from './cryptoBox';
-import { sealValue, sealJson, SECRET_COLUMNS } from './fieldSecrets';
+import { sealValue, sealJson, countJsonSecrets, emptyCounts, secretState, SecretCounts, SECRET_COLUMNS } from './fieldSecrets';
 import { getCertKey } from './secrets';
-import { sealConfigSecrets } from '../repositories/SystemConfigRepository';
+import { sealConfigSecrets, mapSecrets } from '../repositories/SystemConfigRepository';
 import { getSequelize } from '../db/sequelize';
 
 const CERT_KEY_RE = /^[0-9a-fA-F]{64}$/;
@@ -52,21 +52,23 @@ export async function sealClientCertificates(qi: QueryInterface): Promise<void> 
  */
 export async function sealSystemConfig(qi: QueryInterface): Promise<void> {
   if (!hasUsableKey()) return;
-  const [rows] = await qi.sequelize.query('SELECT id, auth, proxy FROM system_config');
+  const [rows] = await qi.sequelize.query('SELECT id, auth, proxy, server FROM system_config');
   for (const row of rows as any[]) {
     let auth: any;
     let proxy: any;
+    let server: any = null;
     try {
       auth = JSON.parse(row.auth);
       proxy = JSON.parse(row.proxy);
+      server = row.server ? JSON.parse(row.server) : null;
     } catch {
       continue;
     }
-    const before = JSON.stringify([auth, proxy]);
-    sealConfigSecrets(auth, proxy);
-    if (JSON.stringify([auth, proxy]) === before) continue;
-    await qi.sequelize.query('UPDATE system_config SET auth = :auth, proxy = :proxy WHERE id = :id', {
-      replacements: { auth: JSON.stringify(auth), proxy: JSON.stringify(proxy), id: row.id },
+    const before = JSON.stringify([auth, proxy, server]);
+    sealConfigSecrets(auth, proxy, server);
+    if (JSON.stringify([auth, proxy, server]) === before) continue;
+    await qi.sequelize.query('UPDATE system_config SET auth = :auth, proxy = :proxy, server = :server WHERE id = :id', {
+      replacements: { auth: JSON.stringify(auth), proxy: JSON.stringify(proxy), server: server ? JSON.stringify(server) : null, id: row.id },
     });
   }
 }
@@ -86,7 +88,8 @@ export async function sealJsonColumnSecrets(qi: QueryInterface): Promise<void> {
       for (const row of rows as any[]) {
         const next = sealJson(kind, row.v);
         if (next === row.v) continue;
-        await qi.sequelize.query(`UPDATE ${t} SET ${c} = :v WHERE id = :id`, { replacements: { v: next, id: row.id } });
+        // Only if the value is still what was read: a save made meanwhile wins, and the next run picks the row up.
+        await qi.sequelize.query(`UPDATE ${t} SET ${c} = :v WHERE id = :id AND ${c} = :old`, { replacements: { v: next, id: row.id, old: row.v } });
       }
     }
   }
@@ -98,4 +101,46 @@ export async function sealPendingSecrets(): Promise<void> {
   await sealClientCertificates(qi);
   await sealSystemConfig(qi);
   await sealJsonColumnSecrets(qi);
+}
+
+export interface SecretsStatus extends SecretCounts {
+  keyConfigured: boolean;
+  /** Values that still need the action: plaintext or sealed with a retired key. */
+  pending: number;
+}
+
+/** Counts every stored secret by state. Read-only. */
+export async function secretsStatus(): Promise<SecretsStatus> {
+  const qi = getSequelize().getQueryInterface();
+  const counts = emptyCounts();
+  const tally = (v: string) => { counts[secretState(v)]++; return v; };
+
+  for (const [table, columns] of Object.entries(SECRET_COLUMNS)) {
+    for (const [column, kind] of Object.entries(columns)) {
+      const [rows] = await qi.sequelize.query(`SELECT ${qi.quoteIdentifier(column)} AS v FROM ${qi.quoteIdentifier(table)} WHERE ${qi.quoteIdentifier(column)} IS NOT NULL`);
+      for (const row of rows as any[]) countJsonSecrets(kind, row.v, counts);
+    }
+  }
+  const certCol = qi.quoteIdentifier('clientCertificates');
+  const [certRows] = await qi.sequelize.query(`SELECT ${certCol} AS v FROM users WHERE ${certCol} IS NOT NULL`);
+  for (const row of certRows as any[]) {
+    try {
+      const certs = typeof row.v === 'string' ? JSON.parse(row.v) : row.v;
+      for (const cert of certs) for (const f of ['key', 'passphrase']) if (cert?.[f]) tally(cert[f]);
+    } catch { /* not a certificate list */ }
+  }
+  const [cfgRows] = await qi.sequelize.query('SELECT auth, proxy, server FROM system_config');
+  for (const row of cfgRows as any[]) {
+    try {
+      mapSecrets(JSON.parse(row.auth), JSON.parse(row.proxy), tally, row.server ? JSON.parse(row.server) : undefined);
+    } catch { /* unreadable row */ }
+  }
+  return { ...counts, keyConfigured: hasUsableKey(), pending: counts.plaintext + counts.previousKey };
+}
+
+/** The admin action: seals plaintext and re-seals values sealed with a retired key. Returns the state before and after. */
+export async function resealAllSecrets(): Promise<{ before: SecretsStatus; after: SecretsStatus }> {
+  const before = await secretsStatus();
+  if (before.keyConfigured) await sealPendingSecrets();
+  return { before, after: await secretsStatus() };
 }

@@ -153,7 +153,7 @@ function normalizeAuth(auth: any) {
 // next save / by migration 020.
 const OAUTH_KEYS = ['googleOAuth', 'githubOAuth', 'microsoftOAuth', 'customOAuth'] as const;
 
-function mapSecrets(auth: any, proxy: any, fn: (v: string) => string, server?: any) {
+export function mapSecrets(auth: any, proxy: any, fn: (v: string) => string, server?: any) {
   const apply = (obj: any, field: string) => {
     if (obj && typeof obj[field] === 'string' && obj[field]) obj[field] = fn(obj[field]);
   };
