@@ -163,13 +163,34 @@ test('the popup Test button says whether the current tab is a connected Reqspace
   await context.route('https://other.test/**', (route: any) => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>other</p>' }));
   await other.goto('https://other.test/');
   await testTab(other);
-  await expect(result).toContainText('No Reqspace page');
+  await expect(result).toContainText('https://other.test is not allowed');
   await expect(popup.locator('#statusLabel')).toHaveText('Not connected');
 
   await popup.evaluate(() => (globalThis as any).chrome.storage.local.set({ originAllowlist: [] }));
   await page.reload();
   await testTab(page);
   await expect(result).toContainText(`${new URL(baseURL!).origin} is not allowed`);
+});
+
+test('the content script only runs on allowed origins: silent elsewhere, injected right after the origin is added', async ({ context, extensionId, page, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  // Records every message the extension posts to the page.
+  const heard = () => page.evaluate(() => new Promise<string[]>((resolve) => {
+    const got: string[] = [];
+    window.addEventListener('message', (e) => { if (e.data?.source === 'reqspace-extension') got.push(e.data.type); });
+    window.postMessage({ source: 'reqspace-client', type: 'REQSPACE_PING' }, '*');
+    setTimeout(() => resolve(got), 1500);
+  }));
+
+  await popup.evaluate(() => (globalThis as any).chrome.storage.local.set({ originAllowlist: [] }));
+  await page.goto('/');
+  expect(await heard()).toEqual([]); // not even "not allowed": the script is not on this page
+
+  await popup.locator('#originInput').fill(origin);
+  await popup.locator('#originInput').press('Enter');
+  await expect.poll(heard, { timeout: 15_000 }).toContain('REQSPACE_PONG'); // injected into the open tab, no reload
 });
 
 test('a 6 MB response through the real extension is downloaded automatically', async ({ page }) => {

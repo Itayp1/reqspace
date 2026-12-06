@@ -131,7 +131,7 @@ export function ExtensionInstallPrompt() {
       <Puzzle size={16} className="text-primary shrink-0" aria-hidden="true" />
       <span className="flex-1 min-w-[200px]">
         <span className="font-semibold">Extension not active.</span>{' '}
-        Requests to servers that block CORS will fail until the Reqspace Transport extension is installed.
+        Requests to servers that block CORS will fail until the Reqspace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.
       </span>
       <button
         onClick={() => setShowDownloadModal(true)}

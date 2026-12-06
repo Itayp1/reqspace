@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Reqspace Transport",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "description": "Sends requests on behalf of the Reqspace web app, bypassing CORS restrictions.",
   "icons": {
     "16": "icons/icon16.png",
@@ -24,7 +24,8 @@
     "declarativeNetRequestWithHostAccess",
     "storage",
     "webRequest",
-    "proxy"
+    "proxy",
+    "scripting"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -32,14 +33,6 @@
   "background": {
     "service_worker": "background.js"
   },
-  "content_scripts": [
-    {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"],
-      "all_frames": false,
-      "run_at": "document_start"
-    }
-  ],
   "options_ui": {
     "page": "options.html",
     "open_in_tab": true

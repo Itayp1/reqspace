@@ -69,6 +69,11 @@ checkPage();
 async function pageStatus() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const origin = new URL(tab.url).origin;
+    if (/^https?:/.test(origin) && !(await getList()).includes(origin)) {
+      // No content script runs on origins outside the allowlist, so the tab cannot answer.
+      return { ok: false, text: `✗ ${origin} is not allowed. Press Add to allow this site.`, origin };
+    }
     const page = await chrome.tabs.sendMessage(tab.id, { type: 'PAGE_STATUS' });
     if (page?.reqspace) {
       return page.allowed
@@ -103,4 +108,4 @@ document.getElementById('optionsBtn').addEventListener('click', () => {
 });
 
 init();
-checkPage();
+checkPage().then((s) => { if (s.origin) document.getElementById('originInput').value = s.origin; });

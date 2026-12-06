@@ -5,6 +5,24 @@ async function getAllowlist() {
   return result.originAllowlist;
 }
 
+// The content script is not in the manifest: it is registered only for the origins in the allowlist,
+// so it never runs on any other page. It is also injected right away into tabs already open there.
+const CONTENT_SCRIPT_ID = 'reqspace-content';
+async function syncContentScript() {
+  const matches = (await getAllowlist()).map((o) => `${o}/*`);
+  try { await chrome.scripting.unregisterContentScripts({ ids: [CONTENT_SCRIPT_ID] }); } catch (e) { /* not registered yet */ }
+  if (matches.length === 0) return;
+  await chrome.scripting.registerContentScripts([{ id: CONTENT_SCRIPT_ID, js: ['content.js'], matches, runAt: 'document_start', persistAcrossSessions: true }]);
+  for (const tab of await chrome.tabs.query({ url: matches })) {
+    // A tab that already runs the script answers; only the others get it injected.
+    chrome.tabs.sendMessage(tab.id, { type: 'PAGE_STATUS' }).catch(() => chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] })).catch(() => {});
+  }
+}
+chrome.runtime.onInstalled.addListener(syncContentScript);
+chrome.runtime.onStartup.addListener(syncContentScript);
+chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.originAllowlist) syncContentScript(); });
+syncContentScript();
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'SEND_REQUEST') {
     handleRequest(message.payload, sender.origin, message.id).then(sendResponse);
