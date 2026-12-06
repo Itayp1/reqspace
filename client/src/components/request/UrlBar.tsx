@@ -30,6 +30,7 @@ import { useEnvironmentStore } from '../../store/environmentStore';
 import { findMissingVariables, type MissingVariable } from '../../utils/missingVariables';
 import { MissingVariablesModal } from '../collection/MissingVariablesModal';
 import { isExtensionInstalled } from '../../transport/extension';
+import { useExtensionStore } from '../../store/extensionStore';
 
 function ViewerForkModal({ onClose, onCopy }: { onClose: () => void, onCopy: () => void }) {
   return (
@@ -583,6 +584,8 @@ export function UrlBar() {
       // Input the user must fix (e.g. empty URL) is not a server failure.
       const isClientError = err?.code === 'EMPTY_URL';
       const corsBlocked = isNetworkError && !/\{\{/.test(sentUrl) && await isCorsBlocked(sentUrl);
+      // Without the extension a CORS block can only be fixed by installing it (or allowing this site): show how.
+      if (corsBlocked && !(window as any).electron && !isExtensionInstalled()) useExtensionStore.getState().setShowDownloadModal(true);
       const errorBody = err.response?.data
         ? JSON.stringify(err.response.data, null, 2)
         : isNetworkError

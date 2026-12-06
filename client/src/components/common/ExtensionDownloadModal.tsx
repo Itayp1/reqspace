@@ -89,7 +89,7 @@ export function ExtensionDownloadModal() {
 
           {/* Install instructions */}
           <div className="bg-background border border-border rounded-lg p-4 space-y-3">
-            <p className="text-xs font-semibold text-text-muted uppercase tracking-widest">Install Steps</p>
+            <p className="text-xs font-semibold text-text-muted uppercase tracking-widest">Step 1: Install</p>
             {[
               { n: '1', text: <>Download the first .zip above and <span className="font-semibold">extract it</span> to a folder (Chrome blocks installing a .crx from outside the Web Store; the .crx zip is for other tools or managed installs)</> },
               { n: '2', text: <>Open a new tab and paste{' '}
@@ -104,7 +104,6 @@ export function ExtensionDownloadModal() {
                 {copied && <span className="text-xs text-text-muted"> copied</span>}</> },
               { n: '3', text: 'Enable Developer Mode (toggle top-right)' },
               { n: '4', text: 'Click "Load unpacked" and select the extracted folder' },
-              { n: '5', text: <>Open the extension's Options and add this site's address to the allowed origins: <code className="text-text bg-border px-1.5 py-0.5 rounded text-[11px]">{window.location.origin}</code></> },
             ].map(({ n, text }) => (
               <div key={n} className="flex items-start gap-3">
                 <span className="flex-shrink-0 w-5 h-5 bg-primary text-white text-[11px] font-bold rounded-full flex items-center justify-center mt-0.5">
@@ -115,8 +114,18 @@ export function ExtensionDownloadModal() {
             ))}
           </div>
 
+          {/* Step 2: the extension only runs on sites the user allows. */}
+          <div className="bg-background border border-border rounded-lg p-4 space-y-2">
+            <p className="text-xs font-semibold text-text-muted uppercase tracking-widest">Step 2: Allow this site</p>
+            <p className="text-sm text-text leading-snug">
+              Already installed? Open this page, click the extension icon in the browser toolbar (the puzzle piece, then Reqspace Transport) and press{' '}
+              <span className="font-semibold">Add</span> to allow{' '}
+              <code className="text-text bg-border px-1.5 py-0.5 rounded text-[11px]">{window.location.origin}</code>.
+            </p>
+          </div>
+
           <p className="text-xs text-text-muted text-center">
-            After installing, refresh this page. The extension is detected automatically.
+            After installing and allowing this site, refresh this page. The extension is detected automatically.
           </p>
 
           {/* The desktop (Electron) app needs no extension: it sends requests without CORS limits. */}
