@@ -121,7 +121,7 @@ export function ExtensionDownloadModal() {
             <p className="text-sm text-text-muted">After installing, or if it is already installed:</p>
             {[
               { n: '1', text: 'Click the puzzle icon in the browser toolbar, then Reqspace Transport.' },
-              { n: '2', text: <>Press <span className="font-semibold">Add</span> (this site's address is prefilled):{' '}<code className="text-text bg-border px-1.5 py-0.5 rounded text-[11px] break-all">{window.location.origin}</code></> },
+              { n: '2', text: <>Press <span className="font-semibold">Add</span>. This site's address is prefilled:<code className="block mt-1 text-text bg-border px-1.5 py-0.5 rounded text-[11px] break-all">{window.location.origin}</code></> },
             ].map(({ n, text }) => (
               <div key={n} className="flex items-start gap-3">
                 <span className="flex-shrink-0 w-5 h-5 bg-primary text-white text-[11px] font-bold rounded-full flex items-center justify-center mt-0.5">{n}</span>

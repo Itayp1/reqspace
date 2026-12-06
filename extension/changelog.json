@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.2.2",
+    "changes": [
+      "The options page has the same dark look as the popup, and both use the same rules for adding a site.",
+      "The popup explains what to do right away and its remove buttons are larger."
+    ]
+  },
+  {
     "version": "1.2.1",
     "changes": [
       "The popup now says right away when the current site is not allowed, with the Add field first and prefilled."

@@ -6,7 +6,7 @@ export const ToastContainer: React.FC = () => {
   const { toasts, removeToast } = useToastStore();
 
   return (
-    <div role="status" aria-live="polite" className="fixed bottom-4 right-4 z-[10000] flex flex-col gap-2 max-w-[calc(100vw-2rem)]">
+    <div role="status" aria-live="polite" className="fixed top-4 left-4 right-4 items-end sm:top-auto sm:left-auto sm:bottom-4 sm:right-4 z-[10000] flex flex-col gap-2 sm:max-w-[calc(100vw-2rem)]">
       {toasts.map((toast) => (
         <div
           key={toast.id}

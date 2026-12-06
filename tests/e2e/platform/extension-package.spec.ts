@@ -97,15 +97,18 @@ test.describe('browser extension source checks', () => {
   const ROOT = path.join(__dirname, '..', '..', '..');
   const src = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
-  test('[S2.3] options.js validates origins (scheme, wildcard, spaces, path)', async () => {
-    const js = src('extension/options.js');
-    const fn = new Function(`${js.slice(js.indexOf('function validateOrigin'), js.indexOf('async function addOrigin'))}; return validateOrigin;`)();
-    expect(fn('https://example.com')).toBe('');
-    expect(fn('http://localhost:3000')).toBe('');
-    for (const bad of ['example.com', 'https://example.com/path', 'https://exa mple.com', '*', 'https://*.example.com', 'ftp://x.com']) {
-      expect(fn(bad), bad).not.toBe('');
+  test('[S2.3] origin.js (shared by popup and options) normalizes to an origin and rejects scheme, wildcard, spaces', async () => {
+    const js = src('extension/origin.js');
+    const parse = new Function(`${js}; return parseOrigin;`)();
+    expect(parse('https://example.com').origin).toBe('https://example.com');
+    expect(parse('http://localhost:3000/').origin).toBe('http://localhost:3000');
+    expect(parse(' https://example.com/path?q=1 ').origin).toBe('https://example.com');
+    for (const bad of ['', 'example.com', 'https://exa mple.com', '*', 'https://*.example.com', 'ftp://x.com']) {
+      expect(parse(bad).error, bad).toBeTruthy();
     }
-    expect(js).toMatch(/includes\(origin\)/);
+    expect(src('extension/options.js')).toMatch(/includes\(origin\)/);
+    expect(src('extension/options.js')).toContain('parseOrigin');
+    expect(src('extension/popup.js')).toContain('parseOrigin');
   });
 
   test('[S2.6] content.js stays silent (no PONG, no bridge) on origins outside the allowlist', async () => {

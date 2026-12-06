@@ -16,13 +16,13 @@ async function init() {
   // Request counter is session-scoped so it resets on browser restart
   const { reqCount = 0 } = await chrome.storage.session.get({ reqCount: 0 }).catch(() => ({ reqCount: 0 }));
 
-  document.getElementById('originCount').textContent = originAllowlist.length;
+  document.getElementById('originsTitle').textContent = `Allowed sites (${originAllowlist.length})`;
   document.getElementById('reqCount').textContent = reqCount;
 
   const originsEl = document.getElementById('allowedOrigins');
   originsEl.replaceChildren();
   if (originAllowlist.length === 0) {
-    originsEl.innerHTML = '<span style="font-size:11px;color:#64748b;">No origins allowed yet</span>';
+    originsEl.innerHTML = '<span style="font-size:11px;color:#64748b;">No sites allowed yet</span>';
   }
   originAllowlist.forEach((origin) => {
     const pill = document.createElement('div');
@@ -48,15 +48,14 @@ document.getElementById('originForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const input = document.getElementById('originInput');
   const errEl = document.getElementById('originError');
-  let origin;
-  try {
-    const url = new URL(input.value.trim());
-    if (!/^https?:$/.test(url.protocol)) throw new Error();
-    origin = url.origin;
-  } catch {
-    errEl.textContent = 'Enter a full address, e.g. https://host:port';
+  const parsed = parseOrigin(input.value);
+  input.setAttribute('aria-invalid', parsed.error ? 'true' : 'false');
+  if (parsed.error) {
+    errEl.textContent = parsed.error;
+    input.focus();
     return;
   }
+  const origin = parsed.origin;
   errEl.textContent = '';
   const list = await getList();
   if (!list.includes(origin)) await chrome.storage.local.set({ originAllowlist: [...list, origin] });
@@ -92,7 +91,9 @@ async function checkPage() {
   label.className = `status-label ${state}`;
   label.textContent = status.ok ? 'Active' : 'Not connected';
   document.getElementById('statusSub').textContent = status.ok ? 'Connected to this Reqspace page'
-    : status.origin ? `${status.origin} is not allowed. Press Add below.` : 'Not connected to the current tab';
+    : status.origin ? `${status.origin} is not allowed. Press Add below.`
+    : (await getList()).length === 0 ? 'No sites are allowed yet. Open your Reqspace tab, then press Add.'
+    : status.text.replace(/^✗ /, '');
   return status;
 }
 

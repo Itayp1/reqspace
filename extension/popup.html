@@ -173,8 +173,8 @@
 
     .origin-pill button {
       flex: none;
-      width: 18px;
-      height: 18px;
+      width: 24px;
+      height: 24px;
       border: none;
       border-radius: 4px;
       background: transparent;
@@ -185,6 +185,7 @@
     }
 
     .origin-pill button:hover { background: #3b1d2a; color: #f87171; }
+    .origin-pill button:focus-visible, .origin-add button:focus-visible, .btn:focus-visible { outline: 2px solid #818cf8; outline-offset: 1px; }
 
     .origin-add {
       display: flex;
@@ -285,16 +286,12 @@
       <div class="stat-value" id="reqCount">0</div>
       <div class="stat-label">Requests sent</div>
     </div>
-    <div class="stat-card">
-      <div class="stat-value" id="originCount">0</div>
-      <div class="stat-label">Allowed origins</div>
-    </div>
   </div>
 
   <div class="origin-strip">
-    <div class="origin-strip-title">Allowed Origins</div>
+    <div class="origin-strip-title" id="originsTitle">Allowed sites</div>
     <form id="originForm" class="origin-add" novalidate>
-      <input id="originInput" type="text" aria-label="Origin to allow" placeholder="https://host:port" autocomplete="off" spellcheck="false" />
+      <input id="originInput" type="text" aria-label="Origin to allow" aria-describedby="originError" placeholder="https://host:port" autocomplete="off" spellcheck="false" />
       <button type="submit">Add</button>
     </form>
     <div id="originError" role="alert"></div>
@@ -308,6 +305,7 @@
     <button class="btn btn-secondary" id="optionsBtn">⚙ Options</button>
   </div>
 
+  <script src="origin.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
