@@ -7,6 +7,16 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Reqspace</title>
+    <script>
+      // Apply the saved/OS theme before React mounts so every page (login, share, ...) honours dark mode without a flash.
+      (function () {
+        try {
+          var t = localStorage.getItem('reqspace_theme');
+          if (t !== 'dark' && t !== 'light') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+          if (t === 'dark') document.documentElement.classList.add('dark');
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

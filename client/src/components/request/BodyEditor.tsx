@@ -96,7 +96,7 @@ export function BodyEditor() {
             {(body.rawLanguage === 'json' || !body.rawLanguage) && (
               <button
                 onClick={handleBeautifyJson}
-                className="flex items-center gap-1 px-2 py-1 text-xs rounded bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="flex items-center gap-1 px-2 py-1 text-xs rounded bg-primary/10 hover:bg-primary/20 text-primary-strong dark:text-primary border border-primary/20 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 title="Beautify / Format JSON"
               >
                 <Wand2 size={12} aria-hidden="true" />

@@ -30,7 +30,7 @@ const FolderTreeNode = ({
 
   return (
     <div>
-      <div className={`flex items-center gap-1 rounded text-sm ${isSelected ? 'bg-primary text-white' : 'hover:bg-border text-text'}`}>
+      <div className={`flex items-center gap-1 rounded text-sm ${isSelected ? 'bg-primary-strong text-white' : 'hover:bg-border text-text'}`}>
         {childFolders.length > 0 ? (
           <button type="button" aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${folder.name}`} aria-expanded={isOpen} onClick={() => setIsOpen(!isOpen)} className="pl-2 py-1.5 opacity-70 focus-visible:ring-2 focus-visible:ring-primary rounded">
             {isOpen ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
@@ -113,7 +113,7 @@ export const MoveRequestModal: React.FC<MoveRequestModalProps> = ({ requestId, r
             const childFolders = folders.filter(f => f.collectionId === col._id && !f.parentFolderId);
             return (
               <div key={col._id}>
-                <div className={`flex items-center gap-1 rounded text-sm ${isSelected ? 'bg-primary text-white' : 'hover:bg-border text-text'}`}>
+                <div className={`flex items-center gap-1 rounded text-sm ${isSelected ? 'bg-primary-strong text-white' : 'hover:bg-border text-text'}`}>
                   {childFolders.length > 0 ? (
                     <button type="button" aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${col.name}`} aria-expanded={isOpen} onClick={() => toggleColl(col._id)} className="pl-2 py-1.5 opacity-70 focus-visible:ring-2 focus-visible:ring-primary rounded">
                       {isOpen ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
@@ -141,7 +141,7 @@ export const MoveRequestModal: React.FC<MoveRequestModalProps> = ({ requestId, r
           <button
             onClick={handleMove}
             disabled={!selectedId || loading}
-            className="px-4 py-1.5 text-sm rounded bg-primary hover:bg-primary/90 text-white font-medium disabled:opacity-50"
+            className="px-4 py-1.5 text-sm rounded bg-primary-strong hover:bg-primary-strong-hover text-white font-medium disabled:opacity-50"
           >
             {loading ? 'Moving…' : 'Move Here'}
           </button>

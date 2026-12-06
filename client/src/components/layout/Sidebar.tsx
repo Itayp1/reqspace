@@ -139,7 +139,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           aria-controls="panel-collections"
           id="tab-collections"
           data-testid="tab-collections"
-          className={`flex-1 p-2 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'collections' ? 'border-primary text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+          className={`flex-1 p-2 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'collections' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
           onClick={() => setActiveTab('collections')}
         >
           <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" /> Collections
@@ -150,7 +150,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           aria-controls="panel-environments"
           id="tab-environments"
           data-testid="tab-environments"
-          className={`flex-1 p-2 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'environments' ? 'border-primary text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+          className={`flex-1 p-2 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'environments' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
           onClick={() => setActiveTab('environments')}
         >
           <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" /> Envs
@@ -161,7 +161,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           aria-controls="panel-history"
           id="tab-history"
           data-testid="tab-history"
-          className={`flex-1 p-2 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'history' ? 'border-primary text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+          className={`flex-1 p-2 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'history' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
           onClick={() => setActiveTab('history')}
         >
           <Clock className="w-3.5 h-3.5" aria-hidden="true" /> History

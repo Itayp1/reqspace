@@ -350,8 +350,8 @@ const RequestNodeImpl = ({
       onClick={handleClick}
       onDoubleClick={() => { if (canEdit) setIsRenaming(true); }}
     >
-      <span className={`mr-2 text-[10px] font-bold w-8 shrink-0 ${getMethodColor(request.method || 'GET')}`}>
-        {(request.method || 'GET').toUpperCase().substring(0, 4)}
+      <span className={`mr-2 text-[10px] font-bold w-12 shrink-0 ${getMethodColor(request.method || 'GET')}`}>
+        {(request.method || 'GET').toUpperCase()}
       </span>
       {isRenaming ? (
         <InlineRename
@@ -360,7 +360,7 @@ const RequestNodeImpl = ({
           onCancel={() => setIsRenaming(false)}
         />
       ) : (
-        <span data-testid={`node-${request.name}`} title={request.name} className="flex-1 min-w-0 break-all text-sm">{request.name}</span>
+        <span data-testid={`node-${request.name}`} title={request.name} className="flex-1 min-w-0 break-words text-sm">{request.name}</span>
       )}
       {!isRenaming && (
         <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0">
@@ -507,7 +507,7 @@ const FolderNodeImpl = ({
             onCancel={() => setIsRenaming(false)}
           />
         ) : (
-          <span data-testid={`node-${folder.name}`} title={folder.name} className="flex-1 min-w-0 break-all text-sm">{folder.name}</span>
+          <span data-testid={`node-${folder.name}`} title={folder.name} className="flex-1 min-w-0 break-words text-sm">{folder.name}</span>
         )}
         {!isRenaming && (
           <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0">
@@ -770,7 +770,7 @@ const CollectionNodeImpl = ({
             onCancel={() => setIsRenaming(false)}
           />
         ) : (
-          <span data-testid={`node-${collection.name}`} title={collection.name} className="flex-1 min-w-0 break-all text-sm font-medium text-gray-800 dark:text-gray-200">{collection.name}</span>
+          <span data-testid={`node-${collection.name}`} title={collection.name} className="flex-1 min-w-0 break-words text-sm font-medium text-gray-800 dark:text-gray-200">{collection.name}</span>
         )}
         {!isRenaming && forkSyncError && (
           <span title={`Fork sync is failing: ${forkSyncError}`} className="shrink-0 mx-1 inline-flex">
@@ -791,7 +791,7 @@ const CollectionNodeImpl = ({
               title={isPinned ? 'Unpin' : 'Pin to Top'}
               onClick={(e) => { e.stopPropagation(); togglePin(); }}
               className={`p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
-                isPinned ? 'text-primary' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
+                isPinned ? 'text-primary-strong dark:text-primary' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
               }`}
             >
               <Pin size={12} aria-hidden="true" className={isPinned ? 'fill-current' : ''} />

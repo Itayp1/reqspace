@@ -218,7 +218,7 @@ export function ErrorsPanel() {
                     <td className="p-4 font-mono text-xs max-w-[200px] truncate" title={g.route ?? undefined}>{g.route ?? ''}</td>
                     <td className="p-4 font-bold tabular-nums">{g.count}</td>
                     <td className="p-4 whitespace-nowrap">
-                      <button data-testid="error-details-btn" className="mr-3 text-primary hover:underline" onClick={() => toggleDetails(g.fingerprint)}>
+                      <button data-testid="error-details-btn" className="mr-3 text-primary-strong dark:text-primary hover:underline" onClick={() => toggleDetails(g.fingerprint)}>
                         {openFingerprint === g.fingerprint ? 'Hide' : 'Details'}
                       </button>
                       <button data-testid="error-fixed-btn" className="text-red-500 hover:underline" onClick={() => markFixed(g)}>

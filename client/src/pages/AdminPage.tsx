@@ -199,7 +199,7 @@ export default function AdminPage() {
             role="tab"
             aria-selected={activeTab === tab}
             data-testid={`admin-tab-${tab}`}
-            className={`px-6 py-3 font-medium capitalize ${FOCUS} ${activeTab === tab ? 'text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'}`}
+            className={`px-6 py-3 font-medium capitalize ${FOCUS} ${activeTab === tab ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'}`}
             onClick={() => setActiveTab(tab as any)}
           >
             {tab}
@@ -261,12 +261,13 @@ export default function AdminPage() {
                       {u.isSuperAdmin ? <Shield className="w-5 h-5 text-green-500" aria-hidden="true" /> : <ShieldOff className="w-5 h-5 text-text-muted" aria-hidden="true" />}
                     </td>
                     <td className="p-4 whitespace-nowrap text-text-muted">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : ''}</td>
-                    <td className="p-4 flex gap-3">
+                    <td className="p-4 flex flex-wrap gap-x-3 gap-y-1 whitespace-nowrap">
                       {u.isSuperAdmin ? (u._id === user?.id ? null : /* the server refuses revoking yourself */
                         <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u._id)} className={`flex items-center gap-1 p-1 text-orange-500 hover:bg-border rounded ${FOCUS}`} title="Revoke Admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Revoke Admin</span></button>
                       ) : (
                         <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u._id)} className={`flex items-center gap-1 p-1 text-green-500 hover:bg-border rounded ${FOCUS}`} title="Make Admin"><Shield className="w-4 h-4" /><span className="text-xs">Make Admin</span></button>
                       )}
+                      {u._id !== user?.id && (<>
                       <button
                         data-testid={`user-suspend-${u.name}`}
                         onClick={() => handleSuspend(u._id, u.status !== 'suspended')}
@@ -279,6 +280,7 @@ export default function AdminPage() {
                       <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-red-500 hover:bg-border rounded ${FOCUS}`} title="Delete user" aria-label="Delete user">
                         <Trash2 className="w-4 h-4" aria-hidden="true" /><span className="text-xs">Delete</span>
                       </button>
+                      </>)}
                     </td>
                   </tr>
                 ))}
@@ -340,7 +342,7 @@ export default function AdminPage() {
                       <button
                         data-testid={`admin-manage-permissions-${w.name}`}
                         onClick={() => setSelectedWorkspaceId(w._id)}
-                        className={`text-primary hover:underline text-sm font-semibold ${FOCUS}`}
+                        className={`text-primary-strong dark:text-primary hover:underline text-sm font-semibold ${FOCUS}`}
                       >
                         Manage Permissions
                       </button>

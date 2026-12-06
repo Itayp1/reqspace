@@ -74,7 +74,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border bg-surface">
           <div className="flex items-center gap-2">
-            <Cookie className="text-primary w-5 h-5" />
+            <Cookie className="text-primary-strong dark:text-primary w-5 h-5" />
             <h2 className="text-base font-semibold text-text">Manage Cookies</h2>
           </div>
           <button
@@ -95,7 +95,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
               <button
                 data-testid="cookie-add-domain-toggle"
                 onClick={() => setShowAddDomain(!showAddDomain)}
-                className="text-xs text-primary hover:text-primary flex items-center gap-1 font-medium"
+                className="text-xs text-primary-strong dark:text-primary hover:text-primary flex items-center gap-1 font-medium"
               >
                 <Plus size={13} />
                 <span>Add</span>
@@ -156,7 +156,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                       }`}
                     >
                       <div className="flex items-center gap-2 truncate">
-                        <Globe size={13} className={isSelected ? 'text-primary' : 'text-text-muted'} />
+                        <Globe size={13} className={isSelected ? 'text-primary-strong dark:text-primary' : 'text-text-muted'} />
                         <span className="truncate">{dom}</span>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -290,7 +290,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               checked={cookie.httpOnly}
                               onChange={(e) => updateCookie(cookie.id, { httpOnly: e.target.checked })}
                               aria-label="HttpOnly"
-                              className="rounded border-border text-primary focus:ring-0 cursor-pointer"
+                              className="rounded border-border text-primary-strong dark:text-primary focus:ring-0 cursor-pointer"
                             />
                           </td>
                           <td className="px-2 py-1.5 text-center">
@@ -299,7 +299,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                               checked={cookie.secure}
                               onChange={(e) => updateCookie(cookie.id, { secure: e.target.checked })}
                               aria-label="Secure"
-                              className="rounded border-border text-primary focus:ring-0 cursor-pointer"
+                              className="rounded border-border text-primary-strong dark:text-primary focus:ring-0 cursor-pointer"
                             />
                           </td>
                           <td className="px-2 py-1.5 text-center">

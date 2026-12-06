@@ -84,7 +84,7 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
         </div>
         <div className="flex justify-end gap-2 p-4 border-t border-border">
           <button type="button" onClick={onClose} disabled={busy} className="px-4 py-2 rounded hover:bg-border">Cancel</button>
-          <button type="submit" data-testid="duplicate-workspace-submit" disabled={busy} className="bg-primary text-white px-4 py-2 rounded hover:bg-primary/90 disabled:opacity-60">
+          <button type="submit" data-testid="duplicate-workspace-submit" disabled={busy} className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-60">
             {busy ? 'Duplicating…' : 'Duplicate Workspace'}
           </button>
         </div>

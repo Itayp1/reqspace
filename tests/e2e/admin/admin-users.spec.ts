@@ -67,8 +67,9 @@ test.describe('Admin management', () => {
     // QA-30: Revoke Admin is not offered on the own row (the server would refuse it anyway).
     await expect(me).toBeVisible();
     await expect(me.getByRole('button', { name: /Revoke Admin/ })).toHaveCount(0);
-    await me.getByRole('button', { name: 'Suspend user' }).click();
-    await expectToast(page, 'error', 'cannot suspend your own');
+    // UX-067: Suspend and Delete are not offered on the own row either (the server refuses them anyway).
+    await expect(me.getByRole('button', { name: 'Suspend user' })).toHaveCount(0);
+    await expect(me.getByRole('button', { name: 'Delete user' })).toHaveCount(0);
     await expect(me.locator('[data-superadmin]')).toHaveAttribute('data-superadmin', 'true');
   });
 

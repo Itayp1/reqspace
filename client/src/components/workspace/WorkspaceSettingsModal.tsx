@@ -194,7 +194,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
 
         <div role="tablist" aria-label="Workspace settings sections" className="flex border-b border-border">
           <button 
-            className={`px-4 py-2 font-medium ${activeTab === 'general' ? 'text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
+            className={`px-4 py-2 font-medium ${activeTab === 'general' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
             role="tab"
             aria-selected={activeTab === 'general'}
             data-testid="workspace-general-tab"
@@ -204,7 +204,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
           </button>
           <button
             data-testid="workspace-members-tab"
-            className={`px-4 py-2 font-medium ${activeTab === 'members' ? 'text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
+            className={`px-4 py-2 font-medium ${activeTab === 'members' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
             role="tab"
             aria-selected={activeTab === 'members'}
             onClick={() => setActiveTab('members')}
@@ -214,7 +214,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
           {isOwner && (
             <button
               data-testid="workspace-links-tab"
-              className={`px-4 py-2 font-medium ${activeTab === 'links' ? 'text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
+              className={`px-4 py-2 font-medium ${activeTab === 'links' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
               role="tab"
               aria-selected={activeTab === 'links'}
               onClick={() => setActiveTab('links')}
@@ -223,7 +223,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
             </button>
           )}
           <button
-            className={`px-4 py-2 font-medium ${activeTab === 'activity' ? 'text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
+            className={`px-4 py-2 font-medium ${activeTab === 'activity' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
             role="tab"
             aria-selected={activeTab === 'activity'}
             data-testid="workspace-activity-tab"
@@ -282,7 +282,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
                   <button 
                     data-testid="workspace-save-btn"
                     onClick={handleUpdate}
-                    className="bg-primary text-white px-4 py-2 rounded hover:bg-primary/90 transition"
+                    className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover transition"
                   >
                     Save Changes
                   </button>
@@ -342,7 +342,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
                     data-testid="workspace-invite-btn"
                     type="submit"
                     disabled={!inviteEmail.trim() || inviting}
-                    className="bg-primary text-white px-4 py-2 rounded hover:bg-primary/90 disabled:opacity-50 flex items-center gap-2 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
+                    className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-50 flex items-center gap-2 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
                   >
                     <UserPlus className="w-4 h-4" aria-hidden="true" /> {inviting ? 'Inviting…' : 'Invite'}
                   </button>
@@ -459,7 +459,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
                         <span className="text-text-muted text-xs">{new Date(log.createdAt).toLocaleString()}</span>
                       </div>
                       <div className="text-text-muted">
-                        Performed <span className="font-semibold text-primary">{log.action}</span>
+                        Performed <span className="font-semibold text-primary-strong dark:text-primary">{log.action}</span>
                         {log.details?.requestName && (
                           <span> on request: <strong>{log.details.requestName}</strong></span>
                         )}

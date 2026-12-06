@@ -41,7 +41,7 @@ export function ExtensionDownloadModal() {
         <div className="shrink-0 px-6 py-5 border-b border-border flex items-start justify-between">
           <div className="flex items-center gap-3">
             <div className="bg-primary/15 p-2.5 rounded-lg">
-              <Puzzle size={22} className="text-primary" aria-hidden="true" />
+              <Puzzle size={22} className="text-primary-strong dark:text-primary" aria-hidden="true" />
             </div>
             <div>
               <h2 id="ext-modal-title" className="text-base font-semibold text-text">
@@ -75,7 +75,7 @@ export function ExtensionDownloadModal() {
             <a
               href="/extension/reqspace-transport.zip"
               download="reqspace-transport.zip"
-              className="flex items-center justify-center gap-2 w-full py-3 px-4 bg-primary hover:bg-primary/90 text-white font-semibold rounded transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+              className="flex items-center justify-center gap-2 w-full py-3 px-4 bg-primary-strong hover:bg-primary-strong-hover text-white font-semibold rounded transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
             >
               <Download size={16} aria-hidden="true" />
               Download Extension (.zip)
@@ -107,7 +107,7 @@ export function ExtensionDownloadModal() {
               { n: '4', text: 'Click "Load unpacked" and select the extracted folder' },
             ].map(({ n, text }) => (
               <div key={n} className="flex items-start gap-3">
-                <span className="flex-shrink-0 w-5 h-5 bg-primary text-white text-[11px] font-bold rounded-full flex items-center justify-center mt-0.5">
+                <span className="flex-shrink-0 w-5 h-5 bg-primary-strong text-white text-[11px] font-bold rounded-full flex items-center justify-center mt-0.5">
                   {n}
                 </span>
                 <p className="text-sm text-text leading-snug">{text}</p>
@@ -124,7 +124,7 @@ export function ExtensionDownloadModal() {
               { n: '2', text: <>Press <span className="font-semibold">Add</span>. This site's address is prefilled:<code className="block mt-1 text-text bg-border px-1.5 py-0.5 rounded text-[11px] break-all">{window.location.origin}</code></> },
             ].map(({ n, text }) => (
               <div key={n} className="flex items-start gap-3">
-                <span className="flex-shrink-0 w-5 h-5 bg-primary text-white text-[11px] font-bold rounded-full flex items-center justify-center mt-0.5">{n}</span>
+                <span className="flex-shrink-0 w-5 h-5 bg-primary-strong text-white text-[11px] font-bold rounded-full flex items-center justify-center mt-0.5">{n}</span>
                 <p className="text-sm text-text leading-snug">{text}</p>
               </div>
             ))}

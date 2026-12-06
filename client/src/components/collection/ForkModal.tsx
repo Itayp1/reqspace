@@ -83,7 +83,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
         {/* Header */}
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2">
-            <GitFork className="w-5 h-5 text-primary" aria-hidden="true" />
+            <GitFork className="w-5 h-5 text-primary-strong dark:text-primary" aria-hidden="true" />
             <h2 id="fork-title" className="text-base font-semibold">Fork Collection</h2>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text rounded focus-visible:ring-2 focus-visible:ring-primary">
@@ -146,7 +146,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
               type="checkbox"
               checked={copyVars}
               onChange={e => setCopyVars(e.target.checked)}
-              className="rounded border-border text-primary"
+              className="rounded border-border text-primary-strong dark:text-primary"
             />
             Copy Collection Variables
           </label>
@@ -169,7 +169,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
             data-testid="fork-submit-btn"
             onClick={handleFork}
             disabled={loading || !personalWorkspace}
-            className="flex items-center gap-2 px-4 py-1.5 text-sm rounded bg-primary text-white hover:bg-primary/90 disabled:opacity-50"
+            className="flex items-center gap-2 px-4 py-1.5 text-sm rounded bg-primary-strong text-white hover:bg-primary-strong-hover disabled:opacity-50"
           >
             <GitFork className="w-4 h-4" aria-hidden="true" />
             {loading ? 'Forking…' : 'Create Fork'}

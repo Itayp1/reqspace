@@ -298,7 +298,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
           <div className="text-[10px] uppercase font-semibold text-text-muted">Value of {activeVarName}</div>
           <div className="text-text">{activeVarVal}</div>
           <button 
-            className="text-[10px] text-primary hover:underline self-start mt-1 cursor-pointer"
+            className="text-[10px] text-primary-strong dark:text-primary hover:underline self-start mt-1 cursor-pointer"
             onClick={(e) => { e.preventDefault(); navigator.clipboard.writeText(activeVarVal as string); }}
             onMouseDown={(e) => e.preventDefault()}
           >

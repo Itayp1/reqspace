@@ -5,6 +5,7 @@ import TopBar from './TopBar';
 import { ConsoleDrawer } from './ConsoleDrawer';
 import { ExtensionInstallPrompt } from '../common/ExtensionInstallPrompt';
 import { useConsoleStore } from '../../store/consoleStore';
+import { useRequestStore } from '../../store/requestStore';
 import { Terminal, Menu, X, ChevronsRight } from 'lucide-react';
 
 export default function MainLayout() {
@@ -13,6 +14,9 @@ export default function MainLayout() {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebarCollapsed') === '1');
   const [width, setWidth] = useState(() => Number(localStorage.getItem('sidebarWidth')) || 256);
 
+  // Mobile drawer: picking a request must reveal the editor, so close the drawer when the active tab changes.
+  const activeTabId = useRequestStore(s => s.activeTabId);
+  useEffect(() => { setIsSidebarOpen(false); }, [activeTabId]);
   useEffect(() => { localStorage.setItem('sidebarCollapsed', collapsed ? '1' : '0'); }, [collapsed]);
   useEffect(() => { localStorage.setItem('sidebarWidth', String(width)); }, [width]);
 
@@ -30,10 +34,10 @@ export default function MainLayout() {
     <div className="flex flex-col md:flex-row h-screen bg-background text-text overflow-hidden relative">
       {/* Mobile Header with Hamburger */}
       <header className="md:hidden flex items-center justify-between p-3 bg-surface border-b border-border z-10 shrink-0">
-        <span className="font-bold">reqSpace</span>
+        <span className="font-bold">Reqspace</span>
         <button
           onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-          className="p-1 text-text-muted hover:text-text"
+          className="p-2 -m-1 text-text-muted hover:text-text"
           aria-label={isSidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
           aria-expanded={isSidebarOpen}
           aria-controls="sidebar-nav"
@@ -60,7 +64,7 @@ export default function MainLayout() {
           ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}
           ${collapsed ? 'md:hidden' : ''}
         `}
-        aria-hidden={!isSidebarOpen && undefined}
+        inert={!isSidebarOpen && window.matchMedia?.('(max-width: 767px)').matches ? true : undefined}
       >
         <Sidebar onCollapse={() => setCollapsed(true)} />
         <div
@@ -77,7 +81,7 @@ export default function MainLayout() {
           <button
             data-testid="sidebar-expand"
             onClick={() => setCollapsed(false)}
-            className="p-1 text-text-muted hover:text-text"
+            className="p-2 -m-1 text-text-muted hover:text-text"
             title="Open sidebar"
             aria-label="Open sidebar"
           >

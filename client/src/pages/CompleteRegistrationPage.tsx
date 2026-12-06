@@ -47,14 +47,14 @@ export default function CompleteRegistrationPage() {
   if (state !== 'ready') {
     return (
       <div className="flex h-screen items-center justify-center bg-surface">
-        <div className="bg-background p-8 rounded-lg shadow-md w-96 border border-border text-center" data-testid="register-complete-status">
+        <div className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border text-center" data-testid="register-complete-status">
           <div className="flex flex-col items-center mb-4">{logo}
             <h1 className="text-2xl font-bold text-balance">{state === 'checking' ? 'Checking your link…' : 'This link does not work'}</h1>
           </div>
           {state === 'bad' && (
             <>
               <p role="alert" className="text-text-muted mb-6">{badReason}</p>
-              <Link to="/register" data-testid="register-new-link" className="text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Get a new link</Link>
+              <Link to="/register" data-testid="register-new-link" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Get a new link</Link>
             </>
           )}
         </div>
@@ -64,7 +64,7 @@ export default function CompleteRegistrationPage() {
 
   return (
     <div className="flex h-screen items-center justify-center bg-surface">
-      <form onSubmit={submit} noValidate className="bg-background p-8 rounded-lg shadow-md w-96 border border-border">
+      <form onSubmit={submit} noValidate className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border">
         <div className="flex flex-col items-center mb-6">{logo}
           <h1 className="text-2xl font-bold text-center text-balance">Choose your name and password</h1>
         </div>

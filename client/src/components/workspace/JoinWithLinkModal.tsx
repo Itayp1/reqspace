@@ -47,7 +47,7 @@ export function JoinWithLinkModal({ onClose }: { onClose: () => void }) {
         {error && <p id="join-link-error" data-testid="join-link-error" role="alert" className="text-xs text-delete mt-1">{error}</p>}
         <div className="flex justify-end gap-2 mt-4">
           <button type="button" data-testid="join-link-cancel-btn" onClick={onClose} className="border border-border px-4 py-2 rounded hover:bg-border focus-visible:ring-2 focus-visible:ring-primary">Cancel</button>
-          <button type="submit" data-testid="join-link-submit-btn" className="bg-primary text-white px-4 py-2 rounded hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">Continue</button>
+          <button type="submit" data-testid="join-link-submit-btn" className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">Continue</button>
         </div>
       </form>
     </div>,

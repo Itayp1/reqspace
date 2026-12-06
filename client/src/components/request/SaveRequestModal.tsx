@@ -89,7 +89,7 @@ export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
         <button
           type="button"
           aria-pressed={selectedLocation?.type === 'folder' && selectedLocation.id === folder._id}
-          className={`flex w-full items-center px-2 py-1.5 cursor-pointer text-left text-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${selectedLocation?.type === 'folder' && selectedLocation.id === folder._id ? 'bg-primary/20 text-primary' : 'text-text hover:bg-border'}`}
+          className={`flex w-full items-center px-2 py-1.5 cursor-pointer text-left text-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${selectedLocation?.type === 'folder' && selectedLocation.id === folder._id ? 'bg-primary/20 text-primary-strong dark:text-primary' : 'text-text hover:bg-border'}`}
           style={{ paddingLeft: `${(depth + 1) * 1.5}rem` }}
           onClick={() => { setSelectedLocation({ type: 'folder', id: folder._id }); if (folder.collectionId) loadFolderChildren(folder.collectionId, folder._id); }}
         >
@@ -230,7 +230,7 @@ export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
                     <button
                       type="button"
                       aria-pressed={selectedLocation?.type === 'collection' && selectedLocation.id === collection._id}
-                      className={`flex w-full items-center px-2 py-2 cursor-pointer text-left text-sm font-medium focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${selectedLocation?.type === 'collection' && selectedLocation.id === collection._id ? 'bg-primary/20 text-primary' : 'text-text hover:bg-border'}`}
+                      className={`flex w-full items-center px-2 py-2 cursor-pointer text-left text-sm font-medium focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${selectedLocation?.type === 'collection' && selectedLocation.id === collection._id ? 'bg-primary/20 text-primary-strong dark:text-primary' : 'text-text hover:bg-border'}`}
                       onClick={() => { setSelectedLocation({ type: 'collection', id: collection._id }); expand(collection._id); }}
                     >
                       <FolderIcon size={14} className="mr-2 shrink-0" aria-hidden="true" />
@@ -255,7 +255,7 @@ export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
               type="submit"
               data-testid="save-req-submit-btn"
               disabled={!name.trim() || !selectedLocation || loading}
-              className="px-4 py-2 bg-primary text-white rounded hover:bg-primary/90 disabled:opacity-50 text-sm transition"
+              className="px-4 py-2 bg-primary-strong text-white rounded hover:bg-primary-strong-hover disabled:opacity-50 text-sm transition"
             >
               {loading ? 'Saving…' : 'Save'}
             </button>

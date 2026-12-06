@@ -150,7 +150,7 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
         <div className="flex justify-end gap-2 p-4 border-t border-border">
           <button type="button" onClick={onCancel} disabled={busy} className="px-4 py-2 rounded hover:bg-border">Cancel</button>
           <button type="button" onClick={onRunAnyway} disabled={busy} title="Requests that use these variables will send the text as written, for example {{apiKey}}." className="px-4 py-2 rounded border border-border hover:bg-border">Run Anyway</button>
-          <button type="button" data-testid="missing-variables-create" onClick={create} disabled={busy} className="bg-primary text-white px-4 py-2 rounded hover:bg-primary/90 disabled:opacity-60">
+          <button type="button" data-testid="missing-variables-create" onClick={create} disabled={busy} className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-60">
             {busy ? 'Creating…' : `Create & Run (${missing.length})`}
           </button>
         </div>

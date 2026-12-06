@@ -568,7 +568,7 @@ export const ConnectionEditor: React.FC = () => {
                   <button aria-label="Remove header" onClick={() => updateActiveRequest({ headers: headers.filter((_, j) => j !== i) })} disabled={connected}>x</button>
                 </div>
               ))}
-              <button className="self-start text-primary hover:underline" onClick={() => updateActiveRequest({ headers: [...headers, { key: '', value: '', enabled: true }] })} disabled={connected}>+ Add header</button>
+              <button className="self-start text-primary-strong dark:text-primary hover:underline" onClick={() => updateActiveRequest({ headers: [...headers, { key: '', value: '', enabled: true }] })} disabled={connected}>+ Add header</button>
             </div>
           )}
         </div>
@@ -616,14 +616,14 @@ export const ConnectionEditor: React.FC = () => {
               <button aria-label="Remove header" onClick={() => updateActiveRequest({ headers: headers.filter((_, j) => j !== i) })} disabled={connected}>x</button>
             </div>
           ))}
-          <button data-testid="connection-sse-add-header" className="self-start text-primary hover:underline" onClick={() => updateActiveRequest({ headers: [...headers, { key: '', value: '', enabled: true }] })} disabled={connected}>+ Add header</button>
+          <button data-testid="connection-sse-add-header" className="self-start text-primary-strong dark:text-primary hover:underline" onClick={() => updateActiveRequest({ headers: [...headers, { key: '', value: '', enabled: true }] })} disabled={connected}>+ Add header</button>
         </div>
       )}
 
       <div className="flex-1 flex flex-col p-4 overflow-hidden min-h-0">
         <div className="flex items-center gap-3 mb-2 text-xs text-text-muted">
           <span data-testid="connection-unread-count">Unread: {unread}</span>
-          <button data-testid="connection-mark-all-read" type="button" className="text-primary hover:underline disabled:opacity-50 disabled:no-underline" disabled={unread === 0} onClick={() => setRead(messages.filter(m => m.type === 'received' && !m.read).map(m => m.id), true)}>Mark all read</button>
+          <button data-testid="connection-mark-all-read" type="button" className="text-primary-strong dark:text-primary hover:underline disabled:opacity-50 disabled:no-underline" disabled={unread === 0} onClick={() => setRead(messages.filter(m => m.type === 'received' && !m.read).map(m => m.id), true)}>Mark all read</button>
         </div>
         <div data-testid="connection-message-log"className="flex-1 overflow-y-auto border border-border rounded p-2 mb-4 bg-surface font-mono text-sm flex flex-col gap-1">
           {messages.length === 0 ? (
@@ -639,7 +639,7 @@ export const ConnectionEditor: React.FC = () => {
                 <span className="text-[10px] text-text-muted flex items-center gap-2 mb-0.5">
                   {m.time.toLocaleTimeString()}
                   {m.type === 'received' && (
-                    <button data-testid="connection-msg-read-toggle" type="button" className="text-primary hover:underline" onClick={() => setRead([m.id], !m.read)}>
+                    <button data-testid="connection-msg-read-toggle" type="button" className="text-primary-strong dark:text-primary hover:underline" onClick={() => setRead([m.id], !m.read)}>
                       {m.read ? 'Mark unread' : 'Mark read'}
                     </button>
                   )}

@@ -56,7 +56,7 @@ export default function LoginPage() {
 
   return (
     <div className="flex h-screen items-center justify-center bg-surface">
-      <form onSubmit={handleSubmit} noValidate className="bg-background p-8 rounded-lg shadow-md w-96 border border-border">
+      <form onSubmit={handleSubmit} noValidate className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border">
         <SecretsSetup />
         <div className="flex flex-col items-center mb-6">
           <img src="/reqspace-logo.jpg" alt="Reqspace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
@@ -96,7 +96,7 @@ export default function LoginPage() {
             name="username"
             autoComplete="username"
             spellCheck={false}
-            autoFocus
+            autoFocus={!config?.needsSetup}
             data-testid="login-email"
             type="text"
             value={email}
@@ -143,7 +143,7 @@ export default function LoginPage() {
 
         {!config?.needsSetup && config?.emailRegistration && (
           <div className="mt-4 text-center text-sm text-text-muted">
-            Don't have an account? <Link to="/register" className="text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Register</Link>
+            Don't have an account? <Link to="/register" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Register</Link>
           </div>
         )}
       </form>

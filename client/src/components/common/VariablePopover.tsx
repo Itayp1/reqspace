@@ -71,7 +71,7 @@ export function VariablePopover({ name, canWrite, onClose }: { name: string; can
       <div className="flex justify-end gap-2">
         <button type="button" onClick={onClose} className="px-2 py-1 rounded hover:bg-border">Close</button>
         <button type="button" data-testid="variable-popover-save" onClick={save} disabled={busy || !canEdit}
-          className="px-2 py-1 rounded bg-primary text-white disabled:opacity-60">Save</button>
+          className="px-2 py-1 rounded bg-primary-strong text-white disabled:opacity-60">Save</button>
       </div>
     </div>
   );

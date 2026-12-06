@@ -657,7 +657,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                         )}
                       </>
                     ) : isRunning && results.length > 0 && results.findIndex(r => r.status === undefined) === idx ? (
-                      <Loader2 size={14} className="animate-spin text-primary" />
+                      <Loader2 size={14} className="animate-spin text-primary-strong dark:text-primary" />
                     ) : results.length > 0 ? (
                       <span className="text-text-muted">Pending</span>
                     ) : null}

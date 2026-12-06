@@ -447,7 +447,7 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
               aria-selected={activeTab === id}
               className={`py-2.5 px-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
                 activeTab === id
-                  ? 'border-primary text-primary font-semibold'
+                  ? 'border-primary text-primary-strong dark:text-primary font-semibold'
                   : 'border-transparent text-text-muted hover:text-text'
               }`}
               data-testid={`import-tab-${id}`}
@@ -483,7 +483,7 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
                   <>
                     <div className="font-medium text-green-600 dark:text-green-400 text-sm mb-1 break-all">✓ {fileName}</div>
                     <div className="text-xs text-text-muted">
-                      Format: <span data-testid="import-detected-format" className="text-primary font-semibold">{importFormat === 'openapi' ? 'OpenAPI / Swagger' : importFormat === 'environment' ? 'ReqSpace Environment' : 'ReqSpace Collection'}</span>
+                      Format: <span data-testid="import-detected-format" className="text-primary-strong dark:text-primary font-semibold">{importFormat === 'openapi' ? 'OpenAPI / Swagger' : importFormat === 'environment' ? 'ReqSpace Environment' : 'ReqSpace Collection'}</span>
                       {fileQueue.length > 1 ? ` (+${fileQueue.length - 1} more)` : ''}
                     </div>
                     <div className="text-xs text-text-muted mt-1">Click to choose different files</div>
@@ -491,7 +491,7 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
                 ) : (
                   <>
                     <div className="text-sm font-medium mb-1">
-                      Drag & drop or click to choose a ReqSpace collection, environment or OpenAPI / Swagger file
+                      Drag & drop or click to choose a Reqspace collection, environment or OpenAPI / Swagger file
                     </div>
                     <div className="text-xs text-text-muted">Supports .json, .yaml, .yml</div>
                   </>

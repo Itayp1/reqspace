@@ -91,7 +91,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
         <button
           type="button"
           onClick={() => setIsBulkEdit(!isBulkEdit)}
-          className="text-xs font-medium text-primary hover:underline rounded"
+          className="text-xs font-medium text-primary-strong dark:text-primary hover:underline rounded"
         >
           {isBulkEdit ? 'Key-Value Edit' : 'Bulk Edit'}
         </button>

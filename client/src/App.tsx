@@ -68,7 +68,7 @@ function DbErrorScreen({ dbType, dbError }: { dbType: string; dbError: string })
             </ul>
             <p className="mt-3 text-text-muted">
               Super admins can update the DB config at{' '}
-              <code className="text-primary">/admin → 🗄️ Database</code>
+              <code className="text-primary-strong dark:text-primary">/admin → 🗄️ Database</code>
             </p>
           </div>
         )}

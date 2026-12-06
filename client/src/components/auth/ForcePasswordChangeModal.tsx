@@ -39,7 +39,7 @@ export default function ForcePasswordChangeModal() {
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm">
       <div role="dialog" aria-modal="true" aria-labelledby="force-pw-title" className="bg-surface border border-border rounded-lg shadow-2xl p-8 max-w-md w-full">
-        <div className="flex justify-center mb-6 text-primary">
+        <div className="flex justify-center mb-6 text-primary-strong dark:text-primary">
           <Shield className="w-12 h-12" aria-hidden="true" />
         </div>
         <h2 id="force-pw-title" className="text-2xl font-bold text-center mb-2">Change Your Password</h2>
@@ -86,7 +86,7 @@ export default function ForcePasswordChangeModal() {
             data-testid="change-password-submit"
             type="submit"
             disabled={loading}
-            className="w-full bg-primary text-white p-2.5 rounded font-bold hover:bg-primary/90 transition disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+            className="w-full bg-primary-strong text-white p-2.5 rounded font-bold hover:bg-primary-strong-hover transition disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
           >
             {loading ? 'Updating…' : 'Update Password'}
           </button>

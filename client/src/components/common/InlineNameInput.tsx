@@ -59,7 +59,7 @@ export const InlineNameInput = ({
         type="button"
         data-testid="prompt-submit"
         aria-label="Confirm"
-        className="p-0.5 rounded text-primary hover:bg-border focus-visible:ring-1 focus-visible:ring-primary focus:outline-none shrink-0"
+        className="p-0.5 rounded text-primary-strong dark:text-primary hover:bg-border focus-visible:ring-1 focus-visible:ring-primary focus:outline-none shrink-0"
         onMouseDown={e => e.preventDefault()}
         onClick={(e) => {
           e.stopPropagation();

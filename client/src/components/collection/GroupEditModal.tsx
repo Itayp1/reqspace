@@ -97,7 +97,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           {type === 'collection' && (
             <button
               data-testid="group-edit-variables-tab"
-              className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'variables' ? 'border-primary text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+              className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'variables' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
               onClick={() => setActiveTab('variables')}
             >
               Variables
@@ -105,21 +105,21 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           )}
           <button
             data-testid="group-edit-auth-tab"
-            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'auth' ? 'border-primary text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'auth' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
             onClick={() => setActiveTab('auth')}
           >
             Authorization
           </button>
           <button
             data-testid="group-edit-prerequest-tab"
-            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'prerequest' ? 'border-primary text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'prerequest' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
             onClick={() => setActiveTab('prerequest')}
           >
             Pre-request Script
           </button>
           <button
             data-testid="group-edit-test-tab"
-            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'test' ? 'border-primary text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+            className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'test' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
             onClick={() => setActiveTab('test')}
           >
             Tests

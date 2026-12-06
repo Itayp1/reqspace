@@ -69,7 +69,7 @@ export function ExtensionInstallPrompt() {
         </span>
         <button
           onClick={requestExtensionOrigin}
-          className="px-3 py-1 rounded-md bg-primary hover:bg-primary/90 text-white font-medium focus-visible:ring-2 focus-visible:ring-primary"
+          className="px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-primary"
         >
           Add to extension
         </button>
@@ -89,7 +89,7 @@ export function ExtensionInstallPrompt() {
         <a
           href="/extension/reqspace-transport.zip"
           download="reqspace-transport.zip"
-          className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-primary hover:bg-primary/90 text-white font-medium focus-visible:ring-2 focus-visible:ring-primary"
+          className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-primary"
         >
           <Download size={14} aria-hidden="true" />
           Download
@@ -128,14 +128,14 @@ export function ExtensionInstallPrompt() {
       data-testid="extension-install-prompt"
       className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 text-sm bg-primary/10 border-b border-primary/30 text-text"
     >
-      <Puzzle size={16} className="text-primary shrink-0" aria-hidden="true" />
+      <Puzzle size={16} className="text-primary-strong dark:text-primary shrink-0" aria-hidden="true" />
       <span className="flex-1 min-w-[200px]">
         <span className="font-semibold">Extension not active.</span>{' '}
         Requests to servers that block CORS will fail until the Reqspace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.
       </span>
       <button
         onClick={() => setShowDownloadModal(true)}
-        className="px-3 py-1 rounded-md bg-primary hover:bg-primary/90 text-white font-medium focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        className="px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         How to install
       </button>

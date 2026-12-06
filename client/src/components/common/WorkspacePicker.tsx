@@ -107,7 +107,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, onSelect, onJ
                 className={clsx(
                   'px-2 py-1.5 text-sm cursor-pointer truncate',
                   i === hi && 'bg-border',
-                  ws._id === activeId && 'font-semibold text-primary'
+                  ws._id === activeId && 'font-semibold text-primary-strong dark:text-primary'
                 )}
               >
                 {ws.name}

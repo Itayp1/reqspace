@@ -99,7 +99,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
           </select>
         </label>
         <button data-testid="invite-link-create-btn" type="submit" disabled={creating}
-          className="bg-primary text-white px-4 py-2 rounded hover:bg-primary/90 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
+          className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
           {creating ? 'Creating…' : 'Create Link'}
         </button>
       </form>

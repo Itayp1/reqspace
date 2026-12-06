@@ -177,7 +177,7 @@ export default function TopBar() {
           title="Manage Cookies"
           aria-label="Manage cookies"
         >
-          <Cookie className="w-4 h-4 text-primary" aria-hidden="true" />
+          <Cookie className="w-4 h-4 text-primary-strong dark:text-primary" aria-hidden="true" />
           <span className="hidden sm:inline" aria-hidden="true">Cookies</span>
         </button>
 
@@ -190,7 +190,7 @@ export default function TopBar() {
             aria-label="Download desktop app or browser extension"
             data-testid="get-app-btn"
           >
-            <Download className="w-4 h-4 text-primary" aria-hidden="true" />
+            <Download className="w-4 h-4 text-primary-strong dark:text-primary" aria-hidden="true" />
             <span className="hidden sm:inline" aria-hidden="true">Get app</span>
           </button>
         )}
@@ -274,7 +274,7 @@ export default function TopBar() {
                           openEnvironmentTab(activeEnv?._id || 'global', activeEnv?.name || 'Globals (Common)');
                           setIsQuickLookOpen(false);
                         }}
-                        className="text-primary hover:underline text-[10px] flex items-center gap-1"
+                        className="text-primary-strong dark:text-primary hover:underline text-[10px] flex items-center gap-1"
                         aria-label={`Edit ${activeEnv?.name || 'environment'} variables`}
                       >
                         <SlidersHorizontal className="w-3 h-3" aria-hidden="true" /> Edit
@@ -301,7 +301,7 @@ export default function TopBar() {
                           openEnvironmentTab('global', 'Globals (Common)');
                           setIsQuickLookOpen(false);
                         }}
-                        className="text-primary hover:underline text-[10px] flex items-center gap-1"
+                        className="text-primary-strong dark:text-primary hover:underline text-[10px] flex items-center gap-1"
                         aria-label="Edit global variables"
                       >
                         <Settings className="w-3 h-3" aria-hidden="true" /> Edit Globals
