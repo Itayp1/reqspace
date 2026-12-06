@@ -7,7 +7,7 @@ export function smtpReady(smtp?: Partial<Smtp> | null): smtp is Smtp {
   return !!(smtp?.enabled && smtp.host?.trim() && smtp.fromAddress?.trim());
 }
 
-export async function sendMail(smtp: Smtp, mail: { to: string; subject: string; text: string }): Promise<void> {
+export async function sendMail(smtp: Smtp, mail: { to: string; subject: string; text: string; html?: string }): Promise<void> {
   const nodemailer = await import('nodemailer');
   const port = smtp.port || 587;
   const transporter = nodemailer.createTransport({
@@ -24,4 +24,38 @@ export async function sendMail(smtp: Smtp, mail: { to: string; subject: string; 
   } finally {
     transporter.close();
   }
+}
+
+const escapeHtml = (v: string) => v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+
+/** Sign-up mail in the look of the app (orange brand colour, logo, card, button); inline styles because mail clients drop <style>. */
+export function signupMail(link: string, origin: string) {
+  const safeLink = escapeHtml(link);
+  const logo = escapeHtml(`${origin}/reqspace-logo.jpg`);
+  const subject = 'Finish creating your Reqspace account';
+  const text = `Open this link to choose your name and password:\n\n${link}\n\nThe link works for one hour. If you did not ask for it, ignore this email.`;
+  const html = `<!doctype html><html><body style="margin:0;padding:0;background:#f9f9f9;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f9f9f9;padding:32px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<tr><td align="center">
+<table role="presentation" width="480" cellspacing="0" cellpadding="0" style="max-width:480px;width:100%;background:#ffffff;border:1px solid #e6e6e6;border-radius:12px;">
+<tr><td style="height:4px;background:#ff6c37;border-radius:12px 12px 0 0;font-size:0;line-height:0;">&nbsp;</td></tr>
+<tr><td align="center" style="padding:32px 32px 8px;">
+<img src="${logo}" width="64" height="64" alt="Reqspace" style="display:block;border-radius:12px;border:1px solid #e6e6e6;">
+<div style="margin-top:12px;font-size:20px;font-weight:700;color:#212121;">Reqspace</div>
+</td></tr>
+<tr><td style="padding:16px 32px 8px;color:#212121;font-size:15px;line-height:1.6;text-align:center;">
+<h1 style="margin:0 0 12px;font-size:22px;color:#212121;">Finish creating your account</h1>
+Click the button to choose your name and password.
+</td></tr>
+<tr><td align="center" style="padding:16px 32px 24px;">
+<a href="${safeLink}" style="display:inline-block;background:#c2410c;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 28px;border-radius:8px;">Create my account</a>
+</td></tr>
+<tr><td style="padding:0 32px 24px;color:#6b6b6b;font-size:13px;line-height:1.6;text-align:center;">
+The link works for one hour and can be used once.<br>If you did not ask for it, ignore this email.
+</td></tr>
+<tr><td style="padding:16px 32px;border-top:1px solid #e6e6e6;color:#6b6b6b;font-size:12px;line-height:1.5;text-align:center;">
+Button not working? Copy this address into your browser:<br><span style="word-break:break-all;color:#6b6b6b;">${safeLink}</span>
+</td></tr>
+</table></td></tr></table></body></html>`;
+  return { subject, text, html };
 }

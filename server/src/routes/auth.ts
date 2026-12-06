@@ -12,7 +12,7 @@ import { logAudit } from '../repositories/AuditLogRepository';
 import { rateLimit } from '../middleware/rateLimit';
 import { noteRouteError } from '../utils/errorReporter';
 import { getJwtSecret } from '../utils/secrets';
-import { smtpReady, sendMail } from '../utils/mailer';
+import { smtpReady, sendMail, signupMail } from '../utils/mailer';
 import jwt from 'jsonwebtoken';
 import { fetchIdentity, isOAuthProvider, configKey, OAuthProviderId, OAUTH_PROVIDERS, missingOAuthFields, allowedRedirectUris } from '../utils/oauthProviders';
 
@@ -104,8 +104,7 @@ router.post('/register/request', validate(schemas.requestRegistrationSchema), re
     const link = `${origin}/register/complete?token=${token}`;
     sendMail(config.auth.smtp, {
       to: email,
-      subject: 'Finish creating your Reqspace account',
-      text: `Open this link to choose your name and password:\n\n${link}\n\nThe link works for one hour. If you did not ask for it, ignore this email.`,
+      ...signupMail(link, origin),
     }).catch((e) => console.error('register mail:', e?.message));
   }
   return res.status(202).json({ message: 'If this address can register, a link is on its way.' });
