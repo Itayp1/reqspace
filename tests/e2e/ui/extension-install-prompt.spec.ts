@@ -77,4 +77,13 @@ test.describe('Extension install prompt', () => {
     await expect(page.getByTestId('extension-update-prompt')).toHaveCount(0);
     await expect(page.getByTestId('extension-install-prompt')).toHaveCount(0);
   });
+  test('the install banner disappears once the extension becomes active, without a reload', async ({ page }) => {
+    await registerUser(page, 'extlate', 'Ext Late');
+    const prompt = page.getByTestId('extension-install-prompt');
+    await expect(prompt).toBeVisible({ timeout: 10000 });
+
+    // The user adds the site in the extension popup: the content script is injected and answers.
+    await page.evaluate((v) => window.postMessage({ source: 'reqspace-extension', type: 'REQSPACE_PONG', version: v }, '*'), manifestVersion);
+    await expect(prompt).toBeHidden();
+  });
 });

@@ -116,7 +116,7 @@ export function ExtensionInstallPrompt() {
     );
   }
 
-  if (!show) return null;
+  if (!show || isExtensionInstalled()) return null;
 
   const dismiss = () => {
     localStorage.setItem(DISMISSED_KEY, '1');
