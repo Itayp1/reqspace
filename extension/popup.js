@@ -91,7 +91,8 @@ async function checkPage() {
   const label = document.getElementById('statusLabel');
   label.className = `status-label ${state}`;
   label.textContent = status.ok ? 'Active' : 'Not connected';
-  document.getElementById('statusSub').textContent = status.ok ? 'Connected to this Reqspace page' : 'Not connected to the current tab';
+  document.getElementById('statusSub').textContent = status.ok ? 'Connected to this Reqspace page'
+    : status.origin ? `${status.origin} is not allowed. Press Add below.` : 'Not connected to the current tab';
   return status;
 }
 
@@ -108,4 +109,4 @@ document.getElementById('optionsBtn').addEventListener('click', () => {
 });
 
 init();
-checkPage().then((s) => { if (s.origin) document.getElementById('originInput').value = s.origin; });
+checkPage().then((s) => { if (s.origin) { const i = document.getElementById('originInput'); i.value = s.origin; i.focus(); } });

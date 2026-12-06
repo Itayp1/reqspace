@@ -1,5 +1,11 @@
 [
   {
+    "version": "1.2.1",
+    "changes": [
+      "The popup now says right away when the current site is not allowed, with the Add field first and prefilled."
+    ]
+  },
+  {
     "version": "1.2.0",
     "changes": [
       "The extension's script now runs only on the Reqspace sites you allowed, not on every page. To allow a new site, click the extension icon on its tab and press Add."
