@@ -1,4 +1,4 @@
-import { Op, fn, col } from 'sequelize';
+import { Op, fn, col, Transaction } from 'sequelize';
 import {
   SqlUser,
   SqlCollection,
@@ -8,7 +8,6 @@ import {
   SqlGlobalEnvironment,
   SqlHistory,
   SqlLocalVariable,
-  SqlUserProfileVariable,
   SqlSharedLink,
   SqlWorkspaceInvite,
   SqlWorkspaceInviteLink,
@@ -47,17 +46,18 @@ async function folderSubtreeIds(rootFolderId: string): Promise<string[]> {
   return ids;
 }
 
-async function cleanupForkRows(collectionIds: string[]): Promise<void> {
+async function cleanupForkRows(collectionIds: string[], transaction?: Transaction): Promise<void> {
   if (!collectionIds.length) return;
   const forks = await SqlCollectionFork.findAll({
     where: { [Op.or]: [{ sourceCollectionId: { [Op.in]: collectionIds } }, { forkedCollectionId: { [Op.in]: collectionIds } }] },
     attributes: ['id'],
     raw: true,
+    transaction,
   }) as Array<{ id: string }>;
   const forkIds = forks.map(f => f.id);
   if (forkIds.length) {
-    await SqlForkItemHash.destroy({ where: { forkId: { [Op.in]: forkIds } } });
-    await SqlCollectionFork.destroy({ where: { id: { [Op.in]: forkIds } } });
+    await SqlForkItemHash.destroy({ where: { forkId: { [Op.in]: forkIds } }, transaction });
+    await SqlCollectionFork.destroy({ where: { id: { [Op.in]: forkIds } }, transaction });
   }
 }
 
@@ -83,21 +83,21 @@ export const CascadeRepository = {
   },
 
   /** Removes a workspace and everything that belongs to it. */
-  async deleteWorkspaceTree(workspaceId: string): Promise<void> {
-    const collections = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id'], raw: true }) as Array<{ id: string }>;
+  async deleteWorkspaceTree(workspaceId: string, transaction?: Transaction): Promise<void> {
+    const collections = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id'], raw: true, transaction }) as Array<{ id: string }>;
     const collectionIds = collections.map(c => c.id);
     if (collectionIds.length) {
-      await SqlRequest.destroy({ where: { collectionId: { [Op.in]: collectionIds } } });
-      await SqlFolder.destroy({ where: { collectionId: { [Op.in]: collectionIds } } });
-      await cleanupForkRows(collectionIds);
+      await SqlRequest.destroy({ where: { collectionId: { [Op.in]: collectionIds } }, transaction });
+      await SqlFolder.destroy({ where: { collectionId: { [Op.in]: collectionIds } }, transaction });
+      await cleanupForkRows(collectionIds, transaction);
     }
-    await SqlSharedLink.destroy({ where: { workspaceId } });
-    await SqlWorkspaceInvite.destroy({ where: { workspaceId } });
-    await SqlWorkspaceInviteLink.destroy({ where: { workspaceId } });
-    await SqlCollection.destroy({ where: { workspaceId } });
-    await SqlEnvironment.destroy({ where: { workspaceId } });
-    await SqlGlobalEnvironment.destroy({ where: { workspaceId } });
-    await SqlLocalVariable.destroy({ where: { workspaceId } });
+    await SqlSharedLink.destroy({ where: { workspaceId }, transaction });
+    await SqlWorkspaceInvite.destroy({ where: { workspaceId }, transaction });
+    await SqlWorkspaceInviteLink.destroy({ where: { workspaceId }, transaction });
+    await SqlCollection.destroy({ where: { workspaceId }, transaction });
+    await SqlEnvironment.destroy({ where: { workspaceId }, transaction });
+    await SqlGlobalEnvironment.destroy({ where: { workspaceId }, transaction });
+    await SqlLocalVariable.destroy({ where: { workspaceId }, transaction });
     // History rows count against each user's quota, so give the bytes back
     // before the rows go.
     const usage = await SqlHistory.findAll({
@@ -105,55 +105,15 @@ export const CascadeRepository = {
       attributes: ['userId', [fn('SUM', col('responseSizeBytes')), 'bytes']],
       group: ['userId'],
       raw: true,
+      transaction,
     }) as unknown as Array<{ userId: string; bytes: number | string | null }>;
     for (const u of usage) {
       const bytes = Number(u.bytes) || 0;
       if (!bytes) continue;
-      const user = await SqlUser.findByPk(u.userId, { attributes: ['id', 'historyUsedBytes'] });
-      if (user) await SqlUser.update({ historyUsedBytes: Math.max(0, Number(user.historyUsedBytes) - bytes) }, { where: { id: u.userId } });
+      const user = await SqlUser.findByPk(u.userId, { attributes: ['id', 'historyUsedBytes'], transaction });
+      if (user) await SqlUser.update({ historyUsedBytes: Math.max(0, Number(user.historyUsedBytes) - bytes) }, { where: { id: u.userId }, transaction });
     }
-    await SqlHistory.destroy({ where: { workspaceId } });
-    await SqlWorkspace.destroy({ where: { id: workspaceId } });
-  },
-
-  /**
-   * Removes a user account. Their personal workspace goes with them; shared
-   * workspaces they own are handed to `heirId` (the admin doing the delete) so
-   * the other members keep their data; every other membership is dropped.
-   */
-  async deleteUserTree(userId: string, heirId: string): Promise<{ workspacesDeleted: number; workspacesTransferred: number }> {
-    let workspacesDeleted = 0;
-    let workspacesTransferred = 0;
-    const all = await SqlWorkspace.findAll();
-    for (const w of all) {
-      const members: Array<{ userId: string; role: string; joinedAt?: string; invitedBy?: string }> =
-        typeof w.members === 'string' ? JSON.parse(w.members || '[]') : (w.members as any) || [];
-      const isOwner = w.ownerId === userId;
-      const isMember = members.some(m => String(m.userId) === userId);
-      if (!isOwner && !isMember) continue;
-
-      if (isOwner && w.isPersonal) {
-        await this.deleteWorkspaceTree(w.id);
-        workspacesDeleted++;
-        continue;
-      }
-
-      let next = members.filter(m => String(m.userId) !== userId);
-      const patch: Record<string, unknown> = {};
-      if (isOwner) {
-        patch.ownerId = heirId;
-        const heir = next.find(m => String(m.userId) === heirId);
-        if (heir) heir.role = 'owner';
-        else next = [...next, { userId: heirId, role: 'owner', joinedAt: new Date().toISOString(), invitedBy: heirId }];
-        workspacesTransferred++;
-      }
-      patch.members = JSON.stringify(next);
-      await SqlWorkspace.update(patch, { where: { id: w.id } });
-    }
-    await SqlHistory.destroy({ where: { userId } });
-    await SqlLocalVariable.destroy({ where: { userId } });
-    await SqlUserProfileVariable.destroy({ where: { userId } });
-    await SqlUser.destroy({ where: { id: userId } });
-    return { workspacesDeleted, workspacesTransferred };
+    await SqlHistory.destroy({ where: { workspaceId }, transaction });
+    await SqlWorkspace.destroy({ where: { id: workspaceId }, transaction });
   },
 };

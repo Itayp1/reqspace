@@ -103,10 +103,14 @@ describe('admin user management (routes were missing: every button 404d)', () =>
     expect((await call('POST', '/admin/users/not-a-uuid/promote', admin, {})).status).toBe(400);
   });
 
-  it('hands shared workspaces of a deleted owner to the admin', async () => {
+  it('transfers a workspace of a deleted owner to the admin when chosen', async () => {
     const owner = await register('Owner To Delete', `owner_del_${ts}@example.com`);
-    const wsId = await newWorkspace(owner.cookie, `Shared WS ${ts}`);
-    const r = await call('DELETE', `/admin/users/${owner.id}`, admin);
+    const wsId = await newWorkspace(owner.cookie, `Solo WS ${ts}`);
+    expect((await call('POST', `/workspaces/${wsId}/collections`, owner.cookie, { name: 'Content' })).status).toBe(201);
+    expect((await call('DELETE', `/admin/users/${owner.id}`, admin)).status).toBe(409);
+    const plan = await call('GET', `/admin/users/${owner.id}/deletion-preview`, admin);
+    expect(plan.data.decide.map((w: Json) => w._id)).toEqual([wsId]);
+    const r = await call('DELETE', `/admin/users/${owner.id}`, admin, { transferWorkspaceIds: [wsId], deleteWorkspaceIds: [] });
     expect(r.data.workspacesTransferred).toBe(1);
     const ws = await call('GET', `/workspaces/${wsId}`, admin);
     expect(ws.status).toBe(200);
