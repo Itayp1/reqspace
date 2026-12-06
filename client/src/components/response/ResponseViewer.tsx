@@ -306,8 +306,8 @@ export const ResponseViewer: React.FC = () => {
           </div>
           {!oversized && <button
             onClick={handleDownload}
-            className="flex items-center text-text-muted hover:text-text ml-2 py-1 rounded"
-            title="Save Response"
+            className="flex items-center justify-center text-text-muted hover:text-text ml-2 py-1 rounded pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8"
+            title="Save response"
             aria-label="Save response"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
@@ -380,7 +380,7 @@ export const ResponseViewer: React.FC = () => {
             </button>
 
             {isJson && (format === 'Auto' || format === 'JSON') && (
-              <div className="flex items-center border border-border rounded px-1.5 py-0.5 focus-within:border-primary">
+              <div className="flex items-center border border-border rounded px-1.5 py-0.5 pointer-coarse:min-h-8 max-sm:min-h-8 focus-within:border-primary">
                 <Search className="w-3 h-3 text-text-muted mr-1" aria-hidden="true" />
                 <input
                   type="text"
@@ -553,7 +553,7 @@ export const ResponseViewer: React.FC = () => {
                 className="text-xs px-2 py-1 bg-surface hover:bg-border text-text rounded font-medium transition flex items-center gap-1.5"
               >
                 <Cookie size={12} aria-hidden="true" />
-                <span>Manage Cookies</span>
+                <span>Manage cookies</span>
               </button>
             </div>
             <div className="flex-1 overflow-auto border border-border rounded">

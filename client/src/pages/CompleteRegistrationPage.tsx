@@ -66,7 +66,7 @@ export default function CompleteRegistrationPage() {
                 : registrationOpen === false && (
                   <>
                     <p data-testid="register-new-link" className="text-sm text-text-muted mb-4">Ask your administrator for a new link.</p>
-                    <Link to="/login" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to login</Link>
+                    <Link to="/login" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to login</Link>
                   </>
                 )}
             </>

@@ -158,7 +158,7 @@ export default function HistorySidebar() {
           <span className="text-sm font-semibold text-text">History</span>
           <button
             onClick={() => setShowClearConfirm(true)}
-            className="flex items-center gap-1 px-2 py-1 text-xs text-text-muted hover:text-red-400 hover:bg-red-500/10 rounded transition-colors disabled:opacity-40 disabled:pointer-events-none"
+            className="flex items-center gap-1 px-2 py-1 pointer-coarse:min-h-8 max-sm:min-h-8 text-xs text-text-muted hover:text-red-400 hover:bg-red-500/10 rounded transition-colors disabled:opacity-40 disabled:pointer-events-none"
             title={isFiltered ? 'Clear the filtered entries' : 'Clear all'}
             disabled={filteredHistory.length === 0}
           >
@@ -186,7 +186,7 @@ export default function HistorySidebar() {
           )}
           <div className="flex flex-row-reverse items-center justify-end gap-2 mt-3">
             <label htmlFor="saveHistoryToggle" className="text-[11px] text-text-muted cursor-pointer">
-              Save Request History
+              Save request history
             </label>
             <input
               type="checkbox"
@@ -247,9 +247,9 @@ export default function HistorySidebar() {
                 </div>
                 {/* Visible on hover or keyboard focus, over the time; opacity (not display) keeps them tabbable.
                     Absolutely placed, so they no longer take width from the URL. */}
-                <div className="absolute right-2 top-1 flex items-center gap-1 bg-background rounded">
+                <div className="absolute right-2 top-1 pointer-coarse:static pointer-coarse:mt-1 pointer-coarse:justify-end flex items-center gap-1 rounded group-hover:bg-background group-focus-within:bg-background">
                   <button
-                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 bg-background p-1 pointer-coarse:p-2 text-text-muted hover:text-blue-400 hover:bg-blue-500/10 rounded transition-colors"
+                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 p-1 pointer-coarse:p-2 text-text-muted hover:text-blue-400 hover:bg-blue-500/10 rounded transition-colors"
                     onClick={(e) => handleSaveFromHistory(item, e)}
                     title="Save to Collection"
                     aria-label="Save to collection"
@@ -257,7 +257,7 @@ export default function HistorySidebar() {
                     <Save className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                   <button
-                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 bg-background p-1 pointer-coarse:p-2 text-text-muted hover:text-red-500 hover:bg-red-500/10 rounded transition-colors"
+                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 p-1 pointer-coarse:p-2 text-text-muted hover:text-red-500 hover:bg-red-500/10 rounded transition-colors"
                     onClick={(e) => handleDelete(item._id, e)}
                     title="Delete"
                     aria-label="Delete"

@@ -105,7 +105,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           data-testid="new-workspace-btn"
           onClick={() => setCreatingWs(true)}
           className="p-2 bg-background border border-border rounded hover:bg-border text-text-muted transition flex-shrink-0"
-          title="New Workspace"
+          title="New workspace"
           aria-label="Create new workspace"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
@@ -114,7 +114,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           data-testid="workspace-settings-btn"
           onClick={() => setShowWorkspaceModal(true)}
           className="p-2 bg-background border border-border rounded hover:bg-border text-text-muted transition flex-shrink-0"
-          title="Workspace Settings"
+          title="Workspace settings"
           aria-label="Workspace settings"
         >
           <Settings2 className="w-4 h-4" aria-hidden="true" />

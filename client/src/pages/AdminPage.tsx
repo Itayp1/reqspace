@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalOverlay } from '../components/common/ModalOverlay';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import api from '../api/axios';
@@ -13,18 +13,36 @@ import { SecretsEncryptionPanel } from '../components/admin/SecretsEncryptionPan
 import { SystemBackupPanel } from '../components/admin/SystemBackupPanel';
 import { customConfirm } from '../utils/dialog';
 import { useEscape } from '../hooks/useEscape';
+import { FilePicker } from '../components/common/FilePicker';
 import { useScrollFade } from '../components/common/useScrollFade';
 import { useToastStore } from '../store/toastStore';
 import { OAUTH_LABELS, OAUTH_PROVIDERS, redirectUrlFor } from '../utils/oauth';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+/** Horizontal scroll box with a right-edge fade while more columns are hidden (UX-207). */
+function ScrollX({ children }: { children: React.ReactNode }) {
+  const fade = useScrollFade();
+  return <div {...fade} className="overflow-x-auto">{children}</div>;
+}
+/** Below lg the users table is shown as stacked cards (UX-207). */
+function useIsDesktop() {
+  const q = '(min-width: 1024px)';
+  const [m, setM] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(q);
+    const on = () => setM(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return m;
+}
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
 
 function Section({ title, testId, children }: { title: string; testId?: string; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="pt-6 border-t border-border first:border-t-0 first:pt-0" data-testid={testId}>
-      <button type="button" data-testid="admin-section-toggle" aria-expanded={open} onClick={() => setOpen(o => !o)} className={`flex w-full items-center justify-between text-lg font-bold text-left ${FOCUS}`}>
+      <button type="button" data-testid="admin-section-toggle" aria-expanded={open} onClick={() => setOpen(o => !o)} className={`flex w-full items-center justify-between py-2 text-lg font-bold text-left ${FOCUS}`}>
         <span>{title}</span>
         <ChevronDown size={20} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
@@ -35,6 +53,7 @@ function Section({ title, testId, children }: { title: string; testId?: string; 
 
 export default function AdminPage() {
   const tabsFade = useScrollFade();
+  const isDesktop = useIsDesktop();
   const { user } = useAuthStore();
   const [users, setUsers] = useState<any[]>([]);
   const [workspaces, setWorkspaces] = useState<any[]>([]);
@@ -191,7 +210,7 @@ export default function AdminPage() {
   return (
     <div className="flex-1 flex flex-col min-w-0 min-h-screen bg-surface p-4 sm:p-8">
       <div className="flex items-start justify-between gap-2 mb-6">
-        <h1 data-testid="admin-dashboard-title" className="text-3xl font-bold">Super Admin Dashboard</h1>
+        <h1 data-testid="admin-dashboard-title" className="text-3xl font-bold">Super admin dashboard</h1>
         <button type="button" data-testid="admin-close" onClick={() => navigate('/')} aria-label="Close admin and go back" title="Back to app" className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-text-muted hover:text-text hover:bg-hover ${FOCUS}`}>
           <X size={18} aria-hidden="true" /><span className="text-sm">Close</span>
         </button>
@@ -239,9 +258,56 @@ export default function AdminPage() {
                 className={`bg-primary-strong text-white px-4 py-2 rounded-md font-semibold text-sm hover:bg-primary-strong-hover transition whitespace-nowrap shrink-0 ${FOCUS}`}
                 onClick={() => setIsAddUserModalOpen(true)}
               >
-                + Add User
+                + Add user
               </button>
             </div>
+            {!isDesktop && (
+              <ul className="flex-1 divide-y divide-border">
+                {users.map(u => (
+                  <li key={u._id} data-testid={`user-row-${u.name}`} className="p-4 flex flex-col gap-2">
+                    <div className="min-w-0">
+                      <div className="font-medium break-words">{u.name}</div>
+                      <div className="text-sm text-text-muted break-all">{u.email}</div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                      <span data-testid={`user-status-${u.name}`}>
+                        {u.status === 'suspended' ? <span className="text-red-600 dark:text-red-400 font-bold">Suspended</span> : <span className="text-green-700 dark:text-green-400">Active</span>}
+                      </span>
+                      <span data-testid={`user-superadmin-${u.name}`} data-superadmin={u.isSuperAdmin ? 'true' : 'false'} className="flex items-center gap-1">
+                        {u.isSuperAdmin ? <Shield className="w-5 h-5 text-green-500" aria-hidden="true" /> : <ShieldOff className="w-5 h-5 text-text-muted" aria-hidden="true" />}
+                        <span className="text-text-muted">{u.isSuperAdmin ? 'Super admin' : 'Not a super admin'}</span>
+                      </span>
+                      <span className="text-text-muted">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : ''}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 -ml-1">
+                      {u.isSuperAdmin ? (u._id === user?.id ? null : /* the server refuses revoking yourself */
+                        <button data-testid={`user-revoke-${u.name}`} onClick={() => handleRevoke(u._id)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Revoke Admin"><ShieldOff className="w-4 h-4" /><span className="text-xs">Revoke Admin</span></button>
+                      ) : (
+                        <button data-testid={`user-promote-${u.name}`} onClick={() => handlePromote(u._id)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-text hover:bg-hover rounded whitespace-nowrap ${FOCUS}`} title="Make Admin"><Shield className="w-4 h-4" /><span className="text-xs">Make Admin</span></button>
+                      )}
+                      {u._id !== user?.id && (<>
+                      <button
+                        data-testid={`user-suspend-${u.name}`}
+                        onClick={() => handleSuspend(u._id, u.status !== 'suspended', u.name)}
+                        className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-red-500 hover:bg-hover rounded ${FOCUS}`}
+                        title={u.status === 'suspended' ? 'Reactivate' : 'Suspend'}
+                        aria-label={u.status === 'suspended' ? 'Reactivate user' : 'Suspend user'}
+                      >
+                        <Ban className="w-4 h-4" aria-hidden="true" /><span className="text-xs">{u.status === 'suspended' ? 'Reactivate' : 'Suspend'}</span>
+                      </button>
+                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-red-500 hover:bg-hover rounded ${FOCUS}`} title="Delete user" aria-label="Delete user">
+                        <Trash2 className="w-4 h-4" aria-hidden="true" /><span className="text-xs">Delete</span>
+                      </button>
+                      </>)}
+                    </div>
+                  </li>
+                ))}
+                {users.length === 0 && (
+                  <li className="p-8 text-center text-text-muted">{userSearch ? `No users match “${userSearch}”.` : 'No users yet. Use Add user to create one.'}</li>
+                )}
+              </ul>
+            )}
+            {isDesktop && (
             <div className="overflow-x-auto flex-1">
               <table className="w-full text-left text-sm">
                 <thead className="bg-surface border-b border-border">
@@ -291,21 +357,22 @@ export default function AdminPage() {
                   </tr>
                 ))}
                 {users.length === 0 && (
-                  <tr><td colSpan={6} className="p-8 text-center text-text-muted">{userSearch ? `No users match “${userSearch}”.` : 'No users yet. Use Add User to create one.'}</td></tr>
+                  <tr><td colSpan={6} className="p-8 text-center text-text-muted">{userSearch ? `No users match “${userSearch}”.` : 'No users yet. Use Add user to create one.'}</td></tr>
                 )}
               </tbody>
             </table>
+            </div>
+            )}
             {usersNext && (
               <div className="p-4 text-center">
                 <button data-testid="admin-users-load-more" className="px-4 py-2 border border-border rounded text-sm hover:bg-surface" onClick={() => fetchUsers(userSearch, usersNext)}>Load more</button>
               </div>
             )}
           </div>
-        </div>
         )}
 
         {!loading && activeTab === 'workspaces' && (
-          <div className="overflow-x-auto">
+          <div>
             <form
               className="flex flex-wrap gap-2 p-4 border-b border-border"
               onSubmit={async (e) => {
@@ -325,10 +392,10 @@ export default function AdminPage() {
               <input data-testid="admin-new-workspace-name" aria-label="New workspace name" value={newWorkspaceName} onChange={e => setNewWorkspaceName(e.target.value)} placeholder="New workspace name" className="flex-1 min-w-0 p-2 border border-border rounded bg-surface text-sm" />
               <button data-testid="admin-new-workspace-btn" type="submit" disabled={!newWorkspaceName.trim()} className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover transition text-sm disabled:opacity-50 whitespace-nowrap shrink-0">Create workspace</button>
             </form>
-            <table className="w-full text-left text-sm">
+            <ScrollX><table className="w-full text-left text-sm">
               <thead className="bg-surface border-b border-border">
                 <tr>
-                  <th className="p-4">Name</th>
+                  <th className="p-4 sticky left-0 bg-surface">Name</th>
                   <th className="p-4">Owner</th>
                   <th className="p-4">Members</th>
                   <th className="p-4">Size</th>
@@ -339,7 +406,7 @@ export default function AdminPage() {
               <tbody>
                 {workspaces.map(w => (
                   <tr key={w._id} data-testid={`admin-workspace-row-${w.name}`} className="border-b border-border last:border-0 hover:bg-surface">
-                    <td className="p-4 font-medium">{w.name}</td>
+                    <td className="p-4 font-medium sticky left-0 bg-background">{w.name}</td>
                     <td className="p-4">{w.owner ? (w.owner.name || w.owner.email) : '—'}</td>
                     <td className="p-4">{plural(w.members?.length || 0, 'member')}</td>
                     <td className="p-4 whitespace-nowrap text-text-muted">{plural(w.collectionCount ?? 0, 'collection')} · {plural(w.requestCount ?? 0, 'request')} · {(w.storageBytes ?? 0) < 1024 ? `${w.storageBytes ?? 0} B` : `${((w.storageBytes ?? 0) / 1024).toFixed(1)} KB`}</td>
@@ -359,22 +426,22 @@ export default function AdminPage() {
                   <tr><td colSpan={6} className="p-8 text-center text-text-muted">No workspaces yet.</td></tr>
                 )}
               </tbody>
-            </table>
+            </table></ScrollX>
           </div>
         )}
 
         {!loading && activeTab === 'logs' && (
-          <div className="overflow-x-auto">
+          <div>
             <form className="p-4 border-b border-border flex flex-wrap gap-2 bg-surface" onSubmit={e => { e.preventDefault(); fetchLogs(1); }}>
               <input data-testid="audit-filter-action" className="p-2 border border-border rounded bg-background text-sm" aria-label="Action" placeholder="Action, e.g. auth.login…" value={logFilters.action} onChange={e => setLogFilters({ ...logFilters, action: e.target.value })} />
               <label className="flex items-center gap-1 text-xs text-text-muted">From <input data-testid="audit-filter-from" type="date" aria-label="From date" className="p-2 border border-border rounded bg-background text-sm" value={logFilters.from} onChange={e => setLogFilters({ ...logFilters, from: e.target.value })} /></label>
               <label className="flex items-center gap-1 text-xs text-text-muted">To <input data-testid="audit-filter-to" type="date" aria-label="To date" className="p-2 border border-border rounded bg-background text-sm" value={logFilters.to} onChange={e => setLogFilters({ ...logFilters, to: e.target.value })} /></label>
               <button type="submit" data-testid="audit-filter-apply" className="px-3 py-2 border border-border rounded text-sm hover:bg-hover">Filter</button>
             </form>
-            <table className="w-full text-left text-sm">
+            <ScrollX><table className="w-full text-left text-sm">
               <thead className="bg-surface border-b border-border">
                 <tr>
-                  <th className="p-4">Time</th>
+                  <th className="p-4 sticky left-0 bg-surface">Time</th>
                   <th className="p-4">Action</th>
                   <th className="p-4">User</th>
                   <th className="p-4">Resource</th>
@@ -384,7 +451,7 @@ export default function AdminPage() {
               <tbody>
                 {auditLogs.map(l => (
                   <tr key={l._id || l.id} data-testid="audit-log-row" className="border-b border-border last:border-0 hover:bg-surface">
-                    <td className="p-4 whitespace-nowrap text-text-muted">{new Date(l.createdAt).toLocaleString()}</td>
+                    <td className="p-4 whitespace-nowrap text-text-muted sticky left-0 bg-background">{new Date(l.createdAt).toLocaleString()}</td>
                     <td className="p-4 font-bold">{l.action}</td>
                     <td className="p-4">{(typeof l.userId === 'object' ? (l.userId?.name || l.userId?.email) : l.userId) || 'System'}</td>
                     <td className="p-4 whitespace-nowrap" title={l.targetId || undefined}>{l.targetType || l.targetId ? `${l.targetType || '—'}${l.targetId ? ` (${l.targetName || String(l.targetId).slice(0, 8)})` : ''}` : '—'}</td>
@@ -403,7 +470,7 @@ export default function AdminPage() {
                   <tr><td colSpan={5} className="p-8 text-center text-text-muted">{logFilters.action || logFilters.from || logFilters.to ? 'No log entries match these filters.' : 'No log entries yet.'}</td></tr>
                 )}
               </tbody>
-            </table>
+            </table></ScrollX>
             <div className="p-4 flex items-center justify-between text-sm text-text-muted">
               <span>{logTotal} entries · page {logPage} of {Math.max(1, Math.ceil(logTotal / LOGS_PAGE))}</span>
               <span className="flex gap-2">
@@ -424,7 +491,7 @@ export default function AdminPage() {
 
         {!loading && activeTab === 'settings' && config && (
           <div className="p-4 sm:p-8 max-w-3xl w-full space-y-6">
-            <Section title="User Registration & Authentication" testId="admin-settings-title">
+            <Section title="User registration & authentication" testId="admin-settings-title">
               <div className="space-y-6">
                 
                 {/* Email (SMTP) */}
@@ -617,7 +684,7 @@ export default function AdminPage() {
               </div>
             </Section>
 
-            <Section title="Server & Security" testId="admin-server-settings">
+            <Section title="Server & security" testId="admin-server-settings">
               {(() => {
                 const server = config.server || {};
                 const rateLimit = server.rateLimit || {};
@@ -802,7 +869,7 @@ export default function AdminPage() {
               })()}
             </Section>
 
-            <Section title="History Limits">
+            <Section title="History limits">
               <div className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium mb-1">Max Request Body KB (before truncate)</label>
@@ -858,11 +925,11 @@ export default function AdminPage() {
               </div>
             </Section>
 
-            <Section title="Full System Backup (encrypted export / import)" testId="admin-system-backup-section">
+            <Section title="Full system backup (encrypted export / import)" testId="admin-system-backup-section">
               <SystemBackupPanel />
             </Section>
 
-            <Section title="Export / Import Current Workspace">
+            <Section title="Export / import current workspace">
               <p className="text-sm text-text-muted mb-4">
                 Exports the active workspace only: its collections, folders, requests and environments, as a JSON file. Secret variable values are left blank. The workspace record is included with its owner and member list (user IDs and roles). Globals, system settings and user accounts are not included. To export every workspace, use Full System Backup above.
               </p>
@@ -878,11 +945,7 @@ export default function AdminPage() {
                 >
                   Export Data
                 </button>
-                <div className="relative">
-                  <input autoComplete="off" 
-                    data-testid="import-data-input"
-                    type="file"
-                    accept=".json"
+                <FilePicker id="import-data-input" testId="import-data-input" accept=".json" label="Import data (JSON file)"
                     onChange={async (e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
@@ -914,19 +977,13 @@ export default function AdminPage() {
                       };
                       reader.readAsText(file);
                     }}
-                    className="absolute inset-0 opacity-0 cursor-pointer w-full"
-                    title="Import Data"
-                  />
-                  <button className="bg-surface border border-border px-4 py-2 rounded hover:bg-hover transition text-sm">
-                    Import Data
-                  </button>
-                </div>
+                />
               </div>
             </Section>
 
             <div className="pt-6 mt-6 border-t border-border">
               <button data-testid="admin-save-config" onClick={saveConfig} className="bg-primary-strong text-white px-6 py-2 rounded hover:bg-primary-strong-hover transition">
-                Save System Config
+                Save system config
               </button>
             </div>
           </div>
@@ -1010,11 +1067,11 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
     }
   };
 
-  return createPortal(
-    <div role="dialog" aria-modal="true" aria-label="Manage Permissions" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4">
+  return (
+    <ModalOverlay role="dialog" aria-modal="true" aria-label="Manage Permissions">
       <div className="bg-background rounded-xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[90vh] border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border">
-          <h2 className="text-xl font-bold">Manage Permissions {workspace ? `- ${workspace.name}` : ''}</h2>
+          <h2 className="text-xl font-bold">Manage permissions {workspace ? `- ${workspace.name}` : ''}</h2>
           <button onClick={onClose} data-testid="admin-perm-close" aria-label="Close" className={`p-1 text-text-muted hover:text-text rounded-md ${FOCUS}`}>
             <X size={20} />
           </button>
@@ -1114,7 +1171,6 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
           )}
         </div>
       </div>
-    </div>,
-    document.body
+    </ModalOverlay>
   );
 }

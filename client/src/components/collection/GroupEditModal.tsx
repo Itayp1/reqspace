@@ -92,7 +92,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           <div>
             <h2 className="text-base font-semibold truncate" title={name}>Edit {type === 'collection' ? 'Collection' : 'Folder'} — {name}</h2>
           </div>
-          <button aria-label="Close" onClick={onClose} className="p-1 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><X size={16} aria-hidden="true" /></button>
+          <button aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-2.5 rounded text-text-muted hover:text-text hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><X size={16} aria-hidden="true" /></button>
         </div>
 
         <div {...tabsFade} className="flex border-b border-border px-4 pt-2 overflow-x-auto scrollbar-hide">
@@ -159,7 +159,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
                   ))}
                   <tr className="hover:bg-surface cursor-pointer" onClick={handleAddVar} data-testid="group-add-var-btn">
                     <td className="p-2"></td>
-                    <td className="p-2 text-text-muted font-sans text-sm" colSpan={3}><span className="inline-flex items-center gap-1"><Plus className="w-4 h-4" aria-hidden="true" />Add Variable</span></td>
+                    <td className="p-2 text-text-muted font-sans text-sm" colSpan={3}><span className="inline-flex items-center gap-1"><Plus className="w-4 h-4" aria-hidden="true" />Add variable</span></td>
                   </tr>
                 </tbody>
               </table>

@@ -80,7 +80,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
           <button
             onClick={onClose}
             aria-label="Close"
-            className="p-1 hover:bg-hover text-text-muted hover:text-text rounded transition"
+            className="p-1 pointer-coarse:p-2.5 hover:bg-hover text-text-muted hover:text-text rounded transition"
           >
             <X size={18} />
           </button>
@@ -95,7 +95,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
               <button
                 data-testid="cookie-add-domain-toggle"
                 onClick={() => setShowAddDomain(!showAddDomain)}
-                className="text-xs text-primary-strong dark:text-primary hover:text-primary flex items-center gap-1 font-medium"
+                className="text-xs px-2 py-1.5 pointer-coarse:py-2.5 -my-1.5 text-primary-strong dark:text-primary hover:text-primary flex items-center gap-1 font-medium"
               >
                 <Plus size={13} />
                 <span>Add</span>

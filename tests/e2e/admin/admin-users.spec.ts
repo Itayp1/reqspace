@@ -140,7 +140,7 @@ test('Add User fields are reachable by their visible labels', async ({ page }) =
   await page.getByTestId('admin-add-user-btn').click();
   await expect(page.getByLabel('Name', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Email', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Temporary Password')).toBeVisible();
+  await expect(page.getByLabel('Temporary password')).toBeVisible();
 });
 
 // UI-2: an error raised by a request that finishes after its modal has already closed must still

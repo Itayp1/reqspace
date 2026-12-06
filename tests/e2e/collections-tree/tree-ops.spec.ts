@@ -31,7 +31,7 @@ test.describe('Tree operations', () => {
 
     await openNodeMenu(page, 'Inside Box');
     await page.getByTestId('action-menu-delete').click();
-    await expect(page.getByText('Delete Request', { exact: true })).toBeVisible();
+    await expect(page.getByText('Delete request', { exact: true })).toBeVisible();
     const del = page.waitForResponse(r => /\/api\/requests\//.test(r.url()) && r.request().method() === 'DELETE');
     await page.getByTestId('confirm-btn').click();
     expect((await del).status()).toBe(200);

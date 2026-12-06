@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useScrollFade } from '../common/useScrollFade';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { UrlBar } from './UrlBar';
@@ -23,6 +24,7 @@ const TABS = [
 type TabType = typeof TABS[number];
 
 export function RequestEditor() {
+  const tabFade = useScrollFade();
   const { activeRequest, updateActiveRequest } = useRequestStore();
   const [activeTab, setActiveTab] = useState<TabType>('Params');
   const globalSettings = useSettingsStore((s) => s.settings);
@@ -66,7 +68,7 @@ export function RequestEditor() {
   };
 
   return (
-    <div className="flex flex-col h-full bg-white dark:bg-gray-900">
+    <div className="flex flex-col h-full bg-background">
       <UrlBar />
       {!canEdit && (
         <div data-testid="view-only-note" className="px-4 py-1 text-xs bg-yellow-50 dark:bg-yellow-900/30 text-yellow-800 dark:text-yellow-200 border-b border-yellow-200 dark:border-yellow-800">
@@ -75,7 +77,7 @@ export function RequestEditor() {
       )}
 
       {/* Tabs */}
-      <div role="tablist" aria-label="Request sections" className="flex overflow-x-auto border-b border-gray-200 dark:border-gray-700 px-4 scrollbar-hide bg-white dark:bg-gray-900">
+      <div role="tablist" aria-label="Request sections" {...tabFade} className="flex overflow-x-auto border-b border-border px-4 scrollbar-hide bg-background">
         {TABS.map((tab) => {
           const badge = tabBadge(tab);
           return (
@@ -88,12 +90,12 @@ export function RequestEditor() {
               className={`whitespace-nowrap py-3 px-4 text-sm font-medium border-b-2 transition-colors flex items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 ${
                 activeTab === tab
                   ? 'border-primary text-primary-strong dark:text-primary'
-                  : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:border-gray-300'
+                  : 'border-transparent text-text-muted hover:text-text hover:border-border'
               }`}
             >
               {tab}
               {badge && (
-                <span className={`text-xs font-mono rounded ${activeTab === tab ? 'text-primary-strong dark:text-primary' : 'text-gray-500 dark:text-gray-400'}`}>
+                <span className={`text-xs font-mono rounded ${activeTab === tab ? 'text-primary-strong dark:text-primary' : 'text-text-muted'}`}>
                   {badge}
                 </span>
               )}
@@ -104,7 +106,7 @@ export function RequestEditor() {
 
       {/* Tab Content */}
       {/* shortcut: <fieldset disabled> covers native inputs only, not the script code editors; Comments stays usable for viewers */}
-      <fieldset disabled={!canEdit && activeTab !== 'Comments'} className="flex-1 min-w-0 min-h-0 overflow-y-auto p-4 bg-white dark:bg-gray-900">
+      <fieldset disabled={!canEdit && activeTab !== 'Comments'} className="flex-1 min-w-0 min-h-0 overflow-y-auto p-4 bg-background">
         {activeTab === 'Params' && (
           <div className="h-full">
             <KeyValueEditor
@@ -123,14 +125,14 @@ export function RequestEditor() {
         {activeTab === 'Headers' && (
           <div className="h-full flex flex-col gap-2">
             {activeRequest.auth?.type === 'basic' && (
-              <div className="flex border border-gray-200 dark:border-gray-700 rounded overflow-hidden opacity-60 bg-gray-50 dark:bg-gray-800">
-                <div className="w-1/3 px-3 py-1.5 border-r border-gray-200 dark:border-gray-700 flex items-center">
+              <div className="flex border border-border rounded overflow-hidden opacity-60 bg-surface">
+                <div className="w-1/3 px-3 py-1.5 border-r border-border flex items-center">
                   <span className="text-sm">Authorization</span>
                 </div>
                 <div className="flex-1 px-3 py-1.5 flex items-center">
-                  <span className="text-sm text-gray-500 font-mono">Basic {'<computed>'}</span>
+                  <span className="text-sm text-text-muted font-mono">Basic {'<computed>'}</span>
                 </div>
-                <div className="px-3 flex items-center text-xs text-gray-400">Auto-generated</div>
+                <div className="px-3 flex items-center text-xs text-text-muted">Auto-generated</div>
               </div>
             )}
             <KeyValueEditor
@@ -154,7 +156,7 @@ export function RequestEditor() {
 
         {activeTab === 'Pre-request Script' && (
           <div className="h-full flex flex-col gap-2">
-            <p className="text-sm text-gray-500 dark:text-gray-400">Write JavaScript code to execute before sending the request.</p>
+            <p className="text-sm text-text-muted">Write JavaScript code to execute before sending the request.</p>
             <ScriptEditor
               value={activeRequest.preRequestScript || ''}
               onChange={(val) => updateActiveRequest({ preRequestScript: val })}
@@ -164,7 +166,7 @@ export function RequestEditor() {
 
         {activeTab === 'Tests' && (
           <div className="h-full flex flex-col gap-2">
-            <p className="text-sm text-gray-500 dark:text-gray-400">Write JavaScript code to test the response.</p>
+            <p className="text-sm text-text-muted">Write JavaScript code to test the response.</p>
             <ScriptEditor
               value={activeRequest.testScript || ''}
               onChange={(val) => updateActiveRequest({ testScript: val })}
@@ -181,7 +183,7 @@ export function RequestEditor() {
             const global = (globalSettings as any)[key];
             return (
               <div className="flex items-center gap-3 text-sm">
-                <label htmlFor={`req-setting-${key}`} className="w-56 text-gray-700 dark:text-gray-300">{label}</label>
+                <label htmlFor={`req-setting-${key}`} className="w-56 text-text">{label}</label>
                 <select
                   id={`req-setting-${key}`}
                   data-testid={`req-setting-${key}`}
@@ -199,12 +201,12 @@ export function RequestEditor() {
           };
           return (
             <div className="flex flex-col gap-3" data-testid="req-settings-panel">
-              <p className="text-sm text-gray-500 dark:text-gray-400">Override the global settings for this request only.</p>
+              <p className="text-sm text-text-muted">Override the global settings for this request only.</p>
               {boolRow('followRedirects', 'Follow redirects')}
               {boolRow('verifySsl', 'Verify SSL certificates')}
               {boolRow('encodeUrl', 'Encode URL automatically')}
               <div className="flex items-center gap-3 text-sm">
-                <label htmlFor="req-setting-timeout" className="w-56 text-gray-700 dark:text-gray-300">Request timeout (ms, 0 = none)</label>
+                <label htmlFor="req-setting-timeout" className="w-56 text-text">Request timeout (ms, 0 = none)</label>
                 <input
                   type="number"
                   min={0}

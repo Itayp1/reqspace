@@ -100,7 +100,7 @@ export default function MainLayout() {
       )}
 
       {/* Main Content Area */}
-      <main id="main-content" className="flex-1 flex flex-col min-w-0 h-full relative z-0" tabIndex={-1}>
+      <main id="main-content" inert={isSidebarOpen && window.matchMedia?.('(max-width: 767px)').matches ? true : undefined} className="flex-1 flex flex-col min-w-0 h-full relative z-0" tabIndex={-1}>
         <TopBar />
         {/* Not on the admin pages: no requests are sent there (UX-031). */}
         {!onAdminPage && <ExtensionInstallPrompt />}

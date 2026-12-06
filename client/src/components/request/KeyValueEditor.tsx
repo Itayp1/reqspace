@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import type { KeyValueItem } from '../../store/requestStore';
 import { Trash2 } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
+import { FilePicker } from '../common/FilePicker';
 
 interface KeyValueEditorProps {
   items: KeyValueItem[];
@@ -93,7 +94,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
           onClick={() => setIsBulkEdit(!isBulkEdit)}
           className="text-xs font-medium text-primary-strong dark:text-primary hover:underline rounded pointer-coarse:min-h-8 max-sm:min-h-8 px-2"
         >
-          {isBulkEdit ? 'Key-Value Edit' : 'Bulk Edit'}
+          {isBulkEdit ? 'Key-value edit' : 'Bulk edit'}
         </button>
       </div>
 
@@ -164,10 +165,10 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                   <div className={`${cell} flex`}>
                     {item.type === 'file' ? (
                       <div className="w-full flex flex-col">
-                        <input
-                          type="file"
-                          aria-label={`File, row ${i + 1}`}
-                          className="w-full p-1 text-xs bg-transparent"
+                        <FilePicker
+                          id={`kv-file-${i}`}
+                          testId={`kv-file-${i}`}
+                          label={`File, row ${i + 1}`}
                           onChange={(e) => {
                             const file = e.target.files?.[0];
                             if (file) {

@@ -151,7 +151,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   };
 
   // Same as a normal Send: one history row per executed request, unless the
-  // user turned "Save Request History" off.
+  // user turned "Save request history" off.
   const recordRunnerHistory = (snapshot: Record<string, unknown>, payload: Record<string, unknown>) => {
     const workspaceId = useAuthStore.getState().activeWorkspace?._id;
     if (useSettingsStore.getState().settings.saveHistory === false || !workspaceId) return;
@@ -436,7 +436,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             <h2 className="text-sm font-semibold text-text truncate" title={collectionName}>Run “{collectionName}”</h2>
             <p className="text-xs text-text-muted mt-0.5">{collectionRequests.length} requests in collection{excludedIds.size > 0 ? ` (${runnable.length} selected)` : ''}</p>
           </div>
-          <button onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text"><X size={16} aria-hidden="true" /></button>
+          <button onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2.5 text-text-muted hover:text-text rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X size={16} aria-hidden="true" /></button>
         </div>
 
         {/* Configuration Bar */}
@@ -500,6 +500,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               className="sr-only"
               accept=".json,.csv"
               data-testid="collection-runner-data-file"
+              aria-label="Data file (JSON or CSV)"
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
@@ -687,7 +688,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               onClick={exportResults}
               className="px-4 py-1.5 text-xs rounded border border-border text-text-muted hover:bg-surface"
             >
-              Export Results
+              Export results
             </button>
           )}
           <button

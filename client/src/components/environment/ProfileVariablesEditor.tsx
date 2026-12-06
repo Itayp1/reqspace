@@ -131,7 +131,7 @@ function VariableTable({
                 onClick={() => { focusNew.current = true; onAdd(); }}
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
-                Add Variable
+                Add variable
               </button>
             </td>
           </tr>

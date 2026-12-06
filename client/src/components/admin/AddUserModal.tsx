@@ -1,6 +1,6 @@
 import { useEscape } from '../../hooks/useEscape';
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { X, UserPlus } from 'lucide-react';
 import api from '../../api/axios';
 import { apiErrorMessage } from '../../utils/apiError';
@@ -43,8 +43,8 @@ export function AddUserModal({ onClose, onSuccess }: { onClose: () => void, onSu
     }
   };
 
-  return createPortal(
-    <div data-modal-overlay data-testid="add-user-modal" role="dialog" aria-modal="true" aria-label="Add new user" onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } }} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4">
+  return (
+    <ModalOverlay data-testid="add-user-modal" role="dialog" aria-modal="true" aria-label="Add new user" onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } }} >
       <div className="bg-background rounded-xl shadow-2xl w-full max-w-md flex flex-col border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border">
           <h2 className="text-lg font-bold flex items-center gap-2"><UserPlus size={18} aria-hidden="true" /> Add new user</h2>
@@ -56,14 +56,14 @@ export function AddUserModal({ onClose, onSuccess }: { onClose: () => void, onSu
 
           <div>
             <label htmlFor="add-user-name" className="block text-sm font-semibold mb-1">Name</label>
-            <input id="add-user-name" data-testid="add-user-name" type="text" required autoFocus autoComplete="off" value={name} onChange={e => setName(e.target.value)} aria-invalid={invalid.includes('name') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-red-600 dark:aria-[invalid=true]:border-red-400" placeholder="John Doe" />
+            <input id="add-user-name" data-testid="add-user-name" type="text" required autoFocus autoComplete="off" value={name} onChange={e => setName(e.target.value)} aria-invalid={invalid.includes('name') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-red-600 dark:aria-[invalid=true]:border-red-400" placeholder="Full name" />
           </div>
           <div>
             <label htmlFor="add-user-email" className="block text-sm font-semibold mb-1">Email</label>
-            <input id="add-user-email" data-testid="add-user-email" type="email" required autoComplete="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} aria-invalid={invalid.includes('email') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-red-600 dark:aria-[invalid=true]:border-red-400" placeholder="john@example.com" />
+            <input id="add-user-email" data-testid="add-user-email" type="email" required autoComplete="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} aria-invalid={invalid.includes('email') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-red-600 dark:aria-[invalid=true]:border-red-400" placeholder="name@company.com" />
           </div>
           <div>
-            <label htmlFor="add-user-password" className="block text-sm font-semibold mb-1">Temporary Password</label>
+            <label htmlFor="add-user-password" className="block text-sm font-semibold mb-1">Temporary password</label>
             <input id="add-user-password" data-testid="add-user-password" type="password" required autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} aria-invalid={invalid.includes('password') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-red-600 dark:aria-[invalid=true]:border-red-400" placeholder="Choose a password…" />
             <p className="text-xs text-text-muted mt-1">The user must change this password at first login.</p>
           </div>
@@ -77,12 +77,11 @@ export function AddUserModal({ onClose, onSuccess }: { onClose: () => void, onSu
             <button type="button" onClick={onClose} className="px-4 py-2 rounded font-medium hover:bg-surface border border-transparent">Cancel</button>
             <button data-testid="add-user-submit-btn" type="submit" disabled={loading} className="bg-primary-strong text-white px-4 py-2 rounded font-semibold hover:bg-primary-strong-hover disabled:opacity-50 flex items-center gap-2">
               {loading && <div className="w-4 h-4 rounded-full border-2 border-t-transparent border-white animate-spin"></div>}
-              Create User
+              Create user
             </button>
           </div>
         </form>
       </div>
-    </div>,
-    document.body
+    </ModalOverlay>
   );
 }

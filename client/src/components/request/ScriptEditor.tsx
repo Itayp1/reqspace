@@ -55,7 +55,7 @@ export function ScriptEditor({ value, onChange }: ScriptEditorProps) {
               type="button"
               onClick={() => insertSnippet(snippet.code)}
               title="Insert snippet"
-              className="block w-full text-left text-xs text-text px-2 py-1.5 max-sm:py-2.5 rounded hover:bg-border/50 hover:text-primary"
+              className="block w-full text-left text-xs text-text px-2 py-1.5 max-sm:py-2.5 rounded hover:bg-hover hover:text-primary"
             >
               {snippet.label}
             </button>

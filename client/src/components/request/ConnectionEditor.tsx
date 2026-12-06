@@ -693,7 +693,7 @@ export const ConnectionEditor: React.FC = () => {
             data-testid="connection-clear-btn"
             onClick={() => setMessages([])}
             className="p-2 border border-border hover:bg-surface rounded text-text-muted transition-colors"
-            title="Clear Messages"
+            title="Clear messages"
             aria-label="Clear messages"
           >
             <Trash2 size={16} aria-hidden="true" />

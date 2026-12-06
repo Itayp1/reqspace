@@ -1,6 +1,7 @@
 import { useEscape } from '../../hooks/useEscape';
 import { ModalOverlay } from './ModalOverlay';
-import { X, Trash2, Plus, Upload } from 'lucide-react';
+import { X, Trash2, Plus } from 'lucide-react';
+import { FilePicker } from './FilePicker';
 import { useSettingsStore, isValidProxyUrl } from '../../store/settingsStore';
 import { isExtensionInstalled } from '../../transport';
 import { DEFAULT_SHORTCUTS, validateShortcut, normalizeShortcut } from '../../utils/shortcuts';
@@ -14,7 +15,7 @@ import { useToastStore } from '../../store/toastStore';
 // controls the connection; a plain browser fetch() cannot (P3.3, P4.10).
 const isPureBrowser = () => !(window as any).electron && !isExtensionInstalled();
 
-const SHORTCUT_LABELS: Record<ShortcutName, string> = { search: 'Global Search', save: 'Save Request', send: 'Send Request' };
+const SHORTCUT_LABELS: Record<ShortcutName, string> = { search: 'Global search', save: 'Save request', send: 'Send request' };
 
 function ShortcutField({ name }: { name: ShortcutName }) {
   const { settings, updateSettings } = useSettingsStore();
@@ -127,17 +128,13 @@ function ClientCertificatesManager() {
           </div>
           <div className="flex gap-2">
             <div className="flex-1">
-              <label className="flex items-center justify-between text-xs mb-1">
-                <span>Certificate (.pem / .crt)</span>
-                <label className="text-primary-strong dark:text-primary cursor-pointer hover:underline flex items-center gap-1"><Upload size={10}/> Upload File <input type="file" className="hidden" accept=".pem,.crt" onChange={e => handleFileUpload(e, setCert)} /></label>
-              </label>
+              <div className="text-xs mb-1">Certificate (.pem / .crt)</div>
+                <FilePicker id="cert-cert-file" testId="cert-cert-file" accept=".pem,.crt" label="Upload certificate file" onChange={e => handleFileUpload(e, setCert)} />
               <textarea data-testid="cert-cert-input" value={cert} onChange={e => setCert(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-[10px] font-mono resize-none" />
             </div>
             <div className="flex-1">
-              <label className="flex items-center justify-between text-xs mb-1">
-                <span>Private Key (.key)</span>
-                <label className="text-primary-strong dark:text-primary cursor-pointer hover:underline flex items-center gap-1"><Upload size={10}/> Upload File <input type="file" className="hidden" accept=".pem,.key" onChange={e => handleFileUpload(e, setKey)} /></label>
-              </label>
+              <div className="text-xs mb-1">Private key (.key)</div>
+                <FilePicker id="cert-key-file" testId="cert-key-file" accept=".pem,.key" label="Upload private key file" onChange={e => handleFileUpload(e, setKey)} />
               <textarea data-testid="cert-key-input" value={key} onChange={e => setKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-[10px] font-mono resize-none" />
             </div>
           </div>
@@ -176,15 +173,15 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
           <p className="text-xs text-text-muted -mt-2">Changes are saved automatically.</p>
           
           <div>
-            <h3 className="font-semibold mb-3">Request Configuration</h3>
+            <h3 className="font-semibold mb-3">Request configuration</h3>
             <div className="space-y-3 bg-surface p-4 rounded border border-border">
               <div className="flex items-center justify-between gap-6">
                 <div>
-                  <label htmlFor="followRedirects" className="text-sm font-medium block">Follow Redirects</label>
+                  <label htmlFor="followRedirects" className="text-sm font-medium block">Follow redirects</label>
                   <p className="text-xs text-text-muted">Automatically follow HTTP 3xx responses.</p>
                 </div>
                 <input
-                  type="checkbox" className="accent-primary"
+                  type="checkbox" className="accent-primary shrink-0"
                   id="followRedirects"
                   checked={settings.followRedirects}
                   onChange={(e) => updateSettings({ followRedirects: e.target.checked })}
@@ -193,11 +190,11 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
               
               <div className="flex items-center justify-between gap-6">
                 <div>
-                  <label htmlFor="verifySsl" className="text-sm font-medium block">Verify SSL Certificates</label>
+                  <label htmlFor="verifySsl" className="text-sm font-medium block">Verify SSL certificates</label>
                   <p className="text-xs text-text-muted">Reject unauthorized TLS certificates.</p>
                 </div>
                 <input
-                  type="checkbox" className="accent-primary"
+                  type="checkbox" className="accent-primary shrink-0"
                   id="verifySsl"
                   checked={settings.verifySsl}
                   onChange={(e) => updateSettings({ verifySsl: e.target.checked })}
@@ -206,11 +203,11 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
 
               <div className="flex items-center justify-between gap-6">
                 <div>
-                  <label htmlFor="sendCookies" className="text-sm font-medium block">Send Cookies Automatically</label>
+                  <label htmlFor="sendCookies" className="text-sm font-medium block">Send cookies automatically</label>
                   <p className="text-xs text-text-muted">Attach matching cookies from the Cookie Jar to outgoing requests.</p>
                 </div>
                 <input
-                  type="checkbox" className="accent-primary"
+                  type="checkbox" className="accent-primary shrink-0"
                   id="sendCookies"
                   checked={settings.sendCookies === true}
                   onChange={(e) => updateSettings({ sendCookies: e.target.checked })}
@@ -227,7 +224,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   </p>
                 </div>
                 <input
-                  type="checkbox" className="accent-primary"
+                  type="checkbox" className="accent-primary shrink-0"
                   id="saveHistory"
                   checked={settings.saveHistory !== false}
                   onChange={(e) => updateSettings({ saveHistory: e.target.checked })}
@@ -236,7 +233,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
 
               <div className="flex items-center justify-between gap-6">
                 <div>
-                  <label htmlFor="requestTimeout" className="text-sm font-medium block">Request Timeout (ms)</label>
+                  <label htmlFor="requestTimeout" className="text-sm font-medium block">Request timeout (ms)</label>
                   <p className="text-xs text-text-muted">Maximum time to wait for a response. 0 = no timeout.</p>
                 </div>
                 <input
@@ -265,7 +262,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
           </div>
 
           <div>
-            <h3 className="font-semibold mb-3">Keyboard Shortcuts</h3>
+            <h3 className="font-semibold mb-3">Keyboard shortcuts</h3>
             <div className="space-y-3 bg-surface p-4 rounded border border-border">
               <ShortcutField name="search" />
               <ShortcutField name="save" />
@@ -283,18 +280,18 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
           </div>
 
           <div>
-            <h3 className="font-semibold mb-3">Local Proxy Configuration</h3>
+            <h3 className="font-semibold mb-3">Local proxy configuration</h3>
             <p className="text-xs text-text-muted mb-2">Apply these settings only to this browser session.</p>
             <div className="space-y-3 bg-surface p-4 rounded border border-border">
               <div className="flex items-center gap-2 mb-2">
                 <input
                   data-testid="proxy-enable-checkbox"
-                  type="checkbox" className="accent-primary"
+                  type="checkbox" className="accent-primary shrink-0"
                   id="proxyEnabled"
                   checked={settings.proxyEnabled}
                   onChange={(e) => updateSettings({ proxyEnabled: e.target.checked })}
                 />
-                <label htmlFor="proxyEnabled" className="text-sm font-medium">Enable Local Proxy</label>
+                <label htmlFor="proxyEnabled" className="text-sm font-medium">Enable local proxy</label>
               </div>
 
               {settings.proxyEnabled && (
@@ -334,12 +331,12 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   <div className="flex items-center gap-2 pt-2">
                     <input
                       data-testid="proxy-auth-checkbox"
-                      type="checkbox" className="accent-primary"
+                      type="checkbox" className="accent-primary shrink-0"
                       id="proxyAuthEnabled"
                       checked={settings.proxyAuthEnabled}
                       onChange={(e) => updateSettings({ proxyAuthEnabled: e.target.checked })}
                     />
-                    <label htmlFor="proxyAuthEnabled" className="text-xs font-medium">Authentication Required</label>
+                    <label htmlFor="proxyAuthEnabled" className="text-xs font-medium">Authentication required</label>
                   </div>
 
                   {settings.proxyAuthEnabled && (

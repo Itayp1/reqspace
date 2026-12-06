@@ -182,7 +182,7 @@ const InlineCreateRow = ({
 // Actions that write to the workspace; viewers must not be offered them (the
 // server would answer 403 "Requires editor role").
 const EDITOR_ONLY_ACTIONS = new Set([
-  'New Folder', 'Rename', 'Edit Settings', 'Duplicate', 'Move to…', 'Delete',
+  'New Folder', 'Rename', 'Edit settings', 'Duplicate', 'Move to…', 'Delete',
 ]);
 
 // Mounting thousands of rows in one commit froze the UI for 1-2 s (opening a big collection, clearing the filter).
@@ -318,7 +318,7 @@ const RequestNodeImpl = ({
     { label: 'Rename', onClick: () => setIsRenaming(true) },
     { label: 'Duplicate', onClick: () => onDuplicate(request._id) },
     { label: 'Move to…', onClick: () => onMove(request._id, request.name) },
-    { label: 'Copy to Workspace', onClick: () => {
+    { label: 'Copy to workspace', onClick: () => {
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'request', id: request._id, name: request.name } });
       window.dispatchEvent(event);
     }},
@@ -473,7 +473,7 @@ const FolderNodeImpl = ({
   const menuOptions = forRole(canEdit, [
     { label: 'New Folder', onClick: () => { setIsOpen(true); setCreating('folder'); } },
     { label: 'Rename', onClick: () => setIsRenaming(true), separator: true },
-    { label: 'Edit Settings', onClick: () => {
+    { label: 'Edit settings', onClick: () => {
       const event = new CustomEvent('edit-group', { detail: { type: 'folder', id: folder._id, name: folder.name } });
       window.dispatchEvent(event);
     }},
@@ -573,7 +573,7 @@ const FolderNodeImpl = ({
           <button
             type="button"
             data-testid="add-request-row"
-            className="w-full flex items-center gap-1.5 px-2 py-1 text-xs text-text-muted hover:text-text cursor-pointer rounded hover:bg-hover mt-0.5"
+            className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded hover:bg-hover mt-0.5"
             onClick={() => setCreating('request')}
             style={{ display: isLoading || !canEdit ? 'none' : 'flex' }}
           >
@@ -713,8 +713,8 @@ const CollectionNodeImpl = ({
   const menuOptions = forRole(canEdit, [
     { label: 'New Folder', onClick: () => { if (!isOpen) onToggle(); setCreating('folder'); } },
     { label: 'Rename', onClick: () => setIsRenaming(true), separator: true },
-    { label: isPinned ? 'Unpin' : 'Pin to Top', onClick: togglePin },
-    { label: 'Edit Settings', onClick: () => {
+    { label: isPinned ? 'Unpin' : 'Pin to top', onClick: togglePin },
+    { label: 'Edit settings', onClick: () => {
       const event = new CustomEvent('edit-group', { detail: { type: 'collection', id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
@@ -731,11 +731,11 @@ const CollectionNodeImpl = ({
       const event = new CustomEvent('fork-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }}] : []),
-    { label: 'Run Collection', separator: true, onClick: () => {
+    { label: 'Run collection', separator: true, onClick: () => {
       const event = new CustomEvent('run-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
-    { label: 'Share via Link', onClick: () => {
+    { label: 'Share via link', onClick: () => {
       const event = new CustomEvent('share-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
@@ -743,7 +743,7 @@ const CollectionNodeImpl = ({
       const event = new CustomEvent('view-documentation', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
-    { label: 'Copy to Workspace', separator: true, onClick: () => {
+    { label: 'Copy to workspace', separator: true, onClick: () => {
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'collection', id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
@@ -800,7 +800,7 @@ const CollectionNodeImpl = ({
               data-testid={`pin-${collection.name}`}
               aria-label={isPinned ? `Unpin ${collection.name}` : `Pin ${collection.name} to top`}
               aria-pressed={isPinned}
-              title={isPinned ? 'Unpin' : 'Pin to Top'}
+              title={isPinned ? 'Unpin' : 'Pin to top'}
               onClick={(e) => { e.stopPropagation(); togglePin(); }}
               className={`p-1 pointer-coarse:p-2.5 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
                 isPinned ? 'text-primary-strong dark:text-primary' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 text-text-muted hover:text-text'
@@ -878,7 +878,7 @@ const CollectionNodeImpl = ({
           <button
             type="button"
             data-testid="add-request-row"
-            className="w-full flex items-center gap-1.5 px-2 py-1 text-xs text-text-muted hover:text-text cursor-pointer rounded hover:bg-hover mt-0.5"
+            className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded hover:bg-hover mt-0.5"
             onClick={() => setCreating('request')}
             style={{ display: isLoading || !canEdit ? 'none' : 'flex' }}
           >
@@ -913,7 +913,7 @@ const TreeFilterInput = ({ onChange }: { onChange: (debounced: string) => void }
         aria-label="Filter requests"
         value={value}
         onChange={e => setValue(e.target.value)}
-        className="flex-1 bg-transparent text-xs text-text placeholder-text-muted outline-none py-1"
+        className="flex-1 bg-transparent text-xs text-text placeholder-text-muted outline-none py-1 max-sm:py-2.5 pointer-coarse:py-2.5"
       />
       {value && (
         <button onClick={() => setValue('')} aria-label="Clear filter" className="text-text-muted hover:text-text pointer-coarse:p-2">
@@ -992,7 +992,7 @@ export const CollectionExplorer: React.FC = () => {
       const ev = e as CustomEvent;
       setConfirmConfig({
         isOpen: true,
-        title: 'Delete Request',
+        title: 'Delete request',
         message: `Are you sure you want to delete request "${ev.detail.name}"?`,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); deleteRequest(ev.detail.id); },
       });

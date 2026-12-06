@@ -304,7 +304,7 @@ export function EnvironmentTabEditor() {
             <tr data-testid="add-env-var-btn" className="hover:bg-surface cursor-pointer max-lg:block" onClick={handleAddVar}>
               <td className="p-2 max-lg:hidden"></td>
               <td className="p-2 border-l border-border text-text-muted max-lg:block max-lg:border-l-0" colSpan={5}>
-                <span className="inline-flex items-center gap-1"><Plus className="w-4 h-4" aria-hidden="true" />Add Variable</span>
+                <span className="inline-flex items-center gap-1"><Plus className="w-4 h-4" aria-hidden="true" />Add variable</span>
               </td>
             </tr>
           </tbody>

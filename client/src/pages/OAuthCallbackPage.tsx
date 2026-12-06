@@ -64,7 +64,7 @@ export default function OAuthCallbackPage() {
             <h1 className="text-2xl font-bold text-balance">OAuth Error</h1>
           </div>
           <p role="alert" className="text-text-muted mb-6 break-words">{error}</p>
-          <Link to="/login" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to login</Link>
+          <Link to="/login" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Back to login</Link>
         </div>
       </div>
     );

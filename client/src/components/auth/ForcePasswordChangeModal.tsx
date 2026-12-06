@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useAuthStore } from '../../store/authStore';
 import api, { beginSignOut } from '../../api/axios';
 import { Shield } from 'lucide-react';
+import { ModalOverlay } from '../common/ModalOverlay';
 
 export default function ForcePasswordChangeModal() {
   const { user, setUser } = useAuthStore();
@@ -54,7 +55,7 @@ export default function ForcePasswordChangeModal() {
   const confirmInvalid = !!error && errorField !== 'new';
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+    <ModalOverlay className="backdrop-blur-sm">
       <div role="dialog" aria-modal="true" aria-labelledby="force-pw-title" className="bg-surface border border-border rounded-lg shadow-2xl p-6 sm:p-8 max-w-md w-full">
         <div className="flex justify-center mb-6 text-primary-strong dark:text-primary">
           <Shield className="w-12 h-12" aria-hidden="true" />
@@ -117,6 +118,6 @@ export default function ForcePasswordChangeModal() {
           </button>
         </form>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

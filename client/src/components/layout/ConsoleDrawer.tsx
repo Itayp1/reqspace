@@ -68,7 +68,7 @@ export const ConsoleDrawer: React.FC = () => {
           if (e.key === 'ArrowUp') { e.preventDefault(); resize(height + 20); }
           if (e.key === 'ArrowDown') { e.preventDefault(); resize(height - 20); }
         }}
-        className="h-1.5 -mt-0.5 shrink-0 cursor-row-resize hover:bg-primary/40 focus-visible:bg-primary/60 focus-visible:outline-none touch-none"
+        className="relative before:absolute before:inset-x-0 before:-inset-y-2.5 before:content-[''] h-1.5 -mt-0.5 shrink-0 cursor-row-resize hover:bg-primary/40 focus-visible:bg-primary/60 focus-visible:outline-none touch-none"
       />
       {/* Console Header */}
       <div className="flex items-center justify-between px-3 py-1.5 bg-surface border-b border-border">
@@ -88,18 +88,18 @@ export const ConsoleDrawer: React.FC = () => {
           <button
             data-testid="console-clear-btn"
             onClick={clearLogs}
-            className="p-1 pointer-coarse:p-2 max-sm:p-2 text-text-muted hover:text-text hover:bg-border rounded transition-colors"
-            title="Clear Console"
-            aria-label="Clear Console"
+            className="p-1 pointer-coarse:p-2 max-sm:p-2 pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8 inline-flex items-center justify-center text-text-muted hover:text-text hover:bg-border rounded transition-colors"
+            title="Clear console"
+            aria-label="Clear console"
           >
             <Trash2 size={13} aria-hidden="true" />
           </button>
           <button
             data-testid="console-close-btn"
             onClick={() => setIsOpen(false)}
-            className="p-1 pointer-coarse:p-2 max-sm:p-2 text-text-muted hover:text-text hover:bg-border rounded transition-colors"
-            title="Close Console"
-            aria-label="Close Console"
+            className="p-1 pointer-coarse:p-2 max-sm:p-2 pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8 inline-flex items-center justify-center text-text-muted hover:text-text hover:bg-border rounded transition-colors"
+            title="Close console"
+            aria-label="Close console"
           >
             <X size={13} aria-hidden="true" />
           </button>

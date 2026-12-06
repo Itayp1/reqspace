@@ -196,9 +196,9 @@ export const RequestTabBar: React.FC = () => {
                 <button
                   data-testid="close-tab-btn"
                   onClick={(e) => handleClose(e, tab)}
-                  className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary p-0.5 pointer-coarse:p-2 max-sm:p-2 pointer-coarse:opacity-100 hover:bg-border rounded text-text-muted hover:text-text transition-opacity"
-                  title="Close Tab"
-                  aria-label="Close Tab"
+                  className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary p-0.5 pointer-coarse:p-2 max-sm:p-2 pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8 inline-flex items-center justify-center pointer-coarse:opacity-100 hover:bg-border rounded text-text-muted hover:text-text transition-opacity"
+                  title="Close tab"
+                  aria-label="Close tab"
                 >
                   <X size={12} />
                 </button>
@@ -211,8 +211,8 @@ export const RequestTabBar: React.FC = () => {
           data-testid="new-tab-btn"
           onClick={newTab}
           className="p-1 pointer-coarse:p-2.5 max-sm:p-2.5 text-text-muted hover:text-text hover:bg-border rounded transition-colors ml-1"
-          title="New Request Tab"
-          aria-label="New Request Tab"
+          title="New request tab"
+          aria-label="New request tab"
         >
           <Plus size={14} />
         </button>
@@ -220,8 +220,8 @@ export const RequestTabBar: React.FC = () => {
           data-testid="new-connection-btn"
           onClick={useRequestStore.getState().newConnectionTab}
           className="p-1 pointer-coarse:py-2.5 max-sm:py-2.5 text-text-muted hover:text-text hover:bg-border rounded transition-colors ml-1 text-xs flex items-center gap-1"
-          title="New Connection Tab"
-          aria-label="New Connection Tab"
+          title="New connection tab"
+          aria-label="New connection tab"
         >
           <Plug size={12} aria-hidden="true" />
           Connection

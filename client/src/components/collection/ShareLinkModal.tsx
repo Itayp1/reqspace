@@ -72,7 +72,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
       <div role="dialog" aria-modal="true" aria-label={`Share ${collectionName}`} className="bg-background text-text border border-border rounded-lg shadow-2xl p-6 w-[440px] max-w-[95vw]">
         <div className="flex items-center justify-between gap-3 mb-4">
           <h2 className="text-base font-semibold truncate min-w-0" title={collectionName}>Share “{collectionName}”</h2>
-          <button aria-label="Close" onClick={onClose} className="p-1 hover:bg-surface rounded text-text-muted hover:text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+          <button aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-2.5 hover:bg-surface rounded text-text-muted hover:text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
             <X size={18} aria-hidden="true" />
           </button>
         </div>
@@ -94,7 +94,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
                 className="w-full p-2 border border-border rounded bg-background text-text text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 <option value="1">1 Day</option>
-                <option value="7">1 Week</option>
+                <option value="7">1 week</option>
                 <option value="30">1 Month</option>
               </select>
             </div>
@@ -114,7 +114,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
                         <button
                           data-testid="share-link-existing-revoke"
                           onClick={() => revokeExisting(l.shortId)}
-                          className="text-red-600 dark:text-red-400 hover:underline shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded"
+                          className="text-red-600 dark:text-red-400 hover:underline shrink-0 px-2 py-1 pointer-coarse:py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded"
                         >
                           Revoke
                         </button>
@@ -135,7 +135,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
                 disabled={loading}
                 className="bg-primary-strong text-white px-4 py-2 rounded text-sm font-medium hover:bg-primary/90 disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
-                {loading ? 'Generating…' : 'Generate Link'}
+                {loading ? 'Generating…' : 'Generate link'}
               </button>
             </div>
           </div>

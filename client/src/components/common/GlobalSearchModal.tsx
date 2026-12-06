@@ -164,7 +164,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
           />
           <button
             onClick={onClose}
-            className="absolute right-6 text-text-muted hover:text-text rounded focus-visible:ring-2 focus-visible:ring-primary"
+            className="absolute right-4 p-2 text-text-muted hover:text-text rounded focus-visible:ring-2 focus-visible:ring-primary"
             aria-label="Close search"
           >
             <X size={20} aria-hidden="true" />

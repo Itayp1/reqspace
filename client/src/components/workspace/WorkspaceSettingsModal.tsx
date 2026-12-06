@@ -223,7 +223,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
     <ModalOverlay>
       <div role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="bg-background rounded-lg shadow-xl w-full max-w-[600px] min-h-[360px] max-h-[min(640px,100%)] flex flex-col border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
-          <h2 id="ws-settings-title" className="text-lg font-bold">Workspace Settings</h2>
+          <h2 id="ws-settings-title" className="text-lg font-bold">Workspace settings</h2>
           <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
@@ -285,7 +285,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
           {activeTab === 'general' && (
             <div className="space-y-4">
               <div>
-                <label htmlFor="ws-name" className="block text-sm font-medium mb-1">Workspace Name</label>
+                <label htmlFor="ws-name" className="block text-sm font-medium mb-1">Workspace name</label>
                 <input 
                   id="ws-name"
                   autoComplete="off"
@@ -315,7 +315,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
                   onChange={e => { edited.current.isPublic = true; setIsPublic(e.target.checked); }} 
                   disabled={!isOwner}
                 />
-                <label htmlFor="isPublic" className="text-sm font-medium">Public Workspace (Visible to all users)</label>
+                <label htmlFor="isPublic" className="text-sm font-medium">Public workspace (visible to all users)</label>
               </div>
               {isOwner && (
                 <div className="flex flex-wrap gap-2 pt-2 border-t border-border text-sm">
@@ -487,7 +487,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
 
           {activeTab === 'activity' && (
             <div className="space-y-4">
-              <h3 className="font-semibold text-base border-b border-border pb-2">Workspace Activity</h3>
+              <h3 className="font-semibold text-base border-b border-border pb-2">Workspace activity</h3>
               {activityLogs.length === 0 ? (
                 <p className="text-text-muted text-sm text-center py-8">No recent activity found.</p>
               ) : (

@@ -84,7 +84,7 @@ export default function SharedCollectionPage() {
             <h1 className="text-2xl font-bold text-balance">This link does not work</h1>
           </div>
           <p data-testid="shared-collection-error" role="alert" className="text-text-muted mb-6 break-words">{error}</p>
-          <Link to={isAuthenticated ? '/' : '/login'} className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">{isAuthenticated ? 'Back to Reqspace' : 'Back to login'}</Link>
+          <Link to={isAuthenticated ? '/' : '/login'} className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">{isAuthenticated ? 'Back to Reqspace' : 'Back to login'}</Link>
         </div>
       </div>
     );
@@ -101,7 +101,7 @@ export default function SharedCollectionPage() {
       <div key={index} data-testid="shared-request-row" className="border border-border rounded-lg bg-surface overflow-hidden">
         {/* Only a row with a result needs the divider: otherwise it doubled the card's own bottom edge (UX-026). */}
         <div className={'p-4 flex items-center justify-between bg-background' + (results[index] ? ' border-b border-border' : '')}>
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex flex-1 items-center gap-3 min-w-0">
             <span className={'text-xs font-bold px-2 py-1 rounded shrink-0 ' + (METHOD_STYLE[req.method] ?? 'bg-text-muted/20 text-text-muted')}>
               {req.method}
             </span>

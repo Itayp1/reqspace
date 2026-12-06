@@ -119,7 +119,7 @@ test.describe('Admin settings that change the saved config', () => {
 
     // Save
     const savePromise = page.waitForResponse(res => res.url().includes('/admin/config') && res.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Save System Config' }).click();
+    await page.getByRole('button', { name: 'Save system config' }).click();
     const saveRes = await savePromise;
     if (saveRes.status() !== 200) {
       console.error('SAVE CONFIG FAILED:', saveRes.status(), await saveRes.text());
@@ -136,7 +136,7 @@ test.describe('Admin settings that change the saved config', () => {
     // Revert to the value it had before
     await historyInput.fill(original);
     const revertPromise = page.waitForResponse(res => res.url().includes('/admin/config') && res.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Save System Config' }).click();
+    await page.getByRole('button', { name: 'Save system config' }).click();
     await revertPromise;
   });
 

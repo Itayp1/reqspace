@@ -177,7 +177,7 @@ export default function TopBar() {
         <button
           onClick={() => setIsCookieModalOpen(true)}
           className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
-          title="Manage Cookies"
+          title="Manage cookies"
           aria-label="Manage cookies"
         >
           <Cookie className="w-4 h-4" aria-hidden="true" />
@@ -212,7 +212,7 @@ export default function TopBar() {
             onChange={(e) => setActiveEnvironmentId(e.target.value || null)}
             aria-label="Active environment"
           >
-            <option value="">No Environment</option>
+            <option value="">No environment</option>
             {environments.map((env) => (
               <option key={env._id} value={env._id}>{env.name}</option>
             ))}
@@ -222,7 +222,7 @@ export default function TopBar() {
 
           <button
             className="p-1.5 hover:bg-border rounded-r text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
-            title="Environment Quick Look & Edit"
+            title="Environment quick look & edit"
             aria-label="Environment quick look and edit"
             aria-expanded={isQuickLookOpen}
             aria-haspopup="dialog"
@@ -248,12 +248,12 @@ export default function TopBar() {
                 aria-modal="false"
               >
                 <div className="p-3 border-b border-border font-semibold text-text flex justify-between items-center">
-                  <span>Environment Variables</span>
+                  <span>Environment variables</span>
                   <div className="flex items-center gap-1">
                     {anySecret && (
                       <button
                         onClick={() => setRevealSecrets(r => !r)}
-                        className="p-0.5 text-text-muted hover:text-text"
+                        className="p-0.5 pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8 inline-flex items-center justify-center text-text-muted hover:text-text"
                         title={revealSecrets ? 'Hide secret values' : 'Show secret values'}
                         aria-label={revealSecrets ? 'Hide secret values' : 'Show secret values'}
                         aria-pressed={revealSecrets}
@@ -261,7 +261,7 @@ export default function TopBar() {
                         {revealSecrets ? <EyeOff className="w-3.5 h-3.5" aria-hidden="true" /> : <Eye className="w-3.5 h-3.5" aria-hidden="true" />}
                       </button>
                     )}
-                    <button onClick={() => setIsQuickLookOpen(false)} className="p-0.5 text-text-muted hover:text-text" aria-label="Close environment quick look">
+                    <button onClick={() => setIsQuickLookOpen(false)} className="p-0.5 pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8 inline-flex items-center justify-center text-text-muted hover:text-text" aria-label="Close environment quick look">
                       <X className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
@@ -277,7 +277,7 @@ export default function TopBar() {
                           openEnvironmentTab(activeEnv?._id || 'global', activeEnv?.name || 'Globals (Common)');
                           setIsQuickLookOpen(false);
                         }}
-                        className="text-primary-strong dark:text-primary hover:underline text-[10px] flex items-center gap-1"
+                        className="text-primary-strong dark:text-primary hover:underline text-[10px] flex items-center gap-1 pointer-coarse:min-h-8 max-sm:min-h-8 px-1"
                         aria-label={`Edit ${activeEnv?.name || 'environment'} variables`}
                       >
                         <SlidersHorizontal className="w-3 h-3" aria-hidden="true" /> Edit
@@ -304,10 +304,10 @@ export default function TopBar() {
                           openEnvironmentTab('global', 'Globals (Common)');
                           setIsQuickLookOpen(false);
                         }}
-                        className="text-primary-strong dark:text-primary hover:underline text-[10px] flex items-center gap-1"
+                        className="text-primary-strong dark:text-primary hover:underline text-[10px] flex items-center gap-1 pointer-coarse:min-h-8 max-sm:min-h-8 px-1"
                         aria-label="Edit global variables"
                       >
-                        <Settings className="w-3 h-3" aria-hidden="true" /> Edit Globals
+                        <Settings className="w-3 h-3" aria-hidden="true" /> Edit globals
                       </button>
                     </div>
                     {globalVars.length === 0 ? (
@@ -333,7 +333,7 @@ export default function TopBar() {
         <div className="flex items-center gap-1 shrink-0">
           <button
             className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
-            title="Global Search (Ctrl+K)"
+            title="Global search (Ctrl+K)"
             aria-label="Global search (Ctrl+K)"
             aria-keyshortcuts="Control+K"
             onClick={() => setIsSearchModalOpen(true)}
@@ -343,7 +343,7 @@ export default function TopBar() {
           <button
             data-testid="settings-btn"
             className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
-            title="General Settings"
+            title="General settings"
             aria-label="Open general settings"
             onClick={() => setIsSettingsModalOpen(true)}
           >

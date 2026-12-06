@@ -152,7 +152,7 @@ test.describe('Add variable focuses the key input', () => {
   test('profile variables editor', async ({ page }) => {
     await page.getByTestId('env-profile-variables-btn').click();
     const editor = page.getByTestId('profile-variables-editor');
-    await editor.getByRole('button', { name: /Add Variable/ }).click();
+    await editor.getByRole('button', { name: /Add variable/ }).click();
     await page.keyboard.type('tmpvar');
     await expect(editor.getByPlaceholder('New variable')).toHaveValue('tmpvar');
   });

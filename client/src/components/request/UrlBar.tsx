@@ -766,11 +766,11 @@ export function UrlBar() {
   return (
     <>
       {/* Request Name + Unsaved Indicator */}
-      <div className="flex items-center gap-2 px-4 pt-2 pb-1 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800">
+      <div className="flex items-center gap-2 px-4 pt-2 pb-1 bg-background border-b border-border">
         {isRenamingTitle ? (
           <input
             autoFocus
-            className="text-sm font-medium text-gray-800 dark:text-gray-100 bg-gray-100 dark:bg-gray-800 border border-primary rounded px-2 py-0.5 outline-none min-w-0 w-48"
+            className="text-sm font-medium text-text bg-surface border border-primary rounded px-2 py-0.5 outline-none min-w-0 w-48"
             value={titleDraft}
             onChange={(e) => setTitleDraft(e.target.value)}
             onBlur={handleTitleSave}
@@ -781,7 +781,7 @@ export function UrlBar() {
           />
         ) : (
           <span
-            className="text-sm font-medium text-gray-700 dark:text-gray-200 cursor-pointer hover:text-gray-900 dark:hover:text-white select-none max-w-xs truncate"
+            className="text-sm font-medium text-text cursor-pointer hover:text-text select-none max-w-xs truncate"
             onDoubleClick={handleTitleDoubleClick}
             title="Double-click to rename"
           >
@@ -796,12 +796,12 @@ export function UrlBar() {
 
       {/* URL Bar */}
       {/* The URL keeps at least 20rem; when the buttons do not fit beside it they wrap to one compact row below. */}
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800">
-        <div className="flex bg-gray-100 dark:bg-gray-900 rounded-md border border-gray-300 dark:border-gray-700 flex-[1_1_20rem] min-w-0 overflow-hidden transition-colors focus-within:border-primary">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-background border-b border-border">
+        <div className="flex bg-surface rounded-md border border-border flex-[1_1_20rem] min-w-0 overflow-hidden transition-colors focus-within:border-primary">
           <select
             data-testid="method-select"
             aria-label="HTTP method"
-            className="bg-gray-100 dark:bg-gray-800 px-3 py-2 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 border-r border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300 cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-700"
+            className="bg-surface px-3 py-2 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 border-r border-border text-text cursor-pointer hover:bg-hover"
             value={activeRequest.method}
             onChange={(e) => updateActiveRequest({ method: e.target.value })}
           >
@@ -825,11 +825,11 @@ export function UrlBar() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 ml-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-2 ml-auto min-w-0 max-w-full">
         {/* Cookie Manager Button */}
         <button
           onClick={() => setIsCookieModalOpen(true)}
-          className="flex items-center justify-center p-2 pointer-coarse:min-w-9 pointer-coarse:min-h-9 border border-gray-300 dark:border-gray-700 text-gray-500 dark:text-gray-400 rounded-md hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+          className="flex items-center justify-center p-2 pointer-coarse:min-w-9 pointer-coarse:min-h-9 border border-border text-text-muted rounded-md hover:bg-hover transition-colors outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
           title="Manage Cookies"
           aria-label="Manage Cookies"
         >
@@ -840,8 +840,8 @@ export function UrlBar() {
         <button
           data-testid="codegen-btn"
           onClick={() => setIsCodeGenOpen(true)}
-          className="p-2 pointer-coarse:min-w-9 pointer-coarse:min-h-9 flex items-center justify-center text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
-          title="Code Snippet"
+          className="p-2 pointer-coarse:min-w-9 pointer-coarse:min-h-9 flex items-center justify-center text-text-muted hover:bg-hover rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+          title="Code snippet"
           aria-label="Generate code"
         >
           <Code2 size={16} />
@@ -850,19 +850,19 @@ export function UrlBar() {
         {/* Save Button Group (Only for Editors) */}
         {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || useAuthStore.getState().user?.isSuperAdmin) && (
           <div ref={saveMenuRef} className="relative flex items-stretch">
-            <div className={`flex flex-1 items-stretch rounded-md border divide-x transition-colors ${isDirty ? 'border-orange-400 divide-orange-400' : 'border-gray-300 dark:border-gray-700 divide-gray-300 dark:divide-gray-700'}`}>
+            <div className={`flex flex-1 items-stretch rounded-md border divide-x transition-colors ${isDirty ? 'border-orange-400 divide-orange-400' : 'border-border divide-border'}`}>
               <button
                 data-testid="request-save-btn"
                 onClick={() => handleSaveClick(false)}
                 className={`flex flex-1 items-center justify-center gap-2 px-3 py-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 rounded-l-md ${
                   isDirty
                     ? 'text-orange-600 hover:bg-orange-50 dark:hover:bg-orange-900/20'
-                    : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'
+                    : 'text-text hover:bg-hover'
                 }`}
-                title="Save Request"
+                title="Save request"
               >
                 <Save size={16} />
-                Save
+                <span className="max-sm:sr-only">Save</span>
               </button>
 
               <button
@@ -874,7 +874,7 @@ export function UrlBar() {
                 className={`px-1.5 pointer-coarse:px-3 max-sm:px-3 min-h-9 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 rounded-r-md ${
                   isDirty
                     ? 'text-orange-600 hover:bg-orange-50 dark:hover:bg-orange-900/20'
-                    : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'
+                    : 'text-text hover:bg-hover'
                 }`}
                 title="Save options"
               >
@@ -883,11 +883,11 @@ export function UrlBar() {
             </div>
 
             {isSaveMenuOpen && (
-              <div role="menu" className="absolute right-0 top-full mt-1 z-50 min-w-[140px] bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded shadow-xl py-1">
+              <div role="menu" className="absolute right-0 top-full mt-1 z-50 min-w-[140px] bg-surface border border-border rounded shadow-xl py-1">
                 <button
                   role="menuitem"
                   data-testid="save-menu-save"
-                  className="w-full text-left px-3 py-2 text-sm text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+                  className="w-full text-left px-3 py-2 text-sm text-text hover:bg-hover"
                   onClick={() => { setIsSaveMenuOpen(false); handleSaveClick(false); }}
                 >
                   Save
@@ -895,7 +895,7 @@ export function UrlBar() {
                 <button
                   role="menuitem"
                   data-testid="save-menu-save-as"
-                  className="w-full text-left px-3 py-2 text-sm text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+                  className="w-full text-left px-3 py-2 text-sm text-text hover:bg-hover"
                   onClick={() => { setIsSaveMenuOpen(false); setIsSaveModalOpen(true); }}
                 >
                   Save As...
@@ -926,8 +926,8 @@ export function UrlBar() {
                 data-testid="load-test-open-btn"
                 onClick={() => setIsLoadTestModalOpen(true)}
                 className="flex items-center justify-center gap-2 px-3 py-2 bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400 rounded-md hover:bg-orange-200 dark:hover:bg-orange-900/50 text-sm font-medium transition-colors"
-                title="Load Test"
-                aria-label="Load Test"
+                title="Load test"
+                aria-label="Load test"
               >
                 <Activity size={16} />
               </button>

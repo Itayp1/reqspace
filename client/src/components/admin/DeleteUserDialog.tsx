@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { AlertTriangle } from 'lucide-react';
 import api from '../../api/axios';
 import { apiErrorMessage } from '../../utils/apiError';
@@ -142,8 +142,8 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
 
   const confirmLabel = doomed.length ? `Delete user and ${plural(doomed.length, 'workspace')}` : 'Delete user';
 
-  return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4" role="presentation">
+  return (
+    <ModalOverlay role="presentation">
       <div
         ref={dialogRef}
         tabIndex={-1}
@@ -280,7 +280,6 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
           </div>
         </div>
       </div>
-    </div>,
-    document.body,
+    </ModalOverlay>
   );
 }
