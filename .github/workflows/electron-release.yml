@@ -1,7 +1,8 @@
 name: Electron Release
 
 # Builds and publishes the desktop app only when package.json's version is a major or minor bump
-# (X.Y.0) that has no release yet. Patch bumps (X.Y.Z, Z>0) and ordinary pushes do not build.
+# (X.Y.0) that has no release yet.
+# Master only: builds the Windows installer and, in a parallel job, the macOS installer (dmg + zip). Patch bumps (X.Y.Z, Z>0) and ordinary pushes do not build.
 on:
   push:
     branches: [master]
@@ -58,3 +59,47 @@ jobs:
         run: pnpm run dist -- --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  release-mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Decide whether to build
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          if [[ "$v" =~ ^[0-9]+\.[0-9]+\.0$ ]] && ! gh release view "v$v" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx latest-mac.yml; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "version=$v" >> "$GITHUB_OUTPUT"
+          else
+            echo "Version $v is a patch bump or already released for macOS - skipping."
+          fi
+
+      - name: Install dependencies
+        if: steps.gate.outputs.build == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --dir server install --frozen-lockfile
+          pnpm --dir client install --frozen-lockfile
+
+      # The Windows job may create the release at the same time; tolerate losing that race.
+      - name: Ensure release exists
+        if: steps.gate.outputs.build == 'true'
+        run: gh release view "v${{ steps.gate.outputs.version }}" >/dev/null 2>&1 || gh release create "v${{ steps.gate.outputs.version }}" --target "$GITHUB_SHA" --title "v${{ steps.gate.outputs.version }}" --notes "reqSpace desktop app ${{ steps.gate.outputs.version }}. Auto-updates from new GitHub Releases." || gh release view "v${{ steps.gate.outputs.version }}" >/dev/null
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish (macOS)
+        if: steps.gate.outputs.build == 'true'
+        run: pnpm run dist -- --mac --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'

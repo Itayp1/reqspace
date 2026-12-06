@@ -1,6 +1,6 @@
 {
   "name": "reqspace",
-  "version": "1.7.60",
+  "version": "1.7.61",
   "description": "reqSpace Desktop App",
   "main": "main.js",
   "scripts": {
@@ -54,6 +54,14 @@
     ],
     "win": {
       "target": ["nsis", "portable"]
+    },
+    "mac": {
+      "target": ["dmg", "zip"],
+      "category": "public.app-category.developer-tools",
+      "icon": "build/icon.png"
+    },
+    "dmg": {
+      "artifactName": "reqSpace-${version}-${arch}.dmg"
     },
     "nsis": {
       "artifactName": "reqSpace-Setup.exe"
