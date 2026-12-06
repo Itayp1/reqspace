@@ -454,7 +454,7 @@ describe('AuditLogRepository (SQL)', () => {
 describe('SystemConfigRepository (SQL)', () => {
   it('returns null before config exists', async () => {
     const cfg = await SystemConfigRepository.ensure();
-    expect(cfg.auth.allowSelfRegistration).toBe(true);
+    expect(cfg.auth.allowSelfRegistration).toBe(false); // password sign-up is opt-in (SEC-REG1)
     expect(cfg.history.cleanupPolicy).toBe('fifo');
   });
 

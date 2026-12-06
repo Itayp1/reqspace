@@ -205,9 +205,9 @@ function sqlToRecord(c: SqlSystemConfig): ISystemConfigRecord {
 
 const DEFAULT_CONFIG = {
   auth: {
-    // Default closed: a fresh deployment should not be open to public signup
-    // until an admin explicitly enables it (CR#24).
-    allowSelfRegistration: true,
+    // Default closed: a fresh deployment should not be open to public password signup
+    // until an admin explicitly enables it (CR#24). SSO providers the admin enabled can still create users.
+    allowSelfRegistration: false,
     allowedEmailDomains: [] as string[],
     jwtTtlDays: 7,
     jwtRefreshHoursBeforeExpiry: 24,
