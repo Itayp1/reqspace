@@ -1,6 +1,7 @@
 
 import path from 'path';
 import type { Sequelize } from 'sequelize';
+import { sealPendingSecrets } from '../utils/sealAtRest';
 import { Umzug, SequelizeStorage } from 'umzug';
 import { DbConfig } from './dbConfig';
 import { initSequelize } from './sequelize';
@@ -73,6 +74,14 @@ export async function connectDb(config: DbConfig): Promise<void> {
       logger: console,
     });
     await umzug.up(); // fail fast — do not swallow
+
+    // Seals secrets still in plaintext and re-seals those sealed with a retired key (rotation).
+    // Inside the migration lock so replicas do not race, and before the server takes requests.
+    try {
+      await sealPendingSecrets();
+    } catch (e) {
+      console.error('Sealing stored secrets failed; they stay as they are until the next start:', (e as Error).message);
+    }
   });
   console.log('✅ DB migrations up to date');
 }

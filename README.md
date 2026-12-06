@@ -168,7 +168,8 @@ from older versions is sealed at the next boot. Headers, bodies, URLs and histor
 **Rotating the key:** set the new key in `CERT_ENCRYPTION_KEY` and list the old one(s), comma separated, in
 `CERT_ENCRYPTION_KEY_PREVIOUS`, then restart. Values are read with either and re-sealed with the new key at
 boot. When every value is re-sealed you can remove `CERT_ENCRYPTION_KEY_PREVIOUS`. A value that no listed
-key can open is left untouched (never blanked).
+key can open is left untouched (never blanked). Re-sealing is safe to interrupt:
+each value is updated on its own, a mix of old and new keys reads fine while `CERT_ENCRYPTION_KEY_PREVIOUS` is still set, and the next start finishes the job. Remove the old key only after a start that ran to the end.
 
 ## 🖥️ Desktop app (Electron)
 
