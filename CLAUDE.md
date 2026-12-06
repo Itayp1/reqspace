@@ -26,6 +26,7 @@ For every assigned bug, you MUST adhere to the following sequence:
 
 1. **Step 1 - Reproducing Test First**:
    - Write a new Playwright test in the matching world folder under `tests/e2e/<world>/` (see `docs/plans/e2e-worlds.md`) reproducing the issue; add it to the existing spec of that area when one fits.
+   - **New tests go into existing test files** (the spec of their world in `tests/e2e/<world>/`, the matching server jest file, the matching client vitest file). Never create a new test file per bug or finding. Only when the work is big and it is right to split it out, ask the user with AskUserQuestion and create the file only after they approve. Plans written for sub-agents must name the exact existing file for every test and tell the agent not to create files.
    - Run the test (`pnpm exec playwright test tests/e2e/<world>/<test_name>`).
    - The test **must fail** with an assertion error. If it passes or fails due to syntax/import errors, refine it until it accurately reproduces the bug.
 2. **Step 2 - Minimal Root-Cause Patch**:
