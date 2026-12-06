@@ -82,7 +82,12 @@ test.describe('Collection Actions', () => {
     await expect(nested).toBeVisible();
     await nested.click();
     await page.getByTestId('request-url-input').fill('https://api.example.com/v1/nested');
+    // Wait for the dirty state before saving: clicking Save earlier is a no-op, the
+    // indicator is still hidden, and the URL never reaches the server.
+    await expect(page.getByTestId('dirty-indicator')).toBeVisible();
+    const saved = page.waitForResponse(r => r.request().method() === 'PUT' && /\/requests\//.test(r.url()));
     await page.getByTestId('request-save-btn').click();
+    await saved;
     await expect(page.getByTestId('dirty-indicator')).toBeHidden();
   });
 
