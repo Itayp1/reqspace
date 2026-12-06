@@ -18,6 +18,12 @@ export default function MainLayout() {
   // Mobile drawer: picking a request must reveal the editor, so close the drawer when the active tab changes.
   const activeTabId = useRequestStore(s => s.activeTabId);
   useEffect(() => { setIsSidebarOpen(false); }, [activeTabId]);
+  useEffect(() => {
+    if (!isSidebarOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) setIsSidebarOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isSidebarOpen]);
   useEffect(() => { localStorage.setItem('sidebarCollapsed', collapsed ? '1' : '0'); }, [collapsed]);
   useEffect(() => { localStorage.setItem('sidebarWidth', String(width)); }, [width]);
 

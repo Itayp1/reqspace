@@ -35,7 +35,7 @@ export const InlineNameInput = ({
   };
 
   return (
-    <div className="flex items-center gap-1 flex-1 min-w-0" onClick={e => e.stopPropagation()}>
+    <div className="flex items-center gap-1 flex-1 min-w-0 w-full" onClick={e => e.stopPropagation()}>
       <input
         ref={inputRef}
         data-testid={testId}

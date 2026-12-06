@@ -12,11 +12,12 @@
   --color-text: #212121;
   --color-text-muted: #6b6b6b;
   
-  --color-get: #0cbb52;
-  --color-post: #ffb400;
-  --color-put: #097bed;
+  /* Method colours on white text-contrast >= 4.5:1; brighter variants for dark in html.dark below */
+  --color-get: #0a7d37;
+  --color-post: #946200;
+  --color-put: #0b69c7;
   --color-patch: #212121;
-  --color-delete: #eb2013;
+  --color-delete: #c8190f;
 }
 
 html.dark {
@@ -25,6 +26,10 @@ html.dark {
   --color-border: #2d333b;
   --color-text: #e6edf3;
   --color-text-muted: #8b949e;
+  --color-get: #0cbb52;
+  --color-post: #ffb400;
+  --color-put: #5aaeff;
+  --color-delete: #ff6b5e;
   --color-patch: #c9a0ff; /* #212121 is invisible on dark */
   color-scheme: dark;
 }

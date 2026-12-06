@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuthStore } from '../../store/authStore';
 import { useRequestStore } from '../../store/requestStore';
-import { Trash2, Save, Search } from 'lucide-react';
+import { Trash2, Save, Search, Clock } from 'lucide-react';
 import api from '../../api/axios';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { customConfirm } from '../../utils/dialog';
@@ -158,8 +158,9 @@ export default function HistorySidebar() {
           <span className="text-sm font-semibold text-text">History</span>
           <button
             onClick={() => setShowClearConfirm(true)}
-            className="flex items-center gap-1 px-2 py-1 text-xs text-text-muted hover:text-red-400 hover:bg-red-500/10 rounded transition-colors"
-            title={isFiltered ? 'Clear the filtered entries' : 'Clear All'}
+            className="flex items-center gap-1 px-2 py-1 text-xs text-text-muted hover:text-red-400 hover:bg-red-500/10 rounded transition-colors disabled:opacity-40 disabled:pointer-events-none"
+            title={isFiltered ? 'Clear the filtered entries' : 'Clear all'}
+            disabled={filteredHistory.length === 0}
           >
             <Trash2 className="w-3.5 h-3.5" />
             {isFiltered ? 'Clear Filtered' : 'Clear All'}
@@ -217,7 +218,7 @@ export default function HistorySidebar() {
             <div className="p-4 text-center text-sm text-text-muted">Loading...</div>
           ) : filteredHistory.length === 0 ? (
             <div className="p-8 text-center text-sm text-text-muted">
-              <div className="text-2xl mb-2" aria-hidden="true">🕰️</div>
+              <Clock className="w-6 h-6 mx-auto mb-2 text-text-muted" aria-hidden="true" />
               No history found.
               <p className="mt-1 text-xs">Requests you send appear here.</p>
             </div>

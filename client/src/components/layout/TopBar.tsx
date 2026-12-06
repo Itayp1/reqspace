@@ -242,7 +242,7 @@ export default function TopBar() {
 
             return (
               <div
-                className="absolute right-0 top-full mt-2 z-50 w-80 bg-background border border-border rounded-lg shadow-2xl text-xs"
+                className="fixed left-2 right-2 top-14 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 z-50 sm:w-80 bg-background border border-border rounded-lg shadow-2xl text-xs"
                 role="dialog"
                 aria-label="Environment variables quick look"
                 aria-modal="false"

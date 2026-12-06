@@ -1172,7 +1172,7 @@ export const CollectionExplorer: React.FC = () => {
         {/* Header */}
         <div className="p-3 border-b border-border font-semibold text-text flex justify-between items-center">
           <span>Collections</span>
-          <label htmlFor="collection-sort-select" className="ml-auto mr-1 text-xs font-normal text-text-muted">Sort</label>
+          <label htmlFor="collection-sort-select" className="ml-auto pl-2 mr-1 text-xs font-normal text-text-muted">Sort</label>
           <select
             id="collection-sort-select"
             data-testid="collection-sort-select"
