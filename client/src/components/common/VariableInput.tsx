@@ -183,6 +183,18 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
     setTimeout(() => { el?.focus(); const c = s + name.length + 4; el?.setSelectionRange(c, c); }, 0);
   };
 
+  // Right-click > "Paste": insert the clipboard text at the caret (or over the selection).
+  const pasteClipboard = async () => {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch { return; }
+    if (!text) return;
+    const el = inputRef.current;
+    const s = el?.selectionStart ?? value.length;
+    const end = el?.selectionEnd ?? s;
+    onChange(value.slice(0, s) + text + value.slice(end));
+    setTimeout(() => { el?.focus(); const c = s + text.length; el?.setSelectionRange(c, c); }, 0);
+  };
+
   // Determine if caret is inside a variable to show its value
   let activeVarVal = null;
   let activeVarName = null;
@@ -279,7 +291,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
           x={menu.x}
           y={menu.y}
           onClose={() => setMenu(null)}
-          items={[...Array.from(new Set(allVars.map(v => v.key))), ...DYNAMIC_VARS].map((k, i) => ({ label: `Add ENV: ${k}`, onClick: () => addEnv(k), separator: i === 0 }))}
+          items={[{ label: 'Paste', onClick: pasteClipboard }, ...Array.from(new Set(allVars.map(v => v.key))), ...DYNAMIC_VARS].map((k, i) => typeof k === 'string' ? ({ label: `Add ENV: ${k}`, onClick: () => addEnv(k), separator: i === 1 }) : k)}
         />
       )}
 

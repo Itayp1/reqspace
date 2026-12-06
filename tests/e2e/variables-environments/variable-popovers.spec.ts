@@ -97,6 +97,20 @@ test('right-click on a variable shows its source scope and edits it in that scop
   await expect(page.getByTestId('variable-popover-shadowed')).toContainText('global-both');
 });
 
+/** PASTE1: the right-click menu of a URL/header field offered only "Add ENV"; Paste comes first and inserts the clipboard. */
+test('[PASTE1] right-click menu in the URL field starts with Paste, which inserts the clipboard text', async ({ page }) => {
+  await registerUser(page, 'ctxpaste');
+  await page.getByTestId('create-request-btn').click();
+  const url = page.getByTestId('request-url-input');
+  await url.fill('https://a.test/');
+  await page.evaluate(() => navigator.clipboard.writeText('pasted-part'));
+  await url.click({ button: 'right', position: { x: 20, y: 10 } });
+  const items = page.getByTestId('context-menu-item');
+  await expect(items.first()).toHaveText('Paste');
+  await items.first().click();
+  await expect(url).toHaveValue(/pasted-part/);
+});
+
 test('variable name field suggests current-env names, then other sources, then system variables', async ({ page }) => {
   const email = await registerUser(page, 'keysug');
   const wsId = await activeWorkspaceId(page);
