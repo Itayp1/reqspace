@@ -159,6 +159,17 @@ Stored credentials (OAuth client secrets, SMTP password, proxy password) are enc
 `CERT_ENCRYPTION_KEY` (AES-256-GCM); migration `020` seals values written by older versions. If the key is
 missing or wrong, the affected secret is treated as unset and must be re-entered.
 
+The same key also seals the secrets inside your data: values of `secret` variables (environment, global,
+collection and personal), the secret fields of auth blocks (bearer token, basic password, API key value,
+OAuth2 token/secret, NTLM password) and your personal proxy password. They are sealed on write and opened on
+read, so the app and exports behave as before; a database dump or backup shows only ciphertext. Plaintext
+from older versions is sealed at the next boot. Headers, bodies, URLs and history are **not** encrypted.
+
+**Rotating the key:** set the new key in `CERT_ENCRYPTION_KEY` and list the old one(s), comma separated, in
+`CERT_ENCRYPTION_KEY_PREVIOUS`, then restart. Values are read with either and re-sealed with the new key at
+boot. When every value is re-sealed you can remove `CERT_ENCRYPTION_KEY_PREVIOUS`. A value that no listed
+key can open is left untouched (never blanked).
+
 ## 🖥️ Desktop app (Electron)
 
 Download the latest Windows installer from [Releases](https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Setup.exe).

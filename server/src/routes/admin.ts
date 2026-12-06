@@ -13,6 +13,7 @@ import { CascadeRepository } from '../repositories/CascadeRepository';
 import { planUserDeletion, deleteUserAccount, UserDeletionError, UserDeletionResult } from '../repositories/UserDeletionRepository';
 import { listErrorsQuerySchema } from '../schemas/errors.schemas';
 import { isValidId } from '../utils/ids';
+import { openRowSecrets } from '../utils/fieldSecrets';
 import { buildDump, encryptDump, decryptDump, previewImport, applyImport, TransferError } from '../utils/systemTransfer';
 import { superAdminCache, workspaceRoleCache, workspaceIdCache } from '../utils/cache';
 import { likeAnyColumn, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
@@ -512,11 +513,12 @@ router.post('/system/import', rawBackup, validate(schemas.systemImportSchema), a
 router.get('/export/:workspaceId', async (req: AuthRequest, res: Response) => {
   const workspaceId = req.params.workspaceId;
   const workspace = await WorkspaceRepository.findById(workspaceId);
-  const collections = await SqlCollection.findAll({ where: { workspaceId }, raw: true });
+  const open = (table: string) => (r: any) => openRowSecrets(table, r);
+  const collections = (await SqlCollection.findAll({ where: { workspaceId }, raw: true })).map(open('collections'));
   const collectionIds = collections.map(c => c.id);
-  const folders = collectionIds.length > 0 ? await SqlFolder.findAll({ where: { collectionId: collectionIds }, raw: true }) : [];
-  const requests = collectionIds.length > 0 ? await SqlRequest.findAll({ where: { collectionId: collectionIds }, raw: true }) : [];
-  let environments: any[] = await SqlEnvironment.findAll({ where: { workspaceId }, raw: true });
+  const folders = collectionIds.length > 0 ? (await SqlFolder.findAll({ where: { collectionId: collectionIds }, raw: true })).map(open('folders')) : [];
+  const requests = collectionIds.length > 0 ? (await SqlRequest.findAll({ where: { collectionId: collectionIds }, raw: true })).map(open('requests')) : [];
+  let environments: any[] = (await SqlEnvironment.findAll({ where: { workspaceId }, raw: true })).map(open('environments'));
 
   // Secret variables leave the server blank unless the admin explicitly asks
   // for them: a dump is a file that gets copied, mailed and left in Downloads.

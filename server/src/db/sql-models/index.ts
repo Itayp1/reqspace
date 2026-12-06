@@ -1,6 +1,7 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import { getSequelize } from '../sequelize';
 import { v4 as uuidv4 } from 'uuid';
+import { secretJsonAttribute } from '../../utils/fieldSecrets';
 
 // ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
 // USERS
@@ -287,7 +288,7 @@ export function initSqlModels() {
     isSuperAdmin: { type: DataTypes.BOOLEAN, defaultValue: false },
     status: { type: DataTypes.STRING(20), defaultValue: 'active' },
     avatar: { type: DataTypes.STRING(255), allowNull: true },
-    settings: { type: DataTypes.TEXT, defaultValue: '{}' },
+    settings: { type: DataTypes.TEXT, defaultValue: '{}', ...secretJsonAttribute('settings', 'settings') },
     clientCertificates: { type: DataTypes.TEXT, defaultValue: '[]' },
     historyUsedBytes: { type: DataTypes.INTEGER, defaultValue: 0 },
     mustChangePassword: { type: DataTypes.BOOLEAN, defaultValue: false },
@@ -314,9 +315,9 @@ export function initSqlModels() {
     workspaceId: { type: DataTypes.STRING(36), allowNull: false },
     name: { type: DataTypes.STRING(255), allowNull: false },
     description: { type: DataTypes.TEXT, defaultValue: '' },
-    variables: { type: DataTypes.TEXT, defaultValue: '[]' },
+    variables: { type: DataTypes.TEXT, defaultValue: '[]', ...secretJsonAttribute('variables', 'variables') },
     // Ancestor auth for requests set to `inherit` — see migration 015.
-    auth: { type: DataTypes.TEXT, defaultValue: '{"type":"none"}' },
+    auth: { type: DataTypes.TEXT, defaultValue: '{"type":"none"}', ...secretJsonAttribute('auth', 'auth') },
     preRequestScript: { type: DataTypes.TEXT, defaultValue: '' },
     testScript: { type: DataTypes.TEXT, defaultValue: '' },
     roles: { type: DataTypes.TEXT, defaultValue: '[]' },
@@ -337,7 +338,7 @@ export function initSqlModels() {
     description: { type: DataTypes.TEXT, defaultValue: '' },
     // Pass-through by default so an untouched folder doesn't shadow its
     // collection's auth — see migration 015.
-    auth: { type: DataTypes.TEXT, defaultValue: '{"type":"inherit"}' },
+    auth: { type: DataTypes.TEXT, defaultValue: '{"type":"inherit"}', ...secretJsonAttribute('auth', 'auth') },
     preRequestScript: { type: DataTypes.TEXT, defaultValue: '' },
     testScript: { type: DataTypes.TEXT, defaultValue: '' },
     roles: { type: DataTypes.TEXT, defaultValue: '[]' },
@@ -356,7 +357,7 @@ export function initSqlModels() {
     url: { type: DataTypes.TEXT, defaultValue: '' },
     params: { type: DataTypes.TEXT, defaultValue: '[]' },
     headers: { type: DataTypes.TEXT, defaultValue: '[]' },
-    auth: { type: DataTypes.TEXT, defaultValue: '{"type":"none"}' },
+    auth: { type: DataTypes.TEXT, defaultValue: '{"type":"none"}', ...secretJsonAttribute('auth', 'auth') },
     body: { type: DataTypes.TEXT, defaultValue: '{"mode":"none"}' },
     settings: { type: DataTypes.TEXT, defaultValue: '{}' },
     preRequestScript: { type: DataTypes.TEXT, defaultValue: '' },
@@ -381,14 +382,14 @@ export function initSqlModels() {
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
     workspaceId: { type: DataTypes.STRING(36), allowNull: false },
     name: { type: DataTypes.STRING(255), allowNull: false },
-    variables: { type: DataTypes.TEXT, defaultValue: '[]' },
+    variables: { type: DataTypes.TEXT, defaultValue: '[]', ...secretJsonAttribute('variables', 'variables') },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
   }, { sequelize: sq, tableName: 'environments', timestamps: true, indexes: [{ fields: ['workspaceId'] }] });
 
   SqlGlobalEnvironment.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
     workspaceId: { type: DataTypes.STRING(36), allowNull: false, unique: true },
-    variables: { type: DataTypes.TEXT, defaultValue: '[]' },
+    variables: { type: DataTypes.TEXT, defaultValue: '[]', ...secretJsonAttribute('variables', 'variables') },
   }, { sequelize: sq, tableName: 'global_environments', timestamps: false, updatedAt: 'updatedAt', createdAt: false });
 
   SqlHistory.init({
@@ -436,13 +437,13 @@ export function initSqlModels() {
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
     workspaceId: { type: DataTypes.STRING(36), allowNull: false },
     userId: { type: DataTypes.STRING(36), allowNull: false },
-    variables: { type: DataTypes.TEXT, defaultValue: '[]' },
+    variables: { type: DataTypes.TEXT, defaultValue: '[]', ...secretJsonAttribute('variables', 'variables') },
   }, { sequelize: sq, tableName: 'local_variables', timestamps: true, indexes: [{ fields: ['workspaceId', 'userId'], unique: true }] });
 
   SqlUserProfileVariable.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
     userId: { type: DataTypes.STRING(36), allowNull: false, unique: true },
-    variables: { type: DataTypes.TEXT, defaultValue: '[]' },
+    variables: { type: DataTypes.TEXT, defaultValue: '[]', ...secretJsonAttribute('variables', 'variables') },
   }, { sequelize: sq, tableName: 'user_profile_variables', timestamps: false, updatedAt: 'updatedAt', createdAt: false });
 
   SqlCollectionFork.init({

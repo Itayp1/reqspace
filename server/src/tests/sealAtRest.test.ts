@@ -80,3 +80,77 @@ describe('sealing stored credentials', () => {
     expect(cfg!.auth.githubOAuth!.clientSecret).toBe('plain-secret');
   });
 });
+
+describe('sealing secrets inside JSON columns', () => {
+  const { SqlEnvironment, SqlRequest, SqlUser } = require('../db/sql-models');
+  const rawCol = async (table: string, col: string, id: string): Promise<string> => {
+    const [rows] = await sq.query(`SELECT ${col} AS v FROM ${table} WHERE id = :id`, { replacements: { id } });
+    return (rows as any[])[0].v;
+  };
+  const vars = JSON.stringify([
+    { key: 'host', value: 'example.com', type: 'default' },
+    { key: 'token', value: 'tok-123', initialValue: 'tok-123', currentValue: 'tok-123', type: 'secret' },
+    { key: 'pw', value: 'pw-456', isSecret: true },
+  ]);
+
+  beforeEach(() => { process.env.CERT_ENCRYPTION_KEY = KEY_A; delete process.env.CERT_ENCRYPTION_KEY_PREVIOUS; });
+  afterAll(() => { delete process.env.CERT_ENCRYPTION_KEY_PREVIOUS; });
+
+  it('stores secret variables sealed, leaves the others readable, and reads back plaintext', async () => {
+    const env = await SqlEnvironment.create({ workspaceId: 'w1', name: 'e', variables: vars, createdBy: 'u1' });
+    const stored = JSON.parse(await rawCol('environments', 'variables', env.id));
+    expect(stored[0].value).toBe('example.com');
+    expect(stored[1].value.startsWith('v1.gcm.')).toBe(true);
+    expect(stored[2].value.startsWith('v1.gcm.')).toBe(true);
+    expect(JSON.stringify(stored)).not.toContain('tok-123');
+    expect(stored[1].initialValue.startsWith('v1.gcm.')).toBe(true);
+
+    const read = await SqlEnvironment.findByPk(env.id);
+    expect(JSON.parse(read.variables)[1].value).toBe('tok-123');
+    expect(JSON.parse(read.variables)[1].currentValue).toBe('tok-123');
+    expect(JSON.parse(read.toJSON().variables)[2].value).toBe('pw-456');
+  });
+
+  it('seals the secret fields of an auth block', async () => {
+    const auth = { type: 'basic', basic: { username: 'bob', password: 'hunter2' } };
+    const req = await SqlRequest.create({ collectionId: 'c1', name: 'r', method: 'GET', auth: JSON.stringify(auth), createdBy: 'u1' });
+    const stored = JSON.parse(await rawCol('requests', 'auth', req.id));
+    expect(stored.basic.username).toBe('bob');
+    expect(stored.basic.password.startsWith('v1.gcm.')).toBe(true);
+    expect(JSON.parse((await SqlRequest.findByPk(req.id)).auth).basic.password).toBe('hunter2');
+  });
+
+  it('seals the personal proxy password', async () => {
+    const user = await SqlUser.create({ name: 'p', email: `p${Date.now()}@x.com`, settings: JSON.stringify({ proxyUsername: 'u', proxyPassword: 'proxy-pw' }) });
+    const stored = JSON.parse(await rawCol('users', 'settings', user.id));
+    expect(stored.proxyUsername).toBe('u');
+    expect(stored.proxyPassword.startsWith('v1.gcm.')).toBe(true);
+    expect(JSON.parse((await SqlUser.findByPk(user.id)).settings).proxyPassword).toBe('proxy-pw');
+  });
+
+  it('the boot pass seals plaintext left by older versions', async () => {
+    const env = await SqlEnvironment.create({ workspaceId: 'w1', name: 'legacy', variables: '[]', createdBy: 'u1' });
+    await sq.query('UPDATE environments SET variables = :v WHERE id = :id', { replacements: { v: vars, id: env.id } });
+    await sealPendingSecrets();
+    expect(JSON.parse(await rawCol('environments', 'variables', env.id))[1].value.startsWith('v1.gcm.')).toBe(true);
+    expect(JSON.parse((await SqlEnvironment.findByPk(env.id)).variables)[1].value).toBe('tok-123');
+  });
+
+  it('rotation: values sealed with the old key still read, and the boot pass re-seals them with the new key', async () => {
+    const env = await SqlEnvironment.create({ workspaceId: 'w1', name: 'rot', variables: vars, createdBy: 'u1' });
+    process.env.CERT_ENCRYPTION_KEY = KEY_B;
+    // Without the old key listed they cannot be opened, and are left alone rather than blanked.
+    const before = await rawCol('environments', 'variables', env.id);
+    await sealPendingSecrets();
+    expect(await rawCol('environments', 'variables', env.id)).toBe(before);
+
+    process.env.CERT_ENCRYPTION_KEY_PREVIOUS = KEY_A;
+    expect(JSON.parse((await SqlEnvironment.findByPk(env.id)).variables)[1].value).toBe('tok-123');
+    await sealPendingSecrets();
+    expect(await rawCol('environments', 'variables', env.id)).not.toBe(before);
+
+    // The old key is no longer needed once everything is re-sealed.
+    delete process.env.CERT_ENCRYPTION_KEY_PREVIOUS;
+    expect(JSON.parse((await SqlEnvironment.findByPk(env.id)).variables)[1].value).toBe('tok-123');
+  });
+});

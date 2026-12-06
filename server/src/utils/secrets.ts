@@ -44,6 +44,9 @@ export function checkEnvSecrets(): void {
   if (cert && !CERT_KEY_RE.test(cert)) {
     throw new Error('CERT_ENCRYPTION_KEY must be a 64-character hex string (32 bytes). Generate one: openssl rand -hex 32');
   }
+  for (const prev of (process.env.CERT_ENCRYPTION_KEY_PREVIOUS || '').split(',').map((k) => k.trim()).filter(Boolean)) {
+    if (!CERT_KEY_RE.test(prev)) throw new Error('CERT_ENCRYPTION_KEY_PREVIOUS must list 64-character hex keys separated by commas.');
+  }
 }
 
 /** Which secrets are configured. Booleans only: the values never leave the process. */

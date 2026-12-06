@@ -1,5 +1,7 @@
 import { test, expect, API_URL } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
+import fs from 'fs';
+import path from 'path';
 import { registerUser, apiAs, expectToast, selectWorkspace, activeWorkspaceId } from '../helpers';
 
 /**
@@ -180,5 +182,34 @@ test.describe('Environments API: duplicate names and secrets', () => {
     expect(asViewer).not.toContain('TOPSECRET');
     const asOwner = await (await owner.ctx.get(`/api/workspaces/${wsId}/environments`)).text();
     expect(asOwner).toContain('TOPSECRET');
+  });
+  test('[SEC-ENC1] secret values are sealed in the database file but read back as plaintext', async () => {
+    const dbPath = process.env.REQSPACE_E2E_DB_PATH;
+    test.skip(!dbPath || !fs.existsSync(dbPath) || (process.env.DB_TYPE || 'sqlite') !== 'sqlite', 'needs the e2e SQLite file');
+    const { ctx } = await newUser('enc1');
+    const ws = (await (await ctx.post('/api/workspaces', { data: { name: uniq('ws') } })).json());
+    const wsId = ws.id ?? ws._id;
+    const env = await (await ctx.post(`/api/workspaces/${wsId}/environments`, {
+      data: { name: 'S', variables: [v('plain', 'visible-value'), v('sec', 'TOPSECRET-ENC1', { isSecret: true, type: 'secret' })] },
+    })).json();
+    const col = await (await ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
+    const put = await ctx.put(`/api/collections/${col.id ?? col._id}`, { data: { auth: { type: 'bearer', bearer: { token: 'BEARER-ENC1' } } } });
+    expect(put.ok(), await put.text()).toBeTruthy();
+
+    const Database = require(path.join(__dirname, '..', '..', '..', 'server', 'node_modules', 'better-sqlite3'));
+    const db = new Database(dbPath!, { readonly: true });
+    let storedVars: string, storedAuth: string;
+    try {
+      storedVars = db.prepare('SELECT variables FROM environments WHERE id = ?').get(env.id ?? env._id).variables;
+      storedAuth = db.prepare('SELECT auth FROM collections WHERE id = ?').get(col.id ?? col._id).auth;
+    } finally { db.close(); }
+    expect(storedVars).not.toContain('TOPSECRET-ENC1');
+    expect(storedVars).toContain('visible-value');
+    expect(storedVars).toContain('v1.gcm.');
+    expect(storedAuth).not.toContain('BEARER-ENC1');
+
+    const read = await (await ctx.get(`/api/workspaces/${wsId}/environments`)).text();
+    expect(read).toContain('TOPSECRET-ENC1');
+    expect(await (await ctx.get(`/api/workspaces/${wsId}/collections`)).text()).toContain('BEARER-ENC1');
   });
 });

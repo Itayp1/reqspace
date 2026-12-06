@@ -9,6 +9,7 @@ import {
 import { getSequelize } from '../db/sequelize';
 import { SystemConfigRepository, sealSecret } from '../repositories/SystemConfigRepository';
 import { open } from './cryptoBox';
+import { openRowSecrets } from './fieldSecrets';
 import { superAdminCache, workspaceRoleCache } from './cache';
 
 const scrypt = promisify(crypto.scrypt) as (pw: string, salt: Buffer, len: number, opts: crypto.ScryptOptions) => Promise<Buffer>;
@@ -87,7 +88,9 @@ export async function buildDump(opts: { includeHistory: boolean }): Promise<Syst
   const tables: Record<string, any[]> = {};
   for (const [name, model] of TABLES) {
     if (name === 'history' && !opts.includeHistory) { tables[name] = []; continue; }
-    tables[name] = await model.findAll({ raw: true }) as any[];
+    const rows = await model.findAll({ raw: true }) as any[];
+    // Secrets travel in plaintext inside the (encrypted) file and are sealed again with the target's key on import.
+    tables[name] = rows.map(r => openRowSecrets(model.getTableName() as string, r));
   }
   try {
     for (const u of tables.users) u.clientCertificates = mapCertSecrets(u.clientCertificates, open);

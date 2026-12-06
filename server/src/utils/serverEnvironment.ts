@@ -23,6 +23,7 @@ export const ENV_REGISTRY: EnvVarSpec[] = [
   { name: 'HOME', group: 'Database', kind: 'plain', description: 'Home folder for the production SQLite file (macOS/Linux)' },
   { name: 'JWT_SECRET', group: 'Secrets', kind: 'secret', description: 'Signs session tokens' },
   { name: 'CERT_ENCRYPTION_KEY', group: 'Secrets', kind: 'secret', description: 'Encrypts credentials stored in the database' },
+  { name: 'CERT_ENCRYPTION_KEY_PREVIOUS', group: 'Secrets', kind: 'secret', description: 'Retired encryption keys (comma separated), kept only while rotating CERT_ENCRYPTION_KEY' },
   { name: 'ALLOW_ADMIN_LOGIN', group: 'Auth', kind: 'plain', default: 'false', description: 'Re-enables super-admin password login when it is turned off in Settings' },
   { name: 'BCRYPT_ROUNDS', group: 'Auth', kind: 'plain', default: '12', description: 'Password hash cost' },
   { name: 'USER_DIRECTORY_GLOBAL', group: 'Users', kind: 'plain', default: 'false', description: 'Everyone can search every user (not only shared workspaces)' },

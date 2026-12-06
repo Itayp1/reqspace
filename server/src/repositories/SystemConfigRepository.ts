@@ -1,4 +1,5 @@
 import { SqlSystemConfig } from '../db/sql-models';
+import { sealValue } from '../utils/fieldSecrets';
 import { systemConfigCache } from '../utils/cache';
 import { OAuthProviderConfig } from '../utils/oauthProviders';
 import { seal, open, isEncrypted } from '../utils/cryptoBox';
@@ -162,16 +163,8 @@ function mapSecrets(auth: any, proxy: any, fn: (v: string) => string, server?: a
   apply(server?.redis, 'password');
 }
 
-/** Seals a secret; without a usable key it is stored as-is outside production. */
-export function sealSecret(value: string): string {
-  if (isEncrypted(value)) return value;
-  try {
-    return seal(value);
-  } catch (e) {
-    if (process.env.NODE_ENV === 'production') throw e;
-    return value;
-  }
-}
+/** Seals a secret (and re-seals one sealed with a retired key); without a usable key it is stored as-is outside production. */
+export const sealSecret = sealValue;
 
 export function sealConfigSecrets(auth: any, proxy: any, server?: any) {
   mapSecrets(auth, proxy, sealSecret, server);

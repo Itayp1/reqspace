@@ -1,5 +1,6 @@
 import { QueryInterface } from 'sequelize';
-import { seal, isEncrypted } from './cryptoBox';
+import { isEncrypted, needsReseal } from './cryptoBox';
+import { sealValue, sealJson, SECRET_COLUMNS } from './fieldSecrets';
 import { getCertKey } from './secrets';
 import { sealConfigSecrets } from '../repositories/SystemConfigRepository';
 import { getSequelize } from '../db/sequelize';
@@ -27,12 +28,12 @@ export async function sealClientCertificates(qi: QueryInterface): Promise<void> 
     }
     let changed = false;
     for (const cert of certs) {
-      if (cert.key && !isEncrypted(cert.key)) {
-        cert.key = seal(cert.key);
+      if (cert.key && (!isEncrypted(cert.key) || needsReseal(cert.key))) {
+        cert.key = sealValue(cert.key);
         changed = true;
       }
-      if (cert.passphrase && !isEncrypted(cert.passphrase)) {
-        cert.passphrase = seal(cert.passphrase);
+      if (cert.passphrase && (!isEncrypted(cert.passphrase) || needsReseal(cert.passphrase))) {
+        cert.passphrase = sealValue(cert.passphrase);
         changed = true;
       }
     }
@@ -70,9 +71,31 @@ export async function sealSystemConfig(qi: QueryInterface): Promise<void> {
   }
 }
 
+/**
+ * Seals the secrets inside the JSON columns (secret variables, auth blocks, personal proxy password)
+ * that are still plaintext, and re-seals those sealed with a retired key (rotation). Works on raw rows
+ * and never opens a value that is already sealed with the current key.
+ */
+export async function sealJsonColumnSecrets(qi: QueryInterface): Promise<void> {
+  if (!hasUsableKey()) return;
+  for (const [table, columns] of Object.entries(SECRET_COLUMNS)) {
+    const t = qi.quoteIdentifier(table);
+    for (const [column, kind] of Object.entries(columns)) {
+      const c = qi.quoteIdentifier(column);
+      const [rows] = await qi.sequelize.query(`SELECT id, ${c} AS v FROM ${t} WHERE ${c} IS NOT NULL`);
+      for (const row of rows as any[]) {
+        const next = sealJson(kind, row.v);
+        if (next === row.v) continue;
+        await qi.sequelize.query(`UPDATE ${t} SET ${c} = :v WHERE id = :id`, { replacements: { v: next, id: row.id } });
+      }
+    }
+  }
+}
+
 /** Seals whatever the configured key allows. Runs at every boot, so plaintext left behind gets sealed once a key exists. */
 export async function sealPendingSecrets(): Promise<void> {
   const qi = getSequelize().getQueryInterface();
   await sealClientCertificates(qi);
   await sealSystemConfig(qi);
+  await sealJsonColumnSecrets(qi);
 }
