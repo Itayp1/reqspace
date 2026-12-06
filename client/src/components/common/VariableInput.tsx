@@ -183,17 +183,38 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
     setTimeout(() => { el?.focus(); const c = s + name.length + 4; el?.setSelectionRange(c, c); }, 0);
   };
 
-  // Right-click > "Paste": insert the clipboard text at the caret (or over the selection).
+  // Right-click edit actions. Without a selection, Cut and Copy take the whole value.
+  const replaceRange = (text: string, s: number, end: number) => {
+    const el = inputRef.current;
+    onChange(value.slice(0, s) + text + value.slice(end));
+    setTimeout(() => { el?.focus(); const c = s + text.length; el?.setSelectionRange(c, c); }, 0);
+  };
+  const range = () => {
+    const el = inputRef.current;
+    const s = el?.selectionStart ?? value.length;
+    const end = el?.selectionEnd ?? s;
+    return s === end ? [0, value.length] : [s, end];
+  };
   const pasteClipboard = async () => {
     let text = '';
     try { text = await navigator.clipboard.readText(); } catch { return; }
     if (!text) return;
     const el = inputRef.current;
     const s = el?.selectionStart ?? value.length;
-    const end = el?.selectionEnd ?? s;
-    onChange(value.slice(0, s) + text + value.slice(end));
-    setTimeout(() => { el?.focus(); const c = s + text.length; el?.setSelectionRange(c, c); }, 0);
+    replaceRange(text, s, el?.selectionEnd ?? s);
   };
+  const copySelection = async (cut: boolean) => {
+    const [s, end] = range();
+    try { await navigator.clipboard.writeText(value.slice(s, end)); } catch { return; }
+    if (cut) replaceRange('', s, end);
+  };
+  const editItems = [
+    { label: 'Paste', onClick: pasteClipboard },
+    { label: 'Cut', onClick: () => copySelection(true) },
+    { label: 'Copy', onClick: () => copySelection(false) },
+    { label: 'Select all', onClick: () => setTimeout(() => { inputRef.current?.focus(); inputRef.current?.select(); }, 0) },
+    { label: 'Clear', onClick: () => replaceRange('', 0, value.length) },
+  ];
 
   // Determine if caret is inside a variable to show its value
   let activeVarVal = null;
@@ -217,7 +238,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   const Field: any = multilineOnFocus ? 'textarea' : 'input';
 
   return (
-    <div className={`relative flex items-center ${className || ''}`} style={style}>
+    <div className={`relative flex items-center ${className || ''}`} style={{ ...style, padding: undefined, paddingLeft: undefined, paddingRight: undefined, paddingTop: undefined, paddingBottom: undefined }}>
       <div 
         ref={overlayRef}
         className={`absolute inset-0 px-4 py-2 pointer-events-none font-sans text-sm overflow-hidden ${multilineOnFocus ? 'leading-5' : ''} ${wrapped ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'}`}
@@ -291,7 +312,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
           x={menu.x}
           y={menu.y}
           onClose={() => setMenu(null)}
-          items={[{ label: 'Paste', onClick: pasteClipboard }, ...Array.from(new Set(allVars.map(v => v.key))), ...DYNAMIC_VARS].map((k, i) => typeof k === 'string' ? ({ label: `Add ENV: ${k}`, onClick: () => addEnv(k), separator: i === 1 }) : k)}
+          items={[...editItems, ...[...Array.from(new Set(allVars.map(v => v.key))), ...DYNAMIC_VARS].map((k, i) => ({ label: `Add ENV: ${k}`, onClick: () => addEnv(k), separator: i === 0 }))]}
         />
       )}
 

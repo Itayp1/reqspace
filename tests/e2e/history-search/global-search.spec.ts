@@ -59,7 +59,10 @@ test.describe('Global Search', () => {
     // search-by-URL assertion below can't match anything incidentally.
     await page.getByTestId(`node-${REQUEST}`).click();
     await page.getByTestId('request-url-input').fill(UNIQUE_URL);
+    // The URL must be stored before the next test reloads the tree; the dirty marker clears before the save finishes.
+    const saveDone = page.waitForResponse((r) => /\/api\/requests\//.test(r.url()) && r.request().method() === 'PUT' && r.ok());
     await page.getByTestId('request-save-btn').click();
+    await saveDone;
     await expect(page.getByTestId('dirty-indicator')).toBeHidden();
   });
 

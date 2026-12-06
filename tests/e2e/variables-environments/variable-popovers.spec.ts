@@ -109,6 +109,18 @@ test('[PASTE1] right-click menu in the URL field starts with Paste, which insert
   await expect(items.first()).toHaveText('Paste');
   await items.first().click();
   await expect(url).toHaveValue(/pasted-part/);
+
+  // The rest of the standard edit actions follow, then the variables.
+  await url.click({ button: 'right', position: { x: 20, y: 10 } });
+  await expect(items.nth(1)).toHaveText('Cut');
+  await expect(items.nth(2)).toHaveText('Copy');
+  await expect(items.nth(3)).toHaveText('Select all');
+  await expect(items.nth(4)).toHaveText('Clear');
+  await items.nth(2).click(); // Copy with no selection copies the whole URL
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await url.inputValue());
+  await url.click({ button: 'right', position: { x: 20, y: 10 } });
+  await items.nth(4).click();
+  await expect(url).toHaveValue('');
 });
 
 test('variable name field suggests current-env names, then other sources, then system variables', async ({ page }) => {

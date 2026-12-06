@@ -88,7 +88,10 @@ test.describe('per-request settings', () => {
     await page.getByTestId('req-setting-followRedirects').selectOption('false');
     await page.getByTestId('req-setting-timeout').fill('1234');
     // Saved on the request: persists across a reload of the stored request.
+    // Read the stored request only after the save has gone through; the tree row appears before it does.
+    const saveDone = page.waitForResponse((r) => /\/api\/requests\//.test(r.url()) && r.request().method() === 'PUT' && r.ok());
     await page.getByTestId('request-save-btn').click();
+    await saveDone;
     await expect(treeNode(page, name)).toBeVisible();
     const wsId = (await (await page.request.get('/api/workspaces')).json()).find((w: any) => w.isPersonal)._id;
     const cols = await (await page.request.get(`/api/workspaces/${wsId}/collections`)).json();
@@ -137,4 +140,17 @@ test.describe('Runner, empty URL, code snippets', () => {
     await page.getByTestId('codegen-lang-go').click();
     await expect(page.getByTestId('codegen-code-block')).toContainText('strings.NewReader("a=1")');
   });
+});
+
+/** KV1: in the Params table a focused Key box was taller than the Value box of the same row and the texts sat at different heights. */
+test('[KV1] Key and Value boxes of a params row have the same height and top', async ({ page }) => {
+  await registerUser(page, 'kvalign');
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('kv-key-0').fill('alpha');
+  await page.getByTestId('kv-val-0').fill('beta');
+  await page.getByTestId('kv-key-0').focus();
+  const key = (await page.getByTestId('kv-key-0').boundingBox())!;
+  const val = (await page.getByTestId('kv-val-0').boundingBox())!;
+  expect(Math.abs(key.height - val.height), `same height ${key.height} vs ${val.height}`).toBeLessThanOrEqual(1);
+  expect(Math.abs(key.y - val.y), 'same top').toBeLessThanOrEqual(1);
 });

@@ -161,7 +161,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                       </select>
                     )}
                   </div>
-                  <div className={`${cell} flex items-center`}>
+                  <div className={`${cell} flex`}>
                     {item.type === 'file' ? (
                       <div className="w-full flex flex-col">
                         <input
