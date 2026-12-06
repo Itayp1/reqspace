@@ -1,106 +1,125 @@
 # Chrome Web Store submission: Reqspace Transport
 
-Package: `reqspace-transport.zip` (built by `node scripts/build-extension-zip.js` from `extension/`; the manifest `version` must be higher than the last upload).
-Visibility: **Unlisted** (same review and policies as Public; only people with the link can install).
-Sources: developer.chrome.com/docs/webstore (publish, cws-dashboard-privacy, cws-dashboard-listing, images, review-process, troubleshooting, program-policies, blog/cws-policy-updates-2026).
+Package: `reqspace-transport.zip` (`node scripts/build-extension-zip.js`; the manifest `version` must be higher than the last upload).
+Visibility: **Public (Listed)**, non-trader. Privacy policy: `PRIVACY.md` at the repo root (URL: `https://github.com/Itayp1/reqspace/blob/master/PRIVACY.md` once it is on `master`; use the `dev` URL until then).
+Never commit the demo password to this public repo: paste it only into the dashboard's Test instructions field.
 
-## 1. Account (one time, done by the owner)
-- [ ] Developer account registered in the dashboard, one-time registration fee paid.
-- [ ] 2-Step Verification on the Google account (required to publish or update).
-- [ ] Contact email verified (Account page, "Verify email"; it cannot be changed later).
-- [ ] Publisher name set (shown as "Offered by").
-- [ ] Trader / non-trader declaration chosen honestly (a trader's address and phone appear publicly on the listing).
-- [ ] New publishers may publish at most two extensions.
+## Before you upload
+- [ ] Developer account, one-time fee paid, 2-Step Verification on, contact email verified, publisher name set.
+- [ ] Trader declaration: **non-trader**.
+- [ ] Zip rebuilt from the committed `extension/` (version 1.2.3 or higher).
+- [ ] Store icon: `docs/store-assets/store-icon-128.png` (96x96 art with 16 px padding).
+- [ ] Screenshots (1280x800, upload in this order): `screenshot-1-send-request.png`, `screenshot-2-cors-blocked.png`, `screenshot-3-allow-site.png`, `screenshot-4-active.png`, `screenshot-5-options.png`.
+- [ ] Support email replaces `<SUPPORT_EMAIL>` in `PRIVACY.md` and the Support field.
+- [ ] Demo account works on https://reqspace.aidigitalservices.org (log in once yourself).
 
-## 2. Package checks (already verified in the repo)
-- [x] Manifest V3, ZIP far below 2 GB, `manifest.json` at the ZIP root.
-- [x] No remote code: no `eval`, `new Function`, `importScripts`, or scripts loaded from URLs. The dynamically registered content script is `content.js` from the package.
-- [x] No obfuscation (plain readable JS).
-- [x] Every permission is used: `storage` (allowlist), `scripting` (registers `content.js` for allowed origins), `declarativeNetRequest` + `declarativeNetRequestWithHostAccess` (set forbidden request headers such as Origin/Cookie for a user's request), `webRequest` (read response headers such as Set-Cookie for the page), `proxy` (client-side proxy for one request), `host_permissions <all_urls>`.
-- [x] Icons 16/32/48/128 present (128x128).
-- [ ] Re-check before every upload: no permission is listed that the code does not use.
+## 1. Name and description
 
-## 3. Listing fields (copy and paste)
+**Name:** `Reqspace Transport`
 
-**Name:** Reqspace Transport
+**Manifest description (101 characters):**
+```
+Lets the Reqspace API client send requests to any API without browser CORS blocks, on sites you allow.
+```
+The current text works, but the proposed one says what the extension does and mentions the allowlist.
 
-**Short description (manifest `description`, keep identical):** Sends requests on behalf of the Reqspace web app, bypassing CORS restrictions.
+## 2. Detailed description (plain text)
 
-**Detailed description** (starts with what it does; no keyword repetition):
-> Reqspace Transport lets the Reqspace API client (the web app you or your team host) send HTTP requests to any API without being blocked by the browser's CORS rules.
->
-> How it works: you install the extension, open your Reqspace site, click the extension icon and press Add to allow that site. From then on, requests you send from Reqspace go through the extension. It works only on sites you allowed, and only when you press Send.
->
-> What it does not do: it does not collect, store or send your data to us or anyone else. It does not run on other websites. Requests go only to the addresses you type in Reqspace.
->
-> Optional: send a request through a proxy you configured in Reqspace.
+```
+Reqspace Transport lets the Reqspace API client send HTTP requests to any API address, including APIs that the browser would normally block with CORS rules.
 
-**Category:** Developer Tools. **Language:** English.
+Reqspace is a free, open-source tool for testing APIs. A public instance runs at https://reqspace.aidigitalservices.org, and you can host your own. Reqspace Transport is the small helper that makes its Send button work for any address.
 
-**Single purpose** (Privacy tab):
-> Send the HTTP requests that the user composes in the Reqspace API client web app, without the browser's CORS restrictions, and return the responses to that app. The extension only serves Reqspace sites that the user explicitly allowed.
+How to use it
+1. Install the extension and open your Reqspace site.
+2. Click the extension icon and press Add to allow that site. (Reqspace can also ask you with a confirmation dialog.)
+3. Compose a request in Reqspace and press Send. The extension sends it and returns the response to the page.
 
-**Permission justifications** (one per permission, paste in the Privacy tab):
-- `host_permissions` (`<all_urls>`): Reqspace is an API client. The user decides which API address to call, so the destination cannot be known in advance. Requests are sent only on behalf of Reqspace sites the user allowed, and only when the user presses Send. No other use is made of this access.
-- `scripting`: Registers the extension's own bridge script (`content.js`, packaged) only on the sites the user added to the allowlist, so the script never runs on any other page.
-- `storage`: Stores the user's list of allowed Reqspace sites and a per-session request counter. Nothing leaves the browser.
-- `declarativeNetRequest` and `declarativeNetRequestWithHostAccess`: Temporarily set request headers that fetch() forbids (Origin, Referer, Cookie, Host, User-Agent) for a single request the user sent, and remove the rule after it finishes.
-- `webRequest`: Read the response headers (including Set-Cookie) of the request the extension just sent, so Reqspace can show them to the user. It does not block or modify other traffic.
-- `proxy`: When the user chose a proxy for a request, the extension sets the browser proxy only for the duration of that request and then restores the previous settings.
+What it does
+- Sends the requests you compose in Reqspace, to the address you typed, only when you press Send.
+- Can set headers the browser normally forbids (for example Origin, Cookie, User-Agent) when you add them to a request.
+- Shows the response, including Set-Cookie headers, in Reqspace.
+- Optionally sends a request through a proxy you configured in Reqspace. While a proxied request is running, the proxy applies to the whole browser profile, and your previous setting is restored afterwards.
 
-**Remote code:** "No, I am not using remote code."
+What it does not do
+- It does not collect, store or send your data to the developer or to anyone else. It has no servers, analytics or accounts.
+- It does not run on websites you have not allowed. It is registered only on the sites in your allowed list, and you can remove sites at any time in the popup or options page.
+- It does not send your browser's own cookies with requests.
+- It does not read or change the pages you browse.
 
-**Data usage (Privacy tab):** The extension does not collect or transmit user data to the developer. The content of requests the user composes and the responses pass between the Reqspace page, the extension and the server the user chose; they are not kept. If the dashboard requires a type to be ticked for this pass-through, tick only what applies ("Web history" and "Website content" are not collected; "Authentication information" may pass through as headers the user typed) and keep the privacy policy consistent. Tick all three certifications (no sale of data, no use unrelated to the single purpose, no use for creditworthiness or lending).
+Good to know
+- Only allow Reqspace sites you trust. A site you allow can ask the extension to send requests to any address your computer can reach, including local and private network addresses.
+- By default, localhost addresses of the Reqspace development server (ports 5173 and 3005) are already in the allowed list. You can remove them.
 
-**Privacy policy URL:** host section 5 below at a public URL (for example the repo file `docs/chrome-web-store.md` is not enough: publish it as its own page, e.g. a `PRIVACY.md` on GitHub or a page on the Reqspace site) and paste that URL. The policy must also state Limited Use compliance (included in section 5).
+Open source: https://github.com/Itayp1/reqspace
+Privacy policy: https://github.com/Itayp1/reqspace/blob/master/PRIVACY.md
+```
 
-**Homepage / support URL:** the Reqspace GitHub repository or site (optional).
+## 3. Single purpose statement
 
-**Test instructions tab (important: reviewers cannot guess the flow):**
-> 1. Install the extension.
-> 2. Open https://<your demo Reqspace address>/ (credentials: <demo user> / <demo password>). Create a request to https://httpbin.org/get without CORS headers (any public API works).
-> 3. Press Send. The page shows that the extension is not allowed on this site.
-> 4. Click the extension icon, press Add (the site's address is prefilled), then press Send again. The response is shown.
-> The extension does nothing on any other site: it is registered only for the allowed origins.
+```
+Send the HTTP requests that the user composes in the Reqspace API client web app to the address the user chose, without browser CORS restrictions, and return the responses to that app. It works only on Reqspace sites the user has allowed.
+```
 
-(A reachable demo instance and a demo account are needed here; without them the reviewer cannot see the extension work and may reject it.)
+## 4. Permission justifications (one per permission)
 
-## 4. Images
-- [x] Store icon 128x128 PNG: 96x96 artwork with 16 px transparent padding on each side. `extension/icons/icon128.png` is full bleed (no padding), so upload `docs/store-assets/store-icon-128.png` as the store icon instead.
-- [ ] Screenshots: 1 to 5, exactly 1280x800 (or 640x400), full bleed, square corners. Suggested: (1) Reqspace sending a request, (2) the "allow this site" dialog, (3) the extension popup, (4) the options page.
-- [ ] Optional small promo tile 440x280 and marquee 1400x560 (only for featuring; Unlisted does not need them).
+- **host_permissions `<all_urls>`:** Reqspace is an API client, and the user chooses which API address to call, so the destination cannot be known in advance. The extension contacts an address only when the user presses Send in an allowed Reqspace site. It does not read or modify the pages the user browses.
+- **scripting:** Registers the extension's own packaged `content.js` only on the origins in the user's allowed list (`chrome.scripting.registerContentScripts`). It also injects the script into already-open tabs of those origins. It never runs elsewhere.
+- **storage:** Stores the user's list of allowed Reqspace sites in `chrome.storage.local`. Stores a request counter for the popup in `chrome.storage.session`, which is in memory and cleared when the browser closes. Nothing leaves the device.
+- **declarativeNetRequestWithHostAccess:** Fetch cannot set some headers (Origin, Referer, Cookie, Host, User-Agent). When the user adds one to a request, the extension adds a temporary session rule matching that exact URL for background requests only, and removes it when the request ends.
+- **webRequest:** Read-only. Reads the response headers, including Set-Cookie, that fetch hides. It only collects them for the request the extension itself just sent. It cannot block or modify traffic and stores nothing.
+- **proxy:** Used only if the user configured a proxy in Reqspace. The browser proxy is set while that request is running and the previous setting is restored when the last proxied request ends. Because Chrome's proxy setting is browser-wide, other browsing may also use it during that time. This is disclosed in the listing.
+- **Remote code:** "No, I am not using remote code." All JavaScript is packaged in the extension. There is no `eval`, `new Function`, `importScripts` or script loaded from a URL.
 
-## 5. Privacy policy text (publish at a public URL)
+## 5. Data usage disclosure
 
-> **Reqspace Transport: Privacy Policy**
->
-> Reqspace Transport is a browser extension that sends HTTP requests on behalf of the Reqspace web app.
->
-> **What we collect:** Nothing. The extension has no servers, no analytics and no accounts, and it sends no data to the developer or to any third party.
->
-> **What the extension handles:** The requests you compose in Reqspace (address, headers, body) are passed to the server you chose, and its response (headers, body, cookies set by that server) is passed back to the Reqspace page. This data is not stored by the extension and is not sent anywhere else. If you choose a proxy in Reqspace, the request goes through that proxy.
->
-> **What is stored:** The list of Reqspace sites you allowed and a request counter for the current browser session, in the browser's extension storage on your device. You can remove sites in the extension popup or options page, and removing the extension deletes this data.
->
-> **Where it runs:** Only on the Reqspace sites you allowed. It does not read or change other pages.
->
-> **Limited Use:** The use of information received by this extension adheres to the Chrome Web Store User Data Policy, including the Limited Use requirements. Data is used only to provide the single purpose described above, is not sold, and is not used for advertising, creditworthiness or lending.
->
-> **Contact:** <support email>.
+**Recommended ticks:**
+- **Authentication information.** Users may put API keys or tokens in the headers they send.
+- **Website content.** Request and response bodies pass through.
 
-## 6. Risks and how this submission handles them
-| Risk | Handling |
+Do not tick the other types. The extension keeps none of this data and sends it only where the user directs. Ticking is the conservative choice, because under-disclosing is the riskier mistake. Whatever you tick, the privacy policy below says the same.
+
+**Certifications:** tick all three.
+- No sale or transfer of user data outside approved use cases.
+- No use or transfer unrelated to the single purpose.
+- No use or transfer to determine creditworthiness or for lending.
+
+## 6. Reviewer test instructions (paste into the Test instructions field)
+
+Replace the two placeholders with the real demo account. Do not commit them.
+
+```
+Reqspace is a web app; this extension is its helper. Five steps:
+
+1. Install the extension.
+2. Open https://reqspace.aidigitalservices.org/ and sign in with: <DEMO_USER> / <DEMO_PASSWORD>
+3. Click "New request", set GET and the URL https://example.com/ (it sends no CORS headers, so the browser blocks it without the extension), then press Send. Expected: the page says the request was blocked and shows an install/allow dialog.
+4. Click the extension icon (puzzle piece, then Reqspace Transport). The popup shows "Not connected" and this site's address is already filled in. Press Add.
+5. Go back to the Reqspace tab and press Send again. Expected: status 200 and the example.com HTML in the response.
+
+Optional: press the x next to the site in the popup and Send again. The request is blocked again: the extension only works on sites the user allowed and does nothing on any other site.
+```
+
+Verify before submitting: example.com still returns no `Access-Control-Allow-Origin` header, and the exact wording on screen in steps 3 and 5 matches.
+
+## 7. Support, category and risks
+
+- **Homepage URL:** https://github.com/Itayp1/reqspace
+- **Support URL:** https://github.com/Itayp1/reqspace/issues (plus <SUPPORT_EMAIL>)
+- **Category:** Developer Tools
+- **Language:** English
+- **Visibility:** Public, non-trader.
+
+**Candid risks and mitigations**
+
+| Risk | Mitigation |
 |---|---|
-| Broad host permission `<all_urls>` lengthens review | Justification above; content script is limited to allowed origins; Unlisted does not exempt it. Expect days to a few weeks. |
-| `proxy` / `webRequest` look invasive | Both justified as per-request, user-triggered; code restores proxy settings and removes rules. |
-| Single-purpose | One purpose (CORS-free transport for Reqspace); no unrelated features. |
-| Reviewer cannot reproduce | Test instructions with a demo instance and account (section 3). |
-| Descriptions misleading or keyword-stuffed | Description above states what it does and does not do. |
-| 2026 policy changes (Limited Use, prominent disclosure; enforced since 2026-08-01) | Privacy policy and in-extension wording state the allowlist flow; no data collection. |
-| Update triggers re-review | Every version goes through review; bump `manifest.json` version each time. |
-
-## 7. After submitting
-- Review usually takes a few days, up to a few weeks; contact support after 3 weeks.
-- An approved item is staged; **publish it within 30 days** or it reverts to draft.
-- If rejected, the email names the policy; fix and resubmit, or appeal once per violation from the item page.
-- When published, replace the download link in `client/src/components/common/ExtensionDownloadModal.tsx` with the store URL.
+| `<all_urls>` and `proxy` are sensitive permissions and slow review (days to weeks). | The justifications above are accurate and detailed. The allowlist-only content script is a strong point. |
+| The extension is effectively an open HTTP relay for any allowed page, including to private and local addresses. A malicious allowed site could abuse it. | Disclosed in the listing and policy. Only the user can add sites, through the popup or a confirm dialog. |
+| Default localhost origins are pre-allowed. A reviewer may see this as contradicting "only sites you allow". | Disclosed in the listing and policy. Consider an empty default list in production (a small code change: `DEFAULT_ALLOWLIST` appears in four files). |
+| The proxy setting is browser-wide during a request. | Disclosed. The previous setting is restored afterwards. |
+| `declarativeNetRequest` is redundant and may draw a "block content" warning. | Remove it from `manifest.json` (see the audit above). |
+| The reviewer cannot reproduce the flow. | The demo account and the exact steps above. The demo instance must be up and the account stable during review. |
+| The data-usage tick mismatches the policy. | The ticks and the policy text are aligned in section 5 and `PRIVACY.md`. |
+| The privacy policy URL must be a page you own. | Use the GitHub `PRIVACY.md` URL. Confirm the path on the default branch, or host it on the Reqspace site instead. |
+| Policy updates in force (Limited Use, prominent disclosure). | The Limited Use paragraph is included, and the listing states what the extension does and does not do. |

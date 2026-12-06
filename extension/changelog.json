@@ -1,5 +1,11 @@
 [
   {
+    "version": "1.2.3",
+    "changes": [
+      "Removed an unneeded permission (declarativeNetRequest); header overrides still work through declarativeNetRequestWithHostAccess."
+    ]
+  },
+  {
     "version": "1.2.2",
     "changes": [
       "The options page has the same dark look as the popup, and both use the same rules for adding a site.",
