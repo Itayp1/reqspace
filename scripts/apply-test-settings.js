@@ -27,6 +27,8 @@ async function main() {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', Cookie: cookie },
     body: JSON.stringify({
+      // Password sign-up is closed by default (SEC-REG1); the suites register users, so open it.
+      auth: { allowSelfRegistration: true },
       server: {
         trustProxy: '1',
         rateLimit: {

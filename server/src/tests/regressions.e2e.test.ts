@@ -145,6 +145,9 @@ describe('admin config keeps SMTP and Google OAuth (they were stripped by the sc
     await call('PUT', '/admin/config', admin, { auth: { smtp: { pass: cfg.data.auth.smtp.pass } } });
     const again = await call('GET', '/admin/config', admin);
     expect(again.data.auth.smtp.pass).toBe(cfg.data.auth.smtp.pass);
+
+    // Leave SMTP off: a ready mail server turns sign-up email-first and later suites register by password.
+    await call('PUT', '/admin/config', admin, { auth: { smtp: { enabled: false } } });
   });
 
   it('SMTP test reports an unreachable server as a 400 with the reason', async () => {

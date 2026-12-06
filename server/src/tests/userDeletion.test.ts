@@ -203,8 +203,8 @@ describe('deleting a user', () => {
     await addHistory(viewer, shared, 5);
     const link = (shortId: string, workspaceId: string, collectionId: string) =>
       SqlSharedLink.create({ shortId, token: randomUUID(), workspaceId, collectionId, createdBy: u.id });
-    await link('sharedlink01', shared.id, s.sharedContent.col.id);
-    await link('droplink0001', drop.id, s.dropped.col.id);
+    await link('sharedlink0000000001', shared.id, s.sharedContent.col.id);
+    await link('droplink000000000001', drop.id, s.dropped.col.id);
     const inviteLink = await SqlWorkspaceInviteLink.create({ workspaceId: shared.id, tokenHash: randomUUID(), role: 'owner', singleUse: false, useCount: 0, expiresAt: new Date(Date.now() + 3600_000), createdBy: u.id });
     await SqlWorkspaceInvite.create({ workspaceId: foreign.id, email: u.email, role: 'editor', invitedBy: stranger.id });
 
@@ -240,7 +240,7 @@ describe('deleting a user', () => {
     expect((await asViewer(request(app).put(`/api/workspaces/${shared.id}`)).send({ name: 'Mine now' })).status).toBe(200);
     // The old collection-level "viewer" restriction on the new owner is gone.
     expect((await asViewer(request(app).put(`/api/collections/${s.sharedContent.col.id}`)).send({ name: 'Renamed' })).status).toBe(200);
-    expect((await asViewer(request(app).delete('/api/share/sharedlink01'))).status).toBe(200);
+    expect((await asViewer(request(app).delete('/api/share/sharedlink0000000001'))).status).toBe(200);
     expect((await SqlWorkspaceInviteLink.findByPk(inviteLink.id))!.revokedAt).not.toBeNull();
 
     expect(await members(foreign.id)).toEqual([{ userId: stranger.id, role: 'owner' }]);
