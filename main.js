@@ -105,6 +105,24 @@ function readConfig() {
 // never hides existing data.
 const DB_FILE_NAME = 'reqSpace.sqlite';
 
+// The embedded server needs JWT_SECRET (session cookie) and CERT_ENCRYPTION_KEY (secrets sealed in
+// the database). The desktop app creates them once and keeps them next to the database file, so
+// they travel with it. Losing this file makes already-sealed secret values unreadable.
+const KEYS_FILE_NAME = 'reqSpace.keys.json';
+
+function loadServerKeys(dbDir) {
+  const file = path.join(dbDir, KEYS_FILE_NAME);
+  try {
+    const k = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (k.jwtSecret && /^[0-9a-fA-F]{64}$/.test(k.certKey || '')) return k;
+  } catch { /* missing or unreadable: create below */ }
+  const crypto = require('crypto');
+  const keys = { jwtSecret: crypto.randomBytes(32).toString('hex'), certKey: crypto.randomBytes(32).toString('hex') };
+  fs.mkdirSync(dbDir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(keys, null, 2), { mode: 0o600 });
+  return keys;
+}
+
 function isWritableDir(dir) {
   try {
     fs.mkdirSync(dir, { recursive: true });
@@ -144,7 +162,9 @@ function startLocalServer(onReady) {
     return;
   }
 
-  const sqliteDbPath = path.join(resolveDbDir(readConfig()), DB_FILE_NAME);
+  const dbDir = resolveDbDir(readConfig());
+  const sqliteDbPath = path.join(dbDir, DB_FILE_NAME);
+  const keys = loadServerKeys(dbDir);
   const serverEntry = path.join(process.resourcesPath, 'server', 'dist', 'index.js');
 
   console.log('Starting local server:', serverEntry);
@@ -163,6 +183,8 @@ function startLocalServer(onReady) {
       NODE_ENV: 'production',
       CLIENT_DIST_PATH: path.join(process.resourcesPath, 'client', 'dist'),
       DB_STORAGE_PATH: sqliteDbPath,
+      JWT_SECRET: keys.jwtSecret,
+      CERT_ENCRYPTION_KEY: keys.certKey,
     },
   });
 
@@ -282,6 +304,10 @@ async function changeDbFolder() {
   if (serverProcess) { serverProcess.kill(); serverProcess = null; }
   try {
     if (!fs.existsSync(to) && fs.existsSync(from)) fs.copyFileSync(from, to);
+    // The keys that seal the secrets in the database move with it.
+    const keysFrom = path.join(path.dirname(from), KEYS_FILE_NAME);
+    const keysTo = path.join(path.dirname(to), KEYS_FILE_NAME);
+    if (!fs.existsSync(keysTo) && fs.existsSync(keysFrom)) fs.copyFileSync(keysFrom, keysTo);
   } catch (e) {
     dialog.showErrorBox('reqSpace', 'Could not copy the database: ' + e.message);
     app.relaunch(); app.exit(0);
