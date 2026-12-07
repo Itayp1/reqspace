@@ -38,6 +38,7 @@ import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { HistoryRepository } from '../repositories/HistoryRepository';
 import { AuditLogRepository } from '../repositories/AuditLogRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
+import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
 
 beforeAll(async () => {
   sq = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
@@ -521,5 +522,31 @@ describe('SystemConfigRepository (SQL)', () => {
     await SystemConfigRepository.ensure();
     const cfg = await SystemConfigRepository.getConfig();
     expect(cfg).not.toBeNull();
+  });
+});
+
+describe('AccessTokenRepository (SQL)', () => {
+  const owner = uuidv4();
+
+  it('stores only the hash, finds by token, and lists active tokens without the value', async () => {
+    const { token, row } = await AccessTokenRepository.create(owner, 'agent', 7);
+    expect(row.tokenHash).not.toContain(token);
+    expect(row.tokenHash).toHaveLength(64);
+    expect((await AccessTokenRepository.findByToken(token))!.id).toBe(row.id);
+    expect(await AccessTokenRepository.findByToken(token + 'x')).toBeNull();
+    expect((await AccessTokenRepository.listActive(owner)).map(t => t.id)).toContain(row.id);
+  });
+
+  it('revokes only for the owner, and revokeAllForUser revokes every active token', async () => {
+    const a = await AccessTokenRepository.create(owner, 'a', 30);
+    const b = await AccessTokenRepository.create(owner, 'b', 30);
+    expect(await AccessTokenRepository.revoke(uuidv4(), a.row.id)).toBe(false);
+    expect(await AccessTokenRepository.revoke(owner, a.row.id)).toBe(true);
+    expect(await AccessTokenRepository.revoke(owner, a.row.id)).toBe(false);
+    await AccessTokenRepository.revokeAllForUser(owner, 'password_changed');
+    const reloaded = await AccessTokenRepository.findByToken(b.token);
+    expect(reloaded!.revokedAt).not.toBeNull();
+    expect(reloaded!.revokedReason).toBe('password_changed');
+    expect(await AccessTokenRepository.countActive(owner)).toBe(0);
   });
 });

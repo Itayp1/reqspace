@@ -14,6 +14,7 @@ import {
   SqlWorkspaceInvite,
   SqlWorkspaceInviteLink,
   SqlCollectionFork,
+  SqlAccessToken,
 } from '../db/sql-models';
 import { getSequelize } from '../db/sequelize';
 import { CascadeRepository } from './CascadeRepository';
@@ -309,6 +310,7 @@ export async function deleteUserAccount(userId: string, adminId: string, choices
     // Pending invites to this address would otherwise be redeemed by whoever registers it next.
     if (user) await SqlWorkspaceInvite.destroy({ where: { email: user.email.toLowerCase() }, transaction });
 
+    await SqlAccessToken.destroy({ where: { userId }, transaction });
     await SqlHistory.destroy({ where: { userId }, transaction });
     await SqlLocalVariable.destroy({ where: { userId }, transaction });
     await SqlUserProfileVariable.destroy({ where: { userId }, transaction });

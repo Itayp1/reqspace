@@ -259,6 +259,18 @@ export class SqlWorkspaceInviteLink extends Model {
   declare createdAt: Date;
 }
 
+export class SqlAccessToken extends Model {
+  declare id: string;
+  declare userId: string;
+  declare name: string;
+  declare tokenHash: string;
+  declare expiresAt: Date;
+  declare revokedAt: Date | null;
+  declare revokedReason: string | null;
+  declare lastUsedAt: Date | null;
+  declare createdAt: Date;
+}
+
 export class SqlFpError extends Model {
   declare id: string;
   declare source: string;
@@ -506,6 +518,18 @@ export function initSqlModels() {
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
   }, { sequelize: sq, tableName: 'workspace_invite_links', timestamps: true, updatedAt: false,
     indexes: [{ fields: ['workspaceId'] }] });
+
+  SqlAccessToken.init({
+    id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
+    userId: { type: DataTypes.STRING(36), allowNull: false },
+    name: { type: DataTypes.STRING(100), allowNull: false },
+    tokenHash: { type: DataTypes.STRING(64), allowNull: false, unique: true },
+    expiresAt: { type: DataTypes.DATE, allowNull: false },
+    revokedAt: { type: DataTypes.DATE, allowNull: true },
+    revokedReason: { type: DataTypes.STRING(40), allowNull: true },
+    lastUsedAt: { type: DataTypes.DATE, allowNull: true },
+  }, { sequelize: sq, tableName: 'access_tokens', timestamps: true, updatedAt: false,
+    indexes: [{ fields: ['userId'] }] });
 }
 
 

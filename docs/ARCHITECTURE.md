@@ -20,6 +20,13 @@ Standing principles. The concrete work they imply is in [`TODO.md`](TODO.md).
 6. **SQL is first-class.** All DB access goes through repositories.
 7. **The database is a test-matrix axis.** Anything that touches persistence is expected to run against
    every supported backend.
+8. **Access tokens (agents) are opaque and act as their creator.** `authenticate` (`server/src/middleware/auth.ts`) accepts
+   `Authorization: Bearer <access token>` after the `--offline` branch (which signs in the local user and never reads the header) and before the cookie check: the token is looked up by its SHA-256 (`access_tokens`,
+   `AccessTokenRepository`), must be neither revoked nor expired, and its owner must be active, not a super admin and not
+   awaiting a forced password change; then `req.user` is the owner, so permissions are the owner's live ones (no scopes) and no
+   cookie is set. `tokenVersion` is not used (logout bumps it too); `POST /api/auth/change-password` revokes every active
+   token of the user explicitly, as a separate step after the password is saved (not in one transaction). Token management (`/api/auth/access-tokens`), logout and change-password refuse a request that
+   itself used a token.
 
 ## 📈 Scalability Targets
 

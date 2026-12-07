@@ -8,6 +8,7 @@ import crypto from 'crypto';
 import { UserRepository } from '../repositories/UserRepository';
 import { SystemConfigRepository, getServerSettings } from '../repositories/SystemConfigRepository';
 import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, createPersonalWorkspace, isOfflineMode, cookieSecure } from '../middleware/auth';
+import { AccessTokenRepository, MAX_ACTIVE_TOKENS_PER_USER } from '../repositories/AccessTokenRepository';
 import { logAudit } from '../repositories/AuditLogRepository';
 import { rateLimit } from '../middleware/rateLimit';
 import { noteRouteError } from '../utils/errorReporter';
@@ -204,6 +205,7 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
 
 // ── POST /api/auth/logout ───────────────────────────────────────────────────
 router.post('/logout', validate(require('zod').z.any()), authenticate, async (req: AuthRequest, res: Response) => {
+  if (req.authVia === 'token') return res.status(403).json({ message: 'Not available with an access token', code: 'TOKEN_NOT_ALLOWED' });
   const user = req.user!;
   // Bump tokenVersion so any previously issued JWT is rejected on next use
   // (A4.2 — stolen tokens stop working immediately after logout).
@@ -285,6 +287,7 @@ router.post('/setup', validate(schemas.setupSchema), registerLimiter, async (req
 
 // ── POST /api/auth/change-password ──────────────────────────────────────────
 router.post('/change-password', validate(schemas.changePasswordSchema), authenticate, async (req: AuthRequest, res: Response) => {
+  if (req.authVia === 'token') return res.status(403).json({ message: 'Not available with an access token', code: 'TOKEN_NOT_ALLOWED' });
   const { newPassword, currentPassword } = req.body;
   if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 8) {
     return res.status(400).json({ message: 'Password must be at least 8 characters' });
@@ -314,6 +317,8 @@ router.post('/change-password', validate(schemas.changePasswordSchema), authenti
     // (A5.8 — password change revokes other active sessions).
     tokenVersion: newTokenVersion,
   } as any);
+  // Access tokens are revoked explicitly: tokenVersion is bumped by logout too, which must not touch them.
+  await AccessTokenRepository.revokeAllForUser(String(user._id), 'password_changed');
   // Keep the session that made the change alive with a token for the new version.
   const cfg = await SystemConfigRepository.getConfig();
   const ttlDays = cfg?.auth.jwtTtlDays ?? 7;
@@ -322,6 +327,37 @@ router.post('/change-password', validate(schemas.changePasswordSchema), authenti
   res.on('finish', () => { closeUserTransports(String(user._id)).catch(() => {}); });
   await logAudit(user._id as any, 'auth.change_password', { details: { forced: !!user.mustChangePassword } });
   return res.json({ message: 'Password changed successfully' });
+});
+
+// ── Access tokens (agents): managed only from a cookie session ────────────────
+function cookieSessionOnly(req: AuthRequest, res: Response, next: () => void) {
+  if (req.authVia === 'token') return res.status(403).json({ message: 'Access tokens are managed from a signed-in session', code: 'TOKEN_NOT_ALLOWED' });
+  next();
+}
+const tokenView = (t: any) => ({ id: t.id, name: t.name, createdAt: t.createdAt, expiresAt: t.expiresAt, lastUsedAt: t.lastUsedAt });
+
+router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
+  const user = req.user!;
+  if (user.isSuperAdmin) return res.status(403).json({ message: 'Access tokens cannot be used by super admins', code: 'TOKEN_SUPERADMIN_FORBIDDEN' });
+  if (await AccessTokenRepository.countActive(String(user._id)) >= MAX_ACTIVE_TOKENS_PER_USER) {
+    return res.status(409).json({ message: `At most ${MAX_ACTIVE_TOKENS_PER_USER} active access tokens`, code: 'TOKEN_LIMIT' });
+  }
+  const { token, row } = await AccessTokenRepository.create(String(user._id), req.body.name, req.body.expiresInDays);
+  await logAudit(user._id as any, 'auth.access_token.create', { ip: req.ip, details: { id: row.id, expiresInDays: req.body.expiresInDays } });
+  // The only time the value is shown.
+  return res.status(201).json({ ...tokenView(row), token });
+});
+
+router.get('/access-tokens', authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
+  const rows = await AccessTokenRepository.listActive(String(req.user!._id));
+  return res.json({ tokens: rows.map(tokenView) });
+});
+
+router.delete('/access-tokens/:id', authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
+  const ok = await AccessTokenRepository.revoke(String(req.user!._id), req.params.id);
+  if (!ok) return res.status(404).json({ message: 'Access token not found' });
+  await logAudit(req.user!._id as any, 'auth.access_token.revoke', { ip: req.ip, details: { id: req.params.id } });
+  return res.json({ message: 'Revoked' });
 });
 
 // ── GET /api/auth/state ────────────────────────────────────────────────────────

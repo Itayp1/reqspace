@@ -7,7 +7,7 @@ import { sign } from 'jsonwebtoken';
 import { app, _setDbStatusForTest } from '../index';
 import {
   SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlGlobalEnvironment,
-  SqlHistory, SqlSharedLink, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlAuditLog, initSqlModels,
+  SqlHistory, SqlSharedLink, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlAuditLog, SqlAccessToken, initSqlModels,
 } from '../db/sql-models';
 import { getSequelize, initSequelize } from '../db/sequelize';
 import { getJwtSecret } from '../utils/secrets';
@@ -269,5 +269,16 @@ describe('deleting a user', () => {
     const w = (await SqlWorkspace.findByPk(sharedPersonal.id))!;
     expect(w.ownerId).toBe(other.id);
     expect(!!w.isPersonal).toBe(false);
+  });
+
+  it('removes the access tokens of the deleted user and keeps everyone else\'s', async () => {
+    const u = await newUser('Tokened');
+    const other = await newUser('Other');
+    const mk = (userId: string) => SqlAccessToken.create({ userId, name: 't', tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 3600_000) });
+    const mine = await mk(u.id);
+    const theirs = await mk(other.id);
+    expect((await del(u)).status).toBe(200);
+    expect(await SqlAccessToken.findByPk(mine.id)).toBeNull();
+    expect(await SqlAccessToken.findByPk(theirs.id)).not.toBeNull();
   });
 });

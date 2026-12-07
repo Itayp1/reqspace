@@ -6,7 +6,8 @@ import { useSettingsStore, isValidProxyUrl } from '../../store/settingsStore';
 import { isExtensionInstalled } from '../../transport';
 import { DEFAULT_SHORTCUTS, validateShortcut, normalizeShortcut } from '../../utils/shortcuts';
 import type { ShortcutName } from '../../utils/shortcuts';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { AccessTokensTab } from './AccessTokensTab';
 import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
 import { useToastStore } from '../../store/toastStore';
@@ -157,8 +158,21 @@ function ClientCertificatesManager() {
 }
 
 export default function GlobalSettingsModal({ onClose }: { onClose: () => void }) {
-  useEscape(onClose);
+  // While a new access token value is on screen it can't be closed away: it is shown only once.
+  const [tokenShown, setTokenShown] = useState(false);
+  useEscape(() => { if (!tokenShown) onClose(); });
   const { settings, updateSettings } = useSettingsStore();
+  // Super admins can't use access tokens (server rejects them), so they get no tab.
+  const canUseTokens = !useAuthStore(state => state.user?.isSuperAdmin);
+  const [tab, setTab] = useState<'general' | 'tokens'>('general');
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const tabs = (canUseTokens ? ['general', 'tokens'] : ['general']) as Array<'general' | 'tokens'>;
+  const onTabKey = (e: React.KeyboardEvent) => {
+    if (tokenShown || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
+    const next = tabs[(tabs.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+    setTab(next);
+    tabRefs.current[next]?.focus();
+  };
   const proxyUrlInvalid = settings.proxyEnabled && !isValidProxyUrl(settings.proxyUrl || '');
 
   return (
@@ -166,10 +180,30 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
       <div className="bg-background rounded-lg shadow-xl w-[500px] max-h-[min(640px,90vh)] max-w-[95vw] flex flex-col border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <h2 className="text-lg font-bold">Global Settings</h2>
-          <button data-testid="global-settings-close-btn" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          <button data-testid="global-settings-close-btn" onClick={onClose} disabled={tokenShown} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        {canUseTokens && (
+          <div role="tablist" aria-label="Settings sections" onKeyDown={onTabKey} className="flex gap-1 px-4 pt-2 border-b border-border">
+            {tabs.map(t => (
+              <button key={t} type="button" role="tab" id={`settings-tab-${t}`} data-testid={`settings-tab-${t}`} aria-selected={tab === t}
+                aria-controls={`settings-panel-${t}`} tabIndex={tab === t ? 0 : -1} disabled={tokenShown && tab !== t}
+                ref={el => { tabRefs.current[t] = el; }} onClick={() => setTab(t)}
+                className={`px-3 py-1.5 text-sm border-b-2 ${tab === t ? 'border-primary font-medium' : 'border-transparent text-text-muted hover:text-text'}`}>
+                {t === 'general' ? 'General' : 'Access tokens'}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {canUseTokens && tab === 'tokens' && (
+          <div role="tabpanel" id="settings-panel-tokens" aria-labelledby="settings-tab-tokens" className="flex-1 overflow-y-auto p-6">
+            <AccessTokensTab onReveal={setTokenShown} />
+          </div>
+        )}
+
+        {(!canUseTokens || tab === 'general') && (
+        <div role={canUseTokens ? 'tabpanel' : undefined} id="settings-panel-general" aria-labelledby={canUseTokens ? 'settings-tab-general' : undefined} className="flex-1 overflow-y-auto p-6 space-y-6">
           <p className="text-xs text-text-muted -mt-2">Changes are saved automatically.</p>
           
           <div>
@@ -377,6 +411,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
           </div>
 
         </div>
+        )}
       </div>
     </ModalOverlay>
   );
