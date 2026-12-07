@@ -177,7 +177,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
 
   return (
     <ModalOverlay role="dialog" aria-modal="true" aria-label="Global Settings">
-      <div className="bg-background rounded-lg shadow-xl w-[500px] max-h-[min(640px,90vh)] max-w-[95vw] flex flex-col border border-border">
+      <div className="bg-background rounded-lg shadow-xl w-[500px] h-[min(640px,90vh)] max-w-[95vw] flex flex-col border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <h2 className="text-lg font-bold">Global Settings</h2>
           <button data-testid="global-settings-close-btn" onClick={onClose} disabled={tokenShown} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>

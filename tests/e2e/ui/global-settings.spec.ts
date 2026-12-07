@@ -295,6 +295,24 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await expect(page.getByTestId('tokens-empty')).toBeVisible();
   });
 
+  test('[UI-TOKENS-DESIGN] switching settings tabs does not move the tab bar; token dates have no seconds', async ({ page }) => {
+    await registerUser(page, 'tokdesign');
+    await page.getByTestId('settings-btn').click();
+    const tablist = page.getByRole('tablist', { name: 'Settings sections' });
+    const before = (await tablist.boundingBox())!;
+    await page.getByTestId('settings-tab-tokens').click();
+    await expect(page.getByTestId('tokens-empty')).toBeVisible();
+    // The shorter tab must not re-centre the dialog, which would slide the tabs away from the pointer
+    expect((await tablist.boundingBox())!.y).toBe(before.y);
+
+    await page.getByTestId('token-name-input').fill('dates');
+    await page.getByTestId('token-create-btn').click();
+    await page.getByTestId('token-saved-btn').click();
+    const created = page.getByTestId('token-row').locator('td').nth(1);
+    await expect(created).not.toHaveText('');
+    await expect(created).not.toHaveText(/\d:\d\d:\d\d/);
+  });
+
   test.describe('list load failure', () => {
     test.use({ allowFpErrors: [/status code 500/] });
     test('Access tokens tab shows an error with retry when the list cannot load', async ({ page }) => {

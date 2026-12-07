@@ -6,7 +6,7 @@ import { ConfirmModal } from './ConfirmModal';
 
 interface TokenRow { id: string; name: string; createdAt: string; expiresAt: string; lastUsedAt: string | null }
 const DAYS = [7, 30, 90] as const;
-const fmt = (d: string | null) => (d ? new Date(d).toLocaleString() : 'Never');
+const fmt = (d: string | null) => (d ? new Date(d).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never');
 
 /** Agent access tokens. `onReveal(true)` while a new token value is on screen, so the parent can block closing. */
 export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => void }) {
