@@ -389,4 +389,51 @@ test.describe('Access tokens (agents)', () => {
     expect((await denied.json()).code).toBe('TOKEN_SUPERADMIN_FORBIDDEN');
     expect((await agent.get('/api/auth/me')).status()).toBe(403);
   });
+
+  test('[API-DOCS] /api/openapi.json documents the user API with the zod body schemas; /api/docs serves Swagger UI', async () => {
+    const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
+    const u = await makeUser('docs');
+    const anon = await pwRequest.newContext({ baseURL: API_URL });
+    expect((await anon.get('/api/openapi.json')).status()).toBe(401);
+
+    const t = await mint(u.ctx);
+    const res = await (await bearer(t.token)).get('/api/openapi.json');
+    expect(res.status()).toBe(200);
+    const spec = await res.json();
+    expect(spec.openapi).toMatch(/^3\.1/);
+    expect(spec.components.securitySchemes.bearerAuth).toMatchObject({ type: 'http', scheme: 'bearer' });
+    const put = spec.paths['/api/requests/{id}']?.put;
+    expect(put?.parameters?.[0]).toMatchObject({ name: 'id', in: 'path', required: true });
+    expect(Object.keys(put?.requestBody?.content['application/json'].schema.properties ?? {})).toEqual(expect.arrayContaining(['url', 'headers', 'body']));
+    expect(spec.paths['/api/environments/{id}']?.put).toBeTruthy();
+    expect(spec.paths['/api/workspaces/{workspaceId}/collections']?.post).toBeTruthy();
+    // only what a regular user can do: no admin and no auth/session routes
+    expect(Object.keys(spec.paths).filter((p) => p.startsWith('/api/admin') || p.startsWith('/api/auth'))).toEqual([]);
+
+    const docs = await anon.get('/api/docs/');
+    expect(docs.status()).toBe(200);
+    expect(await docs.text()).toContain('swagger-ui');
+  });
+
+  test('[API-DOCS] an agent with a token edits a request and an environment variable through the documented API', async () => {
+    const { makeUser, makeWorkspace } = await import('../workspaces-rbac-share/invite-helpers');
+    const u = await makeUser('docsedit');
+    const ws = await makeWorkspace(u.ctx);
+    const agent = await bearer((await mint(u.ctx)).token);
+    const col = await agent.post(`/api/workspaces/${ws}/collections`, { data: { name: 'Agent col' } });
+    expect(col.status()).toBe(201);
+    const colId = (await col.json())._id;
+    const req = await agent.post(`/api/collections/${colId}/requests`, { data: { name: 'r', method: 'GET', url: 'https://example.com/a' } });
+    expect(req.status()).toBe(201);
+    const reqId = (await req.json())._id;
+    expect((await agent.put(`/api/requests/${reqId}`, { data: { method: 'POST', url: '{{base}}/b', headers: [{ key: 'X-A', value: '1', enabled: true }] } })).ok()).toBeTruthy();
+    expect(await (await agent.get(`/api/requests/${reqId}`)).json()).toMatchObject({ method: 'POST', url: '{{base}}/b' });
+
+    const env = await agent.post(`/api/workspaces/${ws}/environments`, { data: { name: 'dev', variables: [{ key: 'base', value: 'https://example.com', enabled: true }] } });
+    expect(env.status()).toBe(201);
+    const envId = (await env.json())._id;
+    expect((await agent.put(`/api/environments/${envId}`, { data: { variables: [{ key: 'base', value: 'https://api.example.com', enabled: true }] } })).ok()).toBeTruthy();
+    const envs = await (await agent.get(`/api/workspaces/${ws}/environments`)).json();
+    expect(JSON.stringify(envs)).toContain('https://api.example.com');
+  });
 });

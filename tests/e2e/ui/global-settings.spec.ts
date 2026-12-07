@@ -258,6 +258,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await page.keyboard.press('ArrowRight');
     await expect(page.getByTestId('settings-tab-tokens')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('tokens-empty')).toBeVisible();
+    await expect(page.getByTestId('api-docs-link')).toHaveAttribute('href', '/api/docs/');
 
     // A name is required
     await page.getByTestId('token-create-btn').click();

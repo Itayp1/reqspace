@@ -27,6 +27,11 @@ Standing principles. The concrete work they imply is in [`TODO.md`](TODO.md).
    cookie is set. `tokenVersion` is not used (logout bumps it too); `POST /api/auth/change-password` revokes every active
    token of the user explicitly, as a separate step after the password is saved (not in one transaction). Token management (`/api/auth/access-tokens`), logout and change-password refuse a request that
    itself used a token.
+9. **The API docs are generated from the routers.** `validate()` keeps its zod schema on the middleware, and
+   `buildOpenApi` (`server/src/utils/openapi.ts`) walks the user routers mounted in `index.ts` (not auth, admin, bootstrap
+   or errors) into OpenAPI 3.1, with request bodies from `z.toJSONSchema`. `GET /api/openapi.json` needs a sign-in or a
+   token; Swagger UI (`swagger-ui-dist`) is served at `/api/docs/`, mounted before the `/api` routers whose
+   `router.use(authenticate)` would answer 401 for it. The server never sends a user's saved request.
 
 ## 📈 Scalability Targets
 

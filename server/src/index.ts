@@ -34,6 +34,8 @@ import { SystemConfigRepository, getServerSettings } from './repositories/System
 import { UserRepository } from './repositories/UserRepository';
 import { SqlWorkspace } from './db/sql-models';
 import { getUserWorkspaceRole } from './middleware/rbac';
+import { authenticate } from './middleware/auth';
+import { buildOpenApi } from './utils/openapi';
 import { checkEnvSecrets, getJwtSecret, warnMissingSecrets } from './utils/secrets';
 import { sealPendingSecrets } from './utils/sealAtRest';
 import bootstrapRouter from './routes/bootstrap';
@@ -367,6 +369,21 @@ app.use('/api', (req, res, next) =>
 // far under this; it exists to catch automated abuse, not to throttle real usage.
 const readLimiter = rateLimit({ windowMs: 60_000, max: () => getServerSettings().rateLimit.readMax, message: 'Too many requests - please slow down.' });
 app.use('/api', (req, res, next) => (req.method === 'GET' ? readLimiter(req, res, next) : next()));
+// API docs for agents with an access token: the user API only (no auth/session, no admin), built from the routers.
+// Mounted before the '/api' routers, whose router.use(authenticate) would otherwise answer 401 for the public Swagger UI.
+let openApiDoc: object | undefined;
+app.get('/api/openapi.json', authenticate, (_req, res) => {
+  openApiDoc ??= buildOpenApi([
+    ['/api/workspaces', workspacesRouter], ['/api/invite-links', inviteLinksRouter], ['/api/share', shareRouter],
+    ['/api', collectionsRouter], ['/api', environmentsRouter], ['/api', historyRouter], ['/api', importExportRouter],
+    ['/api/user-profile-variables', userProfileVariablesRouter], ['/api', forksRouter], ['/api/users', usersRouter],
+  ], '1.0.0');
+  res.json(openApiDoc);
+});
+app.get('/api/docs/swagger-initializer.js', (_req, res) => {
+  res.type('application/javascript').send("window.onload = () => { window.ui = SwaggerUIBundle({ url: '/api/openapi.json', dom_id: '#swagger-ui', persistAuthorization: false }); };");
+});
+app.use('/api/docs', express.static(require('swagger-ui-dist').getAbsoluteFSPath(), { index: 'index.html' }));
 app.use('/api/auth', authRouter);
 app.use('/api/bootstrap', bootstrapRouter);
 app.use('/api/workspaces', workspacesRouter);

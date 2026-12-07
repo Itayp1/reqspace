@@ -3,7 +3,9 @@ import { z, ZodTypeAny } from 'zod';
 import { noteRouteError } from '../utils/errorReporter';
 
 export function validate(schema: ZodTypeAny): RequestHandler {
-  return function validateMiddleware(req: Request, res: Response, next: NextFunction) {
+  // the schema stays readable on the middleware for the OpenAPI document (utils/openapi.ts)
+  return Object.assign(validateMiddleware, { schema });
+  function validateMiddleware(req: Request, res: Response, next: NextFunction) {
     try {
       // only strict() if it's an object schema, else just parse
       const isObject = schema instanceof z.ZodObject;
@@ -22,5 +24,5 @@ export function validate(schema: ZodTypeAny): RequestHandler {
       noteRouteError(res, err);
       return res.status(500).json({ message: 'Validation error', error: err.message });
     }
-  };
+  }
 }
