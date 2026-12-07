@@ -5,11 +5,14 @@ import { SystemConfigRepository, getServerSettings } from '../repositories/Syste
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { getJwtSecret } from '../utils/secrets';
 import { workspaceRoleCache } from '../utils/cache';
+import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
 
 export type AuthUser = IUserRecord;
 
 export interface AuthRequest extends Request {
   user?: AuthUser;
+  /** Set to 'token' when the request was authenticated by an access token (Bearer) rather than the session cookie. */
+  authVia?: 'token';
   // Route params are always single strings for our routes. The installed
   // express types widen these to `string | string[]`; narrow them here so the
   // (strictly-typed) repositories can be called with `req.params.x` directly.
@@ -149,6 +152,25 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
       if (user.status !== 'active') return res.status(403).json({ message: 'Account suspended' });
       setCookieToken(res, signToken(String(user._id), ttlDays, user.tokenVersion ?? 0), ttlDays);
       req.user = user;
+      return next();
+    }
+
+    // ── Access token (Authorization: Bearer) ────────────────────────────────
+    // Same live permissions as the creator's session (no scopes). No cookie is issued or refreshed.
+    const authz = req.headers?.authorization;
+    if (typeof authz === 'string' && /^Bearer\s/i.test(authz)) {
+      const bad = (status: number, code: string, message: string) => res.status(status).json({ message, code });
+      const row = await AccessTokenRepository.findByToken(authz.replace(/^Bearer\s+/i, '').trim());
+      if (!row) return bad(401, 'TOKEN_INVALID', 'Invalid access token');
+      if (row.revokedAt) return bad(401, 'TOKEN_REVOKED', 'Access token was revoked');
+      if (new Date(row.expiresAt).getTime() <= Date.now()) return bad(401, 'TOKEN_EXPIRED', 'Access token expired');
+      const tokenUser = await UserRepository.findById(String(row.userId));
+      if (!tokenUser || tokenUser.status !== 'active') return bad(401, 'TOKEN_INVALID', 'User not found or suspended');
+      if (tokenUser.isSuperAdmin) return bad(403, 'TOKEN_SUPERADMIN_FORBIDDEN', 'Access tokens cannot be used by super admins');
+      if (tokenUser.mustChangePassword) return bad(403, 'PASSWORD_CHANGE_REQUIRED', 'Password change required');
+      await AccessTokenRepository.touch(row).catch(() => {});
+      req.user = tokenUser;
+      req.authVia = 'token';
       return next();
     }
 

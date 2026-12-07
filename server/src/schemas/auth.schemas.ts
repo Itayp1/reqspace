@@ -79,3 +79,8 @@ export const addCertificateSchema = z.object({
   key: z.string(),
   passphrase: z.string().optional()
 }).strict();
+
+export const createAccessTokenSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  expiresInDays: z.union([z.literal(7), z.literal(30), z.literal(90)]),
+});

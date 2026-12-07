@@ -294,3 +294,99 @@ test.describe('Email-verified registration (SMTP configured)', () => {
     expect(mails.slice(sent).some((m) => tokenFrom(m))).toBe(false);
   });
 });
+
+test.describe('Access tokens (agents)', () => {
+  test.use({ allowFpErrors: [/server-auth|status code 40[0139]/] });
+
+  async function bearer(token: string) {
+    return pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { Authorization: `Bearer ${token}`, 'X-Forwarded-For': `10.251.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` } });
+  }
+  async function mint(ctx: APIRequestContext, name = 'agent', expiresInDays = 7) {
+    const res = await ctx.post('/api/auth/access-tokens', { data: { name, expiresInDays } });
+    expect(res.status()).toBe(201);
+    return (await res.json()) as { id: string; token: string; name: string; expiresAt: string };
+  }
+
+  test('a valid token reaches /api/auth/me; the list never shows the value; revoke works', async () => {
+    const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
+    const u = await makeUser('tok');
+    const t = await mint(u.ctx, 'my agent');
+    const agent = await bearer(t.token);
+    const me = await agent.get('/api/auth/me');
+    expect(me.status()).toBe(200);
+    expect((await me.json()).user?.email ?? (await me.json()).email).toBe(u.email);
+
+    const list = await (await u.ctx.get('/api/auth/access-tokens')).json();
+    expect(list.tokens).toHaveLength(1);
+    expect(JSON.stringify(list)).not.toContain(t.token);
+    expect(list.tokens[0]).toMatchObject({ id: t.id, name: 'my agent' });
+
+    expect((await u.ctx.delete(`/api/auth/access-tokens/${t.id}`)).status()).toBe(200);
+    const after = await agent.get('/api/auth/me');
+    expect(after.status()).toBe(401);
+    expect((await after.json()).code).toBe('TOKEN_REVOKED');
+    expect(((await (await u.ctx.get('/api/auth/access-tokens')).json()).tokens)).toHaveLength(0);
+  });
+
+  test('unknown token is TOKEN_INVALID; only 7/30/90 days and a name are accepted', async () => {
+    const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
+    const u = await makeUser('tokv');
+    const bad = await (await bearer('rqs_nope')).get('/api/auth/me');
+    expect(bad.status()).toBe(401);
+    expect((await bad.json()).code).toBe('TOKEN_INVALID');
+    expect((await u.ctx.post('/api/auth/access-tokens', { data: { name: 'x', expiresInDays: 365 } })).status()).toBe(400);
+    expect((await u.ctx.post('/api/auth/access-tokens', { data: { name: '', expiresInDays: 7 } })).status()).toBe(400);
+    expect((await u.ctx.post('/api/auth/access-tokens', { data: { expiresInDays: 7 } })).status()).toBe(400);
+  });
+
+  test('logout does not touch tokens; a password change revokes them', async () => {
+    const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
+    const u = await makeUser('tokpw');
+    const t = await mint(u.ctx);
+    const agent = await bearer(t.token);
+    expect((await u.ctx.post('/api/auth/logout', { data: {} })).ok()).toBeTruthy();
+    expect((await agent.get('/api/auth/me')).status()).toBe(200);
+
+    const again = await apiAs(u.email);
+    expect((await again.post('/api/auth/change-password', { data: { currentPassword: 'password123', newPassword: 'another-pass-99' } })).ok()).toBeTruthy();
+    const res = await agent.get('/api/auth/me');
+    expect(res.status()).toBe(401);
+    expect((await res.json()).code).toBe('TOKEN_REVOKED');
+  });
+
+  test('a token cannot manage tokens, log out or change the password; others\' tokens cannot be revoked', async () => {
+    const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
+    const a = await makeUser('toka');
+    const b = await makeUser('tokb');
+    const ta = await mint(a.ctx);
+    const tb = await mint(b.ctx);
+    const agent = await bearer(ta.token);
+    expect((await agent.post('/api/auth/access-tokens', { data: { name: 'x', expiresInDays: 7 } })).status()).toBe(403);
+    expect((await agent.get('/api/auth/access-tokens')).status()).toBe(403);
+    expect((await agent.delete(`/api/auth/access-tokens/${ta.id}`)).status()).toBe(403);
+    expect((await agent.post('/api/auth/logout', { data: {} })).status()).toBe(403);
+    expect((await agent.post('/api/auth/change-password', { data: { currentPassword: 'password123', newPassword: 'another-pass-99' } })).status()).toBe(403);
+    expect((await agent.get('/api/auth/me')).status()).toBe(200);
+    expect((await a.ctx.delete(`/api/auth/access-tokens/${tb.id}`)).status()).toBe(404);
+    expect((await (await bearer(tb.token)).get('/api/auth/me')).status()).toBe(200);
+  });
+
+  test('a suspended user\'s token is rejected; super admins cannot mint or use tokens', async () => {
+    const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
+    const u = await makeUser('toks');
+    const t = await mint(u.ctx);
+    const agent = await bearer(t.token);
+    const admin = await apiAsAdmin();
+    expect((await admin.post(`/api/admin/users/${u.id}/suspend`, { data: { suspended: true } })).ok()).toBeTruthy();
+    expect((await agent.get('/api/auth/me')).status()).toBe(401);
+    expect((await admin.post(`/api/admin/users/${u.id}/suspend`, { data: { suspended: false } })).ok()).toBeTruthy();
+    expect((await agent.get('/api/auth/me')).status()).toBe(200);
+
+    expect((await admin.post('/api/auth/access-tokens', { data: { name: 'x', expiresInDays: 7 } })).status()).toBe(403);
+    expect((await admin.post(`/api/admin/users/${u.id}/promote`, { data: {} })).ok()).toBeTruthy();
+    const denied = await agent.get('/api/admin/config');
+    expect(denied.status()).toBe(403);
+    expect((await denied.json()).code).toBe('TOKEN_SUPERADMIN_FORBIDDEN');
+    expect((await agent.get('/api/auth/me')).status()).toBe(403);
+  });
+});
