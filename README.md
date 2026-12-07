@@ -233,6 +233,12 @@ PowerShell, which skips the browser download warning:
 irm https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Setup.exe -OutFile $env:TEMP\reqSpace-Setup.exe; & $env:TEMP\reqSpace-Setup.exe
 ```
 
+**macOS (Apple Silicon):** download [reqSpace-Mac-arm64.dmg](https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Mac-arm64.dmg),
+open it and drag reqSpace to Applications. The app is not signed or notarized yet, so the first time macOS blocks it:
+right-click the app and choose *Open*, or allow it under *System Settings → Privacy & Security → Open Anyway*.
+In offline mode the database and its keys (`reqSpace.sqlite`, `reqSpace.keys.json`) are in
+`~/Library/Application Support/reqspace/reqspace/` unless you pick another folder; the keys file must stay next to the database.
+
 The app updates itself from new releases. A release is published when `version` in `package.json` becomes a new `X.Y.0`
 (major or minor); patch bumps do not build the desktop app.
 
