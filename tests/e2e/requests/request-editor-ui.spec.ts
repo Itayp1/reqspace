@@ -32,6 +32,26 @@ test.describe('request editor UX', () => {
     await expect(page.getByTestId('new-connection-btn')).toHaveText('Connection');
   });
 
+  test('[UI-TAB-FOCUS-CLIP] the focus mark of a request section tab is not cut off by the scrolling tab row', async ({ page }) => {
+    expect(page.viewportSize()!.width).toBeGreaterThanOrEqual(1024);
+    for (const id of ['req-tab-params', 'req-tab-headers']) {
+      await page.getByTestId(id).click();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab'); // keyboard focus, so :focus-visible applies
+      const box = await page.getByTestId(id).evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const out = cs.outlineStyle === 'none' ? 0 : parseFloat(cs.outlineWidth) + parseFloat(cs.outlineOffset);
+        const r = el.getBoundingClientRect();
+        const row = el.closest('[role="tablist"]')!.getBoundingClientRect();
+        return { focused: el.matches(':focus-visible'), top: r.top - out - row.top, bottom: row.bottom - (r.bottom + out) };
+      });
+      expect(box.focused).toBe(true);
+      // The row scrolls sideways, so it clips anything drawn outside it (overflow-x:auto makes overflow-y clip too)
+      expect(box.top, `${id}: focus mark starts above the tab row`).toBeGreaterThanOrEqual(0);
+      expect(box.bottom, `${id}: focus mark ends below the tab row`).toBeGreaterThanOrEqual(0);
+    }
+  });
+
   test('code generation languages wrap instead of scrolling sideways', async ({ page }) => {
     await page.getByTestId('codegen-btn').click();
     await expect(page.getByTestId('codegen-lang-csharp')).toBeInViewport();

@@ -87,7 +87,7 @@ export function RequestEditor() {
               role="tab"
               aria-selected={activeTab === tab}
               onClick={() => setActiveTab(tab)}
-              className={`whitespace-nowrap py-3 px-4 text-sm font-medium border-b-2 transition-colors flex items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 ${
+              className={`whitespace-nowrap py-3 px-4 text-sm font-medium border-b-2 transition-colors flex items-center gap-1.5 outline-none! focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 ${
                 activeTab === tab
                   ? 'border-primary text-primary-strong dark:text-primary'
                   : 'border-transparent text-text-muted hover:text-text hover:border-border'
