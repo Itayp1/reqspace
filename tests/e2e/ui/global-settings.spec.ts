@@ -246,4 +246,65 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await expect(page.locator('#followRedirects')).not.toBeChecked();
     await expect(page.locator('#verifySsl')).toBeChecked();
   });
+
+  test('Access tokens tab: create shows the value once, outside close is blocked, revoke goes through a confirm', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await registerUser(page, 'tokui');
+    await page.getByTestId('settings-btn').click();
+    const dialog = page.getByRole('dialog', { name: 'Global Settings' });
+
+    // Tabs are keyboard operable
+    await page.getByTestId('settings-tab-general').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByTestId('settings-tab-tokens')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('tokens-empty')).toBeVisible();
+
+    // A name is required
+    await page.getByTestId('token-create-btn').click();
+    await expect(page.getByTestId('token-error')).toHaveText('Name is required');
+
+    await page.getByTestId('token-name-input').fill('my agent');
+    await page.getByTestId('token-days-select').selectOption('90');
+    await page.getByTestId('token-create-btn').click();
+    const value = await page.getByTestId('token-value').inputValue();
+    expect(value).toMatch(/^rqs_/);
+    await page.getByTestId('token-copy-btn').click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(value);
+
+    // Neither Escape nor the close button nor a click outside closes it before "I saved it"
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    await expect(page.getByTestId('global-settings-close-btn')).toBeDisabled();
+    await page.mouse.click(2, 2);
+    await expect(dialog).toBeVisible();
+    await expect(page.getByTestId('token-value')).toBeVisible();
+
+    await page.getByTestId('token-saved-btn').click();
+    await expect(page.getByTestId('token-value')).toHaveCount(0);
+    await expect(page.getByTestId('token-row')).toHaveCount(1);
+    await expect(page.getByTestId('token-row-name')).toHaveText('my agent');
+    expect(await page.content()).not.toContain(value);
+
+    // Revoke needs the confirm; cancel keeps it
+    await page.getByTestId('token-revoke-btn').click();
+    await page.getByTestId('confirm-cancel-btn').click();
+    await expect(page.getByTestId('token-row')).toHaveCount(1);
+    await page.getByTestId('token-revoke-btn').click();
+    await page.getByTestId('confirm-btn').click();
+    await expect(page.getByTestId('tokens-empty')).toBeVisible();
+  });
+
+  test.describe('list load failure', () => {
+    test.use({ allowFpErrors: [/status code 500/] });
+    test('Access tokens tab shows an error with retry when the list cannot load', async ({ page }) => {
+      await registerUser(page, 'tokerr');
+      await page.route('**/auth/access-tokens', (route) => route.fulfill({ status: 500, json: { message: 'boom' } }));
+      await page.getByTestId('settings-btn').click();
+      await page.getByTestId('settings-tab-tokens').click();
+      await expect(page.getByTestId('tokens-load-error')).toContainText('boom');
+      await page.unroute('**/auth/access-tokens');
+      await page.getByRole('button', { name: 'Retry' }).click();
+      await expect(page.getByTestId('tokens-empty')).toBeVisible();
+    });
+  });
 });
