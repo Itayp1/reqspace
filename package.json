@@ -32,7 +32,8 @@
       "preload.js",
       "electron/**/*",
       "setup.html",
-      "loading.html"
+      "loading.html",
+      "build/icon.png"
     ],
     "extraResources": [
       {
