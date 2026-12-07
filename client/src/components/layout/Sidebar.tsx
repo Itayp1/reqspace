@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
-import { Settings2, Shield, FolderOpen, Clock, DownloadCloud, SlidersHorizontal, LogOut, ChevronsLeft } from 'lucide-react';
+import { Settings, Settings2, FolderOpen, Clock, DownloadCloud, SlidersHorizontal, LogOut, ChevronsLeft } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CollectionExplorer from '../collection/CollectionExplorer';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
@@ -195,7 +195,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           <div className="flex items-center gap-1">
             {user?.isSuperAdmin && (
               <Link data-testid="admin-dashboard-link" to="/admin" className="p-1 max-md:p-1.5 pointer-coarse:p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors" title="System Settings (admin)" aria-label="System administration settings">
-                <Shield className="w-5 h-5" aria-hidden="true" />
+                <Settings className="w-5 h-5" aria-hidden="true" />
               </Link>
             )}
             <button 

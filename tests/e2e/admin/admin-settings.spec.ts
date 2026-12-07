@@ -56,6 +56,13 @@ test('Admin login and dashboard', async ({ page }) => {
   await expandAdminSections(page);
 });
 
+test('[UI-SETTINGS-ICON] the system settings link at the bottom left of the sidebar shows a gear', async ({ page }) => {
+  await loginAdminUi(page);
+  const link = page.getByTestId('admin-dashboard-link');
+  await expect(link).toHaveAccessibleName('System administration settings');
+  await expect(link.locator('svg')).toHaveClass(/\blucide-settings\b/);
+});
+
 test('clicking a Settings checkbox label toggles it', async ({ page }) => {
   await openAdminTab(page, 'settings');
   await expandAdminSections(page);
