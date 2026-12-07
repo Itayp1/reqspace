@@ -25,7 +25,7 @@ Standing principles. The concrete work they imply is in [`TODO.md`](TODO.md).
    `AccessTokenRepository`), must be neither revoked nor expired, and its owner must be active, not a super admin and not
    awaiting a forced password change; then `req.user` is the owner, so permissions are the owner's live ones (no scopes) and no
    cookie is set. `tokenVersion` is not used (logout bumps it too); `POST /api/auth/change-password` revokes every active
-   token of the user explicitly. Token management (`/api/auth/access-tokens`), logout and change-password refuse a request that
+   token of the user explicitly, as a separate step after the password is saved (not in one transaction). Token management (`/api/auth/access-tokens`), logout and change-password refuse a request that
    itself used a token.
 
 ## 📈 Scalability Targets

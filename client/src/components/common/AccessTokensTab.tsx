@@ -70,7 +70,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
     <div className="space-y-6" data-testid="access-tokens-tab">
       <p className="text-xs text-text-muted">
         An access token lets an agent call Reqspace as you, with the permissions you have at the time of each call.
-        It is not valid for super admins. Changing your password revokes all your tokens; signing out does not.
+        It is not valid for super admins. Changing your password revokes your active tokens right after the change is saved; signing out does not.
       </p>
 
       {created && (
