@@ -233,7 +233,8 @@ router.get('/me', authenticate, (req: AuthRequest, res: Response) => {
     isSuperAdmin: user.isSuperAdmin,
     mustChangePassword: user.mustChangePassword,
     avatar: user.avatar,
-    settings: user.settings,
+    // an access token never reads the stored proxy password (often a domain password)
+    settings: req.authVia === 'token' && user.settings ? { ...user.settings, proxyPassword: undefined } : user.settings,
     clientCertificates: safeCerts,
     authType: user.authType,
   });
@@ -334,15 +335,23 @@ function cookieSessionOnly(req: AuthRequest, res: Response, next: () => void) {
   if (req.authVia === 'token') return res.status(403).json({ message: 'Access tokens are managed from a signed-in session', code: 'TOKEN_NOT_ALLOWED' });
   next();
 }
+const tokenCreateQueue = new Map<string, Promise<void>>();
 const tokenView = (t: any) => ({ id: t.id, name: t.name, createdAt: t.createdAt, expiresAt: t.expiresAt, lastUsedAt: t.lastUsedAt });
 
 router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
   const user = req.user!;
   if (user.isSuperAdmin) return res.status(403).json({ message: 'Access tokens cannot be used by super admins', code: 'TOKEN_SUPERADMIN_FORBIDDEN' });
-  if (await AccessTokenRepository.countActive(String(user._id)) >= MAX_ACTIVE_TOKENS_PER_USER) {
-    return res.status(409).json({ message: `At most ${MAX_ACTIVE_TOKENS_PER_USER} active access tokens`, code: 'TOKEN_LIMIT' });
-  }
-  const { token, row } = await AccessTokenRepository.create(String(user._id), req.body.name, req.body.expiresInDays);
+  // count and create one at a time per user, so parallel requests cannot pass the limit together
+  const userId = String(user._id);
+  const prev = tokenCreateQueue.get(userId) ?? Promise.resolve();
+  const step = prev.then(async () => (await AccessTokenRepository.countActive(userId) >= MAX_ACTIVE_TOKENS_PER_USER
+    ? null : AccessTokenRepository.create(userId, req.body.name, req.body.expiresInDays)));
+  const settled = step.then(() => {}, () => {});
+  tokenCreateQueue.set(userId, settled);
+  settled.then(() => { if (tokenCreateQueue.get(userId) === settled) tokenCreateQueue.delete(userId); });
+  const created = await step;
+  if (!created) return res.status(409).json({ message: `At most ${MAX_ACTIVE_TOKENS_PER_USER} active access tokens`, code: 'TOKEN_LIMIT' });
+  const { token, row } = created;
   await logAudit(user._id as any, 'auth.access_token.create', { ip: req.ip, details: { id: row.id, expiresInDays: req.body.expiresInDays } });
   // The only time the value is shown.
   return res.status(201).json({ ...tokenView(row), token });
@@ -496,7 +505,7 @@ const ALLOWED_SETTINGS_KEYS = [
   'saveHistory', 'sendCookies', 'shortcuts', 'collectionSort', 'pinnedCollections',
 ];
 
-router.put('/settings', validate(schemas.updateSettingsSchema), authenticate, async (req: AuthRequest, res: Response) => {
+router.put('/settings', validate(schemas.updateSettingsSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
   const user = req.user!;
   try {
     // Allowlist writable settings keys — don't merge arbitrary req.body (CR#7).
@@ -514,7 +523,7 @@ router.put('/settings', validate(schemas.updateSettingsSchema), authenticate, as
 });
 
 // ── POST /api/auth/certificates ──────────────────────────────────────
-router.post('/certificates', validate(schemas.addCertificateSchema), authenticate, async (req: AuthRequest, res: Response) => {
+router.post('/certificates', validate(schemas.addCertificateSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
   const user = req.user!;
   const { hostname, cert, key, passphrase } = req.body;
   if (!hostname || !cert || !key) return res.status(400).json({ message: 'hostname, cert, and key are required' });
@@ -565,7 +574,7 @@ router.post('/certificates', validate(schemas.addCertificateSchema), authenticat
 });
 
 // ── DELETE /api/auth/certificates/:id ────────────────────────────────
-router.delete('/certificates/:id', authenticate, async (req: AuthRequest, res: Response) => {
+router.delete('/certificates/:id', authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
   const user = req.user!;
   try {
     const updatedCerts = (user.clientCertificates || []).filter((c: any) => String(c._id) !== req.params.id);

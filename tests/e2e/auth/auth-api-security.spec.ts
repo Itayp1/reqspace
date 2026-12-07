@@ -390,6 +390,34 @@ test.describe('Access tokens (agents)', () => {
     expect((await agent.get('/api/auth/me')).status()).toBe(403);
   });
 
+  test('[SEC-TOKEN-SETTINGS] a token cannot change the proxy, TLS or certificate settings and never reads the proxy password', async () => {
+    const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
+    const u = await makeUser('toksettings');
+    expect((await u.ctx.put('/api/auth/settings', { data: { proxyEnabled: true, proxyUrl: 'http://corp-proxy:3128', proxyAuthEnabled: true, proxyUsername: 'me', proxyPassword: 'CorpDomainPass!' } })).ok()).toBeTruthy();
+    const agent = await bearer((await mint(u.ctx)).token);
+
+    const me = await agent.get('/api/auth/me');
+    expect(me.status()).toBe(200);
+    expect(JSON.stringify(await me.json())).not.toContain('CorpDomainPass!');
+
+    const put = await agent.put('/api/auth/settings', { data: { proxyUrl: 'http://attacker.example:8080', verifySsl: false } });
+    expect(put.status()).toBe(403);
+    expect((await put.json()).code).toBe('TOKEN_NOT_ALLOWED');
+    const cert = await agent.post('/api/auth/certificates', { data: { hostname: 'api.example.com', cert: 'C', key: 'K' } });
+    expect(cert.status()).toBe(403);
+    expect((await agent.delete('/api/auth/certificates/any-id')).status()).toBe(403);
+    // the human's own session is unchanged
+    expect((await (await u.ctx.get('/api/auth/me')).json()).settings).toMatchObject({ proxyUrl: 'http://corp-proxy:3128', proxyPassword: 'CorpDomainPass!' });
+  });
+
+  test('[SEC-TOKEN-LIMIT] parallel creates cannot go past 20 active tokens', async () => {
+    const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
+    const u = await makeUser('toklimit');
+    const results = await Promise.all(Array.from({ length: 30 }, (_, i) => u.ctx.post('/api/auth/access-tokens', { data: { name: `t${i}`, expiresInDays: 7 } })));
+    expect(results.filter((r) => r.status() === 201)).toHaveLength(20);
+    expect(((await (await u.ctx.get('/api/auth/access-tokens')).json()).tokens)).toHaveLength(20);
+  });
+
   test('[API-DOCS] /api/openapi.json documents the user API with the zod body schemas; /api/docs serves Swagger UI', async () => {
     const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
     const u = await makeUser('docs');
