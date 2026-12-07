@@ -13,7 +13,7 @@ jest.mock('../db/sequelize', () => {
 jest.mock('../db/connect', () => ({ connectDb: jest.fn() }));
 
 import {
-  initSqlModels, SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment,
+  initSqlModels, SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlAccessToken,
 } from '../db/sql-models';
 import { buildDump, encryptDump, decryptDump, previewImport, applyImport, TransferError } from '../utils/systemTransfer';
 import { open } from '../utils/cryptoBox';
@@ -78,6 +78,14 @@ describe('system transfer', () => {
     expect(JSON.parse(env!.variables)[0].currentValue).toBe('secret-v');
     const bob = await SqlUser.findByPk(ids.bob);
     expect(open(JSON.parse(bob!.clientCertificates)[0].passphrase)).toBe('PASS');
+  });
+
+  it('[SEC-TOKEN-RESTORE] replace revokes every access token: tokens minted after the backup do not survive a restore', async () => {
+    const file = await encryptDump(await buildDump({ includeHistory: false }), 'pw-12345');
+    const { AccessTokenRepository } = await import('../repositories/AccessTokenRepository');
+    await AccessTokenRepository.create(ids.bob, 'minted after the backup', 7);
+    await applyImport(await decryptDump(file, 'pw-12345'), { mode: 'replace', applyConfig: false });
+    expect(await SqlAccessToken.count()).toBe(0);
   });
 
   it('refuses a file without an active admin', async () => {
