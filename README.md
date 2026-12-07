@@ -23,7 +23,7 @@
   <img src="docs/store-assets/screenshot-1-send-request.png" alt="ReqSpace: a collection, an environment variable in the URL and a JSON response" width="800">
 </p>
 
-ReqSpace is a self-hosted, open-source alternative to Postman and Insomnia: your collections, environments and history stay on a server you run. It runs in your browser (and as a Windows desktop app), backed by a Node.js server that supports several databases and built-in authentication.
+ReqSpace is a self-hosted, open-source alternative to Postman, Insomnia, Hoppscotch and Bruno: your collections, environments and history stay on a server you run. It runs in your browser (and as a Windows desktop app), backed by a Node.js server that supports several databases and built-in authentication.
 
 ## ✨ Features
 
