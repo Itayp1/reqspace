@@ -3,6 +3,7 @@ import { Copy, Trash2 } from 'lucide-react';
 import api from '../../api/axios';
 import { useToastStore } from '../../store/toastStore';
 import { ConfirmModal } from './ConfirmModal';
+import { useAuthStore } from '../../store/authStore';
 
 interface TokenRow { id: string; name: string; createdAt: string; expiresAt: string; lastUsedAt: string | null }
 const DAYS = [7, 30, 90] as const;
@@ -18,6 +19,9 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
   const [error, setError] = useState('');
   const [created, setCreated] = useState<{ name: string; token: string } | null>(null);
   const [toRevoke, setToRevoke] = useState<TokenRow | null>(null);
+  const [password, setPassword] = useState('');
+  // An SSO-only account has no password: the server asks for a recent sign-in instead.
+  const needsPassword = useAuthStore(s => s.user?.hasPassword) !== false;
 
   const load = useCallback(async () => {
     setLoadError('');
@@ -35,11 +39,13 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) { setError('Name is required'); return; }
+    if (needsPassword && !password) { setError('Enter your current password'); return; }
     setBusy(true); setError('');
     try {
-      const res = await api.post('/auth/access-tokens', { name: name.trim(), expiresInDays: days });
+      const res = await api.post('/auth/access-tokens', { name: name.trim(), expiresInDays: days, ...(needsPassword && { currentPassword: password }) });
       setCreated({ name: res.data.name, token: res.data.token });
       setName('');
+      setPassword('');
       await load();
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to create token');
@@ -102,6 +108,16 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
             {DAYS.map(d => <option key={d} value={d}>{d} days</option>)}
           </select>
         </div>
+        {needsPassword ? (
+          <div>
+            <label htmlFor="token-password" className="block text-xs font-medium mb-1">Current password</label>
+            <input id="token-password" type="password" data-testid="token-password-input" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)}
+              className="w-full p-2 border border-border rounded bg-background text-sm" />
+            <p className="text-xs text-text-muted mt-1">A token outlives your session, so creating one needs your password.</p>
+          </div>
+        ) : (
+          <p className="text-xs text-text-muted" data-testid="token-reauth-note">You signed in with single sign-on: a token can be created within 10 minutes of signing in.</p>
+        )}
         {error && <p role="alert" data-testid="token-error" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
         <button type="submit" data-testid="token-create-btn" disabled={busy} className="px-3 py-1.5 text-sm bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium disabled:opacity-50">Create token</button>
       </form>

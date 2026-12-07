@@ -237,6 +237,7 @@ router.get('/me', authenticate, (req: AuthRequest, res: Response) => {
     settings: req.authVia === 'token' && user.settings ? { ...user.settings, proxyPassword: undefined } : user.settings,
     clientCertificates: safeCerts,
     authType: user.authType,
+    hasPassword: !!user.passwordHash,
   });
 });
 
@@ -336,11 +337,22 @@ function cookieSessionOnly(req: AuthRequest, res: Response, next: () => void) {
   next();
 }
 const tokenCreateQueue = new Map<string, Promise<void>>();
+const REAUTH_WINDOW_SEC = 10 * 60;
 const tokenView = (t: any) => ({ id: t.id, name: t.name, createdAt: t.createdAt, expiresAt: t.expiresAt, lastUsedAt: t.lastUsedAt });
 
 router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
   const user = req.user!;
   if (user.isSuperAdmin) return res.status(403).json({ message: 'Access tokens cannot be used by super admins', code: 'TOKEN_SUPERADMIN_FORBIDDEN' });
+  // A token outlives the session, so creating one needs proof it is really the user: the current password,
+  // or for an account without one (SSO) a sign-in in the last REAUTH_WINDOW_SEC.
+  if (user.passwordHash) {
+    const pw = req.body.currentPassword;
+    if (typeof pw !== 'string' || !pw || !(await bcrypt.compare(pw, user.passwordHash))) {
+      return res.status(403).json({ message: 'Enter your current password to create a token', code: 'REAUTH_REQUIRED' });
+    }
+  } else if (Math.floor(Date.now() / 1000) - (req.authTime ?? 0) > REAUTH_WINDOW_SEC) {
+    return res.status(403).json({ message: 'Sign out and sign in again, then create the token within 10 minutes', code: 'REAUTH_REQUIRED' });
+  }
   // count and create one at a time per user, so parallel requests cannot pass the limit together
   const userId = String(user._id);
   const prev = tokenCreateQueue.get(userId) ?? Promise.resolve();

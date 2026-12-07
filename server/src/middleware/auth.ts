@@ -13,16 +13,19 @@ export interface AuthRequest extends Request {
   user?: AuthUser;
   /** Set to 'token' when the request was authenticated by an access token (Bearer) rather than the session cookie. */
   authVia?: 'token';
+  /** Cookie sessions: when the user signed in (seconds); 0 for a session from before this was recorded. */
+  authTime?: number;
   // Route params are always single strings for our routes. The installed
   // express types widen these to `string | string[]`; narrow them here so the
   // (strictly-typed) repositories can be called with `req.params.x` directly.
   params: Record<string, string>;
 }
 
-export function signToken(userId: string, ttlDays: number, tokenVersion = 0): string {
+/** authTime (seconds) is when the user really signed in; a refresh passes the old one on (access tokens need a recent sign-in). */
+export function signToken(userId: string, ttlDays: number, tokenVersion = 0, authTime = Math.floor(Date.now() / 1000)): string {
   const secret = getJwtSecret();
   if (!secret) throw new Error('JWT_SECRET is not configured');
-  return jwt.sign({ sub: userId, tokenVersion }, secret, {
+  return jwt.sign({ sub: userId, tokenVersion, auth_time: authTime }, secret, {
     expiresIn: `${ttlDays}d`,
   });
 }
@@ -220,7 +223,7 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
     const now = Math.floor(Date.now() / 1000);
     const refreshThreshold = refreshHours * 3600;
     if (exp - now < refreshThreshold) {
-      const newToken = signToken(String(user._id), ttlDays, user.tokenVersion);
+      const newToken = signToken(String(user._id), ttlDays, user.tokenVersion, payload.auth_time ?? 0);
       setCookieToken(res, newToken, ttlDays);
     }
 
@@ -229,6 +232,7 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
     }
 
     req.user = user;
+    req.authTime = typeof payload.auth_time === 'number' ? payload.auth_time : 0;
     next();
   } catch (err) {
     next(err);

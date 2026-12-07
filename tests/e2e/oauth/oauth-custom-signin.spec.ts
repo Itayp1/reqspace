@@ -122,6 +122,28 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     expect(idp.tokenRequests[0].get('grant_type')).toBe('authorization_code');
   });
 
+  test('[SEC-TOKEN-REAUTH] an SSO user (no password) creates a token only within 10 minutes of signing in', async ({ page }) => {
+    const email = `oidc_tok_${Date.now()}@example.com`;
+    idp.mode = 'allow';
+    idp.userinfo = { email, name: 'Token Person', email_verified: true };
+    await page.goto('/login');
+    await page.getByTestId('oauth-custom').click();
+    await expect(page.getByTestId('workspace-select')).toBeVisible({ timeout: 20000 });
+    expect((await page.request.post('/api/auth/access-tokens', { data: { name: 'fresh', expiresInDays: 7 } })).status()).toBe(201);
+
+    // The same session signed in an hour ago (the refreshed cookie keeps the sign-in time): refused.
+    const me = await (await page.request.get('/api/auth/me')).json();
+    const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    const now = Math.floor(Date.now() / 1000);
+    const body = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: me.id, tokenVersion: 0, auth_time: now - 3600, iat: now, exp: now + 3600 })}`;
+    const sig = (await import('crypto')).createHmac('sha256', 'playwright-test-jwt-secret-0123456789abcdef').update(body).digest('base64url');
+    const url = new URL(page.url());
+    await page.context().addCookies([{ name: 'token', value: `${body}.${sig}`, domain: url.hostname, path: '/' }]);
+    const stale = await page.request.post('/api/auth/access-tokens', { data: { name: 'stale', expiresInDays: 7 } });
+    expect(stale.status()).toBe(403);
+    expect((await stale.json()).code).toBe('REAUTH_REQUIRED');
+  });
+
   test('a returning user is signed into the same account', async ({ page }) => {
     const email = `oidcagain${Date.now()}@example.com`;
     idp.userinfo = { email, name: 'Again', email_verified: true };

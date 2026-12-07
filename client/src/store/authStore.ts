@@ -10,6 +10,8 @@ interface User {
   avatar?: string;
   mustChangePassword?: boolean;
   clientCertificates?: any[];
+  /** false for an account that signs in only through SSO/OAuth (from /me). */
+  hasPassword?: boolean;
 }
 
 export interface Workspace {

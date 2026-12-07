@@ -266,6 +266,11 @@ test.describe('Settings API, shortcuts and certificates form', () => {
 
     await page.getByTestId('token-name-input').fill('my agent');
     await page.getByTestId('token-days-select').selectOption('90');
+    // [SEC-TOKEN-REAUTH] the current password is required, and a wrong one is refused
+    await page.getByTestId('token-password-input').fill('wrong-password');
+    await page.getByTestId('token-create-btn').click();
+    await expect(page.getByTestId('token-error')).toContainText('password');
+    await page.getByTestId('token-password-input').fill('password123');
     await page.getByTestId('token-create-btn').click();
     const value = await page.getByTestId('token-value').inputValue();
     expect(value).toMatch(/^rqs_/);
@@ -306,6 +311,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     expect((await tablist.boundingBox())!.y).toBe(before.y);
 
     await page.getByTestId('token-name-input').fill('dates');
+    await page.getByTestId('token-password-input').fill('password123');
     await page.getByTestId('token-create-btn').click();
     await page.getByTestId('token-saved-btn').click();
     const created = page.getByTestId('token-row').locator('td').nth(1);

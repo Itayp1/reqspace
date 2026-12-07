@@ -302,7 +302,7 @@ test.describe('Access tokens (agents)', () => {
     return pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { Authorization: `Bearer ${token}`, 'X-Forwarded-For': `10.251.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` } });
   }
   async function mint(ctx: APIRequestContext, name = 'agent', expiresInDays = 7) {
-    const res = await ctx.post('/api/auth/access-tokens', { data: { name, expiresInDays } });
+    const res = await ctx.post('/api/auth/access-tokens', { data: { name, expiresInDays, currentPassword: 'password123' } });
     expect(res.status()).toBe(201);
     return (await res.json()) as { id: string; token: string; name: string; expiresAt: string };
   }
@@ -410,10 +410,22 @@ test.describe('Access tokens (agents)', () => {
     expect((await (await u.ctx.get('/api/auth/me')).json()).settings).toMatchObject({ proxyUrl: 'http://corp-proxy:3128', proxyPassword: 'CorpDomainPass!' });
   });
 
+  test('[SEC-TOKEN-REAUTH] creating a token needs the current password; a wrong or missing one is refused', async () => {
+    const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
+    const u = await makeUser('tokreauth');
+    for (const data of [{ name: 'x', expiresInDays: 7 }, { name: 'x', expiresInDays: 7, currentPassword: 'wrong-password' }]) {
+      const res = await u.ctx.post('/api/auth/access-tokens', { data });
+      expect(res.status()).toBe(403);
+      expect((await res.json()).code).toBe('REAUTH_REQUIRED');
+    }
+    expect(((await (await u.ctx.get('/api/auth/access-tokens')).json()).tokens)).toHaveLength(0);
+    expect((await u.ctx.post('/api/auth/access-tokens', { data: { name: 'x', expiresInDays: 7, currentPassword: 'password123' } })).status()).toBe(201);
+  });
+
   test('[SEC-TOKEN-LIMIT] parallel creates cannot go past 20 active tokens', async () => {
     const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
     const u = await makeUser('toklimit');
-    const results = await Promise.all(Array.from({ length: 30 }, (_, i) => u.ctx.post('/api/auth/access-tokens', { data: { name: `t${i}`, expiresInDays: 7 } })));
+    const results = await Promise.all(Array.from({ length: 30 }, (_, i) => u.ctx.post('/api/auth/access-tokens', { data: { name: `t${i}`, expiresInDays: 7, currentPassword: 'password123' } })));
     expect(results.filter((r) => r.status() === 201)).toHaveLength(20);
     expect(((await (await u.ctx.get('/api/auth/access-tokens')).json()).tokens)).toHaveLength(20);
   });
