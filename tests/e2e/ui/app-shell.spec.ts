@@ -120,4 +120,12 @@ test('UI-P1-8: request, layout and history screens use semantic status tokens', 
   expect(await rawStatusClasses(page)).toEqual([]);
   await page.getByTestId('load-test-open-btn').click();
   expect(await rawStatusClasses(page)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await page.getByTestId('workspace-settings-btn').click();
+  await expect(page.getByLabel('Workspace Name')).toBeVisible();
+  expect(await rawStatusClasses(page)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await page.getByTestId('settings-btn').click();
+  await expect(page.getByTestId('global-settings-close-btn')).toBeVisible();
+  expect(await rawStatusClasses(page)).toEqual([]);
 });

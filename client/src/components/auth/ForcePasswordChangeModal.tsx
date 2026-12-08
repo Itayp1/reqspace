@@ -84,7 +84,7 @@ export default function ForcePasswordChangeModal() {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full p-2.5 bg-background border border-border rounded focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none aria-invalid:border-red-600 aria-invalid:focus:border-red-600 aria-invalid:focus-visible:ring-red-500/30 dark:aria-invalid:border-red-400 dark:aria-invalid:focus:border-red-400"
+              className="w-full p-2.5 bg-background border border-border rounded focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none aria-invalid:border-danger aria-invalid:focus:border-danger aria-invalid:focus-visible:ring-danger/30 dark:aria-invalid:border-danger dark:aria-invalid:focus:border-danger"
               aria-invalid={newInvalid || undefined}
               aria-describedby={newInvalid ? 'force-pw-error' : undefined}
             />
@@ -99,13 +99,13 @@ export default function ForcePasswordChangeModal() {
               type="password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full p-2.5 bg-background border border-border rounded focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none aria-invalid:border-red-600 aria-invalid:focus:border-red-600 aria-invalid:focus-visible:ring-red-500/30 dark:aria-invalid:border-red-400 dark:aria-invalid:focus:border-red-400"
+              className="w-full p-2.5 bg-background border border-border rounded focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 outline-none aria-invalid:border-danger aria-invalid:focus:border-danger aria-invalid:focus-visible:ring-danger/30 dark:aria-invalid:border-danger dark:aria-invalid:focus:border-danger"
               aria-invalid={confirmInvalid || undefined}
               aria-describedby={confirmInvalid ? 'force-pw-error' : undefined}
             />
           </div>
           
-          {error && <div id="force-pw-error" role="alert" className="bg-red-50 text-red-700 border border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-900 p-2 rounded text-sm text-center">{error}</div>}
+          {error && <div id="force-pw-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded text-sm text-center">{error}</div>}
 
           <button
             data-testid="change-password-submit"

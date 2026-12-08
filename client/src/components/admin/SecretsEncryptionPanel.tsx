@@ -12,7 +12,7 @@ const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 function Row({ id, label, hint, count, warn }: { id: string; label: string; hint: string; count: number; warn?: boolean }) {
   return (
     <li className="flex items-baseline gap-3 py-1.5 text-sm">
-      <span data-testid={`secrets-count-${id}`} className={`w-12 text-right font-mono tabular-nums ${warn && count > 0 ? 'text-amber-700 dark:text-amber-400 font-semibold' : ''}`}>{count}</span>
+      <span data-testid={`secrets-count-${id}`} className={`w-12 text-right font-mono tabular-nums ${warn && count > 0 ? 'text-warning font-semibold' : ''}`}>{count}</span>
       <span className="font-medium">{label}</span>
       <span className="text-text-muted">{hint}</span>
     </li>
@@ -78,7 +78,7 @@ export function SecretsEncryptionPanel() {
         Run this after setting the key for the first time, or after replacing it (keep the old key in <code>CERT_ENCRYPTION_KEY_PREVIOUS</code> until it finishes).
       </p>
       {!status.keyConfigured && (
-        <p role="alert" data-testid="secrets-no-key" className="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
+        <p role="alert" data-testid="secrets-no-key" className="flex items-start gap-2 text-sm text-warning">
           <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
           CERT_ENCRYPTION_KEY is not set on the server. Set it and restart before encrypting.
         </p>
@@ -99,7 +99,7 @@ export function SecretsEncryptionPanel() {
           {running ? 'Encrypting…' : 'Encrypt stored secrets now'}
         </button>
         {nothingToDo && status.keyConfigured && !result && (
-          <span data-testid="secrets-up-to-date" className="flex items-center gap-1.5 text-sm text-green-700 dark:text-green-400">
+          <span data-testid="secrets-up-to-date" className="flex items-center gap-1.5 text-sm text-success">
             <CheckCircle2 size={14} aria-hidden="true" />All secrets use the current key
           </span>
         )}

@@ -154,7 +154,7 @@ export function ForkModal({ collectionId, collectionName, onClose, onForked }: P
         </div>
 
         {error && (
-          <p data-testid="fork-error" role="alert" className="text-red-500 text-sm mb-3">{error}</p>
+          <p data-testid="fork-error" role="alert" className="text-danger text-sm mb-3">{error}</p>
         )}
 
         {/* Actions */}

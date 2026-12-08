@@ -76,7 +76,7 @@ export default function RegisterPage() {
             </div>
           ) : (
             <>
-              {error && <div data-testid="register-error" role="alert" className="bg-red-50 text-red-700 border border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-900 p-2 rounded mb-4 text-sm">{error}</div>}
+              {error && <div data-testid="register-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
               <div className="mb-6">
                 <label htmlFor="register-email" className="block text-sm font-medium mb-1">Email</label>
                 <input

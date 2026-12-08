@@ -108,7 +108,7 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
         </div>
         
         <div className="p-4 flex flex-col gap-4 bg-background">
-          {error && <div className="text-xs text-red-500 bg-red-100 dark:bg-red-900/30 p-2 rounded">{error}</div>}
+          {error && <div className="text-xs text-danger bg-danger-subtle p-2 rounded">{error}</div>}
           
           <div>
             <label className="block text-sm font-medium mb-1 text-text">Target Workspace</label>

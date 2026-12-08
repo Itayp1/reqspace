@@ -245,7 +245,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
               <span>Loading details…</span>
             </div>
           )}
-          {error && <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 p-2 rounded mb-4 text-sm relative z-20">{error}</div>}
+          {error && <div role="alert" className="bg-danger-subtle border border-danger/30 text-danger p-2 rounded mb-4 text-sm relative z-20">{error}</div>}
 
           {activeTab === 'general' && (
             <div className="space-y-4">
@@ -309,7 +309,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                         handleDeleteWorkspace();
                       }
                     })}
-                    className="bg-red-500 text-white px-4 py-2 rounded hover:bg-red-600 transition ml-auto"
+                    className="bg-danger text-white px-4 py-2 rounded hover:opacity-90 transition ml-auto"
                   >
                     Delete Workspace
                   </button>}
@@ -431,7 +431,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                       executeRemoveMember(user.id);
                     }
                   })}
-                  className="mt-4 bg-red-600 text-white text-sm px-4 py-2 rounded hover:bg-red-700 transition"
+                  className="mt-4 bg-danger text-white text-sm px-4 py-2 rounded hover:opacity-90 transition"
                 >
                   Leave Workspace
                 </button>

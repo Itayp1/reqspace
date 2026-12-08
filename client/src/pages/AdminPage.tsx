@@ -256,10 +256,10 @@ export default function AdminPage() {
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
                       <span data-testid={`user-status-${u.name}`}>
-                        {u.status === 'suspended' ? <span className="text-red-600 dark:text-red-400 font-bold">Suspended</span> : <span className="text-green-700 dark:text-green-400">Active</span>}
+                        {u.status === 'suspended' ? <span className="text-danger font-bold">Suspended</span> : <span className="text-success">Active</span>}
                       </span>
                       <span data-testid={`user-superadmin-${u.name}`} data-superadmin={u.isSuperAdmin ? 'true' : 'false'} className="flex items-center gap-1">
-                        {u.isSuperAdmin ? <Shield className="w-5 h-5 text-green-500" aria-hidden="true" /> : <ShieldOff className="w-5 h-5 text-text-muted" aria-hidden="true" />}
+                        {u.isSuperAdmin ? <Shield className="w-5 h-5 text-success" aria-hidden="true" /> : <ShieldOff className="w-5 h-5 text-text-muted" aria-hidden="true" />}
                         <span className="text-text-muted">{u.isSuperAdmin ? 'Super admin' : 'Not a super admin'}</span>
                       </span>
                       <span className="text-text-muted">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : ''}</span>
@@ -274,13 +274,13 @@ export default function AdminPage() {
                       <button
                         data-testid={`user-suspend-${u.name}`}
                         onClick={() => handleSuspend(u._id, u.status !== 'suspended', u.name)}
-                        className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-red-500 hover:bg-hover rounded ${FOCUS}`}
+                        className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`}
                         title={u.status === 'suspended' ? 'Reactivate' : 'Suspend'}
                         aria-label={u.status === 'suspended' ? 'Reactivate user' : 'Suspend user'}
                       >
                         <Ban className="w-4 h-4" aria-hidden="true" /><span className="text-xs">{u.status === 'suspended' ? 'Reactivate' : 'Suspend'}</span>
                       </button>
-                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-red-500 hover:bg-hover rounded ${FOCUS}`} title="Delete user" aria-label="Delete user">
+                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-2 pointer-coarse:min-h-11 p-2 pointer-coarse:min-h-11 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`} title="Delete user" aria-label="Delete user">
                         <Trash2 className="w-4 h-4" aria-hidden="true" /><span className="text-xs">Delete</span>
                       </button>
                       </>)}
@@ -311,10 +311,10 @@ export default function AdminPage() {
                     <td className="p-3">{u.name}</td>
                     <td className="p-3 min-w-[14rem] max-w-xs truncate" title={u.email}>{u.email}</td>
                     <td className="p-3" data-testid={`user-status-${u.name}`}>
-                      {u.status === 'suspended' ? <span className="text-red-600 dark:text-red-400 font-bold">Suspended</span> : <span className="text-green-700 dark:text-green-400">Active</span>}
+                      {u.status === 'suspended' ? <span className="text-danger font-bold">Suspended</span> : <span className="text-success">Active</span>}
                     </td>
                     <td className="p-3" data-testid={`user-superadmin-${u.name}`} data-superadmin={u.isSuperAdmin ? 'true' : 'false'}>
-                      {u.isSuperAdmin ? <Shield className="w-5 h-5 text-green-500" aria-hidden="true" /> : <ShieldOff className="w-5 h-5 text-text-muted" aria-hidden="true" />}
+                      {u.isSuperAdmin ? <Shield className="w-5 h-5 text-success" aria-hidden="true" /> : <ShieldOff className="w-5 h-5 text-text-muted" aria-hidden="true" />}
                     </td>
                     <td className="p-3 whitespace-nowrap text-text-muted">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : ''}</td>
                     {/* The flex box sits inside the cell: a flex <td> stops being a table cell and its buttons got clipped (UX-065). */}
@@ -328,13 +328,13 @@ export default function AdminPage() {
                       <button
                         data-testid={`user-suspend-${u.name}`}
                         onClick={() => handleSuspend(u._id, u.status !== 'suspended', u.name)}
-                        className={`flex items-center gap-1 p-1 text-text-muted hover:text-red-500 hover:bg-hover rounded ${FOCUS}`}
+                        className={`flex items-center gap-1 p-1 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`}
                         title={u.status === 'suspended' ? 'Reactivate' : 'Suspend'}
                         aria-label={u.status === 'suspended' ? 'Reactivate user' : 'Suspend user'}
                       >
                         <Ban className="w-4 h-4" aria-hidden="true" /><span className="text-xs">{u.status === 'suspended' ? 'Reactivate' : 'Suspend'}</span>
                       </button>
-                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-red-500 hover:bg-hover rounded ${FOCUS}`} title="Delete user" aria-label="Delete user">
+                      <button data-testid={`user-delete-${u.name}`} onClick={() => setUserToDelete(u)} className={`flex items-center gap-1 p-1 text-text-muted hover:text-danger hover:bg-hover rounded ${FOCUS}`} title="Delete user" aria-label="Delete user">
                         <Trash2 className="w-4 h-4" aria-hidden="true" /><span className="text-xs">Delete</span>
                       </button>
                       </>)}
@@ -596,7 +596,7 @@ export default function AdminPage() {
                             <label className="block text-xs mb-1 text-text-muted">OAuth URL hostname (hostname only, required)</label>
                             <input data-testid={`admin-${provider}-redirect-host`} type="text" spellCheck={false} value={p.redirectHost || ''} onChange={e => setP({ redirectHost: e.target.value.trim() })} className="w-full p-2 border border-border rounded bg-background text-sm font-mono" placeholder="app.example.com" />
                             {p.redirectHost && /^(https?:\/\/)?[^/]+\/./.test(p.redirectHost) && (
-                              <div data-testid={`admin-${provider}-redirect-host-error`} className="text-xs text-red-500 mt-1">Enter only the hostname, without a path; the system adds /auth/{provider}/callback itself.</div>
+                              <div data-testid={`admin-${provider}-redirect-host-error`} className="text-xs text-danger mt-1">Enter only the hostname, without a path; the system adds /auth/{provider}/callback itself.</div>
                             )}
                             {p.redirectHost && redirectUrlFor(p.redirectHost, provider) && (
                               <div className="flex items-center gap-2 text-xs mt-1" data-testid={`admin-${provider}-redirect-url`}>
@@ -613,7 +613,7 @@ export default function AdminPage() {
                             return (
                               <>
                                 {missing.length > 0 && (
-                                  <div data-testid={`admin-${provider}-missing`} className="text-xs text-red-500">
+                                  <div data-testid={`admin-${provider}-missing`} className="text-xs text-danger">
                                     Not ready: missing {missing.join(', ')}. Until it is set, people cannot sign in with {label}.
                                   </div>
                                 )}
@@ -1063,7 +1063,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
         </div>
         
         <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-6">
-          {error && <div role="alert" className="p-3 bg-red-50 text-red-700 border border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-900 rounded-md text-sm">{error}</div>}
+          {error && <div role="alert" className="p-3 bg-danger-subtle text-danger border border-danger rounded-md text-sm">{error}</div>}
           
           {loading ? (
             <div className="flex items-center justify-center py-10 flex-col gap-3 text-text-muted">
@@ -1141,7 +1141,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                           </td>
                           <td className="p-3">
                             {m.role !== 'owner' && (
-                              <button onClick={() => handleRemove(m.userId?._id)} aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" className={`p-1 text-text-muted hover:text-red-500 rounded ${FOCUS}`}>
+                              <button onClick={() => handleRemove(m.userId?._id)} aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" className={`p-1 text-text-muted hover:text-danger rounded ${FOCUS}`}>
                                 <Trash2 className="w-4 h-4" aria-hidden="true" />
                               </button>
                             )}

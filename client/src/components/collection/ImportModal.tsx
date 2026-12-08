@@ -448,7 +448,7 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
         {/* Tab Content */}
         <div className="flex-1 p-5 flex flex-col min-h-0 overflow-y-auto">
           {error && (
-            <div data-testid="import-error" role="alert" className="bg-red-500/10 border border-red-500/40 text-red-600 dark:text-red-400 p-2.5 rounded text-xs mb-3">
+            <div data-testid="import-error" role="alert" className="bg-danger-subtle border border-danger/40 text-danger p-2.5 rounded text-xs mb-3">
               {error}
             </div>
           )}
@@ -467,7 +467,7 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
                 <UploadCloud className="w-10 h-10 text-text-muted mb-2.5" aria-hidden="true" />
                 {fileParsed ? (
                   <>
-                    <div className="font-medium text-green-600 dark:text-green-400 text-sm mb-1 break-all">✓ {fileName}</div>
+                    <div className="font-medium text-success text-sm mb-1 break-all">✓ {fileName}</div>
                     <div className="text-xs text-text-muted">
                       Format: <span data-testid="import-detected-format" className="text-primary-strong dark:text-primary font-semibold">{importFormat === 'openapi' ? 'OpenAPI / Swagger' : importFormat === 'environment' ? 'Reqspace environment' : 'Reqspace collection'}</span>
                       {fileQueue.length > 1 ? ` (+${fileQueue.length - 1} more)` : ''}
@@ -532,7 +532,7 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
                 onChange={(e) => setRawData(e.target.value)}
                 placeholder='curl -X GET "https://api.example.com/users" -H "Authorization: Bearer token"'
               />
-              {curlError && <p data-testid="import-curl-error" className="text-xs text-red-600 dark:text-red-400 mt-1.5">{curlError}</p>}
+              {curlError && <p data-testid="import-curl-error" className="text-xs text-danger mt-1.5">{curlError}</p>}
             </div>
           )}
           {activeTab === 'raw' && (

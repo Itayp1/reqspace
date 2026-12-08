@@ -72,7 +72,7 @@ function VariableTable({
                 <button
                   type="button"
                   onClick={() => onUpdate(v.id, 'type', v.type === 'secret' ? 'default' : 'secret')}
-                  className={`px-2 py-0.5 text-xs rounded border flex items-center justify-center gap-1 w-full ${v.type === 'secret' ? 'border-amber-500/40 text-amber-600 dark:text-amber-400 bg-amber-500/10' : 'border-border text-text-muted hover:bg-surface'}`}
+                  className={`px-2 py-0.5 text-xs rounded border flex items-center justify-center gap-1 w-full ${v.type === 'secret' ? 'border-warning/40 text-warning bg-warning-subtle' : 'border-border text-text-muted hover:bg-surface'}`}
                   title={v.type === 'secret' ? 'Secret (Masked)' : 'Default (Plain text)'}
                 >
                   {v.type === 'secret' ? <Lock className="w-3 h-3" aria-hidden="true" /> : <Unlock className="w-3 h-3" aria-hidden="true" />}
@@ -104,7 +104,7 @@ function VariableTable({
                   )}
                   <button
                     type="button"
-                    className="text-text-muted hover:text-red-500 p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                    className="text-text-muted hover:text-danger p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                     onClick={() => onRemove(v.id)}
                     title="Remove variable"
                     aria-label="Remove variable"

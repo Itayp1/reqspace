@@ -244,7 +244,7 @@ export function EnvironmentTabEditor() {
                     <button
                       type="button"
                       onClick={() => handleUpdateVar(i, 'isSecret', !v.isSecret)}
-                      className={`px-2 py-0.5 text-xs rounded border flex items-center justify-center gap-1 w-full ${v.isSecret ? 'border-amber-500/40 text-amber-600 dark:text-amber-400 bg-amber-500/10' : 'border-border text-text-muted hover:bg-surface'}`}
+                      className={`px-2 py-0.5 text-xs rounded border flex items-center justify-center gap-1 w-full ${v.isSecret ? 'border-warning/40 text-warning bg-warning-subtle' : 'border-border text-text-muted hover:bg-surface'}`}
                       title={v.isSecret ? 'Secret (Masked)' : 'Default (Plain text)'}
                     >
                       {v.isSecret ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3 text-text-muted" />}
@@ -287,7 +287,7 @@ export function EnvironmentTabEditor() {
                         {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                       </button>
                     )}
-                    <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="text-text-muted hover:text-red-500 p-0.5 opacity-0 max-lg:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
+                    <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="text-text-muted hover:text-danger p-0.5 opacity-0 max-lg:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </td>

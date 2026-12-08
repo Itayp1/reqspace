@@ -121,7 +121,7 @@ const ActionMenu = ({
             <button
               role="menuitem"
               data-testid={`action-menu-${opt.label.replace(/…$/, '').replace(/\s+/g, '-').toLowerCase()}`}
-              className={`w-full text-left px-3 py-2 text-sm whitespace-nowrap truncate cursor-pointer hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${opt.danger ? 'text-red-600 dark:text-red-400' : 'text-text'}`}
+              className={`w-full text-left px-3 py-2 text-sm whitespace-nowrap truncate cursor-pointer hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${opt.danger ? 'text-danger' : 'text-text'}`}
               onClick={(e) => {
                 e.stopPropagation();
                 // The menu unmounts: park focus on the trigger so a modal opened by the item hands it back there (UX-213).
@@ -793,7 +793,7 @@ const CollectionNodeImpl = ({
           <span title={`Fork sync is failing: ${forkSyncError}`} className="shrink-0 mx-1 inline-flex">
             <AlertTriangle
               size={13}
-              className="text-amber-600 dark:text-amber-400"
+              className="text-warning"
               data-testid={`fork-sync-error-${collection.name}`}
             />
           </span>

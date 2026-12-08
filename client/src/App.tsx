@@ -31,9 +31,9 @@ function DbErrorScreen({ dbType, dbError }: { dbType: string; dbError: string })
 
   return (
     <div className="min-h-screen bg-background flex flex-col items-center justify-center p-8 font-sans text-text">
-      <div className="bg-surface border border-red-500 rounded-2xl p-10 max-w-xl w-full shadow-2xl">
+      <div className="bg-surface border border-danger rounded-2xl p-10 max-w-xl w-full shadow-2xl">
         <div className="text-4xl text-center mb-4">🚨</div>
-        <h2 className="text-2xl font-bold text-center mb-2 text-red-600 dark:text-red-400">
+        <h2 className="text-2xl font-bold text-center mb-2 text-danger">
           Database Connection Error
         </h2>
         <p className="text-center text-text-muted mb-6 text-sm">
@@ -43,11 +43,11 @@ function DbErrorScreen({ dbType, dbError }: { dbType: string; dbError: string })
         <div className="bg-background border border-border rounded-lg p-4 mb-6">
           <div className="flex gap-4 mb-2">
             <span className="text-text-muted text-xs font-semibold min-w-[80px]">DB TYPE</span>
-            <code className="text-amber-600 dark:text-amber-400 text-sm">{dbType || 'unknown'}</code>
+            <code className="text-warning text-sm">{dbType || 'unknown'}</code>
           </div>
           <div className="flex gap-4">
             <span className="text-text-muted text-xs font-semibold min-w-[80px]">ERROR</span>
-            <code className="text-red-600 dark:text-red-400 text-xs break-all whitespace-pre-wrap">{dbError}</code>
+            <code className="text-danger text-xs break-all whitespace-pre-wrap">{dbError}</code>
           </div>
         </div>
 

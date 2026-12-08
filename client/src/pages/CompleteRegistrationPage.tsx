@@ -82,7 +82,7 @@ export default function CompleteRegistrationPage() {
         <div className="flex flex-col items-center mb-6">{logo}
           <h1 className="text-2xl font-bold text-center text-balance">Choose your name and password</h1>
         </div>
-        {error && <div data-testid="register-error" role="alert" className="bg-red-50 text-red-700 border border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-900 p-2 rounded mb-4 text-sm">{error}</div>}
+        {error && <div data-testid="register-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
         <div className="mb-4">
           <label htmlFor="complete-email" className="block text-sm font-medium mb-1">Email</label>
           <input id="complete-email" data-testid="complete-email" type="email" value={email} readOnly className="w-full p-2 border border-border rounded bg-surface text-text-muted" />
