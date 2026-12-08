@@ -7,3 +7,5 @@ data:
   PORT: "3005"
   # Trust proxy is a database setting now: after first deploy set "Trust proxy" to 1
   # in Admin > Settings > Server & Security (behind the Ingress, for req.ip / rate limiting).
+  # Shared rate limits and realtime across pods (the Redis Service in redis.yaml).
+  REDIS_URL: "redis://redis:6379"
