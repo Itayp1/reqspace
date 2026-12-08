@@ -34,6 +34,12 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
     return null;
   };
 
+  // Names that another (inactive) environment already defines: offer to switch to it instead of creating them.
+  const inOtherEnv = missing.flatMap(m => {
+    const e = environments.find(x => x._id !== activeEnvironmentId && x.variables?.some((v: any) => v.key === m.name));
+    return e ? [{ name: m.name, env: e }] : [];
+  });
+
   const [rows, setRows] = useState<Record<string, Row>>(() => Object.fromEntries(missing.map(m => [
     m.name, { scope: 'profile' as Scope, envId: defaultEnvId, value: '', secret: /key|token|secret|password|auth/i.test(m.name) },
   ])));
@@ -103,6 +109,13 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
         </div>
         <div className="p-4 overflow-y-auto space-y-3">
           {!canWrite && <p className="text-sm text-text-muted">You have view-only access, so these are saved to your Personal variables only (visible only to you, in all workspaces).</p>}
+          {inOtherEnv.map(({ name, env }) => (
+            <button key={name} type="button" data-testid={`missing-var-activate-${name}`} disabled={busy}
+              onClick={() => { useEnvironmentStore.getState().setActiveEnvironmentId(env._id); onCreated(); }}
+              className="block w-full text-left text-sm bg-primary/10 border border-primary/30 rounded p-2 hover:bg-hover">
+              <span className="font-mono" translate="no">{name}</span> is defined in {env.name} — activate it and run
+            </button>
+          ))}
           <div className="flex items-center gap-2 text-sm">
             <label htmlFor="mv-all">Set scope for all</label>
             <select id="mv-all" defaultValue="" onChange={e => e.target.value && setAll(e.target.value as Scope)} disabled={busy} className="p-1 border border-border rounded bg-surface text-text">
