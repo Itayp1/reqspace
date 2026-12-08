@@ -1,3 +1,5 @@
+import { DialogPanel } from '../ui/Dialog';
+import { Tabs } from '../ui/Tabs';
 import { useEscape } from '../../hooks/useEscape';
 import { ModalOverlay } from './ModalOverlay';
 import { X, Trash2, Plus } from 'lucide-react';
@@ -6,7 +8,7 @@ import { useSettingsStore, isValidProxyUrl } from '../../store/settingsStore';
 import { isExtensionInstalled } from '../../transport';
 import { DEFAULT_SHORTCUTS, validateShortcut, normalizeShortcut } from '../../utils/shortcuts';
 import type { ShortcutName } from '../../utils/shortcuts';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { AccessTokensTab } from './AccessTokensTab';
 import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
@@ -131,12 +133,12 @@ function ClientCertificatesManager() {
             <div className="flex-1">
               <div className="text-xs mb-1">Certificate (.pem / .crt)</div>
                 <FilePicker id="cert-cert-file" testId="cert-cert-file" accept=".pem,.crt" label="Upload certificate file" onChange={e => handleFileUpload(e, setCert)} />
-              <textarea data-testid="cert-cert-input" value={cert} onChange={e => setCert(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-[10px] font-mono resize-none" />
+              <textarea data-testid="cert-cert-input" value={cert} onChange={e => setCert(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-2xs font-mono resize-none" />
             </div>
             <div className="flex-1">
               <div className="text-xs mb-1">Private key (.key)</div>
                 <FilePicker id="cert-key-file" testId="cert-key-file" accept=".pem,.key" label="Upload private key file" onChange={e => handleFileUpload(e, setKey)} />
-              <textarea data-testid="cert-key-input" value={key} onChange={e => setKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-[10px] font-mono resize-none" />
+              <textarea data-testid="cert-key-input" value={key} onChange={e => setKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----..." className="w-full h-20 bg-surface border border-border p-1.5 rounded text-2xs font-mono resize-none" />
             </div>
           </div>
           <div>
@@ -165,35 +167,20 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
   // Super admins can't use access tokens (server rejects them), so they get no tab.
   const canUseTokens = !useAuthStore(state => state.user?.isSuperAdmin);
   const [tab, setTab] = useState<'general' | 'tokens'>('general');
-  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const tabs = (canUseTokens ? ['general', 'tokens'] : ['general']) as Array<'general' | 'tokens'>;
-  const onTabKey = (e: React.KeyboardEvent) => {
-    if (tokenShown || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
-    const next = tabs[(tabs.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
-    setTab(next);
-    tabRefs.current[next]?.focus();
-  };
   const proxyUrlInvalid = settings.proxyEnabled && !isValidProxyUrl(settings.proxyUrl || '');
 
   return (
     <ModalOverlay role="dialog" aria-modal="true" aria-label="Global Settings">
-      <div className="bg-background rounded-lg shadow-xl w-[500px] h-[min(640px,90vh)] max-w-[95vw] flex flex-col border border-border">
+      <DialogPanel className="w-[500px] h-[min(640px,90vh)] max-w-[95vw]">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <h2 className="text-lg font-bold">Global Settings</h2>
           <button data-testid="global-settings-close-btn" onClick={onClose} disabled={tokenShown} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
         {canUseTokens && (
-          <div role="tablist" aria-label="Settings sections" onKeyDown={onTabKey} className="flex gap-1 px-4 pt-2 border-b border-border">
-            {tabs.map(t => (
-              <button key={t} type="button" role="tab" id={`settings-tab-${t}`} data-testid={`settings-tab-${t}`} aria-selected={tab === t}
-                aria-controls={`settings-panel-${t}`} tabIndex={tab === t ? 0 : -1} disabled={tokenShown && tab !== t}
-                ref={el => { tabRefs.current[t] = el; }} onClick={() => setTab(t)}
-                className={`px-3 py-1.5 text-sm border-b-2 ${tab === t ? 'border-primary font-medium' : 'border-transparent text-text-muted hover:text-text'}`}>
-                {t === 'general' ? 'General' : 'Access tokens'}
-              </button>
-            ))}
-          </div>
+          <Tabs ariaLabel="Settings sections" value={tab} onChange={(id) => setTab(id as 'general' | 'tokens')} className="px-4"
+            items={tabs.map(t => ({ id: t, domId: `settings-tab-${t}`, controls: `settings-panel-${t}`, testId: `settings-tab-${t}`, label: t === 'general' ? 'General' : 'Access tokens', disabled: tokenShown && tab !== t }))} />
         )}
 
         {canUseTokens && tab === 'tokens' && (
@@ -215,7 +202,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   <p className="text-xs text-text-muted">Automatically follow HTTP 3xx responses.</p>
                 </div>
                 <input
-                  type="checkbox" className="accent-primary shrink-0"
+                  type="checkbox" role="switch" className="ui-switch"
                   id="followRedirects"
                   checked={settings.followRedirects}
                   onChange={(e) => updateSettings({ followRedirects: e.target.checked })}
@@ -228,7 +215,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   <p className="text-xs text-text-muted">Reject unauthorized TLS certificates.</p>
                 </div>
                 <input
-                  type="checkbox" className="accent-primary shrink-0"
+                  type="checkbox" role="switch" className="ui-switch"
                   id="verifySsl"
                   checked={settings.verifySsl}
                   onChange={(e) => updateSettings({ verifySsl: e.target.checked })}
@@ -241,7 +228,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   <p className="text-xs text-text-muted">Attach matching cookies from the Cookie Jar to outgoing requests.</p>
                 </div>
                 <input
-                  type="checkbox" className="accent-primary shrink-0"
+                  type="checkbox" role="switch" className="ui-switch"
                   id="sendCookies"
                   checked={settings.sendCookies === true}
                   onChange={(e) => updateSettings({ sendCookies: e.target.checked })}
@@ -258,7 +245,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   </p>
                 </div>
                 <input
-                  type="checkbox" className="accent-primary shrink-0"
+                  type="checkbox" role="switch" className="ui-switch"
                   id="saveHistory"
                   checked={settings.saveHistory !== false}
                   onChange={(e) => updateSettings({ saveHistory: e.target.checked })}
@@ -412,7 +399,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
 
         </div>
         )}
-      </div>
+      </DialogPanel>
     </ModalOverlay>
   );
 }

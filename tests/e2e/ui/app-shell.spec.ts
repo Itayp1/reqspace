@@ -11,6 +11,13 @@ test.describe('App shell', () => {
     await expect(page.getByTestId('workspace-select')).toBeVisible();
   });
 
+  test('[UI-P1-11] with no request tab open there is no response pane or resize handle', async ({ page }) => {
+    await registerUser(page, 'shell_empty');
+    await expect(page.getByTestId('create-request-btn')).toBeVisible();
+    await expect(page.getByTestId('response-pane')).toBeHidden();
+    await expect(page.getByTestId('response-splitter')).toBeHidden();
+  });
+
   test('[V4.2] browser Back / Forward never lands on a blank screen', async ({ page }) => {
     test.skip(!process.env.REQSPACE_WEB_URL, 'needs the web client');
     test.skip(process.env.REQSPACE_TARGET === 'electron', 'a desktop app window has no browser history to go back/forward through');
@@ -64,4 +71,17 @@ test('UI-P0-4: mobile toast is at the bottom and neutral', async ({ page }) => {
   expect(box.y).toBeGreaterThan(844 / 2);
   const bg = await toast.evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(bg).not.toBe('rgb(22, 163, 74)');
+});
+
+// [UI-Q8] identical toasts are deduped: saving twice shows a single toast.
+test('[UI-Q8] saving twice shows one toast', async ({ page }) => {
+  await registerUser(page, 'uiq8');
+  await page.getByTestId('workspace-settings-btn').click();
+  await expect(page.getByText('Loading details…')).toBeHidden();
+  await page.getByLabel('Workspace Name').fill('Dedupe WS');
+  await page.keyboard.press('Control+s');
+  await expect(page.getByTestId('toast-success').first()).toBeVisible();
+  await page.keyboard.press('Control+s');
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId('toast-success')).toHaveCount(1);
 });

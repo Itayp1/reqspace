@@ -47,7 +47,7 @@ test.describe('Share Links', () => {
     // Open context menu for the collection
     await colNode.hover();
     await colNode.getByTestId('action-menu-btn').click();
-    await page.getByTestId('action-menu-share-via-link').click();
+    await page.getByTestId('action-menu-public-view-link').click();
 
     // Verify modal is open
     const modal = page.getByTestId('share-link-modal');
@@ -105,7 +105,7 @@ test('Share dialog states what is and is not shared', async ({ page }) => {
   await registerUser(page, 'uxshare');
   await createCollectionUi(page, 'ShareCol');
   await openNodeMenu(page, 'ShareCol');
-  await page.getByText('Share via Link').click();
+  await page.getByTestId('action-menu-public-view-link').click();
   const note = page.getByTestId('share-link-exposure');
   await expect(note).toContainText('Shared:');
   await expect(note).toContainText('Not shared:');
@@ -167,13 +167,13 @@ test('BUG-03: an existing share link is still visible (and revocable) after the 
   await registerUser(page, 'bugshare');
   await createCollectionUi(page, 'Shared Later');
   await openNodeMenu(page, 'Shared Later');
-  await page.getByTestId('action-menu-share-via-link').click();
+  await page.getByTestId('action-menu-public-view-link').click();
   await page.getByTestId('share-link-generate-btn').click();
   await expect(page.getByTestId('share-link-result')).toBeVisible();
   await page.getByTestId('share-link-modal').getByRole('button', { name: 'Done' }).click();
 
   await openNodeMenu(page, 'Shared Later');
-  await page.getByTestId('action-menu-share-via-link').click();
+  await page.getByTestId('action-menu-public-view-link').click();
   await expect(page.getByTestId('share-link-modal')).toBeVisible();
   // The dialog lists links created earlier ("Active links") and lets the owner revoke them.
   await expect(page.getByTestId('share-link-existing-row')).toHaveCount(1);

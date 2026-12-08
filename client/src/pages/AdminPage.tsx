@@ -1,10 +1,12 @@
+import { Button } from '../components/ui/Button';
+import { Tabs } from '../components/ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../components/common/ModalOverlay';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import api from '../api/axios';
 import { apiErrorMessage } from '../utils/apiError';
-import { Shield, ShieldOff, Trash2, Ban, X, ChevronDown } from 'lucide-react';
+import { Shield, ShieldOff, Trash2, Ban, X, ChevronDown, Plus } from 'lucide-react';
 import { AddUserModal } from '../components/admin/AddUserModal';
 import { DeleteUserDialog } from '../components/admin/DeleteUserDialog';
 import { ErrorsPanel } from '../components/admin/ErrorsPanel';
@@ -52,7 +54,6 @@ function Section({ title, testId, children }: { title: string; testId?: string; 
 }
 
 export default function AdminPage() {
-  const tabsFade = useScrollFade();
   const isDesktop = useIsDesktop();
   const { user } = useAuthStore();
   const [users, setUsers] = useState<any[]>([]);
@@ -210,26 +211,14 @@ export default function AdminPage() {
   return (
     <div className="flex-1 flex flex-col min-w-0 min-h-screen bg-surface p-4 sm:p-8">
       <div className="flex items-start justify-between gap-2 mb-6">
-        <h1 data-testid="admin-dashboard-title" className="text-3xl font-bold">Super admin dashboard</h1>
+        <h1 data-testid="admin-dashboard-title" className="text-xl font-semibold">Super admin dashboard</h1>
         <button type="button" data-testid="admin-close" onClick={() => navigate('/')} aria-label="Close admin and go back" title="Back to app" className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-text-muted hover:text-text hover:bg-hover ${FOCUS}`}>
           <X size={18} aria-hidden="true" /><span className="text-sm">Close</span>
         </button>
       </div>
 
-      <div {...tabsFade} role="tablist" aria-label="Admin sections" className="flex border-b border-border mb-6 overflow-x-auto">
-        {['users', 'workspaces', 'logs', 'settings', 'errors', 'server'].map(tab => (
-          <button 
-            key={tab}
-            role="tab"
-            aria-selected={activeTab === tab}
-            data-testid={`admin-tab-${tab}`}
-            className={`px-6 py-3 font-medium capitalize whitespace-nowrap shrink-0 ${FOCUS} ${activeTab === tab ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'}`}
-            onClick={() => setActiveTab(tab as any)}
-          >
-            {tab}
-          </button>
-        ))}
-      </div>
+      <Tabs ariaLabel="Admin sections" value={activeTab} onChange={(id) => setActiveTab(id as any)} className="mb-6"
+        items={['users', 'workspaces', 'logs', 'settings', 'errors', 'server'].map(tab => ({ id: tab, label: <span className="capitalize">{tab}</span>, testId: `admin-tab-${tab}` }))} />
 
       <div className="flex-1 min-w-0 bg-background rounded-lg border border-border shadow-sm overflow-hidden flex flex-col">
         {loading && (
@@ -253,13 +242,9 @@ export default function AdminPage() {
                 />
                 <button type="submit" data-testid="admin-user-search-btn" className="px-3 py-2 border border-border rounded text-sm hover:bg-hover">Search</button>
               </form>
-              <button
-                data-testid="admin-add-user-btn"
-                className={`bg-primary-strong text-white px-4 py-2 rounded-md font-semibold text-sm hover:bg-primary-strong-hover transition whitespace-nowrap shrink-0 ${FOCUS}`}
-                onClick={() => setIsAddUserModalOpen(true)}
-              >
-                + Add user
-              </button>
+              <Button data-testid="admin-add-user-btn" className="shrink-0" onClick={() => setIsAddUserModalOpen(true)}>
+                <Plus className="w-4 h-4" aria-hidden="true" /> Add user
+              </Button>
             </div>
             {!isDesktop && (
               <ul className="flex-1 divide-y divide-border">

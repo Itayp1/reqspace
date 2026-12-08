@@ -63,6 +63,14 @@ test('[UI-SETTINGS-ICON] the system settings link at the bottom left of the side
   await expect(link.locator('svg')).toHaveClass(/\blucide-settings\b/);
 });
 
+test('[UI-P1-14] the admin page has a one-line title and no env selector or cookies tools', async ({ page }) => {
+  await openAdminTab(page, 'users');
+  await expect(page.getByTestId('admin-dashboard-title')).toHaveCSS('font-size', '20px');
+  await expect(page.getByTestId('env-select')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Manage cookies' })).toHaveCount(0);
+  await expect(page.getByTestId('settings-btn')).toBeVisible();
+});
+
 test('clicking a Settings checkbox label toggles it', async ({ page }) => {
   await openAdminTab(page, 'settings');
   await expandAdminSections(page);

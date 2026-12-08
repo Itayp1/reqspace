@@ -1,6 +1,10 @@
+import { DialogPanel } from '../ui/Dialog';
+import { Button } from '../ui/Button';
+import { Select } from '../ui/Select';
+import { Badge } from '../ui/Badge';
+import { Tabs } from '../ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
 import { X, UserPlus, Trash2 } from 'lucide-react';
-import { useScrollFade } from '../common/useScrollFade';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useAuthStore } from '../../store/authStore';
 import api from '../../api/axios';
@@ -47,11 +51,10 @@ function activityText(log: { action: string; details?: any }) {
   return { verb, name: typeof name === 'string' ? name : '', extra };
 }
 
-export default function WorkspaceSettingsModal({ onClose }: { onClose: () => void }) {
+export default function WorkspaceSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'members' | 'links' | 'activity' }) {
   const { activeWorkspace, workspaces, setWorkspaces, setActiveWorkspace, user } = useAuthStore();
-  const [activeTab, setActiveTab] = useState<'general' | 'members' | 'links' | 'activity'>('general');
+  const [activeTab, setActiveTab] = useState<'general' | 'members' | 'links' | 'activity'>(initialTab);
   // On a phone the tab row is wider than the dialog: fade the cut edge while more tabs are off-screen (UX-056/220).
-  const tabsFade = useScrollFade();
   const [name, setName] = useState(activeWorkspace?.name || '');
   const [description, setDescription] = useState('');
   const [isPublic, setIsPublic] = useState(activeWorkspace?.isPublic || false);
@@ -221,57 +224,19 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
 
   return (
     <ModalOverlay>
-      <div role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="bg-background rounded-lg shadow-xl w-full max-w-[600px] min-h-[360px] max-h-[min(640px,100%)] flex flex-col border border-border">
+      <DialogPanel role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="max-w-[600px] min-h-[360px] max-h-[min(640px,100%)]">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <h2 id="ws-settings-title" className="text-lg font-bold">Workspace settings</h2>
           <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
-        <div
-          {...tabsFade}
-          role="tablist"
-          aria-label="Workspace settings sections"
-          className="flex border-b border-border overflow-x-auto scrollbar-hide shrink-0"
-        >
-          <button 
-            className={`px-3 sm:px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 ${activeTab === 'general' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
-            role="tab"
-            aria-selected={activeTab === 'general'}
-            data-testid="workspace-general-tab"
-            onClick={() => setActiveTab('general')}
-          >
-            General
-          </button>
-          <button
-            data-testid="workspace-members-tab"
-            className={`px-3 sm:px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 ${activeTab === 'members' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
-            role="tab"
-            aria-selected={activeTab === 'members'}
-            onClick={() => setActiveTab('members')}
-          >
-            Members
-          </button>
-          {isOwner && (
-            <button
-              data-testid="workspace-links-tab"
-              className={`px-3 sm:px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 ${activeTab === 'links' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
-              role="tab"
-              aria-selected={activeTab === 'links'}
-              onClick={() => setActiveTab('links')}
-            >
-              Invite links
-            </button>
-          )}
-          <button
-            className={`px-3 sm:px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 ${activeTab === 'activity' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
-            role="tab"
-            aria-selected={activeTab === 'activity'}
-            data-testid="workspace-activity-tab"
-            onClick={() => setActiveTab('activity')}
-          >
-            Activity / Changelog
-          </button>
-        </div>
+        <Tabs ariaLabel="Workspace settings sections" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="shrink-0"
+          items={[
+            { id: 'general', label: 'General', testId: 'workspace-general-tab' },
+            { id: 'members', label: 'Members', testId: 'workspace-members-tab' },
+            { id: 'links', label: 'Invite links', testId: 'workspace-links-tab', hidden: !isOwner },
+            { id: 'activity', label: 'Activity', testId: 'workspace-activity-tab' },
+          ]} />
 
         <div className="flex-1 overflow-y-auto p-4 relative">
           {loading && (
@@ -355,112 +320,105 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
 
           {activeTab === 'members' && (
             <div>
+              <p data-testid="members-access-note" className="text-xs text-text-muted bg-info-subtle border border-info/30 rounded-md p-2 mb-4">
+                People you add here get access to <span className="font-medium text-text">everything in this workspace</span>. To share only one collection, copy it to a separate workspace (collection menu, Copy to workspace).
+              </p>
               {isOwner && (
-                <form onSubmit={handleAddMember} noValidate className="flex flex-col sm:flex-row gap-2 sm:items-start text-sm">
-                  <div className="flex-1 min-w-0">
-                    <UserAutocomplete
-                      value={inviteEmail}
-                      onChange={v => { setInviteEmail(v); setEmailError(''); }}
-                      onSelect={v => { setInviteEmail(v); setEmailError(''); }}
-                      onBlur={() => { if (inviteEmail.trim()) checkEmail(); }}
-                      inputRef={emailInput}
-                      error={emailError ? 'workspace-invite-email-error' : undefined}
-                    />
-                  </div>
-                  <select
-                    data-testid="workspace-invite-role"
-                    aria-label="Role for new member"
-                    value={inviteRole}
-                    onChange={e => setInviteRole(e.target.value)}
-                    className="p-2 border border-border rounded bg-surface text-text focus-visible:ring-2 focus-visible:ring-primary/40"
-                  >
-                    <option value="viewer">Viewer</option>
-                    <option value="editor">Editor</option>
-                    <option value="owner">Owner</option>
-                  </select>
-                  <button
-                    data-testid="workspace-invite-btn"
-                    type="submit"
-                    disabled={!inviteEmail.trim() || inviting}
-                    className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-50 flex items-center gap-2 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
-                  >
-                    <UserPlus className="w-4 h-4" aria-hidden="true" /> {inviting ? 'Inviting…' : 'Invite'}
-                  </button>
-                </form>
-              )}
-              {isOwner && emailError && <p id="workspace-invite-email-error" data-testid="workspace-invite-email-error" role="alert" className="text-xs text-delete mt-1">{emailError}</p>}
-              {isOwner && inviteRole === 'owner' && <p className="text-xs text-text-muted mt-1">Owners can invite, remove and change anyone, including other owners.</p>}
-              {isOwner && (
-                <p className="text-xs text-text-muted mt-2 mb-4">Suggestions show only people you already share a workspace with. Type a full email to invite someone new. They join the next time they sign in.</p>
+                <section aria-labelledby="invite-people-title" className="mb-5">
+                  <h3 id="invite-people-title" className="text-sm font-semibold mb-2">Invite people</h3>
+                  <form onSubmit={handleAddMember} noValidate className="flex flex-col sm:flex-row gap-2 sm:items-start text-sm">
+                    <div className="flex-1 min-w-0">
+                      <UserAutocomplete
+                        value={inviteEmail}
+                        onChange={v => { setInviteEmail(v); setEmailError(''); }}
+                        onSelect={v => { setInviteEmail(v); setEmailError(''); }}
+                        onBlur={() => { if (inviteEmail.trim()) checkEmail(); }}
+                        inputRef={emailInput}
+                        error={emailError ? 'workspace-invite-email-error' : undefined}
+                      />
+                    </div>
+                    <label className="flex items-center gap-1.5 text-text-muted">
+                      as
+                      <Select
+                        data-testid="workspace-invite-role"
+                        aria-label="Role for new member"
+                        value={inviteRole}
+                        onChange={e => setInviteRole(e.target.value)}
+                      >
+                        <option value="viewer">Viewer</option>
+                        <option value="editor">Editor</option>
+                        <option value="owner">Owner</option>
+                      </Select>
+                    </label>
+                    <Button data-testid="workspace-invite-btn" type="submit" disabled={!inviteEmail.trim() || inviting} className="h-9">
+                      <UserPlus className="w-4 h-4" aria-hidden="true" /> {inviting ? 'Inviting…' : 'Invite'}
+                    </Button>
+                  </form>
+                  {emailError && <p id="workspace-invite-email-error" data-testid="workspace-invite-email-error" role="alert" className="text-xs text-danger mt-1">{emailError}</p>}
+                  <p data-testid="invite-role-help" className="text-xs text-text-muted mt-2">Viewer: send &amp; comment · Editor: change requests · Owner: manage members.</p>
+                  {inviteRole === 'owner' && <p className="text-xs text-text-muted mt-1">Owners can invite, remove and change anyone, including other owners.</p>}
+                  <p className="text-xs text-text-muted mt-1">Suggestions show only people you already share a workspace with. Type a full email to invite someone new. Existing users are added right away. New emails get access when they first sign in.</p>
+                </section>
               )}
 
-              <div className="border border-border rounded overflow-x-auto">
-                <table className="w-full text-sm text-left">
-                  <thead className="bg-surface border-b border-border">
-                    <tr>
-                      <th className="p-2">Name</th>
-                      <th className="p-2">Email</th>
-                      <th className="p-2">Role</th>
-                      {isOwner && <th className="p-2 w-24">Actions</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {members.map(m => (
-                      <tr key={m.userId?._id || Math.random()} data-testid="member-row" className="border-b border-border last:border-0 hover:bg-surface">
-                        <td className="p-2" data-testid="member-name">{m.userId?.name || "Deleted User"}</td>
-                        <td className="p-2 text-text-muted" data-testid="member-email">{m.userId?.email || "N/A"}</td>
-                        <td className="p-2 capitalize">
-                          {isOwner && (m.role !== 'owner' || ownerCount > 1) ? (
-                            <select 
-                              data-testid="member-role-select"
-                              aria-label={`Role for ${m.userId?.name || 'member'}`}
-                              value={m.role}
-                              onChange={async (e) => {
-                                try {
-                                  await api.put(`/workspaces/${activeWorkspace?._id}/members/${m.userId?._id}`, { role: e.target.value });
-                                  await refreshMembers();
-                                } catch (err: any) {
-                                  const message = err?.response?.data?.message || 'Failed to update role';
-                                  setError(message);
-                                  useToastStore.getState().addToast('error', message);
-                                }
-                              }}
-                              className="bg-transparent border border-border rounded p-1"
-                            >
-                              <option value="viewer">Viewer</option>
-                              <option value="editor">Editor</option>
-                              <option value="owner">Owner</option>
-                            </select>
-                          ) : (
-                            <span className="p-1" data-testid="member-role-text" title={m.role === 'owner' ? 'A workspace needs at least one owner' : undefined}>{m.role}</span>
-                          )}
-                        </td>
-                        {isOwner && (
-                          <td className="p-2">
-                            {(m.role !== 'owner' || ownerCount > 1) && (
-                              <button data-testid="member-remove-btn" aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" onClick={() => handleRemove(m.userId?._id)} className="text-text-muted hover:text-red-500 p-1 rounded focus-visible:ring-2 focus-visible:ring-primary">
-                                <Trash2 className="w-4 h-4" aria-hidden="true" />
-                              </button>
-                            )}
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                    {invites.map(i => (
-                      <tr key={i.email} data-testid="invite-row" className="border-b border-border last:border-0 hover:bg-surface">
-                        <td className="p-2 text-text-muted italic">Invited</td>
-                        <td className="p-2 text-text-muted" data-testid="invite-email">{i.email}</td>
-                        <td className="p-2 text-text-muted"><span className="p-1">{cap(i.role)} · pending</span></td>
-                        {isOwner && (
-                          <td className="p-2">
-                            <button data-testid="invite-cancel-btn" aria-label={`Revoke invite for ${i.email}`} onClick={() => revokeInvite(i.email)} className="text-sm text-text-muted hover:text-delete px-2 py-1 rounded focus-visible:ring-2 focus-visible:ring-primary">Revoke</button>
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <h3 className="text-sm font-semibold mb-2">Members ({members.length})</h3>
+              <ul className="border border-border rounded-md divide-y divide-border">
+                {members.map(m => (
+                  <li key={m.userId?._id || Math.random()} data-testid="member-row" className="flex items-center justify-between gap-2 p-2 hover:bg-surface">
+                    <div className="min-w-0">
+                      <div className="text-sm truncate" data-testid="member-name">{m.userId?.name || "Deleted User"}</div>
+                      <div className="text-xs text-text-muted truncate" data-testid="member-email">{m.userId?.email || "N/A"}</div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isOwner && (m.role !== 'owner' || ownerCount > 1) ? (
+                        <Select
+                          variant="inline"
+                          data-testid="member-role-select"
+                          aria-label={`Role for ${m.userId?.name || 'member'}`}
+                          value={m.role}
+                          onChange={async (e) => {
+                            try {
+                              await api.put(`/workspaces/${activeWorkspace?._id}/members/${m.userId?._id}`, { role: e.target.value });
+                              await refreshMembers();
+                            } catch (err: any) {
+                              const message = err?.response?.data?.message || 'Failed to update role';
+                              setError(message);
+                              useToastStore.getState().addToast('error', message);
+                            }
+                          }}
+                        >
+                          <option value="viewer">Viewer</option>
+                          <option value="editor">Editor</option>
+                          <option value="owner">Owner</option>
+                        </Select>
+                      ) : m.role === 'owner' ? (
+                        <Badge data-testid="member-role-text" tone="info" title="A workspace needs at least one owner">Owner</Badge>
+                      ) : (
+                        <span className="px-1.5 text-sm text-text-muted capitalize" data-testid="member-role-text">{m.role}</span>
+                      )}
+                      {isOwner && (m.role !== 'owner' || ownerCount > 1) && (
+                        <button data-testid="member-remove-btn" aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" onClick={() => handleRemove(m.userId?._id)} className="text-text-muted hover:text-danger p-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-primary">
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+                {invites.map(i => (
+                  <li key={i.email} data-testid="invite-row" className="flex items-center justify-between gap-2 p-2 hover:bg-surface">
+                    <div className="min-w-0">
+                      <div className="text-xs text-text-muted truncate" data-testid="invite-email">{i.email}</div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-sm text-text-muted">{cap(i.role)}</span>
+                      <Badge tone="warning" title="This email has no account yet. Access starts the first time they sign in.">Pending, joins on first sign-in</Badge>
+                      {isOwner && (
+                        <button data-testid="invite-cancel-btn" aria-label={`Revoke invite for ${i.email}`} onClick={() => revokeInvite(i.email)} className="text-sm text-text-muted hover:text-danger px-2 py-1 rounded-md focus-visible:ring-2 focus-visible:ring-primary">Revoke</button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
               {!isOwner && user && (
                 <button
                   data-testid="leave-workspace-btn"
@@ -515,7 +473,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
             </div>
           )}
         </div>
-      </div>
+      </DialogPanel>
       {showDuplicate && activeWorkspace && (
         <DuplicateWorkspaceModal workspace={activeWorkspace} onClose={() => setShowDuplicate(false)} onDone={onClose} />
       )}

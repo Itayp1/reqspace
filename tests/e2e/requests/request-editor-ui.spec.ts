@@ -67,6 +67,19 @@ test('request editor keeps a usable height with the console open', async ({ page
   await expect(page.getByTestId('new-connection-btn')).toContainText('Conn');
 });
 
+test('[UI-P1-13] the params table hugs its rows and drops Description on narrow screens', async ({ page }) => {
+  await registerUser(page, 'kvresp');
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('req-tab-params').click();
+  const key = page.getByTestId('kv-key-0');
+  const table = key.locator('xpath=ancestor::div[contains(@class,"rounded-md")][1]');
+  expect((await table.boundingBox())!.height).toBeLessThan(150);
+  await expect(page.getByLabel('Description, row 1')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByLabel('Description, row 1')).toBeHidden();
+  await expect(key).toBeVisible();
+});
+
 test('empty raw body editor shows a placeholder that disappears once you type', async ({ page }) => {
   await registerUser(page, 'editor_ph');
   await page.getByTestId('new-tab-btn').click();

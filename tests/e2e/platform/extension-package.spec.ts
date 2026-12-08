@@ -1,6 +1,8 @@
 import { test, expect, API_URL } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
 import { registerUser } from '../helpers';
+import http from 'http';
+import { seedRequest } from '../requests/seed';
 import fs from 'fs';
 import path from 'path';
 
@@ -177,7 +179,13 @@ test.describe('extension install prompt', () => {
   test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
 
   test('[P6.1] first visit without the extension prompts, and the Download link serves a real zip', async ({ page }) => {
-    await registerUser(page, 'p61');
+    // The banner only shows once a request has failed because of CORS.
+    const srv = http.createServer((_q, r) => { r.end('ok'); });
+    await new Promise<void>((res) => srv.listen(0, '127.0.0.1', res));
+    await seedRequest(page, 'p61', `http://127.0.0.1:${(srv.address() as any).port}/x`);
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByRole('dialog', { name: /Install Reqspace Extension/ })).toBeVisible();
+    srv.close();
     const prompt = page.getByTestId('extension-install-prompt');
     await expect(prompt).toBeVisible({ timeout: 10000 });
     const res = await (await pwRequest.newContext()).get(`${API_URL}/extension/reqspace-transport.zip`);

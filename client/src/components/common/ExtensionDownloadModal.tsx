@@ -98,7 +98,7 @@ export function ExtensionDownloadModal() {
                   type="button"
                   onClick={() => { navigator.clipboard?.writeText('chrome://extensions'); setCopied(true); }}
                   title="Copy link (browsers block opening chrome:// links from web pages)"
-                  className="inline-flex items-center gap-1 text-text bg-border px-1.5 py-0.5 rounded text-[11px] font-mono hover:bg-hover/70 focus-visible:ring-2 focus-visible:ring-primary"
+                  className="inline-flex items-center gap-1 text-text bg-border px-1.5 py-0.5 rounded text-2xs font-mono hover:bg-hover/70 focus-visible:ring-2 focus-visible:ring-primary"
                 >
                   chrome://extensions {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
                 </button>
@@ -107,7 +107,7 @@ export function ExtensionDownloadModal() {
               { n: '4', text: 'Click "Load unpacked" and select the extracted folder' },
             ].map(({ n, text }) => (
               <div key={n} className="flex items-start gap-3">
-                <span className="flex-shrink-0 w-5 h-5 bg-primary-strong text-white text-[11px] font-bold rounded-full flex items-center justify-center mt-0.5">
+                <span className="flex-shrink-0 w-5 h-5 bg-primary-strong text-white text-2xs font-bold rounded-full flex items-center justify-center mt-0.5">
                   {n}
                 </span>
                 <p className="text-sm text-text leading-snug">{text}</p>
@@ -121,10 +121,10 @@ export function ExtensionDownloadModal() {
             <p className="text-sm text-text-muted">After installing, or if it is already installed:</p>
             {[
               { n: '1', text: 'Click the puzzle icon in the browser toolbar, then Reqspace Transport.' },
-              { n: '2', text: <>Press <span className="font-semibold">Add</span>. This site's address is prefilled:<code className="block mt-1 text-text bg-border px-1.5 py-0.5 rounded text-[11px] break-all">{window.location.origin}</code></> },
+              { n: '2', text: <>Press <span className="font-semibold">Add</span>. This site's address is prefilled:<code className="block mt-1 text-text bg-border px-1.5 py-0.5 rounded text-2xs break-all">{window.location.origin}</code></> },
             ].map(({ n, text }) => (
               <div key={n} className="flex items-start gap-3">
-                <span className="flex-shrink-0 w-5 h-5 bg-primary-strong text-white text-[11px] font-bold rounded-full flex items-center justify-center mt-0.5">{n}</span>
+                <span className="flex-shrink-0 w-5 h-5 bg-primary-strong text-white text-2xs font-bold rounded-full flex items-center justify-center mt-0.5">{n}</span>
                 <p className="text-sm text-text leading-snug">{text}</p>
               </div>
             ))}

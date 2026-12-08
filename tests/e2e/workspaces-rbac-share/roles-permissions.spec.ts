@@ -106,6 +106,19 @@ test('a viewer gets a read-only URL bar and a "View only" note', async ({ page }
   await expect(page.getByTestId('request-url-input')).toHaveAttribute('readonly', '');
 });
 
+// [UI-Q6] a viewer with no request open is not offered "Create a Request".
+test('[UI-Q6] viewer empty state hides the Create a Request button', async ({ page }) => {
+  await registerUser(page, 'q6');
+  await page.route(/\/api\/workspaces$/, async (route) => {
+    const res = await route.fetch();
+    const list = await res.json();
+    await route.fulfill({ response: res, json: list.map((w: any) => ({ ...w, myRole: 'viewer' })) });
+  });
+  await page.reload();
+  await expect(page.getByTestId('viewer-empty-hint')).toBeVisible();
+  await expect(page.getByTestId('create-request-btn')).toHaveCount(0);
+});
+
 test.describe('Permission toast', () => {
   // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
   test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });

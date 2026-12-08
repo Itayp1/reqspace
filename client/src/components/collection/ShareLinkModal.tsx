@@ -71,7 +71,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
     <ModalOverlay data-testid="share-link-modal">
       <div role="dialog" aria-modal="true" aria-label={`Share ${collectionName}`} className="bg-background text-text border border-border rounded-lg shadow-2xl p-6 w-[440px] max-w-[95vw]">
         <div className="flex items-center justify-between gap-3 mb-4">
-          <h2 className="text-base font-semibold truncate min-w-0" title={collectionName}>Share “{collectionName}”</h2>
+          <h2 className="text-base font-semibold truncate min-w-0" title={collectionName}>Public view link for “{collectionName}”</h2>
           <button aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-2.5 hover:bg-surface rounded text-text-muted hover:text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
             <X size={18} aria-hidden="true" />
           </button>
@@ -80,7 +80,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
         {!sharedLink ? (
           <div className="space-y-4">
             <p className="text-sm text-text-muted">
-              Anyone with the link can view and run this collection without signing in. The link expires automatically and you can revoke it at any time.
+              Anyone with this link can view (not edit) this collection without signing in. To give a teammate access, use <span className="font-medium">Share with people</span>. The link expires automatically and you can revoke it at any time.
             </p>
             <p data-testid="share-link-exposure" className="text-xs text-text-muted">
               Shared: request names, methods, URLs, descriptions and headers. Not shared: auth credentials, secret-looking headers and query values, or environment values.

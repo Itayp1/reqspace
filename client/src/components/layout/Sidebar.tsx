@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
-import { ShieldCheck, Settings2, FolderOpen, Clock, DownloadCloud, SlidersHorizontal, LogOut, ChevronsLeft } from 'lucide-react';
+import { ShieldCheck, Settings2, FolderOpen, Clock, DownloadCloud, SlidersHorizontal, LogOut, ChevronsLeft, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CollectionExplorer from '../collection/CollectionExplorer';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
@@ -12,10 +12,19 @@ import { InlineNameInput } from '../common/InlineNameInput';
 import { WorkspacePicker } from '../common/WorkspacePicker';
 import { JoinWithLinkModal } from '../workspace/JoinWithLinkModal';
 import { useToastStore } from '../../store/toastStore';
+import { Tabs } from '../ui/Tabs';
+import { Button } from '../ui/Button';
 
 export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { activeWorkspace, workspaces, setActiveWorkspace, user } = useAuthStore();
   const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
+  const [wsModalTab, setWsModalTab] = useState<'general' | 'members'>('general');
+  const openWsModal = (tab: 'general' | 'members') => { setWsModalTab(tab); setShowWorkspaceModal(true); };
+  useEffect(() => {
+    const f = () => openWsModal('members');
+    window.addEventListener('open-workspace-members', f);
+    return () => window.removeEventListener('open-workspace-members', f);
+  }, []);
   const [showImportModal, setShowImportModal] = useState(false);
   const [creatingWs, setCreatingWs] = useState(false);
   const [joiningByLink, setJoiningByLink] = useState(false);
@@ -110,9 +119,12 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
         </button>
+        <Button variant="secondary" data-testid="workspace-share-btn" onClick={() => openWsModal('members')} title="Share this workspace with people" className="shrink-0">
+          <Users className="w-4 h-4" aria-hidden="true" /> Share
+        </Button>
         <button 
           data-testid="workspace-settings-btn"
-          onClick={() => setShowWorkspaceModal(true)}
+          onClick={() => openWsModal('general')}
           className="p-2 bg-background border border-border rounded hover:bg-border text-text-muted transition flex-shrink-0"
           title="Workspace settings"
           aria-label="Workspace settings"
@@ -132,42 +144,12 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         </div>
       )}
 
-      <div className="flex border-b border-border" role="tablist" aria-label="Sidebar panels">
-        <button 
-          role="tab"
-          aria-selected={activeTab === 'collections'}
-          aria-controls="panel-collections"
-          id="tab-collections"
-          data-testid="tab-collections"
-          className={`flex-1 p-2 max-md:min-h-10 pointer-coarse:min-h-10 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'collections' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
-          onClick={() => setActiveTab('collections')}
-        >
-          <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" /> Collections
-        </button>
-        <button 
-          role="tab"
-          aria-selected={activeTab === 'environments'}
-          aria-controls="panel-environments"
-          id="tab-environments"
-          data-testid="tab-environments"
-          className={`flex-1 p-2 max-md:min-h-10 pointer-coarse:min-h-10 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'environments' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
-          onClick={() => setActiveTab('environments')}
-          title="Environments"
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" /> Envs
-        </button>
-        <button 
-          role="tab"
-          aria-selected={activeTab === 'history'}
-          aria-controls="panel-history"
-          id="tab-history"
-          data-testid="tab-history"
-          className={`flex-1 p-2 max-md:min-h-10 pointer-coarse:min-h-10 flex items-center justify-center gap-1.5 text-xs border-b-2 ${activeTab === 'history' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
-          onClick={() => setActiveTab('history')}
-        >
-          <Clock className="w-3.5 h-3.5" aria-hidden="true" /> History
-        </button>
-      </div>
+      <Tabs ariaLabel="Sidebar panels" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} triggerClassName="flex-1 justify-center text-xs"
+        items={[
+          { id: 'collections', domId: 'tab-collections', controls: 'panel-collections', testId: 'tab-collections', label: 'Collections', icon: <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" /> },
+          { id: 'environments', domId: 'tab-environments', controls: 'panel-environments', testId: 'tab-environments', label: 'Envs', icon: <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" /> },
+          { id: 'history', domId: 'tab-history', controls: 'panel-history', testId: 'tab-history', label: 'History', icon: <Clock className="w-3.5 h-3.5" aria-hidden="true" /> },
+        ]} />
 
       <div className="flex-1 overflow-y-auto min-h-0 flex flex-col">
         <div id="panel-collections" role="tabpanel" aria-labelledby="tab-collections" hidden={activeTab !== 'collections'} className="flex-1 flex flex-col min-h-0">
@@ -212,7 +194,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       </div>
 
       {joiningByLink && <JoinWithLinkModal onClose={() => setJoiningByLink(false)} />}
-      {showWorkspaceModal && <WorkspaceSettingsModal onClose={() => setShowWorkspaceModal(false)} />}
+      {showWorkspaceModal && <WorkspaceSettingsModal initialTab={wsModalTab} onClose={() => setShowWorkspaceModal(false)} />}
       {showImportModal && <ImportModal initialFiles={droppedFiles} onClose={() => { setShowImportModal(false); setDroppedFiles(undefined); }} />}
     </nav>
   );

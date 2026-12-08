@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Puzzle, Download, X } from 'lucide-react';
 import { isExtensionInstalled, isExtensionBlocked, onExtensionStatus, requestExtensionOrigin, getExtensionVersion } from '../../transport/extension';
 import { useExtensionStore } from '../../store/extensionStore';
+import { Button } from '../ui/Button';
 
 const DISMISSED_KEY = 'reqspace.extensionPromptDismissed';
 const UPDATE_DISMISSED_KEY = 'reqspace.extensionUpdateDismissed';
@@ -25,7 +26,7 @@ const isMobileBrowser = () => /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.
 
 export function ExtensionInstallPrompt() {
   const [show, setShow] = useState(false);
-  const { setShowDownloadModal } = useExtensionStore();
+  const { setShowDownloadModal, corsFailed } = useExtensionStore();
   const [, rerender] = useState(0);
   useEffect(() => onExtensionStatus(() => rerender((n) => n + 1)), []);
 
@@ -116,7 +117,8 @@ export function ExtensionInstallPrompt() {
     );
   }
 
-  if (!show || isExtensionInstalled()) return null;
+  // Quiet until a request really fails because of CORS; the TopBar Get app button is always there.
+  if (!show || !corsFailed || isExtensionInstalled()) return null;
 
   const dismiss = () => {
     localStorage.setItem(DISMISSED_KEY, '1');
@@ -126,26 +128,23 @@ export function ExtensionInstallPrompt() {
   return (
     <div
       data-testid="extension-install-prompt"
-      className="shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 px-3 sm:px-4 py-1.5 text-xs sm:text-sm bg-primary/10 border-b border-primary/30 text-text"
+      className="shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 px-3 sm:px-4 py-1.5 text-xs sm:text-sm bg-info-subtle border-b border-info/30 text-text"
     >
-      <Puzzle size={16} className="hidden sm:block text-primary-strong dark:text-primary shrink-0" aria-hidden="true" />
+      <Puzzle size={16} className="hidden sm:block text-info shrink-0" aria-hidden="true" />
       {/* Small screens: one short line plus the buttons, not a 200px block (UX-031).
           From sm up it stays one row: the explanation is cut with an ellipsis and shown whole on hover. */}
       <span className="flex-1 min-w-0 sm:truncate" title="Requests to servers that block CORS will fail until the Reqspace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.">
         <span className="font-semibold">Extension not active.</span>{' '}
-        <span className="lg:hidden">CORS-blocked requests will fail.</span>
+        <span className="lg:hidden">A request was blocked by CORS.</span>
         <span className="hidden lg:inline">Requests to servers that block CORS will fail until the Reqspace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.</span>
       </span>
-      <button
-        onClick={() => setShowDownloadModal(true)}
-        className="shrink-0 whitespace-nowrap px-2 sm:px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-      >
+      <Button size="sm" onClick={() => setShowDownloadModal(true)} className="shrink-0">
         How to install
-      </button>
+      </Button>
       <a
         href="/extension/reqspace-transport.zip"
         download="reqspace-transport.zip"
-        className="hidden lg:inline-flex shrink-0 items-center gap-1 px-3 py-1 rounded-md border border-border text-text hover:bg-hover font-medium focus-visible:ring-2 focus-visible:ring-primary"
+        className="hidden lg:inline-flex shrink-0 items-center gap-1 px-3 h-7 rounded-md text-xs text-text hover:bg-hover font-medium focus-visible:ring-2 focus-visible:ring-primary"
       >
         <Download size={14} aria-hidden="true" />
         Download

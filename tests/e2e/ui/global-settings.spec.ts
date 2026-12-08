@@ -15,6 +15,19 @@ test.describe('Global Settings', () => {
     await registerUser(page, 'settings', 'Settings User');
   });
 
+  test('[UI-P1-6] boolean settings are switches and the dark dialog is lighter than the page', async ({ page }) => {
+    await page.locator('html').evaluate(el => el.classList.add('dark'));
+    await page.getByTestId('settings-btn').click();
+    for (const id of ['followRedirects', 'verifySsl', 'sendCookies', 'saveHistory']) {
+      await expect(page.locator(`#${id}`)).toHaveAttribute('role', 'switch');
+    }
+    const [page_bg, dialog_bg] = await Promise.all([
+      page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor),
+      page.getByRole('dialog', { name: 'Global Settings' }).evaluate(el => getComputedStyle(el).backgroundColor),
+    ]);
+    expect(dialog_bg).not.toBe(page_bg);
+  });
+
   test('request settings persist to the server and survive a reload', async ({ page }) => {
     // Settings are PUT to /auth/settings on every change — catch the call so
     // this asserts persistence, not just local state.

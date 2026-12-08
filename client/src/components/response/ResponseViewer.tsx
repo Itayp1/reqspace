@@ -1,3 +1,4 @@
+import { Tabs } from '../ui/Tabs';
 import { queryJsonPath, isMultiPath } from '../../utils/jsonPath';
 import { useMonacoTheme } from '../../utils/useMonacoTheme';
 import React, { useState, useMemo, useEffect, useReducer } from 'react';
@@ -125,10 +126,11 @@ export const ResponseViewer: React.FC = () => {
   }, [currentDomainCookies, headers, requestDomain]);
 
   const getStatusColor = (status: number) => {
-    if (status >= 200 && status < 300) return 'text-green-700 dark:text-green-400';
-    if (status >= 300 && status < 400) return 'text-blue-700 dark:text-blue-400';
-    if (status >= 400) return 'text-red-700 dark:text-red-400';
-    return 'text-text-muted';
+    if (status >= 200 && status < 300) return 'bg-success-subtle text-success';
+    if (status >= 300 && status < 400) return 'bg-warning-subtle text-warning';
+    if (status >= 500 || status === 0) return 'bg-danger-subtle text-danger';
+    if (status >= 400) return 'bg-warning-subtle text-warning';
+    return 'bg-hover text-text-muted';
   };
 
   const formatSize = (bytes: number) => {
@@ -260,50 +262,26 @@ export const ResponseViewer: React.FC = () => {
   return (
     <div className="flex-1 flex flex-col h-full bg-background border-l border-border">
       <div className="flex flex-wrap items-center justify-between gap-x-4 border-b border-border text-sm px-2">
-        <div role="tablist" aria-label="Response sections" className="flex pt-1 min-w-0 max-w-full overflow-x-auto scrollbar-hide">
-          {(['body', 'cookies', 'headers', 'test_results', 'visualizer'] as TabType[]).map((tab) => {
-            if (tab === 'visualizer' && !activeResponse.visualizerData) return null;
-            return (
-            <button
-              key={tab}
-              data-testid={`response-tab-${tab}`}
-              role="tab"
-              aria-selected={activeTab === tab}
-              onClick={() => setActiveTab(tab)}
-              className={`px-3 py-1.5 pointer-coarse:py-2.5 max-sm:py-2.5 border-b-2 font-medium capitalize text-xs whitespace-nowrap shrink-0 ${
-                activeTab === tab
-                  ? 'border-primary text-text'
-                  : 'border-transparent text-text-muted hover:text-text'
-              }`}
-            >
-              {tab.replace('_', ' ')}
-              {tab === 'headers' && headers && ` (${Object.values(headers).reduce((n: number, v: any) => n + (Array.isArray(v) ? v.length : 1), 0)})`}
-              {tab === 'test_results' && testResults && ` (${testResults.length})`}
-            </button>
-            );
-          })}
-        </div>
+        <Tabs ariaLabel="Response sections" value={activeTab} onChange={(id) => setActiveTab(id as TabType)} className="min-w-0 max-w-full border-b-0"
+          items={(['body', 'cookies', 'headers', 'test_results', 'visualizer'] as TabType[]).map((tab) => ({
+            id: tab,
+            testId: `response-tab-${tab}`,
+            hidden: tab === 'visualizer' && !activeResponse.visualizerData,
+            label: <span className="capitalize">{tab.replace('_', ' ')}{tab === 'headers' && headers && ` (${Object.values(headers).reduce((n: number, v: any) => n + (Array.isArray(v) ? v.length : 1), 0)})`}{tab === 'test_results' && testResults && ` (${testResults.length})`}</span>,
+          }))} />
 
-        <div className="flex flex-wrap gap-x-4 gap-y-1 py-1 items-center text-xs font-mono min-w-0">
-          <div className="flex items-center space-x-1.5">
-            <span className="text-text-muted">Status:</span>
-            <span data-testid="response-status" className={`font-semibold ${getStatusColor(status || 0)}`}>
-              {status} {statusText}
-            </span>
-          </div>
+        <div className="flex flex-wrap gap-x-3 gap-y-1 py-1 items-center text-xs min-w-0">
+          <span data-testid="response-status" className={`inline-flex items-center rounded-md px-2 h-6 font-semibold tabular-nums ${getStatusColor(status || 0)}`}>
+            {status} {statusText}
+          </span>
           {activeResponse?.fromHistory && (
-            <span data-testid="response-from-history" title="Saved response; send the request to refresh" className="px-1.5 py-0.5 rounded bg-surface border border-border text-[11px] text-text-muted">
+            <span data-testid="response-from-history" title="Saved response; send the request to refresh" className="px-1.5 py-0.5 rounded bg-surface border border-border text-2xs text-text-muted">
               From history
             </span>
           )}
-          <div className="flex items-center space-x-1.5">
-            <span className="text-text-muted">Time:</span>
-            <span className="text-text tabular-nums">{responseTime}&nbsp;ms</span>
-          </div>
-          <div className="flex items-center space-x-1.5">
-            <span className="text-text-muted">Size:</span>
-            <span className="text-text tabular-nums">{oversized && !oversized.sizeKnown ? `over ${formatSize(MAX_RESPONSE_BYTES)}` : formatSize(size || 0)}</span>
-          </div>
+          <span data-testid="response-meta" className="text-text-muted tabular-nums">
+            {responseTime}&nbsp;ms · {oversized && !oversized.sizeKnown ? `over ${formatSize(MAX_RESPONSE_BYTES)}` : formatSize(size || 0)}
+          </span>
           {!oversized && <button
             onClick={handleDownload}
             className="flex items-center justify-center text-text-muted hover:text-text ml-2 py-1 rounded pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8"
@@ -615,7 +593,7 @@ export const ResponseViewer: React.FC = () => {
                     {testResults.map((result, idx) => (
                       <li key={idx} data-testid="test-result-item" className="flex flex-col p-2.5 rounded bg-background border border-border">
                         <div className="flex items-start">
-                          <span className={`mt-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded text-white ${result.passed ? 'bg-get' : 'bg-delete'}`} data-testid="test-result-status">
+                          <span className={`mt-0.5 px-1.5 py-0.5 text-2xs font-bold rounded text-white ${result.passed ? 'bg-get' : 'bg-delete'}`} data-testid="test-result-status">
                             {result.passed ? 'PASS' : 'FAIL'}
                           </span>
                           <span className="ml-2.5 text-sm text-text font-medium" data-testid="test-result-name">{result.name}</span>

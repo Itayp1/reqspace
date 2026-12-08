@@ -87,7 +87,7 @@ export function VariableNameInput({ value, onChange, getSuggestions, onKeyDown, 
           {items.map((s, i) => (
             <React.Fragment key={s.name}>
               {(i === 0 || items[i - 1].group !== s.group) && (
-                <li role="presentation" className="px-2.5 py-1 text-[10px] uppercase font-semibold text-text-muted bg-surface">{GROUP_LABEL[s.group]}</li>
+                <li role="presentation" className="px-2.5 py-1 text-2xs uppercase font-semibold text-text-muted bg-surface">{GROUP_LABEL[s.group]}</li>
               )}
               <li
                 id={`${listId}-${i}`}
@@ -98,7 +98,7 @@ export function VariableNameInput({ value, onChange, getSuggestions, onKeyDown, 
                 className={`${i === hi ? 'bg-surface ' : ''}px-3 py-1.5 hover:bg-surface cursor-pointer flex items-center justify-between gap-3 font-mono text-text`}
               >
                 <span className="truncate">{s.name}</span>
-                <span className="text-[10px] text-text-muted font-sans shrink-0 max-w-32 truncate">{s.tag}</span>
+                <span className="text-2xs text-text-muted font-sans shrink-0 max-w-32 truncate">{s.tag}</span>
               </li>
             </React.Fragment>
           ))}

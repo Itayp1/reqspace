@@ -45,6 +45,19 @@ test.describe('Import', () => {
     await expect(page.getByTestId('import-submit')).toBeVisible();
   }
 
+  test('[UI-P1-4] import source tabs stay on one row at desktop and mobile widths', async ({ page }) => {
+    await registerUser(page, 'import_tabs');
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      if (width < 768) await page.getByTestId('import-close').click();
+      if (width < 768) await page.getByRole('button', { name: 'Open navigation menu' }).click();
+      await openImport(page);
+      const tops = await page.getByRole('tab').evaluateAll(els => els.filter(e => e.closest('[aria-label="Import source"]')).map(e => Math.round(e.getBoundingClientRect().top)));
+      expect(tops.length).toBeGreaterThan(2);
+      expect(new Set(tops).size).toBe(1);
+    }
+  });
+
   test('a Postman collection file imports with its folders, methods, URLs, headers, body and scripts', async ({ page }) => {
     await registerUser(page, 'import_file');
     await openImport(page);

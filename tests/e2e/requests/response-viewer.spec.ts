@@ -17,6 +17,25 @@ test.describe('Response & Code Gen', () => {
     await expect(page.getByText(/Verify SSL.*is off/)).toHaveCount(0);
   });
 
+  test('UI-P1-9: the response status is a coloured chip followed by muted time and size', async ({ page }) => {
+    await registerUser(page, 'uip19');
+    await page.route('https://mock.com/ok', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }));
+    await page.route('https://mock.com/boom', route => route.fulfill({ status: 500, body: 'x' }));
+    await page.getByTestId('create-request-btn').click();
+    const chip = page.getByTestId('response-status');
+    const bg = () => chip.evaluate(el => getComputedStyle(el).backgroundColor);
+    await page.getByTestId('request-url-input').fill('https://mock.com/ok');
+    await page.click('[data-testid="request-send-btn"]');
+    await expect(chip).toContainText('200');
+    const okBg = await bg();
+    expect(okBg).not.toBe('rgba(0, 0, 0, 0)');
+    await expect(page.getByTestId('response-meta')).toContainText(/\d+\s*ms · /);
+    await page.getByTestId('request-url-input').fill('https://mock.com/boom');
+    await page.click('[data-testid="request-send-btn"]');
+    await expect(chip).toContainText('500');
+    expect(await bg()).not.toBe(okBg);
+  });
+
   test('UI-P0-2: on mobile Request/Response is a segmented switch that jumps to Response after Send', async ({ page }) => {
     await registerUser(page, 'uip02');
     await page.setViewportSize({ width: 390, height: 844 });

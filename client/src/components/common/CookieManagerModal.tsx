@@ -118,14 +118,14 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowAddDomain(false)}
-                    className="text-[11px] px-2 py-0.5 text-text-muted hover:text-text"
+                    className="text-2xs px-2 py-0.5 text-text-muted hover:text-text"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     data-testid="cookie-new-domain-submit"
-                    className="text-[11px] px-2.5 py-0.5 bg-primary-strong hover:bg-primary/90 text-white rounded font-medium"
+                    className="text-2xs px-2.5 py-0.5 bg-primary-strong hover:bg-primary/90 text-white rounded font-medium"
                   >
                     Add
                   </button>
@@ -160,7 +160,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                         <span className="truncate">{dom}</span>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="text-[10px] bg-border px-1.5 py-0.2 rounded text-text-muted">
+                        <span className="text-2xs bg-border px-1.5 py-0.2 rounded text-text-muted">
                           {count}
                         </span>
                         <button
@@ -219,7 +219,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                 <div className="h-full flex flex-col items-center justify-center text-text-muted text-xs">
                   <Cookie size={32} className="text-text-muted mb-2" />
                   <p>No cookies for {activeDomain || 'this domain'}.</p>
-                  <p className="text-[11px] text-text-muted mt-1">Click “Add Cookie” above to create one.</p>
+                  <p className="text-2xs text-text-muted mt-1">Click “Add Cookie” above to create one.</p>
                 </div>
               ) : (
                 <div className="border border-border rounded-md overflow-x-auto">

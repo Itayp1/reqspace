@@ -1,5 +1,6 @@
 import { test, expect } from '../fixtures';
 import { registerUser, createCollectionUi, openNodeMenu, treeNode } from '../helpers';
+import { seedRequest } from '../requests/seed';
 
 test.describe('Collection menu and sort', () => {
   test('collections sort by name, creation or manual order, and the choice is kept per user across a reload', async ({ page }) => {
@@ -59,5 +60,13 @@ test.describe('Pinned collections', () => {
     await page.getByTestId('action-menu-unpin').click();
     await expect.poll(names).toEqual(['Alpha', 'Bravo', 'Charlie']);
     await expect(page.getByTestId('pin-Charlie')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('[UI-P1-12] request rows are compact: the name truncates on one line and the method label is right-aligned', async ({ page }) => {
+    await seedRequest(page, 'treerow', 'https://example.test/x');
+    const name = page.getByTestId('node-Req');
+    await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+    await expect(name).toHaveCSS('white-space', 'nowrap');
+    await expect(name.locator('xpath=preceding-sibling::span[1]')).toHaveCSS('text-align', 'right');
   });
 });

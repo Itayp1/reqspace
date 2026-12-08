@@ -87,7 +87,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
   const field = 'w-full p-2 bg-transparent text-text placeholder:text-text-muted focus-visible:bg-surface focus-visible:-outline-offset-2';
 
   return (
-    <div className="w-full text-sm flex flex-col h-full min-h-[160px]">
+    <div className="@container w-full text-sm flex flex-col h-full min-h-[160px]">
       <div className="flex justify-end mb-2 shrink-0">
         <button
           type="button"
@@ -111,22 +111,22 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
           />
         </div>
       ) : (
-        <div className="flex flex-col flex-1 min-h-0 border border-border rounded-md overflow-hidden">
-          <div className="grid grid-cols-[2.5rem_1fr_1fr_1fr_2.5rem] border-b border-border bg-surface text-text-muted text-xs font-medium shrink-0">
+        <div className="flex flex-col min-h-0 max-h-full border border-border rounded-md overflow-hidden">
+          <div className="grid grid-cols-[2.5rem_1fr_1fr_1fr_2.5rem] @max-[480px]:grid-cols-[2.5rem_1fr_1fr_2.5rem] border-b border-border bg-surface text-text-muted text-xs font-medium shrink-0">
             <div className={`${cell} p-2`}></div>
             <div className={`${cell} p-2`}>Key</div>
             <div className={`${cell} p-2`}>Value</div>
-            <div className={`${cell} p-2`}>Description</div>
+            <div className={`${cell} p-2 @max-[480px]:hidden`}>Description</div>
             <div className="p-2"></div>
           </div>
 
-          <div className="bg-background overflow-y-auto flex-1">
+          <div className="bg-background overflow-y-auto">
             {displayItems.map((item, i) => {
               const isLast = i === displayItems.length - 1;
               const rowName = item.key || `row ${i + 1}`;
 
               return (
-                <div key={i} className={`grid grid-cols-[2.5rem_1fr_1fr_1fr_2.5rem] border-b border-border last:border-b-0 group text-text ${!isLast && !item.enabled ? 'opacity-50' : ''}`}>
+                <div key={i} className={`grid grid-cols-[2.5rem_1fr_1fr_1fr_2.5rem] @max-[480px]:grid-cols-[2.5rem_1fr_1fr_2.5rem] border-b border-border last:border-b-0 group text-text ${!isLast && !item.enabled ? 'opacity-50' : ''}`}>
                   <div className={`${cell} p-2 flex justify-center items-center`}>
                     {!isLast && (
                       <input
@@ -155,7 +155,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                         aria-label={`Type, row ${i + 1}`}
                         value={item.type || 'text'}
                         onChange={(e) => updateItem(i, 'type', e.target.value)}
-                        className="absolute right-1 top-1.5 text-[10px] bg-surface text-text-muted rounded opacity-0 group-hover/key:opacity-100 focus-visible:opacity-100"
+                        className="absolute right-1 top-1.5 text-2xs bg-surface text-text-muted rounded opacity-0 group-hover/key:opacity-100 focus-visible:opacity-100"
                       >
                         <option value="text">Text</option>
                         <option value="file">File</option>
@@ -180,7 +180,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                           }}
                         />
                         {!item.file && item.value && (
-                          <span data-testid={`kv-file-missing-${i}`} className="px-1 pb-1 text-[10px] text-amber-600 dark:text-amber-400" title="File contents are not saved with the request">
+                          <span data-testid={`kv-file-missing-${i}`} className="px-1 pb-1 text-2xs text-amber-600 dark:text-amber-400" title="File contents are not saved with the request">
                             {item.value} - not saved, re-select the file before sending
                           </span>
                         )}
@@ -197,7 +197,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                       />
                     )}
                   </div>
-                  <div className={cell}>
+                  <div className={`${cell} @max-[480px]:hidden`}>
                     <input
                       type="text"
                       aria-label={`Description, row ${i + 1}`}
