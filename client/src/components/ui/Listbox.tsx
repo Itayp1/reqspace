@@ -30,7 +30,16 @@ interface ListboxProps {
   footer?: { label: ReactNode; onSelect: () => void; testId?: string };
   /** Below md the popup is a bottom sheet. */
   sheetOnMobile?: boolean;
+  /** Gives the caller the trigger button (e.g. to return focus to it). */
+  buttonRef?: { current: HTMLButtonElement | null };
+  'aria-labelledby'?: string;
 }
+
+export const ROLE_OPTIONS: ListboxOption[] = [
+  { value: 'viewer', label: 'Viewer', description: 'Send requests and comment' },
+  { value: 'editor', label: 'Editor', description: 'Change requests, collections and environments' },
+  { value: 'owner', label: 'Owner', description: 'Manage members and workspace settings' },
+];
 
 const MOBILE_QUERY = '(max-width: 767px)';
 
@@ -39,7 +48,7 @@ const MOBILE_QUERY = '(max-width: 767px)';
  * Esc, type-ahead; click outside closes. The popup is portalled (so a scrolling modal cannot clip it) and flips up
  * near the bottom edge. Use the native <Select> where a system picker is better (HTTP method, auth type).
  */
-export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'data-testid': testId, id, disabled, variant = 'bordered', className = '', searchable, footer, sheetOnMobile }: ListboxProps) {
+export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'data-testid': testId, id, disabled, variant = 'bordered', className = '', searchable, footer, sheetOnMobile, buttonRef, 'aria-labelledby': labelledBy }: ListboxProps) {
   const uid = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -216,7 +225,7 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
               <span className="block truncate">{o.label}</span>
               {o.description && <span className="block text-xs text-text-muted">{o.description}</span>}
             </span>
-            {o.value === value && <Check className="w-4 h-4 mt-0.5 text-primary shrink-0" aria-hidden="true" />}
+            {o.value === value && <Check className="w-4 h-4 mt-0.5 text-primary-strong dark:text-primary shrink-0" aria-hidden="true" />}
           </div>
         ))}
       </div>
@@ -242,7 +251,7 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
   return (
     <span className="relative inline-flex items-center min-w-0">
       <button
-        ref={btnRef}
+        ref={el => { btnRef.current = el; if (buttonRef) buttonRef.current = el; }}
         id={id}
         type="button"
         role="combobox"
@@ -250,7 +259,8 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
         aria-expanded={open}
         aria-controls={open ? `${uid}-list` : undefined}
         aria-activedescendant={open && !searchable && !asSheet && shown[active] ? optId(active) : undefined}
-        aria-label={ariaLabel}
+        aria-label={labelledBy ? undefined : ariaLabel}
+        aria-labelledby={labelledBy}
         data-testid={testId}
         data-value={value}
         disabled={disabled}
@@ -266,7 +276,19 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
           <div
             ref={popRef}
             data-testid={testId ? `${testId}-sheet` : undefined}
-            onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close(false); } }}
+            role="dialog"
+            aria-modal="true"
+            aria-label={ariaLabel}
+            onKeyDown={e => {
+              if (e.key === 'Escape') { e.stopPropagation(); close(false); }
+              if (e.key === 'Tab') { // keep focus inside the sheet
+                const f = Array.from(popRef.current?.querySelectorAll<HTMLElement>('input,button,[tabindex="-1"][role="listbox"]') ?? []);
+                if (!f.length) return;
+                const i = f.indexOf(document.activeElement as HTMLElement);
+                e.preventDefault();
+                f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+              }
+            }}
             className="bg-surface-raised text-text border border-border shadow-(--shadow-raised) pt-5 flex flex-col"
           >
             <div className="px-4 pb-2 text-sm font-semibold">{ariaLabel}</div>

@@ -1,4 +1,5 @@
 import { Button } from '../components/ui/Button';
+import { Listbox, ROLE_OPTIONS } from '../components/ui/Listbox';
 import { Tabs } from '../components/ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../components/common/ModalOverlay';
@@ -1091,17 +1092,14 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                   <label className="block text-xs font-semibold mb-1">Role</label>
                   {/* The server only knows viewer / editor / owner; the old
                       runner / tester / admin options were always rejected. */}
-                  <select
+                  <Listbox
                     data-testid="admin-perm-invite-role"
                     aria-label="Role"
                     value={role}
-                    onChange={e => setRole(e.target.value)}
-                    className="w-32 bg-background border border-border rounded px-3 py-1.5 text-sm"
-                  >
-                    <option value="viewer">Viewer</option>
-                    <option value="editor">Editor</option>
-                    <option value="owner">Owner</option>
-                  </select>
+                    onChange={setRole}
+                    options={ROLE_OPTIONS}
+                    className="w-40"
+                  />
                 </div>
                 <button type="submit" className="bg-primary-strong text-white px-4 py-1.5 rounded hover:bg-primary-strong-hover transition text-sm font-semibold">
                   Add Member

@@ -1,5 +1,5 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
-import { loginAdminUi, apiAs, apiAsAdmin, registerUser } from '../helpers';
+import { pickOption, loginAdminUi, apiAs, apiAsAdmin, registerUser } from '../helpers';
 import { request as playwrightRequest, type APIRequestContext } from '@playwright/test';
 
 /**
@@ -54,7 +54,7 @@ test('the Workspaces tab renders and Manage Permissions adds, re-roles and remov
 
   await page.getByTestId(`admin-manage-permissions-${wsName}`).click();
   await page.getByPlaceholder('email@example.com or Username').fill(EMAIL);
-  await page.getByTestId('admin-perm-invite-role').selectOption('editor');
+  await pickOption(page, 'admin-perm-invite-role', { value: 'editor' });
   await page.getByRole('button', { name: 'Add Member' }).click();
   // The invite is pending until the invitee's next request; then reopen the modal to see the membership.
   const check = await apiAs(EMAIL);
