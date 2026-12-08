@@ -1,6 +1,12 @@
 import request from 'supertest';
 import { app } from '../index';
 
+// The DB is not connected in jest, so 503 answers are recorded as fperrors; keep that write away from the real model.
+jest.mock('../db/sql-models', () => {
+  const actual = jest.requireActual('../db/sql-models');
+  return { ...actual, SqlFpError: { create: jest.fn().mockResolvedValue({}) } };
+});
+
 // SEC-10: baseline CSP + HSTS. Verifies the headers directly rather than the
 // exact directive strings, so this doesn't churn every time the policy is
 // tightened — the point is that a real policy exists at all.
@@ -53,5 +59,23 @@ describe('SEO: robots.txt and index.html meta', () => {
     for (const re of [/<meta name="description" content="[^"]{50,}/, /<link rel="canonical" href="https:\/\/reqspace\.aidigitalservices\.org\/"/, /property="og:title"/, /property="og:description"/, /property="og:image" content="[^"]*og-image\.png"/, /name="twitter:card"/, /name="theme-color"/]) {
       expect(html).toMatch(re);
     }
+  });
+});
+
+// SEC-L4: invite and sign-up tokens in the URL must not reach the access log.
+describe('SEC-L4: access log redacts credentials in the URL', () => {
+  it('logs neither the invite token nor the sign-up token', async () => {
+    const lines: string[] = [];
+    const spy = jest.spyOn(process.stdout, 'write').mockImplementation(((chunk: any) => { lines.push(String(chunk)); return true; }) as any);
+    try {
+      await request(app).get('/api/invite-links/INVITE-TOKEN-SECRET-123');
+      await request(app).get('/api/auth/register/verify?token=SIGNUP-JWT-SECRET-456&x=1');
+    } finally {
+      spy.mockRestore();
+    }
+    const log = lines.join('');
+    expect(log).toContain('/api/invite-links/'); // the request is still logged
+    expect(log).not.toContain('INVITE-TOKEN-SECRET-123');
+    expect(log).not.toContain('SIGNUP-JWT-SECRET-456');
   });
 });

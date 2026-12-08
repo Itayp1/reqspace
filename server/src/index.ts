@@ -209,6 +209,8 @@ app.use((_req, _res, next) => {
 });
 
 // Middleware
+// Invite and sign-up tokens are credentials: keep them out of the access log.
+morgan.token('url', (req) => (req as express.Request).originalUrl.replace(/(\/api\/invite-links\/)[^/?]+/, '$1:token').replace(/([?&]token=)[^&]+/, '$1:redacted'));
 app.use(morgan('dev'));
 // Baseline HTTP hardening. CSP is left disabled here because the SPA + Monaco
 // currently need a permissive policy; tighten via a dedicated CSP later.
