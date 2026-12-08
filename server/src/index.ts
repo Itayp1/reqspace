@@ -227,6 +227,19 @@ const isProd = process.env.NODE_ENV === 'production';
 // HTTPS-only behaviour (upgrade-insecure-requests, HSTS) follows the same switch
 // as the session cookie's Secure flag: setting it to "Never" in Admin > Settings is the
 // documented opt-out for HTTP-only self-hosting, where forcing an upgrade breaks the app.
+// The inline theme script in index.html (applies dark mode before React mounts) is allowed by its hash, nothing broader.
+// Read from the served build (hash follows the build's own bytes); the source index.html covers dev and tests.
+function inlineScriptHashes(): string[] {
+  const dist = process.env.CLIENT_DIST_PATH ? path.resolve(__dirname, '..', process.env.CLIENT_DIST_PATH) : path.resolve(__dirname, '../../client/dist');
+  for (const file of [path.join(dist, 'index.html'), path.resolve(__dirname, '../../client/index.html')]) {
+    try {
+      const html = require('fs').readFileSync(file, 'utf8') as string;
+      return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => `'sha256-${require('crypto').createHash('sha256').update(m[1]).digest('base64')}'`);
+    } catch { /* try the next file */ }
+  }
+  return [];
+}
+const inlineScriptSrc = inlineScriptHashes();
 const buildHelmet = (httpsOnly: boolean) => helmet({
   contentSecurityPolicy: {
     useDefaults: false,
@@ -237,7 +250,7 @@ const buildHelmet = (httpsOnly: boolean) => helmet({
       // NOTE: We implemented SEC-3 which uses new Function inside worker.ts. So the worker needs 'unsafe-eval'.
       // Actually, since we still use new Function in worker.ts, we need it.
       // static.cloudflareinsights.com: Cloudflare Web Analytics beacon, auto-injected when the site is proxied by Cloudflare.
-      scriptSrc: ["'self'", "'unsafe-eval'", "https://static.cloudflareinsights.com"],
+      scriptSrc: ["'self'", "'unsafe-eval'", "https://static.cloudflareinsights.com", ...inlineScriptSrc],
       styleSrc: ["'self'", "'unsafe-inline'"],          // Tailwind + inline <style> in App.tsx
       imgSrc: ["'self'", "data:", "blob:"],
       // Open on purpose: the browser transport calls arbitrary third-party APIs.
