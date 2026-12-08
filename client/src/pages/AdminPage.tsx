@@ -1,4 +1,5 @@
 import { Button } from '../components/ui/Button';
+import { Listbox, ROLE_OPTIONS } from '../components/ui/Listbox';
 import { Tabs } from '../components/ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../components/common/ModalOverlay';
@@ -240,7 +241,7 @@ export default function AdminPage() {
                   value={userSearch}
                   onChange={e => setUserSearch(e.target.value)}
                 />
-                <button type="submit" data-testid="admin-user-search-btn" className="px-3 py-2 border border-border rounded text-sm hover:bg-hover">Search</button>
+                <Button type="submit" variant="secondary" data-testid="admin-user-search-btn">Search</Button>
               </form>
               <Button data-testid="admin-add-user-btn" className="shrink-0" onClick={() => setIsAddUserModalOpen(true)}>
                 <Plus className="w-4 h-4" aria-hidden="true" /> Add user
@@ -350,7 +351,7 @@ export default function AdminPage() {
             )}
             {usersNext && (
               <div className="p-4 text-center">
-                <button data-testid="admin-users-load-more" className="px-4 py-2 border border-border rounded text-sm hover:bg-surface" onClick={() => fetchUsers(userSearch, usersNext)}>Load more</button>
+                <Button variant="secondary" data-testid="admin-users-load-more" onClick={() => fetchUsers(userSearch, usersNext)}>Load more</Button>
               </div>
             )}
           </div>
@@ -375,7 +376,7 @@ export default function AdminPage() {
               }}
             >
               <input data-testid="admin-new-workspace-name" aria-label="New workspace name" value={newWorkspaceName} onChange={e => setNewWorkspaceName(e.target.value)} placeholder="New workspace name" className="flex-1 min-w-0 p-2 border border-border rounded bg-surface text-sm" />
-              <button data-testid="admin-new-workspace-btn" type="submit" disabled={!newWorkspaceName.trim()} className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover transition text-sm disabled:opacity-50 whitespace-nowrap shrink-0">Create workspace</button>
+              <Button data-testid="admin-new-workspace-btn" type="submit" disabled={!newWorkspaceName.trim()} className="shrink-0">Create workspace</Button>
             </form>
             <ScrollX><table className="w-full text-left text-sm">
               <thead className="bg-surface border-b border-border">
@@ -421,7 +422,7 @@ export default function AdminPage() {
               <input data-testid="audit-filter-action" className="p-2 border border-border rounded bg-background text-sm" aria-label="Action" placeholder="Action, e.g. auth.login…" value={logFilters.action} onChange={e => setLogFilters({ ...logFilters, action: e.target.value })} />
               <label className="flex items-center gap-1 text-xs text-text-muted">From <input data-testid="audit-filter-from" type="date" aria-label="From date" className="p-2 border border-border rounded bg-background text-sm" value={logFilters.from} onChange={e => setLogFilters({ ...logFilters, from: e.target.value })} /></label>
               <label className="flex items-center gap-1 text-xs text-text-muted">To <input data-testid="audit-filter-to" type="date" aria-label="To date" className="p-2 border border-border rounded bg-background text-sm" value={logFilters.to} onChange={e => setLogFilters({ ...logFilters, to: e.target.value })} /></label>
-              <button type="submit" data-testid="audit-filter-apply" className="px-3 py-2 border border-border rounded text-sm hover:bg-hover">Filter</button>
+              <Button type="submit" variant="secondary" data-testid="audit-filter-apply">Filter</Button>
             </form>
             <ScrollX><table className="w-full text-left text-sm">
               <thead className="bg-surface border-b border-border">
@@ -459,8 +460,8 @@ export default function AdminPage() {
             <div className="p-4 flex items-center justify-between text-sm text-text-muted">
               <span>{logTotal} entries · page {logPage} of {Math.max(1, Math.ceil(logTotal / LOGS_PAGE))}</span>
               <span className="flex gap-2">
-                <button data-testid="audit-prev" disabled={logPage <= 1} className="px-3 py-1 border border-border rounded hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent" onClick={() => fetchLogs(logPage - 1)}>Prev</button>
-                <button data-testid="audit-next" disabled={logPage * LOGS_PAGE >= logTotal} className="px-3 py-1 border border-border rounded hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent" onClick={() => fetchLogs(logPage + 1)}>Next</button>
+                <Button variant="secondary" size="sm" data-testid="audit-prev" disabled={logPage <= 1} onClick={() => fetchLogs(logPage - 1)}>Prev</Button>
+                <Button variant="secondary" size="sm" data-testid="audit-next" disabled={logPage * LOGS_PAGE >= logTotal} onClick={() => fetchLogs(logPage + 1)}>Next</Button>
               </span>
             </div>
           </div>
@@ -967,9 +968,9 @@ export default function AdminPage() {
             </Section>
 
             <div className="pt-6 mt-6 border-t border-border">
-              <button data-testid="admin-save-config" onClick={saveConfig} className="bg-primary-strong text-white px-6 py-2 rounded hover:bg-primary-strong-hover transition">
+              <Button size="lg" data-testid="admin-save-config" onClick={saveConfig}>
                 Save system config
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -1091,17 +1092,14 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                   <label className="block text-xs font-semibold mb-1">Role</label>
                   {/* The server only knows viewer / editor / owner; the old
                       runner / tester / admin options were always rejected. */}
-                  <select
+                  <Listbox
                     data-testid="admin-perm-invite-role"
                     aria-label="Role"
                     value={role}
-                    onChange={e => setRole(e.target.value)}
-                    className="w-32 bg-background border border-border rounded px-3 py-1.5 text-sm"
-                  >
-                    <option value="viewer">Viewer</option>
-                    <option value="editor">Editor</option>
-                    <option value="owner">Owner</option>
-                  </select>
+                    onChange={setRole}
+                    options={ROLE_OPTIONS}
+                    className="w-40"
+                  />
                 </div>
                 <button type="submit" className="bg-primary-strong text-white px-4 py-1.5 rounded hover:bg-primary-strong-hover transition text-sm font-semibold">
                   Add Member

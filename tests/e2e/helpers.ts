@@ -112,3 +112,18 @@ export async function expectWorkspaceListed(page: Page, name: string, timeout = 
     finally { await page.keyboard.press('Escape'); }
   }).toPass({ timeout });
 }
+
+/**
+ * Chooses an option of a shared <Listbox> (env picker, role pickers): `trigger` is the button's test id (or a
+ * locator for it, e.g. inside one member row), `target` the exact option label or `{ value }`.
+ */
+export async function pickOption(page: Page, trigger: string | Locator, target: string | { value: string }) {
+  const btn = typeof trigger === 'string' ? page.getByTestId(trigger) : trigger;
+  await btn.click();
+  const id = await btn.getAttribute('data-testid');
+  const list = page.getByTestId(`${id}-list`);
+  const opt = typeof target === 'string'
+    ? list.getByRole('option').filter({ has: page.getByText(target, { exact: true }) })
+    : list.getByTestId(`${id}-option-${target.value || 'none'}`);
+  await opt.click();
+}

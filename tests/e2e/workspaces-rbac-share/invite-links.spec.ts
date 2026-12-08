@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { loginUi, registerUser, activeWorkspaceId } from '../helpers';
+import { pickOption, loginUi, registerUser, activeWorkspaceId } from '../helpers';
 import { PASSWORD, newCtx, makeUser, makeWorkspace, createLink, members, openSettingsTab } from './invite-helpers';
 import fs from 'fs';
 import path from 'path';
@@ -133,7 +133,7 @@ test.describe('invite links UI', () => {
     const wsId = await activeWorkspaceId(page);
     await openSettingsTab(page, 'workspace-links-tab');
     await expect(page.getByTestId('invite-links-empty')).toBeVisible();
-    await page.getByTestId('invite-link-role').selectOption('editor');
+    await pickOption(page, 'invite-link-role', { value: 'editor' });
     await page.getByTestId('invite-link-create-btn').click();
     const url = await page.getByTestId('invite-link-url').inputValue();
     expect(url).toMatch(/\/invite\/[A-Za-z0-9_-]{43}$/);

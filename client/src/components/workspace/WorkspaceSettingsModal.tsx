@@ -1,6 +1,6 @@
 import { DialogPanel } from '../ui/Dialog';
 import { Button } from '../ui/Button';
-import { Select } from '../ui/Select';
+import { Listbox, ROLE_OPTIONS } from '../ui/Listbox';
 import { Badge } from '../ui/Badge';
 import { Tabs } from '../ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
@@ -337,25 +337,22 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                         error={emailError ? 'workspace-invite-email-error' : undefined}
                       />
                     </div>
-                    <label className="flex items-center gap-1.5 text-text-muted">
-                      as
-                      <Select
+                    <div className="flex items-center gap-1.5 text-text-muted">
+                      <span id="invite-role-label">as</span>
+                      <Listbox
+                        aria-labelledby="invite-role-label"
                         data-testid="workspace-invite-role"
                         aria-label="Role for new member"
                         value={inviteRole}
-                        onChange={e => setInviteRole(e.target.value)}
-                      >
-                        <option value="viewer">Viewer</option>
-                        <option value="editor">Editor</option>
-                        <option value="owner">Owner</option>
-                      </Select>
-                    </label>
+                        onChange={setInviteRole}
+                        options={ROLE_OPTIONS}
+                      />
+                    </div>
                     <Button data-testid="workspace-invite-btn" type="submit" disabled={!inviteEmail.trim() || inviting} className="h-9">
                       <UserPlus className="w-4 h-4" aria-hidden="true" /> {inviting ? 'Inviting…' : 'Invite'}
                     </Button>
                   </form>
                   {emailError && <p id="workspace-invite-email-error" data-testid="workspace-invite-email-error" role="alert" className="text-xs text-danger mt-1">{emailError}</p>}
-                  <p data-testid="invite-role-help" className="text-xs text-text-muted mt-2">Viewer: send &amp; comment · Editor: change requests · Owner: manage members.</p>
                   {inviteRole === 'owner' && <p className="text-xs text-text-muted mt-1">Owners can invite, remove and change anyone, including other owners.</p>}
                   <p className="text-xs text-text-muted mt-1">Suggestions show only people you already share a workspace with. Type a full email to invite someone new. Existing users are added right away. New emails get access when they first sign in.</p>
                 </section>
@@ -371,14 +368,14 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       {isOwner && (m.role !== 'owner' || ownerCount > 1) ? (
-                        <Select
+                        <Listbox
                           variant="inline"
                           data-testid="member-role-select"
                           aria-label={`Role for ${m.userId?.name || 'member'}`}
                           value={m.role}
-                          onChange={async (e) => {
+                          onChange={async (role) => {
                             try {
-                              await api.put(`/workspaces/${activeWorkspace?._id}/members/${m.userId?._id}`, { role: e.target.value });
+                              await api.put(`/workspaces/${activeWorkspace?._id}/members/${m.userId?._id}`, { role });
                               await refreshMembers();
                             } catch (err: any) {
                               const message = err?.response?.data?.message || 'Failed to update role';
@@ -386,11 +383,8 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                               useToastStore.getState().addToast('error', message);
                             }
                           }}
-                        >
-                          <option value="viewer">Viewer</option>
-                          <option value="editor">Editor</option>
-                          <option value="owner">Owner</option>
-                        </Select>
+                          options={ROLE_OPTIONS}
+                        />
                       ) : m.role === 'owner' ? (
                         <Badge data-testid="member-role-text" tone="info" title="A workspace needs at least one owner">Owner</Badge>
                       ) : (

@@ -582,13 +582,14 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
 
         {/* Footer */}
         <div className="px-5 py-3 border-t border-border flex justify-end gap-2">
-          <button
+          <Button
             data-testid="import-cancel"
+            variant="secondary"
+            size="sm"
             onClick={onClose}
-            className="px-3.5 py-1.5 border border-border rounded hover:bg-surface text-xs font-medium text-text transition-colors focus-visible:ring-2 focus-visible:ring-primary/40 outline-none"
           >
             Cancel
-          </button>
+          </Button>
           <Button
             data-testid="import-submit"
             onClick={handleImport}

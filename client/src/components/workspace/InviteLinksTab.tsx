@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Listbox, ROLE_OPTIONS } from '../ui/Listbox';
 import api from '../../api/axios';
 import { apiErrorMessage } from '../../utils/apiError';
 import { useToastStore } from '../../store/toastStore';
@@ -28,7 +29,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
   const [url, setUrl] = useState<string | null>(null); // the token exists only here, once
   const [copied, setCopied] = useState(false);
   const copyRef = useRef<HTMLButtonElement>(null);
-  const roleRef = useRef<HTMLSelectElement>(null);
+  const roleRef = useRef<HTMLButtonElement | null>(null);
   const toast = useToastStore.getState().addToast;
 
   const load = () => api.get(`/workspaces/${workspaceId}/invite-links`)
@@ -83,11 +84,10 @@ export function InviteLinksTab({ workspaceId, confirm }: {
   return (
     <div>
       <form onSubmit={create} className="flex flex-wrap items-end gap-2">
-        <label className="text-sm font-medium flex flex-col gap-1">Role
-          <select ref={roleRef} data-testid="invite-link-role" value={role} onChange={e => setRole(e.target.value)} className={select}>
-            <option value="viewer">Viewer</option><option value="editor">Editor</option><option value="owner">Owner</option>
-          </select>
-        </label>
+        <div className="text-sm font-medium flex flex-col gap-1">
+          <span id="invite-link-role-label">Role</span>
+          <Listbox buttonRef={roleRef} data-testid="invite-link-role" aria-label="Role" aria-labelledby="invite-link-role-label" value={role} onChange={setRole} options={ROLE_OPTIONS} className="h-10" />
+        </div>
         <label className="text-sm font-medium flex flex-col gap-1">Uses
           <select data-testid="invite-link-use" value={use} onChange={e => setUse(e.target.value)} className={select}>
             <option value="single">One-time</option><option value="multi">Multi-use</option>

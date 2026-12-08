@@ -1,5 +1,5 @@
 import { expect, type Page } from './fixtures';
-import { registerUser } from './helpers';
+import { pickOption, registerUser } from './helpers';
 
 /** Routes https://mock.test/** (answers CORS too) and records what the browser actually sent. */
 export async function mockServer(page: Page) {
@@ -36,7 +36,7 @@ export async function scene(page: Page, request: Record<string, unknown> = {}, e
   await expect(page.getByTestId('workspace-select')).toBeVisible();
   await page.getByTestId('node-Col').click();
   await page.getByTestId('node-Req').click();
-  if (env) await page.getByTestId('env-select').selectOption({ label: 'EnvA' });
+  if (env) await pickOption(page, 'env-select', 'EnvA');
   return { wsId, colId, reqId };
 }
 

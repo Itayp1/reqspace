@@ -193,6 +193,47 @@ body {
   }
 }
 
+/* Mobile bottom sheet (ModalOverlay): below md every modal card becomes a full-width sheet pinned to the bottom. */
+@keyframes sheet-up {
+  from { transform: translateY(24px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@media (max-width: 767px) {
+  [data-modal-overlay][data-sheet] {
+    align-items: flex-end;
+    padding: 0;
+  }
+  [data-modal-overlay][data-sheet] > * {
+    position: relative;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    max-height: 90dvh !important;
+    overflow-y: auto;
+    border-radius: 1rem 1rem 0 0 !important;
+    padding-bottom: env(safe-area-inset-bottom);
+    animation: sheet-up var(--duration-base) var(--ease-out-quint);
+  }
+  [data-modal-overlay][data-sheet] > *::before {
+    content: "";
+    display: block;
+    position: sticky;
+    top: 6px;
+    flex: none;
+    align-self: center;
+    width: 2.25rem;
+    height: 4px;
+    margin: 6px 0 -10px;
+    border-radius: 9999px;
+    background: var(--color-border);
+    pointer-events: none;
+    z-index: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-modal-overlay][data-sheet] > * { animation: none; }
+}
+
 @keyframes dialog-in {
   from { opacity: 0; }
   to { opacity: 1; }

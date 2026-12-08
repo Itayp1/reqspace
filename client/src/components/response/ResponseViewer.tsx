@@ -468,7 +468,7 @@ export const ResponseViewer: React.FC = () => {
                   formatOnPaste: true,
                   scrollBeyondLastLine: false,
                   fontSize: 13,
-                  fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
+                  fontFamily: "'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
                 }}
               />
             )}

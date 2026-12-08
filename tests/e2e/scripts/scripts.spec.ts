@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, type Page } from '../fixtures';
-import { startNewRequest, expectWorkspaceListed, registerUser } from '../helpers';
+import { pickOption, startNewRequest, expectWorkspaceListed, registerUser } from '../helpers';
 import { mockServer, scene, envVar } from '../scene';
 test.describe('Script Execution', () => {
   test.describe.configure({ mode: 'serial' });
@@ -38,7 +38,7 @@ test.describe('Script Execution', () => {
     
     // Select the environment in the top bar dropdown
     await expect(page.getByTestId('env-select')).toContainText('Test Env');
-    await page.getByTestId('env-select').selectOption({ label: 'Test Env' });
+    await pickOption(page, 'env-select', 'Test Env');
 
     // 3. Create a request
     await page.getByTestId('new-tab-btn').click();

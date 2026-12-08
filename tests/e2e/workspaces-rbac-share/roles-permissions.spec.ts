@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNodeMenu, registerUser, createCollectionUi, addViaMenu, startNewRequest } from '../helpers';
+import { pickOption, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNodeMenu, registerUser, createCollectionUi, addViaMenu, startNewRequest } from '../helpers';
 import { makeUser, makeWorkspace } from './invite-helpers';
 test.describe('RBAC Roles', () => {
   test('Viewer cannot edit, Editor can edit', async ({ browser }) => {
@@ -44,7 +44,7 @@ test.describe('RBAC Roles', () => {
     await pageA.getByTestId('workspace-settings-btn').click();
     await pageA.getByTestId('workspace-members-tab').click();
     await pageA.getByTestId('user-autocomplete-input').fill(userBEmail);
-    await pageA.getByTestId('workspace-invite-role').selectOption('viewer');
+    await pickOption(pageA, 'workspace-invite-role', { value: 'viewer' });
     await pageA.getByTestId('workspace-invite-btn').click();
     await expect(pageA.getByTestId('invite-email').filter({ hasText: userBEmail })).toBeVisible();
     await pageA.getByTestId('close-workspace-modal').click();
@@ -70,7 +70,7 @@ test.describe('RBAC Roles', () => {
     const roleUpdated = pageA.waitForResponse(
       (r) => r.url().includes('/members/') && r.request().method() === 'PUT' && r.ok(),
     );
-    await row.locator('[data-testid="member-role-select"]').selectOption('editor');
+    await pickOption(pageA, row.locator('[data-testid="member-role-select"]'), 'Editor');
     await roleUpdated;
     await pageA.getByTestId('close-workspace-modal').click();
 
@@ -235,7 +235,7 @@ test.describe('Viewer fork offer', () => {
     await owner.getByTestId('workspace-settings-btn').click();
     await owner.getByTestId('workspace-members-tab').click();
     await owner.getByTestId('user-autocomplete-input').fill(viewerEmail);
-    await owner.getByTestId('workspace-invite-role').selectOption('viewer');
+    await pickOption(owner, 'workspace-invite-role', { value: 'viewer' });
     await owner.getByTestId('workspace-invite-btn').click();
     await expect(owner.getByTestId('invite-email').filter({ hasText: viewerEmail })).toBeVisible();
     await owner.getByTestId('close-workspace-modal').click();

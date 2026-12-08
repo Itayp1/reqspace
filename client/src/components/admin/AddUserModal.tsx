@@ -5,6 +5,8 @@ import { X, UserPlus } from 'lucide-react';
 import api from '../../api/axios';
 import { apiErrorMessage } from '../../utils/apiError';
 import { useToastStore } from '../../store/toastStore';
+import { Button } from '../ui/Button';
+import { Switch } from '../ui/Switch';
 
 export function AddUserModal({ onClose, onSuccess }: { onClose: () => void, onSuccess: () => void }) {
   useEscape(onClose);
@@ -69,16 +71,16 @@ export function AddUserModal({ onClose, onSuccess }: { onClose: () => void, onSu
           </div>
 
           <div className="flex items-center gap-2 mt-2">
-            <input type="checkbox" id="superAdmin" checked={isSuperAdmin} onChange={e => setIsSuperAdmin(e.target.checked)} className="rounded border-border bg-surface" />
+            <Switch id="superAdmin" checked={isSuperAdmin} onChange={e => setIsSuperAdmin(e.target.checked)} />
             <label htmlFor="superAdmin" className="text-sm font-medium">Make super admin (full access to this dashboard)</label>
           </div>
 
           <div className="mt-4 flex justify-end gap-2">
-            <button type="button" onClick={onClose} className="px-4 py-2 rounded font-medium hover:bg-surface border border-transparent">Cancel</button>
-            <button data-testid="add-user-submit-btn" type="submit" disabled={loading} className="bg-primary-strong text-white px-4 py-2 rounded font-semibold hover:bg-primary-strong-hover disabled:opacity-50 flex items-center gap-2">
+            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            <Button data-testid="add-user-submit-btn" type="submit" disabled={loading}>
               {loading && <div className="w-4 h-4 rounded-full border-2 border-t-transparent border-white animate-spin"></div>}
               Create user
-            </button>
+            </Button>
           </div>
         </form>
       </div>

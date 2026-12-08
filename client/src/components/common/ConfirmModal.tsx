@@ -69,19 +69,19 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         </div>
         <p id="confirm-modal-description" className="text-sm text-text-muted mb-6 leading-relaxed">{message}</p>
         {children}
-        <div className="flex gap-3 justify-end">
+        <div className="flex gap-3 justify-end max-md:flex-col-reverse">
           <button
             ref={cancelBtnRef}
             data-testid="confirm-cancel-btn"
             onClick={onCancel}
-            className="px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border transition-colors"
+            className="px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border transition-colors max-md:min-h-11"
           >
             Cancel
           </button>
           <button
             data-testid="confirm-btn"
             onClick={confirmOnce}
-            className="px-4 py-2 text-sm rounded-lg bg-danger hover:opacity-90 text-white font-medium transition-colors"
+            className="px-4 py-2 text-sm rounded-lg bg-danger hover:opacity-90 text-white font-medium transition-colors max-md:min-h-11"
           >
             {confirmLabel}
           </button>

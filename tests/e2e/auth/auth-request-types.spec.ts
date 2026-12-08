@@ -1,5 +1,5 @@
 import { test, expect, API_URL, type Page, registerApi } from '../fixtures';
-import { startNewRequest, registerUser } from '../helpers';
+import { pickOption, startNewRequest, registerUser } from '../helpers';
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
 
 // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
@@ -286,7 +286,7 @@ test.describe('Auth tokens (mock server)', () => {
     await expect(page.getByTestId('workspace-select')).toBeVisible();
     await page.getByTestId('node-Col').click();
     await page.getByTestId(`node-${reqName}`).click();
-    if (opts.env) await page.getByTestId('env-select').selectOption({ label: 'EnvA' });
+    if (opts.env) await pickOption(page, 'env-select', 'EnvA');
     return { wsId, colId };
   }
 

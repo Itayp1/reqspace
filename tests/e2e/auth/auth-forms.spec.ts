@@ -16,7 +16,7 @@ test.describe('signed-out forms', () => {
     await mockEmailRegistration(page, true);
     await page.goto('/register');
     await page.getByTestId('register-submit').click();
-    await expect(page.getByTestId('register-error')).toHaveClass(/dark:bg-red-950/);
+    await expect(page.getByTestId('register-error')).toHaveClass(/bg-danger-subtle/);
   });
 
   test('without a mail server the register page says sign-up is not available, and login has no Register link', async ({ page }) => {
@@ -40,7 +40,7 @@ test.describe('signed-out forms', () => {
   test('login error banner has a dark variant', async ({ page }) => {
     await page.goto('/login');
     await page.getByTestId('login-submit').click();
-    await expect(page.getByTestId('login-error')).toHaveClass(/dark:bg-red-950/);
+    await expect(page.getByTestId('login-error')).toHaveClass(/bg-danger-subtle/);
   });
 });
 

@@ -1,5 +1,5 @@
 import { test, expect, API_URL, request as playwrightRequest, registerApi } from '../fixtures';
-import { registerUser, createCollectionUi, openNodeMenu, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed } from '../helpers';
+import { pickOption, registerUser, createCollectionUi, openNodeMenu, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed } from '../helpers';
 import { makeUser, makeWorkspace, members, openSettingsTab, PASSWORD, newCtx, createLink } from './invite-helpers';
 test.describe('email validation, owner role, revoke', () => {
   // 4xx answers (409 last owner, 400) are the point of several tests; the browser reports 401/403 as failed API calls.
@@ -45,7 +45,7 @@ test.describe('email validation, owner role, revoke', () => {
     await openSettingsTab(page, 'workspace-members-tab');
     await expect(page.getByRole('heading', { name: 'Invite people' })).toBeVisible();
     await expect(page.getByRole('heading', { name: /^Members \(\d+\)$/ })).toBeVisible();
-    await expect(page.getByTestId('invite-role-help')).toContainText('Owner: manage members');
+    await expect(page.getByTestId('invite-role-help')).toHaveCount(0); // role descriptions live in the role listbox
     await expect(page.getByText('They join the next time they sign in')).toHaveCount(0);
     // The only member is the owner: a badge, no control.
     await expect(page.getByTestId('member-role-text')).toHaveText('Owner');
@@ -112,7 +112,28 @@ test.describe('email validation, owner role, revoke', () => {
     await openSettingsTab(page, 'workspace-members-tab');
     await expect(page.getByTestId('member-row')).toHaveCount(2);
     await expect(page.getByTestId('member-role-select')).toHaveCount(2);
-    await expect(page.getByTestId('member-role-select').first().locator('option')).toHaveText(['Viewer', 'Editor', 'Owner']);
+    await page.getByTestId('member-role-select').first().click();
+    await expect(page.getByTestId('member-role-select-list').getByRole('option')).toHaveText([/^Viewer/, /^Editor/, /^Owner/]);
+    await page.keyboard.press('Escape');
+  });
+
+  test('UI-LISTBOX: invite role listbox shows a description per role and works from the keyboard', async ({ page }) => {
+    await registerUser(page, 'ui_lb');
+    await openSettingsTab(page, 'workspace-members-tab');
+    const role = page.getByTestId('workspace-invite-role');
+    await role.focus();
+    await page.keyboard.press('Enter');
+    await expect(role).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('workspace-invite-role-option-viewer')).toContainText('Send requests and comment');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await expect(role).toHaveAttribute('data-value', 'owner');
+    await expect(page.getByTestId('workspace-invite-role-list')).toHaveCount(0);
+    await expect(page.getByTestId('workspace-invite-btn')).toBeVisible(); // Enter did not close the dialog
+    await page.keyboard.press('Space'); // reopen with Space
+    await page.keyboard.press('e'); // type-ahead jumps to Editor
+    await page.keyboard.press('Enter');
+    await expect(role).toHaveAttribute('data-value', 'editor');
   });
 
   test('revoking an email invite asks for confirmation and the invitee does not join', async ({ page }) => {
@@ -166,7 +187,7 @@ test.describe('Workspace Management', () => {
     await ownerPage.click('[data-testid="workspace-settings-btn"]');
     await ownerPage.getByTestId('workspace-members-tab').click();
     await ownerPage.fill('[data-testid="user-autocomplete-input"]', memberEmail);
-    await ownerPage.selectOption('[data-testid="workspace-invite-role"]', 'editor');
+    await pickOption(ownerPage, 'workspace-invite-role', { value: 'editor' });
     // The open member page may redeem the invite before the owner's list shows it as pending, so check the POST.
     const invited = ownerPage.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/members'));
     await ownerPage.click('[data-testid="workspace-invite-btn"]');
@@ -234,7 +255,7 @@ test.describe('App shell', () => {
     await page.getByTestId('workspace-settings-btn').click();
     await page.getByTestId('workspace-members-tab').click();
     await page.getByTestId('user-autocomplete-input').fill(memberEmail);
-    await page.getByTestId('workspace-invite-role').selectOption('viewer');
+    await pickOption(page, 'workspace-invite-role', { value: 'viewer' });
     await page.getByTestId('workspace-invite-btn').click();
     await expect(page.getByTestId('invite-email').filter({ hasText: memberEmail })).toBeVisible();
 
@@ -243,12 +264,12 @@ test.describe('App shell', () => {
     const roleOf = async () => ((await (await memberApi.get('/api/workspaces')).json()) as any[]).find(w => w._id === wsId)?.myRole;
     expect(await roleOf()).toBe('viewer');
     const row = page.getByTestId('member-row').filter({ hasText: memberEmail });
-    await expect(row.getByTestId('member-role-select')).toHaveValue('viewer');
+    await expect(row.getByTestId('member-role-select')).toHaveAttribute('data-value', 'viewer');
 
     const put = page.waitForResponse(r => r.url().includes('/members/') && r.request().method() === 'PUT');
-    await row.getByTestId('member-role-select').selectOption('editor');
+    await pickOption(page, row.getByTestId('member-role-select'), { value: 'editor' });
     expect((await put).status()).toBe(200);
-    await expect(row.getByTestId('member-role-select')).toHaveValue('editor');
+    await expect(row.getByTestId('member-role-select')).toHaveAttribute('data-value', 'editor');
     await expect.poll(roleOf).toBe('editor');
 
     // And the new role really grants editor rights.

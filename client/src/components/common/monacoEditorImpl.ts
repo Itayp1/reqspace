@@ -54,4 +54,12 @@ monaco.editor.defineTheme('reqspace-light', {
   },
 });
 
+// Monaco measures its font once when an editor opens; if the web font arrives later the
+// cursor/selection would be positioned for the fallback font. Load it, then re-measure.
+if (typeof document !== 'undefined' && document.fonts) {
+  Promise.all([document.fonts.load('13px "JetBrains Mono Variable"'), document.fonts.ready])
+    .then(() => monaco.editor.remeasureFonts())
+    .catch(() => {});
+}
+
 export { default } from '@monaco-editor/react';

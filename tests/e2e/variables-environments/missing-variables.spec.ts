@@ -131,12 +131,12 @@ test('QA-Q5: a variable defined in an inactive environment offers to activate it
   })).json();
   await page.reload();
   await expect(page.getByTestId('workspace-select')).toBeVisible();
-  await expect(page.getByTestId('env-select')).toHaveValue('');
+  await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', '');
 
   const dialog = await openMissingModal(page, 'seg');
   await expect(dialog.getByTestId('missing-var-activate-seg')).toContainText('seg is defined in Staging');
   await dialog.getByTestId('missing-var-activate-seg').click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByTestId('env-select')).toHaveValue(env.id ?? env._id);
+  await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', env.id ?? env._id);
   await api.dispose();
 });

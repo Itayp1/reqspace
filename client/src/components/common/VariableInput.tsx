@@ -11,10 +11,12 @@ interface VariableInputProps extends Omit<React.InputHTMLAttributes<HTMLInputEle
   onEnter?: () => void;
   // Single line while idle; while focused, wraps into a two-line box so long values are fully visible.
   multilineOnFocus?: boolean;
+  /** Monospace text (URL fields) so {{vars}}, ports and paths line up. */
+  mono?: boolean;
   style?: React.CSSProperties;
 }
 
-export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, onEnter, multilineOnFocus, className, style, ...props }) => {
+export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, onEnter, multilineOnFocus, mono, className, style, ...props }) => {
   const { environments, activeEnvironmentId, globalEnvironment, userProfileVariables } = useEnvironmentStore();
   const canWrite = ['editor', 'owner'].includes(useAuthStore(s => s.activeWorkspace?.myRole) || '');
   const [popoverVar, setPopoverVar] = useState<string | null>(null);
@@ -241,14 +243,14 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
     <div className={`relative flex items-center ${className || ''}`} style={{ ...style, padding: undefined, paddingLeft: undefined, paddingRight: undefined, paddingTop: undefined, paddingBottom: undefined }}>
       <div 
         ref={overlayRef}
-        className={`absolute inset-0 px-4 py-2 pointer-events-none font-sans text-sm overflow-hidden ${multilineOnFocus ? 'leading-5' : ''} ${wrapped ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'}`}
+        className={`absolute inset-0 px-4 py-2 pointer-events-none ${mono ? 'font-mono' : 'font-sans'} text-sm overflow-hidden ${multilineOnFocus ? 'leading-5' : ''} ${wrapped ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'}`}
         style={{ padding: style?.padding, paddingLeft: style?.paddingLeft, paddingRight: style?.paddingRight, paddingTop: style?.paddingTop, paddingBottom: style?.paddingBottom }}
       >
         {renderHighlighted()}
       </div>
       
       {multilineOnFocus && (
-        <span ref={measureRef} aria-hidden className="absolute invisible whitespace-pre text-sm font-sans pointer-events-none">{value}</span>
+        <span ref={measureRef} aria-hidden className="absolute invisible whitespace-pre text-sm ${mono ? 'font-mono' : 'font-sans'} pointer-events-none">{value}</span>
       )}
 
       <Field
@@ -267,7 +269,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         onSelect={syncScrollSoon}
         onFocus={() => { setFocused(true); syncScrollSoon(); }}
         onBlur={() => { setFocused(false); syncScrollSoon(); }}
-        className={`relative z-10 bg-transparent text-transparent caret-text outline-none w-full px-4 py-2 text-sm font-sans placeholder-text-muted focus:placeholder-transparent ${multilineOnFocus ? 'resize-none leading-5 block' : ''} ${wrapped ? 'break-all' : ''}`}
+        className={`relative z-10 bg-transparent text-transparent caret-text outline-none w-full px-4 py-2 text-sm ${mono ? 'font-mono' : 'font-sans'} placeholder-text-muted focus:placeholder-transparent ${multilineOnFocus ? 'resize-none leading-5 block' : ''} ${wrapped ? 'break-all' : ''}`}
         {...props}
         style={{ ...style }}
       />

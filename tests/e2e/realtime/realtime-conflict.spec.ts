@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { selectWorkspace, expectWorkspaceListed, registerUser, createCollectionUi, addViaMenu, apiAs } from '../helpers';
+import { pickOption, selectWorkspace, expectWorkspaceListed, registerUser, createCollectionUi, addViaMenu, apiAs } from '../helpers';
 test.describe('Conflict Resolution', () => {
   test('User B gets overwrite prompt when saving an outdated request', async ({ browser }) => {
     const contextA = await browser.newContext();
@@ -28,7 +28,7 @@ test.describe('Conflict Resolution', () => {
     await pageA.getByTestId('user-autocomplete-input').fill(emailB);
     // Invite role defaults to 'viewer' — User B needs to edit and save the
     // request later in this test, which a viewer can't do.
-    await pageA.getByTestId('workspace-invite-role').selectOption('editor');
+    await pickOption(pageA, 'workspace-invite-role', { value: 'editor' });
     await pageA.getByTestId('workspace-invite-btn').click();
     await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB })).toBeVisible();
     await pageA.getByTestId('close-workspace-modal').click();
