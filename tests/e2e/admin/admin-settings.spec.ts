@@ -56,11 +56,11 @@ test('Admin login and dashboard', async ({ page }) => {
   await expandAdminSections(page);
 });
 
-test('[UI-SETTINGS-ICON] the system settings link at the bottom left of the sidebar shows a gear', async ({ page }) => {
+test('[UI-SETTINGS-ICON] the system settings link at the bottom left of the sidebar shows a shield (admin), not the user-settings gear', async ({ page }) => {
   await loginAdminUi(page);
   const link = page.getByTestId('admin-dashboard-link');
   await expect(link).toHaveAccessibleName('System administration settings');
-  await expect(link.locator('svg')).toHaveClass(/\blucide-settings\b/);
+  await expect(link.locator('svg')).toHaveClass(/\blucide-shield-check\b/);
 });
 
 test('[UI-P1-14] the admin page has a one-line title and no env selector or cookies tools', async ({ page }) => {
