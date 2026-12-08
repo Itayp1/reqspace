@@ -100,6 +100,7 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
     const enriched = logs.map(l => {
       const u = userMap.get(String(l.userId));
       const entry: any = { ...l, userId: u ? { _id: u.id, name: u.name, email: seeEmails ? u.email : undefined } : l.userId };
+      if (!seeEmails) delete entry.ip; // viewers (and everyone on a public workspace) never see members' IP addresses
       if (!seeEmails && entry.details && typeof entry.details === 'object') {
         const { email: _email, ...details } = entry.details;
         entry.details = details;
