@@ -15,10 +15,9 @@ import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
 import { CascadeRepository } from '../repositories/CascadeRepository';
 import { AuditLogRepository, logAudit } from '../repositories/AuditLogRepository';
-import { workspaceRoleCache } from '../utils/cache';
 import { isValidId } from '../utils/ids';
 import { noteRouteError } from '../utils/errorReporter';
-import { emitToWorkspace, emitToUser, revokeWorkspaceAccess, dropNonMemberSockets } from '../socketUtils';
+import { invalidateCache, emitToWorkspace, emitToUser, revokeWorkspaceAccess, dropNonMemberSockets } from '../socketUtils';
 
 const router = Router();
 router.use(authenticate);
@@ -126,7 +125,7 @@ router.put('/:id', validate(schemas.updateWorkspaceSchema), requireWorkspaceRole
   const workspace = await WorkspaceRepository.update(req.params.id, patch);
   if (!workspace) return res.status(404).json({ message: 'Workspace not found' });
   // Public visibility changes who may access the workspace — drop cached roles.
-  if (patch.isPublic !== undefined) workspaceRoleCache.deleteBySuffix(`:${req.params.id}`);
+  if (patch.isPublic !== undefined) invalidateCache({ cache: 'role', op: 'suffix', key: `:${req.params.id}` });
   if (patch.isPublic === false) await dropNonMemberSockets(req.params.id, workspace.members.map(m => String(m.userId)));
   logAudit(String(req.user!._id), 'workspace.update', {
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip, details: patch,
@@ -239,7 +238,7 @@ router.delete('/:id', requireWorkspaceRole('owner'), async (req: AuthRequest, re
   // globals, local variables, history, share links. Only the collections used
   // to be removed, which orphaned the rest.
   await CascadeRepository.deleteWorkspaceTree(req.params.id);
-  workspaceRoleCache.deleteBySuffix(`:${req.params.id}`);
+  invalidateCache({ cache: 'role', op: 'suffix', key: `:${req.params.id}` });
   logAudit(String(req.user!._id), 'workspace.delete', {
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip, details: { name: workspace.name },
   });
@@ -366,7 +365,7 @@ router.put(
       String(m.userId) === req.params.userId ? { ...m, role: role as UserRole } : m
     );
     await WorkspaceRepository.update(req.params.id, { members });
-    workspaceRoleCache.delete(`${req.params.userId}:${req.params.id}`);
+    invalidateCache({ cache: 'role', op: 'delete', key: `${req.params.userId}:${req.params.id}` });
     logAudit(String(req.user!._id), 'workspace.member.role_change', {
       targetType: 'Workspace', targetId: req.params.id, ip: req.ip,
       details: { targetUserId: req.params.userId, oldRole: member.role, newRole: role },
@@ -405,7 +404,7 @@ router.delete(
 
     const members = workspace.members.filter((m) => String(m.userId) !== req.params.userId);
     await WorkspaceRepository.update(req.params.id, { members });
-    workspaceRoleCache.delete(`${req.params.userId}:${req.params.id}`);
+    invalidateCache({ cache: 'role', op: 'delete', key: `${req.params.userId}:${req.params.id}` });
     logAudit(String(req.user!._id), isSelf ? 'workspace.member.leave' : 'workspace.member.remove', {
       targetType: 'Workspace', targetId: req.params.id, ip: req.ip,
       details: { targetUserId: req.params.userId, role: member.role },

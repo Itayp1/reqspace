@@ -2,7 +2,7 @@ import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/admin.schemas';
 import express, { Router, Response } from 'express';
 import { authenticate, AuthRequest, requireSuperAdmin, createPersonalWorkspace } from '../middleware/auth';
-import { disconnectUserSockets, emitToUser, emitToWorkspace } from '../socketUtils';
+import { invalidateCache, disconnectUserSockets, emitToUser, emitToWorkspace } from '../socketUtils';
 import { UserRepository } from '../repositories/UserRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
@@ -17,7 +17,7 @@ import { openRowSecrets } from '../utils/fieldSecrets';
 import { secretsStatus, resealAllSecrets } from '../utils/sealAtRest';
 import { getCertKey } from '../utils/secrets';
 import { buildDump, encryptDump, decryptDump, previewImport, applyImport, TransferError } from '../utils/systemTransfer';
-import { superAdminCache, workspaceRoleCache, workspaceIdCache, systemConfigCache } from '../utils/cache';
+import { systemConfigCache } from '../utils/cache';
 import { likeAnyColumn, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
 import { isPrivateOrReservedHost, SsrfBlockedError } from '../utils/ssrf';
 import { Op, fn, col } from 'sequelize';
@@ -110,7 +110,7 @@ router.post('/users/:id/promote', validate(schemas.emptyBodySchema), async (req:
   const target = await loadTargetUser(req, res);
   if (!target) return;
   const updated = await UserRepository.update(target.id, { isSuperAdmin: true } as any);
-  superAdminCache.delete(target.id);
+  invalidateCache({ cache: 'superAdmin', op: 'delete', key: target.id });
   await logAudit(req.user!.id, 'admin.user.promote', { targetType: 'User', targetId: target.id, ip: req.ip, details: { email: target.email } });
   return res.json(publicUser(updated));
 });
@@ -133,7 +133,7 @@ router.post('/users/:id/revoke', validate(schemas.emptyBodySchema), (req: AuthRe
     return res.status(400).json({ message: 'At least one super admin must remain' });
   }
   const updated = await UserRepository.update(target.id, { isSuperAdmin: false } as any);
-  superAdminCache.delete(target.id);
+  invalidateCache({ cache: 'superAdmin', op: 'delete', key: target.id });
   disconnectUserSockets(target.id); // the tab reconnects and re-joins only the workspaces it may read
   await logAudit(req.user!.id, 'admin.user.revoke', { targetType: 'User', targetId: target.id, ip: req.ip, details: { email: target.email } });
   return res.json(publicUser(updated));
@@ -208,12 +208,12 @@ router.delete('/users/:id', validate(schemas.deleteUserSchema), (req: AuthReques
 
 /** Drops cached permissions and tells open clients. Runs only once the delete is committed. */
 function afterUserDeleted(userId: string, adminId: string, result: UserDeletionResult) {
-  superAdminCache.delete(userId);
-  workspaceRoleCache.deleteByPrefix(`${userId}:`);
+  invalidateCache({ cache: 'superAdmin', op: 'delete', key: userId });
+  invalidateCache({ cache: 'role', op: 'prefix', key: `${userId}:` });
   const kept = [...result.transferred, ...result.handedOver].map(w => w._id).concat(result.membershipsRemoved);
-  for (const id of [...result.deleted.map(w => w._id), ...kept]) workspaceRoleCache.deleteBySuffix(`:${id}`);
+  for (const id of [...result.deleted.map(w => w._id), ...kept]) invalidateCache({ cache: 'role', op: 'suffix', key: `:${id}` });
   // Collection/folder/request -> workspace lookups of the deleted workspaces.
-  if (result.deleted.length) workspaceIdCache.clear();
+  if (result.deleted.length) invalidateCache({ cache: 'workspaceId', op: 'clear' });
   disconnectUserSockets(userId);
   for (const w of result.deleted) emitToWorkspace(w._id, 'workspace:deleted', { workspaceId: w._id, name: w.name });
   for (const w of result.transferred) emitToUser(adminId, 'workspace:added', { workspaceId: w._id });

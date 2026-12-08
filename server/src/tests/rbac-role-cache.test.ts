@@ -7,6 +7,9 @@ import { getSequelize, initSequelize } from '../db/sequelize';
 import { getJwtSecret } from '../utils/secrets';
 import { sign } from 'jsonwebtoken';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
+import { io } from '../index';
+import { workspaceRoleCache, superAdminCache } from '../utils/cache';
+import { redisState } from '../utils/redisAdapter';
 
 describe('workspace role cache invalidation', () => {
   let owner: any;
@@ -101,5 +104,38 @@ describe('workspace role cache invalidation', () => {
       .get(`/api/workspaces/${workspace.id}`)
       .set('Cookie', `token=${memberToken}`);
     expect(after.status).toBe(403);
+  });
+
+  // RT-H1: the role / super-admin caches are per pod, so a change must be broadcast to the other pods.
+  describe('cross-pod invalidation', () => {
+    let spy: jest.SpyInstance;
+    beforeEach(() => { redisState.adapter = 'active'; spy = jest.spyOn(io, 'serverSideEmit').mockImplementation((() => true) as any); });
+    afterEach(() => { redisState.adapter = 'off'; spy.mockRestore(); });
+    const receive = (op: unknown) => (io.of('/') as any)._onServerSideEmit(['cache:invalidate', op]);
+
+    it('broadcasts when a member role changes', async () => {
+      await writeWorkspaceMembers(workspace.id, [
+        { userId: owner.id, role: 'owner', joinedAt: new Date().toISOString() },
+        { userId: member.id, role: 'editor', joinedAt: new Date().toISOString() },
+      ]);
+      const res = await request(app)
+        .put(`/api/workspaces/${workspace.id}/members/${member.id}`)
+        .set('Cookie', `token=${ownerToken}`)
+        .send({ role: 'viewer' });
+      expect(res.status).toBe(200);
+      expect(spy).toHaveBeenCalledWith('cache:invalidate', expect.objectContaining({ cache: 'role', op: 'delete', key: `${member.id}:${workspace.id}` }));
+    });
+
+    it('clears the local caches when another pod broadcasts', () => {
+      workspaceRoleCache.set('u1:w1', 'editor');
+      workspaceRoleCache.set('u2:w1', 'viewer');
+      superAdminCache.set('u1', true);
+      receive({ cache: 'role', op: 'suffix', key: ':w1' });
+      receive({ cache: 'superAdmin', op: 'delete', key: 'u1' });
+      expect(workspaceRoleCache.get('u1:w1')).toBeUndefined();
+      expect(workspaceRoleCache.get('u2:w1')).toBeUndefined();
+      expect(superAdminCache.get('u1')).toBeUndefined();
+      expect(spy).not.toHaveBeenCalled(); // a received invalidation is not re-broadcast
+    });
   });
 });

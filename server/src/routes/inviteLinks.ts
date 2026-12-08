@@ -6,8 +6,7 @@ import { z } from 'zod';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { UserRepository } from '../repositories/UserRepository';
 import { logAudit } from '../repositories/AuditLogRepository';
-import { workspaceRoleCache } from '../utils/cache';
-import { emitToUser, emitToWorkspace } from '../socketUtils';
+import { invalidateCache, emitToUser, emitToWorkspace } from '../socketUtils';
 import { noteRouteError } from '../utils/errorReporter';
 
 const router = Router();
@@ -60,7 +59,7 @@ router.post('/:token/accept', validate(z.any()), limiter, async (req: AuthReques
       return res.status(410).json({ message: GONE[problem || 'used'] });
     }
     await WorkspaceRepository.addMember(r.ws.id, userId, r.link.role, r.link.createdBy);
-    workspaceRoleCache.delete(`${userId}:${r.ws.id}`);
+    invalidateCache({ cache: 'role', op: 'delete', key: `${userId}:${r.ws.id}` });
     logAudit(userId, 'workspace.invite_link.accept', {
       targetType: 'Workspace', targetId: r.ws.id, ip: req.ip, details: { linkId: r.link.id, role: r.link.role },
     });

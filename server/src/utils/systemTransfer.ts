@@ -11,7 +11,7 @@ import { readWorkspaceMembers, writeManyWorkspaceMembers } from '../db/workspace
 import { SystemConfigRepository, sealSecret } from '../repositories/SystemConfigRepository';
 import { open } from './cryptoBox';
 import { openRowSecrets } from './fieldSecrets';
-import { superAdminCache, workspaceRoleCache } from './cache';
+import { invalidateCache } from '../socketUtils';
 
 const scrypt = promisify(crypto.scrypt) as (pw: string, salt: Buffer, len: number, opts: crypto.ScryptOptions) => Promise<Buffer>;
 const gzip = promisify(zlib.gzip);
@@ -223,7 +223,7 @@ export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'rep
     const bytes = usedBy.get(u.id) ?? 0;
     if (Number(u.historyUsedBytes) !== bytes) await SqlUser.update({ historyUsedBytes: bytes }, { where: { id: u.id } });
   }
-  superAdminCache.clear();
-  workspaceRoleCache.clear();
+  invalidateCache({ cache: 'superAdmin', op: 'clear' });
+  invalidateCache({ cache: 'role', op: 'clear' });
   return { inserted, skipped, configApplied };
 }

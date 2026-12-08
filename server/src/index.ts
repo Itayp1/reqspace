@@ -115,7 +115,11 @@ async function checkSocketAuth(socket: import('socket.io').Socket): Promise<{ us
   return { userId: String(payload.sub), revoked: false, presenceUser: { id: user.id, name: user.name, avatar: user.avatar } };
 }
 
-import { workspaceRoleCache, superAdminCache } from './utils/cache';
+import { workspaceRoleCache, superAdminCache, applyCacheInvalidation } from './utils/cache';
+
+// Another pod changed a role / super-admin flag / workspace visibility: drop this pod's cached answer (RT-H1).
+// The socket drops themselves (socketsLeave / disconnectSockets) already reach every pod through the adapter.
+io.on('cache:invalidate' as any, ((inv: any) => { if (inv && typeof inv === 'object') applyCacheInvalidation(inv); }) as any);
 
 // A socket with no cookie still connects (anonymous); a revoked token is refused in the connection handler.
 io.use(async (socket, next) => {
