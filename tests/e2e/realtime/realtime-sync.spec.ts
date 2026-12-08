@@ -1,5 +1,5 @@
 import { test, expect, API_URL } from '../fixtures';
-import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId } from '../helpers';
 import { io } from 'socket.io-client';
 
 
@@ -348,4 +348,27 @@ test('[SEC-L3] presence shows the sender as the server knows them, not the ident
   } finally {
     a.close(); b.close();
   }
+});
+
+// RT-M2: SocketSync's effect depended on the activeWorkspace object, so a
+// rename (workspace:updated -> new object) tore the socket down, reconnected
+// and reloaded the whole tree on every member's tab.
+test('[RT-M2] a workspace rename does not reconnect the socket or reload the tree', async ({ page }) => {
+  const email = await registerUser(page, 'rtm2', 'RT M2');
+  await page.waitForLoadState('networkidle');
+  const wsId = await activeWorkspaceId(page);
+
+  const sockets: string[] = [];
+  const treeLoads: string[] = [];
+  page.on('websocket', (ws) => { if (/\/ws\//.test(ws.url())) sockets.push(ws.url()); });
+  page.on('request', (req) => { if (req.method() === 'GET' && /\/workspaces\/[^/]+\/tree/.test(req.url())) treeLoads.push(req.url()); });
+
+  const api = await apiAs(email);
+  const res = await api.put(`${API_URL}/api/workspaces/${wsId}`, { data: { name: 'Renamed RT M2' } });
+  expect(res.ok()).toBeTruthy();
+  await expect(page.getByTestId('workspace-select')).toContainText('Renamed RT M2', { timeout: 15000 });
+  await page.waitForTimeout(1500);
+
+  expect(sockets).toEqual([]);
+  expect(treeLoads).toEqual([]);
 });
