@@ -37,6 +37,7 @@ test.describe('Connection Tabs', () => {
       ws.onClose(() => { open = false; });
       ws.onMessage((message) => {
         if (path === '/closes') ws.close();
+        else if (path === '/binary') ws.send(Buffer.from([0, 1, 2, 255, 65]));
         else if (open) ws.send(`echo:${message}`);
       });
     });
@@ -97,6 +98,21 @@ test.describe('Connection Tabs', () => {
     await expect(page.getByTestId('connection-message-log')).toContainText('WebSocket closed');
     // Closing from the server side has to put the UI back to "not connected".
     await expect(page.getByTestId('connection-connect-btn')).toBeVisible();
+  });
+
+  // RT-H2: a binary frame arrived as a Blob, React could not render it and the
+  // whole app fell over to the error boundary.
+  test('[RT-H2] WebSocket: a binary frame is shown as text and does not crash the app', async ({ page }) => {
+    await page.getByTestId('new-connection-btn').click();
+    await page.getByTestId('connection-url-input').fill('ws://localhost:9999/binary');
+    await page.getByTestId('connection-connect-btn').click();
+    await expect(page.getByTestId('connection-disconnect-btn')).toBeVisible();
+    await page.getByTestId('connection-message-input').fill('go');
+    await page.getByTestId('connection-send-btn').click();
+
+    await expect(page.getByTestId('connection-msg-received')).toContainText('binary, 5 bytes');
+    await expect(page.getByTestId('connection-msg-received')).toContainText('00 01 02 ff 41');
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
   });
 
   test('WebSocket: received messages can be marked read / unread', async ({ page }) => {

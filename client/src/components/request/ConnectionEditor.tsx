@@ -25,6 +25,15 @@ type Msg = {
 const desktop = () => (window as any).electron?.connOpen ? ((window as any).electron as any) : null;
 const DESKTOP_ONLY = 'Available only in the Electron desktop app';
 
+/** A binary frame as text: UTF-8 when it decodes cleanly, otherwise hex. Always labelled with its size. */
+const binaryToText = (bytes: ArrayBuffer | ArrayBufferView): string => {
+  const u8 = ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes);
+  let body: string;
+  try { body = new TextDecoder('utf-8', { fatal: true }).decode(u8); }
+  catch { body = Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join(' '); }
+  return `[binary, ${u8.length} bytes] ${body}`;
+};
+
 const INPUT_CLS = 'px-2 py-1 bg-surface text-text border border-border rounded disabled:opacity-60';
 
 /**
@@ -236,11 +245,12 @@ export const ConnectionEditor: React.FC = () => {
       try {
         const protocols = resolve(conn.wsProtocols || '').split(',').map(p => p.trim()).filter(Boolean);
         const ws = new WebSocket(url, protocols.length ? protocols : undefined);
+        ws.binaryType = 'arraybuffer';
         ws.onopen = () => {
           setConnected(true);
           addMsg('info', `Connected to WebSocket${ws.protocol ? ` (protocol: ${ws.protocol})` : ''}`);
         };
-        ws.onmessage = (e) => addMsg('received', e.data);
+        ws.onmessage = (e) => addMsg('received', typeof e.data === 'string' ? e.data : binaryToText(e.data));
         ws.onclose = () => {
           if (wsRef.current === ws) wsRef.current = null;
           setConnected(false);
