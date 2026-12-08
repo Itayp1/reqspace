@@ -193,7 +193,7 @@ router.post('/login', validate(schemas.loginSchema), loginLimiter, async (req: R
   const token = signToken(String(user._id), ttlDays, user.tokenVersion ?? 0);
   setCookieToken(res, token, ttlDays);
   const device = deviceToken(lk);
-  if (device) res.cookie(DEVICE_COOKIE, device, { httpOnly: true, secure: cookieSecure(), sameSite: 'lax', path: '/api/auth', maxAge: DEVICE_MAX_AGE_MS });
+  if (device) res.cookie(DEVICE_COOKIE, device, { httpOnly: true, secure: cookieSecure(req), sameSite: 'lax', path: '/api/auth', maxAge: DEVICE_MAX_AGE_MS });
 
   return res.json({
     user: {
@@ -393,7 +393,7 @@ router.get('/state', async (req: Request, res: Response) => {
   res.set('Cache-Control', 'no-store');
   res.cookie(`oauth_state_${state.slice(0, 16)}`, state, {
     httpOnly: true,
-    secure: cookieSecure(),
+    secure: cookieSecure(req),
     sameSite: 'lax',
     path: '/',
     maxAge: 10 * 60 * 1000,

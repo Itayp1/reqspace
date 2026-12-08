@@ -35,20 +35,24 @@ export function signToken(userId: string, ttlDays: number, tokenVersion = 0, aut
 // "Never" opts back out for self-hosted deployments that are
 // intentionally HTTP-only on a trusted network (e.g. behind Tailscale). The
 // choice ('auto' | 'on' | 'off') lives in Admin > Settings > Server.
-export function cookieSecure(): boolean {
+// "auto" follows the request: Secure only when it came over HTTPS (directly, or X-Forwarded-Proto from a TLS proxy),
+// because a browser refuses to store a Secure cookie from a plain-HTTP, non-localhost origin (login would fail).
+export function cookieSecure(req?: Request): boolean {
   const mode = getServerSettings().cookieSecure;
   if (mode !== 'auto') return mode === 'on';
-  return process.env.NODE_ENV === 'production';
+  if (process.env.NODE_ENV !== 'production') return false;
+  if (!req) return true;
+  return req.secure || String(req.headers?.['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
 }
 
 // The attributes that identify the auth cookie. `clearCookie` only removes a
 // cookie when these match what was used to set it — a mismatch on secure /
 // sameSite / path leaves the session cookie in place (CR#16), so both helpers
 // derive their options from here.
-function authCookieOptions() {
+function authCookieOptions(res: Response) {
   return {
     httpOnly: true,
-    secure: cookieSecure(),
+    secure: cookieSecure(res.req),
     sameSite: 'lax' as const,
     path: '/',
   };
@@ -60,20 +64,20 @@ function authCookieOptions() {
 // every request is still authorized by the httpOnly token.
 export const SESSION_FLAG_COOKIE = 'logged_in';
 
-function sessionFlagCookieOptions() {
-  return { ...authCookieOptions(), httpOnly: false };
+function sessionFlagCookieOptions(res: Response) {
+  return { ...authCookieOptions(res), httpOnly: false };
 }
 
 export function setCookieToken(res: Response, token: string, ttlDays: number) {
   const maxAge = ttlDays * 24 * 60 * 60 * 1000;
-  res.cookie('token', token, { ...authCookieOptions(), maxAge });
-  res.cookie(SESSION_FLAG_COOKIE, '1', { ...sessionFlagCookieOptions(), maxAge });
+  res.cookie('token', token, { ...authCookieOptions(res), maxAge });
+  res.cookie(SESSION_FLAG_COOKIE, '1', { ...sessionFlagCookieOptions(res), maxAge });
 }
 
 /** Clears the auth cookies using the exact attributes they were set with. */
 export function clearAuthCookie(res: Response) {
-  res.clearCookie('token', authCookieOptions());
-  res.clearCookie(SESSION_FLAG_COOKIE, sessionFlagCookieOptions());
+  res.clearCookie('token', authCookieOptions(res));
+  res.clearCookie(SESSION_FLAG_COOKIE, sessionFlagCookieOptions(res));
 }
 
 /**
