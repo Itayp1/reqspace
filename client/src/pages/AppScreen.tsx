@@ -9,10 +9,30 @@ import { useRequestStore } from '../store/requestStore';
 
 export default function AppScreen() {
   const { activeRequest, undo, redo } = useRequestStore();
+  const activeTabId = useRequestStore(st => st.activeTabId);
+  const activeResponse = useRequestStore(st => (st.activeTabId ? st.responsesByTab[st.activeTabId] : null));
   const isEnvTab = activeRequest?.tabType === 'environment';
   const isConnTab = activeRequest?.tabType === 'connection';
   const rootRef = useRef<HTMLDivElement>(null);
   const [responseH, setResponseH] = useState<number | null>(null);
+  // Below md the request and response panes are a segmented switch instead of a split.
+  const [isMobile, setIsMobile] = useState(() => !!window.matchMedia?.('(max-width: 767px)').matches);
+  const [mobileView, setMobileView] = useState<'request' | 'response'>('request');
+  const lastTab = useRef(activeTabId);
+  useEffect(() => {
+    const mq = window.matchMedia?.('(max-width: 767px)');
+    if (!mq) return;
+    const f = () => setIsMobile(mq.matches);
+    mq.addEventListener('change', f);
+    return () => mq.removeEventListener('change', f);
+  }, []);
+  useEffect(() => { setMobileView('request'); }, [activeTabId]);
+  useEffect(() => {
+    if (activeResponse && lastTab.current === activeTabId) setMobileView('response');
+    lastTab.current = activeTabId;
+  }, [activeResponse, activeTabId]);
+  const showReq = !isMobile || mobileView === 'request';
+  const showRes = !isMobile || mobileView === 'response';
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -66,9 +86,26 @@ export default function AppScreen() {
   };
 
   return (
-    <div ref={rootRef} className="flex flex-col h-full min-h-[440px] bg-background min-w-0">
+    <div ref={rootRef} className="flex flex-col h-full md:min-h-[440px] bg-background min-w-0">
       <RequestTabBar />
-      <div className="flex-[2_1_0%] flex min-h-[300px]">
+      {isMobile && activeRequest && !isEnvTab && !isConnTab && (
+        <div role="tablist" aria-label="Request or response" className="flex shrink-0 h-10 border-b border-border bg-surface">
+          {(['request', 'response'] as const).map(v => (
+            <button
+              key={v}
+              role="tab"
+              type="button"
+              data-testid={`mobile-view-${v}`}
+              aria-selected={mobileView === v}
+              onClick={() => setMobileView(v)}
+              className={`flex-1 text-sm font-medium capitalize border-b-2 ${mobileView === v ? 'border-primary text-text' : 'border-transparent text-text-muted'}`}
+            >
+              {v}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className={`flex-[2_1_0%] flex md:min-h-[300px] ${showReq ? '' : 'hidden'}`}>
         <div className="flex-1 flex flex-col min-w-0">
           {isEnvTab ? (
             activeRequest?.environmentId === 'profile-variables' ? <ProfileVariablesEditor /> : <EnvironmentTabEditor />
@@ -94,10 +131,10 @@ export default function AppScreen() {
               const max = root.clientHeight - root.firstElementChild!.getBoundingClientRect().height - 10 - 300;
               setResponseH(Math.max(120, Math.min(max, h + (e.key === 'ArrowUp' ? 20 : -20))));
             }}
-            className={`h-2.5 shrink-0 cursor-row-resize select-none touch-none bg-surface border-y border-border flex items-center justify-center hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${activeRequest ? '' : 'max-sm:hidden'}`}>
+            className={`h-2.5 shrink-0 cursor-row-resize select-none touch-none max-md:hidden bg-surface border-y border-border flex items-center justify-center hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${activeRequest ? '' : 'max-sm:hidden'}`}>
             <div className="w-10 h-1 bg-text-muted/40 rounded-full" />
           </div>
-          <div data-testid="response-pane" style={responseH == null ? undefined : { flex: `0 0 ${responseH}px` }} className={`flex-[1_1_0%] flex min-h-[120px] bg-background ${activeRequest ? '' : 'max-sm:hidden'}`}>
+          <div data-testid="response-pane" style={responseH == null || isMobile ? undefined : { flex: `0 0 ${responseH}px` }} className={`flex-[1_1_0%] flex min-h-[120px] bg-background ${activeRequest ? '' : 'max-sm:hidden'} ${showRes ? '' : 'hidden'}`}>
             <ResponseViewer />
           </div>
         </>
