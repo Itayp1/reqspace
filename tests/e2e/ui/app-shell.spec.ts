@@ -32,6 +32,23 @@ test('R2-01: sidebar logo link has a tooltip and the Import icon opens Import', 
   await expect(page.getByTestId('import-btn')).toHaveAttribute('title', 'Import');
 });
 
+// UI-P0-3: on mobile the chrome is one row (menu | env | search | settings | more), not a brand bar plus a toolbar.
+test('UI-P0-3: mobile has a single header row with a More menu', async ({ page }) => {
+  await registerUser(page, 'uip03');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const toolbar = page.getByLabel('Application toolbar');
+  await expect(page.locator('header')).toHaveCount(1);
+  await expect(toolbar.getByRole('button', { name: /navigation menu/ })).toBeVisible();
+  const box = (await toolbar.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(60);
+  await expect(page.getByTestId('env-select')).toBeVisible();
+  await expect(page.getByTestId('settings-btn')).toBeVisible();
+  await expect(page.getByLabel('Manage cookies')).toBeHidden();
+  await toolbar.getByRole('button', { name: 'More actions' }).click();
+  await expect(page.getByRole('menuitem', { name: /Manage cookies/ })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /mode/ })).toBeVisible();
+});
+
 // UI-P0-4: on mobile toasts sit at the bottom (not over the header/tabs) and are neutral, not a saturated block.
 test('UI-P0-4: mobile toast is at the bottom and neutral', async ({ page }) => {
   await registerUser(page, 'uip04');

@@ -6,7 +6,7 @@ import { ConsoleDrawer } from './ConsoleDrawer';
 import { ExtensionInstallPrompt } from '../common/ExtensionInstallPrompt';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useRequestStore } from '../../store/requestStore';
-import { Terminal, Menu, X, ChevronsRight } from 'lucide-react';
+import { Terminal, ChevronsRight } from 'lucide-react';
 import { isTopLayerOpen } from '../../utils/escapeLayer';
 
 export default function MainLayout() {
@@ -46,20 +46,6 @@ export default function MainLayout() {
 
   return (
     <div className="flex flex-col md:flex-row h-screen bg-background text-text overflow-hidden relative">
-      {/* Mobile Header with Hamburger */}
-      <header className="md:hidden flex items-center justify-between p-3 bg-surface border-b border-border z-10 shrink-0">
-        <span className="font-bold">Reqspace</span>
-        <button
-          onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-          className="p-2 -m-1 text-text-muted hover:text-text"
-          aria-label={isSidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
-          aria-expanded={isSidebarOpen}
-          aria-controls="sidebar-nav"
-        >
-          {isSidebarOpen ? <X size={20} /> : <Menu size={20} />}
-        </button>
-      </header>
-
       {/* Overlay */}
       {isSidebarOpen && (
         <div 
@@ -106,7 +92,7 @@ export default function MainLayout() {
 
       {/* Main Content Area */}
       <main id="main-content" inert={isSidebarOpen && window.matchMedia?.('(max-width: 767px)').matches ? true : undefined} className="flex-1 flex flex-col min-w-0 h-full relative z-0" tabIndex={-1}>
-        <TopBar />
+        <TopBar onMenu={() => setIsSidebarOpen(o => !o)} menuOpen={isSidebarOpen} />
         {/* Not on the admin pages: no requests are sent there (UX-031). */}
         {!onAdminPage && <ExtensionInstallPrompt />}
         <div className="flex-1 overflow-hidden flex flex-col min-h-0">
