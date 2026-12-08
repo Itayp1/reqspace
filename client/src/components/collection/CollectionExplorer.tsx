@@ -24,7 +24,7 @@ import {
   ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Pin, Settings
 } from 'lucide-react';
 
-// ג”€ג”€ Shared Types ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
+// ── Shared Types ──────────────────────────────────────────────────
 
 interface ConfirmConfig {
   isOpen: boolean;
@@ -361,7 +361,7 @@ const RequestNodeImpl = ({
       {/* items-start on the row: a name that wraps keeps its method label on its first line (UX-105).
           While renaming the label steps aside so the input gets the whole row (UX-101). */}
       {!isRenaming && (
-        <span className={`mr-2 text-2xs leading-5 font-bold w-12 shrink-0 ${getMethodColor(request.method || 'GET')}`}>
+        <span className={`mr-2 text-2xs leading-5 font-semibold font-mono text-right w-12 shrink-0 ${getMethodColor(request.method || 'GET')}`}>
           {(request.method || 'GET').toUpperCase()}
         </span>
       )}
@@ -372,7 +372,7 @@ const RequestNodeImpl = ({
           onCancel={() => setIsRenaming(false)}
         />
       ) : (
-        <span data-testid={`node-${request.name}`} title={request.name} className="flex-1 min-w-0 break-words text-sm leading-5">{request.name}</span>
+        <span data-testid={`node-${request.name}`} title={request.name} className="flex-1 min-w-0 truncate text-sm leading-5">{request.name}</span>
       )}
       {!isRenaming && (
         <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0 self-center">
@@ -803,7 +803,7 @@ const CollectionNodeImpl = ({
               title={isPinned ? 'Unpin' : 'Pin to top'}
               onClick={(e) => { e.stopPropagation(); togglePin(); }}
               className={`p-1 pointer-coarse:p-2.5 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
-                isPinned ? 'text-primary-strong dark:text-primary' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 text-text-muted hover:text-text'
+                isPinned ? 'text-primary-strong dark:text-primary' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden text-text-muted hover:text-text'
               }`}
             >
               <Pin size={12} aria-hidden="true" className={isPinned ? 'fill-current' : ''} />
@@ -815,7 +815,7 @@ const CollectionNodeImpl = ({
                 aria-label={`Settings for ${collection.name}`}
                 title="Collection Settings"
                 onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('edit-group', { detail: { type: 'collection', id: collection._id, name: collection.name } })); }}
-                className="p-1 pointer-coarse:p-2.5 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 text-text-muted hover:text-text"
+                className="p-1 pointer-coarse:p-2.5 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden text-text-muted hover:text-text"
               >
                 <Settings size={12} aria-hidden="true" />
               </button>
