@@ -154,6 +154,66 @@ describe('WorkspaceRepository (SQL)', () => {
     expect(ws.some(w => w.id === wsId)).toBe(true);
   });
 
+  it('findForUser filters in SQL and returns the same set as the JS check', async () => {
+    const { SqlWorkspace } = await import('../db/sql-models');
+    const owner = uuidv4(), member = uuidv4(), stranger = uuidv4(), admin = uuidv4();
+    const own = await WorkspaceRepository.create({ name: 'F-own', ownerId: owner });
+    const pub = await WorkspaceRepository.create({ name: 'F-pub', ownerId: stranger, isPublic: true });
+    const shared = await WorkspaceRepository.create({ name: 'F-shared', ownerId: stranger });
+    await WorkspaceRepository.update(shared.id, { members: [...shared.members, { userId: member, role: 'viewer', joinedAt: new Date() }] });
+    const hidden = await WorkspaceRepository.create({ name: 'F-hidden', ownerId: stranger });
+    const ids = async (u: string, all = false) => (await WorkspaceRepository.findForUser(u, all)).map(w => w.id);
+
+    const spy = jest.spyOn(SqlWorkspace, 'findAll');
+    const ownerIds = await ids(owner);
+    expect((spy.mock.calls[0]?.[0] as any)?.where).toBeDefined();
+    spy.mockRestore();
+
+    expect(ownerIds).toEqual(expect.arrayContaining([own.id, pub.id]));
+    expect(ownerIds).not.toContain(shared.id);
+    expect(ownerIds).not.toContain(hidden.id);
+    const memberIds = await ids(member);
+    expect(memberIds).toEqual(expect.arrayContaining([shared.id, pub.id]));
+    expect(memberIds).not.toContain(own.id);
+    expect(memberIds).not.toContain(hidden.id);
+    const strangerIds = await ids(uuidv4());
+    expect(strangerIds).toContain(pub.id);
+    expect(strangerIds).not.toContain(shared.id);
+    expect(strangerIds).not.toContain(hidden.id);
+    const everything = await ids(admin, true);
+    expect(everything).toEqual(expect.arrayContaining([own.id, pub.id, shared.id, hidden.id]));
+  });
+
+  it('findForUser filters in SQL and returns the same set as the JS check', async () => {
+    const { SqlWorkspace } = await import('../db/sql-models');
+    const owner = uuidv4(), member = uuidv4(), stranger = uuidv4(), admin = uuidv4();
+    const own = await WorkspaceRepository.create({ name: 'F-own', ownerId: owner });
+    const pub = await WorkspaceRepository.create({ name: 'F-pub', ownerId: stranger, isPublic: true });
+    const shared = await WorkspaceRepository.create({ name: 'F-shared', ownerId: stranger });
+    await WorkspaceRepository.update(shared.id, { members: [...shared.members, { userId: member, role: 'viewer', joinedAt: new Date() }] });
+    const hidden = await WorkspaceRepository.create({ name: 'F-hidden', ownerId: stranger });
+    const ids = async (u: string, all = false) => (await WorkspaceRepository.findForUser(u, all)).map(w => w.id);
+
+    const spy = jest.spyOn(SqlWorkspace, 'findAll');
+    const ownerIds = await ids(owner);
+    expect((spy.mock.calls[0]?.[0] as any)?.where).toBeDefined();
+    spy.mockRestore();
+
+    expect(ownerIds).toEqual(expect.arrayContaining([own.id, pub.id]));
+    expect(ownerIds).not.toContain(shared.id);
+    expect(ownerIds).not.toContain(hidden.id);
+    const memberIds = await ids(member);
+    expect(memberIds).toEqual(expect.arrayContaining([shared.id, pub.id]));
+    expect(memberIds).not.toContain(own.id);
+    expect(memberIds).not.toContain(hidden.id);
+    const strangerIds = await ids(uuidv4());
+    expect(strangerIds).toContain(pub.id);
+    expect(strangerIds).not.toContain(shared.id);
+    expect(strangerIds).not.toContain(hidden.id);
+    const everything = await ids(admin, true);
+    expect(everything).toEqual(expect.arrayContaining([own.id, pub.id, shared.id, hidden.id]));
+  });
+
   it('updates workspace', async () => {
     const w = await WorkspaceRepository.update(wsId, { name: 'My Project (renamed)', description: 'Updated' });
     expect(w!.name).toBe('My Project (renamed)');
