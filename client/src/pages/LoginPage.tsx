@@ -173,6 +173,11 @@ export default function LoginPage() {
             Don't have an account? <Link to="/register" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Register</Link>
           </div>
         )}
+        {config && !config.needsSetup && !config.emailRegistration && (
+          <div data-testid="login-no-signup-hint" className="mt-4 text-center text-sm text-text-muted">
+            Need an account? Ask your workspace admin for an invite link.
+          </div>
+        )}
       </form>
     </div>
   );
