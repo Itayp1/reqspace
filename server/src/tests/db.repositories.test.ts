@@ -232,6 +232,112 @@ describe('WorkspaceRepository (SQL)', () => {
   });
 });
 
+describe('WorkspaceRepository dual write (SCALE-3b)', () => {
+  const { SqlWorkspace, SqlWorkspaceMember } = require('../db/sql-models');
+  const owner = uuidv4(), u2 = uuidv4(), u3 = uuidv4();
+  // The table must say exactly what the JSON column says.
+  const expectInSync = async (id: string) => {
+    const json = JSON.parse((await SqlWorkspace.findByPk(id)).members) as Array<{ userId: string; role: string }>;
+    const rows = await SqlWorkspaceMember.findAll({ where: { workspaceId: id }, raw: true }) as Array<{ userId: string; role: string }>;
+    const norm = (l: Array<{ userId: string; role: string }>) => l.map(m => `${m.userId}:${m.role}`).sort();
+    expect(norm(rows)).toEqual(norm(json));
+    return rows.length;
+  };
+
+  it('keeps the table equal to the JSON after create, add, role change, remove and delete', async () => {
+    const w = await WorkspaceRepository.create({ name: 'Dual', ownerId: owner });
+    expect(await expectInSync(w.id)).toBe(1);
+
+    await WorkspaceRepository.addMember(w.id, u2, 'viewer', owner);
+    await WorkspaceRepository.addMember(w.id, u2, 'owner', owner); // already a member: no change
+    expect(await expectInSync(w.id)).toBe(2);
+
+    const cur = await WorkspaceRepository.findById(w.id);
+    await WorkspaceRepository.update(w.id, { members: cur!.members.map(m => (m.userId === u2 ? { ...m, role: 'editor' } : m)) });
+    await expectInSync(w.id);
+    expect((await SqlWorkspaceMember.findOne({ where: { workspaceId: w.id, userId: u2 } })).role).toBe('editor');
+
+    await WorkspaceRepository.upsertInvite(w.id, 'x@example.com', 'viewer', owner);
+    await WorkspaceRepository.update(w.id, { name: 'Renamed' }); // no members key: rows untouched
+    expect(await expectInSync(w.id)).toBe(2);
+
+    const after = await WorkspaceRepository.findById(w.id);
+    await WorkspaceRepository.update(w.id, { members: after!.members.filter(m => m.userId !== u2) });
+    expect(await expectInSync(w.id)).toBe(1);
+
+    await WorkspaceRepository.delete(w.id);
+    expect(await SqlWorkspaceMember.count({ where: { workspaceId: w.id } })).toBe(0);
+  });
+
+  it('rolls the table back with the JSON when the write fails', async () => {
+    const w = await WorkspaceRepository.create({ name: 'Atomic', ownerId: owner });
+    await expect(WorkspaceRepository.update(w.id, { members: [{ userId: owner, role: 'owner', joinedAt: new Date() }, { userId: u3, role: 'editor', joinedAt: new Date() }], name: null as any }))
+      .rejects.toBeTruthy(); // name is NOT NULL: the JSON update fails, so the new row must not appear
+    expect(await expectInSync(w.id)).toBe(1);
+  });
+});
+
+describe('workspace reads from workspace_members (SCALE-3c)', () => {
+  const { SqlWorkspace } = require('../db/sql-models');
+  const { getUserWorkspaceRole } = require('../middleware/rbac');
+  const { workspaceRoleCache } = require('../utils/cache');
+  const [owner, editor, viewer, stranger, leftOwner] = [uuidv4(), uuidv4(), uuidv4(), uuidv4(), uuidv4()];
+  let priv: string, pub: string, orphan: string, gone: string;
+
+  beforeAll(async () => {
+    priv = (await WorkspaceRepository.create({ name: 'Private', ownerId: owner })).id;
+    await WorkspaceRepository.addMember(priv, editor, 'editor', owner);
+    await WorkspaceRepository.addMember(priv, viewer, 'viewer', owner);
+    pub = (await WorkspaceRepository.create({ name: 'Public', ownerId: owner, isPublic: true })).id;
+    await WorkspaceRepository.addMember(pub, editor, 'owner', owner);
+    // Creator who left: still ownerId, not a member (listed, but no role).
+    orphan = (await WorkspaceRepository.create({ name: 'Orphan', ownerId: leftOwner })).id;
+    await WorkspaceRepository.addMember(orphan, owner, 'owner', leftOwner);
+    await WorkspaceRepository.update(orphan, { members: (await WorkspaceRepository.findById(orphan))!.members.filter(m => m.userId !== leftOwner) });
+    gone = uuidv4();
+  });
+
+  // What the old JSON-based code decided, as a reference.
+  const jsonRole = async (wsId: string, userId: string) => {
+    const w = await SqlWorkspace.findByPk(wsId);
+    if (!w) return null;
+    const m = (JSON.parse(w.members) as Array<{ userId: string; role: string }>).find(x => String(x.userId) === userId);
+    return m ? m.role : w.isPublic ? 'viewer' : null;
+  };
+
+  it('gives the same role as the JSON for members, public viewers, strangers and unknown workspaces', async () => {
+    for (const wsId of [priv, pub, orphan, gone]) {
+      for (const u of [owner, editor, viewer, stranger, leftOwner]) {
+        workspaceRoleCache.clear();
+        expect(await getUserWorkspaceRole(u, wsId)).toBe(await jsonRole(wsId, u));
+      }
+    }
+    workspaceRoleCache.clear();
+    expect(await getUserWorkspaceRole(stranger, pub)).toBe('viewer');
+    expect(await getUserWorkspaceRole(stranger, priv)).toBeNull();
+    expect(await getUserWorkspaceRole(editor, pub)).toBe('owner');
+  });
+
+  it('lists member, public and owned workspaces for a user, and everything for a super admin', async () => {
+    const ids = async (u: string, all = false) => (await WorkspaceRepository.findForUser(u, all)).map(w => w.id);
+    expect(await ids(viewer)).toEqual(expect.arrayContaining([priv, pub]));
+    expect(await ids(viewer)).not.toContain(orphan);
+    expect(await ids(stranger)).toEqual(expect.arrayContaining([pub]));
+    expect(await ids(stranger)).not.toContain(priv);
+    expect(await ids(leftOwner)).toContain(orphan); // ownerId arm, as before
+    const everything = await ids(stranger, true);
+    expect(everything).toEqual(expect.arrayContaining([priv, pub, orphan]));
+    expect(everything).toHaveLength(await SqlWorkspace.count());
+    const w = (await WorkspaceRepository.findForUser(editor)).find(x => x.id === priv)!;
+    expect(w.members.map(m => `${m.userId}:${m.role}`).sort()).toEqual([`${owner}:owner`, `${editor}:editor`, `${viewer}:viewer`].sort());
+  });
+
+  it('finds co-members through the table', async () => {
+    expect((await UserRepository.coMemberIds(viewer)).sort()).toEqual([viewer, owner, editor].sort());
+    expect(await UserRepository.coMemberIds(stranger)).toEqual([stranger]);
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // CollectionRepository
 // ─────────────────────────────────────────────────────────────────────────────
@@ -671,5 +777,53 @@ describe('AccessTokenRepository (SQL)', () => {
     expect(reloaded!.revokedAt).not.toBeNull();
     expect(reloaded!.revokedReason).toBe('password_changed');
     expect(await AccessTokenRepository.countActive(owner)).toBe(0);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// workspace_members: migration 026 backfill (SCALE-3a)
+// ─────────────────────────────────────────────────────────────────────────────
+describe('workspace_members migration 026', () => {
+  const { up } = require('../db/migrations/026-workspace-members');
+  const { SqlWorkspace, SqlWorkspaceMember } = require('../db/sql-models');
+  const a = uuidv4(), b = uuidv4(), c = uuidv4();
+  const wsGood = uuidv4(), wsBad = uuidv4(), wsEmpty = uuidv4();
+  const rowsOf = async (id: string) =>
+    (await SqlWorkspaceMember.findAll({ where: { workspaceId: id }, raw: true })).map((r: any) => `${r.userId}:${r.role}`).sort();
+
+  beforeAll(async () => {
+    const now = new Date();
+    await SqlWorkspace.bulkCreate([
+      { id: wsGood, name: 'g', ownerId: a, members: JSON.stringify([
+        { userId: a, role: 'owner', joinedAt: now },
+        { userId: b, role: 'editor', joinedAt: now.toISOString(), invitedBy: a },
+        { userId: b, role: 'viewer', joinedAt: now },           // duplicate user: first wins
+        { userId: c, role: 'viewer' },                          // no joinedAt
+      ]) },
+      { id: wsBad, name: 'bad', ownerId: a, members: '{not json' },
+      { id: wsEmpty, name: 'e', ownerId: a, members: '[]' },
+    ]);
+  });
+
+  it('backfills from the JSON column, skipping duplicates and unparsable JSON', async () => {
+    await up({ context: sq.getQueryInterface() });
+    expect(await rowsOf(wsGood)).toEqual([`${a}:owner`, `${b}:editor`, `${c}:viewer`].sort());
+    expect(await rowsOf(wsBad)).toEqual([]);
+    expect(await rowsOf(wsEmpty)).toEqual([]);
+  });
+
+  it('is idempotent and repairs drift', async () => {
+    await SqlWorkspaceMember.destroy({ where: { workspaceId: wsGood, userId: c } });
+    await SqlWorkspaceMember.create({ workspaceId: wsGood, userId: uuidv4(), role: 'owner', joinedAt: new Date() });
+    await up({ context: sq.getQueryInterface() });
+    await up({ context: sq.getQueryInterface() });
+    expect(await rowsOf(wsGood)).toEqual([`${a}:owner`, `${b}:editor`, `${c}:viewer`].sort());
+  });
+
+  it('creates the list indexes', async () => {
+    const names = (await sq.getQueryInterface().showIndex('workspaces') as any[]).map(i => i.name);
+    expect(names).toEqual(expect.arrayContaining(['idx_workspaces_is_public', 'idx_workspaces_created_id']));
+    const wsm = (await sq.getQueryInterface().showIndex('workspace_members') as any[]).map(i => i.name);
+    expect(wsm).toContain('idx_wsm_user_ws');
   });
 });

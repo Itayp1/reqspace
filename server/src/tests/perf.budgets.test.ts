@@ -152,7 +152,8 @@ describe('TEST-6 Perf Budgets', () => {
       .set('Cookie', `token=${token}`);
     
     expect(res.status).toBe(200);
-    expect(queryCount).toBeLessThanOrEqual(5);
+    // 5 + the one query that reads every listed workspace's members from workspace_members (SCALE-3c). Still not per-workspace.
+    expect(queryCount).toBeLessThanOrEqual(6);
   });
 
   it('opens workspace (loads tree) within budget', async () => {

@@ -8,6 +8,7 @@ import { WorkspaceRepository, IWorkspaceMemberRecord } from '../repositories/Wor
 import { UserRepository } from '../repositories/UserRepository';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { v4 as uuidv4 } from 'uuid';
+import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { SqlWorkspace, SqlGlobalEnvironment, SqlEnvironment, SqlCollection, SqlFolder, SqlRequest } from '../db/sql-models';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
@@ -206,6 +207,7 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
         id: copyId, name, description: src.description || '', ownerId: userId, members: JSON.stringify(members),
         isPublic: includeMembers && src.isPublic, isPersonal: false,
       } as any, { transaction: t });
+      await writeWorkspaceMembers(copyId, members, t);
       await SqlGlobalEnvironment.create({ id: uuidv4(), workspaceId: copyId, variables: JSON.stringify(globals ? scrub(globals.variables) : []) } as any, { transaction: t });
       await SqlEnvironment.bulkCreate(envRows as any[], { transaction: t });
       await SqlCollection.bulkCreate(colRows, { transaction: t });

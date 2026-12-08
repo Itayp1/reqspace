@@ -21,17 +21,13 @@ export async function getUserWorkspaceRole(
   if (cached !== undefined) return cached as UserRole | null;
   
 
-  const workspace = await WorkspaceRepository.findById(workspaceId);
-  if (!workspace) return null;
-
-  // SuperAdmin always treated as owner
-  const member = workspace.members.find(
-    (m) => String(m.userId) === String(userId)
-  );
+  // One workspace row and one workspace_members row by primary key; the member list is not loaded.
+  const found = await WorkspaceRepository.roleOf(workspaceId, userId);
+  if (!found.exists) return null;
 
   let role: UserRole | null = null;
-  if (member) role = member.role as UserRole;
-  else if (workspace.isPublic) role = 'viewer';
+  if (found.role) role = found.role as UserRole;
+  else if (found.isPublic) role = 'viewer';
 
   workspaceRoleCache.set(cacheKey, role);
   return role;

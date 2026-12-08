@@ -259,6 +259,15 @@ export class SqlWorkspaceInviteLink extends Model {
   declare createdAt: Date;
 }
 
+/** One row per (workspace, user). Mirrors workspaces.members (JSON) while both are written; see db/workspaceMembersSync.ts. */
+export class SqlWorkspaceMember extends Model {
+  declare workspaceId: string;
+  declare userId: string;
+  declare role: string;
+  declare joinedAt: Date;
+  declare invitedBy: string | null;
+}
+
 export class SqlAccessToken extends Model {
   declare id: string;
   declare userId: string;
@@ -320,7 +329,21 @@ export function initSqlModels() {
     // createPersonalWorkspace) — the only valid fork *target*, per the fork
     // restriction in routes/forks.ts. Not user-editable.
     isPersonal: { type: DataTypes.BOOLEAN, defaultValue: false },
-  }, { sequelize: sq, tableName: 'workspaces', timestamps: true, indexes: [{ fields: ['ownerId'] }] });
+  }, { sequelize: sq, tableName: 'workspaces', timestamps: true, indexes: [
+    { fields: ['ownerId'] },
+    { name: 'idx_workspaces_is_public', fields: ['isPublic'] },
+    { name: 'idx_workspaces_created_id', fields: ['createdAt', 'id'] },
+  ] });
+
+  // No foreign keys on purpose: sync({ alter: true }) rebuilds SQLite tables and would cascade-delete these rows.
+  SqlWorkspaceMember.init({
+    workspaceId: { type: DataTypes.STRING(36), primaryKey: true },
+    userId: { type: DataTypes.STRING(36), primaryKey: true },
+    role: { type: DataTypes.STRING(20), allowNull: false },
+    joinedAt: { type: DataTypes.DATE, allowNull: false },
+    invitedBy: { type: DataTypes.STRING(36), allowNull: true },
+  }, { sequelize: sq, tableName: 'workspace_members', timestamps: false,
+    indexes: [{ name: 'idx_wsm_user_ws', fields: ['userId', 'workspaceId'] }] });
 
   SqlCollection.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },

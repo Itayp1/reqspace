@@ -2,6 +2,7 @@ import { Op, Transaction, WhereOptions } from 'sequelize';
 import {
   SqlUser,
   SqlWorkspace,
+  SqlWorkspaceMember,
   SqlCollection,
   SqlFolder,
   SqlRequest,
@@ -18,6 +19,7 @@ import {
 } from '../db/sql-models';
 import { getSequelize } from '../db/sequelize';
 import { CascadeRepository } from './CascadeRepository';
+import { writeWorkspaceMembers, readWorkspaceMembers } from '../db/workspaceMembersSync';
 
 /**
  * Deleting a user account. `planUserDeletion` decides what happens to every
@@ -129,13 +131,14 @@ async function describeContent(workspaceId: string, transaction?: Transaction) {
 }
 
 export async function planUserDeletion(userId: string, transaction?: Transaction): Promise<UserDeletionPlan> {
-  // The LIKE only narrows the rows read; membership is checked on the parsed JSON.
+  const mine = await SqlWorkspaceMember.findAll({ where: { userId }, attributes: ['workspaceId'], raw: true, transaction });
   const rows = await SqlWorkspace.findAll({
-    where: { [Op.or]: [{ ownerId: userId }, { members: { [Op.like]: `%${userId}%` } }] },
+    where: { [Op.or]: [{ ownerId: userId }, ...(mine.length ? [{ id: mine.map(m => m.workspaceId) }] : [])] },
     order: [['isPersonal', 'DESC'], ['name', 'ASC'], ['id', 'ASC']],
     transaction,
   });
-  const workspaces = rows.map(w => ({ w, members: parseJsonArray(w.members) as Member[] }));
+  const memberMap = await readWorkspaceMembers(rows.map(w => w.id), transaction);
+  const workspaces = rows.map(w => ({ w, members: memberMap.get(w.id)!.map(m => ({ ...m, joinedAt: new Date(m.joinedAt).toISOString() })) as Member[] }));
 
   // A member entry whose account no longer exists cannot inherit anything.
   const memberIds = [...new Set(workspaces.flatMap(x => x.members.map(m => String(m.userId))))].filter(id => id !== userId);
@@ -198,7 +201,8 @@ function checkChoices(plan: UserDeletionPlan, choices: UserDeletionChoices): Set
 /** Makes `newOwnerId` the owner of a workspace the deleted user owned. */
 async function reassignWorkspace(workspaceId: string, userId: string, newOwnerId: string, transaction: Transaction) {
   const w = (await SqlWorkspace.findByPk(workspaceId, { transaction }))!;
-  const members = (parseJsonArray(w.members) as Member[]).filter(m => String(m.userId) !== userId);
+  const members = ((await readWorkspaceMembers([workspaceId], transaction)).get(workspaceId) ?? [])
+    .map(m => ({ ...m, joinedAt: new Date(m.joinedAt).toISOString() }) as Member).filter(m => String(m.userId) !== userId);
   const next = members.some(m => String(m.userId) === newOwnerId)
     ? members.map(m => (String(m.userId) === newOwnerId ? { ...m, role: 'owner' } : m))
     : [...members, { userId: newOwnerId, role: 'owner', joinedAt: new Date().toISOString(), invitedBy: newOwnerId }];
@@ -209,6 +213,7 @@ async function reassignWorkspace(workspaceId: string, userId: string, newOwnerId
     isPersonal: false,
     ...(w.isPersonal && w.description === 'Personal workspace' ? { description: '' } : {}),
   }, { transaction });
+  await writeWorkspaceMembers(workspaceId, next, transaction);
 }
 
 /** Removes the per-collection and per-folder role entries of `userIds` inside a workspace. */
@@ -297,8 +302,10 @@ export async function deleteUserAccount(userId: string, adminId: string, choices
 
     for (const w of plan.memberships) {
       const row = (await SqlWorkspace.findByPk(w._id, { transaction }))!;
-      const members = (parseJsonArray(row.members) as Member[]).filter(m => String(m.userId) !== userId);
+      const members = ((await readWorkspaceMembers([w._id], transaction)).get(w._id) ?? [])
+        .map(m => ({ ...m, joinedAt: new Date(m.joinedAt).toISOString() }) as Member).filter(m => String(m.userId) !== userId);
       await row.update({ members: JSON.stringify(members) }, { transaction });
+      await writeWorkspaceMembers(w._id, members, transaction);
       await dropItemRoles(w._id, [userId], transaction);
       result.membershipsRemoved.push(w._id);
     }
