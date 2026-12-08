@@ -1,7 +1,9 @@
 import { test, expect } from '../fixtures';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import http from 'node:http';
 import { registerUser } from '../helpers';
+import { seedRequest } from '../requests/seed';
 
 const manifestVersion = JSON.parse(readFileSync(path.join(__dirname, '../../../extension/manifest.json'), 'utf8')).version as string;
 
@@ -14,16 +16,30 @@ const fakeExtension = (version: string) => {
   });
 };
 
+/** Send a request to a server that answers without CORS headers: the browser blocks it. */
+async function failWithCors(page: import('@playwright/test').Page, tag: string, beforeSend?: () => Promise<void>) {
+  const srv = http.createServer((_q, r) => { r.end('ok'); });
+  await new Promise<void>((res) => srv.listen(0, '127.0.0.1', res));
+  await seedRequest(page, tag, `http://127.0.0.1:${(srv.address() as any).port}/x`);
+  await beforeSend?.();
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByRole('dialog', { name: /Install Reqspace Extension/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  return srv;
+}
+
 test.describe('Extension install prompt', () => {
   // same allow list the prompt test had at file level in settings-certs-admin.spec.ts
   test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
 
 
-  test('the extension prompt appears in a plain browser and stays dismissed', async ({ page }) => {
-    await registerUser(page, 'ext', 'Ext User');
-
-    // Chromium here has no extension, so the prompt shows after its probe.
+  test('[UI-Q9] no banner on a fresh session; it appears only after a request fails because of CORS, and stays dismissed', async ({ page }) => {
     const prompt = page.getByTestId('extension-install-prompt');
+    const srv = await failWithCors(page, 'extcors', async () => {
+      await page.waitForTimeout(2500); // past the 1500ms extension probe
+      await expect(prompt).toHaveCount(0);
+    });
+    srv.close();
     await expect(prompt).toBeVisible({ timeout: 10000 });
     await expect(prompt).toContainText('Extension not active');
 
@@ -78,7 +94,8 @@ test.describe('Extension install prompt', () => {
     await expect(page.getByTestId('extension-install-prompt')).toHaveCount(0);
   });
   test('the install banner disappears once the extension becomes active, without a reload', async ({ page }) => {
-    await registerUser(page, 'extlate', 'Ext Late');
+    const srv = await failWithCors(page, 'extlate');
+    srv.close();
     const prompt = page.getByTestId('extension-install-prompt');
     await expect(prompt).toBeVisible({ timeout: 10000 });
 

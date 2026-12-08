@@ -573,7 +573,10 @@ export function UrlBar() {
       const isClientError = err?.code === 'EMPTY_URL';
       const corsBlocked = isNetworkError && !/\{\{/.test(sentUrl) && await isCorsBlocked(sentUrl);
       // Without the extension a CORS block can only be fixed by installing it (or allowing this site): show how.
-      if (corsBlocked && !(window as any).electron && !isExtensionInstalled()) useExtensionStore.getState().setShowDownloadModal(true);
+      if (corsBlocked && !(window as any).electron && !isExtensionInstalled()) {
+        useExtensionStore.getState().setCorsFailed(true);
+        useExtensionStore.getState().setShowDownloadModal(true);
+      }
       const errorBody = err.response?.data
         ? JSON.stringify(err.response.data, null, 2)
         : isNetworkError
