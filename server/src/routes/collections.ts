@@ -14,6 +14,7 @@ import { workspaceIdCache } from '../utils/cache';
 import { CascadeRepository } from '../repositories/CascadeRepository';
 import { recordHandledError } from '../utils/errorReporter';
 import { v4 as uuidv4 } from 'uuid';
+import { createHash } from 'crypto';
 // Lazy import to avoid circular deps: forks.ts → collections.ts
 let _syncForks: ((id: string) => Promise<void>) | null = null;
 async function loadForksModule() {
@@ -127,12 +128,22 @@ router.get('/workspaces/:workspaceId/tree', requireWorkspaceRole('viewer'), asyn
   const full = req.query.full === '1' || req.query.full === 'true';
   const collections = await CollectionRepository.findByWorkspace(req.params.workspaceId, full ? undefined : { limit: 200 });
   const ids = collections.map(c => c._id);
-  if (ids.length === 0) return res.json({ collections, folders: [], requests: [] });
-  const [folders, requests] = await Promise.all([
-    FolderRepository.findByCollections(ids),
-    RequestRepository.findByCollections(ids, { summaryOnly: !full }),
-  ]);
-  return res.json({ collections, folders, requests });
+  let body: { collections: unknown; folders: unknown[]; requests: unknown[] } = { collections, folders: [], requests: [] };
+  if (ids.length > 0) {
+    const [folders, requests] = await Promise.all([
+      FolderRepository.findByCollections(ids),
+      RequestRepository.findByCollections(ids, { summaryOnly: !full }),
+    ]);
+    body = { collections, folders, requests };
+  }
+  // Strong ETag over the exact JSON sent (after the role check above), so it changes with anything
+  // this caller can see. no-cache makes the browser revalidate and send If-None-Match every time.
+  const json = JSON.stringify(body);
+  const etag = `"${createHash('sha1').update(json).digest('base64')}"`;
+  res.setHeader('ETag', etag);
+  res.setHeader('Cache-Control', 'private, no-cache');
+  if ((req.headers['if-none-match'] || '').split(',').some(t => t.trim() === etag)) return res.status(304).end();
+  return res.type('json').send(json);
 });
 
 router.get('/workspaces/:workspaceId/collections', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {

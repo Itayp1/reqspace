@@ -346,4 +346,39 @@ test.describe('Tree operations (API)', () => {
     expect((await ctx.delete(`/api/requests/${root.id ?? root._id}`)).status()).toBe(200);
     expect((await ctx.get(`/api/requests/${nested.id ?? nested._id}`)).status()).toBe(404);
   });
+
+  test('[SCALE-2] the tree answers 304 with no body for an unchanged tree, and a new ETag after an edit', async () => {
+    const { ctx } = await newUser('sc2');
+    const wsId = await newWorkspace(ctx);
+    const col = await (await ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
+    const colId = col.id ?? col._id;
+    const req = await (await ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'R', method: 'GET', url: 'http://x' } })).json();
+    const url = `/api/workspaces/${wsId}/tree?full=1`;
+
+    const first = await ctx.get(url);
+    expect(first.status()).toBe(200);
+    const etag = first.headers()['etag'];
+    expect(etag).toMatch(/^"/); // strong
+    expect(first.headers()['cache-control']).toMatch(/no-cache/);
+
+    const again = await ctx.get(url, { headers: { 'If-None-Match': etag } });
+    expect(again.status()).toBe(304);
+    expect((await again.body()).length).toBe(0);
+
+    expect((await ctx.put(`/api/requests/${req.id ?? req._id}`, { data: { name: 'R2' } })).ok()).toBeTruthy();
+    const changed = await ctx.get(url, { headers: { 'If-None-Match': etag } });
+    expect(changed.status()).toBe(200);
+    expect(changed.headers()['etag']).not.toBe(etag);
+    expect((await changed.json()).requests[0].name).toBe('R2');
+  });
+
+  test('[SCALE-2] another user never gets a 304 from someone else ETag', async () => {
+    const owner = await newUser('sc2o');
+    const other = await newUser('sc2x');
+    const wsId = await newWorkspace(owner.ctx);
+    const url = `/api/workspaces/${wsId}/tree?full=1`;
+    const etag = (await owner.ctx.get(url)).headers()['etag'];
+    expect(etag).toBeTruthy();
+    expect((await other.ctx.get(url, { headers: { 'If-None-Match': etag } })).status()).toBe(403);
+  });
 });
