@@ -46,10 +46,28 @@ export function SocketSync() {
       isDirty: false,
     });
 
+    let connectedBefore = false;
     socket.on('connect', () => {
       socket.emit('join:workspace', workspaceId);
       // On reconnect after sleep, fetch full tree to be safe
       useCollectionStore.getState().loadWorkspace(workspaceId);
+      if (!connectedBefore) { connectedBefore = true; return; }
+      // Reconnect: events were missed, so also refresh environments and open tabs.
+      // A tab with unsaved edits is never touched.
+      useEnvironmentStore.getState().fetchEnvironments(workspaceId);
+      for (const tab of useRequestStore.getState().tabs) {
+        if (!tab._id || tab.isDirty) continue;
+        api.get(`/requests/${tab._id}`).then((res) => {
+          const rs = useRequestStore.getState();
+          const cur = rs.tabs.find((t) => t.tabId === tab.tabId);
+          const r = res.data;
+          if (!cur || cur.isDirty || !r?.updatedAt) return;
+          if (cur.updatedAt && new Date(r.updatedAt).getTime() <= new Date(cur.updatedAt).getTime()) return;
+          const fresh = freshFields(r);
+          rs.updateTab(cur.tabId!, fresh);
+          if (rs.activeRequest?.tabId === cur.tabId) rs.updateActiveRequest(fresh);
+        }).catch(() => {});
+      }
     });
 
 
