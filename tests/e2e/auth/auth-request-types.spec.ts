@@ -326,6 +326,20 @@ test.describe('Auth tokens (mock server)', () => {
       await expect(status(page)).toContainText('200');
       expect(seen.at(-1)!.headers['authorization']).toBe('Token tk');
     });
+
+    test('NTLM is not offered as an auth type (it is not implemented)', async ({ page }) => {
+      await scene(page, { request: { auth: { type: 'none' } } });
+      await page.getByTestId('req-tab-authorization').click();
+      const values = await page.getByTestId('auth-type-select').locator('option').evaluateAll(opts => opts.map(o => (o as HTMLOptionElement).value));
+      expect(values).not.toContain('ntlm');
+    });
+
+    test('a saved NTLM auth shows an unsupported note and keeps its type', async ({ page }) => {
+      await scene(page, { request: { auth: { type: 'ntlm', ntlm: { username: 'alice', domain: 'CORP' } } } });
+      await page.getByTestId('req-tab-authorization').click();
+      await expect(page.getByTestId('auth-ntlm-unsupported')).toContainText('NTLM authentication is not supported. Choose another auth type.');
+      await expect(page.getByTestId('auth-type-select')).toHaveValue('ntlm');
+    });
   });
 
 });

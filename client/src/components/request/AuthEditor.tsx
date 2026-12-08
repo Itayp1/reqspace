@@ -10,7 +10,6 @@ const AUTH_TYPES: Array<{ value: RequestAuth['type']; label: string }> = [
   { value: 'basic', label: 'Basic Auth' },
   { value: 'apikey', label: 'API Key' },
   { value: 'oauth2', label: 'OAuth 2.0' },
-  { value: 'ntlm', label: 'NTLM Authentication' },
 ];
 
 /**
@@ -57,6 +56,8 @@ export function AuthEditor({ value, onChange, hideInherit }: {
           {authTypes.map(t => (
             <option key={t.value} value={t.value}>{t.label}</option>
           ))}
+          {/* Stored NTLM auth is not selectable for new choices, but must still display its own value. */}
+          {auth.type === 'ntlm' && <option value="ntlm" disabled>NTLM (not supported)</option>}
         </select>
       </div>
 
@@ -227,53 +228,10 @@ export function AuthEditor({ value, onChange, hideInherit }: {
         </div>
       )}
 
-      {/* NTLM Auth */}
+      {/* NTLM Auth: not implemented; kept only so saved requests show a note instead of crashing */}
       {auth.type === 'ntlm' && (
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center gap-3">
-            <label className="text-sm font-medium text-text-muted w-28 shrink-0">Username</label>
-            <input
-              data-testid="auth-ntlm-username"
- aria-label="Username"
-              type="text"
-              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
-              value={auth.ntlm?.username || ''}
-              onChange={e => update({ ntlm: { ...auth.ntlm, username: e.target.value } })}
-            />
-          </div>
-          <div className="flex items-center gap-3">
-            <label className="text-sm font-medium text-text-muted w-28 shrink-0">Password</label>
-            <input
-              data-testid="auth-ntlm-password"
- aria-label="Password"
-              type="password"
-              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
-              value={auth.ntlm?.password || ''}
-              onChange={e => update({ ntlm: { ...auth.ntlm, password: e.target.value } })}
-            />
-          </div>
-          <div className="flex items-center gap-3">
-            <label className="text-sm font-medium text-text-muted w-28 shrink-0">Domain</label>
-            <input
-              data-testid="auth-ntlm-domain"
- aria-label="Domain"
-              type="text"
-              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
-              value={auth.ntlm?.domain || ''}
-              onChange={e => update({ ntlm: { ...auth.ntlm, domain: e.target.value } })}
-            />
-          </div>
-          <div className="flex items-center gap-3">
-            <label className="text-sm font-medium text-text-muted w-28 shrink-0">Workstation</label>
-            <input
-              data-testid="auth-ntlm-workstation"
- aria-label="Workstation"
-              type="text"
-              className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
-              value={auth.ntlm?.workstation || ''}
-              onChange={e => update({ ntlm: { ...auth.ntlm, workstation: e.target.value } })}
-            />
-          </div>
+        <div data-testid="auth-ntlm-unsupported" className="p-4 bg-surface rounded-lg text-sm text-text-muted">
+          NTLM authentication is not supported. Choose another auth type.
         </div>
       )}
     </div>
