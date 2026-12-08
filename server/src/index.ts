@@ -245,7 +245,14 @@ const buildHelmet = (httpsOnly: boolean) => helmet({
 });
 const helmetHttps = buildHelmet(true);
 const helmetPlain = buildHelmet(false);
-app.use((req, res, next) => (isProd && getServerSettings().cookieSecure !== 'off' ? helmetHttps : helmetPlain)(req, res, next));
+// Only on requests that actually came over HTTPS (directly, or via a TLS proxy's X-Forwarded-Proto); on plain
+// HTTP (e.g. http://<LAN-IP>:3005) an upgrade directive makes the browser fetch every asset over https and the page stays blank.
+// Secure cookies = "Always" keeps them on for every request.
+app.use((req, res, next) => {
+  const mode = getServerSettings().cookieSecure;
+  const https = req.secure || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+  return (isProd && mode !== 'off' && (https || mode === 'on') ? helmetHttps : helmetPlain)(req, res, next);
+});
 // PERF-6: gzip API responses. The tree/list endpoints are the ones this
 // actually matters for — JSON compresses well, and text-heavy request
 // bodies/scripts are exactly what make those payloads large.

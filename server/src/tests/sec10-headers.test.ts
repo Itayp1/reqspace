@@ -79,3 +79,29 @@ describe('SEC-L4: access log redacts credentials in the URL', () => {
     expect(log).not.toContain('SIGNUP-JWT-SECRET-456');
   });
 });
+
+// HTTP-BLANK: in production, upgrade-insecure-requests/HSTS on a plain-HTTP page makes the browser
+// request every asset over https, which a plain-HTTP server cannot answer (blank page).
+describe('HTTP-BLANK: HTTPS-only headers follow the request scheme in production', () => {
+  let prodApp: any;
+  const prev = process.env.NODE_ENV;
+  beforeAll(() => {
+    jest.resetModules();
+    process.env.NODE_ENV = 'production';
+    prodApp = require('../index').app;
+  });
+  afterAll(() => { process.env.NODE_ENV = prev; });
+
+  it('sends no upgrade-insecure-requests and no HSTS on a plain-HTTP request', async () => {
+    const res = await request(prodApp).get('/api/health').set('Host', '192.168.1.20:3005');
+    expect(res.headers['content-security-policy']).toContain("default-src 'self'");
+    expect(res.headers['content-security-policy']).not.toContain('upgrade-insecure-requests');
+    expect(res.headers['strict-transport-security']).toBeUndefined();
+  });
+
+  it('still sends both when the request arrived over HTTPS (X-Forwarded-Proto)', async () => {
+    const res = await request(prodApp).get('/api/health').set('X-Forwarded-Proto', 'https');
+    expect(res.headers['content-security-policy']).toContain('upgrade-insecure-requests');
+    expect(res.headers['strict-transport-security']).toContain('max-age=31536000');
+  });
+});
