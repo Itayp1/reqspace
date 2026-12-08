@@ -64,3 +64,20 @@ export async function rebuildWorkspaceMembers(opts: { workspaceIds?: string[]; t
   }
   return total;
 }
+
+export interface MemberRecord { userId: string; role: string; joinedAt: Date; invitedBy?: string }
+
+/** Members of the given workspaces from the table, oldest first (ties by user id). */
+export async function readWorkspaceMembers(workspaceIds: string[], transaction?: Transaction): Promise<Map<string, MemberRecord[]>> {
+  const out = new Map<string, MemberRecord[]>(workspaceIds.map(id => [id, []]));
+  for (let i = 0; i < workspaceIds.length; i += 500) {
+    const rows = await SqlWorkspaceMember.findAll({
+      where: { workspaceId: workspaceIds.slice(i, i + 500) },
+      order: [['joinedAt', 'ASC'], ['userId', 'ASC']], raw: true, transaction,
+    }) as unknown as MemberRow[];
+    for (const r of rows) {
+      out.get(r.workspaceId)!.push({ userId: r.userId, role: r.role, joinedAt: r.joinedAt, ...(r.invitedBy ? { invitedBy: r.invitedBy } : {}) });
+    }
+  }
+  return out;
+}

@@ -264,7 +264,7 @@ describe('deleting a user', () => {
     expect((await asViewer(request(app).delete('/api/share/sharedlink0000000001'))).status).toBe(200);
     expect((await SqlWorkspaceInviteLink.findByPk(inviteLink.id))!.revokedAt).not.toBeNull();
 
-    expect(await members(foreign.id)).toEqual([{ userId: stranger.id, role: 'owner' }]);
+    expect(await members(foreign.id)).toEqual([expect.objectContaining({ userId: stranger.id, role: 'owner' })]);
     expect(await SqlWorkspaceInvite.count({ where: { email: u.email } })).toBe(0);
     expect((await request(app).get('/api/auth/me').set('Cookie', cookie(u))).status).toBe(401);
 

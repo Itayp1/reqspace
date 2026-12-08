@@ -2,6 +2,7 @@ import request from 'supertest';
 import { randomUUID } from 'crypto';
 import { app, _setDbStatusForTest } from '../index';
 import { SqlUser, SqlWorkspace, SqlCollection, initSqlModels } from '../db/sql-models';
+import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { getSequelize, initSequelize } from '../db/sequelize';
 import { getJwtSecret } from '../utils/secrets';
 import { sign } from 'jsonwebtoken';
@@ -45,6 +46,7 @@ describe('workspace role cache invalidation', () => {
         { userId: member.id, role: 'viewer', joinedAt: new Date().toISOString() },
       ]),
     });
+    await writeWorkspaceMembers(workspace.id, workspace.members);
 
     collection = await SqlCollection.create({
       workspaceId: workspace.id,

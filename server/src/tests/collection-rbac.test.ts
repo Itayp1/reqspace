@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { app, _setDbStatusForTest } from '../index';
 import { SqlUser, SqlWorkspace, SqlCollection, initSqlModels } from '../db/sql-models';
+import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { getSequelize, initSequelize } from '../db/sequelize';
 import { getJwtSecret } from '../utils/secrets';
 import { sign } from 'jsonwebtoken';
@@ -34,6 +35,7 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
         { userId: editorUser.id, role: 'editor' }
       ]),
     });
+    await writeWorkspaceMembers(workspace.id, workspace.members);
 
     collNarrowed = await SqlCollection.create({
       workspaceId: workspace.id,

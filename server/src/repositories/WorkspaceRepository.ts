@@ -2,8 +2,7 @@ import { decodeCursor, encodeCursor, getCursorWhere } from '../utils/pagination'
 import { Op } from 'sequelize';
 import crypto from 'crypto';
 import { SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember } from '../db/sql-models';
-import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
-import { likeAnyColumn } from '../utils/escapeLike';
+import { writeWorkspaceMembers, readWorkspaceMembers } from '../db/workspaceMembersSync';
 import { UserRepository } from './UserRepository';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -28,8 +27,7 @@ export interface IWorkspaceRecord {
   myRole?: string;
 }
 
-function sqlToRecord(w: SqlWorkspace): IWorkspaceRecord {
-  const members: IWorkspaceMemberRecord[] = typeof w.members === 'string' ? JSON.parse(w.members) : w.members;
+function sqlToRecord(w: SqlWorkspace, members: IWorkspaceMemberRecord[]): IWorkspaceRecord {
   return {
     _id: w.id,
     id: w.id,
@@ -44,33 +42,40 @@ function sqlToRecord(w: SqlWorkspace): IWorkspaceRecord {
   };
 }
 
+/** Builds records for the rows, with members read from workspace_members (the JSON column is only written, not read). */
+async function toRecords(rows: SqlWorkspace[]): Promise<IWorkspaceRecord[]> {
+  const byWs = await readWorkspaceMembers(rows.map(w => w.id));
+  return rows.map(w => sqlToRecord(w, byWs.get(w.id) ?? []));
+}
+
 const hashToken = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
 
 export const WorkspaceRepository = {
   async findById(id: string): Promise<IWorkspaceRecord | null> {
     const w = await SqlWorkspace.findByPk(id);
-    return w ? sqlToRecord(w) : null;
+    return w ? (await toRecords([w]))[0] : null;
   },
 
+  /** Role of the user in the workspace, without loading the member list. exists=false: no such workspace. */
+  async roleOf(workspaceId: string, userId: string): Promise<{ exists: boolean; isPublic: boolean; role: string | null }> {
+    const w = await SqlWorkspace.findByPk(workspaceId, { attributes: ['id', 'isPublic'], raw: true }) as { isPublic: boolean } | null;
+    if (!w) return { exists: false, isPublic: false, role: null };
+    const m = await SqlWorkspaceMember.findOne({ where: { workspaceId, userId }, attributes: ['role'], raw: true });
+    return { exists: true, isPublic: !!w.isPublic, role: m ? m.role : null };
+  },
+
+  /** Workspaces the user is a member of, owns, or that are public. `everything` (super admin) returns all of them. */
   async findForUser(userId: string, everything = false): Promise<IWorkspaceRecord[]> {
-    // Stopgap until workspace_members exists: narrow in SQL (members is a JSON text column, so LIKE is
-    // only a pre-filter); the exact JS check below stays the source of truth.
-    const where = everything ? undefined : {
-      [Op.or]: [
-        { isPublic: true },
-        { ownerId: userId },
-        likeAnyColumn(['members'], `"userId":${JSON.stringify(userId)}`),
-      ],
-    };
-    const all = await SqlWorkspace.findAll(where ? { where } : undefined);
-    return all
-      .map(sqlToRecord)
-      .filter(w => everything || w.isPublic || w.ownerId === userId || w.members.some(m => m.userId === userId));
+    if (everything) return toRecords(await SqlWorkspace.findAll());
+    const mine = await SqlWorkspaceMember.findAll({ where: { userId }, attributes: ['workspaceId'], raw: true });
+    const rows = await SqlWorkspace.findAll({
+      where: { [Op.or]: [...(mine.length ? [{ id: mine.map(m => m.workspaceId) }] : []), { isPublic: true }, { ownerId: userId }] },
+    });
+    return toRecords(rows);
   },
 
   async findPublic(): Promise<IWorkspaceRecord[]> {
-    const ws = await SqlWorkspace.findAll({ where: { isPublic: true } });
-    return ws.map(sqlToRecord);
+    return toRecords(await SqlWorkspace.findAll({ where: { isPublic: true } }));
   },
 
   async create(data: { name: string; description?: string; ownerId: string; isPublic?: boolean; isPersonal?: boolean }): Promise<IWorkspaceRecord> {
@@ -90,7 +95,7 @@ export const WorkspaceRepository = {
       await writeWorkspaceMembers(id, members, transaction);
       return row;
     });
-    return sqlToRecord(w);
+    return (await toRecords([w]))[0];
   },
 
   /** The workspace createPersonalWorkspace made for this user at signup. At
@@ -98,7 +103,7 @@ export const WorkspaceRepository = {
    *  somehow does, rather than throwing. */
   async findPersonalForUser(userId: string): Promise<IWorkspaceRecord | null> {
     const w = await SqlWorkspace.findOne({ where: { ownerId: userId, isPersonal: true }, order: [['createdAt', 'ASC']] });
-    return w ? sqlToRecord(w) : null;
+    return w ? (await toRecords([w]))[0] : null;
   },
 
   async update(id: string, data: Partial<{ name: string; description: string; isPublic: boolean; members: IWorkspaceMemberRecord[] }>): Promise<IWorkspaceRecord | null> {
@@ -230,6 +235,6 @@ export const WorkspaceRepository = {
       nextCursor = encodeCursor(lastItem.createdAt, lastItem.id);
     }
 
-    return { items: workspaces.map(sqlToRecord), nextCursor };
+    return { items: await toRecords(workspaces), nextCursor };
   },
 };

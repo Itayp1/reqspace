@@ -1,5 +1,5 @@
 import { decodeCursor, encodeCursor, getCursorWhere } from '../utils/pagination';
-import { SqlUser, SqlWorkspace } from '../db/sql-models';
+import { SqlUser, SqlWorkspaceMember } from '../db/sql-models';
 import { getSequelize } from '../db/sequelize';
 import { QueryTypes, Op } from 'sequelize';
 import bcrypt from 'bcryptjs';
@@ -130,12 +130,12 @@ export const UserRepository = {
 
   /** Ids of everyone who shares a workspace (as a member, not via a public workspace) with the user. */
   async coMemberIds(userId: string): Promise<string[]> {
-    // The LIKE only narrows the rows read; membership is checked on the parsed JSON.
-    const rows = await SqlWorkspace.findAll({ attributes: ['members'], where: { members: { [Op.like]: `%${userId}%` } } });
+    const mine = await SqlWorkspaceMember.findAll({ where: { userId }, attributes: ['workspaceId'], raw: true });
     const ids = new Set<string>([userId]);
-    for (const w of rows) {
-      const members: Array<{ userId: string }> = typeof w.members === 'string' ? JSON.parse(w.members || '[]') : (w.members || []);
-      if (members.some(m => String(m.userId) === userId)) members.forEach(m => ids.add(String(m.userId)));
+    const wsIds = mine.map(m => m.workspaceId);
+    for (let i = 0; i < wsIds.length; i += 500) {
+      const rows = await SqlWorkspaceMember.findAll({ where: { workspaceId: wsIds.slice(i, i + 500) }, attributes: ['userId'], raw: true });
+      for (const r of rows) ids.add(String(r.userId));
     }
     return [...ids];
   },
