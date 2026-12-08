@@ -173,6 +173,25 @@ test.describe('workspace access over the socket', () => {
       } finally { ok.close(); }
     });
 
+    test('[SEC-M2] revoking a super admin drops their sockets from workspaces they are not a member of', async () => {
+      const owner = await newUser('m2o');
+      const promoted = await newUser('m2p');
+      const wsId = await seedWorkspace(owner.ctx);
+      const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
+      const admin = await apiAsAdmin();
+      expect((await admin.post(`/api/admin/users/${promoted.id}/promote`, { data: {} })).ok(), 'promote').toBeTruthy();
+      const sock = await connectSocket(await cookieFor(promoted.email), wsId);
+      try {
+        const got: string[] = [];
+        sock.on('request:created', () => got.push('request:created'));
+        expect((await admin.post(`/api/admin/users/${promoted.id}/revoke`, { data: {} })).ok(), 'revoke').toBeTruthy();
+        await new Promise(r => setTimeout(r, 500));
+        expect((await owner.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'after-revoke', method: 'GET', url: 'https://x.test' } })).ok()).toBeTruthy();
+        await new Promise(r => setTimeout(r, 1000));
+        expect(got).toEqual([]);
+      } finally { sock.close(); }
+    });
+
     test('[SEC12] a logged-out token opens no socket, and its live socket is dropped', async () => {
       const owner = await newUser('sec12o');
       const member = await newUser('sec12m');
