@@ -777,7 +777,7 @@ export default function AdminPage() {
                               checked={redis.enabled ?? false} onChange={e => setRedis({ enabled: e.target.checked })} />
                             <label htmlFor="admin-redis-enabled" className="text-sm font-medium">Redis for realtime sync across several servers</label>
                           </div>
-                          <p className="text-xs text-text-muted">Read once when the server starts: a saved change applies only after a restart. A connection that fails is rejected on save; if Redis is unreachable at startup the server runs without it.</p>
+                          <p className="text-xs text-text-muted" data-testid="admin-redis-note">Rate limits switch to Redis as soon as you save (back to memory if you disable it or Redis fails). Realtime sync across servers is attached only when the server starts, so it needs a restart to apply. A connection that fails is rejected on save; if Redis is unreachable at startup the server runs without it. REDIS_URL, when set, overrides these settings.</p>
                           {redis.enabled && (
                             <div className="grid grid-cols-2 gap-2">
                               {field('host', 'Host')}
