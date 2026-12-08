@@ -36,8 +36,9 @@ test.describe('Connection Tabs', () => {
       let open = true;
       ws.onClose(() => { open = false; });
       ws.onMessage((message) => {
-        if (path === '/closes') ws.close();
+        if (path === '/closes') ws.close({ code: 4001, reason: 'bye-from-server' });
         else if (path === '/binary') ws.send(Buffer.from([0, 1, 2, 255, 65]));
+        else if (path === '/flood') for (let i = 1; i <= 1100; i++) ws.send(`flood-${i}`);
         else if (open) ws.send(`echo:${message}`);
       });
     });
@@ -95,7 +96,8 @@ test.describe('Connection Tabs', () => {
     await page.getByTestId('connection-message-input').fill('bye');
     await page.getByTestId('connection-send-btn').click();
 
-    await expect(page.getByTestId('connection-message-log')).toContainText('WebSocket closed');
+    // RT-L2: the close code and reason are part of the report.
+    await expect(page.getByTestId('connection-message-log')).toContainText('WebSocket closed (4001 bye-from-server)');
     // Closing from the server side has to put the UI back to "not connected".
     await expect(page.getByTestId('connection-connect-btn')).toBeVisible();
   });
@@ -113,6 +115,20 @@ test.describe('Connection Tabs', () => {
     await expect(page.getByTestId('connection-msg-received')).toContainText('binary, 5 bytes');
     await expect(page.getByTestId('connection-msg-received')).toContainText('00 01 02 ff 41');
     await expect(page.getByTestId('workspace-select')).toBeVisible();
+  });
+
+  // RT-L7: the transcript used to grow without limit.
+  test('[RT-L7] WebSocket: the transcript keeps only the last 1000 messages and says so', async ({ page }) => {
+    await page.getByTestId('new-connection-btn').click();
+    await page.getByTestId('connection-url-input').fill('ws://localhost:9999/flood');
+    await page.getByTestId('connection-connect-btn').click();
+    await expect(page.getByTestId('connection-disconnect-btn')).toBeVisible();
+    await page.getByTestId('connection-message-input').fill('go');
+    await page.getByTestId('connection-send-btn').click();
+
+    await expect(page.getByTestId('connection-message-log')).toContainText('flood-1100');
+    await expect(page.getByTestId('connection-message-log')).toContainText('older messages hidden');
+    expect(await page.getByTestId('connection-msg-received').count()).toBeLessThanOrEqual(1000);
   });
 
   test('WebSocket: received messages can be marked read / unread', async ({ page }) => {

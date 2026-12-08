@@ -34,6 +34,9 @@ const binaryToText = (bytes: ArrayBuffer | ArrayBufferView): string => {
   return `[binary, ${u8.length} bytes] ${body}`;
 };
 
+// The transcript keeps only the latest messages; a busy stream would otherwise grow memory without limit.
+const MAX_MESSAGES = 1000;
+
 const INPUT_CLS = 'px-2 py-1 bg-surface text-text border border-border rounded disabled:opacity-60';
 
 /**
@@ -124,6 +127,8 @@ export const ConnectionEditor: React.FC = () => {
 
   const [messages, setMessages] = useState<Msg[]>([]);
   const nextMsgId = useRef(1);
+  // Id of the first message since the last clear; ids are sequential, so the gap to the first kept one is what was dropped.
+  const firstMsgId = useRef(1);
   const connId = useRef(`c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
   const [kafkaLists, setKafkaLists] = useState<{ topics: string[]; groups: string[] }>({ topics: [], groups: [] });
   const secrets = conn.secrets ?? {};
@@ -154,7 +159,8 @@ export const ConnectionEditor: React.FC = () => {
   const resolve = (t: string) => resolveAllVariables(t, activeRequest?.collectionId);
 
   const addMsg = (type: Msg['type'], data: string, kafka?: Msg['kafka']) => {
-    setMessages(prev => [...prev, { id: nextMsgId.current++, type, data, time: new Date(), read: type !== 'received', kafka }]);
+    const msg: Msg = { id: nextMsgId.current++, type, data, time: new Date(), read: type !== 'received', kafka };
+    setMessages(prev => (prev.length >= MAX_MESSAGES ? [...prev.slice(prev.length - MAX_MESSAGES + 1), msg] : [...prev, msg]));
   };
 
   const unread = messages.filter(m => m.type === 'received' && !m.read).length;
@@ -251,10 +257,10 @@ export const ConnectionEditor: React.FC = () => {
           addMsg('info', `Connected to WebSocket${ws.protocol ? ` (protocol: ${ws.protocol})` : ''}`);
         };
         ws.onmessage = (e) => addMsg('received', typeof e.data === 'string' ? e.data : binaryToText(e.data));
-        ws.onclose = () => {
+        ws.onclose = (e) => {
           if (wsRef.current === ws) wsRef.current = null;
           setConnected(false);
-          addMsg('info', 'WebSocket closed');
+          addMsg('info', `WebSocket closed${e.code ? ` (${e.code}${e.reason ? ` ${e.reason}` : ''})` : ''}`);
         };
         ws.onerror = () => addMsg('error', 'WebSocket error');
         wsRef.current = ws;
@@ -639,7 +645,11 @@ export const ConnectionEditor: React.FC = () => {
           {messages.length === 0 ? (
             <div className="text-text-muted text-center mt-4 font-sans">No messages yet. Connect to start.</div>
           ) : (
-            messages.map((m) => (
+            <>
+            {messages[0].id > firstMsgId.current && (
+              <div data-testid="connection-msg-truncated" className="text-text-muted text-center text-xs">{messages[0].id - firstMsgId.current} older messages hidden (showing the last {MAX_MESSAGES})</div>
+            )}
+            {messages.map((m) => (
               <div key={m.id} data-testid={`connection-msg-${m.type}`} data-read={m.type === 'received' ? String(m.read) : undefined} className={`p-1 rounded ${m.type === 'received' && !m.read ? 'font-semibold ' : ''}${
                 m.type === 'sent' ? 'bg-primary/10 text-text ml-8 border-l-2 border-primary' :
                 m.type === 'received' ? 'bg-border/50 text-text mr-8' :
@@ -656,7 +666,8 @@ export const ConnectionEditor: React.FC = () => {
                 </span>
                 {m.data}
               </div>
-            ))
+            ))}
+            </>
           )}
         </div>
 
@@ -701,7 +712,7 @@ export const ConnectionEditor: React.FC = () => {
           </button>
           <button
             data-testid="connection-clear-btn"
-            onClick={() => setMessages([])}
+            onClick={() => { firstMsgId.current = nextMsgId.current; setMessages([]); }}
             className="p-2 border border-border hover:bg-surface rounded text-text-muted transition-colors"
             title="Clear messages"
             aria-label="Clear messages"
