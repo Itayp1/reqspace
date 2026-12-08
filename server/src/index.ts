@@ -71,6 +71,16 @@ export const io = new SocketIOServer(server, {
     credentials: true,
   },
   path: '/ws',
+  // CORS only covers long-polling; a websocket upgrade carries the cookie from any same-site page,
+  // so apply the same Origin rule as the REST API's non-GET check. No Origin = non-browser client.
+  allowRequest: (req, cb) => {
+    const origin = req.headers.origin;
+    if (!origin) return cb(null, true);
+    let host: string | null = null;
+    try { host = new URL(origin).host; } catch { /* malformed -> refused */ }
+    const fwd = app.get('trust proxy') ? req.headers['x-forwarded-host'] : undefined;
+    cb(null, !!host && (host === req.headers.host || host === fwd || (process.env.NODE_ENV !== 'production' && isDevOrigin(origin))));
+  },
   });
 
 /**
