@@ -71,3 +71,19 @@ test('Global Settings modal covers the sidebar', async ({ page }) => {
   const topElementIsSidebar = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('#sidebar-nav'), { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 });
   expect(topElementIsSidebar).toBe(false);
 });
+
+/** UI-P0-1: on mobile, opening a modal from the drawer must close the drawer, so <main> is not left inert. */
+test('UI-P0-1: mobile drawer closes when a modal opens and main stays usable', async ({ page }) => {
+  await registerUser(page, 'uip01');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const menu = page.getByRole('button', { name: /navigation menu/ });
+  await menu.click();
+  await expect(menu).toHaveAttribute('aria-expanded', 'true');
+  await page.getByTestId('workspace-settings-btn').click();
+  await expect(page.getByLabel('Workspace Name')).toBeVisible();
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Escape');
+  await expect(page.getByLabel('Workspace Name')).toBeHidden();
+  await expect(page.locator('#main-content')).not.toHaveAttribute('inert', /.*/);
+  await page.getByTestId('settings-btn').click();
+});

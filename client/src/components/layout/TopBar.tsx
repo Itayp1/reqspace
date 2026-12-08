@@ -1,5 +1,5 @@
 ﻿import { useEffect, useState, useRef } from 'react';
-import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download } from 'lucide-react';
+import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal } from 'lucide-react';
 import { matchesShortcut } from '../../utils/shortcuts';
 import { useEnvironmentStore, type Environment, type EnvironmentVariable } from '../../store/environmentStore';
 import { useExtensionStore } from '../../store/extensionStore';
@@ -47,7 +47,7 @@ function QuickVarRow({ v, shown, hidden, canWrite, onSave }: {
   );
 }
 
-export default function TopBar() {
+export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => void; menuOpen?: boolean } = {}) {
   const { activeWorkspace } = useAuthStore();
   const { environments, activeEnvironmentId, setActiveEnvironmentId, setEnvironments, setGlobalEnvironment, fetchUserProfileVariables, restoreActiveEnvironment } = useEnvironmentStore();
   const { openEnvironmentTab } = useRequestStore();
@@ -62,6 +62,8 @@ export default function TopBar() {
   });
   const [isQuickLookOpen, setIsQuickLookOpen] = useState(false);
   const [revealSecrets, setRevealSecrets] = useState(false);
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
   const eyeRef = useRef<HTMLDivElement>(null);
   const canWrite = ['editor', 'owner'].includes(activeWorkspace?.myRole || '');
   const { setShowDownloadModal } = useExtensionStore();
@@ -97,6 +99,15 @@ export default function TopBar() {
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('mousedown', handler); document.removeEventListener('keydown', onKey); };
   }, [isQuickLookOpen]);
+
+  useEffect(() => {
+    if (!isMoreOpen) return;
+    const close = (e: Event) => { if (e.type === 'mousedown' && moreRef.current?.contains(e.target as Node)) return; setIsMoreOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsMoreOpen(false); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', onKey); };
+  }, [isMoreOpen]);
 
   useEffect(() => {
     if (theme === 'dark') {
@@ -163,10 +174,21 @@ export default function TopBar() {
   return (
     <>
       <header className="min-h-[3rem] py-2 border-b border-border bg-surface flex flex-nowrap items-center justify-end px-2 sm:px-4 gap-x-1 sm:gap-x-2 lg:gap-x-3 min-w-0" aria-label="Application toolbar">
+        {/* Mobile drawer toggle (replaces the old separate brand bar) */}
+        <button
+          onClick={onMenu}
+          className="md:hidden mr-auto p-1.5 hover:bg-border rounded text-text-muted hover:text-text shrink-0 flex items-center justify-center min-w-10 min-h-10"
+          aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+          aria-expanded={menuOpen}
+          aria-controls="sidebar-nav"
+        >
+          {menuOpen ? <X className="w-5 h-5" aria-hidden="true" /> : <Menu className="w-5 h-5" aria-hidden="true" />}
+        </button>
+
         {/* Theme Toggle Button */}
         <button
           onClick={toggleTheme}
-          className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
+          className="max-sm:hidden p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
           title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
           aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
         >
@@ -176,7 +198,7 @@ export default function TopBar() {
         {/* Cookies Manager Button */}
         <button
           onClick={() => setIsCookieModalOpen(true)}
-          className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
+          className="max-sm:hidden p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
           title="Manage cookies"
           aria-label="Manage cookies"
         >
@@ -188,7 +210,7 @@ export default function TopBar() {
         {!(window as any).electron && (
           <button
             onClick={() => setShowDownloadModal(true)}
-            className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
+            className="max-sm:hidden p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
             title="Download desktop app / browser extension"
             aria-label="Download desktop app or browser extension"
             data-testid="get-app-btn"
@@ -349,6 +371,33 @@ export default function TopBar() {
           >
             <Settings className="w-5 h-5" aria-hidden="true" />
           </button>
+          <div className="relative sm:hidden" ref={moreRef}>
+            <button
+              className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center min-w-8 min-h-8 justify-center"
+              aria-label="More actions"
+              aria-haspopup="menu"
+              aria-expanded={isMoreOpen}
+              onClick={() => setIsMoreOpen(o => !o)}
+            >
+              <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
+            </button>
+            {isMoreOpen && (
+              <div role="menu" aria-label="More actions" className="absolute right-0 top-full mt-2 z-50 w-56 bg-background border border-border rounded-lg shadow-2xl text-sm py-1">
+                <button role="menuitem" className="w-full text-left px-3 min-h-10 hover:bg-hover flex items-center gap-2" onClick={() => { toggleTheme(); setIsMoreOpen(false); }}>
+                  {theme === 'dark' ? <Sun className="w-4 h-4" aria-hidden="true" /> : <Moon className="w-4 h-4" aria-hidden="true" />}
+                  Switch to {theme === 'dark' ? 'light' : 'dark'} mode
+                </button>
+                <button role="menuitem" className="w-full text-left px-3 min-h-10 hover:bg-hover flex items-center gap-2" onClick={() => { setIsCookieModalOpen(true); setIsMoreOpen(false); }}>
+                  <Cookie className="w-4 h-4" aria-hidden="true" /> Manage cookies
+                </button>
+                {!(window as any).electron && (
+                  <button role="menuitem" className="w-full text-left px-3 min-h-10 hover:bg-hover flex items-center gap-2" onClick={() => { setShowDownloadModal(true); setIsMoreOpen(false); }}>
+                    <Download className="w-4 h-4" aria-hidden="true" /> Get app
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </header>
       

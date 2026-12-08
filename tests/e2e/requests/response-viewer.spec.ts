@@ -7,6 +7,37 @@ import { registerUser } from '../helpers';
 import { seedRequest } from './seed';
 
 test.describe('Response & Code Gen', () => {
+  test('UI-P0-5: the first send does not toast "Verify SSL is off" when the user never changed it', async ({ page }) => {
+    await registerUser(page, 'uip05');
+    await page.route('https://mock.com/ok', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }));
+    await page.getByTestId('create-request-btn').click();
+    await page.getByTestId('request-url-input').fill('https://mock.com/ok');
+    await page.click('[data-testid="request-send-btn"]');
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    await expect(page.getByText(/Verify SSL.*is off/)).toHaveCount(0);
+  });
+
+  test('UI-P0-2: on mobile Request/Response is a segmented switch that jumps to Response after Send', async ({ page }) => {
+    await registerUser(page, 'uip02');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route('https://mock.com/big', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: Array.from({ length: 40 }, (_, i) => ({ id: i })) }, null, 2) }));
+    await page.getByTestId('create-request-btn').click();
+    await expect(page.getByTestId('mobile-view-request')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('response-pane')).toBeHidden();
+    await page.getByTestId('request-url-input').fill('https://mock.com/big');
+    await page.click('[data-testid="request-send-btn"]');
+    await expect(page.getByTestId('mobile-view-response')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    await expect(page.getByTestId('request-url-input')).toBeHidden();
+    const pane = (await page.getByTestId('response-pane').boundingBox())!;
+    expect(pane.height).toBeGreaterThan(400);
+    const status = (await page.getByTestId('console-toggle-btn').boundingBox())!;
+    expect(status.y + status.height).toBeLessThanOrEqual(844);
+    await page.getByTestId('mobile-view-request').click();
+    await expect(page.getByTestId('request-url-input')).toBeVisible();
+    await expect(page.getByTestId('response-pane')).toBeHidden();
+  });
+
   test('Test Results and Code Generation Modal', async ({ page }) => {
     // Register
     await registerUser(page, 'response', 'Response User');

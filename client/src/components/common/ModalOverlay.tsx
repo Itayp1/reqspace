@@ -24,6 +24,7 @@ export function ModalOverlay({ top, z = MODAL_Z, className = '', children, ...re
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
   const self = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    window.dispatchEvent(new Event('reqspace:modal-open')); // MainLayout closes the mobile drawer
     const el = self.current;
     return () => {
       const a = document.activeElement;
