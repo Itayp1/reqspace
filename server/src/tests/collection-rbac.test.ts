@@ -31,11 +31,8 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     workspace = await SqlWorkspace.create({
       name: 'Test Workspace',
       ownerId: 'some-owner-id',
-      members: JSON.stringify([
-        { userId: editorUser.id, role: 'editor' }
-      ]),
     });
-    await writeWorkspaceMembers(workspace.id, workspace.members);
+    await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }]);
 
     collNarrowed = await SqlCollection.create({
       workspaceId: workspace.id,

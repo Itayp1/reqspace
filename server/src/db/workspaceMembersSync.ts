@@ -1,4 +1,4 @@
-import { Op, Transaction } from 'sequelize';
+import { QueryTypes, Transaction } from 'sequelize';
 import { SqlWorkspace, SqlWorkspaceMember } from './sql-models';
 
 export interface MemberRow { workspaceId: string; userId: string; role: string; joinedAt: Date; invitedBy: string | null }
@@ -35,20 +35,38 @@ export async function writeWorkspaceMembers(workspaceId: string, members: unknow
   if (rows.length) await SqlWorkspaceMember.bulkCreate(rows as any[], { transaction });
 }
 
+/** Replaces the rows of many workspaces at once (system import). `byWorkspace`: id -> members array. */
+export async function writeManyWorkspaceMembers(byWorkspace: Map<string, unknown>, transaction?: Transaction): Promise<void> {
+  const ids = [...byWorkspace.keys()];
+  for (let i = 0; i < ids.length; i += 500) await SqlWorkspaceMember.destroy({ where: { workspaceId: ids.slice(i, i + 500) }, transaction });
+  const rows = ids.flatMap(id => memberRows(id, byWorkspace.get(id)));
+  for (let i = 0; i < rows.length; i += 500) await SqlWorkspaceMember.bulkCreate(rows.slice(i, i + 500) as any[], { transaction });
+}
+
+/** True while the workspaces table still has the old `members` JSON column (databases written by an older version). */
+export async function hasLegacyMembersColumn(): Promise<boolean> {
+  try { return 'members' in (await SqlWorkspace.sequelize!.getQueryInterface().describeTable('workspaces')); } catch { return false; }
+}
+
 /**
- * Rebuilds the table from the JSON column, for all workspaces or the given ids. Idempotent: each workspace's
- * rows are deleted and inserted again. Used by migration 026 and by system import.
+ * Rebuilds the table from the old `members` JSON column, for all workspaces or the given ids. Idempotent: each
+ * workspace's rows are deleted and inserted again. Does nothing once the column is gone. Used by migrations 026 and 029.
+ * The column is not in the model any more, so it is read with raw SQL.
  */
 export async function rebuildWorkspaceMembers(opts: { workspaceIds?: string[]; transaction?: Transaction } = {}): Promise<number> {
+  if (!(await hasLegacyMembersColumn())) return 0;
   const { transaction } = opts;
+  const sq = SqlWorkspace.sequelize!;
+  const q = (n: string) => sq.getQueryInterface().quoteIdentifier(n);
   let total = 0;
   const page = 500;
   const restrict = opts.workspaceIds ? new Set(opts.workspaceIds) : null;
   let last = '';
   for (;;) {
-    const rows = await SqlWorkspace.findAll({
-      attributes: ['id', 'members'], where: { id: { [Op.gt]: last } }, order: [['id', 'ASC']], limit: page, raw: true, transaction,
-    }) as unknown as Array<{ id: string; members: string }>;
+    const rows = await sq.query(
+      `SELECT ${q('id')} AS id, ${q('members')} AS members FROM ${q('workspaces')} WHERE ${q('id')} > :last ORDER BY ${q('id')} ASC LIMIT ${page}`,
+      { replacements: { last }, type: QueryTypes.SELECT, transaction },
+    ) as Array<{ id: string; members: string }>;
     if (!rows.length) break;
     last = rows[rows.length - 1].id;
     const picked = rows.filter(r => !restrict || restrict.has(r.id));

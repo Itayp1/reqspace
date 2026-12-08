@@ -4,7 +4,8 @@ import type { Sequelize } from 'sequelize';
 import { Umzug, SequelizeStorage } from 'umzug';
 import { DbConfig } from './dbConfig';
 import { initSequelize } from './sequelize';
-import { initSqlModels } from './sql-models';
+import { initSqlModels, SqlWorkspaceMember } from './sql-models';
+import { dropWorkspaceMembersColumn } from './migrations/029-drop-workspace-members-json';
 
 const LOCK_TABLE = 'reqspace_migration_lock';
 const LOCK_STALE_MS = 5 * 60 * 1000;
@@ -58,7 +59,14 @@ export async function connectDb(config: DbConfig): Promise<void> {
     // in production just create missing tables non-destructively. Real schema
     // changes (an index/column added to a table that already exists) go
     // through the migrations below instead.
-    await sq.sync(process.env.NODE_ENV === 'production' ? {} : { alter: true });
+    // alter would drop the old workspaces.members column without copying it into workspace_members (SCALE-3d),
+    // so upgrade that first (migration 029 does the same in production).
+    if (process.env.NODE_ENV !== 'production') await dropWorkspaceMembersColumn(sq.getQueryInterface());
+    // workspace_members is only created here, never altered: Sequelize's SQLite alter breaks a composite primary
+    // key once the table holds rows ("workspaceId must be unique"), i.e. on the second dev start. Models have no
+    // foreign keys, so the order does not matter.
+    const alter = process.env.NODE_ENV !== 'production';
+    for (const m of Object.values(sq.models)) await m.sync(alter && m !== SqlWorkspaceMember ? { alter: true } : {});
     console.log('✅ SQL tables synced');
 
     // Runs after sync(), not before: a brand-new table is created above already

@@ -34,7 +34,6 @@ export class SqlWorkspace extends Model {
   declare name: string;
   declare description: string;
   declare ownerId: string;
-  declare members: string; // JSON array
   declare isPublic: boolean;
   declare isPersonal: boolean;
   declare createdAt: Date;
@@ -259,7 +258,7 @@ export class SqlWorkspaceInviteLink extends Model {
   declare createdAt: Date;
 }
 
-/** One row per (workspace, user). Mirrors workspaces.members (JSON) while both are written; see db/workspaceMembersSync.ts. */
+/** One row per (workspace, user). Sole store of workspace membership; see db/workspaceMembersSync.ts. */
 export class SqlWorkspaceMember extends Model {
   declare workspaceId: string;
   declare userId: string;
@@ -323,7 +322,6 @@ export function initSqlModels() {
     name: { type: DataTypes.STRING(255), allowNull: false },
     description: { type: DataTypes.TEXT, defaultValue: '' },
     ownerId: { type: DataTypes.STRING(36), allowNull: false },
-    members: { type: DataTypes.TEXT, defaultValue: '[]' },
     isPublic: { type: DataTypes.BOOLEAN, defaultValue: false },
     // The auto-created workspace every user gets on signup (see
     // createPersonalWorkspace) — the only valid fork *target*, per the fork

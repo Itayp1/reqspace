@@ -41,12 +41,11 @@ describe('workspace role cache invalidation', () => {
       name: 'Role Cache Workspace',
       ownerId: owner.id,
       isPublic: false,
-      members: JSON.stringify([
-        { userId: owner.id, role: 'owner', joinedAt: new Date().toISOString() },
-        { userId: member.id, role: 'viewer', joinedAt: new Date().toISOString() },
-      ]),
     });
-    await writeWorkspaceMembers(workspace.id, workspace.members);
+    await writeWorkspaceMembers(workspace.id, [
+      { userId: owner.id, role: 'owner', joinedAt: new Date().toISOString() },
+      { userId: member.id, role: 'viewer', joinedAt: new Date().toISOString() },
+    ]);
 
     collection = await SqlCollection.create({
       workspaceId: workspace.id,

@@ -7,7 +7,7 @@ import {
   SqlLocalVariable, SqlUserProfileVariable, SqlSharedLink, SqlCollectionFork, SqlForkItemHash, SqlHistory, SqlAccessToken,
 } from '../db/sql-models';
 import { getSequelize } from '../db/sequelize';
-import { rebuildWorkspaceMembers } from '../db/workspaceMembersSync';
+import { readWorkspaceMembers, writeManyWorkspaceMembers } from '../db/workspaceMembersSync';
 import { SystemConfigRepository, sealSecret } from '../repositories/SystemConfigRepository';
 import { open } from './cryptoBox';
 import { openRowSecrets } from './fieldSecrets';
@@ -93,6 +93,9 @@ export async function buildDump(opts: { includeHistory: boolean }): Promise<Syst
     // Secrets travel in plaintext inside the (encrypted) file and are sealed again with the target's key on import.
     tables[name] = rows.map(r => openRowSecrets(model.getTableName() as string, r));
   }
+  // The backup format keeps each workspace's members array; it is built from workspace_members.
+  const members = await readWorkspaceMembers(tables.workspaces.map(w => w.id));
+  for (const w of tables.workspaces) w.members = (members.get(w.id) ?? []).map(m => ({ ...m, joinedAt: new Date(m.joinedAt).toISOString() }));
   try {
     for (const u of tables.users) u.clientCertificates = mapCertSecrets(u.clientCertificates, open);
   } catch {
@@ -180,11 +183,9 @@ export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'rep
         for (const w of tables.workspaces) if (remap.has(w.ownerId) && w.isPersonal) { w.isPersonal = false; w.name = `${w.name} (imported)`; }
         for (const [table, cols] of Object.entries(USER_REFS)) for (const r of tables[table]) for (const c of cols) if (remap.has(r[c])) r[c] = remap.get(r[c]);
         for (const w of tables.workspaces) {
-          try {
-            const members = JSON.parse(w.members);
-            for (const m of members) if (remap.has(m.userId)) m.userId = remap.get(m.userId);
-            w.members = JSON.stringify(members);
-          } catch { /* leave as is */ }
+          const list = typeof w.members === 'string' ? (() => { try { return JSON.parse(w.members); } catch { return []; } })() : w.members;
+          if (Array.isArray(list)) for (const m of list) if (m && remap.has(m.userId)) m.userId = remap.get(m.userId);
+          w.members = list;
         }
       }
     }
@@ -200,8 +201,8 @@ export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'rep
       inserted[name] = n;
       if (opts.mode === 'merge') skipped[name] = (skipped[name] ?? 0) + Math.max(0, rows.length - n);
     }
-    // The file carries only the JSON members; the table is rebuilt from it (also repairs merged-in duplicates).
-    await rebuildWorkspaceMembers({ workspaceIds: tables.workspaces.map(w => w.id), transaction: t });
+    // Members travel as an array on each workspace (a JSON string in files from older versions); they go into workspace_members.
+    await writeManyWorkspaceMembers(new Map(tables.workspaces.map(w => [w.id, w.members])), t);
     await t.commit();
   } catch (err) {
     await t.rollback();

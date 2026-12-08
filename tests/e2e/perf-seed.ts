@@ -60,18 +60,19 @@ export async function seedPerfData(apiUrl: string, dbPath: string): Promise<Perf
   const db = openDb(dbPath);
   try {
     const now = new Date().toISOString().replace('T', ' ').replace('Z', ' +00:00');
-    const insWs = db.prepare('INSERT INTO workspaces (id,name,description,ownerId,members,isPublic,isPersonal,createdAt,updatedAt) VALUES (?,?,?,?,?,0,0,?,?)');
+    const insWs = db.prepare('INSERT INTO workspaces (id,name,description,ownerId,isPublic,isPersonal,createdAt,updatedAt) VALUES (?,?,?,?,0,0,?,?)');
+    const insMember = db.prepare('INSERT INTO workspace_members (workspaceId,userId,role,joinedAt,invitedBy) VALUES (?,?,?,?,NULL)');
     const insCol = db.prepare('INSERT INTO collections (id,workspaceId,name,description,variables,auth,preRequestScript,testScript,roles,"order",createdBy,createdAt,updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
     const insFolder = db.prepare('INSERT INTO folders (id,collectionId,parentFolderId,name,description,auth,preRequestScript,testScript,roles,"order",createdAt,updatedAt) VALUES (?,?,NULL,?,?,?,?,?,?,?,?,?)');
     const insReq = db.prepare('INSERT INTO requests (id,collectionId,folderId,name,method,url,params,headers,auth,body,settings,preRequestScript,testScript,description,"order",comments,createdBy,createdAt,updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-    const members = JSON.stringify([{ userId, role: 'owner', joinedAt: now }]);
     const colAuth = '{"type":"none"}', folderAuth = '{"type":"inherit"}', body = '{"mode":"none"}';
     const id = (_kind: string) => randomUUID();
 
     for (let w = 0; w < PERF.workspaces; w++) {
       db.transaction(() => {
         const wsId = id('w');
-        insWs.run(wsId, wsName(w), '', userId, members, now, now);
+        insWs.run(wsId, wsName(w), '', userId, now, now);
+        insMember.run(wsId, userId, 'owner', now);
         for (let c = 0; c < PERF.collections; c++) {
           const colId = id('c');
           insCol.run(colId, wsId, colName(w, c), '', '[]', colAuth, '', '', '[]', c, userId, now, now);

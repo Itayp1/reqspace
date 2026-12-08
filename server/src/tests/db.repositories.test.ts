@@ -232,19 +232,20 @@ describe('WorkspaceRepository (SQL)', () => {
   });
 });
 
-describe('WorkspaceRepository dual write (SCALE-3b)', () => {
+describe('WorkspaceRepository writes workspace_members (SCALE-3b, 3d)', () => {
   const { SqlWorkspace, SqlWorkspaceMember } = require('../db/sql-models');
   const owner = uuidv4(), u2 = uuidv4(), u3 = uuidv4();
-  // The table must say exactly what the JSON column says.
+  // The table is the only store: the repository record must say exactly what the table says, and no JSON column exists.
   const expectInSync = async (id: string) => {
-    const json = JSON.parse((await SqlWorkspace.findByPk(id)).members) as Array<{ userId: string; role: string }>;
+    const rec = (await WorkspaceRepository.findById(id))!.members;
     const rows = await SqlWorkspaceMember.findAll({ where: { workspaceId: id }, raw: true }) as Array<{ userId: string; role: string }>;
     const norm = (l: Array<{ userId: string; role: string }>) => l.map(m => `${m.userId}:${m.role}`).sort();
-    expect(norm(rows)).toEqual(norm(json));
+    expect(norm(rows)).toEqual(norm(rec));
+    expect('members' in (await sq.getQueryInterface().describeTable('workspaces'))).toBe(false);
     return rows.length;
   };
 
-  it('keeps the table equal to the JSON after create, add, role change, remove and delete', async () => {
+  it('keeps the table right after create, add, role change, remove and delete', async () => {
     const w = await WorkspaceRepository.create({ name: 'Dual', ownerId: owner });
     expect(await expectInSync(w.id)).toBe(1);
 
@@ -269,16 +270,16 @@ describe('WorkspaceRepository dual write (SCALE-3b)', () => {
     expect(await SqlWorkspaceMember.count({ where: { workspaceId: w.id } })).toBe(0);
   });
 
-  it('rolls the table back with the JSON when the write fails', async () => {
+  it('rolls the table back when the workspace write fails', async () => {
     const w = await WorkspaceRepository.create({ name: 'Atomic', ownerId: owner });
     await expect(WorkspaceRepository.update(w.id, { members: [{ userId: owner, role: 'owner', joinedAt: new Date() }, { userId: u3, role: 'editor', joinedAt: new Date() }], name: null as any }))
-      .rejects.toBeTruthy(); // name is NOT NULL: the JSON update fails, so the new row must not appear
+      .rejects.toBeTruthy(); // name is NOT NULL: the workspace update fails, so the new row must not appear
     expect(await expectInSync(w.id)).toBe(1);
   });
 });
 
 describe('workspace reads from workspace_members (SCALE-3c)', () => {
-  const { SqlWorkspace } = require('../db/sql-models');
+  const { SqlWorkspace, SqlWorkspaceMember } = require('../db/sql-models');
   const { getUserWorkspaceRole } = require('../middleware/rbac');
   const { workspaceRoleCache } = require('../utils/cache');
   const [owner, editor, viewer, stranger, leftOwner] = [uuidv4(), uuidv4(), uuidv4(), uuidv4(), uuidv4()];
@@ -297,19 +298,19 @@ describe('workspace reads from workspace_members (SCALE-3c)', () => {
     gone = uuidv4();
   });
 
-  // What the old JSON-based code decided, as a reference.
-  const jsonRole = async (wsId: string, userId: string) => {
+  // The expected role, from the table rows directly.
+  const tableRole = async (wsId: string, userId: string) => {
     const w = await SqlWorkspace.findByPk(wsId);
     if (!w) return null;
-    const m = (JSON.parse(w.members) as Array<{ userId: string; role: string }>).find(x => String(x.userId) === userId);
+    const m = await SqlWorkspaceMember.findOne({ where: { workspaceId: wsId, userId }, raw: true });
     return m ? m.role : w.isPublic ? 'viewer' : null;
   };
 
-  it('gives the same role as the JSON for members, public viewers, strangers and unknown workspaces', async () => {
+  it('gives the table role for members, public viewers, strangers and unknown workspaces', async () => {
     for (const wsId of [priv, pub, orphan, gone]) {
       for (const u of [owner, editor, viewer, stranger, leftOwner]) {
         workspaceRoleCache.clear();
-        expect(await getUserWorkspaceRole(u, wsId)).toBe(await jsonRole(wsId, u));
+        expect(await getUserWorkspaceRole(u, wsId)).toBe(await tableRole(wsId, u));
       }
     }
     workspaceRoleCache.clear();
@@ -793,16 +794,28 @@ describe('workspace_members migration 026', () => {
 
   beforeAll(async () => {
     const now = new Date();
+    // The model has no members column any more: put the old column back, as a database from an older version has it.
+    await sq.getQueryInterface().addColumn('workspaces', 'members', { type: require('sequelize').DataTypes.TEXT });
     await SqlWorkspace.bulkCreate([
-      { id: wsGood, name: 'g', ownerId: a, members: JSON.stringify([
+      { id: wsGood, name: 'g', ownerId: a },
+      { id: wsBad, name: 'bad', ownerId: a },
+      { id: wsEmpty, name: 'e', ownerId: a },
+    ]);
+    const legacy: Record<string, string> = {
+      [wsGood]: JSON.stringify([
         { userId: a, role: 'owner', joinedAt: now },
         { userId: b, role: 'editor', joinedAt: now.toISOString(), invitedBy: a },
         { userId: b, role: 'viewer', joinedAt: now },           // duplicate user: first wins
         { userId: c, role: 'viewer' },                          // no joinedAt
-      ]) },
-      { id: wsBad, name: 'bad', ownerId: a, members: '{not json' },
-      { id: wsEmpty, name: 'e', ownerId: a, members: '[]' },
-    ]);
+      ]),
+      [wsBad]: '{not json',
+      [wsEmpty]: '[]',
+    };
+    for (const [id, members] of Object.entries(legacy)) await sq.query('UPDATE workspaces SET members = :members WHERE id = :id', { replacements: { id, members } });
+  });
+
+  afterAll(async () => {
+    await sq.getQueryInterface().removeColumn('workspaces', 'members');
   });
 
   it('backfills from the JSON column, skipping duplicates and unparsable JSON', async () => {
@@ -825,5 +838,94 @@ describe('workspace_members migration 026', () => {
     expect(names).toEqual(expect.arrayContaining(['idx_workspaces_is_public', 'idx_workspaces_created_id']));
     const wsm = (await sq.getQueryInterface().showIndex('workspace_members') as any[]).map(i => i.name);
     expect(wsm).toContain('idx_wsm_user_ws');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SCALE-3d: a database written by an older version is upgraded at startup (migration 029)
+// ─────────────────────────────────────────────────────────────────────────────
+describe('old workspaces.members JSON is upgraded at startup (SCALE-3d)', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { connectDb } = jest.requireActual('../db/connect.ts');
+  const a = uuidv4(), b = uuidv4(), ws1 = uuidv4(), ws2 = uuidv4();
+  const files: string[] = [];
+  let prev: Sequelize;
+  const env = process.env.NODE_ENV;
+
+  // What an old version left behind: a workspaces table with the JSON column and nothing else.
+  async function makeOldDb(): Promise<string> {
+    const file = path.join(os.tmpdir(), `reqspace-old-${process.pid}-${Date.now()}-${files.length}.sqlite`);
+    files.push(file);
+    const old = new Sequelize({ dialect: 'sqlite', storage: file, logging: false });
+    await old.query('CREATE TABLE workspaces (id VARCHAR(36) PRIMARY KEY, name VARCHAR(255) NOT NULL, description TEXT, ownerId VARCHAR(36) NOT NULL, members TEXT DEFAULT \'[]\', isPublic TINYINT(1) DEFAULT 0, isPersonal TINYINT(1) DEFAULT 0, createdAt DATETIME NOT NULL, updatedAt DATETIME NOT NULL)');
+    await old.query('CREATE INDEX idx_workspaces_is_public ON workspaces (isPublic)');
+    const t = '2026-01-01 00:00:00.000 +00:00';
+    const json1 = JSON.stringify([{ userId: a, role: 'owner', joinedAt: t }, { userId: b, role: 'editor', joinedAt: t, invitedBy: a }]);
+    await old.query('INSERT INTO workspaces (id, name, description, ownerId, members, createdAt, updatedAt) VALUES (:ws1, \'one\', \'\', :a, :json1, :t, :t), (:ws2, \'two\', \'\', :b, :json2, :t, :t)',
+      { replacements: { ws1, ws2, a, b, json1, json2: JSON.stringify([{ userId: b, role: 'owner', joinedAt: t }]), t } });
+    await old.close();
+    return file;
+  }
+
+  async function boot(file: string) {
+    sq = new Sequelize({ dialect: 'sqlite', storage: file, logging: false });
+    await connectDb({ type: 'sqlite', storagePath: file } as any);
+  }
+
+  async function expectUpgraded() {
+    const { SqlWorkspaceMember } = require('../db/sql-models');
+    const qi = sq.getQueryInterface();
+    const rows = await SqlWorkspaceMember.findAll({ raw: true }) as Array<{ workspaceId: string; userId: string; role: string }>;
+    expect(rows.map(r => `${r.workspaceId}:${r.userId}:${r.role}`).sort()).toEqual([`${ws1}:${a}:owner`, `${ws1}:${b}:editor`, `${ws2}:${b}:owner`].sort());
+    expect('members' in (await qi.describeTable('workspaces'))).toBe(false);
+    const idx = ((await qi.showIndex('workspaces')) as any[]).map(i => i.name);
+    expect(idx).toEqual(expect.arrayContaining(['idx_workspaces_is_public', 'idx_workspaces_created_id']));
+    const rec = (await WorkspaceRepository.findById(ws1))!;
+    expect(rec.ownerId).toBe(a);
+    expect(rec.members.map(m => `${m.userId}:${m.role}`).sort()).toEqual([`${a}:owner`, `${b}:editor`].sort());
+  }
+
+  beforeAll(() => {
+    prev = sq;
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    jest.spyOn(console, 'info').mockImplementation(() => {});
+  });
+
+  afterAll(async () => {
+    (console.log as any).mockRestore?.();
+    (console.info as any).mockRestore?.();
+    process.env.NODE_ENV = env;
+    await sq.close();
+    sq = prev;
+    initSqlModels(); // bind the models back to the shared test database
+    for (const f of files) for (const x of [f, `${f}-wal`, `${f}-shm`]) fs.rmSync(x, { force: true });
+  });
+
+  it('rebuilds workspace_members from the JSON and drops the column on boot (non-production, before sync alter)', async () => {
+    process.env.NODE_ENV = 'test';
+    const file = await makeOldDb();
+    await boot(file);
+    await expectUpgraded();
+  });
+
+  it('running startup again is safe and changes nothing', async () => {
+    process.env.NODE_ENV = 'test';
+    const file = files[0];
+    await sq.close();
+    await boot(file);
+    await expectUpgraded();
+  });
+
+  it('production boot: migrations 026 and 029 run in one go and keep the data and indexes', async () => {
+    process.env.NODE_ENV = 'production';
+    const file = await makeOldDb();
+    await sq.close();
+    await boot(file);
+    await expectUpgraded();
+    await sq.close();
+    await boot(file); // second production boot
+    await expectUpgraded();
   });
 });

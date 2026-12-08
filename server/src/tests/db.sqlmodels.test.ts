@@ -34,6 +34,7 @@ import {
   SqlGlobalEnvironment, SqlHistory, SqlAuditLog,
   SqlSystemConfig, SqlSharedLink, initSqlModels,
 } from '../db/sql-models';
+import { writeWorkspaceMembers, readWorkspaceMembers } from '../db/workspaceMembersSync';
 
 beforeAll(async () => {
   sq = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
@@ -125,17 +126,16 @@ describe('SqlWorkspace table', () => {
       name: 'Test Workspace',
       description: 'A workspace for testing',
       ownerId,
-      members: JSON.stringify(members),
       isPublic: false,
     });
     expect(w.id).toBe(wsId);
+    await writeWorkspaceMembers(wsId, members);
     expect(w.name).toBe('Test Workspace');
   });
 
-  it('members field deserializes correctly', async () => {
-    const w = await SqlWorkspace.findByPk(wsId);
-    const members = JSON.parse(w!.members);
-    expect(Array.isArray(members)).toBe(true);
+  it('members are read from workspace_members', async () => {
+    const members = (await readWorkspaceMembers([wsId])).get(wsId)!;
+    expect(members).toHaveLength(1);
     expect(members[0].role).toBe('owner');
     expect(members[0].userId).toBe(ownerId);
   });

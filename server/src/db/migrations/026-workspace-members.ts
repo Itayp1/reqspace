@@ -2,7 +2,7 @@ import { QueryInterface, DataTypes } from 'sequelize';
 import { rebuildWorkspaceMembers } from '../workspaceMembersSync';
 
 // Join table behind workspace membership, plus the indexes the workspace list and admin list need.
-// workspaces.members (JSON) stays and is still written; this migration only creates and backfills.
+// Backfills from the old workspaces.members JSON column when it still exists (migration 029 drops it).
 async function ensureIndex(qi: QueryInterface, table: string, name: string, fields: string[]) {
   const existing = (await qi.showIndex(table)) as Array<{ name: string }>;
   if (existing.some(i => i.name === name)) return;
