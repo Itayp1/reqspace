@@ -1,3 +1,4 @@
+import { Tabs } from '../components/ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../components/common/ModalOverlay';
 import { useNavigate } from 'react-router-dom';
@@ -52,7 +53,6 @@ function Section({ title, testId, children }: { title: string; testId?: string; 
 }
 
 export default function AdminPage() {
-  const tabsFade = useScrollFade();
   const isDesktop = useIsDesktop();
   const { user } = useAuthStore();
   const [users, setUsers] = useState<any[]>([]);
@@ -216,20 +216,8 @@ export default function AdminPage() {
         </button>
       </div>
 
-      <div {...tabsFade} role="tablist" aria-label="Admin sections" className="flex border-b border-border mb-6 overflow-x-auto">
-        {['users', 'workspaces', 'logs', 'settings', 'errors', 'server'].map(tab => (
-          <button 
-            key={tab}
-            role="tab"
-            aria-selected={activeTab === tab}
-            data-testid={`admin-tab-${tab}`}
-            className={`px-6 py-3 font-medium capitalize whitespace-nowrap shrink-0 ${FOCUS} ${activeTab === tab ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'}`}
-            onClick={() => setActiveTab(tab as any)}
-          >
-            {tab}
-          </button>
-        ))}
-      </div>
+      <Tabs ariaLabel="Admin sections" value={activeTab} onChange={(id) => setActiveTab(id as any)} className="mb-6"
+        items={['users', 'workspaces', 'logs', 'settings', 'errors', 'server'].map(tab => ({ id: tab, label: <span className="capitalize">{tab}</span>, testId: `admin-tab-${tab}` }))} />
 
       <div className="flex-1 min-w-0 bg-background rounded-lg border border-border shadow-sm overflow-hidden flex flex-col">
         {loading && (

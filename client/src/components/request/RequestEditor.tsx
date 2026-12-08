@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useScrollFade } from '../common/useScrollFade';
+import { Tabs } from '../ui/Tabs';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { UrlBar } from './UrlBar';
@@ -24,7 +24,6 @@ const TABS = [
 type TabType = typeof TABS[number];
 
 export function RequestEditor() {
-  const tabFade = useScrollFade();
   const { activeRequest, updateActiveRequest } = useRequestStore();
   const [activeTab, setActiveTab] = useState<TabType>('Params');
   const globalSettings = useSettingsStore((s) => s.settings);
@@ -77,32 +76,8 @@ export function RequestEditor() {
       )}
 
       {/* Tabs */}
-      <div role="tablist" aria-label="Request sections" {...tabFade} className="flex overflow-x-auto border-b border-border px-4 scrollbar-hide bg-background">
-        {TABS.map((tab) => {
-          const badge = tabBadge(tab);
-          return (
-            <button
-              key={tab}
-              data-testid={`req-tab-${tab.toLowerCase().replace(/\s+/g, '-')}`}
-              role="tab"
-              aria-selected={activeTab === tab}
-              onClick={() => setActiveTab(tab)}
-              className={`whitespace-nowrap py-3 px-4 text-sm font-medium border-b-2 transition-colors flex items-center gap-1.5 outline-none! focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 ${
-                activeTab === tab
-                  ? 'border-primary text-primary-strong dark:text-primary'
-                  : 'border-transparent text-text-muted hover:text-text hover:border-border'
-              }`}
-            >
-              {tab}
-              {badge && (
-                <span className={`text-xs font-mono rounded ${activeTab === tab ? 'text-primary-strong dark:text-primary' : 'text-text-muted'}`}>
-                  {badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+      <Tabs ariaLabel="Request sections" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="px-4 bg-background"
+        items={TABS.map((tab) => ({ id: tab, label: tab, badge: tabBadge(tab) || undefined, testId: `req-tab-${tab.toLowerCase().replace(/\s+/g, '-')}` }))} />
 
       {/* Tab Content */}
       {/* shortcut: <fieldset disabled> covers native inputs only, not the script code editors; Comments stays usable for viewers */}

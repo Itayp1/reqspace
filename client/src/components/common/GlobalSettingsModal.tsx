@@ -1,3 +1,4 @@
+import { Tabs } from '../ui/Tabs';
 import { useEscape } from '../../hooks/useEscape';
 import { ModalOverlay } from './ModalOverlay';
 import { X, Trash2, Plus } from 'lucide-react';
@@ -6,7 +7,7 @@ import { useSettingsStore, isValidProxyUrl } from '../../store/settingsStore';
 import { isExtensionInstalled } from '../../transport';
 import { DEFAULT_SHORTCUTS, validateShortcut, normalizeShortcut } from '../../utils/shortcuts';
 import type { ShortcutName } from '../../utils/shortcuts';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { AccessTokensTab } from './AccessTokensTab';
 import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
@@ -165,14 +166,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
   // Super admins can't use access tokens (server rejects them), so they get no tab.
   const canUseTokens = !useAuthStore(state => state.user?.isSuperAdmin);
   const [tab, setTab] = useState<'general' | 'tokens'>('general');
-  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const tabs = (canUseTokens ? ['general', 'tokens'] : ['general']) as Array<'general' | 'tokens'>;
-  const onTabKey = (e: React.KeyboardEvent) => {
-    if (tokenShown || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
-    const next = tabs[(tabs.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
-    setTab(next);
-    tabRefs.current[next]?.focus();
-  };
   const proxyUrlInvalid = settings.proxyEnabled && !isValidProxyUrl(settings.proxyUrl || '');
 
   return (
@@ -184,16 +178,8 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
         </div>
 
         {canUseTokens && (
-          <div role="tablist" aria-label="Settings sections" onKeyDown={onTabKey} className="flex gap-1 px-4 pt-2 border-b border-border">
-            {tabs.map(t => (
-              <button key={t} type="button" role="tab" id={`settings-tab-${t}`} data-testid={`settings-tab-${t}`} aria-selected={tab === t}
-                aria-controls={`settings-panel-${t}`} tabIndex={tab === t ? 0 : -1} disabled={tokenShown && tab !== t}
-                ref={el => { tabRefs.current[t] = el; }} onClick={() => setTab(t)}
-                className={`px-3 py-1.5 text-sm border-b-2 ${tab === t ? 'border-primary font-medium' : 'border-transparent text-text-muted hover:text-text'}`}>
-                {t === 'general' ? 'General' : 'Access tokens'}
-              </button>
-            ))}
-          </div>
+          <Tabs ariaLabel="Settings sections" value={tab} onChange={(id) => setTab(id as 'general' | 'tokens')} className="px-4"
+            items={tabs.map(t => ({ id: t, domId: `settings-tab-${t}`, controls: `settings-panel-${t}`, testId: `settings-tab-${t}`, label: t === 'general' ? 'General' : 'Access tokens', disabled: tokenShown && tab !== t }))} />
         )}
 
         {canUseTokens && tab === 'tokens' && (

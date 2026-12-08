@@ -1,6 +1,6 @@
+import { Tabs } from '../ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
 import { X, UserPlus, Trash2 } from 'lucide-react';
-import { useScrollFade } from '../common/useScrollFade';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useAuthStore } from '../../store/authStore';
 import api from '../../api/axios';
@@ -51,7 +51,6 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
   const { activeWorkspace, workspaces, setWorkspaces, setActiveWorkspace, user } = useAuthStore();
   const [activeTab, setActiveTab] = useState<'general' | 'members' | 'links' | 'activity'>('general');
   // On a phone the tab row is wider than the dialog: fade the cut edge while more tabs are off-screen (UX-056/220).
-  const tabsFade = useScrollFade();
   const [name, setName] = useState(activeWorkspace?.name || '');
   const [description, setDescription] = useState('');
   const [isPublic, setIsPublic] = useState(activeWorkspace?.isPublic || false);
@@ -227,51 +226,13 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
           <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
-        <div
-          {...tabsFade}
-          role="tablist"
-          aria-label="Workspace settings sections"
-          className="flex border-b border-border overflow-x-auto scrollbar-hide shrink-0"
-        >
-          <button 
-            className={`px-3 sm:px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 ${activeTab === 'general' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
-            role="tab"
-            aria-selected={activeTab === 'general'}
-            data-testid="workspace-general-tab"
-            onClick={() => setActiveTab('general')}
-          >
-            General
-          </button>
-          <button
-            data-testid="workspace-members-tab"
-            className={`px-3 sm:px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 ${activeTab === 'members' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
-            role="tab"
-            aria-selected={activeTab === 'members'}
-            onClick={() => setActiveTab('members')}
-          >
-            Members
-          </button>
-          {isOwner && (
-            <button
-              data-testid="workspace-links-tab"
-              className={`px-3 sm:px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 ${activeTab === 'links' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
-              role="tab"
-              aria-selected={activeTab === 'links'}
-              onClick={() => setActiveTab('links')}
-            >
-              Invite links
-            </button>
-          )}
-          <button
-            className={`px-3 sm:px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 ${activeTab === 'activity' ? 'text-primary-strong dark:text-primary border-b-2 border-primary' : 'text-text-muted hover:text-text'} focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary`}
-            role="tab"
-            aria-selected={activeTab === 'activity'}
-            data-testid="workspace-activity-tab"
-            onClick={() => setActiveTab('activity')}
-          >
-            Activity / Changelog
-          </button>
-        </div>
+        <Tabs ariaLabel="Workspace settings sections" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="shrink-0"
+          items={[
+            { id: 'general', label: 'General', testId: 'workspace-general-tab' },
+            { id: 'members', label: 'Members', testId: 'workspace-members-tab' },
+            { id: 'links', label: 'Invite links', testId: 'workspace-links-tab', hidden: !isOwner },
+            { id: 'activity', label: 'Activity', testId: 'workspace-activity-tab' },
+          ]} />
 
         <div className="flex-1 overflow-y-auto p-4 relative">
           {loading && (

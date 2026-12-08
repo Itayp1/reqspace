@@ -1,3 +1,4 @@
+import { Tabs } from '../ui/Tabs';
 import { queryJsonPath, isMultiPath } from '../../utils/jsonPath';
 import { useMonacoTheme } from '../../utils/useMonacoTheme';
 import React, { useState, useMemo, useEffect, useReducer } from 'react';
@@ -260,29 +261,13 @@ export const ResponseViewer: React.FC = () => {
   return (
     <div className="flex-1 flex flex-col h-full bg-background border-l border-border">
       <div className="flex flex-wrap items-center justify-between gap-x-4 border-b border-border text-sm px-2">
-        <div role="tablist" aria-label="Response sections" className="flex pt-1 min-w-0 max-w-full overflow-x-auto scrollbar-hide">
-          {(['body', 'cookies', 'headers', 'test_results', 'visualizer'] as TabType[]).map((tab) => {
-            if (tab === 'visualizer' && !activeResponse.visualizerData) return null;
-            return (
-            <button
-              key={tab}
-              data-testid={`response-tab-${tab}`}
-              role="tab"
-              aria-selected={activeTab === tab}
-              onClick={() => setActiveTab(tab)}
-              className={`px-3 py-1.5 pointer-coarse:py-2.5 max-sm:py-2.5 border-b-2 font-medium capitalize text-xs whitespace-nowrap shrink-0 ${
-                activeTab === tab
-                  ? 'border-primary text-text'
-                  : 'border-transparent text-text-muted hover:text-text'
-              }`}
-            >
-              {tab.replace('_', ' ')}
-              {tab === 'headers' && headers && ` (${Object.values(headers).reduce((n: number, v: any) => n + (Array.isArray(v) ? v.length : 1), 0)})`}
-              {tab === 'test_results' && testResults && ` (${testResults.length})`}
-            </button>
-            );
-          })}
-        </div>
+        <Tabs ariaLabel="Response sections" value={activeTab} onChange={(id) => setActiveTab(id as TabType)} className="min-w-0 max-w-full border-b-0"
+          items={(['body', 'cookies', 'headers', 'test_results', 'visualizer'] as TabType[]).map((tab) => ({
+            id: tab,
+            testId: `response-tab-${tab}`,
+            hidden: tab === 'visualizer' && !activeResponse.visualizerData,
+            label: <span className="capitalize">{tab.replace('_', ' ')}{tab === 'headers' && headers && ` (${Object.values(headers).reduce((n: number, v: any) => n + (Array.isArray(v) ? v.length : 1), 0)})`}{tab === 'test_results' && testResults && ` (${testResults.length})`}</span>,
+          }))} />
 
         <div className="flex flex-wrap gap-x-4 gap-y-1 py-1 items-center text-xs font-mono min-w-0">
           <div className="flex items-center space-x-1.5">

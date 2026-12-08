@@ -1,3 +1,4 @@
+import { Tabs } from '../ui/Tabs';
 import { FilePicker } from '../common/FilePicker';
 import { useEscape } from '../../hooks/useEscape';
 import React, { useState, useEffect } from 'react';
@@ -440,25 +441,8 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
         </div>
 
         {/* Tab Navigation */}
-        <div role="tablist" aria-label="Import source" className="flex flex-wrap border-b border-border px-3 sm:px-5 gap-x-2">
-          {tabs.map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              role="tab"
-              aria-selected={activeTab === id}
-              className={`py-2.5 px-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
-                activeTab === id
-                  ? 'border-primary text-primary-strong dark:text-primary font-semibold'
-                  : 'border-transparent text-text-muted hover:text-text'
-              }`}
-              data-testid={`import-tab-${id}`}
-              onClick={() => { setActiveTab(id); setError(''); }}
-            >
-              <Icon size={14} aria-hidden="true" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
+        <Tabs ariaLabel="Import source" value={activeTab} onChange={(id) => { setActiveTab(id as typeof activeTab); setError(''); }} className="px-3 sm:px-5"
+          items={tabs.map(({ id, label, Icon }) => ({ id, label, icon: <Icon size={14} aria-hidden="true" />, testId: `import-tab-${id}` }))} />
 
         {/* Tab Content */}
         <div className="flex-1 p-5 flex flex-col min-h-0 overflow-y-auto">
