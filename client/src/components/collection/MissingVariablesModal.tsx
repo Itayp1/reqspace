@@ -149,7 +149,7 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
                       <div className="flex gap-3 mt-1 text-xs text-text-muted">
                         <label className="flex items-center gap-1"><input type="checkbox" className="accent-primary" aria-label={`Mark ${m.name} as secret`} checked={r.secret} disabled={busy} onChange={e => patch(m.name, { secret: e.target.checked })} />Secret</label>
                         {r.secret && <button type="button" aria-label={`${show[m.name] ? 'Hide' : 'Show'} value of ${m.name}`} onClick={() => setShow(s => ({ ...s, [m.name]: !s[m.name] }))} className="underline">{show[m.name] ? 'Hide' : 'Show'}</button>}
-                        {failed.has(m.name) && <span role="alert" className="text-red-600 dark:text-red-400">Couldn't save</span>}
+                        {failed.has(m.name) && <span role="alert" className="text-danger">Couldn't save</span>}
                       </div>
                     </td>
                   </tr>
@@ -158,7 +158,7 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
             </tbody>
           </table>
           <p className="text-xs text-text-muted">Leaving a value empty creates the variable with an empty string.</p>
-          <div aria-live="polite">{error && <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 p-2 rounded text-sm">{error}</div>}</div>
+          <div aria-live="polite">{error && <div role="alert" className="bg-danger-subtle border border-danger/30 text-danger p-2 rounded text-sm">{error}</div>}</div>
         </div>
         <div className="flex justify-end gap-2 p-4 border-t border-border">
           <button type="button" onClick={onCancel} disabled={busy} className="px-4 py-2 rounded hover:bg-hover">Cancel</button>

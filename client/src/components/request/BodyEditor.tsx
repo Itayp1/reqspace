@@ -108,7 +108,7 @@ export function BodyEditor() {
       </div>
 
       {['form-data', 'urlencoded', 'graphql'].includes(body.mode) && headers.some(h => h.enabled && h.key.toLowerCase() === 'content-type') && (
-        <p data-testid="body-content-type-warning" role="status" className="text-xs px-3 py-1.5 rounded border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 text-amber-800 dark:text-amber-200">
+        <p data-testid="body-content-type-warning" role="status" className="text-xs px-3 py-1.5 rounded border border-warning bg-warning-subtle text-warning">
           The Content-Type header is ignored: it is set from the body type when you send.
         </p>
       )}

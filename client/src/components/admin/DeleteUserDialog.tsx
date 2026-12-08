@@ -21,7 +21,7 @@ interface DeletionPlan { decide: SoloWorkspace[]; handover: HandoverWorkspace[];
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
 const WRAP = '[overflow-wrap:anywhere]';
-const DANGER_TEXT = 'text-red-600 dark:text-red-400';
+const DANGER_TEXT = 'text-danger';
 
 function contents({ counts }: SoloWorkspace) {
   const parts = ([
@@ -157,7 +157,7 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
         className={`bg-background text-text border border-border rounded-lg shadow-xl w-full flex flex-col max-h-[90vh] ${plan && !simple ? 'max-w-2xl' : 'max-w-md'}`}
       >
         <div className="p-6 pb-4 flex items-start gap-3">
-          <div className="bg-red-500/10 p-2 rounded-lg shrink-0" aria-hidden="true"><AlertTriangle size={20} className="text-red-500" /></div>
+          <div className="bg-danger-subtle p-2 rounded-lg shrink-0" aria-hidden="true"><AlertTriangle size={20} className="text-danger" /></div>
           <div className="min-w-0">
             <h2 id="delete-user-title" className="text-base font-semibold">Delete user</h2>
             <p id="delete-user-description" className={`text-sm text-text-muted mt-1 ${WRAP}`}>
@@ -193,7 +193,7 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
                   const details = [sample('Collections', w.collectionNames, w.counts.collections), sample('Environments', w.environmentNames, w.counts.environments)].filter(Boolean);
                   return (
                     <li key={w._id} data-testid={`delete-user-ws-${w.name}`} data-fate={keep ? 'transfer' : 'delete'}
-                      className={`rounded-md border p-3 ${keep ? 'border-border bg-surface' : 'border-red-500/50 bg-red-500/5'}`}>
+                      className={`rounded-md border p-3 ${keep ? 'border-border bg-surface' : 'border-danger/50 bg-danger-subtle'}`}>
                       <div className="flex flex-wrap items-center gap-2 font-semibold">
                         <span className={`min-w-0 ${WRAP}`}>{w.name}</span>
                         <Badges w={w} />
@@ -207,7 +207,7 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
                             onChange={e => toggle(w._id, e.target.checked)} />
                           <span>Transfer to me</span>
                         </label>
-                        <span className={`text-xs font-semibold ${keep ? 'text-green-700 dark:text-green-400' : DANGER_TEXT}`}>
+                        <span className={`text-xs font-semibold ${keep ? 'text-success' : DANGER_TEXT}`}>
                           {keep ? 'Will be transferred to you' : 'Will be permanently deleted'}
                         </span>
                       </div>
@@ -252,10 +252,10 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
         </div>
 
         <div className="p-6 pt-4 space-y-3">
-          {error && <div role="alert" data-testid="delete-user-error" className={`bg-red-500/10 border border-red-500/30 p-2 rounded text-sm ${DANGER_TEXT}`}>{error}</div>}
+          {error && <div role="alert" data-testid="delete-user-error" className={`bg-danger-subtle border border-danger/30 p-2 rounded text-sm ${DANGER_TEXT}`}>{error}</div>}
           {plan && plan.decide.length > 0 && (
             <div role="status" data-testid="delete-user-summary" tabIndex={0}
-              className={`text-sm rounded border p-2 max-h-24 overflow-y-auto ${WRAP} ${FOCUS} ${doomed.length ? `border-red-500/50 bg-red-500/10 ${DANGER_TEXT}` : 'border-border text-text-muted'}`}>
+              className={`text-sm rounded border p-2 max-h-24 overflow-y-auto ${WRAP} ${FOCUS} ${doomed.length ? `border-danger/50 bg-danger-subtle ${DANGER_TEXT}` : 'border-border text-text-muted'}`}>
               {doomed.length
                 ? <><strong>{plural(doomed.length, 'workspace')} will be permanently deleted with all data:</strong> {doomed.map(w => w.name).join(', ')}</>
                 : 'No workspace with content will be deleted.'}
@@ -272,7 +272,7 @@ export function DeleteUserDialog({ user, onClose, onDeleted }: {
               </button>
             ) : (
               <button type="button" data-testid="confirm-btn" onClick={submit} disabled={!plan || busy}
-                className={`px-4 py-2 text-sm rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium transition-colors disabled:opacity-60 flex items-center gap-2 ${FOCUS}`}>
+                className={`px-4 py-2 text-sm rounded-lg bg-danger hover:opacity-90 text-white font-medium transition-colors disabled:opacity-60 flex items-center gap-2 ${FOCUS}`}>
                 {busy && <span className="w-4 h-4 rounded-full border-2 border-white border-t-transparent animate-spin" aria-hidden="true" />}
                 {busy ? 'Deleting…' : confirmLabel}
               </button>

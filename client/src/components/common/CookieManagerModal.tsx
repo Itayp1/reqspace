@@ -169,7 +169,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                             e.stopPropagation();
                             deleteDomain(dom);
                           }}
-                          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-text-muted hover:text-red-500 p-0.5 rounded transition"
+                          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-text-muted hover:text-danger p-0.5 rounded transition"
                           title="Delete domain"
                           aria-label={`Delete domain ${dom}`}
                         >
@@ -196,7 +196,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                 data-testid="cookie-delete-all-btn"
                 onClick={() => { if (cookies.length > 0) deleteAllCookies(); }}
                 disabled={cookies.length === 0}
-                className="flex items-center gap-1 text-xs px-3 py-1.5 border border-border hover:border-red-500 hover:text-red-500 disabled:opacity-50 text-text-muted rounded font-medium transition"
+                className="flex items-center gap-1 text-xs px-3 py-1.5 border border-border hover:border-danger hover:text-danger disabled:opacity-50 text-text-muted rounded font-medium transition"
               >
                 <Trash2 size={13} />
                 <span>Delete All</span>
@@ -306,7 +306,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
                             <button
                               data-testid="cookie-delete-btn"
                               onClick={() => deleteCookie(cookie.id)}
-                              className="text-text-muted hover:text-red-500 p-1 rounded transition"
+                              className="text-text-muted hover:text-danger p-1 rounded transition"
                               title="Delete cookie"
                               aria-label={`Delete cookie ${cookie.name}`}
                             >
@@ -326,7 +326,7 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
         {/* Footer */}
         <div className="px-3 md:px-5 py-3 border-t border-border bg-surface flex flex-col sm:flex-row gap-2 justify-between sm:items-center text-xs text-text-muted">
           <div className="flex items-center gap-1.5">
-            <ShieldCheck size={14} className="text-emerald-600 dark:text-emerald-400" />
+            <ShieldCheck size={14} className="text-success" />
             <span>Cookies matching request hostnames are automatically attached when sent.</span>
           </div>
           <button

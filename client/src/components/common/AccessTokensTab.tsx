@@ -118,7 +118,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
         ) : (
           <p className="text-xs text-text-muted" data-testid="token-reauth-note">You signed in with single sign-on: a token can be created within 10 minutes of signing in.</p>
         )}
-        {error && <p role="alert" data-testid="token-error" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+        {error && <p role="alert" data-testid="token-error" className="text-xs text-danger">{error}</p>}
         <button type="submit" data-testid="token-create-btn" disabled={busy} className="px-3 py-1.5 text-sm bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium disabled:opacity-50">Create token</button>
       </form>
 
@@ -126,7 +126,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
         <h3 className="font-semibold mb-3">Active tokens</h3>
         {tokens === null && <p className="text-xs text-text-muted" data-testid="tokens-loading">Loading…</p>}
         {loadError && (
-          <p role="alert" data-testid="tokens-load-error" className="text-xs text-red-600 dark:text-red-400">
+          <p role="alert" data-testid="tokens-load-error" className="text-xs text-danger">
             {loadError} <button type="button" onClick={load} className="underline">Retry</button>
           </p>
         )}
@@ -144,7 +144,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
                   <td className="pr-2">{fmt(t.expiresAt)}</td>
                   <td className="pr-2">{fmt(t.lastUsedAt)}</td>
                   <td className="text-right">
-                    <button type="button" data-testid="token-revoke-btn" aria-label={`Revoke ${t.name}`} onClick={() => setToRevoke(t)} className="p-1.5 text-red-600 dark:text-red-400 hover:bg-red-500/10 rounded"><Trash2 size={14} aria-hidden="true" /></button>
+                    <button type="button" data-testid="token-revoke-btn" aria-label={`Revoke ${t.name}`} onClick={() => setToRevoke(t)} className="p-1.5 text-danger hover:bg-danger-subtle rounded"><Trash2 size={14} aria-hidden="true" /></button>
                   </td>
                 </tr>
               ))}

@@ -62,8 +62,8 @@ export function ExtensionInstallPrompt() {
   // Installed, but this site is not in its allowlist: offer to add it (never dismissed permanently).
   if (isExtensionBlocked()) {
     return (
-      <div data-testid="extension-origin-prompt" className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 text-sm bg-amber-500/10 border-b border-amber-500/40 text-text">
-        <Puzzle size={16} className="text-amber-600 shrink-0" aria-hidden="true" />
+      <div data-testid="extension-origin-prompt" className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 text-sm bg-warning-subtle border-b border-warning/40 text-text">
+        <Puzzle size={16} className="text-warning shrink-0" aria-hidden="true" />
         <span className="flex-1 min-w-[200px]">
           <span className="font-semibold">Extension not enabled for this site.</span>{' '}
           Add <code className="bg-border px-1 rounded">{window.location.origin}</code> to the extension's allowed origins.
@@ -80,8 +80,8 @@ export function ExtensionInstallPrompt() {
 
   if (update) {
     return (
-      <div data-testid="extension-update-prompt" className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 text-sm bg-amber-500/10 border-b border-amber-500/40 text-text">
-        <Puzzle size={16} className="text-amber-600 shrink-0" aria-hidden="true" />
+      <div data-testid="extension-update-prompt" className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 text-sm bg-warning-subtle border-b border-warning/40 text-text">
+        <Puzzle size={16} className="text-warning shrink-0" aria-hidden="true" />
         <span className="flex-1 min-w-[200px]">
           <span className="font-semibold">Extension update available.</span>{' '}
           Installed <code className="bg-border px-1 rounded">{installedVersion}</code>, latest <code className="bg-border px-1 rounded">{update.latest}</code>.

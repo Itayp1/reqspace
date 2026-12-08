@@ -52,19 +52,19 @@ export function AddUserModal({ onClose, onSuccess }: { onClose: () => void, onSu
         </div>
 
         <form noValidate onSubmit={handleSubmit} className="p-6 flex flex-col gap-4">
-          {error && <div id="add-user-error" role="alert" className="p-3 bg-red-50 text-red-700 border border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-900 rounded-md text-sm">{error}</div>}
+          {error && <div id="add-user-error" role="alert" className="p-3 bg-danger-subtle text-danger border border-danger rounded-md text-sm">{error}</div>}
 
           <div>
             <label htmlFor="add-user-name" className="block text-sm font-semibold mb-1">Name</label>
-            <input id="add-user-name" data-testid="add-user-name" type="text" required autoFocus autoComplete="off" value={name} onChange={e => setName(e.target.value)} aria-invalid={invalid.includes('name') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-red-600 dark:aria-[invalid=true]:border-red-400" placeholder="Full name" />
+            <input id="add-user-name" data-testid="add-user-name" type="text" required autoFocus autoComplete="off" value={name} onChange={e => setName(e.target.value)} aria-invalid={invalid.includes('name') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger" placeholder="Full name" />
           </div>
           <div>
             <label htmlFor="add-user-email" className="block text-sm font-semibold mb-1">Email</label>
-            <input id="add-user-email" data-testid="add-user-email" type="email" required autoComplete="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} aria-invalid={invalid.includes('email') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-red-600 dark:aria-[invalid=true]:border-red-400" placeholder="name@company.com" />
+            <input id="add-user-email" data-testid="add-user-email" type="email" required autoComplete="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} aria-invalid={invalid.includes('email') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger" placeholder="name@company.com" />
           </div>
           <div>
             <label htmlFor="add-user-password" className="block text-sm font-semibold mb-1">Temporary password</label>
-            <input id="add-user-password" data-testid="add-user-password" type="password" required autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} aria-invalid={invalid.includes('password') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-red-600 dark:aria-[invalid=true]:border-red-400" placeholder="Choose a password…" />
+            <input id="add-user-password" data-testid="add-user-password" type="password" required autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} aria-invalid={invalid.includes('password') || undefined} aria-describedby={error ? 'add-user-error' : undefined} className="w-full bg-surface border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 aria-[invalid=true]:border-danger dark:aria-[invalid=true]:border-danger" placeholder="Choose a password…" />
             <p className="text-xs text-text-muted mt-1">The user must change this password at first login.</p>
           </div>
 

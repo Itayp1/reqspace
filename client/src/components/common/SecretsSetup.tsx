@@ -31,7 +31,7 @@ export default function SecretsSetup() {
   if (missing.length === 0) return null;
 
   return (
-    <div data-testid="secrets-setup" className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+    <div data-testid="secrets-setup" className="mb-4 rounded-md border border-warning bg-warning-subtle p-3 text-sm text-warning">
       {missing.map((name) => {
         const line = generated[name] ? `${name}=${generated[name]}` : null;
         return (
@@ -46,7 +46,7 @@ export default function SecretsSetup() {
                   type="button"
                   data-testid={`generate-${name}`}
                   onClick={() => setGenerated((g) => ({ ...g, [name]: randomHex(BYTES[name]) }))}
-                  className="shrink-0 rounded bg-amber-600 px-2 py-1 text-white hover:bg-amber-700"
+                  className="shrink-0 rounded bg-warning px-2 py-1 text-white hover:opacity-90"
                 >
                   Generate
                 </button>
@@ -59,7 +59,7 @@ export default function SecretsSetup() {
                 <button
                   type="button"
                   onClick={() => navigator.clipboard?.writeText(line)}
-                  className="mt-1 rounded border border-amber-400 px-2 py-0.5 text-xs hover:bg-amber-100"
+                  className="mt-1 rounded border border-warning px-2 py-0.5 text-xs hover:bg-warning-subtle"
                 >
                   Copy
                 </button>

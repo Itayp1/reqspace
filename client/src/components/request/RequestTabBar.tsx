@@ -186,7 +186,7 @@ export const RequestTabBar: React.FC = () => {
               )}
               <span className="truncate flex-1 font-sans" title={tab.name}>{tab.name}</span>
               {tab.isConflicted && (
-                <AlertTriangle data-testid="conflict-indicator" aria-label="Conflicted with server version" className="w-3 h-3 text-amber-500 shrink-0"><title>Conflicted with server version</title></AlertTriangle>
+                <AlertTriangle data-testid="conflict-indicator" aria-label="Conflicted with server version" className="w-3 h-3 text-warning shrink-0"><title>Conflicted with server version</title></AlertTriangle>
               )}
               {tab.isDirty && !tab.isConflicted && (
                 <div data-testid="dirty-indicator" role="img" aria-label="Unsaved changes" className="w-1.5 h-1.5 rounded-full bg-primary-strong dark:bg-primary shrink-0" title="Unsaved changes" />

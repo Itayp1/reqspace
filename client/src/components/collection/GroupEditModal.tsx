@@ -153,7 +153,7 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
                         <input type="text" data-testid={`group-var-val-${i}`} value={v.value} onChange={e => handleUpdateVar(i, 'value', e.target.value)} className="w-full p-2 bg-transparent outline-none focus-visible:bg-surface placeholder:text-text-muted" placeholder="Value" />
                       </td>
                       <td className="p-2 text-center">
-                        <button aria-label="Remove variable" onClick={() => handleRemoveVar(i)} className="text-text-muted hover:text-red-500 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded"><X size={14} aria-hidden="true" /></button>
+                        <button aria-label="Remove variable" onClick={() => handleRemoveVar(i)} className="text-text-muted hover:text-danger outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded"><X size={14} aria-hidden="true" /></button>
                       </td>
                     </tr>
                   ))}

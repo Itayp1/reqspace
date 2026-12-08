@@ -99,7 +99,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
               </select>
             </div>
 
-            {error && <div role="alert" className="text-red-600 dark:text-red-400 text-sm">{error}</div>}
+            {error && <div role="alert" className="text-danger text-sm">{error}</div>}
 
             {links.length > 0 && (
               <div data-testid="share-link-existing" className="border-t border-border pt-3">
@@ -114,7 +114,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
                         <button
                           data-testid="share-link-existing-revoke"
                           onClick={() => revokeExisting(l.shortId)}
-                          className="text-red-600 dark:text-red-400 hover:underline shrink-0 px-2 py-1 pointer-coarse:py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded"
+                          className="text-danger hover:underline shrink-0 px-2 py-1 pointer-coarse:py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded"
                         >
                           Revoke
                         </button>
@@ -141,7 +141,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
           </div>
         ) : (
           <div className="space-y-4">
-            <p role="status" className="text-sm text-green-600 dark:text-green-400">Link generated. Copy it to share.</p>
+            <p role="status" className="text-sm text-success">Link generated. Copy it to share.</p>
             <div className="flex gap-2">
               <input 
                 data-testid="share-link-result"
@@ -158,7 +158,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
                 title={copied ? 'Copied' : 'Copy link'}
                 className="bg-background border border-border hover:bg-surface text-text p-2 rounded flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
-                {copied ? <Check size={18} className="text-green-600 dark:text-green-400" aria-hidden="true" /> : <Copy size={18} aria-hidden="true" />}
+                {copied ? <Check size={18} className="text-success" aria-hidden="true" /> : <Copy size={18} aria-hidden="true" />}
               </button>
             </div>
             <div className="pt-4 flex justify-between">
@@ -174,7 +174,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
                     console.error('Failed to revoke:', e);
                   }
                 }}
-                className="px-4 py-2 hover:bg-surface text-red-600 dark:text-red-400 rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="px-4 py-2 hover:bg-surface text-danger rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 Revoke Link
               </button>

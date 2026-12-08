@@ -19,7 +19,7 @@ interface ServerEnv {
 
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
 const STATUS = {
-  set: { label: 'Set', Icon: CheckCircle2, cls: 'text-green-700 dark:text-green-400' },
+  set: { label: 'Set', Icon: CheckCircle2, cls: 'text-success' },
   default: { label: 'Default', Icon: Circle, cls: 'text-text-muted' },
   not_set: { label: 'Not configured', Icon: MinusCircle, cls: 'text-text-muted' },
 } as const;
@@ -30,7 +30,7 @@ function Card({ id, title, ok, status, target }: { id: string; title: string; ok
   return (
     <div data-testid={`server-card-${id}`} className="p-4 border border-border rounded-lg bg-surface min-w-0">
       <div className="text-xs font-semibold uppercase text-text-muted">{title}</div>
-      <div data-testid={`server-card-${id}-status`} className={`mt-1 flex items-center gap-1.5 text-sm font-medium ${ok ? 'text-green-700 dark:text-green-400' : 'text-text-muted'}`}>
+      <div data-testid={`server-card-${id}-status`} className={`mt-1 flex items-center gap-1.5 text-sm font-medium ${ok ? 'text-success' : 'text-text-muted'}`}>
         <Icon size={14} aria-hidden="true" />{status}
       </div>
       {target && <div className="mt-1 font-mono text-xs text-text-muted truncate" title={target}>{target}</div>}
@@ -112,7 +112,7 @@ export function ServerEnvPanel() {
             const Icon = f.configured ? CheckCircle2 : MinusCircle;
             return (
               <li key={f.id} data-testid={`server-feature-${f.id}`} className="flex items-start gap-2 min-w-0">
-                <Icon size={14} aria-hidden="true" className={`mt-0.5 shrink-0 ${f.configured ? 'text-green-700 dark:text-green-400' : 'text-text-muted'}`} />
+                <Icon size={14} aria-hidden="true" className={`mt-0.5 shrink-0 ${f.configured ? 'text-success' : 'text-text-muted'}`} />
                 <span className="font-medium">{f.label}</span>
                 <span className="sr-only">{f.configured ? 'on' : 'off'}</span>
                 <span className="text-text-muted truncate" title={f.detail}>{f.detail}</span>

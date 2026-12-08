@@ -93,7 +93,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         const varName = part.slice(2, -2);
         const exists = allVars.some(v => v.key === varName) || DYNAMIC_VARS.includes(varName);
         return (
-          <span key={i} data-var={varName} className={exists ? "text-primary-strong dark:text-primary" : "text-amber-700 dark:text-amber-400 underline decoration-dashed decoration-1 underline-offset-2"}>
+          <span key={i} data-var={varName} className={exists ? "text-primary-strong dark:text-primary" : "text-warning underline decoration-dashed decoration-1 underline-offset-2"}>
             {part}
           </span>
         );

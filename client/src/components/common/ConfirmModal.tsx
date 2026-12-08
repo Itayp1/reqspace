@@ -62,8 +62,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 mb-4">
-          <div className="bg-red-500/10 p-2 rounded-lg" aria-hidden="true">
-            <AlertTriangle size={20} className="text-red-500" />
+          <div className="bg-danger-subtle p-2 rounded-lg" aria-hidden="true">
+            <AlertTriangle size={20} className="text-danger" />
           </div>
           <h2 id="confirm-modal-title" className="text-base font-semibold text-text">{title}</h2>
         </div>
@@ -81,7 +81,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           <button
             data-testid="confirm-btn"
             onClick={confirmOnce}
-            className="px-4 py-2 text-sm rounded-lg bg-red-600 hover:bg-red-500 text-white font-medium transition-colors"
+            className="px-4 py-2 text-sm rounded-lg bg-danger hover:opacity-90 text-white font-medium transition-colors"
           >
             {confirmLabel}
           </button>

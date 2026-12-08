@@ -481,10 +481,10 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               data-testid="collection-runner-iterations"
               aria-invalid={!iterationsValid}
               onChange={e => setIterationsText(e.target.value)}
-              className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right ${iterationsValid ? 'border-border' : 'border-red-500'}`}
+              className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right ${iterationsValid ? 'border-border' : 'border-danger'}`}
             />
             {!iterationsValid && (
-              <span data-testid="collection-runner-iterations-error" className="text-red-600 dark:text-red-400">
+              <span data-testid="collection-runner-iterations-error" className="text-danger">
                 1-{MAX_ITERATIONS} whole number
               </span>
             )}
@@ -558,7 +558,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               </button>
             )}
             {dataFileError && (
-              <span data-testid="collection-runner-data-file-error" className="text-red-600 dark:text-red-400">{dataFileError}</span>
+              <span data-testid="collection-runner-data-file-error" className="text-danger">{dataFileError}</span>
             )}
           </div>
 
@@ -566,7 +566,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             <button
               data-testid="collection-runner-stop-btn"
               onClick={stopRun}
-              className="h-7 flex items-center gap-1.5 px-4 rounded bg-red-600 hover:bg-red-700 text-white font-medium transition-colors"
+              className="h-7 flex items-center gap-1.5 px-4 rounded bg-danger hover:opacity-90 text-white font-medium transition-colors"
             >
               <Loader2 size={13} className="animate-spin" />
               Stop
@@ -592,12 +592,12 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               <div className="text-base font-semibold text-text">{completedCount} / {results.length}</div>
             </div>
             <div data-testid="runner-passed" title="A request passes when all its tests pass. With no tests, it passes when the HTTP status is 2xx or 3xx." className="bg-surface p-2 rounded">
-              <div className="text-green-600 dark:text-green-400">Passed</div>
-              <div className="text-base font-semibold text-green-600 dark:text-green-400">{passedCount}</div>
+              <div className="text-success">Passed</div>
+              <div className="text-base font-semibold text-success">{passedCount}</div>
             </div>
             <div data-testid="runner-failed" title="A request fails when a test fails. With no tests, it fails on an HTTP status of 400 or more (for example 401), or a network error." className="bg-surface p-2 rounded">
-              <div className="text-red-600 dark:text-red-400">Failed</div>
-              <div className="text-base font-semibold text-red-600 dark:text-red-400">{failedCount}</div>
+              <div className="text-danger">Failed</div>
+              <div className="text-base font-semibold text-danger">{failedCount}</div>
             </div>
             <div className="bg-surface p-2 rounded">
               <div className="text-text-muted">Total Time</div>
@@ -654,9 +654,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                         </span>
                         <span className="text-text-muted w-14 text-right">{res.time} ms</span>
                         {res.passed ? (
-                          <CheckCircle size={15} className="text-green-600 dark:text-green-400" aria-label="Passed" />
+                          <CheckCircle size={15} className="text-success" aria-label="Passed" />
                         ) : (
-                          <XCircle size={15} className="text-red-600 dark:text-red-400" aria-label="Failed" />
+                          <XCircle size={15} className="text-danger" aria-label="Failed" />
                         )}
                       </>
                     ) : isRunning && results.length > 0 && results.findIndex(r => r.status === undefined) === idx ? (

@@ -48,10 +48,10 @@ function ShortcutField({ name }: { name: ShortcutName }) {
           value={draft}
           onChange={(e) => onChange(e.target.value)}
           onBlur={() => { if (error) { setDraft(saved); setError(null); } }}
-          className={`w-32 p-1 border rounded bg-background text-sm text-center ${error ? 'border-red-500' : 'border-border'}`}
+          className={`w-32 p-1 border rounded bg-background text-sm text-center ${error ? 'border-danger' : 'border-border'}`}
         />
       </div>
-      {error && <p role="alert" data-testid={`shortcut-${name}-error`} className="text-xs text-red-600 dark:text-red-400 mt-1">{error}</p>}
+      {error && <p role="alert" data-testid={`shortcut-${name}-error`} className="text-xs text-danger mt-1">{error}</p>}
     </div>
   );
 }
@@ -109,10 +109,10 @@ function ClientCertificatesManager() {
       {certs.map(c => (
         <div key={c._id} data-testid="cert-row" className="flex items-center justify-between bg-surface p-3 border border-border rounded">
           <div>
-            <div data-testid="cert-hostname" className="font-mono text-sm text-blue-700 dark:text-blue-400">{c.hostname}</div>
+            <div data-testid="cert-hostname" className="font-mono text-sm text-info">{c.hostname}</div>
             <div className="text-xs text-text-muted mt-1">Added: {new Date(c.createdAt).toLocaleDateString()}</div>
           </div>
-          <button data-testid="cert-delete-btn" onClick={() => handleDelete(c._id)} className="p-2 text-red-600 dark:text-red-400 hover:bg-red-500/10 rounded" title="Delete Certificate">
+          <button data-testid="cert-delete-btn" onClick={() => handleDelete(c._id)} className="p-2 text-danger hover:bg-danger-subtle rounded" title="Delete Certificate">
             <Trash2 size={16} />
           </button>
         </div>
@@ -124,7 +124,7 @@ function ClientCertificatesManager() {
 
       {isAdding ? (
         <div className="bg-background border border-border p-4 rounded space-y-3">
-          {error && <div className="text-red-600 dark:text-red-400 text-xs">{error}</div>}
+          {error && <div className="text-danger text-xs">{error}</div>}
           <div>
             <label className="block text-xs mb-1">Hostname (Supports Wildcards e.g. *.example.com)</label>
             <input autoComplete="off" type="text" data-testid="cert-hostname-input" value={hostname} onChange={e => setHostname(e.target.value)} placeholder="api.company.local" className="w-full bg-surface border border-border p-1.5 rounded text-sm font-mono" />
@@ -325,10 +325,10 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                       value={settings.proxyUrl}
                       onChange={(e) => updateSettings({ proxyUrl: e.target.value })}
                       placeholder="http://127.0.0.1:8080"
-                      className={`w-full p-2 border rounded bg-background text-sm ${proxyUrlInvalid ? 'border-red-500' : 'border-border'}`}
+                      className={`w-full p-2 border rounded bg-background text-sm ${proxyUrlInvalid ? 'border-danger' : 'border-border'}`}
                     />
                     {proxyUrlInvalid && (
-                      <p role="alert" data-testid="proxy-url-error" className="text-xs text-red-600 dark:text-red-400 mt-1">Enter a full proxy URL such as http://127.0.0.1:8080 - the proxy will not be used until it is valid.</p>
+                      <p role="alert" data-testid="proxy-url-error" className="text-xs text-danger mt-1">Enter a full proxy URL such as http://127.0.0.1:8080 - the proxy will not be used until it is valid.</p>
                     )}
                   </div>
 
@@ -344,7 +344,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                     />
                   </div>
                   {isPureBrowser() && (
-                    <p data-testid="proxy-browser-warning" className="text-xs text-amber-700 dark:text-amber-400">
+                    <p data-testid="proxy-browser-warning" className="text-xs text-warning">
                       A plain browser can't route requests through a proxy. The proxy applies only with the Reqspace Desktop app or browser extension transport.
                     </p>
                   )}

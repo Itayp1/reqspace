@@ -183,7 +183,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
             <button 
               data-testid="logout-btn"
               onClick={handleLogout}
-              className="p-1 max-md:p-1.5 pointer-coarse:p-1.5 hover:bg-red-500/10 rounded text-text-muted hover:text-red-400 transition-colors"
+              className="p-1 max-md:p-1.5 pointer-coarse:p-1.5 hover:bg-danger-subtle rounded text-text-muted hover:text-danger transition-colors"
               title="Logout"
               aria-label="Log out of your account"
             >

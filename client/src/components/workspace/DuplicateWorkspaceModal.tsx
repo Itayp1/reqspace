@@ -80,7 +80,7 @@ export function DuplicateWorkspaceModal({ workspace, onClose, onDone }: {
             })}
           </fieldset>
           <p className="text-xs text-text-muted">You will be the owner of the copy. Profile variables are personal and are not copied.</p>
-          {error && <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 p-2 rounded text-sm">{error}</div>}
+          {error && <div role="alert" className="bg-danger-subtle border border-danger/30 text-danger p-2 rounded text-sm">{error}</div>}
         </div>
         <div className="flex justify-end gap-2 p-4 border-t border-border text-sm">
           <button type="button" onClick={onClose} disabled={busy} className="px-4 py-2 rounded hover:bg-hover">Cancel</button>
