@@ -232,6 +232,29 @@ test.describe('environment selector UX', () => {
     await expect(page.getByTestId('tab-environments')).toHaveAttribute('aria-selected', 'true');
   });
 
+  for (const [label, size] of [['desktop', { width: 1280, height: 800 }], ['mobile', { width: 390, height: 844 }]] as const) {
+    test(`UI-LISTBOX-FOCUS: Enter opens the env picker with the search focused, type + Enter selects (${label})`, async ({ page }) => {
+      await registerUser(page, `envfocus${label}`);
+      await page.getByTestId('tab-environments').click();
+      for (const name of ['Alpha', 'Production']) {
+        await page.getByTestId('new-env-btn').click();
+        await page.getByTestId('prompt-input').fill(name);
+        await page.getByTestId('prompt-input').press('Enter');
+        await expect(page.getByTestId(`env-node-${name}`)).toBeVisible();
+      }
+      await page.setViewportSize(size);
+      const select = page.getByTestId('env-select');
+      await select.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('env-select-search')).toBeFocused();
+      await page.keyboard.type('prod');
+      await expect(page.getByRole('option')).toHaveCount(1);
+      await page.keyboard.press('Enter');
+      await expect(select).toHaveText('Production');
+      await expect(select).toBeFocused();
+    });
+  }
+
   test('UI-LISTBOX: on mobile the env picker opens as a bottom sheet', async ({ page }) => {
     await registerUser(page, 'envsheet');
     await page.setViewportSize({ width: 390, height: 844 });

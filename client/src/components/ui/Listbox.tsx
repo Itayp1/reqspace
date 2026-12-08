@@ -70,6 +70,7 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
 
   const close = useCallback((refocus = true) => {
     setOpen(false);
+    setPos(null);
     setQuery('');
     if (refocus) btnRef.current?.focus();
   }, []);
@@ -118,12 +119,18 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
     return () => document.removeEventListener('mousedown', away);
   }, [open, asSheet, close]);
 
-  // Move focus into the popup on open: the filter box on desktop, the list itself in the sheet or when there is no filter.
+  // Move focus into the popup once it is visible: the filter box (except on touch, where it would raise the keyboard),
+  // else the list. A hidden (not yet positioned) popup cannot take focus, hence the `pos` dependency.
+  const ready = open && (asSheet || pos !== null);
   useEffect(() => {
-    if (!open) return;
-    if (searchable && !asSheet) searchRef.current?.focus();
-    else if (asSheet) listRef.current?.focus();
-  }, [open, searchable, asSheet]);
+    if (!ready) return;
+    const touch = window.matchMedia?.('(pointer: coarse)').matches;
+    const id = requestAnimationFrame(() => {
+      if (searchable && !touch) searchRef.current?.focus();
+      else if (asSheet) listRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [ready, searchable, asSheet]);
 
   useEffect(() => { setActive(a => Math.min(a, Math.max(0, shown.length - 1))); }, [shown.length]);
   useEffect(() => {
