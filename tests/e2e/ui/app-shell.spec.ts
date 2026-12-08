@@ -72,3 +72,16 @@ test('UI-P0-4: mobile toast is at the bottom and neutral', async ({ page }) => {
   const bg = await toast.evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(bg).not.toBe('rgb(22, 163, 74)');
 });
+
+// [UI-Q8] identical toasts are deduped: saving twice shows a single toast.
+test('[UI-Q8] saving twice shows one toast', async ({ page }) => {
+  await registerUser(page, 'uiq8');
+  await page.getByTestId('workspace-settings-btn').click();
+  await expect(page.getByText('Loading details…')).toBeHidden();
+  await page.getByLabel('Workspace Name').fill('Dedupe WS');
+  await page.keyboard.press('Control+s');
+  await expect(page.getByTestId('toast-success').first()).toBeVisible();
+  await page.keyboard.press('Control+s');
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId('toast-success')).toHaveCount(1);
+});
