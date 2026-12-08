@@ -1,5 +1,5 @@
 import { test, expect, API_URL, request as playwrightRequest, registerApi } from '../fixtures';
-import { registerUser, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed } from '../helpers';
+import { registerUser, createCollectionUi, openNodeMenu, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed } from '../helpers';
 import { makeUser, makeWorkspace, members, openSettingsTab, PASSWORD, newCtx, createLink } from './invite-helpers';
 test.describe('email validation, owner role, revoke', () => {
   // 4xx answers (409 last owner, 400) are the point of several tests; the browser reports 401/403 as failed API calls.
@@ -23,7 +23,47 @@ test.describe('email validation, owner role, revoke', () => {
     await expect(err).toBeHidden();
     await page.getByTestId('workspace-invite-btn').click();
     await expect(page.getByTestId('invite-email').filter({ hasText: email })).toBeVisible();
-    await expect(page.getByTestId('invite-row')).toContainText('Viewer · pending');
+    await expect(page.getByTestId('invite-row')).toContainText(/Viewer.*Pending, joins on first sign-in/);
+  });
+
+  test('[UI-Q3] sharing lands on Members: labelled Share button and "Share with people…" in the collection menu', async ({ page }) => {
+    await registerUser(page, 'q3share');
+    await page.getByTestId('workspace-share-btn').click();
+    await expect(page.getByTestId('workspace-members-tab')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('members-access-note')).toContainText('everything in this workspace');
+    await page.getByTestId('close-workspace-modal').click();
+
+    await createCollectionUi(page, 'Shared Col');
+    await openNodeMenu(page, 'Shared Col');
+    await expect(page.getByTestId('action-menu-public-view-link')).toBeVisible();
+    await page.getByTestId('action-menu-share-with-people').click();
+    await expect(page.getByTestId('workspace-members-tab')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('[UI-Q4] Members: separate "Invite people" block, inline role select, owner badge, pending badge, mobile cards', async ({ page }) => {
+    await registerUser(page, 'q4members');
+    await openSettingsTab(page, 'workspace-members-tab');
+    await expect(page.getByRole('heading', { name: 'Invite people' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Members \(\d+\)$/ })).toBeVisible();
+    await expect(page.getByTestId('invite-role-help')).toContainText('Owner: manage members');
+    await expect(page.getByText('They join the next time they sign in')).toHaveCount(0);
+    // The only member is the owner: a badge, no control.
+    await expect(page.getByTestId('member-role-text')).toHaveText('Owner');
+    await expect(page.getByTestId('member-role-select')).toHaveCount(0);
+    // Invite and member role controls look different: bordered vs borderless.
+    const email = `q4_${Date.now()}@example.com`;
+    await page.getByTestId('user-autocomplete-input').fill(email);
+    await page.getByTestId('workspace-invite-btn').click();
+    await expect(page.getByTestId('invite-row')).toContainText('Pending, joins on first sign-in');
+    const inviteBorder = await page.getByTestId('workspace-invite-role').evaluate(el => getComputedStyle(el).borderTopColor);
+    expect(inviteBorder).not.toBe('rgba(0, 0, 0, 0)');
+    // Mobile: tabs scroll (one row), "Activity" label, every row's controls visible without horizontal scroll.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId('workspace-activity-tab')).toHaveText('Activity');
+    const dlg = page.getByRole('dialog', { name: 'Workspace settings' });
+    const sw = await dlg.evaluate(el => [el.scrollWidth, el.clientWidth]);
+    expect(sw[0]).toBeLessThanOrEqual(sw[1]);
+    await expect(page.getByTestId('invite-cancel-btn')).toBeInViewport();
   });
 
   test('server rejects a malformed email with 400', async () => {

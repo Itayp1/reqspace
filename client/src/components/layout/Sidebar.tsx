@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
-import { ShieldCheck, Settings2, FolderOpen, Clock, DownloadCloud, SlidersHorizontal, LogOut, ChevronsLeft } from 'lucide-react';
+import { ShieldCheck, Settings2, FolderOpen, Clock, DownloadCloud, SlidersHorizontal, LogOut, ChevronsLeft, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CollectionExplorer from '../collection/CollectionExplorer';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
@@ -13,10 +13,18 @@ import { WorkspacePicker } from '../common/WorkspacePicker';
 import { JoinWithLinkModal } from '../workspace/JoinWithLinkModal';
 import { useToastStore } from '../../store/toastStore';
 import { Tabs } from '../ui/Tabs';
+import { Button } from '../ui/Button';
 
 export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { activeWorkspace, workspaces, setActiveWorkspace, user } = useAuthStore();
   const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
+  const [wsModalTab, setWsModalTab] = useState<'general' | 'members'>('general');
+  const openWsModal = (tab: 'general' | 'members') => { setWsModalTab(tab); setShowWorkspaceModal(true); };
+  useEffect(() => {
+    const f = () => openWsModal('members');
+    window.addEventListener('open-workspace-members', f);
+    return () => window.removeEventListener('open-workspace-members', f);
+  }, []);
   const [showImportModal, setShowImportModal] = useState(false);
   const [creatingWs, setCreatingWs] = useState(false);
   const [joiningByLink, setJoiningByLink] = useState(false);
@@ -111,9 +119,12 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
         </button>
+        <Button variant="secondary" data-testid="workspace-share-btn" onClick={() => openWsModal('members')} title="Share this workspace with people" className="shrink-0">
+          <Users className="w-4 h-4" aria-hidden="true" /> Share
+        </Button>
         <button 
           data-testid="workspace-settings-btn"
-          onClick={() => setShowWorkspaceModal(true)}
+          onClick={() => openWsModal('general')}
           className="p-2 bg-background border border-border rounded hover:bg-border text-text-muted transition flex-shrink-0"
           title="Workspace settings"
           aria-label="Workspace settings"
@@ -183,7 +194,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       </div>
 
       {joiningByLink && <JoinWithLinkModal onClose={() => setJoiningByLink(false)} />}
-      {showWorkspaceModal && <WorkspaceSettingsModal onClose={() => setShowWorkspaceModal(false)} />}
+      {showWorkspaceModal && <WorkspaceSettingsModal initialTab={wsModalTab} onClose={() => setShowWorkspaceModal(false)} />}
       {showImportModal && <ImportModal initialFiles={droppedFiles} onClose={() => { setShowImportModal(false); setDroppedFiles(undefined); }} />}
     </nav>
   );

@@ -120,7 +120,7 @@ const ActionMenu = ({
             {opt.separator && idx > 0 && <div role="separator" data-testid="action-menu-separator" className="my-1 border-t border-border" />}
             <button
               role="menuitem"
-              data-testid={`action-menu-${opt.label.replace(/\s+/g, '-').toLowerCase()}`}
+              data-testid={`action-menu-${opt.label.replace(/…$/, '').replace(/\s+/g, '-').toLowerCase()}`}
               className={`w-full text-left px-3 py-2 text-sm whitespace-nowrap truncate cursor-pointer hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${opt.danger ? 'text-red-600 dark:text-red-400' : 'text-text'}`}
               onClick={(e) => {
                 e.stopPropagation();
@@ -214,6 +214,9 @@ const useCanEdit = () => {
   const isSuperAdmin = useAuthStore(s => s.user?.isSuperAdmin);
   return !activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || !!isSuperAdmin;
 };
+
+/** Opens Workspace settings on Members: sharing is per workspace, not per folder. */
+const openMembers = () => window.dispatchEvent(new CustomEvent('open-workspace-members'));
 
 const forRole = <T extends { label: string }>(canEdit: boolean, options: T[]) =>
   canEdit ? options : options.filter(o => !EDITOR_ONLY_ACTIONS.has(o.label));
@@ -477,6 +480,7 @@ const FolderNodeImpl = ({
       const event = new CustomEvent('edit-group', { detail: { type: 'folder', id: folder._id, name: folder.name } });
       window.dispatchEvent(event);
     }},
+    { label: 'Share with people…', onClick: openMembers },
     { label: 'Duplicate', onClick: () => onDuplicate('folder', folder._id) },
     { label: 'Delete', onClick: () => onDelete('folder', folder._id, folder.name), danger: true, separator: true },
   ]);
@@ -735,7 +739,8 @@ const CollectionNodeImpl = ({
       const event = new CustomEvent('run-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
-    { label: 'Share via link', onClick: () => {
+    { label: 'Share with people…', onClick: openMembers },
+    { label: 'Public view link…', onClick: () => {
       const event = new CustomEvent('share-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
