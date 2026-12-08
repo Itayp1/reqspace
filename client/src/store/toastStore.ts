@@ -14,14 +14,19 @@ interface ToastState {
   removeToast: (id: string) => void;
 }
 
-export const useToastStore = create<ToastState>((set) => ({
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export const useToastStore = create<ToastState>((set, get) => ({
   toasts: [],
   addToast: (type, message) => {
-    const id = crypto.randomUUID();
-    set((state) => ({ toasts: [...state.toasts, { id, type, message }] }));
-    setTimeout(() => {
+    // Identical toast already showing: refresh its timer instead of stacking a duplicate.
+    const dup = get().toasts.find((t) => t.type === type && t.message === message);
+    if (dup) clearTimeout(timers.get(dup.id));
+    const id = dup ? dup.id : crypto.randomUUID();
+    if (!dup) set((state) => ({ toasts: [...state.toasts, { id, type, message }] }));
+    timers.set(id, setTimeout(() => {
       set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
-    }, 5000); // 5 seconds duration
+    }, 5000)); // 5 seconds duration
   },
   removeToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
 }));

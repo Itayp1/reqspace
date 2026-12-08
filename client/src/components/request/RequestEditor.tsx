@@ -30,6 +30,13 @@ export function RequestEditor() {
   const canEdit = useAuthStore((s) => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
 
   if (!activeRequest) {
+    if (!canEdit) {
+      return (
+        <div className="flex-1 flex flex-col items-center justify-center bg-background text-text-muted p-8 h-full">
+          <p data-testid="viewer-empty-hint" className="text-sm">Select a request from the sidebar to view it</p>
+        </div>
+      );
+    }
     return (
       <div className="flex-1 flex flex-col items-center justify-center bg-background text-text-muted p-8 h-full">
         <p className="mb-4 text-sm">Select a request from the sidebar or start fresh</p>
