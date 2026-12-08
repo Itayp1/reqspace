@@ -1,10 +1,36 @@
 import request from 'supertest';
 import { app } from '../index';
+import express from 'express';
 import { SqlFpError } from '../db/sql-models';
+import { rateLimit } from '../middleware/rateLimit';
 
 jest.mock('../db/sql-models', () => {
   const actual = jest.requireActual('../db/sql-models');
   return { ...actual, SqlFpError: { create: jest.fn().mockResolvedValue({}) } };
+});
+
+// Fake ioredis: records instances so tests can drive 'ready' / 'error' and see which store counted.
+jest.mock('ioredis', () => {
+  const instances: any[] = [];
+  class Redis {
+    handlers: Record<string, Array<(...a: any[]) => void>> = {};
+    counts = new Map<string, number>();
+    failing = false;
+    incr = jest.fn(async (k: string) => {
+      if (this.failing) throw new Error('ECONNRESET');
+      const n = (this.counts.get(k) ?? 0) + 1;
+      this.counts.set(k, n);
+      return n;
+    });
+    pexpire = jest.fn(async () => 1);
+    pttl = jest.fn(async () => 30000);
+    disconnect = jest.fn();
+    constructor(public arg?: any) { instances.push(this); }
+    on(ev: string, fn: (...a: any[]) => void) { (this.handlers[ev] ||= []).push(fn); return this; }
+    removeAllListeners() { this.handlers = {}; return this; }
+    fire(ev: string, ...a: any[]) { (this.handlers[ev] || []).forEach(f => f(...a)); }
+  }
+  return { Redis, __instances: instances };
 });
 
 const create = SqlFpError.create as unknown as jest.Mock;
@@ -72,5 +98,61 @@ describe('POST /api/errors', () => {
       last = res.status;
     }
     expect(last).toBe(429);
+  });
+});
+
+describe('rate limiter store', () => {
+  const instances: any[] = require('ioredis').__instances;
+  const makeApp = () => {
+    const a = express();
+    a.use(rateLimit({ windowMs: 60_000, max: 2, message: 'store-test' }), (_req, res) => { res.sendStatus(200); });
+    return a;
+  };
+  let dbNo = 0; // a new URL per test = a new Redis config, so each test gets a fresh client
+  const hit = async (a: express.Express) => (await request(a).get('/')).status;
+
+  beforeEach(() => { instances.length = 0; delete process.env.REDIS_URL; });
+  afterAll(() => { delete process.env.REDIS_URL; });
+
+  it('counts in memory when Redis is not configured', async () => {
+    const a = makeApp();
+    expect([await hit(a), await hit(a), await hit(a)]).toEqual([200, 200, 429]);
+    expect(instances).toHaveLength(0);
+  });
+
+  it('moves to Redis live once REDIS_URL appears and the connection is ready', async () => {
+    const a = makeApp();
+    expect(await hit(a)).toBe(200); // memory
+    process.env.REDIS_URL = `redis://redis:6379/${++dbNo}`;
+    expect(await hit(a)).toBe(200); // client created but not ready yet: still memory
+    expect(instances).toHaveLength(1);
+    instances[instances.length - 1].fire('ready');
+    expect([await hit(a), await hit(a), await hit(a)]).toEqual([200, 200, 429]); // fresh Redis counter
+    expect(instances[instances.length - 1].incr).toHaveBeenCalledTimes(3);
+  });
+
+  it('falls back to memory when Redis errors, and logs only once', async () => {
+    process.env.REDIS_URL = `redis://redis:6379/${++dbNo}`;
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const a = makeApp();
+    await hit(a); // memory 1, creates the client
+    instances[instances.length - 1].fire('ready');
+    instances[instances.length - 1].failing = true;
+    expect(await hit(a)).toBe(200); // Redis throws -> memory 2, request still served
+    instances[instances.length - 1].fire('error', new Error('boom'));
+    expect(await hit(a)).toBe(429); // memory 3
+    expect(warn.mock.calls.filter(c => String(c[0]).includes('Rate limit store'))).toHaveLength(1);
+    warn.mockRestore();
+  });
+
+  it('goes back to memory when Redis is no longer configured', async () => {
+    process.env.REDIS_URL = `redis://redis:6379/${++dbNo}`;
+    const a = makeApp();
+    await hit(a);
+    instances[instances.length - 1].fire('ready');
+    delete process.env.REDIS_URL;
+    expect(await hit(a)).toBe(200);
+    expect(instances[instances.length - 1].disconnect).toHaveBeenCalled();
+    expect(instances[instances.length - 1].incr).not.toHaveBeenCalled();
   });
 });
