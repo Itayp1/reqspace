@@ -1,7 +1,8 @@
 import { decodeCursor, encodeCursor, getCursorWhere } from '../utils/pagination';
 import { Op } from 'sequelize';
 import crypto from 'crypto';
-import { SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink } from '../db/sql-models';
+import { SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember } from '../db/sql-models';
+import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { UserRepository } from './UserRepository';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -65,14 +66,19 @@ export const WorkspaceRepository = {
   async create(data: { name: string; description?: string; ownerId: string; isPublic?: boolean; isPersonal?: boolean }): Promise<IWorkspaceRecord> {
     const id = uuidv4();
     const members: IWorkspaceMemberRecord[] = [{ userId: data.ownerId, role: 'owner', joinedAt: new Date() }];
-    const w = await SqlWorkspace.create({
-      id,
-      name: data.name,
-      description: data.description || '',
-      ownerId: data.ownerId,
-      members: JSON.stringify(members),
-      isPublic: data.isPublic ?? false,
-      isPersonal: data.isPersonal ?? false,
+    // JSON column and workspace_members are written together (SCALE-3 dual write).
+    const w = await SqlWorkspace.sequelize!.transaction(async (transaction) => {
+      const row = await SqlWorkspace.create({
+        id,
+        name: data.name,
+        description: data.description || '',
+        ownerId: data.ownerId,
+        members: JSON.stringify(members),
+        isPublic: data.isPublic ?? false,
+        isPersonal: data.isPersonal ?? false,
+      }, { transaction });
+      await writeWorkspaceMembers(id, members, transaction);
+      return row;
     });
     return sqlToRecord(w);
   },
@@ -88,7 +94,10 @@ export const WorkspaceRepository = {
   async update(id: string, data: Partial<{ name: string; description: string; isPublic: boolean; members: IWorkspaceMemberRecord[] }>): Promise<IWorkspaceRecord | null> {
     const patch: any = { ...data };
     if (data.members) patch.members = JSON.stringify(data.members);
-    await SqlWorkspace.update(patch, { where: { id } });
+    await SqlWorkspace.sequelize!.transaction(async (transaction) => {
+      await SqlWorkspace.update(patch, { where: { id }, transaction });
+      if (data.members) await writeWorkspaceMembers(id, data.members, transaction);
+    });
     return this.findById(id);
   },
 
@@ -187,7 +196,10 @@ export const WorkspaceRepository = {
   },
 
   async delete(id: string): Promise<void> {
-    await SqlWorkspace.destroy({ where: { id } });
+    await SqlWorkspace.sequelize!.transaction(async (transaction) => {
+      await SqlWorkspaceMember.destroy({ where: { workspaceId: id }, transaction });
+      await SqlWorkspace.destroy({ where: { id }, transaction });
+    });
   },
 
   async list(options?: { limit?: number, cursor?: string }): Promise<{ items: IWorkspaceRecord[], nextCursor: string | null }> {

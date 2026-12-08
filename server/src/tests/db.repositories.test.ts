@@ -172,6 +172,51 @@ describe('WorkspaceRepository (SQL)', () => {
   });
 });
 
+describe('WorkspaceRepository dual write (SCALE-3b)', () => {
+  const { SqlWorkspace, SqlWorkspaceMember } = require('../db/sql-models');
+  const owner = uuidv4(), u2 = uuidv4(), u3 = uuidv4();
+  // The table must say exactly what the JSON column says.
+  const expectInSync = async (id: string) => {
+    const json = JSON.parse((await SqlWorkspace.findByPk(id)).members) as Array<{ userId: string; role: string }>;
+    const rows = await SqlWorkspaceMember.findAll({ where: { workspaceId: id }, raw: true }) as Array<{ userId: string; role: string }>;
+    const norm = (l: Array<{ userId: string; role: string }>) => l.map(m => `${m.userId}:${m.role}`).sort();
+    expect(norm(rows)).toEqual(norm(json));
+    return rows.length;
+  };
+
+  it('keeps the table equal to the JSON after create, add, role change, remove and delete', async () => {
+    const w = await WorkspaceRepository.create({ name: 'Dual', ownerId: owner });
+    expect(await expectInSync(w.id)).toBe(1);
+
+    await WorkspaceRepository.addMember(w.id, u2, 'viewer', owner);
+    await WorkspaceRepository.addMember(w.id, u2, 'owner', owner); // already a member: no change
+    expect(await expectInSync(w.id)).toBe(2);
+
+    const cur = await WorkspaceRepository.findById(w.id);
+    await WorkspaceRepository.update(w.id, { members: cur!.members.map(m => (m.userId === u2 ? { ...m, role: 'editor' } : m)) });
+    await expectInSync(w.id);
+    expect((await SqlWorkspaceMember.findOne({ where: { workspaceId: w.id, userId: u2 } })).role).toBe('editor');
+
+    await WorkspaceRepository.upsertInvite(w.id, 'x@example.com', 'viewer', owner);
+    await WorkspaceRepository.update(w.id, { name: 'Renamed' }); // no members key: rows untouched
+    expect(await expectInSync(w.id)).toBe(2);
+
+    const after = await WorkspaceRepository.findById(w.id);
+    await WorkspaceRepository.update(w.id, { members: after!.members.filter(m => m.userId !== u2) });
+    expect(await expectInSync(w.id)).toBe(1);
+
+    await WorkspaceRepository.delete(w.id);
+    expect(await SqlWorkspaceMember.count({ where: { workspaceId: w.id } })).toBe(0);
+  });
+
+  it('rolls the table back with the JSON when the write fails', async () => {
+    const w = await WorkspaceRepository.create({ name: 'Atomic', ownerId: owner });
+    await expect(WorkspaceRepository.update(w.id, { members: [{ userId: owner, role: 'owner', joinedAt: new Date() }, { userId: u3, role: 'editor', joinedAt: new Date() }], name: null as any }))
+      .rejects.toBeTruthy(); // name is NOT NULL: the JSON update fails, so the new row must not appear
+    expect(await expectInSync(w.id)).toBe(1);
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // CollectionRepository
 // ─────────────────────────────────────────────────────────────────────────────

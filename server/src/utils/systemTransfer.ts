@@ -3,10 +3,11 @@ import zlib from 'zlib';
 import { promisify } from 'util';
 import { Model, ModelStatic, Transaction, fn, col } from 'sequelize';
 import {
-  SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlGlobalEnvironment,
+  SqlUser, SqlWorkspace, SqlWorkspaceMember, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlGlobalEnvironment,
   SqlLocalVariable, SqlUserProfileVariable, SqlSharedLink, SqlCollectionFork, SqlForkItemHash, SqlHistory, SqlAccessToken,
 } from '../db/sql-models';
 import { getSequelize } from '../db/sequelize';
+import { rebuildWorkspaceMembers } from '../db/workspaceMembersSync';
 import { SystemConfigRepository, sealSecret } from '../repositories/SystemConfigRepository';
 import { open } from './cryptoBox';
 import { openRowSecrets } from './fieldSecrets';
@@ -162,6 +163,7 @@ export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'rep
 
     if (opts.mode === 'replace') {
       for (const [, model] of [...TABLES].reverse()) await model.destroy({ where: {}, transaction: t });
+      await SqlWorkspaceMember.destroy({ where: {}, transaction: t });
       // tokens are not in the dump: a restore must not leave tokens minted after the backup alive
       await SqlAccessToken.destroy({ where: {}, transaction: t });
     } else {
@@ -198,6 +200,8 @@ export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'rep
       inserted[name] = n;
       if (opts.mode === 'merge') skipped[name] = (skipped[name] ?? 0) + Math.max(0, rows.length - n);
     }
+    // The file carries only the JSON members; the table is rebuilt from it (also repairs merged-in duplicates).
+    await rebuildWorkspaceMembers({ workspaceIds: tables.workspaces.map(w => w.id), transaction: t });
     await t.commit();
   } catch (err) {
     await t.rollback();

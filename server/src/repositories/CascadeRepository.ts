@@ -14,6 +14,7 @@ import {
   SqlCollectionFork,
   SqlForkItemHash,
   SqlWorkspace,
+  SqlWorkspaceMember,
 } from '../db/sql-models';
 
 /**
@@ -114,6 +115,7 @@ export const CascadeRepository = {
       if (user) await SqlUser.update({ historyUsedBytes: Math.max(0, Number(user.historyUsedBytes) - bytes) }, { where: { id: u.userId }, transaction });
     }
     await SqlHistory.destroy({ where: { workspaceId }, transaction });
+    await SqlWorkspaceMember.destroy({ where: { workspaceId }, transaction });
     await SqlWorkspace.destroy({ where: { id: workspaceId }, transaction });
   },
 };

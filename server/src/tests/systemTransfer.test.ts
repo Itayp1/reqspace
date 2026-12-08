@@ -13,7 +13,7 @@ jest.mock('../db/sequelize', () => {
 jest.mock('../db/connect', () => ({ connectDb: jest.fn() }));
 
 import {
-  initSqlModels, SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlAccessToken,
+  initSqlModels, SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlAccessToken, SqlWorkspaceMember,
 } from '../db/sql-models';
 import { buildDump, encryptDump, decryptDump, previewImport, applyImport, TransferError } from '../utils/systemTransfer';
 import { open } from '../utils/cryptoBox';
@@ -65,6 +65,10 @@ describe('system transfer', () => {
     const imported = await SqlWorkspace.findOne({ where: { id: dump.tables.workspaces[0].id } });
     expect(imported?.ownerId).toBe(ids.bob);
     expect(imported?.isPersonal).toBe(false);
+    // The backup file has no members table: rows are rebuilt from the JSON of the imported workspace.
+    const rows = await SqlWorkspaceMember.findAll({ where: { workspaceId: imported!.id }, raw: true });
+    expect(rows.map((r: any) => `${r.userId}:${r.role}`)).toEqual(JSON.parse(imported!.members).map((m: any) => `${m.userId}:${m.role}`));
+    expect(rows).toHaveLength(1);
   });
 
   it('replace restores everything into an emptied database', async () => {
@@ -78,6 +82,10 @@ describe('system transfer', () => {
     expect(JSON.parse(env!.variables)[0].currentValue).toBe('secret-v');
     const bob = await SqlUser.findByPk(ids.bob);
     expect(open(JSON.parse(bob!.clientCertificates)[0].passphrase)).toBe('PASS');
+    const rows = await SqlWorkspaceMember.findAll({ raw: true });
+    const fromJson = (await SqlWorkspace.findAll()).flatMap(w => JSON.parse(w.members).map((m: any) => `${w.id}:${m.userId}:${m.role}`));
+    expect(fromJson.length).toBeGreaterThan(0);
+    expect(rows.map((r: any) => `${r.workspaceId}:${r.userId}:${r.role}`).sort()).toEqual(fromJson.sort());
   });
 
   it('[SEC-TOKEN-RESTORE] replace revokes every access token: tokens minted after the backup do not survive a restore', async () => {

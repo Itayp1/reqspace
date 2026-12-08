@@ -18,6 +18,7 @@ import {
 } from '../db/sql-models';
 import { getSequelize } from '../db/sequelize';
 import { CascadeRepository } from './CascadeRepository';
+import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 
 /**
  * Deleting a user account. `planUserDeletion` decides what happens to every
@@ -209,6 +210,7 @@ async function reassignWorkspace(workspaceId: string, userId: string, newOwnerId
     isPersonal: false,
     ...(w.isPersonal && w.description === 'Personal workspace' ? { description: '' } : {}),
   }, { transaction });
+  await writeWorkspaceMembers(workspaceId, next, transaction);
 }
 
 /** Removes the per-collection and per-folder role entries of `userIds` inside a workspace. */
@@ -299,6 +301,7 @@ export async function deleteUserAccount(userId: string, adminId: string, choices
       const row = (await SqlWorkspace.findByPk(w._id, { transaction }))!;
       const members = (parseJsonArray(row.members) as Member[]).filter(m => String(m.userId) !== userId);
       await row.update({ members: JSON.stringify(members) }, { transaction });
+      await writeWorkspaceMembers(w._id, members, transaction);
       await dropItemRoles(w._id, [userId], transaction);
       result.membershipsRemoved.push(w._id);
     }
