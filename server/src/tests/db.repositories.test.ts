@@ -447,6 +447,69 @@ describe('AuditLogRepository (SQL)', () => {
     expect(logs.length).toBe(3);
     expect(logs[0].action).toBe('a4');
   });
+
+  describe('retention (SCALE-4b)', () => {
+    const ageRows = async (userId: string, days: number) => {
+      const { SqlAuditLog } = await import('../db/sql-models');
+      await SqlAuditLog.update({ createdAt: new Date(Date.now() - days * 86_400_000) } as any, { where: { userId }, silent: true });
+    };
+
+    it('deletes only rows older than the cutoff, across several batches', async () => {
+      const oldUser = uuidv4();
+      const freshUser = uuidv4();
+      for (let i = 0; i < 5; i++) await AuditLogRepository.log({ userId: oldUser, action: 'old' });
+      await ageRows(oldUser, 400);
+      await AuditLogRepository.log({ userId: freshUser, action: 'fresh' });
+
+      const deleted = await AuditLogRepository.purgeOlderThan(365, 2);
+      expect(deleted).toBeGreaterThanOrEqual(5);
+      expect(await AuditLogRepository.count({ userId: oldUser })).toBe(0);
+      expect(await AuditLogRepository.count({ userId: freshUser })).toBe(1);
+    });
+
+    it('keeps everything when days is 0', async () => {
+      const userId = uuidv4();
+      await AuditLogRepository.log({ userId, action: 'ancient' });
+      await ageRows(userId, 5000);
+      expect(await AuditLogRepository.purgeOlderThan(0)).toBe(0);
+      expect(await AuditLogRepository.count({ userId })).toBe(1);
+    });
+
+    it('does nothing while another process holds the lock', async () => {
+      const userId = uuidv4();
+      await AuditLogRepository.log({ userId, action: 'old' });
+      await ageRows(userId, 400);
+      const { getSequelize } = await import('../db/sequelize');
+      const sq = getSequelize();
+      await sq.query('CREATE TABLE IF NOT EXISTS reqspace_migration_lock (id INTEGER PRIMARY KEY, locked_at BIGINT NOT NULL)');
+      await sq.query('INSERT INTO reqspace_migration_lock (id, locked_at) VALUES (2, :now)', { replacements: { now: Date.now() } });
+      try {
+        expect(await AuditLogRepository.purgeOlderThan(365)).toBe(0);
+        expect(await AuditLogRepository.count({ userId })).toBe(1);
+      } finally {
+        await sq.query('DELETE FROM reqspace_migration_lock WHERE id = 2');
+      }
+      expect(await AuditLogRepository.purgeOlderThan(365)).toBeGreaterThanOrEqual(1);
+    });
+
+    it('reads AUDIT_RETENTION_DAYS (default 365, 0 keeps forever, junk falls back)', () => {
+      const prev = process.env.AUDIT_RETENTION_DAYS;
+      try {
+        delete process.env.AUDIT_RETENTION_DAYS;
+        expect(AuditLogRepository.retentionDays()).toBe(365);
+        process.env.AUDIT_RETENTION_DAYS = '0';
+        expect(AuditLogRepository.retentionDays()).toBe(0);
+        process.env.AUDIT_RETENTION_DAYS = '30';
+        expect(AuditLogRepository.retentionDays()).toBe(30);
+        process.env.AUDIT_RETENTION_DAYS = 'abc';
+        expect(AuditLogRepository.retentionDays()).toBe(365);
+        process.env.AUDIT_RETENTION_DAYS = '-5';
+        expect(AuditLogRepository.retentionDays()).toBe(365);
+      } finally {
+        if (prev === undefined) delete process.env.AUDIT_RETENTION_DAYS; else process.env.AUDIT_RETENTION_DAYS = prev;
+      }
+    });
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
