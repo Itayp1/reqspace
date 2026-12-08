@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed } from '../helpers';
+import { pickOption, registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed } from '../helpers';
 import { mockServer, scene, envVar } from '../scene';
 
 test.describe('Environments Operations', () => {
@@ -54,10 +54,10 @@ test.describe('Environments Operations', () => {
     await page.getByTestId('env-save-btn').click();
 
     // Select the environment in the top bar dropdown
-    await page.getByTestId('env-select').selectOption({ label: 'Staging' });
+    await pickOption(page, 'env-select', 'Staging');
 
     // Verify it's selected
-    await expect(page.getByTestId('env-select')).toHaveValue(/^[a-zA-Z0-9-]+$/); // UUID
+    await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', /^[a-zA-Z0-9-]+$/); // UUID
 
     // Quick verification: we can create a new request and see if the variable resolves, or just assert the select was successful.
     // Let's create a request and type {{baseUrl}}
@@ -104,7 +104,7 @@ test.describe('Environments Operations', () => {
     await page.getByTestId('env-save-btn').click();
 
     // 4. Select Environment
-    await page.getByTestId('env-select').selectOption({ label: 'Precedence Env' });
+    await pickOption(page, 'env-select', 'Precedence Env');
 
     // 4.5. Test Precedence by sending a request
     await page.getByTestId('new-tab-btn').click();
@@ -190,10 +190,57 @@ test.describe('environment selector UX', () => {
     await expect(page.getByTestId('env-save-btn')).toBeVisible();
     await expect(page.getByTestId('env-active-select')).toHaveCount(0);
     const select = page.getByTestId('env-select');
-    await select.selectOption({ label: 'EnvA' });
-    await expect(select.locator('option:checked')).toHaveText('EnvA');
-    await select.selectOption({ label: 'EnvB' });
-    await expect(select.locator('option:checked')).toHaveText('EnvB');
+    await pickOption(page, select, 'EnvA');
+    await expect(select).toHaveText('EnvA');
+    await pickOption(page, select, 'EnvB');
+    await expect(select).toHaveText('EnvB');
+  });
+
+  test('UI-LISTBOX: the env picker filters, supports the keyboard and links to Manage environments', async ({ page }) => {
+    await registerUser(page, 'envlb');
+    await page.getByTestId('tab-environments').click();
+    for (const name of ['Alpha', 'Beta']) {
+      await page.getByTestId('new-env-btn').click();
+      await page.getByTestId('prompt-input').fill(name);
+      await page.getByTestId('prompt-input').press('Enter');
+      await expect(page.getByTestId(`env-node-${name}`)).toBeVisible();
+    }
+    const select = page.getByTestId('env-select');
+    await select.click();
+    await expect(select).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('listbox')).toBeVisible();
+    await page.getByTestId('env-select-search').fill('bet');
+    await expect(page.getByRole('option')).toHaveCount(1);
+    await page.keyboard.press('Enter');
+    await expect(select).toHaveText('Beta');
+    await select.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('listbox')).toBeVisible();
+    await page.getByTestId('env-select-search').fill('');
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Enter');
+    await expect(select).toHaveText('No environment');
+    await select.click();
+    await page.mouse.click(5, 300); // outside
+    await expect(page.getByRole('listbox')).toHaveCount(0);
+    await select.click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('listbox')).toHaveCount(0);
+    await page.getByTestId('tab-collections').click();
+    await select.click();
+    await page.getByTestId('env-manage').click();
+    await expect(page.getByTestId('tab-environments')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('UI-LISTBOX: on mobile the env picker opens as a bottom sheet', async ({ page }) => {
+    await registerUser(page, 'envsheet');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByTestId('env-select').click();
+    const sheet = page.getByTestId('env-select-sheet');
+    await expect(sheet).toBeVisible();
+    await expect.poll(async () => { const b = (await sheet.boundingBox())!; return Math.round(b.y + b.height); }).toBe(844);
+    await page.getByTestId('env-select-option-none').click();
+    await expect(sheet).toHaveCount(0);
   });
 });
 
@@ -212,11 +259,11 @@ test('environment tab: adding a row and never filling it leaves the tab clean', 
 test('[G1.5] the selected environment survives a page reload', async ({ page }) => {
   await mockServer(page);
   await scene(page, {}, [envVar('k', 'v')]);
-  const chosen = await page.getByTestId('env-select').inputValue();
-  expect(chosen).not.toBe('');
+  const chosen = await page.getByTestId('env-select').getAttribute('data-value');
+  expect(chosen).toBeTruthy();
   await page.reload();
   await expect(page.getByTestId('workspace-select')).toBeVisible();
-  await expect(page.getByTestId('env-select')).toHaveValue(chosen);
+  await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', chosen);
 });
 
 test('[G1.6] an unsaved edit in the environment editor is flagged and closing the tab asks first', async ({ page }) => {

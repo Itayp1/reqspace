@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { startNewRequest, selectWorkspace, activeWorkspaceId, registerUser, loginUi, createCollectionUi, addViaMenu } from '../helpers';
+import { pickOption, startNewRequest, selectWorkspace, activeWorkspaceId, registerUser, loginUi, createCollectionUi, addViaMenu } from '../helpers';
 
 /**
  * Request comments had no coverage, and Delete never worked: the server
@@ -122,7 +122,7 @@ test.describe('Request comments', () => {
     await owner.getByTestId('workspace-settings-btn').click();
     await owner.getByTestId('workspace-members-tab').click();
     await owner.getByTestId('user-autocomplete-input').fill(mateEmail);
-    await owner.getByTestId('workspace-invite-role').selectOption('editor');
+    await pickOption(owner, 'workspace-invite-role', { value: 'editor' });
     await owner.getByTestId('workspace-invite-btn').click();
     await expect(owner.getByTestId('invite-email').filter({ hasText: mateEmail })).toBeVisible();
     await owner.getByTestId('close-workspace-modal').click();

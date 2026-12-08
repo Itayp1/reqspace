@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures';
-import { registerUser, apiAs, selectWorkspace, activeWorkspaceId } from '../helpers';
+import { pickOption, registerUser, apiAs, selectWorkspace, activeWorkspaceId } from '../helpers';
 
 test.describe('variable hover tooltip', () => {
   test.use({ viewport: { width: 1800, height: 900 } });
@@ -19,7 +19,7 @@ test.describe('variable hover tooltip', () => {
     await page.reload();
     await page.getByTestId('tab-environments').click();
     await page.getByTestId('env-node-Hover Env').click();
-    await page.getByTestId('env-select').selectOption({ label: 'Hover Env' });
+    await pickOption(page, 'env-select', 'Hover Env');
     await page.getByTestId('tab-collections').click();
     await page.getByTestId('node-Hover Col').click();
     await page.getByTestId('node-Hover Req').click();
@@ -72,7 +72,7 @@ test('right-click on a variable shows its source scope and edits it in that scop
   await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [v('both', 'global-both')] } });
   await page.reload();
   await expect(page.getByTestId('workspace-select')).toBeVisible();
-  await page.getByTestId('env-select').selectOption(env._id);
+  await pickOption(page, 'env-select', { value: env._id });
 
   await page.getByTestId('create-request-btn').click();
   const url = page.getByTestId('request-url-input');
@@ -195,7 +195,7 @@ test.describe('Environment quick look: copy and inline edit', () => {
     // Owner
     await page.reload();
     await expect(page.getByTestId('workspace-select')).toBeVisible();
-    await page.getByTestId('env-select').selectOption(envId);
+    await pickOption(page, 'env-select', { value: envId });
     await page.getByRole('button', { name: 'Environment quick look and edit' }).click();
     await expect(page.getByRole('button', { name: 'Copy api_host value' })).toBeVisible();
     await page.getByRole('button', { name: 'Edit api_host value' }).click();
@@ -213,7 +213,7 @@ test.describe('Environment quick look: copy and inline edit', () => {
     await viewerPage.reload();
     await expect(viewerPage.getByTestId('workspace-select')).toBeVisible();
     await selectWorkspace(viewerPage, wsId);
-    await viewerPage.getByTestId('env-select').selectOption(envId);
+    await pickOption(viewerPage, 'env-select', { value: envId });
     await viewerPage.getByRole('button', { name: 'Environment quick look and edit' }).click();
     await expect(viewerPage.getByRole('button', { name: 'Copy api_host value' })).toBeVisible();
     await expect(viewerPage.getByRole('button', { name: 'Edit api_host value' })).toHaveCount(0);
@@ -257,7 +257,7 @@ test.describe('{{ autocomplete in the URL', () => {
     });
     expect(res.ok(), 'create env').toBeTruthy();
     await page.reload();
-    await page.getByTestId('env-select').selectOption({ label: name });
+    await pickOption(page, 'env-select', name);
     await ensureRequestTab(page);
   }
 

@@ -2,7 +2,7 @@ import { test, expect } from '../fixtures';
 import { type Page } from '@playwright/test';
 import http from 'http';
 import { type AddressInfo } from 'net';
-import { registerUser } from '../helpers';
+import { pickOption, registerUser } from '../helpers';
 
 /**
  * The Load Tester had no coverage. It isn't a perf benchmark — what matters
@@ -175,7 +175,7 @@ test.describe('Load Test report and request resolution', () => {
     });
     expect(res.ok(), 'create env').toBeTruthy();
     await page.reload();
-    await page.getByTestId('env-select').selectOption({ label: name });
+    await pickOption(page, 'env-select', name);
     await ensureRequestTab(page);
   }
 

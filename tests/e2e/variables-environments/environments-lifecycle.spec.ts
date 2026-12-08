@@ -149,7 +149,7 @@ test('QA-73: env created while the Rename prompt is open stays in the list', asy
 // QA-Q5: with no active environment, a newly created one becomes active; an existing active one is kept.
 test('QA-Q5: a new environment becomes active only when none is active', async ({ page }) => {
   await registerUser(page, 'qa5act');
-  await expect(page.getByTestId('env-select')).toHaveValue('');
+  await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', '');
   await page.getByTestId('tab-environments').click();
   for (const name of ['Staging', 'Prod']) {
     await page.getByTestId('new-env-btn').click();
@@ -157,7 +157,7 @@ test('QA-Q5: a new environment becomes active only when none is active', async (
     await page.getByTestId('prompt-submit').click();
     await expect(page.getByTestId(`env-node-${name}`)).toBeVisible();
   }
-  await expect(page.getByTestId('env-select').locator('option:checked')).toHaveText('Staging');
+  await expect(page.getByTestId('env-select')).toHaveText('Staging');
 });
 
 test.describe('Environments API: duplicate names and secrets', () => {

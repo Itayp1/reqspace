@@ -1,6 +1,7 @@
 ﻿import { useEffect, useState, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal } from 'lucide-react';
+import { Listbox } from '../ui/Listbox';
 import { matchesShortcut } from '../../utils/shortcuts';
 import { useEnvironmentStore, type Environment, type EnvironmentVariable } from '../../store/environmentStore';
 import { useExtensionStore } from '../../store/extensionStore';
@@ -228,20 +229,19 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         {/* Unified Environment Selector & Quick Look */}
         <div className="flex items-center gap-1 bg-surface border border-border rounded pl-1 sm:pl-2 relative min-w-0 flex-1 sm:flex-initial" ref={eyeRef}>
           <label htmlFor="env-select" className="hidden lg:inline text-xs text-text-muted font-medium">Env:</label>
-          <select
+          <Listbox
             id="env-select"
             data-testid="env-select"
-            style={{ colorScheme: theme }}
-            className="p-1 text-sm bg-transparent text-text min-w-0 w-full sm:w-auto sm:min-w-[9rem] max-w-[14rem] max-sm:min-h-8 truncate focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded cursor-pointer"
-            value={activeEnvironmentId || ''}
-            onChange={(e) => setActiveEnvironmentId(e.target.value || null)}
             aria-label="Active environment"
-          >
-            <option value="">No environment</option>
-            {environments.map((env) => (
-              <option key={env._id} value={env._id}>{env.name}</option>
-            ))}
-          </select>
+            variant="bare"
+            searchable
+            sheetOnMobile
+            className="text-sm min-w-0 w-full sm:w-auto sm:min-w-[9rem] max-w-[14rem] max-sm:min-h-8"
+            value={activeEnvironmentId || ''}
+            onChange={(v) => setActiveEnvironmentId(v || null)}
+            options={[{ value: '', label: 'No environment' }, ...environments.map((env) => ({ value: env._id, label: env.name }))]}
+            footer={{ label: 'Manage environments…', testId: 'env-manage', onSelect: () => window.dispatchEvent(new Event('reqspace:open-environments')) }}
+          />
 
           <div className="h-4 w-px bg-border my-auto mx-0.5 sm:mx-1 shrink-0" aria-hidden="true" />
 

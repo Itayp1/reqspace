@@ -21,9 +21,11 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const [wsModalTab, setWsModalTab] = useState<'general' | 'members'>('general');
   const openWsModal = (tab: 'general' | 'members') => { setWsModalTab(tab); setShowWorkspaceModal(true); };
   useEffect(() => {
+    const openEnvs = () => setActiveTab('environments');
+    window.addEventListener('reqspace:open-environments', openEnvs);
     const f = () => openWsModal('members');
     window.addEventListener('open-workspace-members', f);
-    return () => window.removeEventListener('open-workspace-members', f);
+    return () => { window.removeEventListener('open-workspace-members', f); window.removeEventListener('reqspace:open-environments', openEnvs); };
   }, []);
   const [showImportModal, setShowImportModal] = useState(false);
   const [creatingWs, setCreatingWs] = useState(false);

@@ -21,8 +21,10 @@ export default function MainLayout() {
   useEffect(() => { setIsSidebarOpen(false); }, [activeTabId]);
   useEffect(() => {
     const close = () => setIsSidebarOpen(false);
+    const open = () => setIsSidebarOpen(true);
     window.addEventListener('reqspace:modal-open', close);
-    return () => window.removeEventListener('reqspace:modal-open', close);
+    window.addEventListener('reqspace:open-environments', open);
+    return () => { window.removeEventListener('reqspace:modal-open', close); window.removeEventListener('reqspace:open-environments', open); };
   }, []);
   useEffect(() => {
     if (!isSidebarOpen) return;

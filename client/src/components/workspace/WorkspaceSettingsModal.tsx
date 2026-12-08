@@ -1,6 +1,6 @@
 import { DialogPanel } from '../ui/Dialog';
 import { Button } from '../ui/Button';
-import { Select } from '../ui/Select';
+import { Listbox } from '../ui/Listbox';
 import { Badge } from '../ui/Badge';
 import { Tabs } from '../ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
@@ -50,6 +50,12 @@ function activityText(log: { action: string; details?: any }) {
   const extra = log.action === 'workspace.member.role_change' && d.oldRole && d.newRole ? ` (${d.oldRole} → ${d.newRole})` : '';
   return { verb, name: typeof name === 'string' ? name : '', extra };
 }
+
+const ROLE_OPTIONS = [
+  { value: 'viewer', label: 'Viewer', description: 'Send requests and comment' },
+  { value: 'editor', label: 'Editor', description: 'Change requests, collections and environments' },
+  { value: 'owner', label: 'Owner', description: 'Manage members and workspace settings' },
+];
 
 export default function WorkspaceSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'members' | 'links' | 'activity' }) {
   const { activeWorkspace, workspaces, setWorkspaces, setActiveWorkspace, user } = useAuthStore();
@@ -339,16 +345,13 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                     </div>
                     <label className="flex items-center gap-1.5 text-text-muted">
                       as
-                      <Select
+                      <Listbox
                         data-testid="workspace-invite-role"
                         aria-label="Role for new member"
                         value={inviteRole}
-                        onChange={e => setInviteRole(e.target.value)}
-                      >
-                        <option value="viewer">Viewer</option>
-                        <option value="editor">Editor</option>
-                        <option value="owner">Owner</option>
-                      </Select>
+                        onChange={setInviteRole}
+                        options={ROLE_OPTIONS}
+                      />
                     </label>
                     <Button data-testid="workspace-invite-btn" type="submit" disabled={!inviteEmail.trim() || inviting} className="h-9">
                       <UserPlus className="w-4 h-4" aria-hidden="true" /> {inviting ? 'Inviting…' : 'Invite'}
@@ -371,14 +374,14 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       {isOwner && (m.role !== 'owner' || ownerCount > 1) ? (
-                        <Select
+                        <Listbox
                           variant="inline"
                           data-testid="member-role-select"
                           aria-label={`Role for ${m.userId?.name || 'member'}`}
                           value={m.role}
-                          onChange={async (e) => {
+                          onChange={async (role) => {
                             try {
-                              await api.put(`/workspaces/${activeWorkspace?._id}/members/${m.userId?._id}`, { role: e.target.value });
+                              await api.put(`/workspaces/${activeWorkspace?._id}/members/${m.userId?._id}`, { role });
                               await refreshMembers();
                             } catch (err: any) {
                               const message = err?.response?.data?.message || 'Failed to update role';
@@ -386,11 +389,8 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                               useToastStore.getState().addToast('error', message);
                             }
                           }}
-                        >
-                          <option value="viewer">Viewer</option>
-                          <option value="editor">Editor</option>
-                          <option value="owner">Owner</option>
-                        </Select>
+                          options={ROLE_OPTIONS}
+                        />
                       ) : m.role === 'owner' ? (
                         <Badge data-testid="member-role-text" tone="info" title="A workspace needs at least one owner">Owner</Badge>
                       ) : (
