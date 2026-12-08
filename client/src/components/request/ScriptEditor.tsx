@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import Editor from '../common/LazyEditor';
 import { useMonacoTheme } from '../../utils/useMonacoTheme';
 
@@ -21,9 +22,17 @@ const SNIPPETS = [
 
 export function ScriptEditor({ value, onChange }: ScriptEditorProps) {
   const monacoTheme = useMonacoTheme();
+  // Monaco keeps its own text; feeding it the store's (a render behind) value on fast typing made it
+  // revert and re-emit, looping into "Maximum update depth exceeded". So Monaco gets a local value that
+  // moves with every keystroke, and the prop only wins when it changed from outside (snippet, tab switch).
+  const [local, setLocal] = useState(value);
+  const emitted = useRef(value);
+  useEffect(() => {
+    if (value !== emitted.current) { emitted.current = value; setLocal(value); }
+  }, [value]);
+  const change = (v: string) => { emitted.current = v; setLocal(v); onChange(v); };
   const insertSnippet = (code: string) => {
-    const newVal = value ? value + '\n' + code : code;
-    onChange(newVal);
+    change(local ? local + '\n' + code : code);
   };
 
   return (
@@ -34,8 +43,8 @@ export function ScriptEditor({ value, onChange }: ScriptEditorProps) {
           language="javascript"
           placeholder="Write JavaScript to run for this request"
           theme={monacoTheme}
-          value={value}
-          onChange={(val) => onChange(val || '')}
+          value={local}
+          onChange={(val) => { if ((val || '') !== local) change(val || ''); }}
           options={{
             minimap: { enabled: false },
             scrollBeyondLastLine: false,

@@ -57,6 +57,20 @@ test.describe('Response & Code Gen', () => {
     await expect(page.getByTestId('response-pane')).toBeHidden();
   });
 
+  test('REQ-UPDATE-LOOP: typing in the Tests script editor does not trigger "Maximum update depth exceeded"', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    page.on('pageerror', e => errors.push(e.message));
+    await registerUser(page, 'updloop');
+    await page.getByTestId('create-request-btn').click();
+    await page.getByTestId('req-tab-tests').click();
+    await page.locator('[data-testid="monaco-editor-container"] .monaco-editor').first().click();
+    await page.keyboard.type('pm.test("Status 200", () => { pm.expect(pm.response.code).to.equal(200); });');
+    await expect(page.locator('[data-testid="monaco-editor-container"] .view-lines')).toContainText('pm.test(');
+    await page.waitForTimeout(500);
+    expect(errors.filter(e => /Maximum update depth/.test(e))).toEqual([]);
+  });
+
   test('Test Results and Code Generation Modal', async ({ page }) => {
     // Register
     await registerUser(page, 'response', 'Response User');
