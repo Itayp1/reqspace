@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from 'react';
 import type { EditorProps } from '@monaco-editor/react';
 
+const MONO_FONT = "'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 const MonacoEditor = lazy(() => import('./monacoEditorImpl'));
 
 /** Drop-in for `@monaco-editor/react`'s Editor that code-splits Monaco out of the entry bundle. */
@@ -19,7 +20,7 @@ export default function LazyEditor({ placeholder, onMount, ...props }: EditorPro
         }}
         theme={props.theme === 'vs-dark' ? 'reqspace-dark' : !props.theme || props.theme === 'light' || props.theme === 'vs' ? 'reqspace-light' : props.theme}
         // No overview ruler: on an empty editor it only drew a stray mark at the top right (UX-013).
-        options={{ overviewRulerLanes: 0, overviewRulerBorder: false, hideCursorInOverviewRuler: true, ...props.options }}
+        options={{ fontFamily: MONO_FONT, overviewRulerLanes: 0, overviewRulerBorder: false, hideCursorInOverviewRuler: true, ...props.options }}
       />
     </Suspense>
   );

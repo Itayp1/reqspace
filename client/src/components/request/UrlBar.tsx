@@ -830,6 +830,7 @@ export function UrlBar() {
               data-testid="request-url-input"
               aria-label="Request URL"
               multilineOnFocus
+              mono
               readOnly={!!activeWorkspace && !['editor', 'owner'].includes(activeWorkspace.myRole) && !useAuthStore.getState().user?.isSuperAdmin}
               value={activeRequest.url}
               onChange={(val) => handleUrlChange(val)}
