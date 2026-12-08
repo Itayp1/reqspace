@@ -104,4 +104,10 @@ describe('HTTP-BLANK: HTTPS-only headers follow the request scheme in production
     expect(res.headers['content-security-policy']).toContain('upgrade-insecure-requests');
     expect(res.headers['strict-transport-security']).toContain('max-age=31536000');
   });
+  it('HTTP-COOKIE: "auto" marks cookies Secure only on HTTPS requests, so login works over plain HTTP', async () => {
+    const { cookieSecure } = require('../middleware/auth');
+    expect(cookieSecure({ secure: false, headers: { host: '192.168.1.20:3005' } })).toBe(false);
+    expect(cookieSecure({ secure: false, headers: { 'x-forwarded-proto': 'https' } })).toBe(true);
+    expect(cookieSecure({ secure: true, headers: {} })).toBe(true);
+  });
 });
