@@ -20,6 +20,11 @@ export default function MainLayout() {
   const activeTabId = useRequestStore(s => s.activeTabId);
   useEffect(() => { setIsSidebarOpen(false); }, [activeTabId]);
   useEffect(() => {
+    const close = () => setIsSidebarOpen(false);
+    window.addEventListener('reqspace:modal-open', close);
+    return () => window.removeEventListener('reqspace:modal-open', close);
+  }, []);
+  useEffect(() => {
     if (!isSidebarOpen) return;
     // Capture phase: checked before an open dialog/menu handles (and unmounts on) the same Escape (UX-202).
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !isTopLayerOpen(e)) setIsSidebarOpen(false); };
