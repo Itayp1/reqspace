@@ -6,6 +6,7 @@ import { useCollectionStore } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import { toRequestPayload } from '../../utils/requestPayload';
 import { ModalOverlay } from '../common/ModalOverlay';
+import { Button } from '../ui/Button';
 
 export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
   const { collections, foldersByCollection, openCollection, loadCollectionChildren, loadFolderChildren, createCollection, createFolder, applyRequestUpserted } = useCollectionStore();
@@ -203,8 +204,8 @@ export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
             <div className="flex items-center justify-between mb-2">
               <span id="save-req-dest" className="block text-sm font-medium text-text-muted">Save to…</span>
               <div className="flex gap-1">
-                <button type="button" data-testid="save-req-new-collection" onClick={() => { setCreating('collection'); setNewName(''); }} className="flex items-center gap-1 px-2 py-1 text-xs border border-border rounded text-text hover:bg-border"><Plus size={12} /> New Collection</button>
-                <button type="button" data-testid="save-req-new-folder" disabled={!selectedLocation} onClick={() => { setCreating('folder'); setNewName(''); }} className="flex items-center gap-1 px-2 py-1 text-xs border border-border rounded text-text hover:bg-border disabled:opacity-50"><FolderPlus size={12} /> New Folder</button>
+                <Button variant="secondary" size="sm" data-testid="save-req-new-collection" onClick={() => { setCreating('collection'); setNewName(''); }}><Plus size={12} /> New Collection</Button>
+                <Button variant="secondary" size="sm" data-testid="save-req-new-folder" disabled={!selectedLocation} onClick={() => { setCreating('folder'); setNewName(''); }}><FolderPlus size={12} /> New Folder</Button>
               </div>
             </div>
             {creating && (
@@ -218,8 +219,8 @@ export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
                   onChange={e => setNewName(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleCreate(); } else if (e.key === 'Escape') { e.preventDefault(); setCreating(null); } }}
                 />
-                <button type="button" onClick={handleCreate} className="px-3 py-1 bg-primary-strong text-white rounded text-sm">Create</button>
-                <button type="button" onClick={() => setCreating(null)} className="px-3 py-1 border border-border rounded text-sm text-text">Cancel</button>
+                <Button size="sm" onClick={handleCreate}>Create</Button>
+                <Button variant="secondary" size="sm" onClick={() => setCreating(null)}>Cancel</Button>
               </div>
             )}
             <div className="border border-border rounded-md overflow-hidden">
@@ -245,21 +246,16 @@ export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
           </div>
 
           <div className="p-4 border-t border-border flex justify-end gap-2">
-            <button 
-              type="button"
-              onClick={onClose} 
-              className="px-4 py-2 border border-border rounded hover:bg-border text-sm text-text transition"
-            >
+            <Button variant="secondary" onClick={onClose}>
               Cancel
-            </button>
-            <button 
+            </Button>
+            <Button
               type="submit"
               data-testid="save-req-submit-btn"
               disabled={!name.trim() || !selectedLocation || loading}
-              className="px-4 py-2 bg-primary-strong text-white rounded hover:bg-primary-strong-hover disabled:opacity-50 text-sm transition"
             >
               {loading ? 'Saving…' : 'Save'}
-            </button>
+            </Button>
           </div>
         </form>
       </div>
