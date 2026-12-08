@@ -224,8 +224,8 @@ export function EnvironmentTabEditor() {
               <th className="p-2 w-8"><span className="sr-only">Enabled</span></th>
               <th className="p-2 border-l border-border">Variable</th>
               <th className="p-2 border-l border-border w-24">Type</th>
-              <th className="p-2 border-l border-border">Initial value</th>
-              <th className="p-2 border-l border-border">Current value</th>
+              <th data-testid="env-initial-header" title="Saved and shared with the workspace" className="p-2 border-l border-border">Initial value</th>
+              <th data-testid="env-current-header" title="Only on this device; overrides Initial when set. Leave empty to use Initial." className="p-2 border-l border-border">Current value</th>
               <th className="p-2 w-16"></th>
             </tr>
           </thead>
@@ -271,7 +271,7 @@ export function EnvironmentTabEditor() {
                       value={v.currentValue}
                       onChange={e => handleUpdateVar(i, 'currentValue', e.target.value)}
                       className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
-                      placeholder="Current value"
+                      placeholder="(uses initial)"
                       aria-label="Current value"
                     />
                   </td>

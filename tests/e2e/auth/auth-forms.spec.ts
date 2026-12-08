@@ -27,12 +27,14 @@ test.describe('signed-out forms', () => {
     await page.goto('/login');
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Register' })).toHaveCount(0);
+    await expect(page.getByTestId('login-no-signup-hint')).toHaveText('Need an account? Ask your workspace admin for an invite link.');
   });
 
   test('with a mail server the login page offers Register', async ({ page }) => {
     await mockEmailRegistration(page, true);
     await page.goto('/login');
     await expect(page.getByRole('link', { name: 'Register' })).toBeVisible();
+    await expect(page.getByTestId('login-no-signup-hint')).toHaveCount(0);
   });
 
   test('login error banner has a dark variant', async ({ page }) => {

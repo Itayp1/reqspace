@@ -231,3 +231,15 @@ test('[G1.6] an unsaved edit in the environment editor is flagged and closing th
   await tab.getByRole('button').last().click();
   await expect(page.getByText('Unsaved Changes').first()).toBeVisible();
 });
+
+test('QA-Q5: Initial and Current value headers explain the difference', async ({ page }) => {
+  await registerUser(page, 'qa5tip');
+  await page.getByTestId('tab-environments').click();
+  await page.getByTestId('new-env-btn').click();
+  await page.getByTestId('prompt-input').fill('Tips');
+  await page.getByTestId('prompt-submit').click();
+  await page.getByTestId('add-env-var-btn').click();
+  await expect(page.getByTestId('env-initial-header')).toHaveAttribute('title', /shared with the workspace/);
+  await expect(page.getByTestId('env-current-header')).toHaveAttribute('title', /Only on this device/);
+  await expect(page.getByTestId('env-var-current-0')).toHaveAttribute('placeholder', '(uses initial)');
+});

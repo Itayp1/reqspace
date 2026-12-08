@@ -153,6 +153,8 @@ function App() {
           const { data: user } = await api.get('/auth/me');
           setUser(user);
           if (user.settings) useSettingsStore.getState().setSettings(user.settings);
+          // Refused (403) until the forced password change is done; the modal loads them then.
+          if (user.mustChangePassword) return;
           const { data: workspaces } = await api.get('/workspaces');
           setWorkspaces(workspaces);
           if (workspaces.length > 0) {

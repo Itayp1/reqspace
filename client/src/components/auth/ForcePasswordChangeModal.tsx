@@ -35,6 +35,13 @@ export default function ForcePasswordChangeModal() {
     try {
       await api.post('/auth/change-password', { newPassword: password });
       setUser({ ...user, mustChangePassword: false });
+      // The server refused /workspaces while the flag was set, so load them now.
+      const { data: workspaces } = await api.get('/workspaces');
+      const { setWorkspaces, setActiveWorkspace, activeWorkspace } = useAuthStore.getState();
+      setWorkspaces(workspaces);
+      if (!activeWorkspace || !workspaces.some((w: any) => w._id === activeWorkspace._id)) {
+        setActiveWorkspace(workspaces.find((w: any) => w.isPersonal) || workspaces[0] || null);
+      }
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to change password. Please try again.');
       setErrorField('both');

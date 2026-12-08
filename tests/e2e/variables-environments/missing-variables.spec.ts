@@ -121,3 +121,22 @@ test('[I3.6] a URL with an unresolved {{variable}} is flagged in the console', a
   await page.getByRole('button', { name: 'Run Anyway' }).click();
   await expect(page.getByTestId('console-unresolved-var').first()).toBeVisible();
 });
+
+test('QA-Q5: a variable defined in an inactive environment offers to activate it and run', async ({ page }) => {
+  const email = await registerUser(page, 'mvt5');
+  const wsId = await activeWorkspaceId(page);
+  const api = await apiAs(email);
+  const env = await (await api.post(`/api/workspaces/${wsId}/environments`, {
+    data: { name: 'Staging', variables: [{ key: 'seg', initialValue: 'v', currentValue: 'v', type: 'default', enabled: true }] },
+  })).json();
+  await page.reload();
+  await expect(page.getByTestId('workspace-select')).toBeVisible();
+  await expect(page.getByTestId('env-select')).toHaveValue('');
+
+  const dialog = await openMissingModal(page, 'seg');
+  await expect(dialog.getByTestId('missing-var-activate-seg')).toContainText('seg is defined in Staging');
+  await dialog.getByTestId('missing-var-activate-seg').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId('env-select')).toHaveValue(env.id ?? env._id);
+  await api.dispose();
+});

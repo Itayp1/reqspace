@@ -127,6 +127,24 @@ test.describe('Authentication', () => {
     await expect(page.locator('[data-testid="new-password-input"]')).not.toBeVisible();
   });
 
+  test('[QA-Q1] workspaces are loaded right after a forced password change, without a reload', async ({ page }) => {
+    const admin = await apiAsAdmin();
+    const email = `forced_${Date.now()}_${Math.floor(Math.random() * 1e5)}@example.com`;
+    const created = await admin.post('/api/admin/users', { data: { name: 'Forced Pw', email, password: 'created-password-1' } });
+    expect(created.ok()).toBeTruthy();
+
+    await page.goto('/login');
+    await page.getByTestId('login-email').fill(email);
+    await page.getByTestId('login-password').fill('created-password-1');
+    await page.getByTestId('login-submit').click();
+    await page.getByTestId('new-password-input').fill('changed-password-1');
+    await page.getByTestId('confirm-password-input').fill('changed-password-1');
+    await page.getByTestId('change-password-submit').click();
+    await expect(page.getByTestId('new-password-input')).toBeHidden();
+
+    await expect(page.getByTestId('workspace-select')).toContainText("Forced Pw's Workspace");
+  });
+
   test('should handle expired session gracefully', async ({ page }) => {
     await page.goto('/login');
     await page.fill('[data-testid="login-email"]', loginEmail);

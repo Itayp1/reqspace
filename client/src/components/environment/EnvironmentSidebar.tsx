@@ -4,6 +4,7 @@ import { useEnvironmentStore } from '../../store/environmentStore';
 import { useRequestStore } from '../../store/requestStore';
 import { Plus, MoreVertical, Globe, Braces, Layers } from 'lucide-react';
 import api from '../../api/axios';
+import { useToastStore } from '../../store/toastStore';
 import { useAuthStore } from '../../store/authStore';
 import { useContextMenu } from '../common/ContextMenuProvider';
 import { InlineNameInput } from '../common/InlineNameInput';
@@ -28,6 +29,12 @@ export default function EnvironmentSidebar() {
       });
       applyEnvironmentUpserted(res.data);
       openEnvironmentTab(res.data._id, res.data.name);
+      // Only when nothing is active: never override the user's choice.
+      const store = useEnvironmentStore.getState();
+      if (!store.activeEnvironmentId) {
+        store.setActiveEnvironmentId(res.data._id);
+        useToastStore.getState().addToast('success', `${res.data.name} is now active`);
+      }
     } catch (e) {
       console.error(e);
     }
