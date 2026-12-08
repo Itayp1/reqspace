@@ -73,6 +73,16 @@ export const io = new SocketIOServer(server, {
     credentials: true,
   },
   path: '/ws',
+  // CORS only covers long-polling; a websocket upgrade carries the cookie from any same-site page,
+  // so apply the same Origin rule as the REST API's non-GET check. No Origin = non-browser client.
+  allowRequest: (req, cb) => {
+    const origin = req.headers.origin;
+    if (!origin) return cb(null, true);
+    let host: string | null = null;
+    try { host = new URL(origin).host; } catch { /* malformed -> refused */ }
+    const fwd = app.get('trust proxy') ? req.headers['x-forwarded-host'] : undefined;
+    cb(null, !!host && (host === req.headers.host || host === fwd || (process.env.NODE_ENV !== 'production' && isDevOrigin(origin))));
+  },
   });
 
 /**
@@ -81,7 +91,7 @@ export const io = new SocketIOServer(server, {
  * `revoked` is true only when a validly signed token was rejected (SEC12).
  * Throws when the DB lookup fails, so a transient error never counts as a verdict.
  */
-async function checkSocketAuth(socket: import('socket.io').Socket): Promise<{ userId: string | null; revoked: boolean }> {
+async function checkSocketAuth(socket: import('socket.io').Socket): Promise<{ userId: string | null; revoked: boolean; presenceUser?: { id: string; name: string; avatar?: string | null } }> {
   const anonymous = { userId: null, revoked: false };
   const token = socket.handshake.headers.cookie
     ?.split(';')
@@ -101,7 +111,7 @@ async function checkSocketAuth(socket: import('socket.io').Socket): Promise<{ us
   if (!user || user.status !== 'active' || (payload.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
     return { userId: null, revoked: true };
   }
-  return { userId: String(payload.sub), revoked: false };
+  return { userId: String(payload.sub), revoked: false, presenceUser: { id: user.id, name: user.name, avatar: user.avatar } };
 }
 
 import { workspaceRoleCache, superAdminCache } from './utils/cache';
@@ -170,15 +180,17 @@ io.on('connection', (socket) => {
 
   socket.on('presence:open', (payload) => {
     if (!payload || typeof payload !== 'object') return;
-    const { workspaceId, requestId, user } = payload;
-    if (typeof workspaceId !== 'string' || !socket.rooms.has('workspace:' + workspaceId)) return;
-    socket.to('workspace:' + workspaceId).emit('presence:open', { requestId, user });
+    const { workspaceId, requestId } = payload;
+    if (typeof workspaceId !== 'string' || typeof requestId !== 'string' || requestId.length > 64 || !socket.rooms.has('workspace:' + workspaceId)) return;
+    // The identity comes from the authenticated socket, never from the client payload (no spoofing).
+    socket.to('workspace:' + workspaceId).emit('presence:open', { requestId, user: socket.data.presenceUser });
   });
   socket.on('presence:close', (payload) => {
     if (!payload || typeof payload !== 'object') return;
-    const { workspaceId, requestId, user } = payload;
-    if (typeof workspaceId !== 'string' || !socket.rooms.has('workspace:' + workspaceId)) return;
-    socket.to('workspace:' + workspaceId).emit('presence:close', { requestId, user });
+    const { workspaceId, requestId } = payload;
+    if (typeof workspaceId !== 'string' || typeof requestId !== 'string' || requestId.length > 64 || !socket.rooms.has('workspace:' + workspaceId)) return;
+    // The identity comes from the authenticated socket, never from the client payload (no spoofing).
+    socket.to('workspace:' + workspaceId).emit('presence:close', { requestId, user: socket.data.presenceUser });
   });
 });
 
@@ -199,6 +211,8 @@ app.use((_req, _res, next) => {
 });
 
 // Middleware
+// Invite and sign-up tokens are credentials: keep them out of the access log.
+morgan.token('url', (req) => (req as express.Request).originalUrl.replace(/(\/api\/invite-links\/)[^/?]+/, '$1:token').replace(/([?&]token=)[^&]+/, '$1:redacted'));
 app.use(morgan('dev'));
 // Baseline HTTP hardening. CSP is left disabled here because the SPA + Monaco
 // currently need a permissive policy; tighten via a dedicated CSP later.
@@ -233,7 +247,14 @@ const buildHelmet = (httpsOnly: boolean) => helmet({
 });
 const helmetHttps = buildHelmet(true);
 const helmetPlain = buildHelmet(false);
-app.use((req, res, next) => (isProd && getServerSettings().cookieSecure !== 'off' ? helmetHttps : helmetPlain)(req, res, next));
+// Only on requests that actually came over HTTPS (directly, or via a TLS proxy's X-Forwarded-Proto); on plain
+// HTTP (e.g. http://<LAN-IP>:3005) an upgrade directive makes the browser fetch every asset over https and the page stays blank.
+// Secure cookies = "Always" keeps them on for every request.
+app.use((req, res, next) => {
+  const mode = getServerSettings().cookieSecure;
+  const https = req.secure || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+  return (isProd && mode !== 'off' && (https || mode === 'on') ? helmetHttps : helmetPlain)(req, res, next);
+});
 // PERF-6: gzip API responses. The tree/list endpoints are the ones this
 // actually matters for — JSON compresses well, and text-heavy request
 // bodies/scripts are exactly what make those payloads large.
@@ -445,7 +466,7 @@ app.get(['/extension/reqspace-transport.crx', '/extension/reqspace-transport-crx
   }
   // The site the user downloads from becomes the extension's default allowed origin (needs the source folder).
   let origin = '';
-  try { const u = new URL(String(req.query.origin || `${req.protocol}://${req.get('host')}`)); if (/^https?:$/.test(u.protocol)) origin = u.origin; } catch { /* no default origin */ }
+  try { const u = new URL(`${req.protocol}://${req.get('host')}`); if (/^https?:$/.test(u.protocol)) origin = u.origin; } catch { /* no default origin */ }
   const origins = origin ? [origin] : [];
   const zip: Buffer = hasDir
     ? zipDirectory(extensionDirPath, (rel, data) => !origins.length || !/^(background|content|options|popup)\.js$/.test(rel)

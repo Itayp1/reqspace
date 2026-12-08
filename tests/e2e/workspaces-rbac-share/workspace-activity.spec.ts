@@ -73,6 +73,22 @@ test.describe('Workspace activity API', () => {
     expect(second[0]._id ?? second[0].id).not.toBe(first[0]._id ?? first[0].id);
   });
 
+  test('[SEC-M4] a viewer sees no IP addresses in the activity log, the owner still does', async () => {
+    const owner = await makeUser('secm4o');
+    const viewer = await makeUser('secm4v');
+    const wsId = await makeWorkspace(owner.ctx);
+    await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } });
+    await viewer.ctx.get('/api/workspaces'); // the pending invite becomes a membership
+    await owner.ctx.put(`/api/workspaces/${wsId}/members/${viewer.id}`, { data: { role: 'editor' } });
+
+    const viewerLog: any[] = await (await viewer.ctx.get(`/api/workspaces/${wsId}/activity`)).json();
+    expect(viewerLog.length).toBeGreaterThan(0);
+    expect(viewerLog.some((l) => 'ip' in l)).toBe(false);
+
+    const ownerLog: any[] = await (await owner.ctx.get(`/api/workspaces/${wsId}/activity`)).json();
+    expect(ownerLog.some((l) => l.ip)).toBe(true);
+  });
+
   test('[SEC13] a viewer sees no member emails in the activity log, the owner still does', async () => {
     const owner = await makeUser('sec13o');
     const viewer = await makeUser('sec13v');

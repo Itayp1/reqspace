@@ -134,6 +134,7 @@ router.post('/users/:id/revoke', validate(schemas.emptyBodySchema), (req: AuthRe
   }
   const updated = await UserRepository.update(target.id, { isSuperAdmin: false } as any);
   superAdminCache.delete(target.id);
+  disconnectUserSockets(target.id); // the tab reconnects and re-joins only the workspaces it may read
   await logAudit(req.user!.id, 'admin.user.revoke', { targetType: 'User', targetId: target.id, ip: req.ip, details: { email: target.email } });
   return res.json(publicUser(updated));
 }));

@@ -254,6 +254,24 @@ test.describe('Email-verified registration (SMTP configured)', () => {
   const anon = () => pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': `10.88.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` } });
   const tokenFrom = (mail: string) => mail.match(/\/register\/complete\?token=([\w.-]+)/)?.[1] ?? '';
 
+  test('[SEC-H1] the sign-up link uses PUBLIC_URL, never the request Host header', async () => {
+    const http = await import('http');
+    const email = `hosthdr_${Date.now()}@example.com`;
+    const before = mails.length;
+    const port = new URL(API_URL).port;
+    const status = await new Promise<number>((resolve, reject) => {
+      const body = JSON.stringify({ email });
+      const r = http.request({ host: '127.0.0.1', port, path: '/api/auth/register/request', method: 'POST',
+        headers: { Host: `evil.example:${port}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'X-Forwarded-For': '10.77.1.1' } },
+        (res) => { res.resume(); resolve(res.statusCode || 0); });
+      r.on('error', reject); r.end(body);
+    });
+    expect(status).toBe(202);
+    await expect.poll(() => mails.length).toBe(before + 1);
+    expect(mails[before]).not.toContain('evil.example');
+    expect(mails[before]).toContain(`${API_URL}/register/complete?token=`);
+  });
+
   test('sign-up needs the emailed link: direct register is closed, the link sets name and password, and it works once', async () => {
     const ctx = await anon();
     const email = `emailreg_${Date.now()}@example.com`;

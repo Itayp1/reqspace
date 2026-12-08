@@ -139,6 +139,7 @@ export default defineConfig({
         BCRYPT_ROUNDS: '1', // pure-JS bcrypt at 12 rounds blocks the API ~700 ms per register/login
         DB_STORAGE_PATH: sqliteTestDbPath,
         PORT,
+        PUBLIC_URL: API_BASE, // sign-up emails link here (never built from the Host header)
         JWT_SECRET: 'playwright-test-jwt-secret-0123456789abcdef',
         // Rate limits, trust proxy, allowed origins, error de-duplication and auth-failure
         // capture are database settings now; tests/e2e/global-setup.ts applies them through

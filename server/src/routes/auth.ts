@@ -86,11 +86,16 @@ function signupEmail(token: unknown): string | null {
   }
 }
 
+const publicUrl = () => (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
+
 router.post('/register/request', validate(schemas.requestRegistrationSchema), registerLimiter, async (req: Request, res: Response) => {
   const config = await SystemConfigRepository.ensure();
   if (!smtpReady(config.auth.smtp)) {
     return res.status(403).json({ message: 'Registration by email is not available' });
   }
+  // The link's origin comes from config, never from request headers (a forged Host would hijack the sign-up).
+  const origin = publicUrl();
+  if (!origin) return res.status(403).json({ message: 'Registration by email needs PUBLIC_URL to be set on the server' });
   const email = String(req.body.email).toLowerCase();
   const domains = config.auth.allowedEmailDomains;
   if (domains.length > 0 && !domains.includes('@' + email.split('@')[1])) {
@@ -101,7 +106,6 @@ router.post('/register/request', validate(schemas.requestRegistrationSchema), re
   // Same answer whether or not the address has an account, so this cannot be used to look people up.
   if (!(await UserRepository.findByEmail(email))) {
     const token = jwt.sign({ purpose: 'signup', email }, secret, { algorithm: 'HS256', expiresIn: SIGNUP_TOKEN_TTL });
-    const origin = req.headers.origin || `${req.protocol}://${req.get('host')}`;
     const link = `${origin}/register/complete?token=${token}`;
     sendMail(config.auth.smtp, {
       to: email,
@@ -247,7 +251,7 @@ router.get('/config', async (_req: Request, res: Response) => {
   const config = await SystemConfigRepository.getConfig();
   const out: Record<string, unknown> = {
     mode: isOfflineMode() ? 'offline' : 'login',
-    emailRegistration: smtpReady(config?.auth?.smtp),
+    emailRegistration: smtpReady(config?.auth?.smtp) && !!publicUrl(),
     needsSetup: await needsSetup(),
     adminLoginDisabled: adminLoginDisabled(config),
   };

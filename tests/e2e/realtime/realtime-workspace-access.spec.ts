@@ -152,6 +152,46 @@ test.describe('workspace access over the socket', () => {
       }
     });
 
+    test('[SEC-M1] a websocket from a foreign Origin is refused; the same Origin still connects', async () => {
+      const owner = await newUser('m1o');
+      const member = await newUser('m1m');
+      const wsId = await seedWorkspace(owner.ctx);
+      expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: member.email, role: 'viewer' } })).status()).toBe(201);
+      await member.ctx.get('/api/workspaces');
+      const cookie = await cookieFor(member.email);
+      const evil = io(API_URL, { path: '/ws', extraHeaders: { Cookie: cookie, Origin: 'https://evil.example' }, transports: ['websocket'], reconnection: false });
+      try {
+        const outcome = await Promise.race([
+          new Promise<string>((r) => { evil.on('connect', () => r('connected')); evil.on('connect_error', () => r('refused')); }),
+          new Promise<string>((r) => setTimeout(() => r('timeout'), 4000)),
+        ]);
+        expect(outcome).toBe('refused');
+      } finally { evil.close(); }
+      const ok = io(API_URL, { path: '/ws', extraHeaders: { Cookie: cookie, Origin: API_URL }, transports: ['websocket'], reconnection: false });
+      try {
+        await new Promise<void>((res, rej) => { ok.on('connect', () => res()); ok.on('connect_error', rej); });
+      } finally { ok.close(); }
+    });
+
+    test('[SEC-M2] revoking a super admin drops their sockets from workspaces they are not a member of', async () => {
+      const owner = await newUser('m2o');
+      const promoted = await newUser('m2p');
+      const wsId = await seedWorkspace(owner.ctx);
+      const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
+      const admin = await apiAsAdmin();
+      expect((await admin.post(`/api/admin/users/${promoted.id}/promote`, { data: {} })).ok(), 'promote').toBeTruthy();
+      const sock = await connectSocket(await cookieFor(promoted.email), wsId);
+      try {
+        const got: string[] = [];
+        sock.on('request:created', () => got.push('request:created'));
+        expect((await admin.post(`/api/admin/users/${promoted.id}/revoke`, { data: {} })).ok(), 'revoke').toBeTruthy();
+        await new Promise(r => setTimeout(r, 500));
+        expect((await owner.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'after-revoke', method: 'GET', url: 'https://x.test' } })).ok()).toBeTruthy();
+        await new Promise(r => setTimeout(r, 1000));
+        expect(got).toEqual([]);
+      } finally { sock.close(); }
+    });
+
     test('[SEC12] a logged-out token opens no socket, and its live socket is dropped', async () => {
       const owner = await newUser('sec12o');
       const member = await newUser('sec12m');

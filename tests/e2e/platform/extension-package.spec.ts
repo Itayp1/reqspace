@@ -36,6 +36,22 @@ test.describe('extension download', () => {
       expect(buf.includes(Buffer.from('manifest.json'))).toBeTruthy();
     });
 
+    test('[SEC-M3] the .crx ignores an ?origin= query: only the serving site becomes the default allowed origin', async () => {
+      const ctx = await pwRequest.newContext({
+        baseURL: API_URL,
+        extraHTTPHeaders: { 'X-Forwarded-For': `10.${230 + Math.floor(Math.random() * 20)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` },
+      });
+      const res = await ctx.get('/extension/reqspace-transport.crx?origin=https://evil.example');
+      expect(res.status()).toBe(200);
+      const buf = await res.body();
+      const zip = buf.subarray(12 + buf.readUInt32LE(8));
+      const unzipper = require('unzipper');
+      const dir = await unzipper.Open.buffer(zip);
+      const bg = await dir.files.find((f: any) => f.path === 'background.js').buffer();
+      expect(bg.toString('utf8')).not.toContain('evil.example');
+      expect(bg.toString('utf8')).toContain(new URL(API_URL).origin);
+    });
+
     test('SEC17 the signed .crx download is rate limited per IP @ratelimit', async () => {
       test.skip(process.env.DISABLE_RATE_LIMIT === 'true', 'needs the limiters on: DISABLE_RATE_LIMIT=false npx playwright test -g @ratelimit');
       const randomIp = () => `10.${230 + Math.floor(Math.random() * 20)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
