@@ -550,3 +550,51 @@ describe('AccessTokenRepository (SQL)', () => {
     expect(await AccessTokenRepository.countActive(owner)).toBe(0);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// workspace_members: migration 026 backfill (SCALE-3a)
+// ─────────────────────────────────────────────────────────────────────────────
+describe('workspace_members migration 026', () => {
+  const { up } = require('../db/migrations/026-workspace-members');
+  const { SqlWorkspace, SqlWorkspaceMember } = require('../db/sql-models');
+  const a = uuidv4(), b = uuidv4(), c = uuidv4();
+  const wsGood = uuidv4(), wsBad = uuidv4(), wsEmpty = uuidv4();
+  const rowsOf = async (id: string) =>
+    (await SqlWorkspaceMember.findAll({ where: { workspaceId: id }, raw: true })).map((r: any) => `${r.userId}:${r.role}`).sort();
+
+  beforeAll(async () => {
+    const now = new Date();
+    await SqlWorkspace.bulkCreate([
+      { id: wsGood, name: 'g', ownerId: a, members: JSON.stringify([
+        { userId: a, role: 'owner', joinedAt: now },
+        { userId: b, role: 'editor', joinedAt: now.toISOString(), invitedBy: a },
+        { userId: b, role: 'viewer', joinedAt: now },           // duplicate user: first wins
+        { userId: c, role: 'viewer' },                          // no joinedAt
+      ]) },
+      { id: wsBad, name: 'bad', ownerId: a, members: '{not json' },
+      { id: wsEmpty, name: 'e', ownerId: a, members: '[]' },
+    ]);
+  });
+
+  it('backfills from the JSON column, skipping duplicates and unparsable JSON', async () => {
+    await up({ context: sq.getQueryInterface() });
+    expect(await rowsOf(wsGood)).toEqual([`${a}:owner`, `${b}:editor`, `${c}:viewer`].sort());
+    expect(await rowsOf(wsBad)).toEqual([]);
+    expect(await rowsOf(wsEmpty)).toEqual([]);
+  });
+
+  it('is idempotent and repairs drift', async () => {
+    await SqlWorkspaceMember.destroy({ where: { workspaceId: wsGood, userId: c } });
+    await SqlWorkspaceMember.create({ workspaceId: wsGood, userId: uuidv4(), role: 'owner', joinedAt: new Date() });
+    await up({ context: sq.getQueryInterface() });
+    await up({ context: sq.getQueryInterface() });
+    expect(await rowsOf(wsGood)).toEqual([`${a}:owner`, `${b}:editor`, `${c}:viewer`].sort());
+  });
+
+  it('creates the list indexes', async () => {
+    const names = (await sq.getQueryInterface().showIndex('workspaces') as any[]).map(i => i.name);
+    expect(names).toEqual(expect.arrayContaining(['idx_workspaces_is_public', 'idx_workspaces_created_id']));
+    const wsm = (await sq.getQueryInterface().showIndex('workspace_members') as any[]).map(i => i.name);
+    expect(wsm).toContain('idx_wsm_user_ws');
+  });
+});
