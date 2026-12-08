@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="client/public/reqspace-logo.jpg" alt="ReqSpace logo" width="120">
+  <img src="client/public/reqspace-logo.jpg" alt="reqSpace logo" width="120">
 </p>
 
-<h1 align="center">ReqSpace</h1>
+<h1 align="center">reqSpace</h1>
 
 <p align="center">A self-hosted, open-source web API client: send HTTP, WebSocket, Socket.IO, SSE and Kafka requests, organize them in collections, and share them with your team.</p>
 
@@ -14,30 +14,30 @@
 
 <p align="center">
   <a href="https://reqspace-docs.aidigitalservices.org">Documentation</a> ·
-  <a href="https://reqspace-docs.aidigitalservices.org/windows">Windows download</a> ·
+  <a href="https://reqspace-docs.aidigitalservices.org/windows">Desktop download</a> ·
   <a href="https://hub.docker.com/r/itayp/reqspace">Docker Hub</a> ·
   <a href="https://github.com/Itayp1/reqspace/issues">Issues</a>
 </p>
 
 <p align="center">
-  <img src="docs/store-assets/screenshot-1-send-request.png" alt="ReqSpace: a collection, an environment variable in the URL and a JSON response" width="800">
+  <img src="docs/store-assets/screenshot-1-send-request.png" alt="reqSpace: a collection, an environment variable in the URL and a JSON response" width="800">
 </p>
 
-ReqSpace is a self-hosted, open-source alternative to Postman, Insomnia, Hoppscotch and Bruno: your collections, environments and history stay on a server you run. It runs in your browser (and as a Windows desktop app), backed by a Node.js server that supports several databases and built-in authentication.
+reqSpace is a self-hosted, open-source alternative to Postman, Insomnia, Hoppscotch and Bruno: your collections, environments and history stay on a server you run. It runs in your browser (and as a desktop app for Windows and macOS), backed by a Node.js server that supports several databases and built-in authentication. You run the server with **either Docker or plain Node.js** (`npm run setup`, then `npm start`): see *Install the server* below.
 
 ## ✨ Features
 
 - **🌐 Complete HTTP client:** GET, POST, PUT, DELETE, PATCH, OPTIONS and more, with full control over headers, query parameters and body (JSON, text, XML, form-data, x-www-form-urlencoded, GraphQL). Code snippets for cURL, JavaScript (fetch, axios), Python (requests, httpx), Go and C#.
 - **🔌 WebSocket, Socket.IO and SSE:** connection tabs for `ws`/`wss` sockets, Socket.IO (events, custom engine path) and Server-Sent Events.
-- **📨 Kafka events:** consume a topic (group, partition, offset, commit on read) from a connection tab. Kafka, and WebSockets that need custom headers or SSL settings, run in the Windows desktop app because browsers cannot do them.
+- **📨 Kafka events:** consume a topic (group, partition, offset, commit on read) from a connection tab. Kafka, and WebSockets that need custom headers or SSL settings, run in the desktop app because browsers cannot do them. SSE connections take custom headers and a Last-Event-ID; Kafka supports SASL, SSL/mTLS and listing topics and consumer groups. gRPC and MQTT are not supported.
 - **📂 Collections & folders:** organize requests in collections and nested folders; auth can be set at collection and folder level and inherited.
 - **🔄 Environments & variables:** multiple environments (Local, Staging, Prod) plus global, collection and personal variables, usable as `{{variables}}` in URLs, headers and bodies; secret variables are encrypted at rest. A right-click popover shows which scope a variable resolves from and which values it overrides, and dynamic variables are supported.
 - **📜 Scripts & tests:** pre-request and test scripts with a Postman-compatible `pm` API (`pm.test`, `pm.expect`, `pm.sendRequest`, ...), run in a sandboxed Web Worker; request chaining with `setNextRequest`; a response visualizer tab.
-- **▶️ Collection runner & load tester:** run a collection with iterations and CSV data and export the results, and fire a request repeatedly with set concurrency.
-- **📥 Import & export:** import Postman collections (v2.0 and v2.1) and Postman environments, OpenAPI / Swagger, cURL commands, raw HTTP requests and WSDL (SOAP); export collections as Postman v2.1 and environments in Postman format.
-- **🔐 Request authentication:** Bearer, Basic, API key and OAuth 2.0 per request, client TLS certificates (mutual TLS), an optional HTTP proxy, a cookie manager and a request console.
-- **🗂️ Shared workspaces:** every user gets a personal workspace and can create more for a team. A workspace holds its own collections and environments; invite people by email or with expiring invite links (1 hour or 1 day, optionally single-use) as viewer, editor or owner, mark a workspace public (read-only for every user), and follow its activity feed. Duplicate a workspace, copy collections, requests and environments between workspaces, or fork a shared collection into your personal workspace with auto-sync of upstream changes. Admins can export and import a workspace as JSON.
-- **🔗 Sharing:** public, revocable share links for collections, generated documentation per collection, and request comments.
+- **▶️ Collection runner & load tester:** run a collection for 1 to 1000 iterations with an optional delay between requests, feed it a CSV or JSON data file, stop it at any time and export the results as JSON, and fire a request repeatedly with set concurrency.
+- **📥 Import & export:** import Postman collections (v2.0 and v2.1), reqSpace's own collection format and Postman or reqSpace environments, OpenAPI 3 and Swagger 2 (JSON or YAML, as a file or pasted; security schemes become request auth and example bodies are generated), cURL commands, raw HTTP requests and WSDL (SOAP); export collections as Postman v2.1 (secret values are included only if you choose) and environments in Postman format. Not supported yet: importing Insomnia, HAR or Bruno files, and exporting OpenAPI.
+- **🔐 Request authentication:** Bearer (with a custom prefix), Basic, API key (in a header or the query string) and OAuth 2.0 per request, client TLS certificates (mutual TLS, per host or wildcard host, desktop app), an optional personal HTTP proxy (desktop app), a cookie manager and a request console. OAuth 2.0 here means an access token you paste: it is sent as `Authorization: Bearer <token>`, and reqSpace does not run the OAuth 2.0 token flow for you. NTLM can be selected but is not applied to requests yet. Per-request settings: follow redirects, verify SSL, timeout and encode URL.
+- **🗂️ Shared workspaces:** every user gets a personal workspace and can create more for a team. A workspace holds its own collections and environments; invite people by email or with expiring invite links (1 hour or 1 day, optionally single-use) as viewer, editor or owner, mark a workspace public (read-only for every user), and follow its activity feed. Duplicate a workspace, copy collections, requests and environments between workspaces, or fork a shared collection (or a share link) into your personal workspace with automatic sync of upstream changes. Roles can also be set on a single collection, and you cannot grant a role at or above your own unless you are the workspace owner or a super admin. Email invites stay pending until the invitee next signs in. Presence shows who has a request open. Admins can export and import a workspace as JSON.
+- **🔗 Sharing:** public, revocable share links for collections, generated documentation per collection (secret values are masked until revealed), and request comments.
 - **🔑 Sign-in:** built-in local accounts, plus Google, GitHub, Microsoft (Entra ID) and any custom OAuth2/OIDC provider (Keycloak, Okta, Authentik, ...), configured in the admin UI without a restart.
 - **🤖 Access tokens for agents:** a signed-in user who is not a super admin creates an access token in Global Settings → Access tokens (confirming with the current password; an account that signs in only through SSO must have signed in within the last 10 minutes) (expires after 7, 30 or 90 days, creation is refused once the user has 20 active tokens; this is a check at creation, not a lock, so simultaneous requests can exceed it slightly). Send it as `Authorization: Bearer <token>` to the REST API and it acts as that user, with the permissions the user has at the time of each call. The value is shown once and only its SHA-256 is stored. Revoke it in the same tab; changing the password revokes that user's active tokens in a separate step right after the new password is saved (if that step fails the request errors and the tokens stay valid), signing out does not. A token cannot create or revoke tokens, sign out, change the password, or change the proxy, TLS and client certificate settings, and it never reads the stored proxy password. Access tokens do not apply to the desktop app's `--offline` mode, where every request is signed in as the local user and the header is ignored. Every endpoint the token can call is listed in the API docs: Swagger UI at `/api/docs/`, the OpenAPI 3.1 document at `/api/openapi.json` (sign-in or token required), generated from the routes and their request schemas, so it always matches the server. The API only reads and changes data (workspaces, collections, folders, requests, environments, history, ...); it never sends a saved request from the server: the agent sends it from its own machine, as the browser does.
 - **👥 Roles & admin dashboard:** role-based access control, user management, SMTP, rate limits and security settings, an error log, and an encrypted full-system backup and restore.
@@ -45,19 +45,88 @@ ReqSpace is a self-hosted, open-source alternative to Postman, Insomnia, Hoppsco
 - **⌨️ Productivity:** request tabs (duplicate, reorder, close others), global search across collections, folders, requests and URLs (`Ctrl+K`), remappable shortcuts for search, save and send, bulk editing of headers and parameters, JSON path filtering of responses, and a light and dark theme.
 - **⚡ Live sync:** changes made by one user appear in other open clients in real time (Socket.IO, with an optional Redis adapter for several replicas).
 - **📦 Multi-database:** SQLite, PostgreSQL, MySQL and SQL Server (`mssql`).
-- **🖥️ Desktop app & browser extension:** a Windows desktop app with an offline single-user mode, and a transport browser extension that lets the web app send requests without CORS limits.
+- **🖥️ Desktop app & browser extension:** a desktop app for Windows and macOS with an offline single-user mode, and a transport browser extension (Chromium browsers) that lets the web app send requests without CORS limits.
 - **🐳 Docker ready:** a multi-stage image published on Docker Hub as `itayp/reqspace`.
+
+## 📖 Using reqSpace
+
+### Variables
+
+Scopes, narrowest wins: variables set by a script for the current run (`pm.variables`), then iteration data from a runner data file, then personal variables, then collection variables, then the active environment, then globals. Before you press Send, reqSpace checks for variables that do not resolve and lists them, and the editor hints variable names as you type.
+
+Dynamic variables (written `{{$name}}`): `$guid` and `$randomUUID` (a UUID), `$timestamp` (Unix seconds), `$isoTimestamp`, `$randomInt` (0 to 999), `$randomBoolean`, `$randomFirstName`, `$randomLastName`, `$randomEmail`, `$randomColor` (a hex color) and `$randomWord`.
+
+### Scripts
+
+Pre-request and test scripts run in a Web Worker. The `pm` object has: `pm.environment`, `pm.globals`, `pm.collectionVariables`, `pm.variables` and `pm.iterationData` for variables; `pm.request` (editable in a pre-request script) and `pm.response` (`code`, headers, cookies, `to`); `pm.test` (with `.skip`) and `pm.expect` (chai); `pm.sendRequest`, `pm.visualizer.set` and `pm.require`. Outside `pm`: `reqSpace.setNextRequest` and `console.log`, `console.warn`, `console.error`. `require` supports lodash, uuid, crypto-js, chai and ajv. Chaining a login token: in the login request's test script call `pm.environment.set("token", pm.response.json().token)`, then use `{{token}}` in later requests.
+
+### How requests are sent
+
+A request is sent by the desktop app when you use it, otherwise by the browser extension when it is installed, otherwise by the browser's own `fetch` (CORS applies). Large responses in the desktop app are held back and you choose Save or Discard.
+
+### Browser extension
+
+The transport extension works in Chromium browsers (Chrome, Edge, Brave; Manifest V3) and lets the web app send requests without CORS limits, only to origins on its allowlist. Install it from your own server: click **How to install** on the banner in the app, or download `https://<your-server>/extension/reqspace-transport.zip`, extract it, open `chrome://extensions`, turn on Developer mode and choose Load unpacked. Your server's origin is added to the allowlist when you download it from there. The app checks `/extension/version.json` for updates. The extension signing key is read from `EXTENSION_KEY_PATH` (default `extension.pem` next to the SQLite file).
+
+### Admin dashboard
+
+Super admins open the Admin Dashboard with tabs for Users, Workspaces, Logs, Errors, Settings and Server.
+
+- **Users:** add a user, promote or revoke admin, suspend, delete (with a preview of what is removed) and force a password change.
+- **Workspaces and Logs:** every workspace, and the audit log of system-wide changes.
+- **Errors:** the error log groups repeated errors by fingerprint and purges entries after 30 days.
+- **Settings:** OAuth providers (each can use its own outbound proxy for the sign-in calls), SMTP with a Test button, email sign-up and allowed email domains, session length (token lifetime in days and the refresh window), disabling super-admin password login, history limits, and the Server & Security card. The admin proxy setting is stored server-side and does not route the requests you send from the app.
+- **Email sign-up:** with SMTP enabled, people can register with their email address and receive a sign-up link. The link uses `PUBLIC_URL`; allowed email domains restrict who may register (empty means any domain).
+- **Super-admin password login:** it can be turned off in Settings (use OAuth instead). Setting the environment variable `ALLOW_ADMIN_LOGIN=true` turns it back on, as a break-glass when OAuth or the database is broken.
+- **History limits:** maximum request body size (KB), total per user (MB), total per workspace (MB), maximum number of records and retention in days (0 or empty means no limit). Personal history is searchable and an entry can be saved to a collection.
+- **Server tab:** a masked view of the server environment, Stored secrets (see key rotation below), and a Redis test. Redis host, port, TLS and database for the live-sync adapter can also be set in Settings; rate limits use only `REDIS_URL`.
+- **Backup:** an encrypted full-system export and import with a preview (`SYSTEM_IMPORT_MAX_SIZE`, default 500mb), and per-workspace export and import as JSON.
+
+### Environment variables beyond the basics
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PUBLIC_URL` | unset | Public base URL of the server; required for email sign-up links (email sign-up is refused while unset) |
+| `ALLOW_ADMIN_LOGIN` | `false` | `true` re-enables super-admin password login when Settings turned it off |
+| `BCRYPT_ROUNDS` | `12` | Password hash cost |
+| `USER_DIRECTORY_GLOBAL` | `false` | `true` lets everyone search every user; by default people only find users they share a workspace with |
+| `SYSTEM_IMPORT_MAX_SIZE` | `500mb` | Largest full-system import |
+| `EXTENSION_KEY_PATH` | `extension.pem` next to the SQLite file | Browser-extension signing key file (path only) |
+| `CERT_ENCRYPTION_KEY_PREVIOUS` | unset | Old encryption keys (comma separated) while rotating `CERT_ENCRYPTION_KEY` |
+
+### API and health check
+
+`GET /api/health` returns `{"status":"ok","dbType":"sqlite"}` (the database type is the one in use) and is meant for health checks. With an access token (see *Access tokens for agents* above): `curl -H "Authorization: Bearer $TOKEN" https://your-server/api/workspaces`.
+
+### Not supported (yet)
+
+Importing Insomnia, HAR and Bruno files, exporting OpenAPI, gRPC and MQTT connections, and NTLM authentication (it can be selected but is not applied). The browser extension supports Chromium browsers only.
 
 ## 🛠️ Tech Stack
 
 - **Frontend:** React, TypeScript, TailwindCSS, Zustand (State Management), Vite/Rolldown
 - **Backend:** Node.js, Express, TypeScript, Sequelize (SQL)
 - **Containerization:** Docker, GitHub Actions
-- **Desktop:** Electron (Windows)
+- **Desktop:** Electron (Windows and macOS)
 
-## 🐳 Quick Start (Docker)
+## 🚀 Install the server: Docker or Node.js
 
-Tags are exact versions (there is no `latest` tag). Pick one from the [Tags tab on Docker Hub](https://hub.docker.com/r/itayp/reqspace/tags), for example `1.7.60`.
+The server runs **either in Docker or as a plain Node.js process**. Pick one; both serve the API and the web app on port 3005, and both need the same two secrets.
+
+| | Path A: Docker | Path B: Node.js (no Docker) |
+|---|---|---|
+| You need | Docker | Node.js 22 LTS (what the Docker image uses), git, pnpm (`corepack enable`) |
+| Start | `docker run` with an env file | `npm run setup`, then `npm start` |
+| Secrets | `reqspace.env` (`--env-file`) | `server/.env` or the process environment |
+| Database file (SQLite) | `/data/reqspace.sqlite` on the `reqspace-data` volume | `DB_STORAGE_PATH`, or the per-OS default below |
+| Keep it running | `--restart unless-stopped` | `pm2 start dist/index.js --name reqspace --cwd server` |
+| Update | pull a newer tag, recreate the container | `git pull && npm run setup`, restart |
+
+**Two secrets are required in both paths:** `JWT_SECRET` and `CERT_ENCRYPTION_KEY` (each `openssl rand -hex 32`). The server never creates them. Without `JWT_SECRET` the API answers 503, and `CERT_ENCRYPTION_KEY` encrypts the credentials stored in Settings.
+
+### Path A: Docker
+
+Tags are exact versions (there is no `latest` tag). Pick one from the [Tags tab on Docker Hub](https://hub.docker.com/r/itayp/reqspace/tags) and use it in place of `<version>`.
 
 ```bash
 cat > reqspace.env <<EOF
@@ -71,19 +140,57 @@ docker run -d --name reqspace \
   --env-file reqspace.env \
   -v reqspace-data:/data \
   --restart unless-stopped \
-  itayp/reqspace:1.7.60
+  itayp/reqspace:<version>
+
+curl http://localhost:3005/api/health    # {"status":"ok",...}
 ```
 
-Open http://localhost:3005 and create the admin account on the first screen. Keep `reqspace.env`: without `JWT_SECRET` the API answers 503, and `CERT_ENCRYPTION_KEY` encrypts the credentials stored in Settings.
+Open http://localhost:3005 and create the admin account on the first screen. Keep `reqspace.env`.
+
+The container runs as the user `node`. A named volume works as is; for a host folder on Linux (`-v ./data:/data`) run `mkdir data && sudo chown 1000:1000 data` first, otherwise SQLite fails with EACCES.
 
 For PostgreSQL or MySQL, set `DB_CONNECTION_STRING` in `reqspace.env` instead of `DB_STORAGE_PATH`, for example `DB_CONNECTION_STRING=postgres://reqspace:change-me@reqspace-db:5432/reqspace`. All settings: https://reqspace-docs.aidigitalservices.org/configuration
+
+### Path B: Node.js (no Docker)
+
+```bash
+git clone https://github.com/Itayp1/reqspace.git && cd reqspace
+npm run setup    # pnpm install + build, server and client (the server serves client/dist)
+cat > server/.env <<EOF
+JWT_SECRET=$(openssl rand -hex 32)
+CERT_ENCRYPTION_KEY=$(openssl rand -hex 32)
+DB_STORAGE_PATH=$PWD/data/reqspace.sqlite
+EOF
+npm start        # http://localhost:3005 (set PORT to change it)
+curl http://localhost:3005/api/health
+```
+
+Open http://localhost:3005 and create the admin account on the first screen. `npm start` runs from `server/`, so it reads `server/.env`; variables already in the process environment (shell, pm2, systemd) win over the file. The file is optional if you set the variables another way. `npm run setup` may print two harmless warnings about the `.npmrc` keys `node-linker` and `minimum-release-age`. A C/C++ toolchain is needed only if `sqlite3` has no prebuilt binary for your platform.
+
+Without `DB_STORAGE_PATH`, the SQLite file is created silently at `%APPDATA%\reqspace\data.sqlite` (Windows), `~/Library/Application Support/reqspace/data.sqlite` (macOS) or `~/.config/reqspace/data.sqlite` (Linux). Do not copy `server/.env.example` unchanged: its `DB_STORAGE_PATH=/data/...` is meant for Docker.
+
+To keep it running under pm2: `pm2 start dist/index.js --name reqspace --cwd server` from the repository root. To update: `git pull && npm run setup`, then restart. The Electron desktop app is `npm run start:desktop`.
+
+### Public URL and email sign-up
+
+`PUBLIC_URL` is the public base URL of the server (for example `https://reqspace.example.com`). It is required for the links in sign-up emails: while it is unset, email sign-up (SMTP) is refused. Set it in `reqspace.env` or `server/.env` like the other variables.
+
+### Open it from another machine
+
+Open the server by its address from another machine (`http://<server-ip>:3005`) and it works over plain HTTP, which is fine on a LAN or for testing. For production put it behind HTTPS (a reverse proxy such as Caddy, nginx or Traefik) and set **Admin → Settings → Server & Security → Trust proxy** to `1`. Complete the first-run setup before exposing the server.
+
+### Kubernetes
+
+The `k8s/` folder holds manifests: a Deployment (2 replicas, non-root user 1000), a Service (port 80 to 3005), an Ingress with cookie affinity, a HorizontalPodAutoscaler (2 to 10 pods at 70% CPU), a Redis Deployment and Service, a ConfigMap (`NODE_ENV`, `PORT`) and an empty Secret. Build your own image and set its name in `deployment.yaml` (it uses `reqspace-web:latest`). Supply `JWT_SECRET` and `CERT_ENCRYPTION_KEY` yourself, for example `kubectl create secret generic reqspace-web-secret --from-literal=JWT_SECRET="$(openssl rand -hex 32)" --from-literal=CERT_ENCRYPTION_KEY="$(openssl rand -hex 32)"`; every replica needs the same values. With more than one replica use PostgreSQL or MySQL (`DB_CONNECTION_STRING`), not SQLite, and set `REDIS_URL` so rate limits and live sync are shared. Behind the Ingress set Trust proxy to `1` in Admin → Settings. `GET /api/health` returns the database status and is the endpoint to use for liveness and readiness probes.
+
+Keep `JWT_SECRET` and `CERT_ENCRYPTION_KEY` safe: a lost `CERT_ENCRYPTION_KEY` makes the sealed credentials unreadable, and a changed `JWT_SECRET` signs everyone out.
 
 ## 💻 Local Development
 
 If you want to contribute or run the project locally:
 
 ### Prerequisites
-- Node.js (v20+ or v22+ recommended)
+- Node.js 22 LTS (the version the Docker image uses)
 - A supported database (or just use the default SQLite!)
 
 ### Installation
@@ -111,7 +218,7 @@ If you want to contribute or run the project locally:
    cd server
    cp .env.example .env
    ```
-   *By default, ReqSpace uses a local SQLite database requiring zero configuration!*
+   Then set `DB_STORAGE_PATH` to a writable path (the example value `/data/...` is meant for Docker), or remove that line to use the per-OS default SQLite location.
 
 4. **Run the Application (Development Mode):**
    ```bash
@@ -129,16 +236,7 @@ If you want to contribute or run the project locally:
 
 ### Without Docker (git clone + npm)
 
-```bash
-git clone https://github.com/Itayp1/reqspace.git && cd reqspace
-npm run setup    # pnpm install + build, server and client
-npm run start    # serves API and client on :3005
-```
-
-Needs Node and pnpm (`corepack enable`). Variables come from the process environment (pm2, shell,
-systemd); `server/.env` only fills the ones that are not already set, and is optional. To run it
-under pm2 instead: `pm2 start dist/index.js --name reqspace --cwd server`. The Electron desktop app
-is `npm run start:desktop`.
+See *Install the server: Docker or Node.js*, Path B, above.
 
 ### Build the Docker image yourself
 
@@ -146,7 +244,7 @@ is `npm run start:desktop`.
 docker build -t reqspace .
 ```
 
-Builds client and server inside the image (see the `Dockerfile`).
+Builds client and server inside the image (see the `Dockerfile`). The build argument `APP_VERSION` sets the version shown in the client.
 
 ### PM2 (maintainers' local deployment)
 
@@ -163,7 +261,7 @@ pm2 list               # what's running
 
 ## ⚙️ Configuration & Databases
 
-ReqSpace picks the database from the scheme of `DB_CONNECTION_STRING`: `postgres://`, `mysql://` or `mssql://`. Without it, SQLite is used. Set it in server/.env:
+reqSpace picks the database from the scheme of `DB_CONNECTION_STRING`: `postgres://`, `mysql://`, `mssql://` or `sqlserver://`. Without it, SQLite is used. Set it in server/.env:
 
 ```env
 # postgres, mysql or mssql. Leave unset for SQLite.
@@ -202,7 +300,7 @@ missing or wrong, the affected secret is treated as unset and must be re-entered
 
 The same key also seals the secrets inside your data: values of `secret` variables (environment, global,
 collection and personal), the secret fields of auth blocks (bearer token, basic password, API key value,
-OAuth2 token/secret, NTLM password) and your personal proxy password. They are sealed on write and opened on
+OAuth2 token/secret) and your personal proxy password. They are sealed on write and opened on
 read, so the app and exports behave as before; a database dump or backup shows only ciphertext. Plaintext
 from older versions, and values written before a key existed, are sealed when an admin runs **Admin → Server → Stored secrets → Encrypt stored secrets now** (nothing is changed at startup). Headers, bodies, URLs and history are **not** encrypted.
 
@@ -226,7 +324,7 @@ The full list of environment variables, the stored runtime settings and where ea
 
 ## 🖥️ Desktop app (Electron)
 
-Windows guide: https://reqspace-docs.aidigitalservices.org/windows. Download the latest Windows installer from [Releases](https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Setup.exe).
+Desktop app guide (Windows and macOS): https://reqspace-docs.aidigitalservices.org/windows. Windows: download the latest installer from [Releases](https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Setup.exe).
 The installer is not code-signed yet, so Windows SmartScreen may warn: click *More info → Run anyway*, or install from
 PowerShell, which skips the browser download warning:
 
@@ -240,10 +338,10 @@ right-click the app and choose *Open*, or allow it under *System Settings → Pr
 In offline mode the database and its keys (`reqSpace.sqlite`, `reqSpace.keys.json`) are in
 `~/Library/Application Support/reqspace/reqspace/` unless you pick another folder; the keys file must stay next to the database.
 
-The app updates itself from new releases. A release is published when `version` in `package.json` becomes a new `X.Y.0`
+The Windows portable build keeps its database next to the `.exe` (the folder named by `PORTABLE_EXECUTABLE_DIR`). The app updates itself from new releases. A release is published when `version` in `package.json` becomes a new `X.Y.0`
 (major or minor); patch bumps do not build the desktop app.
 
-A ReqSpace server is always online and always requires sign-in. Single-user offline mode exists only in the
+A reqSpace server is always online and always requires sign-in. Single-user offline mode exists only in the
 desktop app. On first launch it asks whether to connect to a server:
 
 - **Yes** — enter the server URL; the app opens that server and you sign in as usual.
@@ -272,7 +370,7 @@ Details (the `fperrors` check every test runs, how the test servers get their se
 ## 🔑 Google OAuth Setup
 
 You can enable Google Authentication without touching the code!
-1. Log in to ReqSpace with an Admin account.
+1. Log in to reqSpace with an Admin account.
 2. Go to the **Admin Dashboard** -> **Settings**.
 3. Toggle "Enable Google OAuth" and enter your Client ID and Secret.
 4. Save, and the "Continue with Google" button will instantly appear on the login screen.
