@@ -11,6 +11,13 @@ test.describe('App shell', () => {
     await expect(page.getByTestId('workspace-select')).toBeVisible();
   });
 
+  test('[UI-P1-11] with no request tab open there is no response pane or resize handle', async ({ page }) => {
+    await registerUser(page, 'shell_empty');
+    await expect(page.getByTestId('create-request-btn')).toBeVisible();
+    await expect(page.getByTestId('response-pane')).toBeHidden();
+    await expect(page.getByTestId('response-splitter')).toBeHidden();
+  });
+
   test('[V4.2] browser Back / Forward never lands on a blank screen', async ({ page }) => {
     test.skip(!process.env.REQSPACE_WEB_URL, 'needs the web client');
     test.skip(process.env.REQSPACE_TARGET === 'electron', 'a desktop app window has no browser history to go back/forward through');
