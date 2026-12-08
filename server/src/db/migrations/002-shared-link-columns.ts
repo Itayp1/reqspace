@@ -20,6 +20,10 @@ export async function up({ context: qi }: { context: QueryInterface }) {
   await addColumn('shared_links', 'shortId', DataTypes.STRING(20));
   await addColumn('shared_links', 'workspaceId', DataTypes.STRING(36));
 
+  // Model declares shortId `unique: true`: a table created by sync() already has that constraint.
+  const hasUnique = ((await qi.showIndex('shared_links')) as any[]).some(
+    (ix) => ix.unique && ix.fields?.length === 1 && ix.fields[0].attribute === 'shortId');
+  if (hasUnique) return;
   try {
     await qi.addIndex('shared_links', ['shortId'], { name: 'idx_shared_links_shortid', unique: true });
   } catch (e: any) {

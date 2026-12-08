@@ -7,19 +7,19 @@ import { QueryInterface } from 'sequelize';
 // backfills them. Safe to re-run: duplicate/already-exists errors are
 // swallowed, anything else is rethrown.
 const INDEXES: Array<{ table: string; fields: string[]; name: string }> = [
-  { table: 'workspaces', fields: ['ownerId'], name: 'idx_workspaces_owner' },
-  { table: 'collections', fields: ['workspaceId'], name: 'idx_collections_workspace' },
-  { table: 'collections', fields: ['workspaceId', 'order'], name: 'idx_collections_workspace_order' },
-  { table: 'folders', fields: ['collectionId'], name: 'idx_folders_collection' },
-  { table: 'folders', fields: ['collectionId', 'parentFolderId'], name: 'idx_folders_collection_parent' },
-  { table: 'requests', fields: ['collectionId'], name: 'idx_requests_collection' },
-  { table: 'requests', fields: ['folderId'], name: 'idx_requests_folder' },
-  { table: 'requests', fields: ['collectionId', 'folderId', 'order'], name: 'idx_requests_collection_folder_order' },
-  { table: 'environments', fields: ['workspaceId'], name: 'idx_environments_workspace' },
-  { table: 'history', fields: ['userId', 'workspaceId'], name: 'idx_history_user_workspace' },
-  { table: 'history', fields: ['createdAt'], name: 'idx_history_created' },
-  { table: 'audit_logs', fields: ['userId'], name: 'idx_audit_user' },
-  { table: 'audit_logs', fields: ['targetId'], name: 'idx_audit_target' },
+  { table: 'workspaces', fields: ['ownerId'], name: 'workspaces_owner_id' },
+  { table: 'collections', fields: ['workspaceId'], name: 'collections_workspace_id' },
+  { table: 'collections', fields: ['workspaceId', 'order'], name: 'collections_workspace_id_order' },
+  { table: 'folders', fields: ['collectionId'], name: 'folders_collection_id' },
+  { table: 'folders', fields: ['collectionId', 'parentFolderId'], name: 'folders_collection_id_parent_folder_id' },
+  { table: 'requests', fields: ['collectionId'], name: 'requests_collection_id' },
+  { table: 'requests', fields: ['folderId'], name: 'requests_folder_id' },
+  { table: 'requests', fields: ['collectionId', 'folderId', 'order'], name: 'requests_collection_id_folder_id_order' },
+  { table: 'environments', fields: ['workspaceId'], name: 'environments_workspace_id' },
+  { table: 'history', fields: ['userId', 'workspaceId'], name: 'history_user_id_workspace_id' },
+  { table: 'history', fields: ['createdAt'], name: 'history_created_at' },
+  { table: 'audit_logs', fields: ['userId'], name: 'audit_logs_user_id' },
+  { table: 'audit_logs', fields: ['targetId'], name: 'audit_logs_target_id' },
 ];
 
 export async function up({ context: qi }: { context: QueryInterface }) {
