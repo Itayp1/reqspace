@@ -211,7 +211,7 @@ export default function AdminPage() {
   return (
     <div className="flex-1 flex flex-col min-w-0 min-h-screen bg-surface p-4 sm:p-8">
       <div className="flex items-start justify-between gap-2 mb-6">
-        <h1 data-testid="admin-dashboard-title" className="text-3xl font-bold">Super admin dashboard</h1>
+        <h1 data-testid="admin-dashboard-title" className="text-xl font-semibold">Super admin dashboard</h1>
         <button type="button" data-testid="admin-close" onClick={() => navigate('/')} aria-label="Close admin and go back" title="Back to app" className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-text-muted hover:text-text hover:bg-hover ${FOCUS}`}>
           <X size={18} aria-hidden="true" /><span className="text-sm">Close</span>
         </button>

@@ -1,4 +1,5 @@
 ﻿import { useEffect, useState, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal } from 'lucide-react';
 import { matchesShortcut } from '../../utils/shortcuts';
 import { useEnvironmentStore, type Environment, type EnvironmentVariable } from '../../store/environmentStore';
@@ -48,6 +49,7 @@ function QuickVarRow({ v, shown, hidden, canWrite, onSave }: {
 }
 
 export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => void; menuOpen?: boolean } = {}) {
+  const onAdmin = useLocation().pathname.startsWith('/admin'); // workspace tools mean nothing on the admin page
   const { activeWorkspace } = useAuthStore();
   const { environments, activeEnvironmentId, setActiveEnvironmentId, setEnvironments, setGlobalEnvironment, fetchUserProfileVariables, restoreActiveEnvironment } = useEnvironmentStore();
   const { openEnvironmentTab } = useRequestStore();
@@ -195,6 +197,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
           {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" aria-hidden="true" /> : <Moon className="w-4 h-4 text-slate-600" aria-hidden="true" />}
         </button>
 
+        {!onAdmin && (<>
         {/* Cookies Manager Button */}
         <button
           onClick={() => setIsCookieModalOpen(true)}
@@ -348,6 +351,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
             );
           })()}
         </div>
+        </>)}
 
         <div className="hidden sm:block h-4 w-px bg-border my-auto mx-1" aria-hidden="true" />
 
