@@ -77,7 +77,7 @@ export function RequestEditor() {
     <div className="flex flex-col h-full bg-background">
       <UrlBar />
       {!canEdit && (
-        <div data-testid="view-only-note" className="px-4 py-1 text-xs bg-yellow-50 dark:bg-yellow-900/30 text-yellow-800 dark:text-yellow-200 border-b border-yellow-200 dark:border-yellow-800">
+        <div data-testid="view-only-note" className="px-4 py-1 text-xs bg-warning-subtle text-warning border-b border-warning/30">
           View only: you can send this request and comment, but changes are not saved.
         </div>
       )}
