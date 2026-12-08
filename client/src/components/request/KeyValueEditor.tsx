@@ -180,7 +180,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                           }}
                         />
                         {!item.file && item.value && (
-                          <span data-testid={`kv-file-missing-${i}`} className="px-1 pb-1 text-2xs text-amber-600 dark:text-amber-400" title="File contents are not saved with the request">
+                          <span data-testid={`kv-file-missing-${i}`} className="px-1 pb-1 text-2xs text-warning" title="File contents are not saved with the request">
                             {item.value} - not saved, re-select the file before sending
                           </span>
                         )}

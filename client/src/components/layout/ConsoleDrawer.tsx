@@ -45,9 +45,9 @@ export const ConsoleDrawer: React.FC = () => {
   const getMethodColor = (method?: string) => {
     switch (method?.toUpperCase()) {
       case 'GET': return 'text-get';
-      case 'POST': return 'text-yellow-600 dark:text-yellow-400';
-      case 'PUT': return 'text-blue-600 dark:text-blue-400';
-      case 'DELETE': return 'text-red-600 dark:text-red-400';
+      case 'POST': return 'text-post';
+      case 'PUT': return 'text-put';
+      case 'DELETE': return 'text-delete';
       default: return 'text-text-muted';
     }
   };
@@ -135,12 +135,12 @@ export const ConsoleDrawer: React.FC = () => {
                       </span>
                       <span className="text-text truncate flex-1">{log.url}</span>
                       {log.url && UNRESOLVED_VAR.test(log.url) && (
-                        <span data-testid="console-unresolved-var" className="shrink-0 text-amber-600 dark:text-amber-400" title="This URL still contains an undefined {{variable}}">
+                        <span data-testid="console-unresolved-var" className="shrink-0 text-warning" title="This URL still contains an undefined {{variable}}">
                           ⚠ unresolved variable
                         </span>
                       )}
                       {log.status !== undefined && (
-                        <span className={`font-semibold shrink-0 ${log.status >= 200 && log.status < 400 ? 'text-get' : 'text-red-600 dark:text-red-400'}`}>
+                        <span className={`font-semibold shrink-0 ${log.status >= 200 && log.status < 400 ? 'text-get' : 'text-danger'}`}>
                           {log.status}
                         </span>
                       )}
@@ -152,8 +152,8 @@ export const ConsoleDrawer: React.FC = () => {
 
                   {log.type !== 'request' && (
                     <span className={`flex-1 min-w-0 break-words ${
-                      log.type === 'error' ? 'text-red-600 dark:text-red-400' :
-                      log.type === 'warn' ? 'text-amber-600 dark:text-amber-400' : 'text-text'
+                      log.type === 'error' ? 'text-danger' :
+                      log.type === 'warn' ? 'text-warning' : 'text-text'
                     }`}>
                       {log.message}
                     </span>

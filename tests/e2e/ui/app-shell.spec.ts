@@ -108,3 +108,16 @@ test('UI-P1-3: URL bar action buttons are uniform ghost icon buttons', async ({ 
     expect(st.h).toBe('32px');
   }
 });
+
+// UI-P1-8: status colours come from the semantic tokens, never raw red/green/amber/blue palette classes.
+const rawStatusClasses = (page: import('@playwright/test').Page) => page.evaluate(() =>
+  [...document.querySelectorAll('[class]')]
+    .filter((el) => /(^|\s)(?:[a-z-]+:)*(?:text|bg|border|ring|divide)-(?:red|green|amber|orange|blue|yellow|emerald)-\d/.test(el.getAttribute('class') || ''))
+    .map((el) => el.getAttribute('data-testid') || el.tagName));
+test('UI-P1-8: request, layout and history screens use semantic status tokens', async ({ page }) => {
+  await registerUser(page, 'uip18');
+  await page.getByTestId('create-request-btn').click();
+  expect(await rawStatusClasses(page)).toEqual([]);
+  await page.getByTestId('load-test-open-btn').click();
+  expect(await rawStatusClasses(page)).toEqual([]);
+});

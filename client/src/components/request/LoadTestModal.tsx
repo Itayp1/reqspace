@@ -225,17 +225,17 @@ export function LoadTestModal({ onClose }: Props) {
           </div>
 
           {configError && (
-            <div data-testid="load-test-error" role="alert" className="text-sm text-red-500">{configError}</div>
+            <div data-testid="load-test-error" role="alert" className="text-sm text-danger">{configError}</div>
           )}
 
           <div className="p-4 border border-border rounded bg-surface">
             <div className="grid grid-cols-3 gap-4 text-center">
               <div>
-                <div data-testid="load-test-success" className="text-2xl font-bold text-green-500">{results.success}</div>
+                <div data-testid="load-test-success" className="text-2xl font-bold text-success">{results.success}</div>
                 <div className="text-xs text-text-muted uppercase">Success</div>
               </div>
               <div>
-                <div data-testid="load-test-failed" className="text-2xl font-bold text-red-500">{results.failed}</div>
+                <div data-testid="load-test-failed" className="text-2xl font-bold text-danger">{results.failed}</div>
                 <div className="text-xs text-text-muted uppercase">Failed</div>
               </div>
               <div>
@@ -268,7 +268,7 @@ export function LoadTestModal({ onClose }: Props) {
               <Play size={16} /> Start
             </button>
           ) : (
-            <button data-testid="load-test-stop-btn" onClick={handleStop} className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded text-sm font-medium flex items-center gap-1">
+            <button data-testid="load-test-stop-btn" onClick={handleStop} className="px-4 py-2 bg-danger hover:opacity-90 text-white rounded text-sm font-medium flex items-center gap-1">
               <StopCircle size={16} /> Stop
             </button>
           )}

@@ -158,7 +158,7 @@ export default function HistorySidebar() {
           <span className="text-sm font-semibold text-text">History</span>
           <button
             onClick={() => setShowClearConfirm(true)}
-            className="flex items-center gap-1 px-2 py-1 pointer-coarse:min-h-8 max-sm:min-h-8 text-xs text-text-muted hover:text-red-400 hover:bg-red-500/10 rounded transition-colors disabled:opacity-40 disabled:pointer-events-none"
+            className="flex items-center gap-1 px-2 py-1 pointer-coarse:min-h-8 max-sm:min-h-8 text-xs text-text-muted hover:text-danger hover:bg-danger-subtle rounded transition-colors disabled:opacity-40 disabled:pointer-events-none"
             title={isFiltered ? 'Clear the filtered entries' : 'Clear all'}
             disabled={filteredHistory.length === 0}
           >
@@ -180,7 +180,7 @@ export default function HistorySidebar() {
             />
           </div>
           {settings?.saveHistory === false && (
-            <p className="mt-2 text-2xs text-yellow-500" data-testid="history-saving-off-note">
+            <p className="mt-2 text-2xs text-warning" data-testid="history-saving-off-note">
               History saving is off - new requests are not recorded.
             </p>
           )}
@@ -237,7 +237,7 @@ export default function HistorySidebar() {
                   <span className={`text-2xs font-bold font-mono shrink-0 ${getMethodColor(item.requestSnapshot.method)}`}>
                     {item.requestSnapshot.method}
                   </span>
-                  <span className={`font-medium shrink-0 ${item.responseSnapshot?.status >= 400 ? 'text-red-600 dark:text-red-400' : 'text-get'}`}>
+                  <span className={`font-medium shrink-0 ${item.responseSnapshot?.status >= 400 ? 'text-danger' : 'text-get'}`}>
                     {item.responseSnapshot?.status}
                   </span>
                   <span className="ml-auto whitespace-nowrap truncate pointer-coarse:max-w-[55%]">{new Date(item.createdAt).toLocaleString()}</span>
@@ -249,7 +249,7 @@ export default function HistorySidebar() {
                     Absolutely placed, so they no longer take width from the URL. */}
                 <div className="absolute right-2 top-1 pointer-coarse:static pointer-coarse:mt-1 pointer-coarse:justify-end flex items-center gap-1 rounded group-hover:bg-background group-focus-within:bg-background">
                   <button
-                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 p-1 pointer-coarse:p-2 text-text-muted hover:text-blue-400 hover:bg-blue-500/10 rounded transition-colors"
+                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 p-1 pointer-coarse:p-2 text-text-muted hover:text-info hover:bg-info-subtle rounded transition-colors"
                     onClick={(e) => handleSaveFromHistory(item, e)}
                     title="Save to Collection"
                     aria-label="Save to collection"
@@ -257,7 +257,7 @@ export default function HistorySidebar() {
                     <Save className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                   <button
-                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 p-1 pointer-coarse:p-2 text-text-muted hover:text-red-500 hover:bg-red-500/10 rounded transition-colors"
+                    className="opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 p-1 pointer-coarse:p-2 text-text-muted hover:text-danger hover:bg-danger-subtle rounded transition-colors"
                     onClick={(e) => handleDelete(item._id, e)}
                     title="Delete"
                     aria-label="Delete"
