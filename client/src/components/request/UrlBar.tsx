@@ -8,7 +8,7 @@ import { useCollectionStore, type Folder } from '../../store/collectionStore';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore, getLocalProxyConfig } from '../../store/settingsStore';
-import { Save, Play, Code2, Cookie, Activity, ChevronDown } from 'lucide-react';
+import { Save, Play, Code2, Cookie, Activity, ChevronDown, MoreHorizontal } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
 import api from '../../api/axios';
 import { IconButton } from '../ui/Button';
@@ -160,6 +160,16 @@ export function UrlBar() {
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
   const [isSaveMenuOpen, setIsSaveMenuOpen] = useState(false);
   const saveMenuRef = useRef<HTMLDivElement>(null);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isMoreMenuOpen) return;
+    const away = (e: MouseEvent) => { if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setIsMoreMenuOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsMoreMenuOpen(false); };
+    document.addEventListener('mousedown', away);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
+  }, [isMoreMenuOpen]);
   const [confirmConfig, setConfirmConfig] = useState<{ isOpen: boolean; title: string; message: string; confirmLabel: string; details?: React.ReactNode; onConfirm: () => void; onCancel: () => void }>({ isOpen: false, title: '', message: '', confirmLabel: '', onConfirm: () => {}, onCancel: () => {} });
   const [isLoadTestModalOpen, setIsLoadTestModalOpen] = useState(false);
   const [isCodeGenOpen, setIsCodeGenOpen] = useState(false);
@@ -832,14 +842,34 @@ export function UrlBar() {
 
         <div className="flex flex-wrap items-center gap-2 ml-auto min-w-0 max-w-full">
         {/* Cookie Manager Button */}
-        <IconButton onClick={() => setIsCookieModalOpen(true)} title="Manage Cookies" aria-label="Manage Cookies" className="text-text-muted">
+        <IconButton onClick={() => setIsCookieModalOpen(true)} title="Manage Cookies" aria-label="Manage Cookies" className="text-text-muted max-sm:hidden">
           <Cookie size={16} />
         </IconButton>
 
         {/* Code Gen Button */}
-        <IconButton data-testid="codegen-btn" onClick={() => setIsCodeGenOpen(true)} title="Code snippet" aria-label="Generate code" className="text-text-muted">
+        <IconButton data-testid="codegen-btn" onClick={() => setIsCodeGenOpen(true)} title="Code snippet" aria-label="Generate code" className="text-text-muted max-sm:hidden">
           <Code2 size={16} />
         </IconButton>
+
+        {/* Below sm the cookie / code / load-test actions live in this menu so Save and Send stay on one row. */}
+        <div ref={moreMenuRef} className="relative sm:hidden">
+          <IconButton data-testid="url-more-btn" onClick={() => setIsMoreMenuOpen(o => !o)} aria-haspopup="menu" aria-expanded={isMoreMenuOpen} title="More actions" aria-label="More actions" className="text-text-muted">
+            <MoreHorizontal size={16} />
+          </IconButton>
+          {isMoreMenuOpen && (
+            <div role="menu" className="absolute left-0 top-full mt-1 z-50 min-w-[160px] bg-surface border border-border rounded shadow-xl py-1">
+              {[
+                { id: 'url-more-cookies', label: 'Cookies', icon: <Cookie size={16} />, run: () => setIsCookieModalOpen(true) },
+                { id: 'url-more-codegen', label: 'Code snippet', icon: <Code2 size={16} />, run: () => setIsCodeGenOpen(true) },
+                { id: 'url-more-load-test', label: 'Load test', icon: <Activity size={16} />, run: () => setIsLoadTestModalOpen(true) },
+              ].map(it => (
+                <button key={it.id} role="menuitem" data-testid={it.id} className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-sm text-text hover:bg-hover" onClick={() => { setIsMoreMenuOpen(false); it.run(); }}>
+                  {it.icon}{it.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Save Button Group (Only for Editors) */}
         {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || useAuthStore.getState().user?.isSuperAdmin) && (
@@ -916,7 +946,7 @@ export function UrlBar() {
             </button>
           ) : (
             <>
-              <IconButton data-testid="load-test-open-btn" onClick={() => setIsLoadTestModalOpen(true)} title="Load test" aria-label="Load test" className="text-text-muted">
+              <IconButton data-testid="load-test-open-btn" onClick={() => setIsLoadTestModalOpen(true)} title="Load test" aria-label="Load test" className="text-text-muted max-sm:hidden">
                 <Activity size={16} />
               </IconButton>
               <button

@@ -96,6 +96,21 @@ test('QA-Q7: mobile Save keeps its label and the drawer is 88vw wide', async ({ 
   await expect.poll(async () => Math.round((await page.locator('#sidebar-nav').boundingBox())!.width)).toBe(Math.round(390 * 0.88));
 });
 
+// UI-SEND-WRAP: at 390px Send stays on the same row as Save (cookie/code/load-test move into a "more" menu).
+test('UI-SEND-WRAP: mobile Send and Save share one row', async ({ page }) => {
+  await registerUser(page, 'uisendwrap');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('create-request-btn').click();
+  const send = (await page.getByTestId('request-send-btn').boundingBox())!;
+  const save = (await page.getByTestId('request-save-btn').boundingBox())!;
+  expect(Math.abs(send.y - save.y)).toBeLessThan(4);
+  expect(send.x + send.width).toBeLessThanOrEqual(390);
+  await page.getByTestId('url-more-btn').click();
+  await expect(page.getByTestId('url-more-codegen')).toBeVisible();
+  await expect(page.getByTestId('url-more-load-test')).toBeVisible();
+  await expect(page.getByTestId('url-more-cookies')).toBeVisible();
+});
+
 // UI-P1-3: the URL bar action group uses the shared ghost IconButtons (no peach load-test fill, no per-button border).
 test('UI-P1-3: URL bar action buttons are uniform ghost icon buttons', async ({ page }) => {
   await registerUser(page, 'uip13');
