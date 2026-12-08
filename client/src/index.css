@@ -216,12 +216,14 @@ body {
   }
   [data-modal-overlay][data-sheet] > *::before {
     content: "";
-    position: absolute;
+    display: block;
+    position: sticky;
     top: 6px;
-    left: 50%;
+    flex: none;
+    align-self: center;
     width: 2.25rem;
     height: 4px;
-    margin-left: -1.125rem;
+    margin: 6px 0 -10px;
     border-radius: 9999px;
     background: var(--color-border);
     pointer-events: none;

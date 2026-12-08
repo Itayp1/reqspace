@@ -111,6 +111,24 @@ test('UI-SEND-WRAP: mobile Send and Save share one row', async ({ page }) => {
   await expect(page.getByTestId('url-more-cookies')).toBeVisible();
 });
 
+// UI-SEND-WRAP: the "more" menu is keyboard-operable (focus first item, arrows, Esc returns to the trigger).
+test('UI-SEND-WRAP: mobile more menu works from the keyboard', async ({ page }) => {
+  await registerUser(page, 'uimorekb');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('create-request-btn').click();
+  const more = page.getByTestId('url-more-btn');
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('url-more-cookies')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('url-more-codegen')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('url-more-codegen')).toHaveCount(0);
+});
+
 // UI-P1-3: the URL bar action group uses the shared ghost IconButtons (no peach load-test fill, no per-button border).
 test('UI-P1-3: URL bar action buttons are uniform ghost icon buttons', async ({ page }) => {
   await registerUser(page, 'uip13');

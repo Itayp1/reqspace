@@ -6,6 +6,7 @@ import api from '../../api/axios';
 import { apiErrorMessage } from '../../utils/apiError';
 import { useToastStore } from '../../store/toastStore';
 import { Button } from '../ui/Button';
+import { Switch } from '../ui/Switch';
 
 export function AddUserModal({ onClose, onSuccess }: { onClose: () => void, onSuccess: () => void }) {
   useEscape(onClose);
@@ -70,7 +71,7 @@ export function AddUserModal({ onClose, onSuccess }: { onClose: () => void, onSu
           </div>
 
           <div className="flex items-center gap-2 mt-2">
-            <input type="checkbox" id="superAdmin" checked={isSuperAdmin} onChange={e => setIsSuperAdmin(e.target.checked)} className="rounded border-border bg-surface" />
+            <Switch id="superAdmin" checked={isSuperAdmin} onChange={e => setIsSuperAdmin(e.target.checked)} />
             <label htmlFor="superAdmin" className="text-sm font-medium">Make super admin (full access to this dashboard)</label>
           </div>
 

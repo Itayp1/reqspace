@@ -239,7 +239,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
             className="text-sm min-w-0 w-full sm:w-auto sm:min-w-[9rem] max-w-[14rem] max-sm:min-h-8"
             value={activeEnvironmentId || ''}
             onChange={(v) => setActiveEnvironmentId(v || null)}
-            options={[{ value: '', label: 'No environment' }, ...environments.map((env) => ({ value: env._id, label: env.name }))]}
+            options={[{ value: '', label: 'No environment' }, ...environments.map((env) => { const n = env.variables.filter(v => v.enabled).length; return { value: env._id, label: env.name, description: `${n} variable${n === 1 ? '' : 's'}` }; })]}
             footer={{ label: 'Manage environments…', testId: 'env-manage', onSelect: () => window.dispatchEvent(new Event('reqspace:open-environments')) }}
           />
 

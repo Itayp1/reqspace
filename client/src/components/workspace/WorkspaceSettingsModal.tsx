@@ -1,6 +1,6 @@
 import { DialogPanel } from '../ui/Dialog';
 import { Button } from '../ui/Button';
-import { Listbox } from '../ui/Listbox';
+import { Listbox, ROLE_OPTIONS } from '../ui/Listbox';
 import { Badge } from '../ui/Badge';
 import { Tabs } from '../ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
@@ -50,12 +50,6 @@ function activityText(log: { action: string; details?: any }) {
   const extra = log.action === 'workspace.member.role_change' && d.oldRole && d.newRole ? ` (${d.oldRole} → ${d.newRole})` : '';
   return { verb, name: typeof name === 'string' ? name : '', extra };
 }
-
-const ROLE_OPTIONS = [
-  { value: 'viewer', label: 'Viewer', description: 'Send requests and comment' },
-  { value: 'editor', label: 'Editor', description: 'Change requests, collections and environments' },
-  { value: 'owner', label: 'Owner', description: 'Manage members and workspace settings' },
-];
 
 export default function WorkspaceSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'members' | 'links' | 'activity' }) {
   const { activeWorkspace, workspaces, setWorkspaces, setActiveWorkspace, user } = useAuthStore();
@@ -343,22 +337,22 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                         error={emailError ? 'workspace-invite-email-error' : undefined}
                       />
                     </div>
-                    <label className="flex items-center gap-1.5 text-text-muted">
-                      as
+                    <div className="flex items-center gap-1.5 text-text-muted">
+                      <span id="invite-role-label">as</span>
                       <Listbox
+                        aria-labelledby="invite-role-label"
                         data-testid="workspace-invite-role"
                         aria-label="Role for new member"
                         value={inviteRole}
                         onChange={setInviteRole}
                         options={ROLE_OPTIONS}
                       />
-                    </label>
+                    </div>
                     <Button data-testid="workspace-invite-btn" type="submit" disabled={!inviteEmail.trim() || inviting} className="h-9">
                       <UserPlus className="w-4 h-4" aria-hidden="true" /> {inviting ? 'Inviting…' : 'Invite'}
                     </Button>
                   </form>
                   {emailError && <p id="workspace-invite-email-error" data-testid="workspace-invite-email-error" role="alert" className="text-xs text-danger mt-1">{emailError}</p>}
-                  <p data-testid="invite-role-help" className="text-xs text-text-muted mt-2">Viewer: send &amp; comment · Editor: change requests · Owner: manage members.</p>
                   {inviteRole === 'owner' && <p className="text-xs text-text-muted mt-1">Owners can invite, remove and change anyone, including other owners.</p>}
                   <p className="text-xs text-text-muted mt-1">Suggestions show only people you already share a workspace with. Type a full email to invite someone new. Existing users are added right away. New emails get access when they first sign in.</p>
                 </section>

@@ -165,7 +165,8 @@ export function UrlBar() {
   useEffect(() => {
     if (!isMoreMenuOpen) return;
     const away = (e: MouseEvent) => { if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setIsMoreMenuOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsMoreMenuOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setIsMoreMenuOpen(false); moreMenuRef.current?.querySelector<HTMLElement>('[data-testid="url-more-btn"]')?.focus(); } };
+    moreMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     document.addEventListener('mousedown', away);
     document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
@@ -858,7 +859,16 @@ export function UrlBar() {
             <MoreHorizontal size={16} />
           </IconButton>
           {isMoreMenuOpen && (
-            <div role="menu" className="absolute left-0 top-full mt-1 z-50 min-w-[160px] bg-surface border border-border rounded shadow-xl py-1">
+            <div role="menu" aria-label="More actions" className="absolute left-0 top-full mt-1 z-50 min-w-[160px] bg-surface border border-border rounded shadow-xl py-1"
+              onKeyDown={e => {
+                const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+                const i = items.indexOf(document.activeElement as HTMLElement);
+                const go = (n: number) => { e.preventDefault(); items[(n + items.length) % items.length]?.focus(); };
+                if (e.key === 'ArrowDown') go(i + 1);
+                else if (e.key === 'ArrowUp') go(i - 1);
+                else if (e.key === 'Home') go(0);
+                else if (e.key === 'End') go(items.length - 1);
+              }}>
               {[
                 { id: 'url-more-cookies', label: 'Cookies', icon: <Cookie size={16} />, run: () => setIsCookieModalOpen(true) },
                 { id: 'url-more-codegen', label: 'Code snippet', icon: <Code2 size={16} />, run: () => setIsCodeGenOpen(true) },

@@ -45,7 +45,7 @@ test.describe('email validation, owner role, revoke', () => {
     await openSettingsTab(page, 'workspace-members-tab');
     await expect(page.getByRole('heading', { name: 'Invite people' })).toBeVisible();
     await expect(page.getByRole('heading', { name: /^Members \(\d+\)$/ })).toBeVisible();
-    await expect(page.getByTestId('invite-role-help')).toContainText('Owner: manage members');
+    await expect(page.getByTestId('invite-role-help')).toHaveCount(0); // role descriptions live in the role listbox
     await expect(page.getByText('They join the next time they sign in')).toHaveCount(0);
     // The only member is the owner: a badge, no control.
     await expect(page.getByTestId('member-role-text')).toHaveText('Owner');
