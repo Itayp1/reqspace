@@ -2,7 +2,7 @@ import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/admin.schemas';
 import express, { Router, Response } from 'express';
 import { authenticate, AuthRequest, requireSuperAdmin, createPersonalWorkspace } from '../middleware/auth';
-import { invalidateCache, disconnectUserSockets, emitToUser, emitToWorkspace } from '../socketUtils';
+import { invalidateCache, disconnectUserSockets, closeUserTransports, emitToUser, emitToWorkspace } from '../socketUtils';
 import { UserRepository } from '../repositories/UserRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
@@ -134,7 +134,7 @@ router.post('/users/:id/revoke', validate(schemas.emptyBodySchema), (req: AuthRe
   }
   const updated = await UserRepository.update(target.id, { isSuperAdmin: false } as any);
   invalidateCache({ cache: 'superAdmin', op: 'delete', key: target.id });
-  disconnectUserSockets(target.id); // the tab reconnects and re-joins only the workspaces it may read
+  await closeUserTransports(target.id); // drop the transport (not a server disconnect, which never reconnects): the tab reconnects and re-joins only the workspaces it may read
   await logAudit(req.user!.id, 'admin.user.revoke', { targetType: 'User', targetId: target.id, ip: req.ip, details: { email: target.email } });
   return res.json(publicUser(updated));
 }));

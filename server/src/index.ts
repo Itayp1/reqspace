@@ -151,7 +151,9 @@ io.on('connection', (socket) => {
   const tokenInterval = setInterval(async () => {
     const check = await checkSocketAuth(socket).catch(() => null);
     if (check && (!check.userId || check.userId !== userId)) {
-      socket.disconnect(true);
+      // Only a revoked token is a final "io server disconnect" (the client never reconnects). A merely expired
+      // handshake token drops the transport so the client reconnects with its refreshed cookie (RT-M1).
+      if (check.revoked) socket.disconnect(true); else socket.conn.close();
     }
   }, 60000);
 
