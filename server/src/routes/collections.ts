@@ -123,6 +123,14 @@ async function authorizeMoveTarget(req: AuthRequest, res: Response, targetCollec
 // ?full=1 returns every collection with complete request records, for clients
 // that keep the whole workspace in memory. Without it the response stays the
 // capped, summary-only shape.
+/**
+ * Records a change (never a read or a send) under the workspace, so GET /workspaces/:id/activity and the admin log
+ * show it. `details` carries ids, names and the NAMES of changed fields only: never bodies, URLs, scripts or secrets.
+ */
+function auditChange(req: AuthRequest, workspaceId: string, action: string, details: Record<string, unknown>) {
+  logAudit(String(req.user!._id), action, { targetType: 'Workspace', targetId: String(workspaceId), details }).catch(() => {});
+}
+
 router.get('/workspaces/:workspaceId/tree', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
   const full = req.query.full === '1' || req.query.full === 'true';
   const collections = await CollectionRepository.findByWorkspace(req.params.workspaceId, full ? undefined : { limit: 200 });
@@ -204,8 +212,12 @@ router.put('/collections/:id', validate(schemas.updateCollectionSchema), checkPe
   const { name, description, variables, auth, preRequestScript, testScript, order } = req.body;
   const patch: any = {};
   for (const [k, v] of Object.entries({ name, description, variables, auth, preRequestScript, testScript, order })) { if (v !== undefined) patch[k] = v; }
+  const before = patch.name !== undefined ? await CollectionRepository.findById(req.params.id) : null;
   const collection = await CollectionRepository.update(req.params.id, patch);
-  logAudit(String(req.user!._id), 'collection.update', { targetType: 'Workspace', targetId: String((req as any).resolvedWorkspaceId), details: { collectionId: req.params.id, fields: Object.keys(patch) } });
+  const wsId = (req as any).resolvedWorkspaceId;
+  if (before && collection && before.name !== collection.name) auditChange(req, wsId, 'collection.rename', { collectionId: req.params.id, name: collection.name, from: before.name, to: collection.name });
+  const fields = Object.keys(patch).filter(k => k !== 'order' && !(k === 'name' && before && collection && before.name !== collection.name));
+  if (fields.length) auditChange(req, wsId, 'collection.update', { collectionId: req.params.id, name: collection?.name, fields });
   emitToWorkspace((req as any).resolvedWorkspaceId, 'collection:updated', collection);
   syncForksAsync(req.params.id);
   return res.json(collection);
@@ -273,6 +285,14 @@ router.put('/folders/:id', validate(schemas.updateFolderSchema), checkPermission
 
   const folder = await FolderRepository.update(req.params.id, patch);
   if (!folder) return res.status(404).json({ message: 'Folder not found' });
+  {
+    const wsId = (req as any).resolvedWorkspaceId;
+    const base = { folderId: folder._id, name: folder.name, collectionId: folder.collectionId };
+    if (patch.name !== undefined && patch.name !== current.name) auditChange(req, wsId, 'folder.rename', { ...base, from: current.name, to: folder.name });
+    if (collectionChanged || parentChanged) auditChange(req, wsId, 'folder.move', { ...base, fromCollectionId: current.collectionId, parentFolderId: folder.parentFolderId ?? null });
+    const fields = Object.keys(patch).filter(k => !['order', 'name', 'collectionId', 'parentFolderId'].includes(k));
+    if (fields.length) auditChange(req, wsId, 'folder.update', { ...base, fields });
+  }
   emitToWorkspace((req as any).resolvedWorkspaceId, 'folder:updated', folder);
   if (collectionChanged) {
     for (const fid of subtreeFolderIds) {
@@ -349,7 +369,7 @@ router.post('/collections/:collectionId/requests', validate(schemas.createReques
   // filters audit rows by targetId, so logging the request id here meant the
   // workspace Activity tab could never show this (or anything else). The
   // request's own id and name stay in `details`.
-  logAudit(String(req.user!._id), 'create_request', {
+  logAudit(String(req.user!._id), 'request.create', {
     targetType: 'Workspace',
     targetId: String((req as any).resolvedWorkspaceId),
     details: { requestId: request._id, requestName: request.name, collectionId: req.params.collectionId },
@@ -394,6 +414,15 @@ router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermissi
   if (!locationOnly) patch.updatedBy = String(req.user!._id);
   const request = await RequestRepository.update(req.params.id, patch, { silent: locationOnly });
   if (!request) return res.status(404).json({ message: 'Request not found' });
+  {
+    const wsId = (req as any).resolvedWorkspaceId;
+    const base = { requestId: request._id, requestName: request.name, collectionId: request.collectionId };
+    const renamed = patch.name !== undefined && patch.name !== current.name;
+    if (renamed) auditChange(req, wsId, 'request.rename', { ...base, from: current.name, to: request.name });
+    if (collectionChanged || folderChanged) auditChange(req, wsId, 'request.move', { ...base, fromCollectionId: current.collectionId, folderId: request.folderId ?? null });
+    const fields = Object.keys(patch).filter(k => !['order', 'collectionId', 'folderId', 'updatedBy'].includes(k) && !(k === 'name' && renamed));
+    if (fields.length) auditChange(req, wsId, 'request.update', { ...base, fields });
+  }
   emitToWorkspace((req as any).resolvedWorkspaceId, 'request:updated', request);
   if (collectionChanged) syncForksAsync(current.collectionId);
   syncForksAsync(request.collectionId);
@@ -404,6 +433,7 @@ router.delete('/requests/:id', checkPermission('request', 'editor'), async (req:
   const request = await RequestRepository.findById(req.params.id);
   await RequestRepository.delete(req.params.id);
   workspaceIdCache.delete(`request:${req.params.id}`);
+  auditChange(req, (req as any).resolvedWorkspaceId, 'request.delete', { requestId: req.params.id, requestName: request?.name, collectionId: request?.collectionId });
   emitToWorkspace((req as any).resolvedWorkspaceId, 'request:deleted', req.params.id);
   if (request) syncForksAsync(request.collectionId);
   return res.json({ message: 'Request deleted' });

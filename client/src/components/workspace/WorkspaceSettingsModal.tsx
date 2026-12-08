@@ -15,39 +15,19 @@ import { DuplicateWorkspaceModal } from './DuplicateWorkspaceModal';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
 import { apiErrorMessage } from '../../utils/apiError';
 import { InviteLinksTab } from './InviteLinksTab';
+import { ACTION_TEXT } from '../../utils/auditActions';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-// The server logs action codes; show them as words (UX-055). Unknown codes fall back to the code with spaces.
-const ACTION_TEXT: Record<string, string> = {
-  create_request: 'created request',
-  'collection.create': 'created collection',
-  'collection.update': 'updated collection',
-  'collection.delete': 'deleted a collection',
-  'folder.create': 'created folder',
-  'folder.delete': 'deleted folder',
-  'environment.create': 'created environment',
-  'environment.update': 'updated environment',
-  'environment.delete': 'deleted an environment',
-  'environment.global.update': 'updated the global variables',
-  'workspace.update': 'updated the workspace settings',
-  'workspace.duplicate': 'duplicated the workspace as',
-  'workspace.delete': 'deleted the workspace',
-  'workspace.member.invite': 'invited',
-  'workspace.invite.cancel': 'revoked the invite for',
-  'workspace.invite_link.create': 'created an invite link',
-  'workspace.invite_link.revoke': 'revoked an invite link',
-  'workspace.invite_link.accept': 'joined with an invite link',
-  'workspace.member.role_change': 'changed a member’s role',
-  'workspace.member.leave': 'left the workspace',
-  'workspace.member.remove': 'removed a member',
-};
 function activityText(log: { action: string; details?: any }) {
   const d = log.details || {};
   const verb = ACTION_TEXT[log.action] ?? log.action.replace(/[._]/g, ' ');
   const name = d.requestName || d.name || d.email;
-  const extra = log.action === 'workspace.member.role_change' && d.oldRole && d.newRole ? ` (${d.oldRole} → ${d.newRole})` : '';
+  const fields = Array.isArray(d.fields) && /\.update$/.test(log.action) ? d.fields.join(', ') : '';
+  const extra = log.action === 'workspace.member.role_change' && d.oldRole && d.newRole ? ` (${d.oldRole} → ${d.newRole})`
+    : /\.rename$/.test(log.action) && d.from ? ` (was “${d.from}”)`
+    : fields ? ` (${fields})` : '';
   return { verb, name: typeof name === 'string' ? name : '', extra };
 }
 

@@ -9,6 +9,9 @@ test('the Activity tab lists audit entries for what the workspace did', async ({
   const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Group Collection' } })).json();
   const made = await api.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'Group Request', method: 'GET', url: 'https://group.example.com/thing' } });
   expect(made.ok()).toBeTruthy();
+  const madeBody = await made.json();
+  const reqId = madeBody.id ?? madeBody._id;
+  expect((await api.put(`/api/requests/${reqId}`, { data: { name: 'Group Request Edited' } })).ok()).toBeTruthy();
   await api.dispose();
   await page.reload();
   await expect(page.getByTestId('workspace-select')).toBeVisible();
@@ -22,11 +25,17 @@ test('the Activity tab lists audit entries for what the workspace did', async ({
   // A request was created in this workspace, so the audit log can't be empty. GET /workspaces/:id/activity
   // filters by targetId = workspace id, so an entry only shows up if the write recorded the workspace.
   const entries = page.getByTestId('activity-log-entry');
-  const created = entries.filter({ hasText: 'create_request' });
+  const created = entries.filter({ hasText: 'request.create' });
   await expect(created.first()).toBeVisible();
   await expect(created.first()).toContainText('Group User');
   await expect(created.first()).toContainText('Group Request');
   await expect(page.getByText('No recent activity found.')).toBeHidden();
+
+  // An edit is recorded too (SCALE-4c), shown as words rather than the raw action code.
+  const renamed = entries.filter({ hasText: 'renamed request' });
+  await expect(renamed.first()).toBeVisible();
+  await expect(renamed.first()).toContainText('Group Request Edited');
+  await expect(renamed.first()).toContainText('Group User');
 
   // The tab switch is reversible and doesn't lose the General tab's fields.
   await page.getByTestId('workspace-general-tab').click();

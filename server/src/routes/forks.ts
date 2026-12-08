@@ -40,6 +40,7 @@ import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { maskSecretVariables } from './environments';
 import { SqlCollectionFork, SqlForkItemHash, SqlEnvironment } from '../db/sql-models';
 import { emitToWorkspace } from '../socketUtils';
+import { logAudit } from '../repositories/AuditLogRepository';
 import { createHash } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { Op } from 'sequelize';
@@ -304,6 +305,7 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
       }
     }
 
+    logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(targetWorkspaceId), details: { collectionId: forkedCol._id, name: forkedCol.name, sourceCollectionId: sourceId } }).catch(() => {});
     emitToWorkspace(targetWorkspaceId, 'collection:created', forkedCol);
     return res.status(201).json({ fork: { id: forkId, collection: forkedCol } });
   } catch (err) {
