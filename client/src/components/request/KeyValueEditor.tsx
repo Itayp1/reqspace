@@ -84,7 +84,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
   };
 
   const cell = 'border-r border-border';
-  const field = 'w-full p-2 bg-transparent text-text placeholder:text-text-muted focus-visible:bg-surface';
+  const field = 'w-full p-2 bg-transparent text-text placeholder:text-text-muted focus-visible:bg-surface focus-visible:-outline-offset-2';
 
   return (
     <div className="w-full text-sm flex flex-col h-full min-h-[160px]">
@@ -192,7 +192,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                         placeholder="Value"
                         value={item.value}
                         onChange={(val) => updateItem(i, 'value', val)}
-                        className="w-full h-full bg-transparent"
+                        className="w-full h-full bg-transparent has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-2 has-[input:focus-visible]:outline-primary has-[input:focus-visible]:bg-surface"
                         style={{ padding: '0.5rem' }}
                       />
                     )}

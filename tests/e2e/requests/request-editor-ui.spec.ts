@@ -74,6 +74,10 @@ test('empty raw body editor shows a placeholder that disappears once you type', 
   await page.getByTestId('body-mode-raw').click();
   const ph = page.getByTestId('editor-placeholder');
   await expect(ph).toBeVisible();
+  // the placeholder starts exactly where the caret/first character is drawn (it used to sit ~9px to the left)
+  const phLeft = (await ph.boundingBox())!.x;
+  const textLeft = (await page.locator('.monaco-editor .view-lines').first().boundingBox())!.x;
+  expect(Math.abs(phLeft - textLeft)).toBeLessThanOrEqual(2);
   await page.locator('.monaco-editor').first().click();
   await page.keyboard.type('{}');
   await expect(ph).toBeHidden();

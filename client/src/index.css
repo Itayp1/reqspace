@@ -56,6 +56,33 @@ html.dark [data-testid="test-result-status"] {
   color: var(--color-background);
 }
 
+/* Radios: the native dot renders larger than its ring at some zoom levels; draw ring + dot ourselves */
+input[type="radio"] {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  border: 1.5px solid var(--color-text-muted);
+  border-radius: 50%;
+  background: transparent;
+}
+input[type="radio"]::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--color-primary);
+  transform: scale(0);
+  transition: transform 0.1s;
+}
+input[type="radio"]:checked { border-color: var(--color-primary); }
+input[type="radio"]:checked::before { transform: scale(1); }
+input[type="radio"]:focus-visible { border-radius: 50%; }
+input[type="radio"]:disabled { opacity: 0.5; }
+
 /* Touch: checkboxes are 13px; make them 20px and the whole label row a 32px target (UX-214) */
 @media (pointer: coarse) {
   input[type="checkbox"], input[type="radio"] {

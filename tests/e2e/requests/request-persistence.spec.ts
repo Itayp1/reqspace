@@ -354,4 +354,49 @@ test.describe('Request Operations', () => {
     await page.keyboard.press(`${modifier}+Shift+Z`);
     await expect(page.getByTestId('request-url-input')).toHaveValue('https://httpbin.org/post');
   });
+
+  test('Ctrl+Z undoes typing in the URL and a param edit made from the Params table', async ({ page }) => {
+    await selectWorkspace(page, workspaceId);
+    await page.getByTestId('new-tab-btn').click();
+    const url = page.getByTestId('request-url-input');
+    const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+
+    await url.click();
+    await url.pressSequentially('https://httpbin.org/get?a=1', { delay: 30 });
+    await page.waitForTimeout(600);
+    await url.pressSequentially('&b=2', { delay: 30 });
+    await expect(url).toHaveValue('https://httpbin.org/get?a=1&b=2');
+
+    // focus stays in the URL field: undo must revert the typing
+    await page.keyboard.press(`${modifier}+Z`);
+    await expect(url).toHaveValue('https://httpbin.org/get?a=1');
+
+    // edit a param value in the table, then undo from inside the table
+    await page.waitForTimeout(600);
+    await page.getByTestId('kv-val-0').fill('9');
+    await expect(url).toHaveValue('https://httpbin.org/get?a=9');
+    await page.keyboard.press(`${modifier}+Z`);
+    await expect(url).toHaveValue('https://httpbin.org/get?a=1');
+  });
+
+  test('Ctrl+Z right after saving still undoes the last URL edit (saving is not an undo step)', async ({ page }) => {
+    await selectWorkspace(page, workspaceId);
+    await page.getByTestId('new-tab-btn').click();
+    const url = page.getByTestId('request-url-input');
+    const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+
+    await url.fill('https://httpbin.org/get');
+    await page.waitForTimeout(600);
+    await url.fill('https://httpbin.org/post');
+    await page.waitForTimeout(600);
+    await page.getByTestId('request-save-btn').click();
+    await page.getByTestId('save-req-name-input').fill('Undo After Save');
+    await page.getByTestId('save-req-submit-btn').click();
+    await expect(page.getByTestId('dirty-indicator')).not.toBeVisible();
+    await page.waitForTimeout(600);
+
+    await url.click();
+    await page.keyboard.press(`${modifier}+Z`);
+    await expect(url).toHaveValue('https://httpbin.org/get');
+  });
 });
