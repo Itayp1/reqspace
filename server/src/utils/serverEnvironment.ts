@@ -27,6 +27,8 @@ export const ENV_REGISTRY: EnvVarSpec[] = [
   { name: 'ALLOW_ADMIN_LOGIN', group: 'Auth', kind: 'plain', default: 'false', description: 'Re-enables super-admin password login when it is turned off in Settings' },
   { name: 'BCRYPT_ROUNDS', group: 'Auth', kind: 'plain', default: '12', description: 'Password hash cost' },
   { name: 'USER_DIRECTORY_GLOBAL', group: 'Users', kind: 'plain', default: 'false', description: 'Everyone can search every user (not only shared workspaces)' },
+  { name: 'PUBLIC_URL', group: 'Auth', kind: 'url', description: 'Public base URL of the server; email sign-up links are built from it (email sign-up is refused when unset)' },
+  { name: 'AUDIT_RETENTION_DAYS', group: 'Data retention', kind: 'plain', default: '365', description: 'Days the audit log keeps entries; 0 keeps them forever' },
   { name: 'REDIS_URL', group: 'Redis', kind: 'url', description: 'Realtime adapter and shared rate limits across pods' },
   { name: 'MAX_BODY_SIZE', group: 'HTTP limits', kind: 'plain', default: '5mb', description: 'Largest JSON request body' },
   { name: 'SYSTEM_IMPORT_MAX_SIZE', group: 'HTTP limits', kind: 'plain', default: '500mb', description: 'Largest full-system import' },
