@@ -3,6 +3,7 @@ import { Op } from 'sequelize';
 import crypto from 'crypto';
 import { SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember } from '../db/sql-models';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
+import { likeAnyColumn } from '../utils/escapeLike';
 import { UserRepository } from './UserRepository';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -52,7 +53,16 @@ export const WorkspaceRepository = {
   },
 
   async findForUser(userId: string, everything = false): Promise<IWorkspaceRecord[]> {
-    const all = await SqlWorkspace.findAll();
+    // Stopgap until workspace_members exists: narrow in SQL (members is a JSON text column, so LIKE is
+    // only a pre-filter); the exact JS check below stays the source of truth.
+    const where = everything ? undefined : {
+      [Op.or]: [
+        { isPublic: true },
+        { ownerId: userId },
+        likeAnyColumn(['members'], `"userId":${JSON.stringify(userId)}`),
+      ],
+    };
+    const all = await SqlWorkspace.findAll(where ? { where } : undefined);
     return all
       .map(sqlToRecord)
       .filter(w => everything || w.isPublic || w.ownerId === userId || w.members.some(m => m.userId === userId));
