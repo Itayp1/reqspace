@@ -16,6 +16,7 @@ import {
   initSqlModels, SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlAccessToken, SqlWorkspaceMember,
 } from '../db/sql-models';
 import { buildDump, encryptDump, decryptDump, previewImport, applyImport, TransferError } from '../utils/systemTransfer';
+import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { open } from '../utils/cryptoBox';
 
 const ids = { admin: uuidv4(), bob: uuidv4(), ws: uuidv4(), col: uuidv4(), parent: uuidv4(), child: uuidv4(), req: uuidv4(), env: uuidv4() };
@@ -23,7 +24,8 @@ const ids = { admin: uuidv4(), bob: uuidv4(), ws: uuidv4(), col: uuidv4(), paren
 async function seed() {
   await SqlUser.create({ id: ids.admin, name: 'Admin', email: 'admin@x.test', passwordHash: 'hash-a', authType: 'local', isSuperAdmin: true, status: 'active', settings: '{}', clientCertificates: '[]', historyUsedBytes: 0, mustChangePassword: false, tokenVersion: 0 } as any);
   await SqlUser.create({ id: ids.bob, name: 'Bob', email: 'bob@x.test', passwordHash: 'hash-b', authType: 'local', isSuperAdmin: false, status: 'active', settings: '{}', clientCertificates: JSON.stringify([{ host: 'h', key: 'KEY', passphrase: 'PASS' }]), historyUsedBytes: 0, mustChangePassword: false, tokenVersion: 0 } as any);
-  await SqlWorkspace.create({ id: ids.ws, name: 'WS', description: '', ownerId: ids.bob, members: JSON.stringify([{ userId: ids.bob, role: 'owner' }]), isPublic: false, isPersonal: true } as any);
+  await SqlWorkspace.create({ id: ids.ws, name: 'WS', description: '', ownerId: ids.bob, isPublic: false, isPersonal: true } as any);
+  await writeWorkspaceMembers(ids.ws, [{ userId: ids.bob, role: 'owner' }]);
   await SqlCollection.create({ id: ids.col, workspaceId: ids.ws, name: 'Col', createdBy: ids.bob } as any);
   // The child is created first on purpose: import must still insert the parent before it.
   await SqlFolder.create({ id: ids.parent, collectionId: ids.col, parentFolderId: null, name: 'Parent' } as any);
@@ -65,9 +67,9 @@ describe('system transfer', () => {
     const imported = await SqlWorkspace.findOne({ where: { id: dump.tables.workspaces[0].id } });
     expect(imported?.ownerId).toBe(ids.bob);
     expect(imported?.isPersonal).toBe(false);
-    // The backup file has no members table: rows are rebuilt from the JSON of the imported workspace.
+    // The backup file carries each workspace's members array; import writes workspace_members from it.
     const rows = await SqlWorkspaceMember.findAll({ where: { workspaceId: imported!.id }, raw: true });
-    expect(rows.map((r: any) => `${r.userId}:${r.role}`)).toEqual(JSON.parse(imported!.members).map((m: any) => `${m.userId}:${m.role}`));
+    expect(rows.map((r: any) => `${r.userId}:${r.role}`)).toEqual([`${ids.bob}:owner`]);
     expect(rows).toHaveLength(1);
   });
 
@@ -83,9 +85,19 @@ describe('system transfer', () => {
     const bob = await SqlUser.findByPk(ids.bob);
     expect(open(JSON.parse(bob!.clientCertificates)[0].passphrase)).toBe('PASS');
     const rows = await SqlWorkspaceMember.findAll({ raw: true });
-    const fromJson = (await SqlWorkspace.findAll()).flatMap(w => JSON.parse(w.members).map((m: any) => `${w.id}:${m.userId}:${m.role}`));
-    expect(fromJson.length).toBeGreaterThan(0);
-    expect(rows.map((r: any) => `${r.workspaceId}:${r.userId}:${r.role}`).sort()).toEqual(fromJson.sort());
+    const wsIds = (await SqlWorkspace.findAll({ attributes: ['id'], raw: true })).map(w => w.id);
+    expect(wsIds).toContain(ids.ws);
+    expect(rows.map((r: any) => `${r.workspaceId}:${r.userId}:${r.role}`).sort()).toEqual(wsIds.map(id => `${id}:${ids.bob}:owner`).sort());
+  });
+
+  it('export keeps each workspace members array (built from workspace_members); an old file with a JSON string imports too', async () => {
+    const dump = await buildDump({ includeHistory: false });
+    expect(dump.tables.workspaces[0].members).toEqual([expect.objectContaining({ userId: ids.bob, role: 'owner' })]);
+    dump.tables.workspaces[0].members = JSON.stringify(dump.tables.workspaces[0].members); // format of older versions
+    for (const m of [SqlRequest, SqlFolder, SqlCollection, SqlEnvironment, SqlWorkspace, SqlUser]) await (m as any).destroy({ where: {} });
+    await applyImport(dump, { mode: 'replace', applyConfig: false });
+    const wsIds = dump.tables.workspaces.map((w: any) => w.id);
+    expect((await SqlWorkspaceMember.findAll({ raw: true })).map((r: any) => `${r.workspaceId}:${r.userId}:${r.role}`).sort()).toEqual(wsIds.map((id: string) => `${id}:${ids.bob}:owner`).sort());
   });
 
   it('[SEC-TOKEN-RESTORE] replace revokes every access token: tokens minted after the backup do not survive a restore', async () => {

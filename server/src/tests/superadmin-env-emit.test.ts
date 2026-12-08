@@ -8,6 +8,7 @@ import { app, _setDbStatusForTest } from '../index';
 import { emitToWorkspace } from '../socketUtils';
 import { SqlUser, SqlWorkspace, SqlEnvironment, initSqlModels } from '../db/sql-models';
 import { getSequelize, initSequelize } from '../db/sequelize';
+import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { getJwtSecret } from '../utils/secrets';
 import { sign } from 'jsonwebtoken';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
@@ -44,8 +45,8 @@ describe('superadmin environment broadcasts', () => {
     workspace = await SqlWorkspace.create({
       name: 'Env Emit Workspace',
       ownerId: owner.id,
-      members: JSON.stringify([{ userId: owner.id, role: 'owner' }]),
     });
+    await writeWorkspaceMembers(workspace.id, [{ userId: owner.id, role: 'owner' }]);
     const env = await EnvironmentRepository.create({
       workspaceId: String(workspace.id),
       name: 'Original',

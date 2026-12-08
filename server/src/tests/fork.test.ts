@@ -25,13 +25,13 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     await SystemConfigRepository.ensure();
 
     user = await SqlUser.create({ name: 'Fork User', email: 'forkuser@example.com', passwordHash: 'hash' });
-    wsA = await SqlWorkspace.create({ name: 'Workspace A', ownerId: user.id, members: JSON.stringify([{ userId: user.id, role: 'owner' }]) });
-    await writeWorkspaceMembers(wsA.id, wsA.members);
+    wsA = await SqlWorkspace.create({ name: 'Workspace A', ownerId: user.id });
+    await writeWorkspaceMembers(wsA.id, [{ userId: user.id, role: 'owner' }]);
     // Forking is restricted to shared → the fork owner's own personal
     // workspace (see routes/forks.ts) — wsB stands in for that personal
     // workspace throughout this file.
-    wsB = await SqlWorkspace.create({ name: 'Workspace B', ownerId: user.id, isPersonal: true, members: JSON.stringify([{ userId: user.id, role: 'owner' }]) });
-    await writeWorkspaceMembers(wsB.id, wsB.members);
+    wsB = await SqlWorkspace.create({ name: 'Workspace B', ownerId: user.id, isPersonal: true });
+    await writeWorkspaceMembers(wsB.id, [{ userId: user.id, role: 'owner' }]);
     token = sign({ sub: user.id }, getJwtSecret() as string, { expiresIn: '1h' });
   });
 
@@ -161,9 +161,8 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
 
   it('refuses to fork into a workspace that is not the caller\'s own personal workspace', async () => {
     const { col } = await makeSourceCollection();
-    const sharedWs = await SqlWorkspace.create({ name: 'Another Shared Workspace', ownerId: user.id, members: JSON.stringify([{ userId: user.id, role: 'owner' }]) });
-    await writeWorkspaceMembers(sharedWs.id, sharedWs.members);
-    await writeWorkspaceMembers(sharedWs.id, sharedWs.members);
+    const sharedWs = await SqlWorkspace.create({ name: 'Another Shared Workspace', ownerId: user.id });
+    await writeWorkspaceMembers(sharedWs.id, [{ userId: user.id, role: 'owner' }]);
 
     const res = await request(app)
       .post(`/api/collections/${col._id}/fork`)
@@ -176,9 +175,8 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
   it('refuses to fork into someone else\'s personal workspace', async () => {
     const { col } = await makeSourceCollection();
     const otherUser = await SqlUser.create({ name: 'Other User', email: 'otherforkuser@example.com', passwordHash: 'hash' });
-    const otherPersonalWs = await SqlWorkspace.create({ name: 'Other Personal Workspace', ownerId: otherUser.id, isPersonal: true, members: JSON.stringify([{ userId: otherUser.id, role: 'owner' }]) });
-    await writeWorkspaceMembers(otherPersonalWs.id, otherPersonalWs.members);
-    await writeWorkspaceMembers(otherPersonalWs.id, otherPersonalWs.members);
+    const otherPersonalWs = await SqlWorkspace.create({ name: 'Other Personal Workspace', ownerId: otherUser.id, isPersonal: true });
+    await writeWorkspaceMembers(otherPersonalWs.id, [{ userId: otherUser.id, role: 'owner' }]);
 
     const res = await request(app)
       .post(`/api/collections/${col._id}/fork`)
@@ -201,9 +199,8 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
 
   it('only copies an environment that belongs to the source collection\'s workspace (IDOR guard)', async () => {
     const { col } = await makeSourceCollection();
-    const otherWs = await SqlWorkspace.create({ name: 'Unrelated Workspace', ownerId: user.id, members: '[]' });
-    await writeWorkspaceMembers(otherWs.id, otherWs.members);
-    await writeWorkspaceMembers(otherWs.id, otherWs.members);
+    const otherWs = await SqlWorkspace.create({ name: 'Unrelated Workspace', ownerId: user.id });
+    await writeWorkspaceMembers(otherWs.id, []);
     const foreignEnv = await SqlEnvironment.create({
       workspaceId: otherWs.id, name: 'Secret Env',
       variables: JSON.stringify([{ key: 'apiKey', value: 'super-secret' }]), createdBy: user.id,

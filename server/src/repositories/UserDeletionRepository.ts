@@ -208,7 +208,6 @@ async function reassignWorkspace(workspaceId: string, userId: string, newOwnerId
     : [...members, { userId: newOwnerId, role: 'owner', joinedAt: new Date().toISOString(), invitedBy: newOwnerId }];
   await w.update({
     ownerId: newOwnerId,
-    members: JSON.stringify(next),
     // The new owner has a personal workspace of their own; this one becomes an ordinary one.
     isPersonal: false,
     ...(w.isPersonal && w.description === 'Personal workspace' ? { description: '' } : {}),
@@ -301,10 +300,8 @@ export async function deleteUserAccount(userId: string, adminId: string, choices
     }
 
     for (const w of plan.memberships) {
-      const row = (await SqlWorkspace.findByPk(w._id, { transaction }))!;
       const members = ((await readWorkspaceMembers([w._id], transaction)).get(w._id) ?? [])
         .map(m => ({ ...m, joinedAt: new Date(m.joinedAt).toISOString() }) as Member).filter(m => String(m.userId) !== userId);
-      await row.update({ members: JSON.stringify(members) }, { transaction });
       await writeWorkspaceMembers(w._id, members, transaction);
       await dropItemRoles(w._id, [userId], transaction);
       result.membershipsRemoved.push(w._id);

@@ -89,7 +89,6 @@ async function run() {
       const ownerId = testUserId || uuidv4();
       await SqlWorkspace.create({
         id, name: 'Test Workspace', description: '', ownerId,
-        members: JSON.stringify([{ userId: ownerId, role: 'owner', joinedAt: new Date() }]),
         isPublic: false,
       });
       const found = await SqlWorkspace.findByPk(id);

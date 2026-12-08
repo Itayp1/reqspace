@@ -42,7 +42,7 @@ function sqlToRecord(w: SqlWorkspace, members: IWorkspaceMemberRecord[]): IWorks
   };
 }
 
-/** Builds records for the rows, with members read from workspace_members (the JSON column is only written, not read). */
+/** Builds records for the rows, with members read from workspace_members. */
 async function toRecords(rows: SqlWorkspace[]): Promise<IWorkspaceRecord[]> {
   const byWs = await readWorkspaceMembers(rows.map(w => w.id));
   return rows.map(w => sqlToRecord(w, byWs.get(w.id) ?? []));
@@ -81,14 +81,12 @@ export const WorkspaceRepository = {
   async create(data: { name: string; description?: string; ownerId: string; isPublic?: boolean; isPersonal?: boolean }): Promise<IWorkspaceRecord> {
     const id = uuidv4();
     const members: IWorkspaceMemberRecord[] = [{ userId: data.ownerId, role: 'owner', joinedAt: new Date() }];
-    // JSON column and workspace_members are written together (SCALE-3 dual write).
     const w = await SqlWorkspace.sequelize!.transaction(async (transaction) => {
       const row = await SqlWorkspace.create({
         id,
         name: data.name,
         description: data.description || '',
         ownerId: data.ownerId,
-        members: JSON.stringify(members),
         isPublic: data.isPublic ?? false,
         isPersonal: data.isPersonal ?? false,
       }, { transaction });
@@ -107,11 +105,10 @@ export const WorkspaceRepository = {
   },
 
   async update(id: string, data: Partial<{ name: string; description: string; isPublic: boolean; members: IWorkspaceMemberRecord[] }>): Promise<IWorkspaceRecord | null> {
-    const patch: any = { ...data };
-    if (data.members) patch.members = JSON.stringify(data.members);
+    const { members, ...patch } = data;
     await SqlWorkspace.sequelize!.transaction(async (transaction) => {
       await SqlWorkspace.update(patch, { where: { id }, transaction });
-      if (data.members) await writeWorkspaceMembers(id, data.members, transaction);
+      if (members) await writeWorkspaceMembers(id, members, transaction);
     });
     return this.findById(id);
   },

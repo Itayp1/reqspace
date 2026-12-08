@@ -10,7 +10,7 @@ import {
   SqlHistory, SqlSharedLink, SqlWorkspaceMember, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlAuditLog, SqlAccessToken, initSqlModels,
 } from '../db/sql-models';
 import { getSequelize, initSequelize } from '../db/sequelize';
-import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
+import { writeWorkspaceMembers, readWorkspaceMembers } from '../db/workspaceMembersSync';
 import { getJwtSecret } from '../utils/secrets';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 
@@ -43,21 +43,17 @@ type M = [SqlUser, string, number?];
 
 function newWorkspace(name: string, owner: SqlUser, others: M[] = [], extra: Record<string, unknown> = {}) {
   const members = [[owner, 'owner', 1] as M, ...others].map(([u, role, joined]) => ({ userId: u.id, role, joinedAt: day(joined ?? 2) }));
-  return SqlWorkspace.create({ name, ownerId: owner.id, members: JSON.stringify(members), ...extra }).then(async ws => {
+  return SqlWorkspace.create({ name, ownerId: owner.id, ...extra }).then(async ws => {
     await writeWorkspaceMembers(ws.id, members);
     return ws;
   });
 }
 
-/** Drift check (SCALE-3): every workspace's member rows equal its JSON members, and no rows are left for deleted workspaces. */
-async function expectTableMatchesJson() {
-  const norm = (l: Array<{ userId: string; role: string }>) => l.map(m => `${m.userId}:${m.role}`).sort();
+/** Integrity check: no member rows are left for deleted workspaces. */
+async function expectNoOrphanMembers() {
   const rows = await SqlWorkspaceMember.findAll({ raw: true });
-  const wsRows = await SqlWorkspace.findAll({ attributes: ['id', 'members'], raw: true });
-  const byWs = new Map<string, Array<{ userId: string; role: string }>>();
-  for (const r of rows) byWs.set(r.workspaceId, [...(byWs.get(r.workspaceId) ?? []), r]);
-  for (const w of wsRows) expect(norm(byWs.get(w.id) ?? [])).toEqual(norm(JSON.parse(w.members)));
-  expect([...byWs.keys()].filter(id => !wsRows.some(w => w.id === id))).toEqual([]);
+  const wsIds = new Set((await SqlWorkspace.findAll({ attributes: ['id'], raw: true })).map(w => w.id));
+  expect(rows.filter(r => !wsIds.has(r.workspaceId))).toEqual([]);
 }
 
 async function addContent(ws: SqlWorkspace, by: SqlUser, roles: unknown[] = []) {
@@ -76,7 +72,7 @@ const del = (u: SqlUser, body?: object, as: SqlUser = admin) => {
   const r = request(app).delete(`/api/admin/users/${u.id}`).set('Cookie', cookie(as));
   return body ? r.send(body) : r;
 };
-const members = async (id: string) => JSON.parse((await SqlWorkspace.findByPk(id))!.members) as Array<{ userId: string; role: string }>;
+const members = async (id: string) => (await readWorkspaceMembers([id])).get(id)!;
 const ids = (list: Array<{ _id: string }>) => list.map(w => w._id).sort();
 
 describe('deletion preview', () => {
@@ -123,11 +119,9 @@ describe('deletion preview', () => {
     const creator = await newUser('Creator');
     const demoted = await newWorkspace('Demoted creator', creator, [[u, 'owner']]);
     const demotedMembers = [{ userId: creator.id, role: 'viewer' }, { userId: u.id, role: 'owner' }];
-    await demoted.update({ members: JSON.stringify(demotedMembers) });
     await writeWorkspaceMembers(demoted.id, demotedMembers);
     const ghost = await newWorkspace('Ghost member', u);
     const ghostMembers = [{ userId: u.id, role: 'owner' }, { userId: randomUUID(), role: 'owner' }];
-    await ghost.update({ members: JSON.stringify(ghostMembers) });
     await writeWorkspaceMembers(ghost.id, ghostMembers);
     const res = await preview(u);
     expect(ids(res.body.handover)).toEqual([demoted.id]);
@@ -217,7 +211,6 @@ describe('deleting a user', () => {
     const s = await scenario();
     const { u, viewer, stranger, keep, drop, shared, foreign } = s;
     const foreignMembers = [{ userId: stranger.id, role: 'owner' }, { userId: u.id, role: 'editor' }];
-    await foreign.update({ members: JSON.stringify(foreignMembers) });
     await writeWorkspaceMembers(foreign.id, foreignMembers);
     await addHistory(u, keep, 70);
     await addHistory(u, shared, 30);
@@ -274,7 +267,7 @@ describe('deleting a user', () => {
     expect(details.deleted).toEqual([{ _id: drop.id, name: 'Drop me', reason: 'chosen' }]);
     expect(details.transferredToAdmin).toEqual([{ _id: keep.id, name: 'Keep me' }]);
     expect(details.handedOver[0]).toMatchObject({ _id: shared.id, newOwnerId: viewer.id });
-    await expectTableMatchesJson();
+    await expectNoOrphanMembers();
     expect(await SqlWorkspaceMember.count({ where: { workspaceId: drop.id } })).toBe(0);
     expect(await SqlWorkspaceMember.count({ where: { userId: u.id } })).toBe(0);
   });
@@ -293,7 +286,7 @@ describe('deleting a user', () => {
     const w = (await SqlWorkspace.findByPk(sharedPersonal.id))!;
     expect(w.ownerId).toBe(other.id);
     expect(!!w.isPersonal).toBe(false);
-    await expectTableMatchesJson();
+    await expectNoOrphanMembers();
   });
 
   it('removes the access tokens of the deleted user and keeps everyone else\'s', async () => {

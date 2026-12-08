@@ -30,14 +30,18 @@ export async function up({ context: qi }: { context: QueryInterface }) {
   const sequelize = (qi as any).sequelize;
   // Dialect-aware quoting: "x" on sqlite/postgres, `x` on mysql.
   const isPersonalCol = qi.quoteIdentifier('isPersonal');
-  const candidates: { id: string; members: string }[] = await sequelize.query(
-    `SELECT id, members FROM workspaces WHERE description = 'Personal workspace' AND ${isPersonalCol} = false`,
+  // SCALE-3d: workspaces.members may already be gone (startup upgrades it before sync); then count workspace_members rows.
+  const hasJson = 'members' in (await qi.describeTable('workspaces'));
+  const candidates: { id: string; members: string; n: number }[] = await sequelize.query(
+    hasJson
+      ? `SELECT id, members FROM workspaces WHERE description = 'Personal workspace' AND ${isPersonalCol} = false`
+      : `SELECT id, (SELECT COUNT(*) FROM workspace_members m WHERE m.${qi.quoteIdentifier('workspaceId')} = workspaces.id) AS n FROM workspaces WHERE description = 'Personal workspace' AND ${isPersonalCol} = false`,
     { type: QueryTypes.SELECT },
   );
   let backfilled = 0;
   for (const row of candidates) {
-    let memberCount = 0;
-    try { memberCount = (JSON.parse(row.members) || []).length; } catch {}
+    let memberCount = Number(row.n) || 0;
+    if (hasJson) { try { memberCount = (JSON.parse(row.members) || []).length; } catch {} }
     if (memberCount === 1) {
       await qi.bulkUpdate('workspaces', { isPersonal: true }, { id: row.id });
       backfilled++;

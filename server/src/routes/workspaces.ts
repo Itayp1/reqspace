@@ -204,7 +204,7 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
     let copy;
     try {
       await SqlWorkspace.create({
-        id: copyId, name, description: src.description || '', ownerId: userId, members: JSON.stringify(members),
+        id: copyId, name, description: src.description || '', ownerId: userId,
         isPublic: includeMembers && src.isPublic, isPersonal: false,
       } as any, { transaction: t });
       await writeWorkspaceMembers(copyId, members, t);
