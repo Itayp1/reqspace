@@ -9,6 +9,7 @@ import { RequestRepository, type IRequestRecord } from '../repositories/RequestR
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { emitToWorkspace } from '../socketUtils';
+import { logAudit } from '../repositories/AuditLogRepository';
 import { rateLimit } from '../middleware/rateLimit';
 import { getServerSettings } from '../repositories/SystemConfigRepository';
 
@@ -202,6 +203,7 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
       comments: [], createdBy: userId, order: order++,
     });
   }
+  logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: collection._id, name: collection.name, requests: requests.length, via: 'share-link' } }).catch(() => {});
   emitToWorkspace(workspaceId, 'collection:created', collection);
   return res.json({ collectionId: collection._id, requests: requests.length });
 });

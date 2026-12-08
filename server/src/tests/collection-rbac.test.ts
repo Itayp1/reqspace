@@ -79,4 +79,56 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     expect(res.status).toBe(200);
     expect(res.body.name).toBe('Renamed Normal');
   });
+
+  // SCALE-4c: edits inside collections land in the audit log, under the workspace, without bodies or secrets.
+  describe('audit log of collection changes', () => {
+    const auditFor = async (action: string, id: string) => {
+      const { SqlAuditLog } = await import('../db/sql-models');
+      for (let i = 0; i < 40; i++) { // logAudit is fire-and-forget
+        const rows = (await SqlAuditLog.findAll({ where: { targetId: workspace.id, action }, raw: true })).filter((r: any) => String(r.details).includes(id));
+        if (rows.length) return rows.map((r: any) => ({ ...r, details: JSON.parse(r.details) }));
+        await new Promise(r => setTimeout(r, 25));
+      }
+      return [];
+    };
+    const api = (method: 'put' | 'post' | 'delete', url: string) => (request(app) as any)[method](url).set('Cookie', `token=${token}`);
+
+    it('logs collection rename and a variables/auth change by field name only', async () => {
+      const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Audited', createdBy: editorUser.id, roles: '[]' });
+      await api('put', `/api/collections/${col.id}`).send({ name: 'Audited 2' }).expect(200);
+      const renamed = await auditFor('collection.rename', col.id);
+      expect(renamed[0]).toMatchObject({ userId: editorUser.id, targetType: 'Workspace' });
+      expect(renamed[0].details).toMatchObject({ collectionId: col.id, from: 'Audited', to: 'Audited 2' });
+
+      await api('put', `/api/collections/${col.id}`).send({ variables: [{ key: 'tok', value: 'S3CRET-VALUE', enabled: true }], auth: { type: 'bearer', bearer: { token: 'S3CRET-AUTH' } } }).expect(200);
+      const updated = await auditFor('collection.update', col.id);
+      const last = updated[updated.length - 1];
+      expect(last.details.fields).toEqual(expect.arrayContaining(['variables', 'auth']));
+      expect(JSON.stringify(last)).not.toMatch(/S3CRET/);
+    });
+
+    it('logs request and folder update, rename, move and delete', async () => {
+      const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Audited reqs', createdBy: editorUser.id, roles: '[]' });
+      const folder = (await api('post', `/api/collections/${col.id}/folders`).send({ name: 'F1' }).expect(201)).body;
+      const created = (await api('post', `/api/collections/${col.id}/requests`).send({ name: 'R1', method: 'GET', url: 'http://secret-host.example/x' }).expect(201)).body;
+      const rid = created.id ?? created._id;
+      const fid = folder.id ?? folder._id;
+      await api('put', `/api/requests/${rid}`).send({ name: 'R1b' }).expect(200);
+      await api('put', `/api/requests/${rid}`).send({ url: 'http://other.example/y', body: { mode: 'raw', raw: 'BODY-SECRET' } }).expect(200);
+      await api('put', `/api/requests/${rid}`).send({ folderId: fid }).expect(200);
+      await api('put', `/api/folders/${fid}`).send({ name: 'F1b' }).expect(200);
+      await api('delete', `/api/requests/${rid}`).expect(200);
+      await api('delete', `/api/folders/${fid}`).expect(200);
+
+      expect((await auditFor('request.create', rid))[0].details).toMatchObject({ requestId: rid, requestName: 'R1' });
+      expect((await auditFor('request.rename', rid))[0].details).toMatchObject({ requestId: rid, from: 'R1', to: 'R1b' });
+      const upd = (await auditFor('request.update', rid))[0];
+      expect(upd.details.fields).toEqual(expect.arrayContaining(['url', 'body']));
+      expect(JSON.stringify(upd)).not.toMatch(/BODY-SECRET|other\.example/);
+      expect((await auditFor('request.move', rid))[0].details).toMatchObject({ requestId: rid, folderId: fid });
+      expect((await auditFor('folder.rename', fid))[0].details).toMatchObject({ folderId: fid, from: 'F1', to: 'F1b' });
+      expect((await auditFor('request.delete', rid))[0].details).toMatchObject({ requestId: rid });
+      expect((await auditFor('folder.delete', fid))[0].details).toMatchObject({ folderId: fid });
+    });
+  });
 });

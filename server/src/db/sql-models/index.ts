@@ -425,7 +425,7 @@ export function initSqlModels() {
     targetId: { type: DataTypes.STRING(36), allowNull: true },
     ip: { type: DataTypes.STRING(45), allowNull: true },
     details: { type: DataTypes.TEXT, allowNull: true },
-  }, { sequelize: sq, tableName: 'audit_logs', timestamps: true, createdAt: 'createdAt', updatedAt: false, indexes: [{ fields: ['userId'] }, { fields: ['targetId'] }] });
+  }, { sequelize: sq, tableName: 'audit_logs', timestamps: true, createdAt: 'createdAt', updatedAt: false, indexes: [{ fields: ['userId'] }, { fields: ['targetId'] }, { fields: ['createdAt'], name: 'idx_audit_logs_created' }, { fields: ['targetId', 'createdAt'], name: 'idx_audit_logs_target_created' }] });
 
   SqlSystemConfig.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },

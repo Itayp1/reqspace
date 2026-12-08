@@ -16,6 +16,7 @@ import * as soap from 'soap';
 import { noteRouteError } from '../utils/errorReporter';
 import { parseCurl } from '../utils/curlParser';
 import { emitToWorkspace } from '../socketUtils';
+import { logAudit } from '../repositories/AuditLogRepository';
 import { parsePostmanCollection, toPostmanCollection, ImportError, type ParsedCollection } from '../utils/postmanCollection';
 
 const router = Router();
@@ -113,6 +114,8 @@ router.post('/collections/import',
     };
     await createLevel(parsed.items, null);
 
+    // One summary event for the whole import, not one per folder/request.
+    logAudit(userId, 'collection.import', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: newCol._id, name: newCol.name, folders: folderCount, requests: requestCount } }).catch(() => {});
     emitToWorkspace(workspaceId, 'collection:created', newCol);
     res.json({ collectionId: newCol._id, collection: newCol, folders: folderCount, requests: requestCount });
   });

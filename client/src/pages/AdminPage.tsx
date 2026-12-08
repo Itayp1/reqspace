@@ -19,6 +19,7 @@ import { useEscape } from '../hooks/useEscape';
 import { FilePicker } from '../components/common/FilePicker';
 import { useScrollFade } from '../components/common/useScrollFade';
 import { useToastStore } from '../store/toastStore';
+import { ACTION_TEXT } from '../utils/auditActions';
 import { OAUTH_LABELS, OAUTH_PROVIDERS, redirectUrlFor } from '../utils/oauth';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -438,7 +439,7 @@ export default function AdminPage() {
                 {auditLogs.map(l => (
                   <tr key={l._id || l.id} data-testid="audit-log-row" className="border-b border-border last:border-0 hover:bg-surface">
                     <td className="p-4 whitespace-nowrap text-text-muted sticky left-0 bg-background">{new Date(l.createdAt).toLocaleString()}</td>
-                    <td className="p-4 font-bold">{l.action}</td>
+                    <td className="p-4 font-bold">{ACTION_TEXT[l.action] ? <>{ACTION_TEXT[l.action].charAt(0).toUpperCase() + ACTION_TEXT[l.action].slice(1)}<div className="text-xs font-mono font-normal text-text-muted">{l.action}</div></> : l.action}</td>
                     <td className="p-4">{(typeof l.userId === 'object' ? (l.userId?.name || l.userId?.email) : l.userId) || 'System'}</td>
                     <td className="p-4 whitespace-nowrap" title={l.targetId || undefined}>{l.targetType || l.targetId ? `${l.targetType || '—'}${l.targetId ? ` (${l.targetName || String(l.targetId).slice(0, 8)})` : ''}` : '—'}</td>
                     <td className="p-4 font-mono text-xs max-w-xs">
