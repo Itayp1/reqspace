@@ -438,7 +438,7 @@ app.get(['/extension/reqspace-transport.crx', '/extension/reqspace-transport-crx
   }
   // The site the user downloads from becomes the extension's default allowed origin (needs the source folder).
   let origin = '';
-  try { const u = new URL(String(req.query.origin || `${req.protocol}://${req.get('host')}`)); if (/^https?:$/.test(u.protocol)) origin = u.origin; } catch { /* no default origin */ }
+  try { const u = new URL(`${req.protocol}://${req.get('host')}`); if (/^https?:$/.test(u.protocol)) origin = u.origin; } catch { /* no default origin */ }
   const origins = origin ? [origin] : [];
   const zip: Buffer = hasDir
     ? zipDirectory(extensionDirPath, (rel, data) => !origins.length || !/^(background|content|options|popup)\.js$/.test(rel)
