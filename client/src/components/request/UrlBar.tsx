@@ -11,6 +11,7 @@ import { useSettingsStore, getLocalProxyConfig } from '../../store/settingsStore
 import { Save, Play, Code2, Cookie, Activity, ChevronDown } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
 import api from '../../api/axios';
+import { IconButton } from '../ui/Button';
 import { SaveRequestModal } from './SaveRequestModal';
 import { LoadTestModal } from './LoadTestModal';
 import { CodeGenModal } from './CodeGenModal';
@@ -790,7 +791,7 @@ export function UrlBar() {
             title="Double-click to rename"
           >
             {activeRequest.name}
-            {isUnsaved && <span className="text-orange-500 ml-0.5">●</span>}
+            {isUnsaved && <span className="text-warning ml-0.5">●</span>}
           </span>
         )}
         {isUnsaved && !isRenamingTitle && (
@@ -805,7 +806,7 @@ export function UrlBar() {
           <select
             data-testid="method-select"
             aria-label="HTTP method"
-            className="bg-surface px-3 py-2 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 border-r border-border text-text cursor-pointer hover:bg-hover"
+            className="bg-surface px-3 py-2 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary border-r border-border text-text cursor-pointer hover:bg-hover"
             value={activeRequest.method}
             onChange={(e) => updateActiveRequest({ method: e.target.value })}
           >
@@ -831,42 +832,31 @@ export function UrlBar() {
 
         <div className="flex flex-wrap items-center gap-2 ml-auto min-w-0 max-w-full">
         {/* Cookie Manager Button */}
-        <button
-          onClick={() => setIsCookieModalOpen(true)}
-          className="flex items-center justify-center p-2 pointer-coarse:min-w-9 pointer-coarse:min-h-9 border border-border text-text-muted rounded-md hover:bg-hover transition-colors outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
-          title="Manage Cookies"
-          aria-label="Manage Cookies"
-        >
+        <IconButton onClick={() => setIsCookieModalOpen(true)} title="Manage Cookies" aria-label="Manage Cookies" className="text-text-muted">
           <Cookie size={16} />
-        </button>
+        </IconButton>
 
         {/* Code Gen Button */}
-        <button
-          data-testid="codegen-btn"
-          onClick={() => setIsCodeGenOpen(true)}
-          className="p-2 pointer-coarse:min-w-9 pointer-coarse:min-h-9 flex items-center justify-center text-text-muted hover:bg-hover rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
-          title="Code snippet"
-          aria-label="Generate code"
-        >
+        <IconButton data-testid="codegen-btn" onClick={() => setIsCodeGenOpen(true)} title="Code snippet" aria-label="Generate code" className="text-text-muted">
           <Code2 size={16} />
-        </button>
+        </IconButton>
 
         {/* Save Button Group (Only for Editors) */}
         {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || useAuthStore.getState().user?.isSuperAdmin) && (
           <div ref={saveMenuRef} className="relative flex items-stretch">
-            <div className={`flex flex-1 items-stretch rounded-md border divide-x transition-colors ${isDirty ? 'border-orange-400 divide-orange-400' : 'border-border divide-border'}`}>
+            <div className={`flex flex-1 items-stretch rounded-md border divide-x transition-colors ${isDirty ? 'border-warning divide-warning' : 'border-border divide-border'}`}>
               <button
                 data-testid="request-save-btn"
                 onClick={() => handleSaveClick(false)}
-                className={`flex flex-1 items-center justify-center gap-2 px-3 py-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 rounded-l-md ${
+                className={`flex flex-1 items-center justify-center gap-1.5 px-3 h-8 pointer-coarse:h-11 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-l-md ${
                   isDirty
-                    ? 'text-orange-600 hover:bg-orange-50 dark:hover:bg-orange-900/20'
+                    ? 'text-warning hover:bg-warning-subtle'
                     : 'text-text hover:bg-hover'
                 }`}
                 title="Save request"
               >
                 <Save size={16} />
-                <span className="max-sm:sr-only">Save</span>
+                <span>Save</span>
               </button>
 
               <button
@@ -875,9 +865,9 @@ export function UrlBar() {
                 aria-haspopup="menu"
                 aria-expanded={isSaveMenuOpen}
                 aria-label="Save options"
-                className={`px-1.5 pointer-coarse:px-3 max-sm:px-3 min-h-9 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 rounded-r-md ${
+                className={`px-1.5 pointer-coarse:px-3 max-sm:px-3 h-8 pointer-coarse:h-11 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-r-md ${
                   isDirty
-                    ? 'text-orange-600 hover:bg-orange-50 dark:hover:bg-orange-900/20'
+                    ? 'text-warning hover:bg-warning-subtle'
                     : 'text-text hover:bg-hover'
                 }`}
                 title="Save options"
@@ -919,26 +909,20 @@ export function UrlBar() {
                   (window as any).__abortController = null;
                 }
               }}
-              className="flex items-center justify-center gap-2 px-4 sm:px-6 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 text-sm font-medium transition-colors outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-1"
+              className="bg-danger text-white hover:opacity-90 flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-1"
             >
               <Activity size={16} className="opacity-0" />
               <span>Cancel</span>
             </button>
           ) : (
             <>
-              <button
-                data-testid="load-test-open-btn"
-                onClick={() => setIsLoadTestModalOpen(true)}
-                className="flex items-center justify-center gap-2 px-3 py-2 bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400 rounded-md hover:bg-orange-200 dark:hover:bg-orange-900/50 text-sm font-medium transition-colors"
-                title="Load test"
-                aria-label="Load test"
-              >
+              <IconButton data-testid="load-test-open-btn" onClick={() => setIsLoadTestModalOpen(true)} title="Load test" aria-label="Load test" className="text-text-muted">
                 <Activity size={16} />
-              </button>
+              </IconButton>
               <button
                 data-testid="request-send-btn"
                 onClick={handleSend}
-                className="flex items-center justify-center gap-2 px-4 sm:px-6 py-2 bg-primary-strong text-white rounded-md hover:bg-primary-strong-hover text-sm font-medium transition-colors outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-1"
+                className="flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 bg-primary-strong text-white rounded-md hover:bg-primary-strong-hover text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
               >
                 <Play size={16} />
                 Send

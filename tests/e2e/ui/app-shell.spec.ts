@@ -85,3 +85,26 @@ test('[UI-Q8] saving twice shows one toast', async ({ page }) => {
   await page.waitForTimeout(500);
   await expect(page.getByTestId('toast-success')).toHaveCount(1);
 });
+
+// QA-Q7: on mobile the Save button keeps its text label and the drawer is min(88vw, 360px) wide.
+test('QA-Q7: mobile Save keeps its label and the drawer is 88vw wide', async ({ page }) => {
+  await registerUser(page, 'qaq7');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('create-request-btn').click();
+  await expect(page.getByTestId('request-save-btn')).toHaveText('Save');
+  await page.getByRole('button', { name: /navigation menu/ }).click();
+  await expect.poll(async () => Math.round((await page.locator('#sidebar-nav').boundingBox())!.width)).toBe(Math.round(390 * 0.88));
+});
+
+// UI-P1-3: the URL bar action group uses the shared ghost IconButtons (no peach load-test fill, no per-button border).
+test('UI-P1-3: URL bar action buttons are uniform ghost icon buttons', async ({ page }) => {
+  await registerUser(page, 'uip13');
+  await page.getByTestId('create-request-btn').click();
+  for (const loc of [page.getByTestId('load-test-open-btn'), page.getByTestId('codegen-btn'), page.locator('button[title="Manage Cookies"]')]) {
+    await expect(loc).toBeVisible();
+    const st = await loc.evaluate((el) => { const c = getComputedStyle(el); return { bg: c.backgroundColor, bw: c.borderTopWidth, h: c.height }; });
+    expect(st.bg).toBe('rgba(0, 0, 0, 0)');
+    expect(st.bw).toBe('0px');
+    expect(st.h).toBe('32px');
+  }
+});

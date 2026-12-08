@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type CSSProperties } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
@@ -58,9 +58,9 @@ export default function MainLayout() {
       {/* Sidebar with mobile overlay */}
       <div
         id="sidebar-nav"
-        style={{ width }}
+        style={{ '--sw': `${width}px` } as CSSProperties}
         className={`
-          fixed md:relative top-0 bottom-0 left-0 z-40 transform transition-transform duration-300 ease-in-out md:transform-none bg-surface flex shrink-0 max-w-[90vw]
+          fixed md:relative top-0 bottom-0 left-0 z-40 transform transition-transform duration-300 ease-in-out md:transform-none bg-surface flex shrink-0 w-[min(88vw,360px)] md:w-[var(--sw)]
           ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}
           ${collapsed ? 'md:hidden' : ''}
         `}
