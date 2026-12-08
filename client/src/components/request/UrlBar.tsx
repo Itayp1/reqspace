@@ -473,7 +473,8 @@ export function UrlBar() {
         const warnings = getBrowserTransportWarnings(reqPayload);
         warnings.forEach((message) => useConsoleStore.getState().addLog({ type: 'warn', message }));
         // Toast each warning once per session; the Console still logs it on every send.
-        warnings.filter((m) => !SHOWN_TRANSPORT_WARNINGS.has(m)).forEach((message) => {
+        // The "Verify SSL is off" warning only toasts when this request turned it off itself; the untouched global default stays in the Console.
+        warnings.filter((m) => !SHOWN_TRANSPORT_WARNINGS.has(m) && (!m.startsWith('"Verify SSL" is off') || activeRequest.settings?.verifySsl === false)).forEach((message) => {
           SHOWN_TRANSPORT_WARNINGS.add(message);
           useToastStore.getState().addToast('info', message);
         });

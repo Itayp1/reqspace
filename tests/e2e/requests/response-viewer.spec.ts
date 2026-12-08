@@ -7,6 +7,16 @@ import { registerUser } from '../helpers';
 import { seedRequest } from './seed';
 
 test.describe('Response & Code Gen', () => {
+  test('UI-P0-5: the first send does not toast "Verify SSL is off" when the user never changed it', async ({ page }) => {
+    await registerUser(page, 'uip05');
+    await page.route('https://mock.com/ok', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }));
+    await page.getByTestId('create-request-btn').click();
+    await page.getByTestId('request-url-input').fill('https://mock.com/ok');
+    await page.click('[data-testid="request-send-btn"]');
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    await expect(page.getByText(/Verify SSL.*is off/)).toHaveCount(0);
+  });
+
   test('Test Results and Code Generation Modal', async ({ page }) => {
     // Register
     await registerUser(page, 'response', 'Response User');
