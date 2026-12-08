@@ -607,7 +607,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         )}
 
         {completedCount > 0 && failedCount > 0 && (
-          <p data-testid="collection-runner-fail-hint" className="px-3 py-1.5 text-[11px] text-text-muted border-b border-border">
+          <p data-testid="collection-runner-fail-hint" className="px-3 py-1.5 text-2xs text-text-muted border-b border-border">
             Requests without tests count as failed on a 4xx/5xx status or a network error.
           </p>
         )}
@@ -643,7 +643,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                       {row.method || 'GET'}
                     </span>
                     <span className="text-text truncate font-medium">{row.name}</span>
-                    <span className="text-text-muted truncate text-[11px] hidden sm:inline">{row.url}</span>
+                    <span className="text-text-muted truncate text-2xs hidden sm:inline">{row.url}</span>
                   </div>
 
                   <div className="flex items-center gap-3 shrink-0 ml-2">

@@ -292,7 +292,7 @@ export const ResponseViewer: React.FC = () => {
             </span>
           </div>
           {activeResponse?.fromHistory && (
-            <span data-testid="response-from-history" title="Saved response; send the request to refresh" className="px-1.5 py-0.5 rounded bg-surface border border-border text-[11px] text-text-muted">
+            <span data-testid="response-from-history" title="Saved response; send the request to refresh" className="px-1.5 py-0.5 rounded bg-surface border border-border text-2xs text-text-muted">
               From history
             </span>
           )}
@@ -615,7 +615,7 @@ export const ResponseViewer: React.FC = () => {
                     {testResults.map((result, idx) => (
                       <li key={idx} data-testid="test-result-item" className="flex flex-col p-2.5 rounded bg-background border border-border">
                         <div className="flex items-start">
-                          <span className={`mt-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded text-white ${result.passed ? 'bg-get' : 'bg-delete'}`} data-testid="test-result-status">
+                          <span className={`mt-0.5 px-1.5 py-0.5 text-2xs font-bold rounded text-white ${result.passed ? 'bg-get' : 'bg-delete'}`} data-testid="test-result-status">
                             {result.passed ? 'PASS' : 'FAIL'}
                           </span>
                           <span className="ml-2.5 text-sm text-text font-medium" data-testid="test-result-name">{result.name}</span>

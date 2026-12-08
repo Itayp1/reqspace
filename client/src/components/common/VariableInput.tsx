@@ -295,10 +295,10 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
 
       {activeVarVal !== null && activeVarName !== null && !popoverVar && (
         <div className="absolute left-0 bottom-full mb-1 z-50 bg-background text-text border border-border rounded-lg shadow-2xl px-3 py-2 text-xs font-mono max-w-sm break-all flex flex-col gap-1">
-          <div className="text-[10px] uppercase font-semibold text-text-muted">Value of {activeVarName}</div>
+          <div className="text-2xs uppercase font-semibold text-text-muted">Value of {activeVarName}</div>
           <div className="text-text">{activeVarVal}</div>
           <button 
-            className="text-[10px] text-primary-strong dark:text-primary hover:underline self-start mt-1 cursor-pointer"
+            className="text-2xs text-primary-strong dark:text-primary hover:underline self-start mt-1 cursor-pointer"
             onClick={(e) => { e.preventDefault(); navigator.clipboard.writeText(activeVarVal as string); }}
             onMouseDown={(e) => e.preventDefault()}
           >
@@ -318,7 +318,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
 
       {showSuggestions && filteredVars.length > 0 && (
         <div className="absolute left-0 top-full mt-1 z-50 bg-background border border-border rounded-lg shadow-2xl w-64 max-h-52 overflow-y-auto py-1 text-xs select-none font-sans">
-          <div className="px-2.5 py-1 text-[10px] uppercase font-semibold text-text-muted bg-surface">
+          <div className="px-2.5 py-1 text-2xs uppercase font-semibold text-text-muted bg-surface">
             Environment Variables
           </div>
           {filteredVars.map((v, idx) => (

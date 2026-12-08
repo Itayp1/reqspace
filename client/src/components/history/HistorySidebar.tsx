@@ -180,12 +180,12 @@ export default function HistorySidebar() {
             />
           </div>
           {settings?.saveHistory === false && (
-            <p className="mt-2 text-[11px] text-yellow-500" data-testid="history-saving-off-note">
+            <p className="mt-2 text-2xs text-yellow-500" data-testid="history-saving-off-note">
               History saving is off - new requests are not recorded.
             </p>
           )}
           <div className="flex flex-row-reverse items-center justify-end gap-2 mt-3">
-            <label htmlFor="saveHistoryToggle" className="text-[11px] text-text-muted cursor-pointer">
+            <label htmlFor="saveHistoryToggle" className="text-2xs text-text-muted cursor-pointer">
               Save request history
             </label>
             <input
@@ -233,8 +233,8 @@ export default function HistorySidebar() {
                 onClick={() => handleReplay(item)}
               >
                 {/* Line 1: method, status and time; line 2: the URL across the full width (UX-054). */}
-                <div className="flex items-center gap-2 min-w-0 text-[10px] text-text-muted">
-                  <span className={`text-[11px] font-bold font-mono shrink-0 ${getMethodColor(item.requestSnapshot.method)}`}>
+                <div className="flex items-center gap-2 min-w-0 text-2xs text-text-muted">
+                  <span className={`text-2xs font-bold font-mono shrink-0 ${getMethodColor(item.requestSnapshot.method)}`}>
                     {item.requestSnapshot.method}
                   </span>
                   <span className={`font-medium shrink-0 ${item.responseSnapshot?.status >= 400 ? 'text-red-600 dark:text-red-400' : 'text-get'}`}>

@@ -72,7 +72,7 @@ export const ConsoleDrawer: React.FC = () => {
       />
       {/* Console Header */}
       <div className="flex items-center justify-between px-3 py-1.5 bg-surface border-b border-border">
-        <div className="flex items-center gap-2 text-text font-semibold text-[11px]">
+        <div className="flex items-center gap-2 text-text font-semibold text-2xs">
           <Terminal size={13} className="text-text-muted" aria-hidden="true" />
           <span>Console ({logs.length})</span>
         </div>
@@ -80,7 +80,7 @@ export const ConsoleDrawer: React.FC = () => {
           <button
             data-testid="console-reveal-btn"
             onClick={() => setRevealSecrets(v => !v)}
-            className="px-1.5 py-0.5 pointer-coarse:px-2.5 pointer-coarse:py-2 max-sm:px-2.5 max-sm:py-2 text-[10px] text-text-muted hover:text-text hover:bg-border rounded transition-colors focus-visible:ring-2 focus-visible:ring-primary"
+            className="px-1.5 py-0.5 pointer-coarse:px-2.5 pointer-coarse:py-2 max-sm:px-2.5 max-sm:py-2 text-2xs text-text-muted hover:text-text hover:bg-border rounded transition-colors focus-visible:ring-2 focus-visible:ring-primary"
             title="Toggle masking of Authorization / API key / Cookie headers"
           >
             {revealSecrets ? 'Hide secrets' : 'Show secrets'}
@@ -162,7 +162,7 @@ export const ConsoleDrawer: React.FC = () => {
 
                 {/* Expanded Details */}
                 {isExpanded && log.type === 'request' && (
-                  <div data-testid="console-log-details" className="mt-2 ml-4 p-2 bg-surface rounded border border-border space-y-2 text-[11px]">
+                  <div data-testid="console-log-details" className="mt-2 ml-4 p-2 bg-surface rounded border border-border space-y-2 text-2xs">
                     {log.requestHeaders && Object.keys(log.requestHeaders).length > 0 && (
                       <div>
                         <div className="text-text-muted font-semibold mb-0.5">Request Headers:</div>

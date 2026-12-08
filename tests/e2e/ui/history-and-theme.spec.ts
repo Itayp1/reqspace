@@ -58,6 +58,24 @@ test.describe('Tabs, history and theme', () => {
     await expect(page.locator('#saveHistoryToggle')).toBeChecked();
   });
 
+  test('[UI-P1-1] design tokens: status colours switch with the theme and focus keeps the control radius', async ({ page }) => {
+    const html = page.locator('html');
+    const token = (name: string) => html.evaluate((el, n) => getComputedStyle(el).getPropertyValue(n).trim(), name);
+    await html.evaluate(el => el.classList.remove('dark'));
+    const lightDanger = await token('--color-danger');
+    expect(lightDanger).toBe('#c8190f');
+    expect(await token('--radius-lg')).toBe('8px');
+    await html.evaluate(el => el.classList.add('dark'));
+    expect(await token('--color-danger')).toBe('#f85149');
+    expect(await token('--color-surface-raised')).not.toBe(await html.evaluate(el => { el.classList.remove('dark'); return getComputedStyle(el).getPropertyValue('--color-surface-raised').trim(); }));
+    // a focused rounded control keeps its own radius (no global border-radius on :focus-visible)
+    const btn = page.getByTestId('settings-btn');
+    const before = await btn.evaluate(el => getComputedStyle(el).borderRadius);
+    await page.keyboard.press('Tab');
+    await btn.focus();
+    expect(await btn.evaluate(el => getComputedStyle(el).borderRadius)).toBe(before);
+  });
+
   test('the theme toggle switches dark/light and the choice survives a reload', async ({ page }) => {
     const html = page.locator('html');
     const startsDark = await html.evaluate(el => el.classList.contains('dark'));

@@ -293,13 +293,13 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
                   {/* Active Environment Variables */}
                   <div className="p-3">
                     <div className="flex justify-between items-center mb-2">
-                      <h4 className="text-text-muted uppercase font-bold text-[10px] tracking-wider truncate">{activeEnv?.name || 'No Active Environment'}</h4>
+                      <h4 className="text-text-muted uppercase font-bold text-2xs tracking-wider truncate">{activeEnv?.name || 'No Active Environment'}</h4>
                       <button
                         onClick={() => {
                           openEnvironmentTab(activeEnv?._id || 'global', activeEnv?.name || 'Globals (Common)');
                           setIsQuickLookOpen(false);
                         }}
-                        className="text-primary-strong dark:text-primary hover:underline text-[10px] flex items-center gap-1 pointer-coarse:min-h-8 max-sm:min-h-8 px-1"
+                        className="text-primary-strong dark:text-primary hover:underline text-2xs flex items-center gap-1 pointer-coarse:min-h-8 max-sm:min-h-8 px-1"
                         aria-label={`Edit ${activeEnv?.name || 'environment'} variables`}
                       >
                         <SlidersHorizontal className="w-3 h-3" aria-hidden="true" /> Edit
@@ -320,13 +320,13 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
                   {/* Global Environment Variables */}
                   <div className="p-3 border-t border-border">
                     <div className="flex justify-between items-center mb-2">
-                      <h4 className="text-text-muted uppercase font-bold text-[10px] tracking-wider">Globals</h4>
+                      <h4 className="text-text-muted uppercase font-bold text-2xs tracking-wider">Globals</h4>
                       <button
                         onClick={() => {
                           openEnvironmentTab('global', 'Globals (Common)');
                           setIsQuickLookOpen(false);
                         }}
-                        className="text-primary-strong dark:text-primary hover:underline text-[10px] flex items-center gap-1 pointer-coarse:min-h-8 max-sm:min-h-8 px-1"
+                        className="text-primary-strong dark:text-primary hover:underline text-2xs flex items-center gap-1 pointer-coarse:min-h-8 max-sm:min-h-8 px-1"
                         aria-label="Edit global variables"
                       >
                         <Settings className="w-3 h-3" aria-hidden="true" /> Edit globals

@@ -636,7 +636,7 @@ export const ConnectionEditor: React.FC = () => {
                 m.type === 'error' ? 'bg-delete/10 text-delete text-center' :
                 'text-text-muted text-center text-xs'
               }`}>
-                <span className="text-[10px] text-text-muted flex items-center gap-2 mb-0.5">
+                <span className="text-2xs text-text-muted flex items-center gap-2 mb-0.5">
                   {m.time.toLocaleTimeString()}
                   {m.type === 'received' && (
                     <button data-testid="connection-msg-read-toggle" type="button" className="pointer-coarse:py-2 max-sm:py-2 text-primary-strong dark:text-primary hover:underline" onClick={() => setRead([m.id], !m.read)}>

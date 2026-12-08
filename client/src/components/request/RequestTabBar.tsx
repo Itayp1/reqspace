@@ -180,7 +180,7 @@ export const RequestTabBar: React.FC = () => {
               {tab.tabType === 'environment' ? (
                 <Settings className="w-3 h-3 text-primary shrink-0" />
               ) : (
-                <span className={`text-[10px] font-bold ${getMethodColor(tab.method)} shrink-0`}>
+                <span className={`text-2xs font-bold ${getMethodColor(tab.method)} shrink-0`}>
                   {tab.method || 'GET'}
                 </span>
               )}

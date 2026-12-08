@@ -155,7 +155,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                         aria-label={`Type, row ${i + 1}`}
                         value={item.type || 'text'}
                         onChange={(e) => updateItem(i, 'type', e.target.value)}
-                        className="absolute right-1 top-1.5 text-[10px] bg-surface text-text-muted rounded opacity-0 group-hover/key:opacity-100 focus-visible:opacity-100"
+                        className="absolute right-1 top-1.5 text-2xs bg-surface text-text-muted rounded opacity-0 group-hover/key:opacity-100 focus-visible:opacity-100"
                       >
                         <option value="text">Text</option>
                         <option value="file">File</option>
@@ -180,7 +180,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                           }}
                         />
                         {!item.file && item.value && (
-                          <span data-testid={`kv-file-missing-${i}`} className="px-1 pb-1 text-[10px] text-amber-600 dark:text-amber-400" title="File contents are not saved with the request">
+                          <span data-testid={`kv-file-missing-${i}`} className="px-1 pb-1 text-2xs text-amber-600 dark:text-amber-400" title="File contents are not saved with the request">
                             {item.value} - not saved, re-select the file before sending
                           </span>
                         )}

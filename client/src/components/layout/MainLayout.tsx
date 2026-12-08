@@ -102,7 +102,7 @@ export default function MainLayout() {
           <ConsoleDrawer />
         </div>
         {/* Bottom Status Bar */}
-        <div className="h-6 max-sm:h-9 pointer-coarse:h-9 bg-surface border-t border-border flex items-center justify-between px-3 text-[11px] text-text-muted select-none shrink-0" role="status" aria-live="polite">
+        <div className="h-6 max-sm:h-9 pointer-coarse:h-9 bg-surface border-t border-border flex items-center justify-between px-3 text-2xs text-text-muted select-none shrink-0" role="status" aria-live="polite">
           <button
             data-testid="console-toggle-btn"
             onClick={toggleIsOpen}
@@ -116,7 +116,7 @@ export default function MainLayout() {
             <Terminal size={11} aria-hidden="true" />
             <span>Console</span>
             {logs.length > 0 && (
-              <span className="bg-border px-1 rounded text-[10px] text-text" aria-label={`${logs.length} log entries`}>
+              <span className="bg-border px-1 rounded text-2xs text-text" aria-label={`${logs.length} log entries`}>
                 {logs.length}
               </span>
             )}

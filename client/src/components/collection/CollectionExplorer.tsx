@@ -361,7 +361,7 @@ const RequestNodeImpl = ({
       {/* items-start on the row: a name that wraps keeps its method label on its first line (UX-105).
           While renaming the label steps aside so the input gets the whole row (UX-101). */}
       {!isRenaming && (
-        <span className={`mr-2 text-[10px] leading-5 font-bold w-12 shrink-0 ${getMethodColor(request.method || 'GET')}`}>
+        <span className={`mr-2 text-2xs leading-5 font-bold w-12 shrink-0 ${getMethodColor(request.method || 'GET')}`}>
           {(request.method || 'GET').toUpperCase()}
         </span>
       )}
