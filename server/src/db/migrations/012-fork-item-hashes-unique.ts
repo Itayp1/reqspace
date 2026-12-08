@@ -24,27 +24,30 @@ export async function up({ context: qi }: { context: QueryInterface }) {
   // sourceCollectionId`) was doing a full table scan. Backfill both here.
   try {
     await qi.addIndex('collection_forks', ['sourceCollectionId'], {
-      name: 'idx_collection_forks_sourceCollectionId',
+      name: 'collection_forks_source_collection_id',
     });
-    console.log('  + added index idx_collection_forks_sourceCollectionId');
+    console.log('  + added index collection_forks_source_collection_id');
   } catch (e: any) {
     if (!/already exists|Duplicate key name|duplicate/i.test(e?.message ?? '')) throw e;
-    console.log('  ~ idx_collection_forks_sourceCollectionId already exists, skipping');
+    console.log('  ~ collection_forks_source_collection_id already exists, skipping');
   }
-  try {
+  // The model's column is `unique: true`, so a sync()-created table already has that constraint.
+  const hasUnique = ((await qi.showIndex('collection_forks')) as any[]).some(
+    (ix) => ix.unique && ix.fields?.length === 1 && ix.fields[0].attribute === 'forkedCollectionId');
+  if (!hasUnique) try {
     await qi.addIndex('collection_forks', ['forkedCollectionId'], {
-      name: 'uniq_collection_forks_forkedCollectionId',
+      name: 'collection_forks_forked_collection_id',
       unique: true,
     });
-    console.log('  + added unique index uniq_collection_forks_forkedCollectionId');
+    console.log('  + added unique index collection_forks_forked_collection_id');
   } catch (e: any) {
     if (!/already exists|Duplicate key name|duplicate/i.test(e?.message ?? '')) throw e;
-    console.log('  ~ uniq_collection_forks_forkedCollectionId already exists, skipping');
+    console.log('  ~ collection_forks_forked_collection_id already exists, skipping');
   }
 }
 
 export async function down({ context: qi }: { context: QueryInterface }) {
   try { await qi.removeIndex('fork_item_hashes', 'uniq_fork_item_hashes_fork_source'); } catch (e) {}
-  try { await qi.removeIndex('collection_forks', 'idx_collection_forks_sourceCollectionId'); } catch (e) {}
-  try { await qi.removeIndex('collection_forks', 'uniq_collection_forks_forkedCollectionId'); } catch (e) {}
+  try { await qi.removeIndex('collection_forks', 'collection_forks_source_collection_id'); } catch (e) {}
+  try { await qi.removeIndex('collection_forks', 'collection_forks_forked_collection_id'); } catch (e) {}
 }

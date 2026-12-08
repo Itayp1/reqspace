@@ -481,3 +481,73 @@ describe('SqlFolder table', () => {
     expect(folders[0].name).toBe('Auth');
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// INDEXES — startup path (sync + migrations) must leave one copy of each index
+// ─────────────────────────────────────────────────────────────────────────────
+describe('startup indexes (SCALE-6)', () => {
+  const os = require('os');
+  const path = require('path');
+  const fs = require('fs');
+  let prev: Sequelize;
+  let file: string;
+
+  async function duplicates(): Promise<string[]> {
+    const qi = sq.getQueryInterface();
+    const tables = (await qi.showAllTables()).map((t: any) => (typeof t === 'string' ? t : t.tableName));
+    const dups: string[] = [];
+    for (const t of tables) {
+      const seen = new Map<string, string>();      for (const ix of (await qi.showIndex(t)) as any[]) {
+        const cols = (ix.fields ?? []).map((f: any) => f.attribute).join(',');
+        const key = `${ix.unique ? 'U' : ''}:${cols}`;
+        if (!cols) continue;
+        if (seen.has(key)) dups.push(`${t}(${cols}): ${seen.get(key)} + ${ix.name}`);
+        else seen.set(key, ix.name);
+      }
+    }
+    return dups;
+  }
+
+  beforeAll(async () => {
+    prev = sq;
+    file = path.join(os.tmpdir(), `reqspace-idx-${process.pid}-${Date.now()}.sqlite`);
+    sq = new Sequelize({ dialect: 'sqlite', storage: file, logging: false });
+    const { connectDb } = jest.requireActual('../db/connect.ts');
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    jest.spyOn(console, 'info').mockImplementation(() => {});
+    await connectDb({ type: 'sqlite', storagePath: file } as any);
+  });
+
+  afterAll(async () => {
+    (console.log as any).mockRestore?.();
+    (console.info as any).mockRestore?.();
+    await sq.close();
+    sq = prev;
+    for (const f of [file, `${file}-wal`, `${file}-shm`]) fs.rmSync(f, { force: true });
+  });
+
+  it('has no table with two indexes on identical columns after startup', async () => {
+    expect(await duplicates()).toEqual([]);
+  });
+
+  it('running startup again (migrations twice) is safe and stays duplicate-free', async () => {
+    const { connectDb } = jest.requireActual('../db/connect.ts');
+    await connectDb({ type: 'sqlite', storagePath: file } as any);
+    expect(await duplicates()).toEqual([]);
+  });
+
+  it('migration 028 drops legacy duplicates, keeps one copy and constraints, and is idempotent', async () => {
+    const qi = sq.getQueryInterface();
+    await qi.addIndex('requests', ['collectionId'], { name: 'idx_requests_collection' });
+    await qi.addIndex('shared_links', ['shortId'], { name: 'idx_shared_links_shortid', unique: true });
+    expect((await duplicates()).length).toBe(2);
+    const mig = require('../db/migrations/028-drop-duplicate-indexes');
+    await mig.up({ context: qi });
+    await mig.up({ context: qi });
+    expect(await duplicates()).toEqual([]);
+    const names = ((await qi.showIndex('requests')) as any[]).map((i) => i.name);
+    expect(names).toContain('requests_collection_id');
+    const links = ((await qi.showIndex('shared_links')) as any[]).filter((i) => i.unique && i.fields[0].attribute === 'shortId');
+    expect(links.length).toBe(1);
+  });
+});

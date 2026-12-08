@@ -467,7 +467,7 @@ export function initSqlModels() {
     lastSyncAt: { type: DataTypes.DATE, allowNull: true },
     lastSyncError: { type: DataTypes.TEXT, allowNull: true },
   }, { sequelize: sq, tableName: 'collection_forks', timestamps: false, createdAt: false, updatedAt: false,
-    indexes: [{ fields: ['sourceCollectionId'] }, { fields: ['forkedCollectionId'], unique: true }] });
+    indexes: [{ fields: ['sourceCollectionId'] }] }); // forkedCollectionId: unique via the column
 
   SqlForkItemHash.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },

@@ -28,8 +28,8 @@ export async function up({ context: qi }: { context: QueryInterface }) {
       sourceItemId: { type: DataTypes.STRING(36), allowNull: false },
       baseHash: { type: DataTypes.STRING(32), allowNull: false },
     });
-    await qi.addIndex('fork_item_hashes', ['forkId'], { name: 'idx_fork_item_hashes_forkId' });
-    await qi.addIndex('fork_item_hashes', ['itemId'], { name: 'idx_fork_item_hashes_itemId' });
+    await qi.addIndex('fork_item_hashes', ['forkId'], { name: 'fork_item_hashes_fork_id' });
+    await qi.addIndex('fork_item_hashes', ['itemId'], { name: 'fork_item_hashes_item_id' });
     console.log('  + created fork_item_hashes');
   } catch (e: any) {
     if (!/already exists|Duplicate key name/i.test(e?.message ?? '')) throw e;
