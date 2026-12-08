@@ -89,7 +89,7 @@ export const io = new SocketIOServer(server, {
  * `revoked` is true only when a validly signed token was rejected (SEC12).
  * Throws when the DB lookup fails, so a transient error never counts as a verdict.
  */
-async function checkSocketAuth(socket: import('socket.io').Socket): Promise<{ userId: string | null; revoked: boolean }> {
+async function checkSocketAuth(socket: import('socket.io').Socket): Promise<{ userId: string | null; revoked: boolean; presenceUser?: { id: string; name: string; avatar?: string | null } }> {
   const anonymous = { userId: null, revoked: false };
   const token = socket.handshake.headers.cookie
     ?.split(';')
@@ -109,7 +109,7 @@ async function checkSocketAuth(socket: import('socket.io').Socket): Promise<{ us
   if (!user || user.status !== 'active' || (payload.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
     return { userId: null, revoked: true };
   }
-  return { userId: String(payload.sub), revoked: false };
+  return { userId: String(payload.sub), revoked: false, presenceUser: { id: user.id, name: user.name, avatar: user.avatar } };
 }
 
 import { workspaceRoleCache, superAdminCache } from './utils/cache';
@@ -178,15 +178,17 @@ io.on('connection', (socket) => {
 
   socket.on('presence:open', (payload) => {
     if (!payload || typeof payload !== 'object') return;
-    const { workspaceId, requestId, user } = payload;
-    if (typeof workspaceId !== 'string' || !socket.rooms.has('workspace:' + workspaceId)) return;
-    socket.to('workspace:' + workspaceId).emit('presence:open', { requestId, user });
+    const { workspaceId, requestId } = payload;
+    if (typeof workspaceId !== 'string' || typeof requestId !== 'string' || requestId.length > 64 || !socket.rooms.has('workspace:' + workspaceId)) return;
+    // The identity comes from the authenticated socket, never from the client payload (no spoofing).
+    socket.to('workspace:' + workspaceId).emit('presence:open', { requestId, user: socket.data.presenceUser });
   });
   socket.on('presence:close', (payload) => {
     if (!payload || typeof payload !== 'object') return;
-    const { workspaceId, requestId, user } = payload;
-    if (typeof workspaceId !== 'string' || !socket.rooms.has('workspace:' + workspaceId)) return;
-    socket.to('workspace:' + workspaceId).emit('presence:close', { requestId, user });
+    const { workspaceId, requestId } = payload;
+    if (typeof workspaceId !== 'string' || typeof requestId !== 'string' || requestId.length > 64 || !socket.rooms.has('workspace:' + workspaceId)) return;
+    // The identity comes from the authenticated socket, never from the client payload (no spoofing).
+    socket.to('workspace:' + workspaceId).emit('presence:close', { requestId, user: socket.data.presenceUser });
   });
 });
 

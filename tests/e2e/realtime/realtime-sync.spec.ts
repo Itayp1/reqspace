@@ -309,3 +309,43 @@ test.describe('Socket events coverage', () => {
     }
   });
 });
+
+test('[SEC-L3] presence shows the sender as the server knows them, not the identity the client claims', async () => {
+  const { request: pwRequest } = await import('@playwright/test');
+  const { registerApi } = await import('../fixtures');
+  const mk = async (prefix: string) => {
+    const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': `10.${160 + Math.floor(Math.random() * 40)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` } });
+    const email = `${prefix}_${Date.now()}_${Math.floor(Math.random() * 1e5)}@example.com`;
+    expect((await registerApi(ctx, { name: `${prefix} user`, email, password: 'password123' })).status()).toBe(201);
+    const login = await ctx.post('/api/auth/login', { data: { email, password: 'password123' } });
+    expect(login.ok()).toBeTruthy();
+    const cookie = login.headersArray().filter(h => h.name.toLowerCase() === 'set-cookie').map(h => h.value.split(';')[0]).join('; ');
+    const me = await (await ctx.get('/api/auth/me')).json();
+    return { ctx, email, cookie, id: String(me.user?.id ?? me.user?._id ?? me.id ?? me._id) };
+  };
+  const owner = await mk('l3o');
+  const viewer = await mk('l3v');
+  const ws = await (await owner.ctx.post('/api/workspaces', { data: { name: `L3 ${Date.now()}` } })).json();
+  const wsId: string = ws.id ?? ws._id;
+  expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } })).status()).toBe(201);
+  await viewer.ctx.get('/api/workspaces'); // the pending invite becomes a membership
+
+  const connect = (cookie: string) => io(API_URL, { path: '/ws', extraHeaders: { Cookie: cookie }, transports: ['websocket'], reconnection: false });
+  const a = connect(owner.cookie);
+  const b = connect(viewer.cookie);
+  try {
+    await Promise.all([a, b].map(s => new Promise<void>(r => s.on('connect', () => r()))));
+    a.emit('join:workspace', wsId);
+    b.emit('join:workspace', wsId);
+    await new Promise(r => setTimeout(r, 700));
+    const got = new Promise<any>(resolve => a.on('presence:open', resolve));
+    b.emit('presence:open', { workspaceId: wsId, requestId: 'req-l3', user: { id: owner.id, name: 'Owner (spoofed)', email: 'ceo@corp.test' } });
+    const payload = await Promise.race([got, new Promise(r => setTimeout(() => r(null), 3000))]) as any;
+    expect(payload, 'presence relayed').toMatchObject({ requestId: 'req-l3' });
+    expect(payload.user?.id).toBe(viewer.id);
+    expect(JSON.stringify(payload)).not.toContain('spoofed');
+    expect(JSON.stringify(payload)).not.toContain('ceo@corp.test');
+  } finally {
+    a.close(); b.close();
+  }
+});
