@@ -31,3 +31,20 @@ test('R2-01: sidebar logo link has a tooltip and the Import icon opens Import', 
   await expect(page.getByRole('link', { name: 'Reqspace home' })).toHaveAttribute('title', 'Reqspace home');
   await expect(page.getByTestId('import-btn')).toHaveAttribute('title', 'Import');
 });
+
+// UI-P0-4: on mobile toasts sit at the bottom (not over the header/tabs) and are neutral, not a saturated block.
+test('UI-P0-4: mobile toast is at the bottom and neutral', async ({ page }) => {
+  await registerUser(page, 'uip04');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: /navigation menu/ }).click();
+  await page.getByTestId('workspace-settings-btn').click();
+  await expect(page.getByText('Loading details…')).toBeHidden();
+  await page.getByLabel('Workspace Name').fill('Toast WS');
+  await page.keyboard.press('Control+s');
+  const toast = page.getByTestId('toast-success').first();
+  await expect(toast).toBeVisible();
+  const box = (await toast.boundingBox())!;
+  expect(box.y).toBeGreaterThan(844 / 2);
+  const bg = await toast.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(bg).not.toBe('rgb(22, 163, 74)');
+});
