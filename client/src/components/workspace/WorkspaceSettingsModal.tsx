@@ -1,3 +1,4 @@
+import { DialogPanel } from '../ui/Dialog';
 import { Tabs } from '../ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
 import { X, UserPlus, Trash2 } from 'lucide-react';
@@ -220,7 +221,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
 
   return (
     <ModalOverlay>
-      <div role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="bg-background rounded-lg shadow-xl w-full max-w-[600px] min-h-[360px] max-h-[min(640px,100%)] flex flex-col border border-border">
+      <DialogPanel role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="max-w-[600px] min-h-[360px] max-h-[min(640px,100%)]">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <h2 id="ws-settings-title" className="text-lg font-bold">Workspace settings</h2>
           <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
@@ -476,7 +477,7 @@ export default function WorkspaceSettingsModal({ onClose }: { onClose: () => voi
             </div>
           )}
         </div>
-      </div>
+      </DialogPanel>
       {showDuplicate && activeWorkspace && (
         <DuplicateWorkspaceModal workspace={activeWorkspace} onClose={() => setShowDuplicate(false)} onDone={onClose} />
       )}

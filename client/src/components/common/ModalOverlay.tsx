@@ -32,7 +32,7 @@ export function ModalOverlay({ top, z = MODAL_Z, className = '', children, ...re
     };
   }, [opener]);
   return createPortal(
-    <div ref={self} data-modal-overlay {...rest} className={`fixed inset-0 ${z} bg-black/50 flex justify-center p-4 ${top ? 'items-start pt-24' : 'items-center'} ${className}`}>
+    <div ref={self} data-modal-overlay {...rest} className={`fixed inset-0 ${z} bg-(--color-overlay) backdrop-blur-[2px] flex justify-center p-4 ${top ? 'items-start pt-24' : 'items-center'} ${className}`}>
       {children}
     </div>,
     document.body,

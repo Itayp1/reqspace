@@ -1,3 +1,4 @@
+import { Button } from '../ui/Button';
 import { Tabs } from '../ui/Tabs';
 import { FilePicker } from '../common/FilePicker';
 import { useEscape } from '../../hooks/useEscape';
@@ -588,17 +589,17 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
           >
             Cancel
           </button>
-          <button
+          <Button
             data-testid="import-submit"
             onClick={handleImport}
             disabled={
               loading || !!curlError || (activeTab === 'file' && fileQueue.some(f => !f.title.trim())) ||
               (activeTab === 'file' ? fileQueue.length === 0 : activeTab === 'openapi' ? !openApiRaw.trim() : (activeTab === 'curl' || activeTab === 'raw') ? !rawData.trim() : !wsdlUrl.trim() && !wsdlText.trim())
             }
-            className="px-4 py-1.5 bg-primary-strong hover:bg-primary/90 text-white rounded font-medium disabled:opacity-50 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background outline-none"
+            size="sm"
           >
             {loading ? 'Importing…' : 'Import'}
-          </button>
+          </Button>
         </div>
       </div>
     </ModalOverlay>

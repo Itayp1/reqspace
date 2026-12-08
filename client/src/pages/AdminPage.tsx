@@ -1,3 +1,4 @@
+import { Button } from '../components/ui/Button';
 import { Tabs } from '../components/ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../components/common/ModalOverlay';
@@ -5,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import api from '../api/axios';
 import { apiErrorMessage } from '../utils/apiError';
-import { Shield, ShieldOff, Trash2, Ban, X, ChevronDown } from 'lucide-react';
+import { Shield, ShieldOff, Trash2, Ban, X, ChevronDown, Plus } from 'lucide-react';
 import { AddUserModal } from '../components/admin/AddUserModal';
 import { DeleteUserDialog } from '../components/admin/DeleteUserDialog';
 import { ErrorsPanel } from '../components/admin/ErrorsPanel';
@@ -241,13 +242,9 @@ export default function AdminPage() {
                 />
                 <button type="submit" data-testid="admin-user-search-btn" className="px-3 py-2 border border-border rounded text-sm hover:bg-hover">Search</button>
               </form>
-              <button
-                data-testid="admin-add-user-btn"
-                className={`bg-primary-strong text-white px-4 py-2 rounded-md font-semibold text-sm hover:bg-primary-strong-hover transition whitespace-nowrap shrink-0 ${FOCUS}`}
-                onClick={() => setIsAddUserModalOpen(true)}
-              >
-                + Add user
-              </button>
+              <Button data-testid="admin-add-user-btn" className="shrink-0" onClick={() => setIsAddUserModalOpen(true)}>
+                <Plus className="w-4 h-4" aria-hidden="true" /> Add user
+              </Button>
             </div>
             {!isDesktop && (
               <ul className="flex-1 divide-y divide-border">

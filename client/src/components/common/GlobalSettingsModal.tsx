@@ -1,3 +1,4 @@
+import { DialogPanel } from '../ui/Dialog';
 import { Tabs } from '../ui/Tabs';
 import { useEscape } from '../../hooks/useEscape';
 import { ModalOverlay } from './ModalOverlay';
@@ -171,7 +172,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
 
   return (
     <ModalOverlay role="dialog" aria-modal="true" aria-label="Global Settings">
-      <div className="bg-background rounded-lg shadow-xl w-[500px] h-[min(640px,90vh)] max-w-[95vw] flex flex-col border border-border">
+      <DialogPanel className="w-[500px] h-[min(640px,90vh)] max-w-[95vw]">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <h2 className="text-lg font-bold">Global Settings</h2>
           <button data-testid="global-settings-close-btn" onClick={onClose} disabled={tokenShown} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
@@ -201,7 +202,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   <p className="text-xs text-text-muted">Automatically follow HTTP 3xx responses.</p>
                 </div>
                 <input
-                  type="checkbox" className="accent-primary shrink-0"
+                  type="checkbox" role="switch" className="ui-switch"
                   id="followRedirects"
                   checked={settings.followRedirects}
                   onChange={(e) => updateSettings({ followRedirects: e.target.checked })}
@@ -214,7 +215,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   <p className="text-xs text-text-muted">Reject unauthorized TLS certificates.</p>
                 </div>
                 <input
-                  type="checkbox" className="accent-primary shrink-0"
+                  type="checkbox" role="switch" className="ui-switch"
                   id="verifySsl"
                   checked={settings.verifySsl}
                   onChange={(e) => updateSettings({ verifySsl: e.target.checked })}
@@ -227,7 +228,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   <p className="text-xs text-text-muted">Attach matching cookies from the Cookie Jar to outgoing requests.</p>
                 </div>
                 <input
-                  type="checkbox" className="accent-primary shrink-0"
+                  type="checkbox" role="switch" className="ui-switch"
                   id="sendCookies"
                   checked={settings.sendCookies === true}
                   onChange={(e) => updateSettings({ sendCookies: e.target.checked })}
@@ -244,7 +245,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   </p>
                 </div>
                 <input
-                  type="checkbox" className="accent-primary shrink-0"
+                  type="checkbox" role="switch" className="ui-switch"
                   id="saveHistory"
                   checked={settings.saveHistory !== false}
                   onChange={(e) => updateSettings({ saveHistory: e.target.checked })}
@@ -398,7 +399,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
 
         </div>
         )}
-      </div>
+      </DialogPanel>
     </ModalOverlay>
   );
 }
