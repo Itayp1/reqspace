@@ -103,6 +103,35 @@ test('the Workspaces tab renders and Manage Permissions adds, re-roles and remov
   await page.getByTestId('admin-perm-close').click();
 });
 
+/** ADMIN-ADD-OWNER: adding a registered user as owner did nothing visible (the invite stayed pending, no feedback). */
+test('ADMIN-ADD-OWNER: Manage Permissions shows an added owner at once and says when an invite is pending', async ({ page }) => {
+  const ts = Date.now();
+  const EMAIL = `add_owner_${ts}@example.com`;
+  const anon = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.0.12' } });
+  expect((await registerApi(anon, { name: `Add Owner ${ts}`, email: EMAIL, password: 'password123' })).status()).toBe(201);
+  await anon.dispose();
+  const admin = await apiAsAdmin();
+  const wsName = `Admin Add Owner WS ${ts}`;
+  await admin.post('/api/workspaces', { data: { name: wsName } });
+  await admin.dispose();
+
+  await openAdminTab(page, 'workspaces');
+  await page.getByTestId(`admin-manage-permissions-${wsName}`).click();
+  await page.getByPlaceholder('email@example.com or Username').fill(EMAIL);
+  await pickOption(page, 'admin-perm-invite-role', { value: 'owner' });
+  await page.getByRole('button', { name: 'Add Member' }).click();
+  const memberRow = page.locator('tr', { hasText: EMAIL });
+  await expect(memberRow).toBeVisible();
+  await expect(memberRow.locator('select')).toHaveValue('owner');
+
+  // An address nobody has registered yet stays a pending invite, and the dialog says so.
+  const PENDING = `nobody_${ts}@example.com`;
+  await page.getByPlaceholder('email@example.com or Username').fill(PENDING);
+  await page.getByRole('button', { name: 'Add Member' }).click();
+  await expect(page.getByTestId('admin-perm-pending')).toContainText(PENDING);
+  await page.getByTestId('admin-perm-close').click();
+});
+
 test.describe('Q5.1 admin workspaces table', () => {
   test('[Q5.1] the admin Workspaces table shows Owner and request-count/size columns', async ({ page }) => {
     await openAdminTab(page, 'workspaces');

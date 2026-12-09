@@ -273,6 +273,19 @@ router.post(
       return res.status(409).json({ message: 'User already a member' });
     }
 
+    // A super admin may see who is registered, so a registered user is added at once (no pending step).
+    if (req.user?.isSuperAdmin && existing) {
+      await WorkspaceRepository.addMember(req.params.id, String(existing._id), role, String(req.user._id));
+      invalidateCache({ cache: 'role', op: 'delete', key: `${existing._id}:${req.params.id}` });
+      logAudit(String(req.user._id), 'workspace.member.invite', {
+        targetType: 'Workspace', targetId: req.params.id, ip: req.ip,
+        details: { email: normalized, role, direct: true },
+      });
+      emitToUser(String(existing._id), 'workspace:added', { workspaceId: req.params.id });
+      emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
+      return res.status(201).json({ message: 'Member added', added: true });
+    }
+
     await WorkspaceRepository.upsertInvite(req.params.id, normalized, role, String(req.user!._id));
     logAudit(String(req.user!._id), 'workspace.member.invite', {
       targetType: 'Workspace', targetId: req.params.id, ip: req.ip,

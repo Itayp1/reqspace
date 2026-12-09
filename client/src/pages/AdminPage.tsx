@@ -1016,6 +1016,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('viewer');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   useEscape(onClose);
 
   const fetchWorkspace = async () => {
@@ -1037,8 +1038,10 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
   const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setNotice('');
     try {
-      await api.post(`/workspaces/${workspaceId}/members`, { email, role });
+      const res = await api.post(`/workspaces/${workspaceId}/members`, { email, role });
+      setNotice(res.data?.added ? '' : `Invitation sent to ${email}. It becomes a membership when that user next signs in.`);
       setEmail('');
       fetchWorkspace();
     } catch (e: any) {
@@ -1120,6 +1123,13 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
               <p data-testid="admin-perm-role-help" className="-mt-3 text-xs text-text-muted">
                 <strong>Viewer</strong> can read. <strong>Editor</strong> can also change requests and collections. <strong>Owner</strong> can also manage members and delete the workspace. A workspace always keeps at least one Owner.
               </p>
+
+              {(notice || workspace?.invites?.length > 0) && (
+                <div data-testid="admin-perm-pending" role="status" className="text-sm text-text-muted">
+                  {notice && <p>{notice}</p>}
+                  {workspace?.invites?.length > 0 && <p>Pending invitations: {workspace.invites.map((i: any) => `${i.email} (${i.role})`).join(', ')}</p>}
+                </div>
+              )}
 
               {workspace && (
                 <div className="border border-border rounded-lg overflow-hidden">
