@@ -1,5 +1,5 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
-import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed, registerUser, openNodeMenu } from '../helpers';
+import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed, registerUser, openNodeMenu, openNewWorkspace } from '../helpers';
 import { request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
 test.describe("History Logging", () => {
   test.describe.configure({ mode: "serial" });
@@ -26,7 +26,7 @@ test.describe("History Logging", () => {
   test("Request history is logged and replayable", async ({ page }) => {
     // Create Workspace (custom in-app modal, not a native dialog)
     const wsName = `Hist WS ${timestamp}`;
-    await page.getByTestId("new-workspace-btn").click();
+    await openNewWorkspace(page);
     await page.getByTestId("prompt-input").fill(wsName);
     await page.getByTestId("prompt-submit").click();
     await expectWorkspaceListed(page, wsName);

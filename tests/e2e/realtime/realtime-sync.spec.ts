@@ -1,5 +1,5 @@
 import { test, expect, API_URL } from '../fixtures';
-import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, openNewWorkspace } from '../helpers';
 import { io } from 'socket.io-client';
 
 
@@ -18,7 +18,7 @@ test('a rename from another user updates the sidebar with zero HTTP requests', a
   const emailB = await registerUser(pageB, 'sockB', 'Sock B');
 
   const wsName = `Sock WS ${timestamp}`;
-  await pageA.getByTestId('new-workspace-btn').click();
+  await openNewWorkspace(pageA);
   await pageA.getByTestId('prompt-input').fill(wsName);
   await pageA.getByTestId('prompt-submit').click();
   await expectWorkspaceListed(pageA, wsName);
@@ -93,7 +93,7 @@ test.describe('WebSocket Advanced Sync', () => {
     const emailA = await registerUser(pageA, 'userA', 'User A');
 
     // 3. User A creates Workspace
-    await pageA.getByTestId('new-workspace-btn').click();
+    await openNewWorkspace(pageA);
     await pageA.getByTestId('prompt-input').fill(`WS_${timestamp}`);
     await pageA.getByTestId('prompt-submit').click();
     await expectWorkspaceListed(pageA, `WS_${timestamp}`);

@@ -41,7 +41,7 @@ test.describe('App shell', () => {
 test('R2-01: sidebar logo link has a tooltip and the Import icon opens Import', async ({ page }) => {
   await registerUser(page, 'r201', 'Logo User');
 
-  await expect(page.getByRole('link', { name: 'Reqspace home' })).toHaveAttribute('title', 'Reqspace home');
+  await expect(page.getByRole('link', { name: 'reqSpace home' })).toHaveAttribute('title', 'reqSpace home');
   await expect(page.getByTestId('import-btn')).toHaveAttribute('title', 'Import');
 });
 

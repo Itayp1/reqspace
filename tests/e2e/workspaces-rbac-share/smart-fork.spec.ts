@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { selectWorkspace, expectWorkspaceListed, registerUser } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser, openNewWorkspace } from '../helpers';
 
 test.describe('Smart Fork (collection fork + auto-sync)', () => {
   test('fork from a shared workspace into the personal workspace, switch workspaces, and see an unmodified item update live via socket', async ({ browser }) => {
@@ -23,7 +23,7 @@ test.describe('Smart Fork (collection fork + auto-sync)', () => {
 
     // 2. Create a shared workspace A (becomes active) to hold the fork source
     // — forking is not allowed to originate from the personal workspace.
-    await pageA.getByTestId('new-workspace-btn').click();
+    await openNewWorkspace(pageA);
     await pageA.getByTestId('prompt-input').fill(wsAName);
     await pageA.getByTestId('prompt-submit').click();
     await expectWorkspaceListed(pageA, wsAName);
@@ -139,7 +139,7 @@ test.describe('Smart Fork (collection fork + auto-sync)', () => {
 
     // A shared (non-personal) workspace — the auto-sync fork is only offered
     // from one of those.
-    await owner.getByTestId('new-workspace-btn').click();
+    await openNewWorkspace(owner);
     await owner.getByTestId('prompt-input').fill(`Fork Source ${ts}`);
     await owner.getByTestId('prompt-submit').click();
     await expectWorkspaceListed(owner, `Fork Source ${ts}`);

@@ -90,56 +90,47 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
 
   return (
     <nav aria-label="Application sidebar" className="flex flex-col w-full bg-surface border-r border-border h-full text-sm select-none">
-      <div className="p-4 border-b border-border flex items-center justify-between">
-        <Link to="/" className="flex items-center space-x-2 hover:opacity-80 transition-opacity" aria-label="Reqspace home" title="Reqspace home">
-          <img src="/reqspace-logo.jpg" alt="Reqspace Logo" className="h-8 w-8 rounded-md object-cover border border-border" />
-          <span className="font-bold text-lg" aria-hidden="true">Reqspace</span>
+      {/* Row 1: logo, workspace switcher, collapse. Row 2: Share and the icon actions. */}
+      <div className="p-2 pt-3 flex items-center gap-2">
+        <Link to="/" className="shrink-0 hover:opacity-80 transition-opacity" aria-label="reqSpace home" title="reqSpace home">
+          <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-8 w-8 rounded-md object-cover border border-border" />
         </Link>
-        <div className="flex items-center">
-        {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <button
-          data-testid="import-btn"
-          className="text-text-muted hover:text-text p-1 max-md:p-2 pointer-coarse:p-2"
-          title="Import"
-          aria-label="Import collection"
-          onClick={() => setShowImportModal(true)}
-        >
-          <DownloadCloud className="w-4 h-4" aria-hidden="true" />
-        </button>}
+        <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} onSelect={setActiveWorkspace} onJoinWithLink={() => setJoiningByLink(true)} onCreate={() => setCreatingWs(true)} />
         {onCollapse && <button
           data-testid="sidebar-collapse"
-          className="hidden md:block text-text-muted hover:text-text p-1"
+          className="hidden md:block text-text-muted hover:text-text p-1 shrink-0"
           title="Close sidebar"
           aria-label="Close sidebar"
           onClick={onCollapse}
         >
           <ChevronsLeft className="w-4 h-4" aria-hidden="true" />
         </button>}
-        </div>
       </div>
 
-      <div className="p-2 border-b border-border flex gap-1">
-        <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} onSelect={setActiveWorkspace} onJoinWithLink={() => setJoiningByLink(true)} />
-        <button
-          data-testid="new-workspace-btn"
-          onClick={() => setCreatingWs(true)}
-          className="p-2 bg-background border border-border rounded hover:bg-border text-text-muted transition flex-shrink-0"
-          title="New workspace"
-          aria-label="Create new workspace"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
-        </button>
+      <div className="p-2 pt-0 border-b border-border flex items-center gap-1">
         <Button variant="secondary" data-testid="workspace-share-btn" onClick={() => openWsModal('members')} title="Share this workspace with people" className="shrink-0">
           <Users className="w-4 h-4" aria-hidden="true" /> Share
         </Button>
-        <button 
+        <div className="ml-auto flex items-center gap-1">
+        {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <button
+          data-testid="import-btn"
+          className="text-text-muted hover:text-text p-2 rounded hover:bg-hover"
+          title="Import"
+          aria-label="Import collection"
+          onClick={() => setShowImportModal(true)}
+        >
+          <DownloadCloud className="w-4 h-4" aria-hidden="true" />
+        </button>}
+        <button
           data-testid="workspace-settings-btn"
           onClick={() => openWsModal('general')}
-          className="p-2 bg-background border border-border rounded hover:bg-border text-text-muted transition flex-shrink-0"
+          className="p-2 rounded hover:bg-hover text-text-muted hover:text-text transition flex-shrink-0"
           title="Workspace settings"
           aria-label="Workspace settings"
         >
           <Settings2 className="w-4 h-4" aria-hidden="true" />
         </button>
+        </div>
       </div>
       {creatingWs && (
         <div className="px-2 py-1.5 border-b border-border flex items-center">

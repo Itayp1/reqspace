@@ -1,5 +1,5 @@
 import { test, expect, API_URL, request as playwrightRequest, registerApi } from '../fixtures';
-import { pickOption, registerUser, createCollectionUi, openNodeMenu, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed } from '../helpers';
+import { pickOption, registerUser, createCollectionUi, openNodeMenu, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed, openNewWorkspace } from '../helpers';
 import { makeUser, makeWorkspace, members, openSettingsTab, PASSWORD, newCtx, createLink } from './invite-helpers';
 test.describe('email validation, owner role, revoke', () => {
   // 4xx answers (409 last owner, 400) are the point of several tests; the browser reports 401/403 as failed API calls.
@@ -70,6 +70,9 @@ test.describe('email validation, owner role, revoke', () => {
     const em = page.getByTestId('invite-email');
     expect(await em.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect(page.getByText('has no account yet')).toHaveCount(0);
+    // invites stay pending until the invitee's next request, so the help text must not promise immediate access
+    await expect(page.getByText(/added right away/)).toHaveCount(0);
+    await expect(page.getByText(/get access the next time they sign in/)).toBeVisible();
   });
 
   test('server rejects a malformed email with 400', async () => {
@@ -176,7 +179,7 @@ test.describe('Workspace Management', () => {
 
     // Owner creates workspace
     const wsName = `Shared Workspace ${Date.now()}`;
-    await ownerPage.click('[data-testid="new-workspace-btn"]');
+    await openNewWorkspace(ownerPage);
     await ownerPage.getByTestId('prompt-input').fill(wsName);
     await ownerPage.getByTestId('prompt-submit').click();
     await expectWorkspaceListed(ownerPage, wsName);
@@ -251,7 +254,7 @@ test.describe('App shell', () => {
     await memberCtx.close();
 
     await registerUser(page, 'shell_owner', 'Role Owner');
-    await page.getByTestId('new-workspace-btn').click();
+    await openNewWorkspace(page);
     await page.getByTestId('prompt-input').fill(`Roles WS ${ts}`);
     await page.getByTestId('prompt-submit').click();
     await expectWorkspaceListed(page, `Roles WS ${ts}`);

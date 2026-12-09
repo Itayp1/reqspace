@@ -125,3 +125,9 @@ export async function pickOption(page: Page, trigger: string | Locator, target: 
     : list.getByTestId(`${id}-option-${target.value || 'none'}`);
   await opt.click();
 }
+
+/** Opens the workspace switcher and chooses "New workspace…" (it shows the inline name row). */
+export async function openNewWorkspace(page: Page) {
+  await page.getByTestId('workspace-select').click();
+  await page.getByTestId('workspace-new-btn').click();
+}

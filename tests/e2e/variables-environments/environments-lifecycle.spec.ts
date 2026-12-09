@@ -2,7 +2,7 @@ import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
-import { registerUser, apiAs, expectToast, selectWorkspace, activeWorkspaceId } from '../helpers';
+import { registerUser, apiAs, expectToast, selectWorkspace, activeWorkspaceId, openNewWorkspace } from '../helpers';
 
 /**
  * Environment sidebar actions. "Duplicate" and "Copy to Workspace" called
@@ -71,7 +71,7 @@ test.describe('Environment sidebar actions', () => {
 
   test('Copy to Workspace puts a copy in the other workspace', async ({ page }) => {
     const target = `Env Target ${Date.now()}`;
-    await page.getByTestId('new-workspace-btn').click();
+    await openNewWorkspace(page);
     await page.getByTestId('prompt-input').fill(target);
     await page.getByTestId('prompt-submit').click();
     await expect(page.getByTestId('workspace-select')).toHaveText(target);
@@ -98,7 +98,7 @@ test.describe('Environment sidebar actions', () => {
 
   test('the editor\'s own Copy-to-Workspace control copies too', async ({ page }) => {
     const target = `Env Target B ${Date.now()}`;
-    await page.getByTestId('new-workspace-btn').click();
+    await openNewWorkspace(page);
     await page.getByTestId('prompt-input').fill(target);
     await page.getByTestId('prompt-submit').click();
     await expect(page.getByTestId('workspace-select')).toHaveText(target);

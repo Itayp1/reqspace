@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { pickOption, registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed } from '../helpers';
+import { pickOption, registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace } from '../helpers';
 import { mockServer, scene, envVar } from '../scene';
 
 test.describe('Environments Operations', () => {
@@ -25,7 +25,7 @@ test.describe('Environments Operations', () => {
 
   test('Login and create workspace', async ({ page }) => {
     // Custom in-app modal, not a native dialog
-    await page.getByTestId('new-workspace-btn').click();
+    await openNewWorkspace(page);
     await page.getByTestId('prompt-input').fill(WORKSPACE_NAME);
     await page.getByTestId('prompt-submit').click();
     await expectWorkspaceListed(page, WORKSPACE_NAME);

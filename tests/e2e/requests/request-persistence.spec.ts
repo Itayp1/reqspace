@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed } from '../helpers';
+import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace } from '../helpers';
 
 test.describe('Request Operations', () => {
   test.describe.configure({ mode: 'serial' });
@@ -21,7 +21,7 @@ test.describe('Request Operations', () => {
 
   test('Login and create workspace', async ({ page }) => {
     // Custom in-app modal, not a native dialog
-    await page.getByTestId('new-workspace-btn').click();
+    await openNewWorkspace(page);
     await page.getByTestId('prompt-input').fill(WORKSPACE_NAME);
     await page.getByTestId('prompt-submit').click();
     await expectWorkspaceListed(page, WORKSPACE_NAME);

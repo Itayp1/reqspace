@@ -1,6 +1,6 @@
 import { test, expect } from '../fixtures';
 import type { Page } from '@playwright/test';
-import { startNewRequest, selectWorkspace, expectWorkspaceListed, registerUser, apiAs, openNodeMenu, treeNode } from '../helpers';
+import { startNewRequest, selectWorkspace, expectWorkspaceListed, registerUser, apiAs, openNodeMenu, treeNode, openNewWorkspace } from '../helpers';
 
 /**
  * Three collection context-menu actions that had no coverage: View
@@ -39,7 +39,7 @@ test.describe('Collection Actions', () => {
     await registerUser(page, 'colact', 'Collection User', EMAIL);
 
     for (const name of [TARGET_WS, SOURCE_WS]) {
-      await page.getByTestId('new-workspace-btn').click();
+      await openNewWorkspace(page);
       await page.getByTestId('prompt-input').fill(name);
       await page.getByTestId('prompt-submit').click();
       await expectWorkspaceListed(page, name);
