@@ -223,7 +223,7 @@ describe('cascading deletes (subtrees and workspaces used to leave orphans)', ()
     expect(requests.data.map((r: Json) => r.name)).toEqual(['at root']);
 
     // The orphans used to resurface in share links.
-    const share = await call('POST', `/share/collection/${col._id}`, u.cookie, { expiresInDays: 1 });
+    const share = await call('POST', `/share/collection/${col._id}`, u.cookie, { expiresInDays: 1, accessCode: { enabled: false } });
     const shared = await call('GET', `/share/${share.data.shortId}`, '');
     expect(shared.data.requests.map((r: Json) => r.name)).toEqual(['at root']);
   });

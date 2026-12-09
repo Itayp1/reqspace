@@ -77,7 +77,7 @@ describe('E2E Share - SEC-0.6', () => {
     const shareRes = await fetch(`${BASE_URL}/api/share/collection/${collectionId}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', cookie },
-      body: JSON.stringify({ expiresInDays: 7 })
+      body: JSON.stringify({ expiresInDays: 7, accessCode: { enabled: false } })
     });
     expect(shareRes.status).toBe(200);
     const shareData = await shareRes.json() as any;
@@ -111,7 +111,7 @@ describe('E2E Share - SEC-0.6', () => {
     const child = await post(`/collections/${collectionId}/folders`, { name: 'Admin', parentFolderId: parent._id || parent.id });
     await post(`/collections/${collectionId}/requests`, { name: 'List admins', method: 'GET', url: 'https://api.example.com/admins', folderId: child._id || child.id });
 
-    const shareData = await post(`/share/collection/${collectionId}`, { expiresInDays: 7 });
+    const shareData = await post(`/share/collection/${collectionId}`, { expiresInDays: 7, accessCode: { enabled: false } });
     const getData = await fetch(`${BASE_URL}/api/share/${shareData.shortId}`).then(r => r.json()) as any;
 
     const users = getData.folders.find((f: any) => f.name === 'Users');
@@ -144,6 +144,60 @@ describe('E2E Share - SEC-0.6', () => {
     const getRes = await fetch(`${BASE_URL}/api/share/${shareData.shortId}`);
     expect(getRes.status).toBe(404);
   });
+
+  it('guards a link with an access code: 3 wrong codes lock it, the creator unlocks it, a new code voids the old one', async () => {
+    const mk = async (body: any) => (await (await fetch(`${BASE_URL}/api/share/collection/${collectionId}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ expiresInDays: 1, ...body }),
+    })).json()) as any;
+    const unlock = (shortId: string, code: string) => fetch(`${BASE_URL}/api/share/${shortId}/unlock`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+    });
+    const reset = (shortId: string, data: any) => fetch(`${BASE_URL}/api/share/${shortId}/reset`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(data),
+    });
+
+    const created = await mk({});
+    expect(created.accessCode).toMatch(/^\d{6}$/);
+    expect(created.url).not.toContain(created.accessCode);
+    const id = created.shortId;
+
+    const gate = await (await fetch(`${BASE_URL}/api/share/${id}`)).json() as any;
+    expect(gate).toEqual({ requiresCode: true, locked: false, attemptsLeft: 3, attemptsUsed: 0, maxAttempts: 3 });
+
+    const w1 = await unlock(id, '000000x');
+    expect(w1.status).toBe(401);
+    expect(await w1.json()).toMatchObject({ attemptsUsed: 1, maxAttempts: 3, locked: false });
+    expect((await unlock(id, 'nope1')).status).toBe(401);
+    const w3 = await unlock(id, 'nope2');
+    expect(w3.status).toBe(423);
+    expect(await w3.json()).toMatchObject({ locked: true, attemptsUsed: 3 });
+    // Locked for everyone, the right code included.
+    expect((await unlock(id, created.accessCode)).status).toBe(423);
+
+    // Creator unlocks: the right code now works and returns a token that opens the page.
+    expect((await reset(id, { action: 'unlock' })).status).toBe(200);
+    const ok = await (await unlock(id, created.accessCode)).json() as any;
+    expect(ok.token).toBeTruthy();
+    const open = await (await fetch(`${BASE_URL}/api/share/${id}`, { headers: { 'x-share-token': ok.token } })).json() as any;
+    expect(open.collection).toBeTruthy();
+    expect((await fetch(`${BASE_URL}/api/share/${id}`, { headers: { 'x-share-token': ok.token + 'x' } }).then(r => r.json()) as any).requiresCode).toBe(true);
+
+    // New code: the old code and the old token stop working.
+    const fresh = await (await reset(id, { action: 'new-code' })).json() as any;
+    expect(fresh.accessCode).toMatch(/^\d{6}$/);
+    expect((await fetch(`${BASE_URL}/api/share/${id}`, { headers: { 'x-share-token': ok.token } }).then(r => r.json()) as any).requiresCode).toBe(true);
+    if (fresh.accessCode !== created.accessCode) expect((await unlock(id, created.accessCode)).status).toBe(401);
+    expect((await unlock(id, fresh.accessCode)).status).toBe(200);
+
+    // Own code, and no code at all.
+    const own = await mk({ accessCode: { code: 'abc-1234' } });
+    expect(own.accessCode).toBe('abc-1234');
+    expect((await unlock(own.shortId, 'abc-1234')).status).toBe(200);
+    expect((await fetch(`${BASE_URL}/api/share/collection/${collectionId}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ expiresInDays: 1, accessCode: { code: 'abc' } }),
+    })).status).toBe(400);
+    const open2 = await mk({ accessCode: { enabled: false } });
+    expect(open2.accessCode).toBeNull();
+    expect((await (await fetch(`${BASE_URL}/api/share/${open2.shortId}`)).json() as any).collection).toBeTruthy();
+  });
 });
-
-

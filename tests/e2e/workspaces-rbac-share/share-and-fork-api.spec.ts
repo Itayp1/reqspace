@@ -41,7 +41,7 @@ test.describe('Share links and forks (API + share page)', () => {
   }
 
   async function share(ctx: APIRequestContext, colId: string) {
-    const res = await ctx.post(`/api/share/collection/${colId}`, { data: {} });
+    const res = await ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false } } });
     expect(res.ok(), await res.text()).toBeTruthy();
     const b = await res.json();
     return (b.shortId ?? b.url?.split('/').pop()) as string;
@@ -66,7 +66,7 @@ test.describe('Share links and forks (API + share page)', () => {
     const a = await newCtx();
     expect((await a.put(`/api/requests/${idOf(reqs[0])}`, { data: { name: 'hacked' } })).status()).toBe(401);
     expect((await a.delete(`/api/share/${id}`)).status()).toBe(401);
-    expect((await a.post(`/api/share/collection/${colId}`, { data: {} })).status()).toBe(401);
+    expect((await a.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7 } })).status()).toBe(401);
   });
 
   test('[M1.3b] BUG-03: share links of a collection can be listed after the dialog closes', async () => {
@@ -91,6 +91,246 @@ test.describe('Share links and forks (API + share page)', () => {
     const links = await (await owner.ctx.get(`/api/share/collection/${colId}/links`)).json();
     expect(links.find((l: any) => l.shortId === id)?.canRevoke).toBe(true);
     expect((await owner.ctx.delete(`/api/share/${id}`)).status()).toBe(200);
+  });
+
+  test('[SHARE-create] expiry must be 1, 7 or 30 days; the response has no token', async () => {
+    const u = await newUser('shc1');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared');
+    const url = `/api/share/collection/${colId}`;
+    for (const data of [{}, { expiresInDays: null }, { expiresInDays: 2 }, { expiresInDays: 365 }, { expiresInDays: 7, extra: 1 }]) {
+      expect((await u.ctx.post(url, { data })).status(), JSON.stringify(data)).toBe(400);
+    }
+    for (const days of [1, 7, 30]) {
+      const res = await u.ctx.post(url, { data: { expiresInDays: days, label: 'for Acme' } });
+      expect(res.status(), await res.text()).toBe(200);
+      const body = await res.json();
+      expect(body.token).toBeUndefined();
+      expect(body.label).toBe('for Acme');
+      const ms = new Date(body.expiresAt).getTime() - Date.now();
+      expect(Math.abs(ms - days * 86_400_000)).toBeLessThan(60_000);
+    }
+  });
+
+  test('[SHARE-create] variable modes: environment copies values server-side, secrets need the opt-in, blank means ask', async () => {
+    const u = await newUser('shc2');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared');
+    const other = await newUser('shc2x');
+    const mkEnv = async (ctx: APIRequestContext, wsId: string) => idOf(await (await ctx.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'QA', variables: [
+      { key: 'baseUrl', value: 'https://qa.example.test', type: 'default', enabled: true },
+      { key: 'apiKey', value: 'SECRETVALUE', type: 'secret', enabled: true },
+    ] } })).json());
+    const envId = await mkEnv(u.ctx, u.wsId);
+    const url = `/api/share/collection/${colId}`;
+    const items = [{ key: 'baseUrl' }, { key: 'apiKey' }, { key: 'phone' }, { key: 'dropped', include: false }];
+
+    const noOptIn = await (await u.ctx.post(url, { data: { expiresInDays: 7, variables: { mode: 'environment', environmentId: envId, items } } })).json();
+    expect(noOptIn.envMode).toBe('environment');
+    expect(noOptIn.variableKeys).toEqual(['baseUrl', 'apiKey', 'phone']);
+    expect([noOptIn.variablesSet, noOptIn.variablesAsked]).toEqual([1, 2]); // the secret stays with the recipient
+
+    const optIn = await (await u.ctx.post(url, { data: { expiresInDays: 7, variables: { mode: 'environment', environmentId: envId, items, allowSecretKeys: ['apiKey'] } } })).json();
+    expect([optIn.variablesSet, optIn.variablesAsked]).toEqual([2, 1]);
+
+    const custom = await (await u.ctx.post(url, { data: { expiresInDays: 1, variables: { mode: 'custom', items: [{ key: 'tenant', value: 't-1' }, { key: 'pw', prompt: true, value: 'ignored' }] } } })).json();
+    expect(custom.envMode).toBe('custom');
+    expect([custom.variablesSet, custom.variablesAsked]).toEqual([1, 1]);
+
+    // An environment of another workspace must look like it does not exist.
+    const foreignEnv = await mkEnv(other.ctx, other.wsId);
+    const foreign = await u.ctx.post(url, { data: { expiresInDays: 7, variables: { mode: 'environment', environmentId: foreignEnv, items } } });
+    expect(foreign.status()).toBe(404);
+    expect((await u.ctx.post(url, { data: { expiresInDays: 7, variables: { mode: 'environment', items } } })).status()).toBe(400);
+  });
+
+  test('[SHARE-create] a collection holds at most 20 active links; the 409 names the count', async () => {
+    const u = await newUser('shc3');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared');
+    for (let i = 0; i < 20; i++) expect((await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 1 } })).status()).toBe(200);
+    const over = await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 1 } });
+    expect(over.status()).toBe(409);
+    const body = await over.json();
+    expect(body.count).toBe(20);
+    expect(body.message).toContain('20');
+  });
+
+  test('[SHARE-public] the public view carries variables, usedVariables, body, params and placeholder-only auth, with no-store headers', async () => {
+    const u = await newUser('shp1');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared', [
+      {
+        name: 'Login', method: 'POST', url: '{{baseUrl}}/login?phone={{phone}}&api_key=LITERALKEY',
+        params: [{ key: 'phone', value: '{{phone}}', enabled: true }, { key: 'api_key', value: 'LITERALKEY', enabled: true }],
+        headers: [
+          { key: 'Authorization', value: 'Bearer {{token}}', enabled: true },
+          { key: 'X-Api-Key', value: 'LITERALHEADER', enabled: true },
+          { key: 'X-Trace', value: 'trace-1', enabled: true },
+        ],
+        auth: { type: 'bearer', bearer: { token: '{{token}}' } },
+        body: { mode: 'raw', rawLanguage: 'json', raw: '{"phone":"{{phone}}","password":"{{password}}","secret":"LITERALBODY","note":"hi"}' },
+        preRequestScript: 'console.log("SCRIPTSECRET")',
+      },
+      { name: 'Basic', url: '{{baseUrl}}/b', auth: { type: 'basic', basic: { username: 'bob', password: 'LITERALPW' } } },
+    ]);
+    const env = idOf(await (await u.ctx.post(`/api/workspaces/${u.wsId}/environments`, { data: { name: 'QA', variables: [
+      { key: 'baseUrl', value: 'https://qa.example.test', type: 'default', enabled: true },
+      { key: 'token', value: 'TOKENVALUE', type: 'secret', enabled: true },
+    ] } })).json());
+    const created = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false }, variables: {
+      mode: 'environment', environmentId: env, allowSecretKeys: ['token'],
+      items: [{ key: 'baseUrl' }, { key: 'token' }, { key: 'phone' }, { key: 'password', prompt: true }],
+    } } })).json();
+
+    const anon = await newCtx();
+    const res = await anon.get(`/api/share/${created.shortId}`);
+    expect(res.status()).toBe(200);
+    expect(res.headers()['cache-control']).toContain('no-store');
+    expect(res.headers()['referrer-policy']).toBe('no-referrer');
+    expect(res.headers()['x-robots-tag']).toContain('noindex');
+    const body = await res.json();
+    expect(body.variables).toEqual([
+      { key: 'baseUrl', value: 'https://qa.example.test', secret: false },
+      { key: 'token', value: 'TOKENVALUE', secret: true },
+      { key: 'phone', value: null, secret: false },
+      { key: 'password', value: null, secret: false },
+    ]);
+    expect(body.usedVariables).toEqual(['baseUrl', 'password', 'phone', 'token']);
+    const login = body.requests.find((r: any) => r.name === 'Login');
+    expect(login.headers.map((h: any) => h.key).sort()).toEqual(['Authorization', 'X-Trace']);
+    expect(login.auth).toEqual({ type: 'bearer', bearer: { token: '{{token}}' } });
+    expect(login.params.find((p: any) => p.key === 'phone').value).toBe('{{phone}}');
+    expect(login.params.find((p: any) => p.key === 'api_key').value).toBe('');
+    expect(JSON.parse(login.body.raw)).toEqual({ phone: '{{phone}}', password: '{{password}}', secret: '', note: 'hi' });
+    expect(body.requests.find((r: any) => r.name === 'Basic').auth).toEqual({ type: 'basic' });
+    const text = JSON.stringify(body);
+    for (const leaked of ['LITERALKEY', 'LITERALHEADER', 'LITERALBODY', 'LITERALPW', 'SCRIPTSECRET']) expect(text, leaked).not.toContain(leaked);
+
+    // A link with no variables still answers, with empty lists.
+    const plain = await (await anon.get(`/api/share/${await share(u.ctx, colId)}`)).json();
+    expect(plain.variables).toEqual([]);
+  });
+
+  test('[SHARE-public] expired, unknown and creator-lost-access links all answer the same 404', async () => {
+    const owner = await newUser('shp2o');
+    const editor = await newUser('shp2e');
+    const wsId = await makeWorkspace(owner.ctx);
+    expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: editor.email, role: 'editor' } })).status()).toBe(201);
+    await editor.ctx.get('/api/workspaces');
+    const { colId } = await mkCollection(owner.ctx, wsId, 'Shared', [{ name: 'S', url: 'http://x.test' }]);
+    const anon = await newCtx();
+    const gone = await (await anon.get('/api/share/aaaaaaaaaaaaaaaaaaaa')).json();
+
+    // The editor's link works, then stops when the editor is demoted to viewer; the owner's own link is unaffected.
+    const byEditor = await share(editor.ctx, colId);
+    const byOwner = await share(owner.ctx, colId);
+    expect((await anon.get(`/api/share/${byEditor}`)).status()).toBe(200);
+    expect((await owner.ctx.put(`/api/workspaces/${wsId}/members/${editor.id}`, { data: { role: 'viewer' } })).ok()).toBeTruthy();
+    const demoted = await anon.get(`/api/share/${byEditor}`);
+    expect(demoted.status()).toBe(404);
+    expect(await demoted.json()).toEqual(gone);
+    expect((await anon.get(`/api/share/${byOwner}`)).status()).toBe(200);
+
+    // Promoted again the link works (nothing was deleted); removed from the workspace it is gone again.
+    expect((await owner.ctx.put(`/api/workspaces/${wsId}/members/${editor.id}`, { data: { role: 'editor' } })).ok()).toBeTruthy();
+    expect((await anon.get(`/api/share/${byEditor}`)).status()).toBe(200);
+    expect((await owner.ctx.delete(`/api/workspaces/${wsId}/members/${editor.id}`)).ok()).toBeTruthy();
+    expect((await anon.get(`/api/share/${byEditor}`)).status()).toBe(404);
+    expect((await owner.ctx.post(`/api/share/${byEditor}/fork`, { data: { workspaceId: wsId } })).status()).toBe(404);
+  });
+
+  test('[SHARE-code] the access code gates the link, 3 wrong codes lock it for everyone, the creator unlocks or re-codes it', async () => {
+    const u = await newUser('shcode');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared', [{ name: 'S', url: 'http://x.test' }]);
+    const anon = await newCtx();
+    const created = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7 } })).json();
+    expect(created.accessCode).toMatch(/^\d{6}$/);
+    expect(created.url).not.toContain(created.accessCode);
+    const id = created.shortId;
+    const unlock = (code: string) => anon.post(`/api/share/${id}/unlock`, { data: { code } });
+
+    // The gate shows the real attempt numbers and never the collection.
+    const gate = await (await anon.get(`/api/share/${id}`)).json();
+    expect(gate).toEqual({ requiresCode: true, locked: false, attemptsLeft: 3, attemptsUsed: 0, maxAttempts: 3 });
+    const wrong = created.accessCode === '000000' ? '111111' : '000000';
+    const w1 = await unlock(wrong);
+    expect(w1.status()).toBe(401);
+    expect(await w1.json()).toMatchObject({ attemptsUsed: 1, maxAttempts: 3, attemptsLeft: 2, locked: false });
+    // A reload (new request) sees the server's count, not a client one.
+    expect(await (await anon.get(`/api/share/${id}`)).json()).toMatchObject({ attemptsUsed: 1, maxAttempts: 3 });
+    expect((await unlock(wrong)).status()).toBe(401);
+    const w3 = await unlock(wrong);
+    expect(w3.status()).toBe(423);
+    expect(await w3.json()).toMatchObject({ locked: true, attemptsUsed: 3 });
+    expect((await unlock(created.accessCode)).status()).toBe(423);
+    expect(await (await anon.get(`/api/share/${id}`)).json()).toMatchObject({ requiresCode: true, locked: true });
+
+    // The list shows it as locked; unlock lets the right code in.
+    const row = (await (await u.ctx.get(`/api/share/collection/${colId}/links`)).json()).find((l: any) => l.shortId === id);
+    expect(row).toMatchObject({ hasCode: true, locked: true });
+    expect(JSON.stringify(row)).not.toContain(created.accessCode);
+    expect((await u.ctx.post(`/api/share/${id}/reset`, { data: { action: 'unlock' } })).status()).toBe(200);
+    const ok = await unlock(created.accessCode);
+    expect(ok.status()).toBe(200);
+    const { token } = await ok.json();
+    const opened = await anon.get(`/api/share/${id}`, { headers: { 'x-share-token': token } });
+    expect((await opened.json()).collection.name).toBe('Shared');
+
+    // New code voids the old code and the old token; only the creator side may reset.
+    expect((await anon.post(`/api/share/${id}/reset`, { data: { action: 'unlock' } })).status()).toBe(401);
+    const fresh = await (await u.ctx.post(`/api/share/${id}/reset`, { data: { action: 'new-code', code: 'fresh-code-9' } })).json();
+    expect(fresh.accessCode).toBe('fresh-code-9');
+    expect(await (await anon.get(`/api/share/${id}`, { headers: { 'x-share-token': token } })).json()).toMatchObject({ requiresCode: true });
+    expect((await unlock(created.accessCode)).status()).toBe(401);
+    expect((await unlock('fresh-code-9')).status()).toBe(200);
+
+    // Neither code reaches the audit log; the lock, unlock and reset are recorded.
+    const activity = await (await u.ctx.get(`/api/workspaces/${u.wsId}/activity?limit=200`)).json();
+    const text = JSON.stringify(activity);
+    expect(text).not.toContain(created.accessCode);
+    expect(text).not.toContain('fresh-code-9');
+    const actions = activity.map((a: any) => a.action);
+    for (const a of ['share.create', 'share.locked', 'share.unlock', 'share.code_reset']) expect(actions, a).toContain(a);
+
+    // Own code, bad own code, and "anyone with the link".
+    const own = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 1, accessCode: { code: 'abc-1234' } } })).json();
+    expect(own.accessCode).toBe('abc-1234');
+    expect((await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 1, accessCode: { code: 'abc' } } })).status()).toBe(400);
+    const open = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 1, accessCode: { enabled: false } } })).json();
+    expect(open.accessCode).toBeNull();
+    const direct = await (await anon.get(`/api/share/${open.shortId}`)).json();
+    expect(direct.requiresCode).toBe(false);
+    expect(direct.collection.name).toBe('Shared');
+  });
+
+  test('[SHARE-mine] My links and the collection list show names and counts, never values; revoke is audited; creator-lost links show inactive', async () => {
+    const owner = await newUser('shm1o');
+    const editor = await newUser('shm1e');
+    const wsId = await makeWorkspace(owner.ctx);
+    expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: editor.email, role: 'editor' } })).status()).toBe(201);
+    await editor.ctx.get('/api/workspaces');
+    const { colId } = await mkCollection(owner.ctx, wsId, 'Shared', [{ name: 'S', url: '{{host}}/x' }]);
+    const made = await (await editor.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, label: 'for Acme', accessCode: { enabled: false }, variables: {
+      mode: 'custom', items: [{ key: 'host', value: 'https://TOPSECRETHOST.test' }, { key: 'phone', prompt: true }],
+    } } })).json();
+
+    const mine = await (await editor.ctx.get('/api/share/mine')).json();
+    const row = mine.find((l: any) => l.shortId === made.shortId);
+    expect(row).toMatchObject({ label: 'for Acme', collectionName: 'Shared', variableKeys: ['host', 'phone'], variablesSet: 1, variablesAsked: 1, inactive: false, accessCount: 0 });
+    expect(JSON.stringify(mine)).not.toContain('TOPSECRETHOST');
+    expect((await owner.ctx.get('/api/share/mine')).status()).toBe(200);
+    expect((await (await owner.ctx.get('/api/share/mine')).json()).some((l: any) => l.shortId === made.shortId)).toBe(false);
+
+    const list = await (await owner.ctx.get(`/api/share/collection/${colId}/links`)).json();
+    expect(list.find((l: any) => l.shortId === made.shortId)).toMatchObject({ inactive: false, mine: false, canRevoke: true, variablesSet: 1 });
+    expect(JSON.stringify(list)).not.toContain('TOPSECRETHOST');
+
+    // The creator is demoted: the link is inactive, still listed for the owner, who can still delete it.
+    expect((await owner.ctx.put(`/api/workspaces/${wsId}/members/${editor.id}`, { data: { role: 'viewer' } })).ok()).toBeTruthy();
+    const after = await (await owner.ctx.get(`/api/share/collection/${colId}/links`)).json();
+    expect(after.find((l: any) => l.shortId === made.shortId)).toMatchObject({ inactive: true });
+    expect((await owner.ctx.delete(`/api/share/${made.shortId}`)).status()).toBe(200);
+    expect((await owner.ctx.delete(`/api/share/${made.shortId}`)).status()).toBe(404);
+    const activity = await (await owner.ctx.get(`/api/workspaces/${wsId}/activity?limit=200`)).json();
+    expect(activity.map((a: any) => a.action)).toEqual(expect.arrayContaining(['share.create', 'share.revoke']));
+    expect(JSON.stringify(activity)).not.toContain('TOPSECRETHOST');
   });
 
   test('[SEC-SHARE2] share ids are long and unguessable (120 bits); short legacy ids are not served', async () => {

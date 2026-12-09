@@ -15,13 +15,70 @@ interface Row { scope: Scope; envId: string; value: string; secret: boolean }
 const SCOPE_LABEL: Record<Scope, string> = { profile: 'Personal', environment: 'Environment', global: 'Global', collection: 'Collection' };
 const SCOPES: Scope[] = ['profile', 'environment', 'collection', 'global'];
 
-export function MissingVariablesModal({ missing, collectionId, onCreated, onRunAnyway, onCancel }: {
+interface WorkspaceProps {
+  mode?: 'workspace';
   missing: MissingVariable[];
   collectionId: string;
   onCreated: () => void;
   onRunAnyway: () => void;
   onCancel: () => void;
-}) {
+}
+interface PublicProps {
+  mode: 'public';
+  missing: MissingVariable[];
+  /** The typed values (non-empty only). The page keeps them in sessionStorage for this tab; nothing is sent to the server. */
+  onSave: (values: Record<string, string>) => void;
+  onRunAnyway: () => void;
+  onCancel: () => void;
+}
+
+/** `mode="public"` is the share page: no scopes, environments or server writes, just values for this tab. */
+export function MissingVariablesModal(props: WorkspaceProps | PublicProps) {
+  return props.mode === 'public' ? <PublicMissingVariables {...props} /> : <WorkspaceMissingVariables {...props} />;
+}
+
+function PublicMissingVariables({ missing, onSave, onRunAnyway, onCancel }: PublicProps) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [show, setShow] = useState<Record<string, boolean>>({});
+  useEscape(onCancel);
+  const secretish = (n: string) => /key|token|secret|password|auth/i.test(n);
+  const filled = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== ''));
+  return (
+    <ModalOverlay className="max-sm:!p-0 max-sm:!items-stretch">
+      <div role="dialog" aria-modal="true" aria-labelledby="missing-vars-title" aria-describedby="missing-vars-sub" data-testid="missing-variables-modal" data-mode="public"
+        className="bg-background rounded-lg shadow-xl w-full max-w-[560px] max-h-full flex flex-col border border-border max-sm:h-dvh max-sm:max-w-none max-sm:rounded-none">
+        <div className="flex items-center justify-between p-4 border-b border-border">
+          <div>
+            <h2 id="missing-vars-title" className="text-lg font-bold">Values needed</h2>
+            <p id="missing-vars-sub" className="text-sm text-text-muted">The person who shared this link left {missing.length === 1 ? 'a value' : `${missing.length} values`} for you to fill in. {missing.length === 1 ? 'It is' : 'They are'} kept in this browser tab only and never sent to the server.</p>
+          </div>
+          <button type="button" onClick={onCancel} aria-label="Close" className="p-1 pointer-coarse:p-3 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+        </div>
+        <form className="p-4 overflow-y-auto space-y-3" onSubmit={e => { e.preventDefault(); onSave(filled); }}>
+          {missing.map((m, i) => (
+            <div key={m.name} data-testid={`missing-var-${m.name}`}>
+              <label htmlFor={`pub-mv-${m.name}`} className="block text-sm font-mono mb-1" translate="no">{m.name}</label>
+              <div className="flex gap-2">
+                <input id={`pub-mv-${m.name}`} data-testid={`missing-var-value-${m.name}`} autoFocus={i === 0} type={secretish(m.name) && !show[m.name] ? 'password' : 'text'} autoComplete="off" spellCheck={false}
+                  value={values[m.name] ?? ''} onChange={e => setValues(v => ({ ...v, [m.name]: e.target.value }))}
+                  className="w-full p-2 pointer-coarse:min-h-11 border border-border rounded bg-surface font-mono" />
+                {secretish(m.name) && <button type="button" aria-label={`${show[m.name] ? 'Hide' : 'Show'} value of ${m.name}`} onClick={() => setShow(s => ({ ...s, [m.name]: !s[m.name] }))} className="px-2 text-sm underline pointer-coarse:min-h-11">{show[m.name] ? 'Hide' : 'Show'}</button>}
+              </div>
+              <p className="text-xs text-text-muted mt-1">Used in {m.usedIn[0]}{m.usedIn.length > 1 && ` +${m.usedIn.length - 1} more`}</p>
+            </div>
+          ))}
+          <div className="flex justify-end gap-2 pt-2 max-sm:flex-wrap">
+            <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
+            <Button type="button" variant="secondary" data-testid="missing-variables-skip" onClick={onRunAnyway} title="Requests that use these values will send the text as written, for example {{apiKey}}.">Send without them</Button>
+            <Button type="submit" variant="primary" data-testid="missing-variables-save">Save &amp; send</Button>
+          </div>
+        </form>
+      </div>
+    </ModalOverlay>
+  );
+}
+
+function WorkspaceMissingVariables({ missing, collectionId, onCreated, onRunAnyway, onCancel }: WorkspaceProps) {
   const canWrite = ['editor', 'owner'].includes(useAuthStore(s => s.activeWorkspace?.myRole) || '');
   const activeEnvironmentId = useEnvironmentStore(s => s.activeEnvironmentId);
   const environments = useEnvironmentStore(s => s.environments);

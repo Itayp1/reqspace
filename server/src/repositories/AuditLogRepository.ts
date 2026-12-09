@@ -31,10 +31,32 @@ function sqlToRecord(a: SqlAuditLog): IAuditLogRecord {
 }
 
 const DEFAULT_RETENTION_DAYS = 365;
-// Shares the migration lock table (id 1 is the migration lock); id 2 is the audit retention run.
+// Shares the migration lock table (id 1 is the migration lock); id 2 is the audit retention run, id 3 the expired share-link purge.
 const LOCK_TABLE = 'reqspace_migration_lock';
 const LOCK_ID = 2;
+export const SHARE_PURGE_LOCK_ID = 3;
 const LOCK_STALE_MS = 30 * 60 * 1000;
+
+/**
+ * Runs `fn` only if this process wins the row lock `lockId` in the shared lock table (stale after 30 minutes):
+ * the primary key makes the INSERT the arbiter, so one pod runs a job and the others skip it. Returns null when
+ * another run holds the lock.
+ */
+export async function withDbLock<T>(lockId: number, fn: () => Promise<T>): Promise<T | null> {
+  const sq = getSequelize();
+  await sq.query(`CREATE TABLE IF NOT EXISTS ${LOCK_TABLE} (id INTEGER PRIMARY KEY, locked_at BIGINT NOT NULL)`).catch(() => {});
+  try {
+    await sq.query(`DELETE FROM ${LOCK_TABLE} WHERE id = ${lockId} AND locked_at < :stale`, { replacements: { stale: Date.now() - LOCK_STALE_MS } });
+    await sq.query(`INSERT INTO ${LOCK_TABLE} (id, locked_at) VALUES (${lockId}, :now)`, { replacements: { now: Date.now() } });
+  } catch {
+    return null; // another run holds the lock
+  }
+  try {
+    return await fn();
+  } finally {
+    await sq.query(`DELETE FROM ${LOCK_TABLE} WHERE id = ${lockId}`).catch(() => {});
+  }
+}
 
 export const AuditLogRepository = {
   async log(data: Omit<IAuditLogRecord, '_id' | 'id' | 'createdAt'>): Promise<void> {
@@ -72,15 +94,7 @@ export const AuditLogRepository = {
    */
   async purgeOlderThan(days: number, batchSize = 1000): Promise<number> {
     if (!(days > 0)) return 0;
-    const sq = getSequelize();
-    await sq.query(`CREATE TABLE IF NOT EXISTS ${LOCK_TABLE} (id INTEGER PRIMARY KEY, locked_at BIGINT NOT NULL)`).catch(() => {});
-    try {
-      await sq.query(`DELETE FROM ${LOCK_TABLE} WHERE id = ${LOCK_ID} AND locked_at < :stale`, { replacements: { stale: Date.now() - LOCK_STALE_MS } });
-      await sq.query(`INSERT INTO ${LOCK_TABLE} (id, locked_at) VALUES (${LOCK_ID}, :now)`, { replacements: { now: Date.now() } });
-    } catch {
-      return 0; // another run holds the lock
-    }
-    try {
+    return (await withDbLock(LOCK_ID, async () => {
       const cutoff = new Date(Date.now() - days * 86_400_000);
       let total = 0;
       for (;;) {
@@ -90,9 +104,7 @@ export const AuditLogRepository = {
         if (rows.length < batchSize) break;
       }
       return total;
-    } finally {
-      await sq.query(`DELETE FROM ${LOCK_TABLE} WHERE id = ${LOCK_ID}`).catch(() => {});
-    }
+    })) ?? 0;
   },
 };
 

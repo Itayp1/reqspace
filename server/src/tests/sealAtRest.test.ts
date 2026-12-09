@@ -120,6 +120,28 @@ describe('sealing secrets inside JSON columns', () => {
     expect(JSON.parse((await SqlRequest.findByPk(req.id)).auth).basic.password).toBe('hunter2');
   });
 
+  it('seals every non-empty value of a share link, not only secret-typed ones, and counts it in the status', async () => {
+    const { SqlSharedLink } = require('../db/sql-models');
+    const items = [
+      { key: 'baseUrl', value: 'https://qa.internal.example', secret: false, origin: 'environment' },
+      { key: 'phone', value: null, secret: false, origin: 'custom' },
+      { key: 'apiKey', value: 'LINK-SECRET-1', secret: true, origin: 'environment' },
+    ];
+    const before = await secretsStatus();
+    const link = await SqlSharedLink.create({
+      shortId: `sealed${Date.now()}`.padEnd(20, 'x').slice(0, 20), collectionId: 'c1', workspaceId: 'w1', token: `t${Date.now()}`,
+      createdBy: 'u1', expiresAt: null, variables: JSON.stringify(items),
+    });
+    const raw = await rawCol('shared_links', 'variables', link.id);
+    expect(raw).not.toMatch(/qa\.internal|LINK-SECRET-1/);
+    const stored = JSON.parse(raw);
+    expect(stored[0].value.startsWith('v1.gcm.')).toBe(true);
+    expect(stored[1].value).toBeNull();
+    expect(stored[2].value.startsWith('v1.gcm.')).toBe(true);
+    expect(JSON.parse((await SqlSharedLink.findByPk(link.id)).variables)).toEqual(items);
+    expect((await secretsStatus()).current).toBe(before.current + 2);
+  });
+
   it('seals the personal proxy password', async () => {
     const user = await SqlUser.create({ name: 'p', email: `p${Date.now()}@x.com`, settings: JSON.stringify({ proxyUsername: 'u', proxyPassword: 'proxy-pw' }) });
     const stored = JSON.parse(await rawCol('users', 'settings', user.id));

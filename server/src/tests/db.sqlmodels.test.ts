@@ -536,6 +536,20 @@ describe('startup indexes (SCALE-6)', () => {
     expect(await duplicates()).toEqual([]);
   });
 
+  it('migration 031 adds the share-link variable columns to a table that lacks them, and is idempotent', async () => {
+    const qi = sq.getQueryInterface();
+    const mig = require('../db/migrations/031-share-link-variables');
+    await mig.down({ context: qi });
+    const bare = Object.keys(await qi.describeTable('shared_links'));
+    for (const c of ['variables', 'envMode', 'label', 'accessCount', 'lastAccessedAt']) expect(bare).not.toContain(c);
+    await mig.up({ context: qi });
+    await mig.up({ context: qi }); // second run on a migrated table is a no-op
+    const cols = await qi.describeTable('shared_links');
+    for (const c of ['variables', 'envMode', 'sourceEnvironmentId', 'sourceEnvironmentName', 'label', 'accessCount', 'lastAccessedAt']) expect(Object.keys(cols)).toContain(c);
+    const names = ((await qi.showIndex('shared_links')) as any[]).map((i) => i.name);
+    expect(names).toEqual(expect.arrayContaining(['idx_shared_links_created_by', 'idx_shared_links_expires']));
+  });
+
   it('migration 028 drops legacy duplicates, keeps one copy and constraints, and is idempotent', async () => {
     const qi = sq.getQueryInterface();
     await qi.addIndex('requests', ['collectionId'], { name: 'idx_requests_collection' });

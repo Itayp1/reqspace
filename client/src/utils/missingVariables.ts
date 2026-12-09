@@ -1,3 +1,4 @@
+import { resolveDynamicVars } from './dynamicVars';
 export interface MissingVariable { name: string; usedIn: string[] }
 
 interface Source { label: string; fields: Record<string, unknown> }
@@ -43,4 +44,113 @@ export function findMissingVariables(
   return [...found]
     .filter(([name]) => !defined.has(name) && !scriptSet.has(name))
     .map(([name, where]) => ({ name, usedIn: [...where] }));
+}
+
+// ---- Public share page ------------------------------------------------------------------------
+// The recipient of a share link has no workspace: values come from the link (frozen at creation),
+// and from what they type, kept in this browser tab only (sessionStorage, never sent anywhere).
+
+export type VarLookup = (name: string) => string | undefined;
+
+/** The place a recipient's typed values live: per tab, keyed by link. */
+export const shareVarsKey = (shortId: string) => `reqspace.share.${shortId}.vars`;
+
+/** Session value first, then the link's value; an empty string counts as "not set". */
+export function makeShareLookup(session: Record<string, string>, linkVars: { key: string; value: string | null }[]): VarLookup {
+  return (name) => {
+    if (session[name]) return session[name];
+    const v = linkVars.find(x => x.key === name)?.value;
+    return v ? v : undefined;
+  };
+}
+
+/** Replaces `{{name}}` from the lookup, then dynamic `{{$x}}` names; anything still unknown stays as written. */
+export function substituteVars(text: string, lookup: VarLookup): string {
+  const filled = (text || '').replace(/\{\{([^{}]+)\}\}/g, (m, raw) => {
+    const name = String(raw).trim();
+    if (name.startsWith('$')) return m;
+    return lookup(name) ?? m;
+  });
+  return resolveDynamicVars(filled);
+}
+
+/** Splits a URL into plain text and `{{var}}` pieces so the page can draw the variables as chips. */
+export function splitVarChips(text: string): { type: 'text' | 'var'; value: string }[] {
+  const out: { type: 'text' | 'var'; value: string }[] = [];
+  let last = 0;
+  for (const m of (text || '').matchAll(/\{\{([^{}]+)\}\}/g)) {
+    if (m.index! > last) out.push({ type: 'text', value: text.slice(last, m.index) });
+    out.push({ type: 'var', value: m[1].trim() });
+    last = m.index! + m[0].length;
+  }
+  if (last < (text || '').length) out.push({ type: 'text', value: text.slice(last) });
+  return out;
+}
+
+/** The first non-dynamic variable in the host part of the URL that has no value, or null. A request to "https:///x" must not go out. */
+export function emptyHostVariable(url: string, lookup: VarLookup): string | null {
+  const m = /^\s*(?:[a-z][a-z0-9+.-]*:)?\/\/([^/?#]*)/i.exec(url || '') ?? /^\s*([^/?#]*)/.exec(url || '');
+  const host = m ? m[1] : '';
+  for (const v of host.matchAll(/\{\{([^{}]+)\}\}/g)) {
+    const name = v[1].trim();
+    if (!name.startsWith('$') && !lookup(name)) return name;
+  }
+  return null;
+}
+
+/** localhost, loopback, private ranges and link-local: a shared link that points at the recipient's own network. */
+export function isPrivateTarget(url: string): boolean {
+  let host = '';
+  try { host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : 'http://' + url).hostname.toLowerCase(); } catch { return false; }
+  host = host.replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host === '::1') return true;
+  const p = host.split('.').map(Number);
+  if (p.length === 4 && p.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) {
+    return p[0] === 127 || p[0] === 10 || p[0] === 0 || (p[0] === 192 && p[1] === 168) || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) || (p[0] === 169 && p[1] === 254);
+  }
+  return /^f[cd][0-9a-f]{2}:/.test(host) || host.startsWith('fe80:');
+}
+
+/**
+ * The public view keeps a header or auth value only when it is a `{{placeholder}}`. This turns the safe view
+ * (headers list, auth object, body object) into what the transport sends, resolving placeholders from the lookup.
+ */
+export function buildShareSend(req: any, lookup: VarLookup) {
+  const sub = (s: unknown) => substituteVars(String(s ?? ''), lookup);
+  const headers: Record<string, string> = {};
+  for (const h of Array.isArray(req.headers) ? req.headers : []) {
+    if (h?.key && h.enabled !== false) headers[sub(h.key)] = sub(h.value);
+  }
+  let url = sub(req.url);
+  const a = req.auth;
+  const has = (k: string) => !Object.keys(headers).some(x => x.toLowerCase() === k);
+  if (a?.type === 'bearer' && a.bearer?.token && has('authorization')) headers.Authorization = `${a.bearer.prefix || 'Bearer'} ${sub(a.bearer.token)}`;
+  else if (a?.type === 'basic' && a.basic?.username && has('authorization')) headers.Authorization = 'Basic ' + btoa(unescape(encodeURIComponent(`${sub(a.basic.username)}:${sub(a.basic.password)}`)));
+  else if (a?.type === 'apikey' && a.apikey?.key) {
+    if (a.apikey.in === 'query') url += (url.includes('?') ? '&' : '?') + encodeURIComponent(sub(a.apikey.key)) + '=' + encodeURIComponent(sub(a.apikey.value));
+    else headers[sub(a.apikey.key)] = sub(a.apikey.value);
+  }
+  let body: any;
+  const b = req.body;
+  if (b?.mode === 'raw') {
+    body = sub(b.raw);
+    if (has('content-type') && b.rawLanguage === 'json') headers['Content-Type'] = 'application/json';
+  } else if (b?.mode === 'urlencoded') {
+    const p = new URLSearchParams();
+    for (const i of b.urlencoded || []) if (i.enabled !== false && i.key) p.append(sub(i.key), sub(i.value));
+    body = p.toString();
+    if (has('content-type')) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+  } else if (b?.mode === 'form-data') {
+    const items = (b.formData || []).filter((i: any) => i.enabled !== false && i.key && i.type !== 'file').map((i: any) => ({ type: 'text', key: sub(i.key), value: sub(i.value) }));
+    body = items.length ? { _isFormData: true, items } : undefined;
+  } else if (b?.mode === 'graphql') {
+    body = JSON.stringify({ query: sub(b.graphql?.query), variables: sub(b.graphql?.variables) });
+    if (has('content-type')) headers['Content-Type'] = 'application/json';
+  }
+  return { method: req.method || 'GET', url, headers, body };
+}
+
+/** Which of the link's needed variables the recipient still has to supply (no session value, no link value). */
+export function neededShareVariables(used: string[], lookup: VarLookup): string[] {
+  return used.filter(n => !n.startsWith('$') && !lookup(n));
 }

@@ -53,7 +53,8 @@ test.describe('Share Links', () => {
     const modal = page.getByTestId('share-link-modal');
     await expect(modal).toBeVisible();
 
-    // Click Generate Link
+    // "Anyone with the link" skips the access code, so the plain API read below needs no code.
+    await page.getByTestId('share-link-anyone').check();
     const generateBtn = page.getByTestId('share-link-generate-btn');
     await generateBtn.click();
 
@@ -140,7 +141,7 @@ test.describe('Share link M1.4', () => {
     const col = await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'M14 col' } })).json();
     const rq = await owner.post(`/api/collections/${idOf(col)}/requests`, { data: { method: 'GET', name: 'internal', url: 'http://127.0.0.1:1/admin' } });
     expect(rq.ok()).toBeTruthy();
-    const link = await (await owner.post(`/api/share/collection/${idOf(col)}`, { data: {} })).json();
+    const link = await (await owner.post(`/api/share/collection/${idOf(col)}`, { data: { expiresInDays: 7, accessCode: { enabled: false } } })).json();
 
     const viewer = await anon();
     const view = await viewer.get(`/api/share/${link.shortId}`);
@@ -170,13 +171,62 @@ test('BUG-03: an existing share link is still visible (and revocable) after the 
   await page.getByTestId('action-menu-public-view-link').click();
   await page.getByTestId('share-link-generate-btn').click();
   await expect(page.getByTestId('share-link-result')).toBeVisible();
+  // The code is on by default and shown once, next to the link.
+  await expect(page.getByTestId('share-link-code')).toHaveText(/^\d{6}$/);
   await page.getByTestId('share-link-modal').getByRole('button', { name: 'Done' }).click();
 
   await openNodeMenu(page, 'Shared Later');
   await page.getByTestId('action-menu-public-view-link').click();
   await expect(page.getByTestId('share-link-modal')).toBeVisible();
-  // The dialog lists links created earlier ("Active links") and lets the owner revoke them.
+  // The "Active links" tab lists links created earlier and lets the owner revoke them, after a confirmation.
+  await page.getByTestId('share-tab-active').click();
   await expect(page.getByTestId('share-link-existing-row')).toHaveCount(1);
   await page.getByTestId('share-link-existing-revoke').click();
+  await page.getByRole('button', { name: 'Revoke', exact: true }).last().click();
   await expect(page.getByTestId('share-link-existing-row')).toHaveCount(0);
+});
+
+test('[SHARE-dialog] creator picks expiry and variables; a secret needs a confirmation; My shared links lists the link without values', async ({ page }) => {
+  await registerUser(page, 'sharevars');
+  await createCollectionUi(page, 'Vars Shared');
+  await openNodeMenu(page, 'Vars Shared');
+  await page.getByTestId('action-menu-public-view-link').click();
+
+  await page.getByTestId('share-expiry-30').check();
+  await expect(page.getByTestId('share-link-modal').getByText(/Ends on/)).toBeVisible();
+  await page.getByTestId('share-label').fill('for QA');
+  await page.getByTestId('share-vars-custom').check();
+  await page.getByTestId('share-var-new').fill('baseUrl');
+  await page.getByTestId('share-var-new').press('Enter');
+  await page.getByTestId('share-var-new').fill('apiToken');
+  await page.getByTestId('share-var-new').press('Enter');
+  await page.getByTestId('share-var-value-baseUrl').fill('https://qa.example.test');
+  await page.getByTestId('share-var-value-apiToken').fill('TOPSECRET123');
+  await expect(page.getByTestId('share-vars-summary')).toHaveText('2 values · asks for 0 · 0 not shared');
+  await page.getByTestId('share-var-include-apiToken').uncheck();
+  await expect(page.getByTestId('share-vars-summary')).toHaveText('1 value · asks for 0 · 1 not shared');
+  // A secret with a value is shared only after a yes.
+  await page.getByTestId('share-var-include-apiToken').click();
+  await expect(page.getByText('Share a secret value?')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel' }).last().click();
+  await expect(page.getByTestId('share-var-include-apiToken')).not.toBeChecked();
+
+  const created = page.waitForResponse(r => /\/api\/share\/collection\/[^/]+$/.test(r.url()) && r.request().method() === 'POST');
+  await page.getByTestId('share-link-generate-btn').click();
+  const body = (await created).request().postDataJSON();
+  expect(body.expiresInDays).toBe(30);
+  expect(body.label).toBe('for QA');
+  expect(body.variables.allowSecretKeys).toEqual([]);
+  await expect(page.getByTestId('share-link-code')).toBeVisible();
+  await page.getByTestId('share-link-modal').getByRole('button', { name: 'Done' }).click();
+
+  await page.getByTestId('settings-btn').click();
+  await page.getByTestId('settings-tab-shared').click();
+  const row = page.getByTestId('my-share-link-row');
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('Vars Shared');
+  await expect(page.getByRole('dialog', { name: 'Global Settings' })).not.toContainText('qa.example.test');
+  await row.getByTestId('my-share-link-revoke').click();
+  await page.getByRole('button', { name: 'Revoke', exact: true }).last().click();
+  await expect(page.getByTestId('my-share-links-empty')).toBeVisible();
 });

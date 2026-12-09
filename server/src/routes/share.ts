@@ -1,16 +1,22 @@
 import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/share.schemas';
 import { Router, Request, Response } from 'express';
-import { SqlSharedLink, SqlCollection } from '../db/sql-models';
+import { SqlSharedLink, SqlCollection, SqlWorkspace } from '../db/sql-models';
 import crypto from 'crypto';
+import { z } from 'zod';
+import { Op } from 'sequelize';
+import { sealValue } from '../utils/fieldSecrets';
+import { EnvironmentRepository, type IEnvironmentRecord } from '../repositories/EnvironmentRepository';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { getUserWorkspaceRole } from '../middleware/rbac';
+import { UserRepository } from '../repositories/UserRepository';
 import { RequestRepository, type IRequestRecord } from '../repositories/RequestRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { emitToWorkspace } from '../socketUtils';
 import { logAudit } from '../repositories/AuditLogRepository';
 import { rateLimit } from '../middleware/rateLimit';
+import { getJwtSecret } from '../utils/secrets';
 import { getServerSettings } from '../repositories/SystemConfigRepository';
 
 const router = Router();
@@ -41,6 +47,72 @@ function sanitizeSharedUrl(url: string): string {
   return cleanBase + '?' + kept + (hash.length ? '#' + hash.join('#') : '');
 }
 
+// A value that is only {{placeholders}} (optionally behind an auth scheme word) carries no secret: the recipient
+// supplies what the placeholder stands for. A literal value in a secret-looking field is never shared.
+const PLACEHOLDER_RE = /\{\{[^{}]+\}\}/;
+function placeholderOnly(v: unknown): boolean {
+  if (typeof v !== 'string' || !PLACEHOLDER_RE.test(v)) return false;
+  return /^[\s:;,/._-]*(?:(?:bearer|basic|token|digest)\s+)?[\s:;,/._-]*$/i.test(v.replace(/\{\{[^{}]+\}\}/g, ''));
+}
+const SENSITIVE_HEADER_RE = /auth|token|key|secret|cookie|pass/i;
+
+type Item = { key?: string; value?: unknown; enabled?: boolean; type?: string };
+/** Enabled key/value rows with a literal value blanked when its key looks secret. Files are never shared. */
+function safeItems(items: unknown, sensitive: RegExp): { key: string; value: string; enabled: true }[] {
+  if (!Array.isArray(items)) return [];
+  return (items as Item[])
+    .filter(i => i && typeof i.key === 'string' && i.enabled !== false && i.type !== 'file')
+    .map(i => {
+      const value = i.value == null ? '' : String(i.value);
+      return { key: i.key as string, value: sensitive.test(i.key as string) && value && !placeholderOnly(value) ? '' : value, enabled: true as const };
+    });
+}
+
+// Raw JSON bodies: blank string values whose key looks secret, unless the value is a {{placeholder}}.
+function blankSecretJson(node: any): any {
+  if (Array.isArray(node)) return node.map(blankSecretJson);
+  if (node && typeof node === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(node)) {
+      out[k] = typeof v === 'string' ? (SENSITIVE_QUERY_RE.test(k) && v && !placeholderOnly(v) ? '' : v) : blankSecretJson(v);
+    }
+    return out;
+  }
+  return node;
+}
+
+function safeBody(body: any) {
+  if (!body || typeof body !== 'object' || !body.mode || body.mode === 'none' || body.mode === 'binary') return { mode: 'none' };
+  const out: Record<string, unknown> = { mode: body.mode };
+  if (typeof body.raw === 'string') {
+    let raw = body.raw;
+    try { raw = JSON.stringify(blankSecretJson(JSON.parse(raw)), null, 2); } catch { /* not JSON: shared as written */ }
+    out.raw = raw;
+  }
+  if (body.rawLanguage) out.rawLanguage = body.rawLanguage;
+  if (Array.isArray(body.urlencoded)) out.urlencoded = safeItems(body.urlencoded, SENSITIVE_QUERY_RE);
+  if (Array.isArray(body.formData)) out.formData = safeItems(body.formData, SENSITIVE_QUERY_RE);
+  if (body.graphql && typeof body.graphql === 'object') out.graphql = { query: String(body.graphql.query ?? ''), variables: String(body.graphql.variables ?? '') };
+  return out;
+}
+
+// Auth fields travel only as {{placeholders}} (so a recipient can fill the token in); the header or query name of an API key is not a secret.
+function safeAuth(auth: any) {
+  const type = auth?.type || 'none';
+  const out: Record<string, unknown> = { type };
+  for (const kind of ['bearer', 'basic', 'apikey'] as const) {
+    if (type !== kind || !auth[kind] || typeof auth[kind] !== 'object') continue;
+    const fields: Record<string, string> = {};
+    for (const [k, v] of Object.entries(auth[kind])) {
+      if (typeof v !== 'string') continue;
+      if (kind === 'apikey' && (k === 'key' || k === 'in')) fields[k] = v;
+      else if (placeholderOnly(v)) fields[k] = v;
+    }
+    if (Object.keys(fields).length) out[kind] = fields;
+  }
+  return out;
+}
+
 // What an anonymous viewer (and a fork made from the link) gets of a request.
 function toSafeRequest(r: IRequestRecord) {
   return {
@@ -48,28 +120,169 @@ function toSafeRequest(r: IRequestRecord) {
     method: r.method,
     url: sanitizeSharedUrl(r.url),
     description: r.description,
-    headers: r.headers?.filter(h => !h.key?.toLowerCase().match(/auth|token|key|secret|cookie|pass/)),
-    auth: { type: r.auth?.type || 'none' }
+    headers: r.headers?.filter(h => !SENSITIVE_HEADER_RE.test(h.key ?? '') || placeholderOnly(h.value)),
+    params: safeItems(r.params, SENSITIVE_QUERY_RE),
+    body: safeBody(r.body),
+    auth: safeAuth(r.auth),
   };
 }
 
-router.get('/:shortId', shareGetLimiter, async (req: Request, res: Response) => {
-  if (!SHORT_ID_RE.test(String(req.params.shortId))) {
-    return res.status(404).json({ message: 'Link not found or expired' });
+/** Names of the {{variables}} a set of safe requests uses (dynamic {{$x}} names excluded), for the recipient's "values needed" list. */
+function usedVariableNames(requests: unknown[]): string[] {
+  const names = new Set<string>();
+  for (const m of JSON.stringify(requests).matchAll(/\{\{([^{}]+)\}\}/g)) {
+    const name = m[1].trim();
+    if (name && !name.startsWith('$')) names.add(name);
   }
-  const link = await SqlSharedLink.findOne({ where: { shortId: req.params.shortId } });
-  if (!link) {
-    return res.status(404).json({ message: 'Link not found or expired' });
-  }
-  
-  if (link.expiresAt && link.expiresAt < new Date()) {
-    return res.status(404).json({ message: 'Link expired' });
-  }
+  return [...names].sort();
+}
 
+// One message for every reason a link does not work, so nobody can tell an expired link from one that never existed.
+const GONE = 'Link not found or expired';
+
+/** A link stops working when the person who made it can no longer edit the collection's workspace (removed, demoted, deleted). */
+async function creatorStillEditor(link: SqlSharedLink, workspaceId: string): Promise<boolean> {
+  const creator = await UserRepository.findById(String(link.createdBy)).catch(() => null);
+  if (!creator) return false;
+  if (creator.isSuperAdmin) return true;
+  const role = await getUserWorkspaceRole(String(link.createdBy), workspaceId);
+  return role === 'owner' || role === 'editor';
+}
+
+/** The live link for a short id, or null for unknown, expired and creator-lost-access links alike. */
+async function findLiveLink(shortId: string) {
+  if (!SHORT_ID_RE.test(shortId)) return null;
+  const link = await SqlSharedLink.findOne({ where: { shortId } });
+  if (!link || (link.expiresAt && link.expiresAt < new Date())) return null;
   const collection = await SqlCollection.findByPk(link.collectionId, { raw: true });
-  if (!collection) {
-    return res.status(404).json({ message: 'Collection not found' });
+  if (!collection) return null;
+  if (!(await creatorStillEditor(link, String(collection.workspaceId)))) return null;
+  return { link, collection };
+}
+
+// A leaked link scraped from many addresses is throttled per link on top of the per-IP limit.
+const shareLinkLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 600, message: 'Too many requests for this link', keyBy: (req) => 'link:' + String(req.params.shortId) });
+
+// accessCount / lastAccessedAt: at most one write per link per minute per process, so a popular link
+// does not turn every GET into a database write.
+const lastCounted = new Map<string, number>();
+function noteAccess(linkId: string) {
+  const now = Date.now();
+  if (now - (lastCounted.get(linkId) ?? 0) < 60_000) return;
+  lastCounted.set(linkId, now);
+  if (lastCounted.size > 5000) for (const [k, t] of lastCounted) if (now - t > 60_000) lastCounted.delete(k);
+  SqlSharedLink.increment('accessCount', { by: 1, where: { id: linkId } })
+    .then(() => SqlSharedLink.update({ lastAccessedAt: new Date() }, { where: { id: linkId } }))
+    .catch(() => { /* a counter must never fail the request */ });
+}
+
+/** What a list says about a link: names and counts, never values. */
+function linkRow(l: SqlSharedLink, extra: Record<string, unknown>) {
+  return {
+    shortId: l.shortId,
+    url: '/share/' + l.shortId,
+    expiresAt: l.expiresAt,
+    createdAt: l.createdAt,
+    label: l.label,
+    envMode: l.envMode || 'none',
+    environmentName: l.sourceEnvironmentName,
+    ...variableSummary(linkVariables(l)),
+    accessCount: Number(l.accessCount) || 0,
+    lastAccessedAt: l.lastAccessedAt,
+    hasCode: !!l.codeHash,
+    locked: !!l.lockedAt,
+    attemptsLeft: Math.max(0, MAX_CODE_ATTEMPTS - (Number(l.codeAttempts) || 0)),
+    ...extra,
+  };
+}
+
+// Every active link the signed-in user made, across workspaces (before /:shortId so "mine" is not read as an id).
+router.get('/mine', authenticate, async (req: AuthRequest, res: Response) => {
+  const links = await SqlSharedLink.findAll({
+    where: { createdBy: String(req.user!._id), expiresAt: { [Op.gte]: new Date() } },
+    order: [['createdAt', 'DESC']], limit: 200,
+  });
+  const cols = new Map<string, any>();
+  const wss = new Map<string, any>();
+  const out = [];
+  for (const l of links) {
+    if (!cols.has(l.collectionId)) cols.set(l.collectionId, await SqlCollection.findByPk(l.collectionId, { raw: true }));
+    if (!wss.has(l.workspaceId)) wss.set(l.workspaceId, await SqlWorkspace.findByPk(l.workspaceId, { attributes: ['id', 'name'], raw: true }));
+    const col = cols.get(l.collectionId);
+    out.push(linkRow(l, {
+      collectionId: l.collectionId,
+      collectionName: col?.name ?? null,
+      workspaceId: l.workspaceId,
+      workspaceName: wss.get(l.workspaceId)?.name ?? null,
+      inactive: !col || !(await creatorStillEditor(l, String(col.workspaceId))),
+      canRevoke: true,
+    }));
   }
+  return res.json(out);
+});
+
+
+// ---- Access code ----------------------------------------------------------------------------
+const MAX_CODE_ATTEMPTS = 3;
+const TOKEN_MAX_MS = 12 * 60 * 60 * 1000;
+
+function hashCode(code: string): string {
+  const salt = crypto.randomBytes(16);
+  return 's1$' + salt.toString('hex') + '$' + crypto.scryptSync(code, salt, 32).toString('hex');
+}
+function codeMatches(code: string, stored: string): boolean {
+  const [v, salt, hash] = stored.split('$');
+  if (v !== 's1' || !salt || !hash) return false;
+  const a = crypto.scryptSync(code, Buffer.from(salt, 'hex'), 32);
+  const b = Buffer.from(hash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function randomCode(): string { return String(crypto.randomInt(0, 1_000_000)).padStart(6, '0'); }
+
+/** Signed, short-lived proof that someone entered the code. Bound to the link and to the current code (a new code voids it). */
+function signAccessToken(link: SqlSharedLink): string | null {
+  const secret = getJwtSecret();
+  if (!secret || !link.codeHash) return null;
+  const exp = Math.min(Date.now() + TOKEN_MAX_MS, link.expiresAt ? link.expiresAt.getTime() : Infinity);
+  const body = Buffer.from(JSON.stringify({ s: link.shortId, c: link.codeHash.slice(-12), e: exp })).toString('base64url');
+  return body + '.' + crypto.createHmac('sha256', secret).update('share-access:' + body).digest('base64url');
+}
+function accessTokenValid(link: SqlSharedLink, token: unknown): boolean {
+  const secret = getJwtSecret();
+  if (!secret || typeof token !== 'string' || !link.codeHash) return false;
+  const [body, sig] = token.split('.');
+  if (!body || !sig) return false;
+  const want = crypto.createHmac('sha256', secret).update('share-access:' + body).digest();
+  const got = Buffer.from(sig, 'base64url');
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return false;
+  try {
+    const p = JSON.parse(Buffer.from(body, 'base64url').toString());
+    return p.s === link.shortId && p.c === link.codeHash.slice(-12) && Number(p.e) > Date.now();
+  } catch { return false; }
+}
+/** True when the link needs no code, or the request carries a valid token and the link is not locked. */
+function codeSatisfied(link: SqlSharedLink, req: Request): boolean {
+  if (!link.codeHash) return true;
+  return !link.lockedAt && accessTokenValid(link, req.get('x-share-token'));
+}
+function codeState(link: SqlSharedLink) {
+  return {
+    requiresCode: !!link.codeHash,
+    locked: !!link.lockedAt,
+    attemptsLeft: Math.max(0, MAX_CODE_ATTEMPTS - (Number(link.codeAttempts) || 0)),
+    attemptsUsed: Math.min(MAX_CODE_ATTEMPTS, Number(link.codeAttempts) || 0),
+    maxAttempts: MAX_CODE_ATTEMPTS,
+  };
+}
+
+router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, res: Response) => {
+  // The body can hold variable values: nothing may cache it, index it, or leak the id in a Referer.
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
+  const found = await findLiveLink(String(req.params.shortId));
+  if (!found) return res.status(404).json({ message: GONE });
+  const { link, collection } = found;
+  // Without the code, the page learns only that one is needed (and whether the link is locked), never the collection.
+  if (!codeSatisfied(link, req)) return res.json(codeState(link));
 
   const rawRequests = await RequestRepository.findByCollection(String(collection.id));
   // Folders are exposed by position only (no internal ids, no auth or scripts),
@@ -87,7 +300,8 @@ router.get('/:shortId', shareGetLimiter, async (req: Request, res: Response) => 
     folder: r.folderId != null ? (folderIndex.get(r.folderId) ?? null) : null,
     order: r.order ?? 0,
   }));
-  
+
+  noteAccess(link.id);
   return res.json({
     collection: {
       name: collection.name,
@@ -95,14 +309,58 @@ router.get('/:shortId', shareGetLimiter, async (req: Request, res: Response) => 
     },
     folders,
     requests: safeRequests,
-    expiresAt: link.expiresAt
+    variables: linkVariables(link).map(v => ({ key: v.key, value: v.value ?? null, secret: !!v.secret })),
+    usedVariables: usedVariableNames(safeRequests),
+    expiresAt: link.expiresAt,
+    requiresCode: false,
   });
 });
 
-router.post('/collection/:id', validate(schemas.createShareSchema), authenticate, async (req: AuthRequest, res: Response) => {
-  const { expiresInDays } = req.body;
-  const days = parseInt(expiresInDays) || 7;
-  
+router.post('/:shortId/unlock', shareGetLimiter, shareLinkLimiter, validate(schemas.unlockShareSchema), async (req: Request, res: Response) => {
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
+  const found = await findLiveLink(String(req.params.shortId));
+  if (!found) return res.status(404).json({ message: GONE });
+  const { link } = found;
+  if (!link.codeHash) return res.json({ requiresCode: false });
+  if (link.lockedAt) return res.status(423).json({ message: 'This link is locked after too many wrong codes. Ask the person who shared it.', ...codeState(link) });
+  if (codeMatches(String(req.body.code), link.codeHash)) {
+    return res.json({ token: signAccessToken(link), expiresAt: link.expiresAt });
+  }
+  // Atomic increment, so the count holds across pods; the 3rd miss locks the whole link.
+  await SqlSharedLink.increment('codeAttempts', { by: 1, where: { id: link.id } });
+  await link.reload();
+  if (link.codeAttempts >= MAX_CODE_ATTEMPTS && !link.lockedAt) {
+    const [n] = await SqlSharedLink.update({ lockedAt: new Date() }, { where: { id: link.id, lockedAt: null } });
+    if (n) logAudit(String(link.createdBy), 'share.locked', { targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip, details: { linkId: link.id, collectionId: String(link.collectionId) } }).catch(() => {});
+    await link.reload();
+  }
+  return res.status(link.lockedAt ? 423 : 401).json({ message: link.lockedAt ? 'This link is locked after too many wrong codes. Ask the person who shared it.' : 'Wrong code', ...codeState(link) });
+});
+
+const MAX_LINKS_PER_COLLECTION = 20;
+const MAX_LINKS_PER_USER = 100;
+const SECRET_NAME_RE = /key|token|secret|password|passwd|auth/i;
+
+interface IShareVar { key: string; value: string | null; secret: boolean; origin: 'environment' | 'custom' }
+
+/** The stored variable list of a link (values opened by the model getter). */
+function linkVariables(link: SqlSharedLink): IShareVar[] {
+  if (!link.variables) return [];
+  try {
+    const v = JSON.parse(link.variables);
+    return Array.isArray(v) ? v : [];
+  } catch { return []; }
+}
+
+/** What the list endpoints say about a link's variables: names and counts, never values. */
+function variableSummary(vars: IShareVar[]) {
+  const set = vars.filter(v => v.value).length;
+  return { variableKeys: vars.map(v => v.key), variablesSet: set, variablesAsked: vars.length - set };
+}
+
+router.post('/collection/:id', authenticate, validate(schemas.createShareSchema), async (req: AuthRequest, res: Response) => {
+  const { expiresInDays, label, variables, accessCode: codeOpt } = req.body as z.infer<typeof schemas.createShareSchema>;
+
   const collection = await SqlCollection.findByPk(req.params.id);
   if (!collection) {
     return res.status(404).json({ message: 'Collection not found' });
@@ -115,23 +373,91 @@ router.post('/collection/:id', validate(schemas.createShareSchema), authenticate
     }
   }
 
+  const userId = String(req.user!._id);
+  const now = new Date();
+  const active = { [Op.or]: [{ expiresAt: null }, { expiresAt: { [Op.gt]: now } }] };
+  const inCollection = await SqlSharedLink.count({ where: { collectionId: collection.id, ...active } });
+  if (inCollection >= MAX_LINKS_PER_COLLECTION) {
+    return res.status(409).json({ code: 'LINK_LIMIT', count: inCollection, limit: MAX_LINKS_PER_COLLECTION, message: `This collection already has ${inCollection} active public links (the limit is ${MAX_LINKS_PER_COLLECTION}). Revoke one first.` });
+  }
+  const byUser = await SqlSharedLink.count({ where: { createdBy: userId, ...active } });
+  if (byUser >= MAX_LINKS_PER_USER) {
+    return res.status(409).json({ code: 'LINK_LIMIT', count: byUser, limit: MAX_LINKS_PER_USER, message: `You already have ${byUser} active public links (the limit is ${MAX_LINKS_PER_USER}). Revoke one first.` });
+  }
+
+  // Resolve the variable list. In environment mode the server reads the values itself: the client only names keys.
+  const mode = variables?.mode ?? 'none';
+  let env: IEnvironmentRecord | null = null;
+  if (mode === 'environment') {
+    if (!variables?.environmentId) return res.status(400).json({ message: 'environmentId is required in environment mode' });
+    env = await EnvironmentRepository.findById(variables.environmentId);
+    // Another workspace's environment must look like it does not exist.
+    if (!env || String(env.workspaceId) !== String(collection.workspaceId)) return res.status(404).json({ message: 'Environment not found' });
+  }
+  const envByKey = new Map((env?.variables ?? []).filter(v => v.enabled !== false).map(v => [v.key, v]));
+  const allowSecret = new Set(variables?.allowSecretKeys ?? []);
+  const stored: IShareVar[] = [];
+  const secretKeysWithValue: string[] = [];
+  const seen = new Set<string>();
+  for (const item of mode === 'none' ? [] : variables?.items ?? []) {
+    if (item.include === false || seen.has(item.key)) continue;
+    seen.add(item.key);
+    const src = envByKey.get(item.key);
+    const fromEnv = !!src;
+    const secret = fromEnv ? (src!.type === 'secret' || (src as any).isSecret === true) : item.secret === true;
+    // An explicit value (also '') wins; otherwise the environment's own value. `prompt` always means "recipient fills in".
+    let value: string | null = item.prompt ? null : item.value !== undefined ? item.value : (fromEnv ? (src!.value ?? '') : null);
+    if (value === '') value = null;
+    // A secret value leaves only when the creator confirmed that exact key.
+    if (value && secret && !allowSecret.has(item.key)) value = null;
+    if (value && secret) secretKeysWithValue.push(item.key);
+    stored.push({ key: item.key, value, secret: secret || (!!value && SECRET_NAME_RE.test(item.key)), origin: fromEnv ? 'environment' : 'custom' });
+  }
+  if (stored.some(v => v.value) && process.env.NODE_ENV === 'production') {
+    try { sealValue('probe'); } catch {
+      return res.status(409).json({ code: 'NO_ENCRYPTION_KEY', message: 'Values cannot be stored in a link until an encryption key (CERT_ENCRYPTION_KEY) is configured on the server.' });
+    }
+  }
+
   const shortId = crypto.randomBytes(15).toString('base64url');
-  const expiresAt = new Date();
-  expiresAt.setDate(expiresAt.getDate() + days);
-  const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = new Date(now.getTime() + expiresInDays * 86_400_000);
+  const accessCode: string | null = codeOpt?.enabled === false ? null : (codeOpt?.code ?? randomCode());
 
   const link = await SqlSharedLink.create({
-    shortId, token,
+    shortId,
+    token: crypto.randomBytes(32).toString('hex'), // legacy NOT NULL column; never returned
     collectionId: collection.id,
     workspaceId: collection.workspaceId,
-    createdBy: req.user!._id,
-    expiresAt
+    createdBy: userId,
+    expiresAt,
+    label: label || null,
+    envMode: mode,
+    sourceEnvironmentId: env?.id ?? null,
+    sourceEnvironmentName: env?.name ?? null,
+    variables: stored.length ? JSON.stringify(stored) : null,
+    codeHash: accessCode ? hashCode(accessCode) : null,
   });
 
-  return res.json({ 
-    shortId: link.shortId, token, 
+  // Names only, never values.
+  logAudit(userId, 'share.create', {
+    targetType: 'Workspace', targetId: String(collection.workspaceId), ip: req.ip,
+    details: {
+      linkId: link.id, collectionId: String(collection.id), expiresAt, label: label || null, envMode: mode,
+      environmentName: env?.name ?? null, keys: stored.map(v => v.key),
+      keysWithValue: stored.filter(v => v.value).map(v => v.key), secretKeysWithValue, accessCode: !!accessCode,
+    },
+  }).catch(() => {});
+
+  return res.json({
+    id: link.id,
+    shortId: link.shortId,
+    url: '/share/' + link.shortId,
     expiresAt: link.expiresAt,
-    url: '/share/' + link.shortId
+    label: link.label,
+    envMode: mode,
+    // Shown once, here only: the server keeps just a salted hash.
+    accessCode: accessCode ?? null,
+    ...variableSummary(stored),
   });
 });
 
@@ -151,29 +477,32 @@ router.get('/collection/:id/links', authenticate, async (req: AuthRequest, res: 
   }
   const links = await SqlSharedLink.findAll({ where: { collectionId: collection.id }, order: [['createdAt', 'DESC']] });
   const now = new Date();
-  return res.json(links
-    .filter(l => !l.expiresAt || l.expiresAt >= now)
-    .map(l => ({
-      shortId: l.shortId,
-      url: '/share/' + l.shortId,
-      expiresAt: l.expiresAt,
-      createdAt: l.createdAt,
-      canRevoke: req.user!.isSuperAdmin || String(l.createdBy) === String(req.user!._id) || workspaceRole === 'owner',
-    })));
+  const creators = new Map<string, { name: string | null; active: boolean }>();
+  const out = [];
+  for (const l of links.filter(l => !l.expiresAt || l.expiresAt >= now)) {
+    const id = String(l.createdBy);
+    if (!creators.has(id)) {
+      const u = await UserRepository.findById(id).catch(() => null);
+      creators.set(id, { name: u ? ((u as any).name || u.email || null) : null, active: await creatorStillEditor(l, String(collection.workspaceId)) });
+    }
+    const c = creators.get(id)!;
+    out.push(linkRow(l, {
+      createdByName: c.name,
+      mine: id === String(req.user!._id),
+      inactive: !c.active,
+      canRevoke: req.user!.isSuperAdmin || id === String(req.user!._id) || workspaceRole === 'owner',
+    }));
+  }
+  return res.json(out);
 });
 
 // A signed-in user copies a shared collection into one of their workspaces.
 // Only the public view is copied (no auth values, no secret-looking headers).
 router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, async (req: AuthRequest, res: Response) => {
-  if (!SHORT_ID_RE.test(String(req.params.shortId))) {
-    return res.status(404).json({ message: 'Link not found or expired' });
-  }
-  const link = await SqlSharedLink.findOne({ where: { shortId: req.params.shortId } });
-  if (!link || (link.expiresAt && link.expiresAt < new Date())) {
-    return res.status(404).json({ message: 'Link not found or expired' });
-  }
-  const source = await SqlCollection.findByPk(link.collectionId, { raw: true });
-  if (!source) return res.status(404).json({ message: 'Collection not found' });
+  const found = await findLiveLink(String(req.params.shortId));
+  if (!found) return res.status(404).json({ message: GONE });
+  const source = found.collection;
+  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link) });
 
   const { workspaceId } = req.body;
   if (!req.user!.isSuperAdmin) {
@@ -208,6 +537,28 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
   return res.json({ collectionId: collection._id, requests: requests.length });
 });
 
+// The creator, a workspace owner or a super admin clears a lock, or replaces the code (which also clears it).
+router.post('/:shortId/reset', authenticate, validate(schemas.resetShareSchema), async (req: AuthRequest, res: Response) => {
+  if (!SHORT_ID_RE.test(String(req.params.shortId))) return res.status(404).json({ message: 'Link not found' });
+  const link = await SqlSharedLink.findOne({ where: { shortId: req.params.shortId } });
+  if (!link) return res.status(404).json({ message: 'Link not found' });
+  if (!req.user!.isSuperAdmin && String(link.createdBy) !== String(req.user!._id)) {
+    const col = await SqlCollection.findByPk(link.collectionId);
+    const role = col ? await getUserWorkspaceRole(String(req.user!._id), String(col.workspaceId)) : null;
+    if (role !== 'owner') return res.status(403).json({ message: 'Only the creator or a workspace owner can manage this link' });
+  }
+  const base = { targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip, details: { linkId: link.id, collectionId: String(link.collectionId) } };
+  if (req.body.action === 'unlock') {
+    await link.update({ codeAttempts: 0, lockedAt: null });
+    logAudit(String(req.user!._id), 'share.unlock', base).catch(() => {});
+    return res.json({ ...codeState(link) });
+  }
+  const code = req.body.code ?? randomCode();
+  await link.update({ codeHash: hashCode(code), codeAttempts: 0, lockedAt: null });
+  logAudit(String(req.user!._id), 'share.code_reset', base).catch(() => {});
+  return res.json({ accessCode: code, ...codeState(link) });
+});
+
 router.delete('/:shortId', authenticate, async (req: AuthRequest, res: Response) => {
   if (!SHORT_ID_RE.test(String(req.params.shortId))) {
     return res.status(404).json({ message: 'Link not found' });
@@ -222,6 +573,10 @@ router.delete('/:shortId', authenticate, async (req: AuthRequest, res: Response)
     if (role !== 'owner') return res.status(403).json({ message: 'Only the creator or a workspace owner can revoke this link' });
   }
   await link.destroy();
+  logAudit(String(req.user!._id), 'share.revoke', {
+    targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip,
+    details: { linkId: link.id, collectionId: String(link.collectionId), label: link.label || null },
+  }).catch(() => {});
   return res.status(200).json({ message: 'Link revoked' });
 });
 

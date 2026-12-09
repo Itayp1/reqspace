@@ -7,7 +7,7 @@ import { seal, open, isEncrypted, needsReseal } from './cryptoBox';
  * values are sealed on write and opened on read. Plaintext written by older versions still reads
  * fine and is sealed on the next save or by the boot pass (sealAtRest).
  */
-export type SecretJsonKind = 'variables' | 'auth' | 'settings';
+export type SecretJsonKind = 'variables' | 'auth' | 'settings' | 'shareVariables';
 
 const AUTH_SECRET_FIELDS: Record<string, string[]> = {
   bearer: ['token'],
@@ -28,6 +28,9 @@ function mapSecretStrings(kind: SecretJsonKind, data: any, fn: (v: string) => st
     for (const v of data) {
       if (v && (v.type === 'secret' || v.isSecret === true)) for (const f of VARIABLE_VALUE_FIELDS) apply(v, f);
     }
+  } else if (kind === 'shareVariables' && Array.isArray(data)) {
+    // A value the creator put in a public link is credential-grade in a database dump: every non-empty value is sealed.
+    for (const v of data) apply(v, 'value');
   } else if (kind === 'auth' && data && typeof data === 'object') {
     for (const [type, fields] of Object.entries(AUTH_SECRET_FIELDS)) for (const f of fields) apply(data[type], f);
   } else if (kind === 'settings' && data && typeof data === 'object') {
@@ -127,6 +130,7 @@ export const SECRET_COLUMNS: Record<string, Record<string, SecretJsonKind>> = {
   global_environments: { variables: 'variables' },
   local_variables: { variables: 'variables' },
   user_profile_variables: { variables: 'variables' },
+  shared_links: { variables: 'shareVariables' },
 };
 
 /** Opens the secret columns of a row read with raw: true (those reads skip the model getters). */
