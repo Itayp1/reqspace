@@ -392,7 +392,7 @@ export function initSqlModels() {
     headers: { type: DataTypes.TEXT, defaultValue: '[]' },
     auth: { type: DataTypes.TEXT, defaultValue: '{"type":"none"}', ...secretJsonAttribute('auth', 'auth') },
     body: { type: DataTypes.TEXT, defaultValue: '{"mode":"none"}' },
-    settings: { type: DataTypes.TEXT, defaultValue: '{}' },
+    settings: { type: DataTypes.TEXT, defaultValue: '{}', ...secretJsonAttribute('settings', 'settings') },
     preRequestScript: { type: DataTypes.TEXT, defaultValue: '' },
     testScript: { type: DataTypes.TEXT, defaultValue: '' },
     description: { type: DataTypes.TEXT, defaultValue: '' },

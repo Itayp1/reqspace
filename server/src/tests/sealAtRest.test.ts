@@ -128,6 +128,29 @@ describe('sealing secrets inside JSON columns', () => {
     expect(JSON.parse((await SqlUser.findByPk(user.id)).settings).proxyPassword).toBe('proxy-pw');
   });
 
+  it('seals the connection-tab secrets inside request settings (RT-M4)', async () => {
+    const settings = { timeout: 5, connection: { kind: 'websocket', url: 'wss://x.test', secrets: { wsToken: 'WS-TOKEN', kafkaPassword: 'KAFKA-PW', kafkaKey: 'PRIVATE-KEY' } } };
+    const req = await SqlRequest.create({ collectionId: 'c1', name: 'ws', method: 'GET', settings: JSON.stringify(settings), createdBy: 'u1' });
+    const raw = await rawCol('requests', 'settings', req.id);
+    const stored = JSON.parse(raw);
+    expect(stored.connection.url).toBe('wss://x.test');
+    for (const k of ['wsToken', 'kafkaPassword', 'kafkaKey']) expect(stored.connection.secrets[k].startsWith('v1.gcm.')).toBe(true);
+    expect(raw).not.toMatch(/WS-TOKEN|KAFKA-PW|PRIVATE-KEY/);
+    expect(JSON.parse((await SqlRequest.findByPk(req.id)).settings)).toEqual(settings);
+  });
+
+  it('migration 030 seals legacy connection secrets and is idempotent (RT-M4)', async () => {
+    const { up } = require('../db/migrations/030-seal-connection-secrets');
+    const req = await SqlRequest.create({ collectionId: 'c1', name: 'legacy-ws', method: 'GET', settings: '{}', createdBy: 'u1' });
+    await sq.query('UPDATE requests SET settings = :v WHERE id = :id', { replacements: { v: JSON.stringify({ connection: { secrets: { wsToken: 'LEGACY-TOKEN' } } }), id: req.id } });
+    await up({ context: sq.getQueryInterface() });
+    const once = await rawCol('requests', 'settings', req.id);
+    expect(JSON.parse(once).connection.secrets.wsToken.startsWith('v1.gcm.')).toBe(true);
+    await up({ context: sq.getQueryInterface() });
+    expect(await rawCol('requests', 'settings', req.id)).toBe(once);
+    expect(JSON.parse((await SqlRequest.findByPk(req.id)).settings).connection.secrets.wsToken).toBe('LEGACY-TOKEN');
+  });
+
   it('the boot pass seals plaintext left by older versions', async () => {
     const env = await SqlEnvironment.create({ workspaceId: 'w1', name: 'legacy', variables: '[]', createdBy: 'u1' });
     await sq.query('UPDATE environments SET variables = :v WHERE id = :id', { replacements: { v: vars, id: env.id } });

@@ -32,6 +32,9 @@ function mapSecretStrings(kind: SecretJsonKind, data: any, fn: (v: string) => st
     for (const [type, fields] of Object.entries(AUTH_SECRET_FIELDS)) for (const f of fields) apply(data[type], f);
   } else if (kind === 'settings' && data && typeof data === 'object') {
     apply(data, 'proxyPassword');
+    // Connection tab (request settings): WebSocket token/password, Kafka password, Kafka mTLS private key.
+    const secrets = data.connection?.secrets;
+    if (secrets && typeof secrets === 'object') for (const f of Object.keys(secrets)) apply(secrets, f);
   }
 }
 
@@ -119,7 +122,7 @@ export const SECRET_COLUMNS: Record<string, Record<string, SecretJsonKind>> = {
   users: { settings: 'settings' },
   collections: { variables: 'variables', auth: 'auth' },
   folders: { auth: 'auth' },
-  requests: { auth: 'auth' },
+  requests: { auth: 'auth', settings: 'settings' },
   environments: { variables: 'variables' },
   global_environments: { variables: 'variables' },
   local_variables: { variables: 'variables' },

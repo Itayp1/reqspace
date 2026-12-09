@@ -1,5 +1,17 @@
 import { io } from './index';
 import { UserRepository } from './repositories/UserRepository';
+import { applyCacheInvalidation, CacheInvalidation } from './utils/cache';
+import { redisState } from './utils/redisAdapter';
+
+/**
+ * Invalidates a permission cache on this pod and, with the Redis adapter, on every other pod
+ * (each pod's 30 s role / super-admin cache would otherwise keep serving the old answer, RT-H1).
+ */
+export function invalidateCache(inv: CacheInvalidation) {
+  applyCacheInvalidation(inv);
+  if (redisState.adapter !== 'active') return;
+  try { io.serverSideEmit('cache:invalidate' as any, inv as any); } catch { /* peers fall back to the 30 s TTL */ }
+}
 
 /**
  * Broadcasts a workspace-scoped event to everyone in that workspace's room.
