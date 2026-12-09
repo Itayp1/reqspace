@@ -61,7 +61,7 @@ describe('system transfer', () => {
     dump.tables.workspaces[0].ownerId = otherBob;
     const prev = await previewImport(dump, 'merge');
     expect(prev.emailConflicts).toBe(2); // admin and bob both exist here
-    const res = await applyImport(dump, { mode: 'merge', applyConfig: false });
+    const res = await applyImport(dump, { mode: 'merge', applyConfig: false, onConflict: 'keep' });
     expect(res.skipped.users).toBe(2);
     expect(await SqlUser.count()).toBe(2);
     const imported = await SqlWorkspace.findOne({ where: { id: dump.tables.workspaces[0].id } });
@@ -71,6 +71,36 @@ describe('system transfer', () => {
     const rows = await SqlWorkspaceMember.findAll({ where: { workspaceId: imported!.id }, raw: true });
     expect(rows.map((r: any) => `${r.userId}:${r.role}`)).toEqual([`${ids.bob}:owner`]);
     expect(rows).toHaveLength(1);
+  });
+
+  it('merge asks: reports conflicts in the preview and refuses to apply without onConflict', async () => {
+    const dump = await buildDump({ includeHistory: false });
+    const prev: any = await previewImport(dump, 'merge');
+    expect(prev.accountConflictsTotal).toBe(2);
+    expect(prev.accountConflicts).toEqual(expect.arrayContaining([{ email: 'admin@x.test', existingIsSuperAdmin: true, backupIsSuperAdmin: true }]));
+    expect(prev.itemConflicts).toMatchObject({ collections: 1, folders: 2, requests: 1, environments: 1 });
+    await expect(applyImport(dump, { mode: 'merge', applyConfig: false })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('merge overwrite upserts rows with the same id and the account password; keep leaves them as they are', async () => {
+    const dump = await buildDump({ includeHistory: false });
+    dump.tables.requests[0].name = 'Req from backup';
+    dump.tables.users.find((u: any) => u.email === 'bob@x.test').passwordHash = 'hash-from-backup';
+    dump.tables.users.find((u: any) => u.email === 'bob@x.test').name = 'Bob backup';
+    await applyImport(dump, { mode: 'merge', applyConfig: false, onConflict: 'keep' });
+    expect((await SqlRequest.findByPk(ids.req))?.name).toBe('Req');
+    expect((await SqlUser.findByPk(ids.bob))?.passwordHash).toBe('hash-b');
+
+    const res: any = await applyImport(dump, { mode: 'merge', applyConfig: false, onConflict: 'overwrite' });
+    expect((await SqlRequest.findByPk(ids.req))?.name).toBe('Req from backup');
+    const bob = await SqlUser.findByPk(ids.bob);
+    expect(bob?.passwordHash).toBe('hash-from-backup');
+    expect(bob?.name).toBe('Bob backup');
+    expect(bob?.tokenVersion).toBe(1); // the old sessions are invalid
+    expect((await SqlUser.findByPk(ids.admin))?.tokenVersion).toBe(0); // unchanged account: sessions stay
+    expect(await SqlUser.count()).toBe(2);
+    expect(res.overwritten.users).toBe(2);
+    expect(res.overwritten.requests).toBe(1);
   });
 
   it('replace restores everything into an emptied database', async () => {
