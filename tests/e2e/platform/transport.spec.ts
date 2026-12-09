@@ -242,6 +242,23 @@ test.describe('browser transport warnings', () => {
       await expect(page.getByTestId('console-log-warn').filter({ hasText: /Verify SSL/i }).first()).toBeVisible();
     });
 
+    test('[UI-F10] "Verify SSL is off" is logged once per session; clearing the console resets it', async ({ page }) => {
+      await newRequestPage(page);
+      await stubSettingsSave(page);
+      await openSettings(page);
+      await page.locator('#verifySsl').uncheck();
+      await closeSettings(page);
+      await setUrl(page, `${base()}/ssl`);
+      await send(page);
+      await send(page);
+      await openConsole(page);
+      const warn = page.getByTestId('console-log-warn').filter({ hasText: /Verify SSL/i });
+      await expect(warn).toHaveCount(1);
+      await page.getByTestId('console-clear-btn').click();
+      await send(page);
+      await expect(warn).toHaveCount(1);
+    });
+
     test('[D4.9] a configured local proxy is flagged as unsupported by the browser transport', async ({ page }) => {
       await newRequestPage(page);
       await stubSettingsSave(page);

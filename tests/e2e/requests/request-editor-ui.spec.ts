@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { registerUser, treeNode } from '../helpers';
+import { registerUser, treeNode, startNewRequest, createCollectionUi } from '../helpers';
 import { mockServer, scene } from '../scene';
 
 // UX pass on the request editor screens (QA-08, QA-50, QA-57, script snippets, a11y names).
@@ -30,6 +30,16 @@ test.describe('request editor UX', () => {
     await expect(page.getByRole('button', { name: 'Generate code' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Save options' })).toBeVisible();
     await expect(page.getByTestId('new-connection-btn')).toHaveText('Connection');
+  });
+
+  test('[UI-F06] a saved request shows a collection / folder breadcrumb, an unsaved one does not', async ({ page }) => {
+    await expect(page.getByTestId('request-breadcrumb')).toHaveCount(0);
+    await createCollectionUi(page, 'Crumb Col');
+    await startNewRequest(page, 'Crumb Col');
+    await page.getByTestId('prompt-input').fill('Crumb Req');
+    await page.getByTestId('prompt-input').press('Enter');
+    await treeNode(page, 'Crumb Req').click();
+    await expect(page.getByTestId('request-breadcrumb')).toContainText('Crumb Col');
   });
 
   test('[UI-F01] URL bar icon buttons keep a 16x16 glyph (padding never squashes it)', async ({ page }) => {
