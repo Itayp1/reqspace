@@ -43,7 +43,7 @@ reqSpace is a self-hosted, open-source alternative to Postman, Insomnia, Hoppsco
 - **👥 Roles & admin dashboard:** role-based access control, user management, SMTP, rate limits and security settings, an error log, and an encrypted full-system backup and restore.
 - **📜 History & audit log:** every request is kept in your personal, searchable history. Changes are audited: workspace and member changes, and adding, editing, renaming, moving and deleting collections, folders and requests (imports and forks as one summary event). Request sends are not audited. Each workspace shows its changes in Workspace settings → Activity. Audit entries are kept for `AUDIT_RETENTION_DAYS` days (default 365; `0` keeps them forever).
 - **⌨️ Productivity:** request tabs (duplicate, reorder, close others), global search across collections, folders, requests and URLs (`Ctrl+K`), remappable shortcuts for search, save and send, bulk editing of headers and parameters, JSON path filtering of responses, and a light and dark theme.
-- **⚡ Live sync:** changes made by one user appear in other open clients in real time (Socket.IO, with an optional Redis adapter for several replicas).
+- **⚡ Live sync:** changes made by one user appear in other open clients in real time (Socket.IO, with an optional Redis adapter for several replicas). With the Redis adapter, permission changes (a role change, removing a member, revoking a super admin) take effect on every replica at once; without it another replica can take up to 30 seconds.
 - **📦 Multi-database:** SQLite, PostgreSQL, MySQL and SQL Server (`mssql`).
 - **🖥️ Desktop app & browser extension:** a desktop app for Windows and macOS with an offline single-user mode, and a transport browser extension (Chromium browsers) that lets the web app send requests without CORS limits.
 - **🐳 Docker ready:** a multi-stage image published on Docker Hub as `itayp/reqspace`.
@@ -214,7 +214,7 @@ Migrations only go forward: after an upgrade the database cannot be opened by th
 
 ### Kubernetes
 
-The `k8s/` folder holds manifests: a Deployment (2 replicas, non-root user 1000), a Service (port 80 to 3005), an Ingress with cookie affinity, a HorizontalPodAutoscaler (2 to 10 pods at 70% CPU), a Redis Deployment and Service, a ConfigMap (`NODE_ENV`, `PORT`, and `REDIS_URL` pointing at the bundled Redis) and an empty Secret. Build your own image and set its name in `deployment.yaml` (it uses `reqspace-web:latest`). Supply `JWT_SECRET` and `CERT_ENCRYPTION_KEY` yourself, for example `kubectl create secret generic reqspace-web-secret --from-literal=JWT_SECRET="$(openssl rand -hex 32)" --from-literal=CERT_ENCRYPTION_KEY="$(openssl rand -hex 32)"`; every replica needs the same values. With more than one replica use PostgreSQL or MySQL (`DB_CONNECTION_STRING`), not SQLite, and set `REDIS_URL` so rate limits and live sync are shared. Behind the Ingress set Trust proxy to `1` in Admin → Settings. `GET /api/health` returns the database status and is the endpoint to use for liveness and readiness probes.
+The `k8s/` folder holds manifests: a Deployment (2 replicas, non-root user 1000), a Service (port 80 to 3005), an Ingress with cookie affinity, a HorizontalPodAutoscaler (2 to 10 pods at 70% CPU), a Redis Deployment and Service, a ConfigMap (`NODE_ENV`, `PORT`, and `REDIS_URL` pointing at the bundled Redis) and an empty Secret. Build your own image and set its name in `deployment.yaml` (it uses `reqspace-web:latest`). Supply `JWT_SECRET` and `CERT_ENCRYPTION_KEY` yourself, for example `kubectl create secret generic reqspace-web-secret --from-literal=JWT_SECRET="$(openssl rand -hex 32)" --from-literal=CERT_ENCRYPTION_KEY="$(openssl rand -hex 32)"`; every replica needs the same values. With more than one replica use PostgreSQL or MySQL (`DB_CONNECTION_STRING`), not SQLite, and set `REDIS_URL` so rate limits and live sync are shared and permission changes reach every pod at once (without Redis another pod can take up to 30 seconds). Behind the Ingress set Trust proxy to `1` in Admin → Settings. `GET /api/health` returns the database status and is the endpoint to use for liveness and readiness probes.
 
 Keep `JWT_SECRET` and `CERT_ENCRYPTION_KEY` safe: a lost `CERT_ENCRYPTION_KEY` makes the sealed credentials unreadable, and a changed `JWT_SECRET` signs everyone out.
 
@@ -333,9 +333,9 @@ missing or wrong, the affected secret is treated as unset and must be re-entered
 
 The same key also seals the secrets inside your data: values of `secret` variables (environment, global,
 collection and personal), the secret fields of auth blocks (bearer token, basic password, API key value,
-OAuth2 token/secret) and your personal proxy password. They are sealed on write and opened on
+OAuth2 token/secret), the secrets of saved connection tabs (WebSocket token and password, Kafka password and Kafka mTLS key) and your personal proxy password. They are sealed on write and opened on
 read, so the app and exports behave as before; a database dump or backup shows only ciphertext. Plaintext
-from older versions, and values written before a key existed, are sealed when an admin runs **Admin → Server → Stored secrets → Encrypt stored secrets now** (nothing is changed at startup). Headers, bodies, URLs and history are **not** encrypted.
+from older versions, and values written before a key existed, are sealed when an admin runs **Admin → Server → Stored secrets → Encrypt stored secrets now**. Connection-tab secrets saved by an older version are sealed by the upgrade itself when a key is set (migration `030`). Headers, bodies, URLs and history are **not** encrypted.
 
 **Rotating the key:** set the new key in `CERT_ENCRYPTION_KEY` and list the old one(s), comma separated, in
 `CERT_ENCRYPTION_KEY_PREVIOUS`, then restart. Values are read with either. Open **Admin → Server → Stored secrets**: it
