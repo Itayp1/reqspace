@@ -1,4 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import api from '../../api/axios';
+import { useCollectionStore } from '../../store/collectionStore';
+import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { Tabs } from '../ui/Tabs';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
@@ -23,6 +26,70 @@ const TABS = [
 
 type TabType = typeof TABS[number];
 
+function Launchpad() {
+  const activeWorkspace = useAuthStore((st) => st.activeWorkspace);
+  const collections = useCollectionStore((st) => st.collections);
+  const shortcuts = useSettingsStore((st) => st.settings.shortcuts);
+  const [recent, setRecent] = useState<any[]>([]);
+  useEffect(() => {
+    if (!activeWorkspace) return;
+    let live = true;
+    api.get(`/workspaces/${activeWorkspace._id}/history`, { params: { page: 1, limit: 5 } })
+      .then(r => { if (live) setRecent(r.data.items ?? []); }).catch(() => {});
+    return () => { live = false; };
+  }, [activeWorkspace?._id]);
+  const sc = (n: 'search' | 'save' | 'send') => formatShortcut(shortcuts?.[n] || DEFAULT_SHORTCUTS[n]);
+  const open = (h: any) => {
+    const rs = useRequestStore.getState();
+    rs.newTab();
+    rs.updateActiveRequest({ name: `${h.requestSnapshot.method} ${h.requestSnapshot.rawUrl ?? h.requestSnapshot.url}`, method: h.requestSnapshot.method, url: h.requestSnapshot.rawUrl ?? h.requestSnapshot.url });
+  };
+  return (
+    <div data-testid="home-launchpad" className="flex-1 flex flex-col items-center justify-center bg-background text-text-muted p-8 h-full overflow-y-auto">
+      <div className="w-full max-w-md">
+        {activeWorkspace && <h2 className="text-base font-semibold text-text">{activeWorkspace.name}</h2>}
+        <p data-testid="launchpad-summary" className="text-sm mb-4">{collections.length === 1 ? '1 collection' : `${collections.length} collections`}. Select a request from the sidebar or start fresh.</p>
+        <div className="flex gap-2 mb-5">
+          <button
+            data-testid="create-request-btn"
+            onClick={() => {
+              const detail = { handled: false };
+              window.dispatchEvent(new CustomEvent('create-request-prompt', { detail }));
+              if (!detail.handled) useRequestStore.getState().newTab();
+            }}
+            className="px-4 py-2 bg-primary-strong hover:bg-primary-strong-hover text-white rounded-md text-sm font-medium transition-colors"
+          >
+            Create a Request
+          </button>
+          <button
+            data-testid="launchpad-import-btn"
+            onClick={() => window.dispatchEvent(new CustomEvent('open-import'))}
+            className="px-4 py-2 border border-border hover:bg-hover text-text rounded-md text-sm font-medium transition-colors"
+          >
+            Import
+          </button>
+        </div>
+        {recent.length > 0 && (
+          <div className="mb-5">
+            <h3 className="text-xs font-semibold uppercase tracking-wide mb-1">Recent</h3>
+            <ul data-testid="launchpad-recent">
+              {recent.map(h => (
+                <li key={h._id}>
+                  <button onClick={() => open(h)} className="w-full text-left flex gap-2 py-1 text-xs hover:bg-hover rounded px-1 min-w-0">
+                    <span className="font-mono font-bold shrink-0">{h.requestSnapshot.method}</span>
+                    <span className="font-mono truncate text-text">{String(h.requestSnapshot.url ?? '').replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <p data-testid="launchpad-shortcuts" className="text-xs">Send {sc('send')} · Save {sc('save')} · Search {sc('search')}</p>
+      </div>
+    </div>
+  );
+}
+
 export function RequestEditor() {
   const { activeRequest, updateActiveRequest } = useRequestStore();
   const [activeTab, setActiveTab] = useState<TabType>('Params');
@@ -37,22 +104,7 @@ export function RequestEditor() {
         </div>
       );
     }
-    return (
-      <div className="flex-1 flex flex-col items-center justify-center bg-background text-text-muted p-8 h-full">
-        <p className="mb-4 text-sm">Select a request from the sidebar or start fresh</p>
-        <button
-          data-testid="create-request-btn"
-          onClick={() => {
-            const detail = { handled: false };
-            window.dispatchEvent(new CustomEvent('create-request-prompt', { detail }));
-            if (!detail.handled) useRequestStore.getState().newTab();
-          }}
-          className="px-4 py-2 bg-primary-strong hover:bg-primary-strong-hover text-white rounded-md text-sm font-medium transition-colors"
-        >
-          Create a Request
-        </button>
-      </div>
-    );
+    return <Launchpad />;
   }
 
   // Badge helpers

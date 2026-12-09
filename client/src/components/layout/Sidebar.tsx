@@ -37,6 +37,13 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const canImportRef = useRef(canImport);
   canImportRef.current = canImport;
 
+  // The home launchpad's Import button.
+  useEffect(() => {
+    const h = () => { if (canImportRef.current) setShowImportModal(true); };
+    window.addEventListener('open-import', h);
+    return () => window.removeEventListener('open-import', h);
+  }, []);
+
   // Dropping .json/.yaml files anywhere on the window opens Import with them.
   useEffect(() => {
     const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');

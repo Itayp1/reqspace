@@ -14,6 +14,12 @@ test.describe('App shell', () => {
   test('[UI-P1-11] with no request tab open there is no response pane or resize handle', async ({ page }) => {
     await registerUser(page, 'shell_empty');
     await expect(page.getByTestId('create-request-btn')).toBeVisible();
+    // [UI-F07] the empty state is a launchpad: summary, Import, shortcut hints
+    await expect(page.getByTestId('launchpad-summary')).toContainText('0 collections');
+    await expect(page.getByTestId('launchpad-shortcuts')).toContainText(/Send .*Save .*Search/);
+    await page.getByTestId('launchpad-import-btn').click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect(page.getByTestId('response-pane')).toBeHidden();
     await expect(page.getByTestId('response-splitter')).toBeHidden();
   });
@@ -66,6 +72,11 @@ test('UI-P0-4: mobile toast is at the bottom and neutral', async ({ page }) => {
   await page.getByLabel('Workspace Name').fill('Toast WS');
   await page.keyboard.press('Control+s');
   const toast = page.getByTestId('toast-success').first();
+  await expect(toast).toBeVisible();
+  // [UI-S2] while the sheet is open the toast sits at the top, clear of its buttons
+  expect((await toast.boundingBox())!.y).toBeLessThan(844 / 2);
+  await page.getByRole('dialog').getByRole('button', { name: /close/i }).first().click();
+  await expect(page.getByRole('dialog')).toBeHidden();
   await expect(toast).toBeVisible();
   const box = (await toast.boundingBox())!;
   expect(box.y).toBeGreaterThan(844 / 2);
