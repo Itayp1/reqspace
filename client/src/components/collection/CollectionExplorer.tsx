@@ -484,7 +484,6 @@ const FolderNodeImpl = ({
       const event = new CustomEvent('edit-group', { detail: { type: 'folder', id: folder._id, name: folder.name } });
       window.dispatchEvent(event);
     }},
-    { label: 'Share with people…', onClick: openMembers },
     { label: 'Duplicate', onClick: () => onDuplicate('folder', folder._id) },
     { label: 'Delete', onClick: () => onDelete('folder', folder._id, folder.name), danger: true, separator: true },
   ]);
@@ -756,8 +755,7 @@ const CollectionNodeImpl = ({
       const event = new CustomEvent('run-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
-    { label: 'Share with people…', onClick: openMembers },
-    { label: 'Public view link…', onClick: () => {
+    { label: 'Share…', onClick: () => {
       const event = new CustomEvent('share-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
@@ -1354,6 +1352,7 @@ export const CollectionExplorer: React.FC = () => {
         <ShareLinkModal
           collectionId={shareConfig.collectionId}
           collectionName={shareConfig.collectionName}
+          onInviteToWorkspace={() => { setShareConfig({ ...shareConfig, isOpen: false }); openMembers(); }}
           onClose={() => setShareConfig({ ...shareConfig, isOpen: false })}
         />
       )}

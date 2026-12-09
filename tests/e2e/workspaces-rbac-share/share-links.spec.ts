@@ -47,14 +47,14 @@ test.describe('Share Links', () => {
     // Open context menu for the collection
     await colNode.hover();
     await colNode.getByTestId('action-menu-btn').click();
-    await page.getByTestId('action-menu-public-view-link').click();
+    await page.getByTestId('action-menu-share').click();
 
     // Verify modal is open
     const modal = page.getByTestId('share-link-modal');
     await expect(modal).toBeVisible();
 
     // "Anyone with the link" skips the access code, so the plain API read below needs no code.
-    await page.getByTestId('share-link-anyone').check();
+    await page.getByTestId('share-link-require-code').uncheck();
     const generateBtn = page.getByTestId('share-link-generate-btn');
     await generateBtn.click();
 
@@ -92,7 +92,9 @@ test.describe('Share Links', () => {
     const revokePromise = page.waitForResponse(
       (res) => res.url().includes(`/share/${shortId}`) && res.request().method() === 'DELETE'
     );
-    await page.getByTestId('share-link-revoke-btn').click();
+    await page.getByTestId('share-result-active-links').click();
+    await page.getByTestId('share-link-existing-revoke').click();
+    await page.getByRole('button', { name: 'Revoke link', exact: true }).click();
     expect((await revokePromise).status()).toBe(200);
 
     // Assert revocation returns 404
@@ -106,7 +108,8 @@ test('Share dialog states what is and is not shared', async ({ page }) => {
   await registerUser(page, 'uxshare');
   await createCollectionUi(page, 'ShareCol');
   await openNodeMenu(page, 'ShareCol');
-  await page.getByTestId('action-menu-public-view-link').click();
+  await page.getByTestId('action-menu-share').click();
+  await page.getByText('What’s shared?').click();
   const note = page.getByTestId('share-link-exposure');
   await expect(note).toContainText('Shared:');
   await expect(note).toContainText('Not shared:');
@@ -168,7 +171,7 @@ test('BUG-03: an existing share link is still visible (and revocable) after the 
   await registerUser(page, 'bugshare');
   await createCollectionUi(page, 'Shared Later');
   await openNodeMenu(page, 'Shared Later');
-  await page.getByTestId('action-menu-public-view-link').click();
+  await page.getByTestId('action-menu-share').click();
   await page.getByTestId('share-link-generate-btn').click();
   await expect(page.getByTestId('share-link-result')).toBeVisible();
   // The code is on by default and shown once, next to the link.
@@ -176,13 +179,13 @@ test('BUG-03: an existing share link is still visible (and revocable) after the 
   await page.getByTestId('share-link-modal').getByRole('button', { name: 'Done' }).click();
 
   await openNodeMenu(page, 'Shared Later');
-  await page.getByTestId('action-menu-public-view-link').click();
+  await page.getByTestId('action-menu-share').click();
   await expect(page.getByTestId('share-link-modal')).toBeVisible();
   // The "Active links" tab lists links created earlier and lets the owner revoke them, after a confirmation.
   await page.getByTestId('share-tab-active').click();
   await expect(page.getByTestId('share-link-existing-row')).toHaveCount(1);
   await page.getByTestId('share-link-existing-revoke').click();
-  await page.getByRole('button', { name: 'Revoke', exact: true }).last().click();
+  await page.getByRole('button', { name: 'Revoke link', exact: true }).last().click();
   await expect(page.getByTestId('share-link-existing-row')).toHaveCount(0);
 });
 
@@ -190,7 +193,7 @@ test('[SHARE-dialog] creator picks expiry and variables; a secret needs a confir
   await registerUser(page, 'sharevars');
   await createCollectionUi(page, 'Vars Shared');
   await openNodeMenu(page, 'Vars Shared');
-  await page.getByTestId('action-menu-public-view-link').click();
+  await page.getByTestId('action-menu-share').click();
 
   await page.getByTestId('share-expiry-30').check();
   await expect(page.getByTestId('share-link-modal').getByText(/Ends on/)).toBeVisible();
@@ -202,9 +205,9 @@ test('[SHARE-dialog] creator picks expiry and variables; a secret needs a confir
   await page.getByTestId('share-var-new').press('Enter');
   await page.getByTestId('share-var-value-baseUrl').fill('https://qa.example.test');
   await page.getByTestId('share-var-value-apiToken').fill('TOPSECRET123');
-  await expect(page.getByTestId('share-vars-summary')).toHaveText('2 values · asks for 0 · 0 not shared');
+  await expect(page.getByTestId('share-vars-summary')).toHaveText('Shares 2 values · Recipient fills in 0 · 0 left out');
   await page.getByTestId('share-var-include-apiToken').uncheck();
-  await expect(page.getByTestId('share-vars-summary')).toHaveText('1 value · asks for 0 · 1 not shared');
+  await expect(page.getByTestId('share-vars-summary')).toHaveText('Shares 1 value · Recipient fills in 0 · 1 left out');
   // A secret with a value is shared only after a yes.
   await page.getByTestId('share-var-include-apiToken').click();
   await expect(page.getByText('Share a secret value?')).toBeVisible();
@@ -234,6 +237,71 @@ test('[SHARE-dialog] creator picks expiry and variables; a secret needs a confir
   });
   expect(clipped).toEqual([]);
   await row.getByTestId('my-share-link-revoke').click();
-  await page.getByRole('button', { name: 'Revoke', exact: true }).last().click();
+  await page.getByRole('button', { name: 'Revoke link', exact: true }).last().click();
   await expect(page.getByTestId('my-share-links-empty')).toBeVisible();
+});
+
+test.describe('[SHARE-ux] creator dialog and link lists', () => {
+  // wrong codes on purpose: the lock needs three of them
+  test.use({ allowFpErrors: [/status code 40[134]|status code 423|responded (40[134]|423)/] });
+
+  test('the code is a checkbox that starts checked; unchecking warns and makes a link with no code; Generate stays in view with a long environment; the revoke confirm names the note', async ({ page }) => {
+    await registerUser(page, 'shareux');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const wsId = (await (await page.request.get('/api/workspaces')).json())[0]._id as string;
+    await page.request.post(`/api/workspaces/${wsId}/environments`, {
+      headers: { origin: new URL(page.url()).origin },
+      data: { name: 'QA', variables: ['baseUrl', 'plan', 'region', 'tenant', 'user', 'locale'].map(k => ({ key: k, initialValue: k + '-v', currentValue: '', enabled: true })) },
+    });
+    await createCollectionUi(page, 'UxShared');
+    await openNodeMenu(page, 'UxShared');
+    await page.getByTestId('action-menu-share').click();
+
+    const code = page.getByTestId('share-link-require-code');
+    await expect(code).toBeChecked();
+    await expect(page.getByTestId('share-code-hint')).toContainText('3 wrong codes lock the link');
+    await page.getByTestId('share-vars-environment').click();
+    await page.getByTestId('share-env-select').selectOption({ label: 'QA' });
+    await expect(page.getByTestId('share-var-row')).toHaveCount(6);
+    // The footer is outside the scroller: Generate is on screen without scrolling.
+    await expect(page.getByTestId('share-link-generate-btn')).toBeInViewport();
+    await expect(page.getByTestId('share-var-value-baseUrl')).toHaveValue('baseUrl-v'); // initial value used (current is empty)
+
+    await code.uncheck();
+    await expect(page.getByTestId('share-code-hint')).toContainText('Anyone who has the link can open it');
+    await expect(page.getByTestId('share-code-hint')).toHaveClass(/text-delete/);
+    await expect(page.getByTestId('share-link-code-input')).toHaveCount(0);
+    await code.check();
+    await page.getByTestId('share-label').fill('Signup flow for Acme');
+    await page.getByTestId('share-link-generate-btn').click();
+    await expect(page.getByTestId('share-link-code')).toHaveText(/^\d{6}$/);
+    // No one-click revoke beside Done; the way out is Active links, and its confirm names the link.
+    await expect(page.getByTestId('share-link-revoke-btn')).toHaveCount(0);
+    await page.getByTestId('share-result-active-links').click();
+    await page.getByTestId('share-link-existing-revoke').click();
+    await expect(page.getByText('Revoke “Signup flow for Acme”?')).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel' }).last().click();
+  });
+
+  test('a locked link shows a red "1 locked" badge; Unlock and New code answer in the row', async ({ page, browser }) => {
+    await registerUser(page, 'shareux2');
+    await createCollectionUi(page, 'LockedCol');
+    await openNodeMenu(page, 'LockedCol');
+    await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-link-generate-btn').click();
+    const shortId = new URL(await page.getByTestId('share-link-result').inputValue()).pathname.split('/').pop()!;
+    await page.getByTestId('share-link-modal').getByRole('button', { name: 'Done' }).click();
+    const anon = await pwRequest.newContext({ baseURL: API_URL });
+    for (const c of ['x1', 'x2', 'x3']) await anon.post(`/api/share/${shortId}/unlock`, { data: { code: c } });
+
+    await openNodeMenu(page, 'LockedCol');
+    await page.getByTestId('action-menu-share').click();
+    await expect(page.getByTestId('share-active-locked')).toHaveText('1 locked');
+    await page.getByTestId('share-tab-active').click();
+    await page.getByTestId('share-link-existing-unlock').click();
+    await expect(page.getByTestId('share-link-existing-unlocked-note')).toHaveText('Unlocked. The current code works again; 3 tries.');
+    await page.getByTestId('share-link-existing-new-code').click();
+    await expect(page.getByTestId('share-link-existing-new-code-value')).toContainText('The old code no longer works.');
+    await anon.dispose();
+  });
 });

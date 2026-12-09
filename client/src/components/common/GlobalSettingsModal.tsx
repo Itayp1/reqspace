@@ -175,7 +175,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
   type SettingsTab = 'general' | 'tokens' | 'shared';
   const [tab, setTab] = useState<SettingsTab>('general');
   const tabs: SettingsTab[] = canUseTokens ? ['general', 'tokens', 'shared'] : ['general', 'shared'];
-  const TAB_LABEL: Record<SettingsTab, string> = { general: 'General', tokens: 'Access tokens', shared: 'My shared links' };
+  const TAB_LABEL: Record<SettingsTab, string> = { general: 'General', tokens: 'Access tokens', shared: 'My public links' };
   const proxyUrlInvalid = settings.proxyEnabled && !isValidProxyUrl(settings.proxyUrl || '');
 
   return (

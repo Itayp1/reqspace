@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
-import { ShieldCheck, Settings2, DownloadCloud, LogOut, ChevronsLeft, Users } from 'lucide-react';
+import { ShieldCheck, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CollectionExplorer from '../collection/CollectionExplorer';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
@@ -116,8 +116,8 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       </div>
 
       <div className="p-2 pt-0 border-b border-border flex items-center gap-1">
-        <Button variant="secondary" data-testid="workspace-share-btn" onClick={() => openWsModal('members')} title="Share this workspace with people" className="shrink-0">
-          <Users className="w-4 h-4" aria-hidden="true" /> Share
+        <Button variant="secondary" data-testid="workspace-share-btn" onClick={() => openWsModal('members')} title="Invite people to this workspace" className="shrink-0">
+          <UserPlus className="w-4 h-4" aria-hidden="true" /> Invite
         </Button>
         <div className="ml-auto flex items-center gap-1">
         {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <IconButton

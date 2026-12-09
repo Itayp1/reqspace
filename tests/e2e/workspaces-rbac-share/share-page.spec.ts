@@ -36,8 +36,8 @@ test.describe('Shared page, viewer fork, fork options', () => {
 
     await col.hover();
     await col.getByTestId('action-menu-btn').click();
-    await page.getByTestId('action-menu-public-view-link').click();
-    await page.getByTestId('share-link-anyone').check();
+    await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-link-require-code').uncheck();
     await page.getByTestId('share-link-generate-btn').click();
     const link = await page.getByTestId('share-link-result').inputValue();
     expect(link.length).toBeGreaterThan(0);
@@ -87,8 +87,8 @@ test.describe('Shared page, viewer fork, fork options', () => {
 
     await col.hover();
     await col.getByTestId('action-menu-btn').click();
-    await page.getByTestId('action-menu-public-view-link').click();
-    await page.getByTestId('share-link-anyone').check();
+    await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-link-require-code').uncheck();
     await page.getByTestId('share-link-generate-btn').click();
     const shortId = new URL(await page.getByTestId('share-link-result').inputValue()).pathname.split('/').pop()!;
 
@@ -126,7 +126,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
     const col = page.locator('[data-testid="node-container"]', { has: page.getByTestId('node-Public Collection') });
     await col.hover();
     await col.getByTestId('action-menu-btn').click();
-    await page.getByTestId('action-menu-public-view-link').click();
+    await page.getByTestId('action-menu-share').click();
     await page.getByTestId('share-link-generate-btn').click();
     const link = await page.getByTestId('share-link-result').inputValue();
     const shortId = new URL(link).pathname.split('/').pop()!;
@@ -134,7 +134,9 @@ test.describe('Shared page, viewer fork, fork options', () => {
     const revoke = page.waitForResponse(
       (r) => r.url().includes(`/share/${shortId}`) && r.request().method() === 'DELETE'
     );
-    await page.getByTestId('share-link-revoke-btn').click();
+    await page.getByTestId('share-result-active-links').click();
+    await page.getByTestId('share-link-existing-revoke').click();
+    await page.getByRole('button', { name: 'Revoke link', exact: true }).click();
     expect((await revoke).status()).toBe(200);
 
     const anon = await context.browser()!.newContext();
@@ -157,8 +159,8 @@ test.describe('Shared page, viewer fork, fork options', () => {
     await addViaMenu(page, 'Admin', 'new-request', 'List admins');
 
     await openNodeMenu(page, 'Grouped Collection');
-    await page.getByTestId('action-menu-public-view-link').click();
-    await page.getByTestId('share-link-anyone').check();
+    await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-link-require-code').uncheck();
     await page.getByTestId('share-link-generate-btn').click();
     const shortId = new URL(await page.getByTestId('share-link-result').inputValue()).pathname.split('/').pop()!;
 

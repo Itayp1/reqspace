@@ -36,7 +36,7 @@ describe('ShareLinkModal revoke', () => {
     mocks.delete.mockReset();
   });
 
-  it('deletes the generated share link when Revoke is clicked', async () => {
+  it('has no unconfirmed revoke on the result screen; Active links is one click away', async () => {
     mocks.post.mockResolvedValue({
       data: { url: '/share/abc123', shortId: 'abc123' },
     });
@@ -57,18 +57,17 @@ describe('ShareLinkModal revoke', () => {
       generate.click();
     });
 
-    const revoke = document.body.querySelector('[data-testid="share-link-revoke-btn"]') as HTMLButtonElement;
-    expect(revoke).toBeTruthy();
-
-    await act(async () => {
-      revoke.click();
-    });
-
-    expect(mocks.delete).toHaveBeenCalledWith('/share/abc123');
+    // No one-click destroy next to Done: revoking goes through Active links and its confirm.
     expect(document.body.querySelector('[data-testid="share-link-revoke-btn"]')).toBeNull();
+    expect(mocks.delete).not.toHaveBeenCalled();
+    await act(async () => {
+      (document.body.querySelector('[data-testid="share-result-active-links"]') as HTMLButtonElement).click();
+    });
+    expect(document.body.querySelector('[data-testid="share-link-existing"]')).toBeTruthy();
+    expect(mocks.delete).not.toHaveBeenCalled();
   });
 
-  it('treats a 404 on revoke as done (the link is already gone) and sends the expiry and code choice', async () => {
+  it('sends the expiry and code choice and shows the code once', async () => {
     mocks.post.mockResolvedValue({ data: { url: '/share/gone1', shortId: 'gone1', accessCode: '123456' } });
     mocks.delete.mockRejectedValue({ response: { status: 404, data: { message: 'Link not found' } } });
 
@@ -86,10 +85,6 @@ describe('ShareLinkModal revoke', () => {
     expect(mocks.post).toHaveBeenCalledWith('/share/collection/col-1', { expiresInDays: 30, accessCode: { enabled: true } });
     expect(document.body.querySelector('[data-testid="share-link-code"]')?.textContent).toBe('123456');
 
-    await act(async () => {
-      (document.body.querySelector('[data-testid="share-link-revoke-btn"]') as HTMLButtonElement).click();
-    });
-    expect(mocks.delete).toHaveBeenCalledWith('/share/gone1');
     expect(document.body.querySelector('[data-testid="share-link-revoke-btn"]')).toBeNull();
   });
 });
