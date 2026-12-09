@@ -190,6 +190,7 @@ export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'rep
   const sq = getSequelize();
   try {
    await sq.transaction(async (t: Transaction) => {
+    let keptWs = new Set<string>(); // workspaces that already exist here and stay as they are (keep)
     let tables = Object.fromEntries(TABLES.map(([n]) => [n, [...(dump.tables[n] ?? [])]])) as Record<string, any[]>;
 
     // Certificates: plaintext in the file -> sealed with this server's key.
@@ -229,7 +230,8 @@ export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'rep
           throw new TransferError('Overwriting would leave no active admin account, so nothing was changed.', 409);
         }
       }
-      const existingWs = overwrite ? new Set((await SqlWorkspace.findAll({ attributes: ['id'], where: { id: tables.workspaces.map(w => w.id) }, raw: true, transaction: t }) as any[]).map(w => w.id)) : new Set<string>();
+      const existingWs = new Set((await SqlWorkspace.findAll({ attributes: ['id'], where: { id: tables.workspaces.map(w => w.id) }, raw: true, transaction: t }) as any[]).map(w => w.id));
+      if (!overwrite) keptWs = existingWs;
       if (remap.size > 0) {
         // The same person's personal workspace already exists here; keep the imported one as a normal workspace.
         for (const w of tables.workspaces) if (remap.has(w.ownerId) && w.isPersonal && !existingWs.has(w.id)) { w.isPersonal = false; w.name = `${w.name} (imported)`; }
@@ -264,7 +266,7 @@ export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'rep
       if (opts.mode === 'merge' && !overwrite) skipped[name] = (skipped[name] ?? 0) + Math.max(0, rows.length - n);
     }
     // Members travel as an array on each workspace (a JSON string in files from older versions); they go into workspace_members.
-    await writeManyWorkspaceMembers(new Map(tables.workspaces.map(w => [w.id, w.members])), t);
+    await writeManyWorkspaceMembers(new Map(tables.workspaces.filter(w => !keptWs.has(w.id)).map(w => [w.id, w.members])), t);
    });
   } catch (err) {
     if (err instanceof TransferError) throw err;

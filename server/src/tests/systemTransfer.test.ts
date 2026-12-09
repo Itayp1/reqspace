@@ -103,6 +103,18 @@ describe('system transfer', () => {
     expect(res.overwritten.requests).toBe(1);
   });
 
+  it('merge keep leaves the members of an existing workspace alone; overwrite takes the backup members', async () => {
+    const dump = await buildDump({ includeHistory: false });
+    const w = dump.tables.workspaces.find((x: any) => x.id === ids.ws);
+    w.members = [{ userId: ids.bob, role: 'owner', joinedAt: new Date().toISOString() }, { userId: ids.admin, role: 'viewer', joinedAt: new Date().toISOString() }];
+    const members = async () => (await SqlWorkspaceMember.findAll({ where: { workspaceId: ids.ws }, raw: true }) as any[]).map(r => `${r.userId}:${r.role}`).sort();
+    await applyImport(dump, { mode: 'merge', applyConfig: false, onConflict: 'keep' });
+    expect(await members()).toEqual([`${ids.bob}:owner`]);
+    await applyImport(dump, { mode: 'merge', applyConfig: false, onConflict: 'overwrite' });
+    expect(await members()).toEqual([`${ids.admin}:viewer`, `${ids.bob}:owner`].sort());
+    await writeWorkspaceMembers(ids.ws, [{ userId: ids.bob, role: 'owner' }]); // leave the shared seed as it was
+  });
+
   it('replace restores everything into an emptied database', async () => {
     const file = await encryptDump(await buildDump({ includeHistory: false }), 'pw-12345');
     for (const m of [SqlRequest, SqlFolder, SqlCollection, SqlEnvironment, SqlWorkspace, SqlUser]) await (m as any).destroy({ where: {} });
