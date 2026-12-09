@@ -6,7 +6,7 @@ import { X, Trash2, Plus } from 'lucide-react';
 import { FilePicker } from './FilePicker';
 import { useSettingsStore, isValidProxyUrl } from '../../store/settingsStore';
 import { isExtensionInstalled } from '../../transport';
-import { DEFAULT_SHORTCUTS, validateShortcut, normalizeShortcut } from '../../utils/shortcuts';
+import { DEFAULT_SHORTCUTS, validateShortcut, normalizeShortcut, formatShortcut } from '../../utils/shortcuts';
 import type { ShortcutName } from '../../utils/shortcuts';
 import { useState, useEffect } from 'react';
 import { AccessTokensTab } from './AccessTokensTab';
@@ -25,6 +25,7 @@ function ShortcutField({ name }: { name: ShortcutName }) {
   const saved = settings.shortcuts?.[name] || DEFAULT_SHORTCUTS[name];
   const [draft, setDraft] = useState(saved);
   const [error, setError] = useState<string | null>(null);
+  const [focused, setFocused] = useState(false);
 
   // Keep in sync when the stored value changes elsewhere (e.g. Reset to default).
   useEffect(() => { setDraft(saved); setError(null); }, [saved]);
@@ -40,16 +41,20 @@ function ShortcutField({ name }: { name: ShortcutName }) {
     <div>
       <div className="flex items-center justify-between gap-6">
         <label className="text-sm font-medium block">{SHORTCUT_LABELS[name]}</label>
+        <span className="relative">
         <input
           type="text"
           data-testid={`shortcut-${name}-input`}
           aria-label={SHORTCUT_LABELS[name]}
           aria-invalid={!!error}
           value={draft}
+          onFocus={() => setFocused(true)}
           onChange={(e) => onChange(e.target.value)}
-          onBlur={() => { if (error) { setDraft(saved); setError(null); } }}
-          className={`w-32 p-1 border rounded bg-background text-sm text-center ${error ? 'border-danger' : 'border-border'}`}
+          onBlur={() => { setFocused(false); if (error) { setDraft(saved); setError(null); } }}
+          className={`w-32 p-1 border rounded bg-background text-sm text-center ${error ? 'border-danger' : 'border-border'} ${focused || error ? '' : 'text-transparent'}`}
         />
+          {!focused && !error && <span data-testid={`shortcut-${name}-label`} aria-hidden="true" className="absolute inset-0 flex items-center justify-center text-sm pointer-events-none">{formatShortcut(draft)}</span>}
+        </span>
       </div>
       {error && <p role="alert" data-testid={`shortcut-${name}-error`} className="text-xs text-danger mt-1">{error}</p>}
     </div>
@@ -172,7 +177,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
 
   return (
     <ModalOverlay role="dialog" aria-modal="true" aria-label="Global Settings">
-      <DialogPanel className="w-[500px] h-[min(640px,90vh)] max-w-[95vw]">
+      <DialogPanel className="max-w-[560px] h-[min(640px,90dvh)]">
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <h2 className="text-lg font-bold">Global Settings</h2>
           <button data-testid="global-settings-close-btn" onClick={onClose} disabled={tokenShown} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
@@ -289,7 +294,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
               <ShortcutField name="save" />
               <ShortcutField name="send" />
               <div className="flex items-center justify-between pt-1">
-                <p className="text-xs text-text-muted">e.g. ctrl+k, ctrl+shift+p. Browser-reserved keys (ctrl+t, ctrl+w…) and duplicates are rejected.</p>
+                <p className="text-xs text-text-muted">Click a shortcut and type the new keys, e.g. ctrl+shift+p. Browser-reserved keys and duplicates are rejected.</p>
                 <button
                   type="button"
                   data-testid="shortcuts-reset-btn"

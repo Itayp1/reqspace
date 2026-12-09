@@ -32,6 +32,14 @@ test.describe('request editor UX', () => {
     await expect(page.getByTestId('new-connection-btn')).toHaveText('Connection');
   });
 
+  test('[UI-F01] URL bar icon buttons keep a 16x16 glyph (padding never squashes it)', async ({ page }) => {
+    for (const loc of [page.getByTestId('codegen-btn'), page.getByTestId('load-test-open-btn'), page.locator('button[title="Manage Cookies"]')]) {
+      const box = (await loc.locator('svg').boundingBox())!;
+      expect(Math.round(box.width)).toBe(16);
+      expect(Math.round(box.height)).toBe(16);
+    }
+  });
+
   test('[UI-TAB-FOCUS-CLIP] the focus mark of a request section tab is not cut off by the scrolling tab row', async ({ page }) => {
     expect(page.viewportSize()!.width).toBeGreaterThanOrEqual(1024);
     for (const id of ['req-tab-params', 'req-tab-headers']) {

@@ -139,7 +139,7 @@ test.describe('Global Search', () => {
     await expect(page.getByTestId(`node-${REQUEST}`)).toBeVisible();
 
     // The toolbar button is the other way in, alongside the shortcut.
-    await page.getByLabel('Global search (Ctrl+K)').click();
+    await page.getByLabel(process.platform === 'darwin' ? 'Global search (⌘K)' : 'Global search (Ctrl+K)').click();
     const dialog = page.getByRole('dialog', { name: 'Global search' });
     await expect(dialog).toBeVisible();
 
