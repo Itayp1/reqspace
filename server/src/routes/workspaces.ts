@@ -17,7 +17,7 @@ import { CascadeRepository } from '../repositories/CascadeRepository';
 import { AuditLogRepository, logAudit } from '../repositories/AuditLogRepository';
 import { isValidId } from '../utils/ids';
 import { noteRouteError } from '../utils/errorReporter';
-import { invalidateCache, emitToWorkspace, emitToUser, revokeWorkspaceAccess, dropNonMemberSockets } from '../socketUtils';
+import { invalidateCache, emitToWorkspace, emitToUser, revokeWorkspaceAccess, dropNonMemberSockets, emitWorkspaceDeleted } from '../socketUtils';
 
 const router = Router();
 router.use(authenticate);
@@ -231,12 +231,13 @@ router.delete('/:id', requireWorkspaceRole('owner'), async (req: AuthRequest, re
   // Everything inside goes too: collections, folders, requests, environments,
   // globals, local variables, history, share links. Only the collections used
   // to be removed, which orphaned the rest.
+  const memberIdsBefore = workspace.members.map(m => String(m.userId));
   await CascadeRepository.deleteWorkspaceTree(req.params.id);
   invalidateCache({ cache: 'role', op: 'suffix', key: `:${req.params.id}` });
   logAudit(String(req.user!._id), 'workspace.delete', {
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip, details: { name: workspace.name },
   });
-  emitToWorkspace(req.params.id, 'workspace:deleted', { workspaceId: req.params.id, name: workspace.name });
+  emitWorkspaceDeleted({ id: req.params.id, name: workspace.name, isPublic: workspace.isPublic, memberIds: memberIdsBefore });
   return res.json({ message: 'Workspace deleted' });
 });
 
