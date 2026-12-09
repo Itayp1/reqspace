@@ -153,7 +153,8 @@ describe('TEST-6 Perf Budgets', () => {
     
     expect(res.status).toBe(200);
     // 5 + the one query that reads every listed workspace's members from workspace_members (SCALE-3c). Still not per-workspace.
-    expect(queryCount).toBeLessThanOrEqual(6);
+    // QP-3: a super admin takes the same path as everyone (membership ids, then the workspaces): one query more than the old read-all.
+    expect(queryCount).toBeLessThanOrEqual(7);
   });
 
   it('opens workspace (loads tree) within budget', async () => {
