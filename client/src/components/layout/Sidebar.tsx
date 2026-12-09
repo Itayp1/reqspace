@@ -13,7 +13,7 @@ import { WorkspacePicker } from '../common/WorkspacePicker';
 import { JoinWithLinkModal } from '../workspace/JoinWithLinkModal';
 import { useToastStore } from '../../store/toastStore';
 import { Tabs } from '../ui/Tabs';
-import { Button } from '../ui/Button';
+import { Button, IconButton } from '../ui/Button';
 
 export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { activeWorkspace, workspaces, setActiveWorkspace, user } = useAuthStore();
@@ -36,6 +36,13 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const canImport = !activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || !!user?.isSuperAdmin;
   const canImportRef = useRef(canImport);
   canImportRef.current = canImport;
+
+  // Revealing a node (global search, request breadcrumb) needs the Collections panel.
+  useEffect(() => {
+    const h = () => setActiveTab('collections');
+    window.addEventListener('reveal-in-tree', h);
+    return () => window.removeEventListener('reveal-in-tree', h);
+  }, []);
 
   // The home launchpad's Import button.
   useEffect(() => {
@@ -96,15 +103,16 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-8 w-8 rounded-md object-cover border border-border" />
         </Link>
         <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} current={activeWorkspace} onSelect={setActiveWorkspace} onJoinWithLink={() => setJoiningByLink(true)} onCreate={() => setCreatingWs(true)} />
-        {onCollapse && <button
+        {onCollapse && <IconButton
           data-testid="sidebar-collapse"
-          className="hidden md:block text-text-muted hover:text-text p-1 shrink-0"
+          size="sm"
+          className="max-md:hidden text-text-muted hover:text-text shrink-0"
           title="Close sidebar"
           aria-label="Close sidebar"
           onClick={onCollapse}
         >
           <ChevronsLeft className="w-4 h-4" aria-hidden="true" />
-        </button>}
+        </IconButton>}
       </div>
 
       <div className="p-2 pt-0 border-b border-border flex items-center gap-1">
@@ -112,24 +120,24 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           <Users className="w-4 h-4" aria-hidden="true" /> Share
         </Button>
         <div className="ml-auto flex items-center gap-1">
-        {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <button
+        {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <IconButton
           data-testid="import-btn"
-          className="text-text-muted hover:text-text p-2 rounded hover:bg-hover"
+          className="text-text-muted hover:text-text"
           title="Import"
           aria-label="Import collection"
           onClick={() => setShowImportModal(true)}
         >
           <DownloadCloud className="w-4 h-4" aria-hidden="true" />
-        </button>}
-        <button
+        </IconButton>}
+        <IconButton
           data-testid="workspace-settings-btn"
           onClick={() => openWsModal('general')}
-          className="p-2 rounded hover:bg-hover text-text-muted hover:text-text transition flex-shrink-0"
+          className="text-text-muted hover:text-text shrink-0"
           title="Workspace settings"
           aria-label="Workspace settings"
         >
           <Settings2 className="w-4 h-4" aria-hidden="true" />
-        </button>
+        </IconButton>
         </div>
       </div>
       {creatingWs && (

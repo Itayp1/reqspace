@@ -59,6 +59,10 @@ test('[UI-S1] switching workspace hides the previous workspace\'s tabs and resto
   await expect.poll(() => activeWorkspaceId(page)).toBe(other);
   await expect(tabs).toHaveCount(0);
   await expect(page.getByText('Environment not found')).toHaveCount(0);
+  // [UI-P2] the parked set survives a reload
+  await page.reload();
+  await expect.poll(() => activeWorkspaceId(page)).toBe(other);
+  await expect(tabs).toHaveCount(0);
 
   await page.getByTestId('workspace-select').click();
   await page.getByTestId(`workspace-option-${home}`).click();

@@ -5,6 +5,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
+import { revealState } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore, getLocalProxyConfig } from '../../store/settingsStore';
@@ -148,6 +149,8 @@ function describeNetworkError(url: string, corsBlocked = false): string {
 }
 
 export function UrlBar() {
+  const crumbCollections = useCollectionStore(st => st.collections);
+  const crumbFolders = useCollectionStore(st => st.foldersByCollection);
   const { activeWorkspace } = useAuthStore();
   const {
     activeRequest,
@@ -782,36 +785,50 @@ export function UrlBar() {
   };
 
   const isUnsaved = !activeRequest.collectionId || isDirty;
-  // Collection / folder path above the request name (F06).
-  const crumbs: string[] = [];
+  const crumbs: { id: string; name: string; kind: 'collection' | 'folder' }[] = [];
   if (activeRequest.collectionId) {
-    const cs = useCollectionStore.getState();
-    const col = cs.collections.find(c => c._id === activeRequest.collectionId);
-    if (col) crumbs.push(col.name);
-    const folders = cs.foldersByCollection[activeRequest.collectionId];
+    const col = crumbCollections.find(c => c._id === activeRequest.collectionId);
+    if (col) crumbs.push({ id: col._id, name: col.name, kind: 'collection' });
+    const folders = crumbFolders[activeRequest.collectionId];
     if (Array.isArray(folders)) {
-      const chain: string[] = [];
+      const chain: typeof crumbs = [];
       let fid: string | null | undefined = (activeRequest as any).folderId;
       for (let n = 0; fid && n < 20; n++) {
         const f = folders.find(x => x._id === fid);
         if (!f) break;
-        chain.unshift(f.name);
+        chain.unshift({ id: f._id, name: f.name, kind: 'folder' });
         fid = f.parentFolderId;
       }
       crumbs.push(...chain);
     }
   }
+  // Expands the tree down to the clicked segment and scrolls to it.
+  const revealCrumb = (index: number) => {
+    const target = crumbs[index];
+    useCollectionStore.getState().openCollection(crumbs[0].id);
+    revealState.open = new Set(crumbs.slice(1, index + 1).map(c => c.id));
+    window.dispatchEvent(new Event('reveal-in-tree'));
+    setTimeout(() => document.querySelector(`[data-testid="node-${CSS.escape(target.name)}"]`)?.scrollIntoView({ block: 'nearest' }), 50);
+  };
 
   return (
     <>
       {/* Request Name + Unsaved Indicator */}
       <div className="flex items-center gap-1.5 px-4 pt-2 pb-1 bg-background border-b border-border min-w-0">
         {crumbs.length > 0 && (
-          <span data-testid="request-breadcrumb" className="flex items-center gap-1.5 min-w-0 text-xs text-text-muted">
-            {crumbs.map((c, i) => (
-              <span key={i} className="flex items-center gap-1.5 min-w-0"><span className="truncate max-w-[10rem]">{c}</span><span aria-hidden>/</span></span>
-            ))}
-          </span>
+          <nav aria-label="Breadcrumb" data-testid="request-breadcrumb" className="min-w-0">
+            <ol className="flex items-center gap-1.5 min-w-0 text-sm text-text-muted">
+              {crumbs.map((c, i) => (
+                <li key={c.id} className="flex items-center gap-1.5 min-w-0">
+                  <button type="button" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-primary">{c.name}</button>
+                  <span aria-hidden="true">/</span>
+                </li>
+              ))}
+            </ol>
+          </nav>
+        )}
+        {crumbs.length === 0 && !activeRequest.collectionId && (
+          <span data-testid="request-breadcrumb-draft" className="text-sm text-text-muted shrink-0">Not saved to a collection /</span>
         )}
         {isRenamingTitle ? (
           <input
@@ -827,6 +844,7 @@ export function UrlBar() {
           />
         ) : (
           <span
+            aria-current="page"
             className="text-sm font-medium text-text cursor-pointer hover:text-text select-none max-w-xs truncate"
             onDoubleClick={handleTitleDoubleClick}
             title="Double-click to rename"

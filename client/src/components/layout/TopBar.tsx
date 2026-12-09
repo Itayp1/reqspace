@@ -2,7 +2,7 @@
 import { useLocation } from 'react-router-dom';
 import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal } from 'lucide-react';
 import { Listbox } from '../ui/Listbox';
-import { matchesShortcut, formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
+import { matchesShortcut, formatShortcut, parseShortcut, isMacPlatform, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { useEnvironmentStore, type Environment, type EnvironmentVariable } from '../../store/environmentStore';
 import { useExtensionStore } from '../../store/extensionStore';
 import { useToastStore } from '../../store/toastStore';
@@ -47,6 +47,12 @@ function QuickVarRow({ v, shown, hidden, canWrite, onSave }: {
       ))}
     </div>
   );
+}
+
+function ariaKeys(binding: string): string | undefined {
+  const p = parseShortcut(binding);
+  if (!p) return undefined;
+  return [p.ctrl && (isMacPlatform() ? 'Meta' : 'Control'), p.alt && 'Alt', p.shift && 'Shift', p.key.length === 1 ? p.key.toUpperCase() : p.key].filter(Boolean).join('+');
 }
 
 export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => void; menuOpen?: boolean } = {}) {
@@ -161,6 +167,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
   }, [activeWorkspace, setEnvironments, setGlobalEnvironment, fetchUserProfileVariables, restoreActiveEnvironment]);
 
   const { settings } = useSettingsStore();
+  const searchBinding = settings.shortcuts?.search || DEFAULT_SHORTCUTS.search;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -359,9 +366,9 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         <div className="flex items-center gap-1 shrink-0">
           <button
             className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
-            title={`Global search (${formatShortcut(useSettingsStore.getState().settings.shortcuts?.search || DEFAULT_SHORTCUTS.search)})`}
-            aria-label={`Global search (${formatShortcut(useSettingsStore.getState().settings.shortcuts?.search || DEFAULT_SHORTCUTS.search)})`}
-            aria-keyshortcuts="Control+K"
+            title={`Global search (${formatShortcut(searchBinding)})`}
+            aria-label={`Global search (${formatShortcut(searchBinding)})`}
+            aria-keyshortcuts={ariaKeys(searchBinding)}
             onClick={() => setIsSearchModalOpen(true)}
           >
             <Search className="w-5 h-5" aria-hidden="true" />

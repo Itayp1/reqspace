@@ -106,10 +106,9 @@ export function InviteLinksTab({ workspaceId, confirm }: {
           <span id="invite-link-expiry-label">Valid for</span>
           <Listbox data-testid="invite-link-expiry" aria-label="Valid for" aria-labelledby="invite-link-expiry-label" value={expiry} onChange={setExpiry} options={EXPIRY_OPTIONS} className="h-10" />
         </div>
-        <button data-testid="invite-link-create-btn" type="submit" disabled={creating}
-          className="bg-primary-strong text-white px-4 h-10 rounded hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
+        <Button data-testid="invite-link-create-btn" type="submit" disabled={creating} className="h-10 px-4 text-sm">
           {creating ? 'Creating…' : 'Create Link'}
-        </button>
+        </Button>
       </form>
 
       {url && (
@@ -138,7 +137,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
                 <div className="text-xs text-text-muted" title={new Date(l.expiresAt).toLocaleString()}>Expires {expiresIn(l.expiresAt)} · {l.singleUse ? `${l.useCount}/1` : l.useCount} used</div>
               </div>
               <button data-testid="invite-link-revoke-btn" aria-label={`Revoke ${l.role} link expiring ${expiresIn(l.expiresAt)}`} onClick={() => revoke(l)}
-                className="shrink-0 text-sm text-text-muted hover:text-delete px-2 py-1 rounded focus-visible:ring-2 focus-visible:ring-primary">Revoke</button>
+                className="shrink-0 text-sm text-text-muted hover:text-delete px-3 py-1 min-h-11 rounded focus-visible:ring-2 focus-visible:ring-primary">Revoke</button>
             </li>
           ))}
         </ul>

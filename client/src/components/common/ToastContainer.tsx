@@ -10,7 +10,8 @@ export const ToastContainer: React.FC = () => {
     const check = () => setSheetOpen(!!document.querySelector('[data-modal-overlay][data-sheet]'));
     check();
     const mo = new MutationObserver(check);
-    mo.observe(document.body, { childList: true, subtree: true });
+    // Sheets are portalled straight into <body>, so direct children are enough (no subtree walk on every editor mutation).
+    mo.observe(document.body, { childList: true });
     return () => mo.disconnect();
   }, []);
 
