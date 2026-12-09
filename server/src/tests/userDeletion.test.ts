@@ -2,6 +2,7 @@ import request from 'supertest';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import os from 'os';
+import http from 'http';
 import path from 'path';
 import { sign } from 'jsonwebtoken';
 import { app, _setDbStatusForTest } from '../index';
@@ -17,9 +18,15 @@ import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 // A real file rather than ':memory:', so the delete runs in a real transaction on its own connection.
 const dbPath = path.join(os.tmpdir(), `reqspace-userdel-${randomUUID()}.sqlite`);
 
+// supertest's own ephemeral server listens on the wildcard address, and macOS lets another process's loopback-only
+// listener (Ollama, dev servers, ...) hold the same port: requests then reach that process (404, 401, hang up).
+// Binding to 127.0.0.1 ourselves rules that out.
+const server = http.createServer(app);
+
 let admin: SqlUser;
 
 beforeAll(async () => {
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   _setDbStatusForTest('ok');
   initSequelize({ type: 'sqlite', storagePath: dbPath });
   initSqlModels();
@@ -29,6 +36,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await new Promise(resolve => server.close(resolve));
   await getSequelize().close();
   for (const suffix of ['', '-wal', '-shm']) fs.rmSync(dbPath + suffix, { force: true });
 });
@@ -67,9 +75,9 @@ async function addContent(ws: SqlWorkspace, by: SqlUser, roles: unknown[] = []) 
 const addHistory = (u: SqlUser, ws: SqlWorkspace, bytes = 100) =>
   SqlHistory.create({ userId: u.id, workspaceId: ws.id, method: 'GET', url: 'http://x', responseSizeBytes: bytes });
 
-const preview = (u: SqlUser, as: SqlUser = admin) => request(app).get(`/api/admin/users/${u.id}/deletion-preview`).set('Cookie', cookie(as));
+const preview = (u: SqlUser, as: SqlUser = admin) => request(server).get(`/api/admin/users/${u.id}/deletion-preview`).set('Cookie', cookie(as));
 const del = (u: SqlUser, body?: object, as: SqlUser = admin) => {
-  const r = request(app).delete(`/api/admin/users/${u.id}`).set('Cookie', cookie(as));
+  const r = request(server).delete(`/api/admin/users/${u.id}`).set('Cookie', cookie(as));
   return body ? r.send(body) : r;
 };
 const members = async (id: string) => (await readWorkspaceMembers([id])).get(id)!;
@@ -134,7 +142,7 @@ describe('deletion preview', () => {
     expect((await del(admin, undefined, u)).status).toBe(403);
     expect((await preview(admin)).status).toBe(400);
     expect((await del(admin)).status).toBe(400);
-    expect((await request(app).get(`/api/admin/users/${randomUUID()}/deletion-preview`).set('Cookie', cookie(admin))).status).toBe(404);
+    expect((await request(server).get(`/api/admin/users/${randomUUID()}/deletion-preview`).set('Cookie', cookie(admin))).status).toBe(404);
   });
 });
 
@@ -223,7 +231,7 @@ describe('deleting a user', () => {
     await SqlWorkspaceInvite.create({ workspaceId: foreign.id, email: u.email, role: 'editor', invitedBy: stranger.id });
 
     // Warm the viewer's cached role: the promotion has to be visible immediately.
-    expect((await request(app).put(`/api/workspaces/${shared.id}`).set('Cookie', cookie(viewer)).send({ name: 'x' })).status).toBe(403);
+    expect((await request(server).put(`/api/workspaces/${shared.id}`).set('Cookie', cookie(viewer)).send({ name: 'x' })).status).toBe(403);
 
     const res = await del(u, { transferWorkspaceIds: [keep.id], deleteWorkspaceIds: [drop.id] });
     expect(res.status).toBe(200);
@@ -251,15 +259,15 @@ describe('deleting a user', () => {
     expect(await SqlHistory.count({ where: { userId: u.id } })).toBe(0);
     expect(await SqlHistory.count({ where: { workspaceId: shared.id, userId: viewer.id } })).toBe(1);
     const asViewer = (r: request.Test) => r.set('Cookie', cookie(viewer));
-    expect((await asViewer(request(app).put(`/api/workspaces/${shared.id}`)).send({ name: 'Mine now' })).status).toBe(200);
+    expect((await asViewer(request(server).put(`/api/workspaces/${shared.id}`)).send({ name: 'Mine now' })).status).toBe(200);
     // The old collection-level "viewer" restriction on the new owner is gone.
-    expect((await asViewer(request(app).put(`/api/collections/${s.sharedContent.col.id}`)).send({ name: 'Renamed' })).status).toBe(200);
-    expect((await asViewer(request(app).delete('/api/share/sharedlink0000000001'))).status).toBe(200);
+    expect((await asViewer(request(server).put(`/api/collections/${s.sharedContent.col.id}`)).send({ name: 'Renamed' })).status).toBe(200);
+    expect((await asViewer(request(server).delete('/api/share/sharedlink0000000001'))).status).toBe(200);
     expect((await SqlWorkspaceInviteLink.findByPk(inviteLink.id))!.revokedAt).not.toBeNull();
 
     expect(await members(foreign.id)).toEqual([expect.objectContaining({ userId: stranger.id, role: 'owner' })]);
     expect(await SqlWorkspaceInvite.count({ where: { email: u.email } })).toBe(0);
-    expect((await request(app).get('/api/auth/me').set('Cookie', cookie(u))).status).toBe(401);
+    expect((await request(server).get('/api/auth/me').set('Cookie', cookie(u))).status).toBe(401);
 
     const audit = await SqlAuditLog.findOne({ where: { action: 'admin.user.delete', targetId: u.id } });
     const details = JSON.parse(audit!.details!);
