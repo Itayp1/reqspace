@@ -150,7 +150,10 @@ export default defineConfig({
     {
       command: `pnpm --dir client run dev --port ${CLIENT_PORT} --strictPort`,
       url: CLIENT_BASE,
-      env: { REQSPACE_PROXY_TARGET: API_BASE },
+      // Own Vite cache per client port: Vite 8 keeps a one-dev-server-per-project lock in its cache dir, and a
+      // shared cache (worktrees symlink node_modules) let parallel runs re-optimise deps under each other
+      // ("Failed to fetch dynamically imported module"). A per-port dir keeps parallel stacks apart.
+      env: { REQSPACE_PROXY_TARGET: API_BASE, VITE_CACHE_DIR: path.join(os.tmpdir(), `reqspace-vite-${CLIENT_PORT}`) },
       reuseExistingServer: !!process.env.CI,
       timeout: 180_000, // several parallel world stacks boot at once (scripts/run-e2e-worlds.js)
     }
