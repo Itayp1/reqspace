@@ -153,6 +153,89 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(body.message).toContain('20');
   });
 
+  test('[SHARE-public] the public view carries variables, usedVariables, body, params and placeholder-only auth, with no-store headers', async () => {
+    const u = await newUser('shp1');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared', [
+      {
+        name: 'Login', method: 'POST', url: '{{baseUrl}}/login?phone={{phone}}&api_key=LITERALKEY',
+        params: [{ key: 'phone', value: '{{phone}}', enabled: true }, { key: 'api_key', value: 'LITERALKEY', enabled: true }],
+        headers: [
+          { key: 'Authorization', value: 'Bearer {{token}}', enabled: true },
+          { key: 'X-Api-Key', value: 'LITERALHEADER', enabled: true },
+          { key: 'X-Trace', value: 'trace-1', enabled: true },
+        ],
+        auth: { type: 'bearer', bearer: { token: '{{token}}' } },
+        body: { mode: 'raw', rawLanguage: 'json', raw: '{"phone":"{{phone}}","password":"{{password}}","secret":"LITERALBODY","note":"hi"}' },
+        preRequestScript: 'console.log("SCRIPTSECRET")',
+      },
+      { name: 'Basic', url: '{{baseUrl}}/b', auth: { type: 'basic', basic: { username: 'bob', password: 'LITERALPW' } } },
+    ]);
+    const env = idOf(await (await u.ctx.post(`/api/workspaces/${u.wsId}/environments`, { data: { name: 'QA', variables: [
+      { key: 'baseUrl', value: 'https://qa.example.test', type: 'default', enabled: true },
+      { key: 'token', value: 'TOKENVALUE', type: 'secret', enabled: true },
+    ] } })).json());
+    const created = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, variables: {
+      mode: 'environment', environmentId: env, allowSecretKeys: ['token'],
+      items: [{ key: 'baseUrl' }, { key: 'token' }, { key: 'phone' }, { key: 'password', prompt: true }],
+    } } })).json();
+
+    const anon = await newCtx();
+    const res = await anon.get(`/api/share/${created.shortId}`);
+    expect(res.status()).toBe(200);
+    expect(res.headers()['cache-control']).toContain('no-store');
+    expect(res.headers()['referrer-policy']).toBe('no-referrer');
+    expect(res.headers()['x-robots-tag']).toContain('noindex');
+    const body = await res.json();
+    expect(body.variables).toEqual([
+      { key: 'baseUrl', value: 'https://qa.example.test', secret: false },
+      { key: 'token', value: 'TOKENVALUE', secret: true },
+      { key: 'phone', value: null, secret: false },
+      { key: 'password', value: null, secret: false },
+    ]);
+    expect(body.usedVariables).toEqual(['baseUrl', 'password', 'phone', 'token']);
+    const login = body.requests.find((r: any) => r.name === 'Login');
+    expect(login.headers.map((h: any) => h.key).sort()).toEqual(['Authorization', 'X-Trace']);
+    expect(login.auth).toEqual({ type: 'bearer', bearer: { token: '{{token}}' } });
+    expect(login.params.find((p: any) => p.key === 'phone').value).toBe('{{phone}}');
+    expect(login.params.find((p: any) => p.key === 'api_key').value).toBe('');
+    expect(JSON.parse(login.body.raw)).toEqual({ phone: '{{phone}}', password: '{{password}}', secret: '', note: 'hi' });
+    expect(body.requests.find((r: any) => r.name === 'Basic').auth).toEqual({ type: 'basic' });
+    const text = JSON.stringify(body);
+    for (const leaked of ['LITERALKEY', 'LITERALHEADER', 'LITERALBODY', 'LITERALPW', 'SCRIPTSECRET']) expect(text, leaked).not.toContain(leaked);
+
+    // A link with no variables still answers, with empty lists.
+    const plain = await (await anon.get(`/api/share/${await share(u.ctx, colId)}`)).json();
+    expect(plain.variables).toEqual([]);
+  });
+
+  test('[SHARE-public] expired, unknown and creator-lost-access links all answer the same 404', async () => {
+    const owner = await newUser('shp2o');
+    const editor = await newUser('shp2e');
+    const wsId = await makeWorkspace(owner.ctx);
+    expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: editor.email, role: 'editor' } })).status()).toBe(201);
+    await editor.ctx.get('/api/workspaces');
+    const { colId } = await mkCollection(owner.ctx, wsId, 'Shared', [{ name: 'S', url: 'http://x.test' }]);
+    const anon = await newCtx();
+    const gone = await (await anon.get('/api/share/aaaaaaaaaaaaaaaaaaaa')).json();
+
+    // The editor's link works, then stops when the editor is demoted to viewer; the owner's own link is unaffected.
+    const byEditor = await share(editor.ctx, colId);
+    const byOwner = await share(owner.ctx, colId);
+    expect((await anon.get(`/api/share/${byEditor}`)).status()).toBe(200);
+    expect((await owner.ctx.put(`/api/workspaces/${wsId}/members/${editor.id}`, { data: { role: 'viewer' } })).ok()).toBeTruthy();
+    const demoted = await anon.get(`/api/share/${byEditor}`);
+    expect(demoted.status()).toBe(404);
+    expect(await demoted.json()).toEqual(gone);
+    expect((await anon.get(`/api/share/${byOwner}`)).status()).toBe(200);
+
+    // Promoted again the link works (nothing was deleted); removed from the workspace it is gone again.
+    expect((await owner.ctx.put(`/api/workspaces/${wsId}/members/${editor.id}`, { data: { role: 'editor' } })).ok()).toBeTruthy();
+    expect((await anon.get(`/api/share/${byEditor}`)).status()).toBe(200);
+    expect((await owner.ctx.delete(`/api/workspaces/${wsId}/members/${editor.id}`)).ok()).toBeTruthy();
+    expect((await anon.get(`/api/share/${byEditor}`)).status()).toBe(404);
+    expect((await owner.ctx.post(`/api/share/${byEditor}/fork`, { data: { workspaceId: wsId } })).status()).toBe(404);
+  });
+
   test('[SEC-SHARE2] share ids are long and unguessable (120 bits); short legacy ids are not served', async () => {
     const u = await newUser('sh2');
     const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared');
