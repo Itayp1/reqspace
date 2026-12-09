@@ -67,4 +67,29 @@ describe('ShareLinkModal revoke', () => {
     expect(mocks.delete).toHaveBeenCalledWith('/share/abc123');
     expect(document.body.querySelector('[data-testid="share-link-revoke-btn"]')).toBeNull();
   });
+
+  it('treats a 404 on revoke as done (the link is already gone) and sends the expiry and code choice', async () => {
+    mocks.post.mockResolvedValue({ data: { url: '/share/gone1', shortId: 'gone1', accessCode: '123456' } });
+    mocks.delete.mockRejectedValue({ response: { status: 404, data: { message: 'Link not found' } } });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" onClose={() => {}} />);
+    });
+
+    (document.body.querySelector('[data-testid="share-expiry-30"]') as HTMLInputElement).click();
+    await act(async () => {
+      (document.body.querySelector('[data-testid="share-link-generate-btn"]') as HTMLButtonElement).click();
+    });
+    expect(mocks.post).toHaveBeenCalledWith('/share/collection/col-1', { expiresInDays: 30, accessCode: { enabled: true } });
+    expect(document.body.querySelector('[data-testid="share-link-code"]')?.textContent).toBe('123456');
+
+    await act(async () => {
+      (document.body.querySelector('[data-testid="share-link-revoke-btn"]') as HTMLButtonElement).click();
+    });
+    expect(mocks.delete).toHaveBeenCalledWith('/share/gone1');
+    expect(document.body.querySelector('[data-testid="share-link-revoke-btn"]')).toBeNull();
+  });
 });

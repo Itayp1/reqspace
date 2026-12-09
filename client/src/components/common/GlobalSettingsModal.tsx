@@ -4,6 +4,7 @@ import { useEscape } from '../../hooks/useEscape';
 import { ModalOverlay } from './ModalOverlay';
 import { X, Trash2, Plus } from 'lucide-react';
 import { FilePicker } from './FilePicker';
+import { MySharedLinksTab } from '../workspace/MySharedLinksTab';
 import { useSettingsStore, isValidProxyUrl } from '../../store/settingsStore';
 import { isExtensionInstalled } from '../../transport';
 import { DEFAULT_SHORTCUTS, validateShortcut, normalizeShortcut, formatShortcut } from '../../utils/shortcuts';
@@ -171,8 +172,10 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
   const { settings, updateSettings } = useSettingsStore();
   // Super admins can't use access tokens (server rejects them), so they get no tab.
   const canUseTokens = !useAuthStore(state => state.user?.isSuperAdmin);
-  const [tab, setTab] = useState<'general' | 'tokens'>('general');
-  const tabs = (canUseTokens ? ['general', 'tokens'] : ['general']) as Array<'general' | 'tokens'>;
+  type SettingsTab = 'general' | 'tokens' | 'shared';
+  const [tab, setTab] = useState<SettingsTab>('general');
+  const tabs: SettingsTab[] = canUseTokens ? ['general', 'tokens', 'shared'] : ['general', 'shared'];
+  const TAB_LABEL: Record<SettingsTab, string> = { general: 'General', tokens: 'Access tokens', shared: 'My shared links' };
   const proxyUrlInvalid = settings.proxyEnabled && !isValidProxyUrl(settings.proxyUrl || '');
 
   return (
@@ -183,9 +186,13 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
           <button data-testid="global-settings-close-btn" onClick={onClose} disabled={tokenShown} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
 
-        {canUseTokens && (
-          <Tabs ariaLabel="Settings sections" value={tab} onChange={(id) => setTab(id as 'general' | 'tokens')} className="px-4"
-            items={tabs.map(t => ({ id: t, domId: `settings-tab-${t}`, controls: `settings-panel-${t}`, testId: `settings-tab-${t}`, label: t === 'general' ? 'General' : 'Access tokens', disabled: tokenShown && tab !== t }))} />
+        <Tabs ariaLabel="Settings sections" value={tab} onChange={(id) => setTab(id as SettingsTab)} className="px-4"
+          items={tabs.map(t => ({ id: t, domId: `settings-tab-${t}`, controls: `settings-panel-${t}`, testId: `settings-tab-${t}`, label: TAB_LABEL[t], disabled: tokenShown && tab !== t }))} />
+
+        {tab === 'shared' && (
+          <div role="tabpanel" id="settings-panel-shared" aria-labelledby="settings-tab-shared" className="flex-1 overflow-y-auto p-6">
+            <MySharedLinksTab />
+          </div>
         )}
 
         {canUseTokens && tab === 'tokens' && (
@@ -194,8 +201,8 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
           </div>
         )}
 
-        {(!canUseTokens || tab === 'general') && (
-        <div role={canUseTokens ? 'tabpanel' : undefined} id="settings-panel-general" aria-labelledby={canUseTokens ? 'settings-tab-general' : undefined} className="flex-1 overflow-y-auto p-6 space-y-6">
+        {tab === 'general' && (
+        <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" className="flex-1 overflow-y-auto p-6 space-y-6">
           <p className="text-xs text-text-muted -mt-2">Changes are saved automatically.</p>
           
           <div>
