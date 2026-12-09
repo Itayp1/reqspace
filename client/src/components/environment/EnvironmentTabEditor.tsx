@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
+import { Button } from '../ui/Button';
 import { Lock, Unlock, Eye, EyeOff, Trash2, Download, Save, Plus } from 'lucide-react';
 import { useToastStore } from '../../store/toastStore';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
@@ -156,7 +157,12 @@ export function EnvironmentTabEditor() {
 
   useSaveShortcut(handleSave);
 
-  if (!env) return <div className="p-4 text-text-muted">Environment not found</div>;
+  if (!env) return (
+    <div className="p-4 flex flex-col items-start gap-3 text-text-muted" data-testid="env-not-found">
+      <span>This environment is not available in this workspace.</span>
+      <Button variant="secondary" data-testid="env-not-found-close" onClick={() => useRequestStore.getState().closeEnvironmentTab(activeRequest?.environmentId || '')}>Close tab</Button>
+    </div>
+  );
 
   return (
     <div className="flex-1 flex flex-col p-4 bg-background min-h-0">
