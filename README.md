@@ -90,14 +90,14 @@ Open **Share** next to the workspace name to invite people and see the members (
 | Invite and remove members, change roles, create invite links | No | No | Yes |
 | Rename, make public, duplicate or delete the workspace | No | No | Yes |
 
-A workspace always keeps at least one owner. In a public workspace every signed-in user who is not a member acts as a viewer. A super admin can do everything in every workspace. A personal workspace cannot be deleted.
+A workspace always keeps at least one owner. In a public workspace every signed-in user who is not a member acts as a viewer. A super admin can do everything in every workspace; their workspace switcher lists only the workspaces they are a member of, and every other workspace is opened from Admin → Workspaces with **Open**. A personal workspace cannot be deleted.
 
 ### Admin dashboard
 
 Super admins open the Admin Dashboard with tabs for Users, Workspaces, Logs, Errors, Settings and Server.
 
 - **Users:** add a user, promote or revoke admin, suspend, delete (with a preview of what is removed) and force a password change.
-- **Workspaces and Logs:** every workspace, and the audit log of system-wide changes.
+- **Workspaces and Logs:** every workspace on the server, with its owner, members, number of collections and requests and an approximate storage size; **Open** switches the app to a workspace (also one the super admin is not a member of) and **Manage Permissions** edits its members. Logs is the audit log of system-wide changes.
 - **Errors:** the error log groups repeated errors by fingerprint and purges entries after 30 days.
 - **Settings:** OAuth providers (each can use its own outbound proxy for the sign-in calls), SMTP with a Test button, email sign-up and allowed email domains, session length (token lifetime in days and the refresh window), disabling super-admin password login, history limits, and the Server & Security card. The admin proxy setting is stored server-side and does not route the requests you send from the app.
 - **Email sign-up:** with SMTP enabled, people can register with their email address and receive a sign-up link. The link uses `PUBLIC_URL`; allowed email domains restrict who may register (empty means any domain).
@@ -192,7 +192,7 @@ curl http://localhost:3005/api/health
 
 Open http://localhost:3005 and create the admin account on the first screen. `npm start` runs from `server/`, so it reads `server/.env`; variables already in the process environment (shell, pm2, systemd) win over the file. The file is optional if you set the variables another way. `npm run setup` may print two harmless warnings about the `.npmrc` keys `node-linker` and `minimum-release-age`. A C/C++ toolchain is needed only if `sqlite3` has no prebuilt binary for your platform.
 
-Without `DB_STORAGE_PATH`, the SQLite file is created silently at `%APPDATA%\reqspace\data.sqlite` (Windows), `~/Library/Application Support/reqspace/data.sqlite` (macOS) or `~/.config/reqspace/data.sqlite` (Linux). Do not copy `server/.env.example` unchanged: its `DB_STORAGE_PATH=/data/...` is meant for Docker.
+Without `DB_STORAGE_PATH`, the SQLite file is created silently at `%APPDATA%\reqspace\data.sqlite` (Windows), `~/Library/Application Support/reqspace/data.sqlite` (macOS) or `~/.config/reqspace/data.sqlite` (Linux). Do not copy `server/.env.example` unchanged: its `DB_STORAGE_PATH=/data/...` is meant for Docker. SQLite runs in WAL mode, so two more files, `<database file>-wal` and `<database file>-shm`, sit next to the database file while the server runs (in Docker they are in the same volume). They are part of the database.
 
 To keep it running under pm2: `pm2 start dist/index.js --name reqspace --cwd server` from the repository root. To update: `git pull && npm run setup`, then restart. The Electron desktop app is `npm run start:desktop`.
 
@@ -206,7 +206,7 @@ Open the server by its address from another machine (`http://<server-ip>:3005`) 
 
 ### Upgrading
 
-1. **Back up first.** Copy the SQLite file (or dump PostgreSQL/MySQL) while the server is stopped, or make a full-system export in Admin → Settings. Keep `JWT_SECRET` and `CERT_ENCRYPTION_KEY` with the backup.
+1. **Back up first.** Copy the SQLite file, together with its `-wal` and `-shm` files if they are there, while the server is stopped (a copy of the one file from a running server can miss recent changes), or dump PostgreSQL/MySQL, or make a full-system export in Admin → Settings. Keep `JWT_SECRET` and `CERT_ENCRYPTION_KEY` with the backup.
 2. **Start the new version.** Docker: pull the newer tag and recreate the container with the same env file and volume. Node.js: `git pull && npm run setup`, then restart.
 3. **The database upgrades itself at startup.** The server runs the pending migrations before it accepts requests and logs `DB migrations up to date`. There is no separate migration command. For example, an older database that kept workspace members inside the `workspaces` table is moved to the `workspace_members` table on the first start of a newer version.
 
