@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { useScrollFade } from '../common/useScrollFade';
 
@@ -30,6 +31,10 @@ interface TabsProps {
 export function Tabs({ items, value, onChange, ariaLabel, className = '', triggerClassName = '' }: TabsProps) {
   const fade = useScrollFade();
   const visible = items.filter(i => !i.hidden);
+  // keep the selected tab visible when the strip scrolls (narrow screens)
+  useEffect(() => {
+    (fade.ref.current?.querySelector('[aria-selected="true"]') as HTMLElement | null)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [value]);
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const dir = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     if (!dir) return;

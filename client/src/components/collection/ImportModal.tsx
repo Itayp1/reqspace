@@ -423,8 +423,8 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
   const labelClass = 'text-xs font-medium text-text mb-1.5';
   // Icons show the input type: upload, pasted spec, shell command, HTTP text, SOAP document.
   const tabs = [
-    { id: 'file', label: 'Collection / Spec File', Icon: FileUp },
-    { id: 'openapi', label: 'OpenAPI / Swagger', Icon: Braces },
+    { id: 'file', label: 'File', Icon: FileUp },
+    { id: 'openapi', label: 'OpenAPI', Icon: Braces },
     { id: 'curl', label: 'cURL', Icon: Terminal },
     { id: 'raw', label: 'Raw HTTP', Icon: FileText },
     { id: 'wsdl', label: 'WSDL (SOAP)', Icon: FileCode },

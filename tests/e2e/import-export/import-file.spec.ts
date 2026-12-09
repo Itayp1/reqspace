@@ -339,6 +339,25 @@ paths:
     await expect(page.getByTestId('import-wsdl-text')).toBeVisible();
     await expect(page.getByTestId('import-wsdl-file')).toBeAttached();
   });
+
+  test('[IMPORT-TABS-CLIP] Import tab strip fits the dialog; selected last tab scrolls into view when narrow', async ({ page }) => {
+    const u = await newUser('itc');
+    await loginUi(page, u.email);
+    await page.getByTestId('import-btn').click();
+    const strip = page.getByRole('tablist', { name: 'Import source' });
+    const m = await strip.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, right: el.getBoundingClientRect().right }));
+    expect(m.sw, 'tab strip must not overflow').toBeLessThanOrEqual(m.cw);
+    const wsdl = (await page.getByTestId('import-tab-wsdl').boundingBox())!;
+    expect(wsdl.x + wsdl.width).toBeLessThanOrEqual(m.right + 0.5);
+
+    await page.setViewportSize({ width: 360, height: 700 });
+    await page.getByTestId('import-tab-wsdl').click();
+    await expect.poll(async () => {
+      const b = (await page.getByTestId('import-tab-wsdl').boundingBox())!;
+      const r = await strip.evaluate((el) => el.getBoundingClientRect().right);
+      return b.x + b.width <= r + 0.5;
+    }).toBe(true);
+  });
 });
 
 // ── SEC10 (moved from sec-sec10.spec.ts) ──
