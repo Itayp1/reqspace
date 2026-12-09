@@ -45,7 +45,7 @@ export function ExtensionDownloadModal() {
             </div>
             <div>
               <h2 id="ext-modal-title" className="text-base font-semibold text-text">
-                Install Reqspace Extension
+                Install reqSpace Extension
               </h2>
               <p className="text-xs text-text-muted mt-0.5">Required to bypass CORS restrictions</p>
             </div>
@@ -65,7 +65,7 @@ export function ExtensionDownloadModal() {
           {/* Explanation */}
           <p className="text-sm text-text-muted leading-relaxed">
             Your browser's CORS policy blocks direct requests to external APIs.
-            The <span className="text-text font-semibold">Reqspace Transport</span> extension
+            The <span className="text-text font-semibold">reqSpace Transport</span> extension
             routes requests through its service worker, bypassing this restriction securely.
           </p>
 
@@ -120,7 +120,7 @@ export function ExtensionDownloadModal() {
             <p className="text-xs font-semibold text-text-muted uppercase tracking-widest">Step 2: Allow this site</p>
             <p className="text-sm text-text-muted">After installing, or if it is already installed:</p>
             {[
-              { n: '1', text: 'Click the puzzle icon in the browser toolbar, then Reqspace Transport.' },
+              { n: '1', text: 'Click the puzzle icon in the browser toolbar, then reqSpace Transport.' },
               { n: '2', text: <>Press <span className="font-semibold">Add</span>. This site's address is prefilled:<code className="block mt-1 text-text bg-border px-1.5 py-0.5 rounded text-2xs break-all">{window.location.origin}</code></> },
             ].map(({ n, text }) => (
               <div key={n} className="flex items-start gap-3">

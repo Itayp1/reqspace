@@ -27,7 +27,7 @@ function notAllowed() {
 
 async function addOrigin() {
   const origin = window.location.origin;
-  if (!confirm(`Reqspace Transport: allow ${origin} to send requests through this extension?`)) return;
+  if (!confirm(`reqSpace Transport: allow ${origin} to send requests through this extension?`)) return;
   const { originAllowlist } = await chrome.storage.local.get({ originAllowlist: DEFAULT_ALLOWLIST });
   await chrome.storage.local.set({ originAllowlist: [...new Set([...originAllowlist, origin])] });
   pong();

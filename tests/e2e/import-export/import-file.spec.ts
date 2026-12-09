@@ -64,7 +64,7 @@ test.describe('Import', () => {
     await page.getByTestId('import-file-input').setInputFiles({
       name: 'pets.postman_collection.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(POSTMAN)),
     });
-    await expect(page.getByTestId('import-detected-format')).toHaveText('Reqspace collection');
+    await expect(page.getByTestId('import-detected-format')).toHaveText('reqSpace collection');
     await page.getByTestId('import-submit').click();
     await expectToast(page, 'success', 'Imported 3 request(s) in 2 folder(s)');
 
@@ -175,7 +175,7 @@ test.describe('Import', () => {
     await page.getByTestId('import-file-input').setInputFiles({
       name: 'env.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(exported)),
     });
-    await expect(page.getByTestId('import-detected-format')).toHaveText('Reqspace environment');
+    await expect(page.getByTestId('import-detected-format')).toHaveText('reqSpace environment');
     await page.getByTestId('import-submit').click();
     // Imported as a second environment, opened in its own tab with the variable.
     await expect(page.getByTestId('env-node-Exported Env')).toHaveCount(2);
@@ -191,7 +191,7 @@ test.describe('Import', () => {
       return d;
     }, JSON.stringify(env));
     await page.dispatchEvent('main', 'drop', { dataTransfer: dt });
-    await expect(page.getByTestId('import-detected-format')).toHaveText('Reqspace environment');
+    await expect(page.getByTestId('import-detected-format')).toHaveText('reqSpace environment');
     await page.getByTestId('import-submit').click();
     await page.getByTestId('tab-environments').click();
     await expect(page.getByTestId('env-node-Dropped Env')).toHaveCount(1);

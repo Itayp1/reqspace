@@ -2,6 +2,7 @@ import { Tabs } from '../ui/Tabs';
 import { queryJsonPath, isMultiPath } from '../../utils/jsonPath';
 import { useMonacoTheme } from '../../utils/useMonacoTheme';
 import React, { useState, useMemo, useEffect, useReducer } from 'react';
+import { formatShortcut } from '../../utils/shortcuts';
 import { MAX_RESPONSE_BYTES } from '../../transport/browser';
 import { useRequestStore } from '../../store/requestStore';
 import { useCookieStore } from '../../store/cookieStore';
@@ -241,17 +242,14 @@ export const ResponseViewer: React.FC = () => {
   }
 
   if (!activeResponse) {
-    // Matches how the shortcut is matched: ctrl also means Cmd, so show ⌘ on macOS.
-    const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-    const keys = (useSettingsStore.getState().settings.shortcuts?.send || 'ctrl+enter').split('+')
-      .map((k) => (/^(ctrl|meta|cmd)$/i.test(k) ? (isMac ? '⌘' : 'Ctrl') : k.charAt(0).toUpperCase() + k.slice(1)));
+    const sendKeys = formatShortcut(useSettingsStore.getState().settings.shortcuts?.send || 'ctrl+enter');
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-1 bg-background h-full">
         {activeRequest && (
           <>
             <p className="text-text-muted text-sm">Hit Send to get a response</p>
             <p className="text-text-muted text-xs">
-              {keys.map((k, i) => <React.Fragment key={i}>{i > 0 && '+'}<kbd className="font-mono">{k}</kbd></React.Fragment>)} sends from anywhere in the request
+              <kbd className="font-mono">{sendKeys}</kbd> sends from anywhere in the request
             </p>
           </>
         )}
@@ -387,7 +385,7 @@ export const ResponseViewer: React.FC = () => {
                     <>
                       <p className="text-sm mb-4">
                         The response is <strong>{oversized.sizeKnown ? formatSize(size || 0) : `over ${formatSize(MAX_RESPONSE_BYTES)}`}</strong>,
-                        more than the {formatSize(MAX_RESPONSE_BYTES)} Reqspace loads, so it is not shown.
+                        more than the {formatSize(MAX_RESPONSE_BYTES)} reqSpace loads, so it is not shown.
                         {oversized.canSaveToFile ? ' Save it straight to disk, or discard it.' : ' This browser cannot stream it to disk (use Chrome, Edge or the Desktop App); you can discard it.'}
                       </p>
                       <div className="flex flex-wrap items-center justify-center gap-2">

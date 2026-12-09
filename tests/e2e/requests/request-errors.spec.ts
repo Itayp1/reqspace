@@ -39,7 +39,7 @@ test('[CORS] a request blocked by CORS says so and points to the extension', asy
     await expect(body).toContainText('Blocked by CORS');
     await expect(body).toContainText("Extension not installed");
     // The install dialog opens by itself, with the two steps: install, then allow this site.
-    const dialog = page.getByRole('dialog', { name: /Install Reqspace Extension/ });
+    const dialog = page.getByRole('dialog', { name: /Install reqSpace Extension/ });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('Allow this site');
   } finally { srv.close(); }

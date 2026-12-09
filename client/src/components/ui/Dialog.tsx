@@ -3,6 +3,7 @@ import type { HTMLAttributes } from 'react';
 /**
  * The shared modal card (put it inside <ModalOverlay>): raised surface with a hairline border in dark
  * mode, soft shadow, rounded-xl, and full width on phones.
+ * Width: pass `max-w-*`, never `w-*` (the base is `w-full`, which would win).
  */
 export function DialogPanel({ className = '', ...rest }: HTMLAttributes<HTMLDivElement>) {
   return (

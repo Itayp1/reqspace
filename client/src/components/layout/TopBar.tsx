@@ -2,7 +2,7 @@
 import { useLocation } from 'react-router-dom';
 import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal } from 'lucide-react';
 import { Listbox } from '../ui/Listbox';
-import { matchesShortcut } from '../../utils/shortcuts';
+import { matchesShortcut, formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { useEnvironmentStore, type Environment, type EnvironmentVariable } from '../../store/environmentStore';
 import { useExtensionStore } from '../../store/extensionStore';
 import { useToastStore } from '../../store/toastStore';
@@ -359,8 +359,8 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         <div className="flex items-center gap-1 shrink-0">
           <button
             className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
-            title="Global search (Ctrl+K)"
-            aria-label="Global search (Ctrl+K)"
+            title={`Global search (${formatShortcut(useSettingsStore.getState().settings.shortcuts?.search || DEFAULT_SHORTCUTS.search)})`}
+            aria-label={`Global search (${formatShortcut(useSettingsStore.getState().settings.shortcuts?.search || DEFAULT_SHORTCUTS.search)})`}
             aria-keyshortcuts="Control+K"
             onClick={() => setIsSearchModalOpen(true)}
           >

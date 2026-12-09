@@ -1,6 +1,7 @@
 import { useState, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
-import { X } from 'lucide-react';
+import { X, ArrowRight } from 'lucide-react';
+import { Button } from '../ui/Button';
 import { useEscape } from '../../hooks/useEscape';
 import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
@@ -34,11 +35,17 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
     return null;
   };
 
-  // Names that another (inactive) environment already defines: offer to switch to it instead of creating them.
-  const inOtherEnv = missing.flatMap(m => {
-    const e = environments.find(x => x._id !== activeEnvironmentId && x.variables?.some((v: any) => v.key === m.name));
-    return e ? [{ name: m.name, env: e }] : [];
-  });
+  // Other (inactive) environments ranked by how many of the missing variables they define (ties keep sidebar order).
+  const ranked = environments
+    .filter(e => e._id !== activeEnvironmentId)
+    .map(e => ({ env: e, names: missing.map(m => m.name).filter(n => e.variables?.some((v: any) => v.key === n && v.enabled !== false)) }))
+    .filter(x => x.names.length > 0)
+    .sort((x, y) => y.names.length - x.names.length);
+  const best = ranked[0];
+  const others = ranked.slice(1);
+  const activate = (envId: string) => { useEnvironmentStore.getState().setActiveEnvironmentId(envId); onCreated(); };
+  const activeEnvName = environments.find(e => e._id === activeEnvironmentId)?.name;
+  const [formOpen, setFormOpen] = useState(!best);
 
   const [rows, setRows] = useState<Record<string, Row>>(() => Object.fromEntries(missing.map(m => [
     m.name, { scope: 'profile' as Scope, envId: defaultEnvId, value: '', secret: /key|token|secret|password|auth/i.test(m.name) },
@@ -102,20 +109,33 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
         className="bg-background rounded-lg shadow-xl w-full max-w-[720px] max-h-full flex flex-col border border-border">
         <div className="flex items-center justify-between p-4 border-b border-border">
           <div>
-            <h2 id="missing-vars-title" className="text-lg font-bold">Missing Variables</h2>
+            <h2 id="missing-vars-title" className="text-lg font-bold">Missing variables</h2>
             <p id="missing-vars-sub" className="text-sm text-text-muted">{missing.length} variable{missing.length > 1 ? 's' : ''} used in this run {missing.length > 1 ? "aren't" : "isn't"} defined in any scope.</p>
           </div>
           <button type="button" onClick={onCancel} disabled={busy} aria-label="Close" className="p-1 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
         <div className="p-4 overflow-y-auto space-y-3">
           {!canWrite && <p className="text-sm text-text-muted">You have view-only access, so these are saved to your Personal variables only (visible only to you, in all workspaces).</p>}
-          {inOtherEnv.map(({ name, env }) => (
-            <button key={name} type="button" data-testid={`missing-var-activate-${name}`} disabled={busy}
-              onClick={() => { useEnvironmentStore.getState().setActiveEnvironmentId(env._id); onCreated(); }}
-              className="block w-full text-left text-sm bg-primary/10 border border-primary/30 rounded p-2 hover:bg-hover">
-              <span className="font-mono" translate="no">{name}</span> is defined in {env.name} — activate it and run
-            </button>
-          ))}
+          {best && (
+            <div className="bg-surface border border-border rounded-lg p-3 flex items-center gap-3 max-sm:flex-col max-sm:items-stretch">
+              <div className="min-w-0 flex-1 text-sm">
+                <div>
+                  <strong>{best.env.name}</strong> defines {best.names.length === missing.length ? (missing.length === 1 ? <>
+                    <span className="font-mono" translate="no">{best.names[0]}</span></> : (missing.length === 2 ? 'both variables' : `all ${missing.length} variables`)) : <>{best.names.length} of {missing.length} variables: {best.names.map((n, i) => <span key={n}>{i > 0 && ', '}<span className="font-mono" translate="no">{n}</span></span>)}</>}
+                </div>
+                <div className="text-xs text-text-muted">{activeEnvName ? `Active environment: ${activeEnvName}.` : 'You have no active environment.'}</div>
+              </div>
+              <Button variant="primary" data-testid="missing-var-activate-env" autoFocus disabled={busy} onClick={() => activate(best.env._id)}
+                className="max-sm:h-11 max-sm:w-full whitespace-normal">Use {best.env.name} and send <ArrowRight size={14} aria-hidden="true" /></Button>
+            </div>
+          )}
+          {others.length > 0 && (
+            <p className="text-xs text-text-muted">Also possible: {others.map(({ env, names }, i) => (
+              <span key={env._id}>{i > 0 && '; '}<button type="button" data-testid="missing-var-activate-alt" disabled={busy} onClick={() => activate(env._id)} className="underline text-text hover:text-primary-strong">{env.name}</button> defines {names.map((n, j) => <span key={n}>{j > 0 && ', '}<span className="font-mono" translate="no">{n}</span></span>)} only</span>
+            ))}.</p>
+          )}
+          <details open={formOpen} onToggle={e => setFormOpen((e.currentTarget as HTMLDetailsElement).open)} className="space-y-3">
+            {best && <summary className="cursor-pointer text-sm text-text-muted hover:text-text mb-3">Or create these variables yourself</summary>}
           <div className="flex items-center gap-2 text-sm">
             <label htmlFor="mv-all">Set scope for all</label>
             <select id="mv-all" defaultValue="" onChange={e => e.target.value && setAll(e.target.value as Scope)} disabled={busy} className="p-1 border border-border rounded bg-surface text-text">
@@ -159,13 +179,14 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
           </table>
           <p className="text-xs text-text-muted">Leaving a value empty creates the variable with an empty string.</p>
           <div aria-live="polite">{error && <div role="alert" className="bg-danger-subtle border border-danger/30 text-danger p-2 rounded text-sm">{error}</div>}</div>
+          </details>
         </div>
-        <div className="flex justify-end gap-2 p-4 border-t border-border">
-          <button type="button" onClick={onCancel} disabled={busy} className="px-4 py-2 rounded hover:bg-hover">Cancel</button>
-          <button type="button" onClick={onRunAnyway} disabled={busy} title="Requests that use these variables will send the text as written, for example {{apiKey}}." className="px-4 py-2 rounded border border-border hover:bg-hover">Run Anyway</button>
-          <button type="button" data-testid="missing-variables-create" onClick={create} disabled={busy} className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-60">
+        <div className="flex justify-end gap-2 p-4 border-t border-border max-sm:flex-wrap">
+          <Button variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>
+          <Button variant="secondary" onClick={onRunAnyway} disabled={busy} title="Requests that use these variables will send the text as written, for example {{apiKey}}.">Run Anyway</Button>
+          {formOpen && <Button variant="primary" data-testid="missing-variables-create" onClick={create} disabled={busy}>
             {busy ? 'Creating…' : `Create & Run (${missing.length})`}
-          </button>
+          </Button>}
         </div>
       </div>
     </ModalOverlay>

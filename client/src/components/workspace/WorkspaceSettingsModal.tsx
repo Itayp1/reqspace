@@ -15,7 +15,7 @@ import { DuplicateWorkspaceModal } from './DuplicateWorkspaceModal';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
 import { apiErrorMessage } from '../../utils/apiError';
 import { InviteLinksTab } from './InviteLinksTab';
-import { ACTION_TEXT } from '../../utils/auditActions';
+import { ACTION_TEXT, changedFieldsText } from '../../utils/auditActions';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -24,7 +24,7 @@ function activityText(log: { action: string; details?: any }) {
   const d = log.details || {};
   const verb = ACTION_TEXT[log.action] ?? log.action.replace(/[._]/g, ' ');
   const name = d.requestName || d.name || d.email;
-  const fields = Array.isArray(d.fields) && /\.update$/.test(log.action) ? d.fields.join(', ') : '';
+  const fields = Array.isArray(d.fields) && /\.update$/.test(log.action) ? changedFieldsText(d.fields) : '';
   const extra = log.action === 'workspace.member.role_change' && d.oldRole && d.newRole ? ` (${d.oldRole} → ${d.newRole})`
     : /\.rename$/.test(log.action) && d.from ? ` (was “${d.from}”)`
     : fields ? ` (${fields})` : '';
@@ -334,11 +334,11 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                   </form>
                   {emailError && <p id="workspace-invite-email-error" data-testid="workspace-invite-email-error" role="alert" className="text-xs text-danger mt-1">{emailError}</p>}
                   {inviteRole === 'owner' && <p className="text-xs text-text-muted mt-1">Owners can invite, remove and change anyone, including other owners.</p>}
-                  <p className="text-xs text-text-muted mt-1">Suggestions show only people you already share a workspace with. Type a full email to invite someone new. Existing users are added right away. New emails get access when they first sign in.</p>
+                  <p className="text-xs text-text-muted mt-1">Suggestions show only people you already share a workspace with. Type a full email to invite someone new. Invited people get access the next time they sign in or open reqSpace.</p>
                 </section>
               )}
 
-              <h3 className="text-sm font-semibold mb-2">Members ({members.length})</h3>
+              <h3 className="text-sm font-semibold mb-2">Members ({members.length}){invites.length > 0 && ` · Pending (${invites.length})`}</h3>
               <ul className="border border-border rounded-md divide-y divide-border">
                 {members.map(m => (
                   <li key={m.userId?._id || Math.random()} data-testid="member-row" className="flex items-center justify-between gap-2 p-2 hover:bg-surface">
@@ -381,11 +381,11 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                 {invites.map(i => (
                   <li key={i.email} data-testid="invite-row" className="flex items-center justify-between gap-2 p-2 hover:bg-surface">
                     <div className="min-w-0">
-                      <div className="text-xs text-text-muted truncate" data-testid="invite-email">{i.email}</div>
+                      <div className="text-sm text-text truncate max-sm:whitespace-normal max-sm:break-all" data-testid="invite-email" title={i.email}>{i.email}</div>
+                      <div className="text-xs text-text-muted" data-testid="invite-role-text">Invited as {cap(i.role)}</div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-sm text-text-muted">{cap(i.role)}</span>
-                      <Badge tone="warning" title="This email has no account yet. Access starts the first time they sign in.">Pending, joins on first sign-in</Badge>
+                      <Badge tone="warning" title="Gets access the next time they open reqSpace.">Pending</Badge>
                       {isOwner && (
                         <button data-testid="invite-cancel-btn" aria-label={`Revoke invite for ${i.email}`} onClick={() => revokeInvite(i.email)} className="text-sm text-text-muted hover:text-danger px-2 py-1 rounded-md focus-visible:ring-2 focus-visible:ring-primary">Revoke</button>
                       )}

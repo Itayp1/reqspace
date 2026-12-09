@@ -193,7 +193,7 @@ export function isExtensionInstalled(): boolean {
 export class ExtensionTransport implements Transport {
   async send(req: TransportRequest): Promise<TransportResponse> {
     if (!isExtensionInstalled()) {
-      const err = new Error('Reqspace extension is not installed or not enabled for this origin');
+      const err = new Error('reqSpace extension is not installed or not enabled for this origin');
       (err as any).code = EXTENSION_NOT_INSTALLED_ERROR;
       throw err;
     }

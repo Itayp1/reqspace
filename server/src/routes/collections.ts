@@ -431,7 +431,9 @@ router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermissi
     const renamed = patch.name !== undefined && patch.name !== current.name;
     if (renamed) auditChange(req, wsId, 'request.rename', { ...base, from: current.name, to: request.name });
     if (collectionChanged || folderChanged) auditChange(req, wsId, 'request.move', { ...base, fromCollectionId: current.collectionId, folderId: request.folderId ?? null });
-    const fields = Object.keys(patch).filter(k => !['order', 'collectionId', 'folderId', 'updatedBy'].includes(k) && !(k === 'name' && renamed));
+    // Only the fields whose value actually differs from the stored row (names only, never values).
+    const sameValue = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    const fields = Object.keys(patch).filter(k => !['order', 'collectionId', 'folderId', 'updatedBy'].includes(k) && !(k === 'name' && renamed) && !sameValue(patch[k], (current as any)[k]));
     if (fields.length) auditChange(req, wsId, 'request.update', { ...base, fields });
   }
   emitToWorkspace((req as any).resolvedWorkspaceId, 'request:updated', request);

@@ -117,7 +117,7 @@ test.describe('Global Settings', () => {
 
   test('a rebound search shortcut replaces Ctrl+K', async ({ page }) => {
     await page.getByTestId('settings-btn').click();
-    const searchShortcut = page.locator('input[value="ctrl+k"]');
+    const searchShortcut = page.getByTestId('shortcut-search-input');
     await expect(searchShortcut).toBeVisible();
     await searchShortcut.fill('ctrl+j');
     await page.getByTestId('global-settings-close-btn').click();
@@ -205,6 +205,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
 
   test('[P3.5] shortcuts can be rebound, collisions are refused, Reset restores defaults', async ({ page }) => {
     await registerUser(page, 'p35');
+    const mac = process.platform === 'darwin'; // the browser reports the host platform
     await page.getByTestId('settings-btn').click();
     const send = page.getByTestId('shortcut-send-input');
     const save = page.getByTestId('shortcut-save-input');
@@ -221,6 +222,19 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await page.getByTestId('shortcuts-reset-btn').click();
     await expect(search).toHaveValue('ctrl+k');
     await expect(save).toHaveValue('ctrl+s');
+    await expect(page.getByTestId('shortcut-save-label')).toHaveText(mac ? '⌘S' : 'Ctrl+S');
+  });
+
+  test('[UI-F02] the settings panel is at most 560px wide and shortcuts read per platform', async ({ page }) => {
+    await registerUser(page, 'f02');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByTestId('settings-btn').click();
+    const panel = page.getByRole('dialog', { name: 'Global Settings' }).locator('> div');
+    expect((await panel.boundingBox())!.width).toBeLessThanOrEqual(560);
+    const mac = process.platform === 'darwin'; // the browser reports the host platform
+    await expect(page.getByTestId('shortcut-search-label')).toHaveText(mac ? '⌘K' : 'Ctrl+K');
+    await expect(page.getByTestId('shortcut-save-label')).toHaveText(mac ? '⌘S' : 'Ctrl+S');
+    await expect(page.getByTestId('shortcut-send-label')).toHaveText(mac ? '⌘↵' : 'Ctrl+Enter');
   });
 
   test('[P3.7] browser-reserved shortcuts (ctrl+t, ctrl+w) are rejected', async ({ page }) => {

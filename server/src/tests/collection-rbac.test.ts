@@ -114,6 +114,8 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       const fid = folder.id ?? folder._id;
       await api('put', `/api/requests/${rid}`).send({ name: 'R1b' }).expect(200);
       await api('put', `/api/requests/${rid}`).send({ url: 'http://other.example/y', body: { mode: 'raw', raw: 'BODY-SECRET' } }).expect(200);
+      // [UI-S6] a save that resends unchanged fields logs only the fields that changed
+      await api('put', `/api/requests/${rid}`).send({ url: 'http://other.example/y', method: 'POST' }).expect(200);
       await api('put', `/api/requests/${rid}`).send({ folderId: fid }).expect(200);
       await api('put', `/api/folders/${fid}`).send({ name: 'F1b' }).expect(200);
       await api('delete', `/api/requests/${rid}`).expect(200);
@@ -124,6 +126,8 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       const upd = (await auditFor('request.update', rid))[0];
       expect(upd.details.fields).toEqual(expect.arrayContaining(['url', 'body']));
       expect(JSON.stringify(upd)).not.toMatch(/BODY-SECRET|other\.example/);
+      const onlyMethod = (await auditFor('request.update', rid)).find((a: any) => a.details.fields.length === 1 && a.details.fields[0] === 'method');
+      expect(onlyMethod).toBeTruthy();
       expect((await auditFor('request.move', rid))[0].details).toMatchObject({ requestId: rid, folderId: fid });
       expect((await auditFor('folder.rename', fid))[0].details).toMatchObject({ folderId: fid, from: 'F1', to: 'F1b' });
       expect((await auditFor('request.delete', rid))[0].details).toMatchObject({ requestId: rid });

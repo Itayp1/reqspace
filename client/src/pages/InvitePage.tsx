@@ -71,7 +71,7 @@ export default function InvitePage() {
     <div className="flex h-screen items-center justify-center bg-surface">
       <div data-testid="invite-page" data-state={state} className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border">
         <div className="flex flex-col items-center mb-6">
-          <img src="/reqspace-logo.jpg" alt="Reqspace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm" />
+          <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm" />
         </div>
         {state === 'loading' && (
           <div role="status" className="flex flex-col items-center gap-3 text-text-muted">
@@ -84,7 +84,7 @@ export default function InvitePage() {
             <h1 className="text-xl font-bold text-text">{error.title}</h1>
             <p className="text-sm text-text-muted">{error.body}</p>
             {error.retry && <button data-testid="invite-retry-btn" onClick={() => setAttempt(a => a + 1)} className={btnSecondary}>Try Again</button>}
-            <button data-testid="invite-home-btn" onClick={() => navigate('/')} className={btnPrimary}>Go to Reqspace</button>
+            <button data-testid="invite-home-btn" onClick={() => navigate('/')} className={btnPrimary}>Go to reqSpace</button>
           </div>
         )}
         {state === 'member' && invite && (

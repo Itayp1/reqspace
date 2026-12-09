@@ -1,6 +1,6 @@
 import { test, expect, API_URL, expandAdminSections, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
-import { startNewRequest, expectWorkspaceListed, apiAsAdmin } from '../helpers';
+import { startNewRequest, expectWorkspaceListed, apiAsAdmin, openNewWorkspace } from '../helpers';
 
 test.describe('Import / Export', () => {
   test('should export workspace data and import it successfully', async ({ page }) => {
@@ -17,7 +17,7 @@ test.describe('Import / Export', () => {
     // test creates — the admin account accumulates workspaces/collections
     // across the whole suite, so collections[0] wouldn't otherwise be safe
     // to assume is this test's own collection.
-    await page.getByTestId('new-workspace-btn').click();
+    await openNewWorkspace(page);
     await page.getByTestId('prompt-input').fill(`Import Export WS ${ts}`);
     await page.getByTestId('prompt-submit').click();
     await expectWorkspaceListed(page, `Import Export WS ${ts}`);

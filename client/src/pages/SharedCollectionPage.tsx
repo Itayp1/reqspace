@@ -80,11 +80,11 @@ export default function SharedCollectionPage() {
       <div className="flex h-screen items-center justify-center bg-surface">
         <div className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border text-center">
           <div className="flex flex-col items-center mb-4">
-            <img src="/reqspace-logo.jpg" alt="Reqspace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
+            <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
             <h1 className="text-2xl font-bold text-balance">This link does not work</h1>
           </div>
           <p data-testid="shared-collection-error" role="alert" className="text-text-muted mb-6 break-words">{error}</p>
-          <Link to={isAuthenticated ? '/' : '/login'} className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">{isAuthenticated ? 'Back to Reqspace' : 'Back to login'}</Link>
+          <Link to={isAuthenticated ? '/' : '/login'} className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">{isAuthenticated ? 'Back to reqSpace' : 'Back to login'}</Link>
         </div>
       </div>
     );

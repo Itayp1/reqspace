@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Reqspace Transport",
+  "name": "reqSpace Transport",
   "version": "1.2.3",
-  "description": "Lets the Reqspace API client send requests to any API without browser CORS blocks, on sites you allow.",
+  "description": "Lets the reqSpace API client send requests to any API without browser CORS blocks, on sites you allow.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -17,7 +17,7 @@
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     },
-    "default_title": "Reqspace Transport"
+    "default_title": "reqSpace Transport"
   },
   "permissions": [
     "declarativeNetRequestWithHostAccess",

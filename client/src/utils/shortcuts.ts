@@ -45,6 +45,20 @@ export function validateShortcut(raw: string, name: ShortcutName, current: Parti
   return null;
 }
 
+export const isMacPlatform = (): boolean => /^Mac|iPhone|iPad/.test(typeof navigator === 'undefined' ? '' : (navigator.platform || navigator.userAgent || ''));
+
+/** Display text of a stored binding ("ctrl+k"): ⌘K on macOS, Ctrl+K elsewhere. The stored value never changes. */
+export function formatShortcut(binding: string, mac: boolean = isMacPlatform()): string {
+  const parts = binding.toLowerCase().replace(/\s+/g, '').split('+').filter(Boolean);
+  const key = parts.pop() ?? '';
+  const MAC: Record<string, string> = { ctrl: '⌘', meta: '⌘', cmd: '⌘', shift: '⇧', alt: '⌥' };
+  const WIN: Record<string, string> = { ctrl: 'Ctrl', meta: 'Ctrl', cmd: 'Ctrl', shift: 'Shift', alt: 'Alt' };
+  const k = key === 'enter' ? (mac ? '↵' : 'Enter') : key.length === 1 ? key.toUpperCase() : key.charAt(0).toUpperCase() + key.slice(1);
+  const mods = parts.map((m) => (mac ? MAC : WIN)[m] ?? m);
+  if (mac) return [...mods.filter((m) => m !== '⌘'), ...mods.filter((m) => m === '⌘')].join('') + k;
+  return [...mods, k].join('+');
+}
+
 export function matchesShortcut(e: KeyboardEvent, raw: string): boolean {
   const p = parseShortcut(raw);
   if (!p) return false;

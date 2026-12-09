@@ -3,12 +3,14 @@ import { test, expect } from '../fixtures';
 import { registerUser, createCollectionUi, addViaMenu, treeNode, openNodeMenu, apiAs, selectWorkspace, activeWorkspaceId } from '../helpers';
 import { mockServer, scene } from '../scene';
 
-async function openMissingModal(page: Page, name: string) {
+async function openMissingModal(page: Page, names: string | string[]) {
+  const list = ([] as string[]).concat(names);
+  const name = list[0];
   await page.route('https://mvt.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
   await createCollectionUi(page, 'MVT Col');
   await addViaMenu(page, 'MVT Col', 'new-request', 'One');
   await treeNode(page, 'One').click();
-  await page.getByTestId('request-url-input').fill(`https://mvt.example.test/{{${name}}}`);
+  await page.getByTestId('request-url-input').fill(`https://mvt.example.test/${list.map((n) => `{{${n}}}`).join('/')}`);
   await page.getByTestId('request-save-btn').click();
   await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
   await openNodeMenu(page, 'MVT Col');
@@ -134,9 +136,33 @@ test('QA-Q5: a variable defined in an inactive environment offers to activate it
   await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', '');
 
   const dialog = await openMissingModal(page, 'seg');
-  await expect(dialog.getByTestId('missing-var-activate-seg')).toContainText('seg is defined in Staging');
-  await dialog.getByTestId('missing-var-activate-seg').click();
+  await expect(dialog.getByTestId('missing-var-activate-env')).toContainText('Use Staging and send');
+  await expect(dialog.getByTestId('missing-variables-create')).toHaveCount(0); // the create form is collapsed behind the recommendation
+  await dialog.getByTestId('missing-var-activate-env').click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', env.id ?? env._id);
+  await api.dispose();
+});
+
+test('[UI-F05] one recommendation names the environment that defines ALL missing variables; one click activates it with no second dialog', async ({ page }) => {
+  const email = await registerUser(page, 'mvf5');
+  const wsId = await activeWorkspaceId(page);
+  const api = await apiAs(email);
+  const v = (key: string) => ({ key, initialValue: 'v', currentValue: 'v', type: 'default', enabled: true });
+  await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Local', variables: [v('baseUrl')] } });
+  const staging = await (await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Staging', variables: [v('baseUrl'), v('cursor')] } })).json();
+  await page.reload();
+  await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', '');
+
+  const dialog = await openMissingModal(page, ['baseUrl', 'cursor']);
+  await expect(dialog.getByTestId('missing-var-activate-env')).toHaveText(/Use Staging and send/);
+  await expect(dialog).toContainText('Staging defines both variables');
+  await expect(dialog).toContainText('Also possible: Local defines baseUrl only');
+  await dialog.getByText('Or create these variables yourself').click();
+  await expect(dialog.getByTestId('missing-variables-create')).toBeVisible();
+  await dialog.getByText('Or create these variables yourself').click();
+  await dialog.getByTestId('missing-var-activate-env').click();
+  await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', staging.id ?? staging._id);
+  await expect(page.getByTestId('missing-variables-modal')).toHaveCount(0);
   await api.dispose();
 });
