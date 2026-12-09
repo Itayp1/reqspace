@@ -909,6 +909,21 @@ ${body}
       await u.ctx.dispose();
     });
 
+    // WSDL-COLLIDE: uploaded files are matched by file name only, so v1/types.xsd and v2/types.xsd both resolved to the
+    // one types.xsd the user added; the soap library crashed with "Cannot read properties of undefined".
+    test('upload: two different imports matched to one same-named file give a clear 400', async () => {
+      const u = await newUser('wsdl_deep_collide');
+      const res = await importBundle(u, { main: 'f0', files: at(null, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') })], ['a.xsd', A_XSD('v1/types.xsd')], ['v2/types.xsd', B_XSD('../v2/types.xsd').replace('../v2/types.xsd', 'types.xsd')],
+      ]) });
+      expect(res.status()).toBe(400);
+      const { message } = await res.json();
+      expect(message).toContain('types.xsd');
+      expect(message).toMatch(/expects urn:c/);
+      expect(message).toMatch(/URL/);
+      await u.ctx.dispose();
+    });
+
     test('a DOCTYPE in a file three imports deep is refused', async () => {
       const u = await newUser('wsdl_deep_dtd');
       const res = await importBundle(u, { main: 'f0', files: at(B, [['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') })], ['a.xsd', A_XSD('b.xsd')], ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD.replace('<?xml version="1.0"?>', '<?xml version="1.0"?><!DOCTYPE x SYSTEM "http://127.0.0.1:1/x.dtd">')]]) });

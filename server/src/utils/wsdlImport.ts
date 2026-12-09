@@ -354,6 +354,19 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   if (parsed.get(main.id)!.kind !== 'wsdl') throw new WsdlImportError('The main document is not a WSDL (its root element is <schema>)');
   if (missing.length) throw new WsdlImportError(`Import ${missing[0]} was not included in the upload`, missing);
   const reachable = order.map((id) => parsed.get(id)!);
+  // Uploaded files are matched by file name only: an import that lands on a file of another namespace means two
+  // different files share that name (v1/types.xsd, v2/types.xsd). Say so instead of importing a broken schema set.
+  for (const p of reachable) {
+    for (const el of allDescendants(p.doc.documentElement, NS.xsd, 'import')) {
+      const loc = attr(el, 'schemaLocation');
+      const target = loc ? parsed.get(resolver.resolve(p.file, loc) ?? '') : undefined;
+      if (!target || target.file.url || target.kind !== 'xsd' || !el.hasAttribute('namespace')) continue;
+      const tns = attr(target.doc.documentElement, 'targetNamespace');
+      if (tns !== attr(el, 'namespace')) {
+        throw new WsdlImportError(`${loc} (imported by ${p.file.name}) expects ${attr(el, 'namespace') || 'no namespace'}, but the added file ${target.file.name} is ${tns || 'in no namespace'}. Different files probably share the name ${target.file.name}: import from the WSDL URL instead.`);
+      }
+    }
+  }
 
   // Hand soap temp files, never a path from the client. It resolves every import through the bundle map, so it can
   // reach neither the network nor arbitrary paths.
