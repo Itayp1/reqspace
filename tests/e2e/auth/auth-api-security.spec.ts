@@ -1,6 +1,9 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
-import { apiAsAdmin, apiAs } from '../helpers';
+import { apiAsAdmin, apiAs, loginUi } from '../helpers';
+import { execFileSync } from 'child_process';
+import fs from 'fs';
+import path from 'path';
 
 // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
 test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
@@ -493,5 +496,52 @@ test.describe('Access tokens (agents)', () => {
     expect((await agent.put(`/api/environments/${envId}`, { data: { variables: [{ key: 'base', value: 'https://api.example.com', enabled: true }] } })).ok()).toBeTruthy();
     const envs = await (await agent.get(`/api/workspaces/${ws}/environments`)).json();
     expect(JSON.stringify(envs)).toContain('https://api.example.com');
+  });
+
+  test('[ADMIN-CLI] with admin password sign-in turned off, the recovery CLI makes a new admin who signs in and reaches the Admin page', async ({ page }) => {
+    test.setTimeout(150_000);
+    const dbPath = process.env.REQSPACE_E2E_DB_PATH;
+    test.skip(!dbPath || !fs.existsSync(dbPath) || (process.env.DB_TYPE || 'sqlite') !== 'sqlite', 'needs the e2e SQLite file');
+    const serverDir = path.join(__dirname, '..', '..', '..', 'server');
+    const Database = require(path.join(serverDir, 'node_modules', 'better-sqlite3'));
+    const rawDb = <T>(fn: (db: any) => T): T => { const db = new Database(dbPath!); try { return fn(db); } finally { db.close(); } };
+    const email = `recover_${Date.now()}@example.com`;
+    const password = 'recovered-pass-1';
+    const login = async (e: string, p: string) => {
+      const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.99.7.7' } });
+      try { return (await ctx.post('/api/auth/login', { data: { email: e, password: p } })).status(); } finally { await ctx.dispose(); }
+    };
+
+    // The server refuses to switch password sign-in off unless an active SSO super admin exists.
+    const now = new Date().toISOString();
+    rawDb(db => db.prepare("INSERT INTO users (id, name, email, authType, isSuperAdmin, status, tokenVersion, selfRegistered, createdAt, updatedAt) VALUES (?, 'Sso Admin', ?, 'sso', 1, 'active', 0, 0, ?, ?)")
+      .run(`sso-${Date.now()}`, `sso_admin_${Date.now()}@example.com`, now, now));
+    const admin = await apiAsAdmin();
+    try {
+      expect((await admin.put('/api/admin/config', { data: { auth: { disableAdminLogin: true } } })).ok()).toBeTruthy();
+      expect(await login('admin', 'admin123456')).toBe(403);
+
+      const out = execFileSync(path.join(serverDir, 'node_modules', '.bin', 'ts-node'), ['--transpile-only', 'src/cli/admin.ts', '--email', email, '--yes'], {
+        cwd: serverDir, encoding: 'utf8', timeout: 90_000,
+        env: { ...process.env, NODE_ENV: 'test', DB_STORAGE_PATH: dbPath, BCRYPT_ROUNDS: '1', REQSPACE_ADMIN_PASSWORD: password },
+      });
+      expect(out).toContain('Takes effect within 30 seconds');
+      expect(out).not.toContain(password);
+
+      // the running server re-reads its settings within 30 seconds
+      await expect.poll(() => login(email, password), { timeout: 45_000, intervals: [1000] }).toBe(200);
+      expect(await login('admin', 'admin123456')).toBe(200); // the CLI turned password sign-in back on for everyone
+
+      await loginUi(page, email, password);
+      await page.goto('/admin');
+      await expect(page.getByTestId('admin-tab-server')).toBeVisible();
+    } finally {
+      // never leave the shared test server with password sign-in off
+      rawDb(db => {
+        const row = db.prepare('SELECT auth FROM system_config').get();
+        if (row) db.prepare('UPDATE system_config SET auth = ?').run(JSON.stringify({ ...JSON.parse(row.auth), disableAdminLogin: false }));
+      });
+      await admin.dispose();
+    }
   });
 });

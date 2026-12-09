@@ -8,7 +8,11 @@
 - **Run the smallest slice that covers the change**: run only the spec(s)/test(s) inside the world that the change touched. If it touched several things in one world, run those several specs. Run a whole world (`tests/e2e/<world>/`) only when that is really needed. Never run more by default.
 - **Full e2e suite needs the user's approval, and only with a really justified reason**: do not run it by default. Before running `pnpm exec playwright test` with no path, ask the user with AskUserQuestion, state the reason, and run it only after they approve.
 - **E2E runs on sqlite only** (locally and in CI). No bug has ever come from a different DB engine, so the Playwright step in `.github/workflows/test.yml` is skipped for postgres/mysql; those matrix jobs still run the server jest tests and `scripts/smoke-core.sh`. Never run `--project=postgres|mysql` locally.
-- **Electron e2e (`REQSPACE_TARGET=electron`, project `electron`, `@electron` tests) is never run by default**: it has never been verified end to end. Run it only in a major release, and only when the user explicitly asks for it. Never run it on your own initiative or as a regression guard.
+- **Electron e2e always runs with the browser e2e** (`REQSPACE_TARGET=electron`, project `electron`, `@electron` tests; owner decision 2026-12-09):
+  - Every full browser suite run also runs the full Electron suite.
+  - Every promotion to `master` and every Electron release (`X.Y.0`) needs a green Electron suite first.
+  - Run it with `pnpm run test:e2e:electron` (`scripts/run-e2e-targets.js --electron-only`). It uses its own ports and database and re-checks failures alone.
+  - Report its pass/fail counts next to the browser counts.
 - Headless only. Every test fails if it leaves new rows in the `fperrors` table (see `tests/e2e/fixtures.ts`).
 
 ## Worktrees: share `node_modules` with the parent checkout

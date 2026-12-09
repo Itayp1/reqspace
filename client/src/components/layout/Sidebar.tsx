@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
-import { ShieldCheck, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus } from 'lucide-react';
+import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CollectionExplorer from '../collection/CollectionExplorer';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
@@ -184,8 +184,9 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           </div>
           <div className="flex items-center gap-1">
             {user?.isSuperAdmin && (
-              <Link data-testid="admin-dashboard-link" to="/admin" className="p-1 max-md:p-1.5 pointer-coarse:p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors" title="System Settings (admin)" aria-label="System administration settings">
-                <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+              <Link data-testid="admin-dashboard-link" to="/admin" className="flex items-center gap-1 px-1.5 py-1 max-md:py-1.5 pointer-coarse:py-1.5 hover:bg-border rounded text-xs font-medium text-text-muted hover:text-text transition-colors" title="System Settings (admin)" aria-label="System administration settings">
+                <ServerCog className="w-4 h-4" aria-hidden="true" />
+                <span>Admin</span>
               </Link>
             )}
             <button 

@@ -173,6 +173,19 @@ describe('sealing secrets inside JSON columns', () => {
     expect(JSON.parse((await SqlRequest.findByPk(req.id)).settings).connection.secrets.wsToken).toBe('LEGACY-TOKEN');
   });
 
+  it('[MIG-030-OLD-SCHEMA] migration 030 runs on a database whose shared_links has no variables column yet (031 adds it)', async () => {
+    const { up } = require('../db/migrations/030-seal-connection-secrets');
+    const req = await SqlRequest.create({ collectionId: 'c1', name: 'old-schema-ws', method: 'GET', settings: '{}', createdBy: 'u1' });
+    await sq.query('UPDATE requests SET settings = :v WHERE id = :id', { replacements: { v: JSON.stringify({ connection: { secrets: { wsToken: 'OLD-SCHEMA-TOKEN' } } }), id: req.id } });
+    await sq.query('ALTER TABLE shared_links DROP COLUMN variables');
+    try {
+      await expect(up({ context: sq.getQueryInterface() })).resolves.not.toThrow();
+      expect(JSON.parse(await rawCol('requests', 'settings', req.id)).connection.secrets.wsToken.startsWith('v1.gcm.')).toBe(true);
+    } finally {
+      await sq.query('ALTER TABLE shared_links ADD COLUMN variables TEXT');
+    }
+  });
+
   it('the boot pass seals plaintext left by older versions', async () => {
     const env = await SqlEnvironment.create({ workspaceId: 'w1', name: 'legacy', variables: '[]', createdBy: 'u1' });
     await sq.query('UPDATE environments SET variables = :v WHERE id = :id', { replacements: { v: vars, id: env.id } });

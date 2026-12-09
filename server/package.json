@@ -10,7 +10,8 @@
     "lint": "eslint src --ext .ts",
     "test": "jest --runInBand",
     "test:db": "jest --runInBand --testPathPattern=db",
-    "migrate": "node dist/db/migrate.js",
+    "admin": "ts-node --transpile-only src/cli/admin.ts",
+    "migrate":"node dist/db/migrate.js",
     "migrate:dev": "ts-node-dev --transpile-only src/db/migrate.ts",
     "seed:scale": "node scripts/seed-scale.js",
     "measure": "node scripts/measure.js"

@@ -20,7 +20,11 @@ async function errorText(e: any, fallback: string) {
   return apiErrorMessage(e, fallback);
 }
 
-interface Preview { createdAt?: string; counts: Record<string, number>; includesHistory: boolean; hasConfig: boolean; emailConflicts: number }
+interface AccountConflict { email: string; existingIsSuperAdmin: boolean; backupIsSuperAdmin: boolean }
+interface Preview {
+  createdAt?: string; counts: Record<string, number>; includesHistory: boolean; hasConfig: boolean; emailConflicts: number;
+  accountConflicts: AccountConflict[]; accountConflictsTotal: number; itemConflicts: Record<string, number>;
+}
 
 /** Admin > full-system backup: an encrypted file of everything, and the way back in (also for moving data between environments). */
 export function SystemBackupPanel() {
@@ -33,6 +37,7 @@ export function SystemBackupPanel() {
   const [applyConfig, setApplyConfig] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
+  const [onConflict, setOnConflict] = useState<'keep' | 'overwrite' | null>(null);
 
   const doExport = async () => {
     setBusy(true);
@@ -55,6 +60,7 @@ export function SystemBackupPanel() {
   const doPreview = async () => {
     setBusy(true);
     setPreview(null);
+    setOnConflict(null);
     try {
       setPreview((await send(`/admin/system/import/preview?mode=${mode}`)).data);
     } catch (e) {
@@ -62,14 +68,19 @@ export function SystemBackupPanel() {
     } finally { setBusy(false); }
   };
 
+  const hasConflicts = mode === 'merge' && !!preview && (preview.accountConflictsTotal > 0 || Object.keys(preview.itemConflicts ?? {}).length > 0);
   const doImport = async () => {
     const warning = mode === 'replace'
-      ? 'This DELETES all current users, workspaces, collections and environments and replaces them with the file. You will be signed out and must sign in with an account from the file. This cannot be undone.'
-      : 'This adds what the file contains next to the current data. Existing items are kept; accounts with the same email are reused.';
+      ? 'This DELETES all current users, workspaces, collections and environments and replaces them, every account and password included, with the file. You will be signed out and must sign in with an account from the file. This cannot be undone.'
+      : onConflict === 'overwrite'
+        ? 'Overwrite with the backup: accounts with the same email get the passwords, roles and settings from the file (their current sessions end), and items with the same id are replaced by the file. This cannot be undone.'
+        : hasConflicts
+          ? "Keep what's here: nothing existing is overwritten. Accounts with the same email keep their password and role here; items with the same id stay as they are. Only what is missing is added."
+          : 'This adds what the file contains next to the current data. Existing items are kept; accounts with the same email are reused.';
     if (!(await customConfirm(mode === 'replace' ? 'Replace everything?' : 'Merge backup?', warning))) return;
     setBusy(true);
     try {
-      await send(`/admin/system/import?mode=${mode}&applyConfig=${applyConfig}`);
+      await send(`/admin/system/import?mode=${mode}&applyConfig=${applyConfig}${hasConflicts ? `&onConflict=${onConflict}` : ''}`);
       toast('success', 'Import complete. Reloading…');
       setTimeout(() => window.location.reload(), 1200);
     } catch (e) {
@@ -105,7 +116,7 @@ export function SystemBackupPanel() {
         <div className="text-sm">
           <span id="system-import-file-label" className="block">Backup file</span>
           <div className="mt-1 flex items-center gap-2 min-w-0">
-            <input ref={fileInputRef} type="file" accept=".rqsx" tabIndex={-1} className="sr-only" aria-labelledby="system-import-file-label" data-testid="system-import-file" onChange={e => { setFile(e.target.files?.[0] ?? null); setPreview(null); }} />
+            <input ref={fileInputRef} type="file" accept=".rqsx" tabIndex={-1} className="sr-only" aria-labelledby="system-import-file-label" data-testid="system-import-file" onChange={e => { setFile(e.target.files?.[0] ?? null); setPreview(null); setOnConflict(null); }} />
             <button type="button" data-testid="system-import-file-btn" aria-describedby="system-import-file-label" onClick={() => fileInputRef.current?.click()} className="h-8 px-3 rounded border border-border bg-surface text-text hover:bg-hover transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
               Choose file
             </button>
@@ -117,10 +128,10 @@ export function SystemBackupPanel() {
         </label>
         <fieldset className="text-sm space-y-1">
           <legend className="font-medium mb-1">How to import</legend>
-          <label className="flex items-start gap-2"><input type="radio" name="system-import-mode" data-testid="system-import-merge" checked={mode === 'merge'} onChange={() => { setMode('merge'); setPreview(null); }} />
+          <label className="flex items-start gap-2"><input type="radio" name="system-import-mode" data-testid="system-import-merge" checked={mode === 'merge'} onChange={() => { setMode('merge'); setPreview(null); setOnConflict(null); }} />
             <span><b>Merge</b> - add what is missing, keep what exists (accounts are matched by email)</span></label>
           <label className="flex items-start gap-2"><input type="radio" name="system-import-mode" data-testid="system-import-replace" checked={mode === 'replace'} onChange={() => { setMode('replace'); setPreview(null); }} />
-            <span><b>Replace everything</b> - make this server exactly like the file (deletes current data)</span></label>
+            <span><b>Replace everything</b> - make this server exactly like the file (deletes current data, and replaces every account and password)</span></label>
         </fieldset>
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" data-testid="system-import-config" checked={applyConfig} onChange={e => setApplyConfig(e.target.checked)} />
@@ -128,13 +139,35 @@ export function SystemBackupPanel() {
         </label>
         <div className="flex gap-3">
           <button type="button" data-testid="system-import-preview-btn" className={BTN} disabled={busy || !file || importPw.length < 8} onClick={doPreview}>Check file</button>
-          <button type="button" data-testid="system-import-btn" className={BTN} disabled={busy || !preview} onClick={doImport}>Import</button>
+          <button type="button" data-testid="system-import-btn" className={BTN} disabled={busy || !preview || (hasConflicts && !onConflict)} onClick={doImport}>Import</button>
         </div>
         {preview && (
           <div data-testid="system-import-summary" className="text-sm border border-border rounded p-3 bg-surface space-y-1" role="status">
             <div>File from {preview.createdAt ? new Date(preview.createdAt).toLocaleString() : 'unknown date'}: {total} records.</div>
             <div className="text-text-muted">{Object.entries(preview.counts).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(', ') || 'empty'}</div>
             {mode === 'merge' && preview.emailConflicts > 0 && <div>{preview.emailConflicts} account(s) already exist here and will be reused.</div>}
+            {hasConflicts && (
+              <fieldset data-testid="system-import-conflicts" className="space-y-2 pt-2">
+                <legend className="font-medium">The file conflicts with what is here. Choose what to do:</legend>
+                {preview.accountConflicts.length > 0 && (
+                  <ul className="list-disc pl-5 text-text-muted">
+                    {preview.accountConflicts.map(a => (
+                      <li key={a.email} data-testid="system-import-account-conflict">
+                        {a.email} already exists here{a.existingIsSuperAdmin || a.backupIsSuperAdmin ? ' (admin)' : ''} - keep: its password here stays; overwrite: it gets the password from the backup.
+                      </li>
+                    ))}
+                    {preview.accountConflictsTotal > preview.accountConflicts.length && <li>and {preview.accountConflictsTotal - preview.accountConflicts.length} more</li>}
+                  </ul>
+                )}
+                {Object.keys(preview.itemConflicts).length > 0 && (
+                  <div className="text-text-muted">Items with the same id: {Object.entries(preview.itemConflicts).map(([k, n]) => `${n} ${k}`).join(', ')}.</div>
+                )}
+                <label className="flex items-start gap-2"><input type="radio" name="system-import-on-conflict" data-testid="system-import-on-conflict-keep" checked={onConflict === 'keep'} onChange={() => setOnConflict('keep')} />
+                  <span>Keep what's here (don't overwrite)</span></label>
+                <label className="flex items-start gap-2"><input type="radio" name="system-import-on-conflict" data-testid="system-import-on-conflict-overwrite" checked={onConflict === 'overwrite'} onChange={() => setOnConflict('overwrite')} />
+                  <span>Overwrite with the backup (passwords, roles and items)</span></label>
+              </fieldset>
+            )}
             {!preview.hasConfig && applyConfig && <div className="text-text-muted">This file has no system settings.</div>}
           </div>
         )}
