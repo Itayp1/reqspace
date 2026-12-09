@@ -63,4 +63,13 @@ describe('public share helpers', () => {
     expect(out.body).toBe('{"p":"{{phone}}"}');
     expect(neededShareVariables(['baseUrl', 'phone', 'token', '$guid'], lookup)).toEqual(['phone']);
   });
+
+  it('sends the raw body with the Content-Type the main app would: JSON is the default language', () => {
+    const lookup = makeShareLookup({}, link);
+    const ct = (body: any, headers: any[] = []) => buildShareSend({ method: 'POST', url: 'https://x.test', headers, body }, lookup).headers['Content-Type'];
+    expect(ct({ mode: 'raw', raw: '{}' })).toBe('application/json');
+    expect(ct({ mode: 'raw', rawLanguage: 'xml', raw: '<a/>' })).toBe('application/xml');
+    expect(ct({ mode: 'raw', rawLanguage: 'text', raw: 'x' })).toBe('text/plain');
+    expect(ct({ mode: 'raw', raw: '{}' }, [{ key: 'content-type', value: 'application/vnd.api+json', enabled: true }])).toBeUndefined();
+  });
 });

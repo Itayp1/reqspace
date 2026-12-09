@@ -373,4 +373,23 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await expect(gone.getByTestId('shared-collection-error')).not.toContainText('not found');
     await ctx.close();
   });
+
+  test('[SHARE-ctype] a JSON body is sent as application/json, like the main app', async ({ browser }) => {
+    const { link } = await seed('shpct', [
+      { name: 'Post', method: 'POST', url: 'https://echo.example.test/in', body: { mode: 'raw', raw: '{"a":1}' } },
+    ], { accessCode: { enabled: false } });
+    const page = await (await browser.newContext()).newPage();
+    let seen: { ct?: string; body?: string } = {};
+    await page.route('https://echo.example.test/**', (route) => {
+      const r = route.request();
+      if (r.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' } });
+      seen = { ct: r.headers()['content-type'], body: r.postData() ?? undefined };
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}', headers: { 'access-control-allow-origin': '*' } });
+    });
+    await page.goto(`/share/${link.shortId}`);
+    await page.getByTestId('shared-request-run-btn').click();
+    await expect(page.getByTestId('shared-request-result')).toContainText('200', { timeout: 15000 });
+    expect(seen.ct).toMatch(/^application\/json/);
+    expect(JSON.parse(seen.body!)).toEqual({ a: 1 });
+  });
 });

@@ -134,7 +134,8 @@ export function buildShareSend(req: any, lookup: VarLookup) {
   const b = req.body;
   if (b?.mode === 'raw') {
     body = sub(b.raw);
-    if (has('content-type') && b.rawLanguage === 'json') headers['Content-Type'] = 'application/json';
+    const rawType: Record<string, string> = { json: 'application/json', xml: 'application/xml', html: 'text/html', javascript: 'application/javascript', text: 'text/plain' };
+    if (has('content-type')) headers['Content-Type'] = rawType[b.rawLanguage ?? 'json'] || 'text/plain';
   } else if (b?.mode === 'urlencoded') {
     const p = new URLSearchParams();
     for (const i of b.urlencoded || []) if (i.enabled !== false && i.key) p.append(sub(i.key), sub(i.value));
