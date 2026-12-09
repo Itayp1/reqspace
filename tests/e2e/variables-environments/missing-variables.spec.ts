@@ -166,3 +166,11 @@ test('[UI-F05] one recommendation names the environment that defines ALL missing
   await expect(page.getByTestId('missing-variables-modal')).toHaveCount(0);
   await api.dispose();
 });
+
+test('[UI-P1-1] with no environment defining the variables there is no Details toggle; the form and Create & Run stay reachable', async ({ page }) => {
+  await registerUser(page, 'mvp11');
+  const dialog = await openMissingModal(page, ['nobodyDefinesThis']);
+  await expect(dialog.locator('summary')).toHaveCount(0);
+  await expect(dialog.locator('details')).toHaveCount(0);
+  await expect(dialog.getByTestId('missing-variables-create')).toBeVisible();
+});

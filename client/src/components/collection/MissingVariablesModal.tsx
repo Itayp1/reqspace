@@ -46,6 +46,8 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
   const activate = (envId: string) => { useEnvironmentStore.getState().setActiveEnvironmentId(envId); onCreated(); };
   const activeEnvName = environments.find(e => e._id === activeEnvironmentId)?.name;
   const [formOpen, setFormOpen] = useState(!best);
+  // Without a recommendation the form is the only thing to do, so it is never collapsible.
+  const Wrap: any = best ? 'details' : 'div';
 
   const [rows, setRows] = useState<Record<string, Row>>(() => Object.fromEntries(missing.map(m => [
     m.name, { scope: 'profile' as Scope, envId: defaultEnvId, value: '', secret: /key|token|secret|password|auth/i.test(m.name) },
@@ -134,7 +136,7 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
               <span key={env._id}>{i > 0 && '; '}<button type="button" data-testid="missing-var-activate-alt" disabled={busy} onClick={() => activate(env._id)} className="underline text-text hover:text-primary-strong">{env.name}</button> defines {names.map((n, j) => <span key={n}>{j > 0 && ', '}<span className="font-mono" translate="no">{n}</span></span>)} only</span>
             ))}.</p>
           )}
-          <details open={formOpen} onToggle={e => setFormOpen((e.currentTarget as HTMLDetailsElement).open)} className="space-y-3">
+          <Wrap {...(best ? { open: formOpen, onToggle: (e: React.SyntheticEvent<HTMLDetailsElement>) => setFormOpen(e.currentTarget.open) } : {})} className="space-y-3">
             {best && <summary className="cursor-pointer text-sm text-text-muted hover:text-text mb-3">Or create these variables yourself</summary>}
           <div className="flex items-center gap-2 text-sm">
             <label htmlFor="mv-all">Set scope for all</label>
@@ -179,7 +181,7 @@ export function MissingVariablesModal({ missing, collectionId, onCreated, onRunA
           </table>
           <p className="text-xs text-text-muted">Leaving a value empty creates the variable with an empty string.</p>
           <div aria-live="polite">{error && <div role="alert" className="bg-danger-subtle border border-danger/30 text-danger p-2 rounded text-sm">{error}</div>}</div>
-          </details>
+          </Wrap>
         </div>
         <div className="flex justify-end gap-2 p-4 border-t border-border max-sm:flex-wrap">
           <Button variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>
