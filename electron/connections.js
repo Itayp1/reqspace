@@ -95,8 +95,10 @@ function wsOpen(id, cfg, emit) {
       sessions.set(id, { close: () => ws.close(), send: ({ value }) => ws.send(String(value)) });
       resolve(ws.protocol || '');
     });
-    ws.on('message', (data) => emit(id, { type: 'message', value: data.toString() }));
-    ws.on('unexpected-response', (_req, res) => reject(new Error(`HTTP ${res.statusCode} ${res.statusMessage || ''}`.trim())));
+    // Binary frames keep their bytes (the renderer formats them like the browser does); text frames stay strings.
+    ws.on('message', (data, isBinary) => emit(id, isBinary ? { type: 'message', value: '', binary: new Uint8Array(data) } : { type: 'message', value: data.toString() }));
+    // A non-101 upgrade answer: reject and drop the socket, or the open request leaks.
+    ws.on('unexpected-response', (req, res) => { reject(new Error(`HTTP ${res.statusCode} ${res.statusMessage || ''}`.trim())); res.socket.destroy(); req.destroy(); });
     ws.on('error', (err) => (opened ? emit(id, { type: 'error', error: err.message }) : reject(err)));
     ws.on('close', () => { sessions.delete(id); if (opened) emit(id, { type: 'closed' }); });
   });
@@ -115,6 +117,11 @@ async function close(id) {
   if (s) await s.close();
 }
 
+/** Closes every live session (the page that owned them reloaded or went away). */
+async function closeAll() {
+  await Promise.all([...sessions.keys()].map((id) => close(id).catch(() => {})));
+}
+
 async function send(id, payload) {
   const s = sessions.get(id);
   if (!s) throw new Error('Not connected');
@@ -127,4 +134,4 @@ async function commit(id, m) {
   await s.commit(m);
 }
 
-module.exports = { open, close, send, commit, kafkaList };
+module.exports = { open, close, closeAll, send, commit, kafkaList };

@@ -25,6 +25,18 @@ type Msg = {
 const desktop = () => (window as any).electron?.connOpen ? ((window as any).electron as any) : null;
 const DESKTOP_ONLY = 'Available only in the Electron desktop app';
 
+/** A binary frame as text: UTF-8 when it decodes cleanly, otherwise hex. Always labelled with its size. */
+const binaryToText = (bytes: ArrayBuffer | ArrayBufferView): string => {
+  const u8 = ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes);
+  let body: string;
+  try { body = new TextDecoder('utf-8', { fatal: true }).decode(u8); }
+  catch { body = Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join(' '); }
+  return `[binary, ${u8.length} bytes] ${body}`;
+};
+
+// The transcript keeps only the latest messages; a busy stream would otherwise grow memory without limit.
+const MAX_MESSAGES = 1000;
+
 const INPUT_CLS = 'px-2 py-1 bg-surface text-text border border-border rounded disabled:opacity-60';
 
 /**
@@ -45,6 +57,7 @@ async function runSse(opts: {
   let lastId = '';
   let retry = 3000;
   let attempt = 0;
+  let opened = false;
   while (!opts.signal.aborted) {
     try {
       const headers: Record<string, string> = { Accept: 'text/event-stream', 'Cache-Control': 'no-cache', ...opts.headers };
@@ -60,6 +73,7 @@ async function runSse(opts: {
         return;
       }
       attempt = 0;
+      opened = true;
       opts.onOpen();
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -93,6 +107,11 @@ async function runSse(opts: {
       opts.onInfo(`SSE stream ended; reconnecting in ${retry}ms${lastId ? ` (Last-Event-ID: ${lastId})` : ''}`);
     } catch (err: any) {
       if (opts.signal.aborted) return;
+      // A fetch that fails before any response and never connected is almost always CORS (or an unreachable host); retrying cannot fix it.
+      if (err instanceof TypeError && !opened) {
+        opts.onFatal(`SSE request failed (${err.message}). Most likely blocked by CORS: the endpoint must send Access-Control-Allow-Origin, or use the desktop app. It may also be unreachable.`);
+        return;
+      }
       attempt++;
       if (attempt > 5) {
         opts.onFatal(`SSE connection failed: ${err?.message || err}`);
@@ -115,6 +134,8 @@ export const ConnectionEditor: React.FC = () => {
 
   const [messages, setMessages] = useState<Msg[]>([]);
   const nextMsgId = useRef(1);
+  // Id of the first message since the last clear; ids are sequential, so the gap to the first kept one is what was dropped.
+  const firstMsgId = useRef(1);
   const connId = useRef(`c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
   const [kafkaLists, setKafkaLists] = useState<{ topics: string[]; groups: string[] }>({ topics: [], groups: [] });
   const secrets = conn.secrets ?? {};
@@ -145,7 +166,8 @@ export const ConnectionEditor: React.FC = () => {
   const resolve = (t: string) => resolveAllVariables(t, activeRequest?.collectionId);
 
   const addMsg = (type: Msg['type'], data: string, kafka?: Msg['kafka']) => {
-    setMessages(prev => [...prev, { id: nextMsgId.current++, type, data, time: new Date(), read: type !== 'received', kafka }]);
+    const msg: Msg = { id: nextMsgId.current++, type, data, time: new Date(), read: type !== 'received', kafka };
+    setMessages(prev => (prev.length >= MAX_MESSAGES ? [...prev.slice(prev.length - MAX_MESSAGES + 1), msg] : [...prev, msg]));
   };
 
   const unread = messages.filter(m => m.type === 'received' && !m.read).length;
@@ -181,7 +203,7 @@ export const ConnectionEditor: React.FC = () => {
         if (ev.partition !== undefined) {
           const hdr = Object.keys(ev.headers ?? {}).length ? ` headers=${JSON.stringify(ev.headers)}` : '';
           addMsg('received', `[p${ev.partition} #${ev.offset}]${ev.key !== null ? ` key=${ev.key}` : ''}${hdr} ${ev.value}`, { partition: ev.partition, offset: ev.offset });
-        } else addMsg('received', ev.value);
+        } else addMsg('received', ev.binary ? binaryToText(ev.binary) : ev.value);
       } else if (ev.type === 'error') addMsg('error', ev.error);
       else if (ev.type === 'closed') { setConnected(false); addMsg('info', 'WebSocket closed'); }
     });
@@ -236,15 +258,16 @@ export const ConnectionEditor: React.FC = () => {
       try {
         const protocols = resolve(conn.wsProtocols || '').split(',').map(p => p.trim()).filter(Boolean);
         const ws = new WebSocket(url, protocols.length ? protocols : undefined);
+        ws.binaryType = 'arraybuffer';
         ws.onopen = () => {
           setConnected(true);
           addMsg('info', `Connected to WebSocket${ws.protocol ? ` (protocol: ${ws.protocol})` : ''}`);
         };
-        ws.onmessage = (e) => addMsg('received', e.data);
-        ws.onclose = () => {
+        ws.onmessage = (e) => addMsg('received', typeof e.data === 'string' ? e.data : binaryToText(e.data));
+        ws.onclose = (e) => {
           if (wsRef.current === ws) wsRef.current = null;
           setConnected(false);
-          addMsg('info', 'WebSocket closed');
+          addMsg('info', `WebSocket closed${e.code ? ` (${e.code}${e.reason ? ` ${e.reason}` : ''})` : ''}`);
         };
         ws.onerror = () => addMsg('error', 'WebSocket error');
         wsRef.current = ws;
@@ -294,7 +317,7 @@ export const ConnectionEditor: React.FC = () => {
         // empty listen list means "everything"; otherwise only named events.
         socket.onAny((event, ...args) => {
           if (listenRef.current.length && !listenRef.current.includes(event)) return;
-          addMsg('received', `Event [${event}]: ${JSON.stringify(args)}`);
+          addMsg('received', `Event [${event}]: ${JSON.stringify(args, (_k, v) => (v instanceof ArrayBuffer || ArrayBuffer.isView(v) ? binaryToText(v) : v))}`);
         });
         socketIoRef.current = socket;
       } catch (err: any) {
@@ -629,7 +652,11 @@ export const ConnectionEditor: React.FC = () => {
           {messages.length === 0 ? (
             <div className="text-text-muted text-center mt-4 font-sans">No messages yet. Connect to start.</div>
           ) : (
-            messages.map((m) => (
+            <>
+            {messages[0].id > firstMsgId.current && (
+              <div data-testid="connection-msg-truncated" className="text-text-muted text-center text-xs">{messages[0].id - firstMsgId.current} older messages hidden (showing the last {MAX_MESSAGES})</div>
+            )}
+            {messages.map((m) => (
               <div key={m.id} data-testid={`connection-msg-${m.type}`} data-read={m.type === 'received' ? String(m.read) : undefined} className={`p-1 rounded ${m.type === 'received' && !m.read ? 'font-semibold ' : ''}${
                 m.type === 'sent' ? 'bg-primary/10 text-text ml-8 border-l-2 border-primary' :
                 m.type === 'received' ? 'bg-border/50 text-text mr-8' :
@@ -646,7 +673,8 @@ export const ConnectionEditor: React.FC = () => {
                 </span>
                 {m.data}
               </div>
-            ))
+            ))}
+            </>
           )}
         </div>
 
@@ -691,7 +719,7 @@ export const ConnectionEditor: React.FC = () => {
           </button>
           <button
             data-testid="connection-clear-btn"
-            onClick={() => setMessages([])}
+            onClick={() => { firstMsgId.current = nextMsgId.current; setMessages([]); }}
             className="p-2 border border-border hover:bg-surface rounded text-text-muted transition-colors"
             title="Clear messages"
             aria-label="Clear messages"

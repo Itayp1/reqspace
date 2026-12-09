@@ -8,7 +8,8 @@ import { useToastStore } from '../../store/toastStore';
 import api from '../../api/axios';
 
 export function SocketSync() {
-  const activeWorkspace = useAuthStore(state => state.activeWorkspace);
+  // Effects key on the id: a rename or role change builds a new workspace object and must not reconnect.
+  const workspaceId = useAuthStore(state => state.activeWorkspace?._id);
   const isAuthenticated = useAuthStore(state => state.isAuthenticated);
   const socketRef = useRef<Socket | null>(null);
 
@@ -16,7 +17,7 @@ export function SocketSync() {
     // activeWorkspace is persisted across sessions, so on its own it says
     // nothing about being signed in — without this a logged-out visitor opens a
     // socket and refetches the workspace on every reconnect and focus.
-    if (!activeWorkspace || !isAuthenticated) return;
+    if (!workspaceId || !isAuthenticated) return;
 
     const socketUrl = window.location.origin;
     // withCredentials is required so the auth cookie reaches the server ג€” it
@@ -27,10 +28,46 @@ export function SocketSync() {
     const connectTimer = setTimeout(() => socket.connect(), 0);
     socketRef.current = socket;
 
+    // The tab body a request update adopts when the tab has no local edits.
+    const freshFields = (r: any) => ({
+      name: r.name,
+      method: r.method,
+      url: r.url,
+      params: r.params ?? [],
+      headers: r.headers ?? [],
+      auth: r.auth,
+      body: r.body,
+      settings: r.settings ?? {},
+      preRequestScript: r.preRequestScript ?? '',
+      testScript: r.testScript ?? '',
+      description: r.description,
+      updatedAt: r.updatedAt,
+      isConflicted: false,
+      isDirty: false,
+    });
+
+    let connectedBefore = false;
     socket.on('connect', () => {
-      socket.emit('join:workspace', activeWorkspace._id);
+      socket.emit('join:workspace', workspaceId);
       // On reconnect after sleep, fetch full tree to be safe
-      useCollectionStore.getState().loadWorkspace(activeWorkspace._id);
+      useCollectionStore.getState().loadWorkspace(workspaceId);
+      if (!connectedBefore) { connectedBefore = true; return; }
+      // Reconnect: events were missed, so also refresh environments and open tabs.
+      // A tab with unsaved edits is never touched.
+      useEnvironmentStore.getState().fetchEnvironments(workspaceId);
+      for (const tab of useRequestStore.getState().tabs) {
+        if (!tab._id || tab.isDirty) continue;
+        api.get(`/requests/${tab._id}`).then((res) => {
+          const rs = useRequestStore.getState();
+          const cur = rs.tabs.find((t) => t.tabId === tab.tabId);
+          const r = res.data;
+          if (!cur || cur.isDirty || !r?.updatedAt) return;
+          if (cur.updatedAt && new Date(r.updatedAt).getTime() <= new Date(cur.updatedAt).getTime()) return;
+          const fresh = freshFields(r);
+          rs.updateTab(cur.tabId!, fresh);
+          if (rs.activeRequest?.tabId === cur.tabId) rs.updateActiveRequest(fresh);
+        }).catch(() => {});
+      }
     });
 
 
@@ -47,7 +84,7 @@ export function SocketSync() {
     socket.on('collection:updated', (data) => useCollectionStore.getState().applyCollectionUpserted(data));
     socket.on('collection:deleted', (id) => useCollectionStore.getState().applyCollectionDeleted(id));
     socket.on('collection:fork-synced', (data: any) => {
-      if (activeWorkspace) useCollectionStore.getState().loadWorkspace(activeWorkspace._id);
+      useCollectionStore.getState().loadWorkspace(workspaceId);
       // loadWorkspace only refreshes the top-level collection list — an
       // already-open fork's cached folder/request children wouldn't otherwise
       // pick up a background sync until the user collapses and reopens it.
@@ -167,22 +204,7 @@ export function SocketSync() {
            const localTime = new Date(tab.updatedAt).getTime();
            if (remoteTime > localTime && !tab.isDirty) {
               // No local edits: take the remote version silently (no conflict, no dialog).
-              const fresh = {
-                name: updatedRequest.name,
-                method: updatedRequest.method,
-                url: updatedRequest.url,
-                params: updatedRequest.params ?? [],
-                headers: updatedRequest.headers ?? [],
-                auth: updatedRequest.auth,
-                body: updatedRequest.body,
-                settings: updatedRequest.settings ?? {},
-                preRequestScript: updatedRequest.preRequestScript ?? '',
-                testScript: updatedRequest.testScript ?? '',
-                description: updatedRequest.description,
-                updatedAt: updatedRequest.updatedAt,
-                isConflicted: false,
-                isDirty: false,
-              };
+              const fresh = freshFields(updatedRequest);
               requestStore.updateTab(updatedRequest._id, fresh);
               if (requestStore.activeRequest && requestStore.activeRequest._id === updatedRequest._id) {
                  requestStore.updateActiveRequest(fresh);
@@ -205,18 +227,18 @@ export function SocketSync() {
       clearTimeout(connectTimer);
       socket.disconnect();
     };
-  }, [activeWorkspace, isAuthenticated]);
+  }, [workspaceId, isAuthenticated]);
 
   // Window focus listener (if away for hours)
   useEffect(() => {
     const onFocus = () => {
-      if (activeWorkspace && isAuthenticated) {
-        useCollectionStore.getState().loadWorkspace(activeWorkspace._id);
+      if (workspaceId && isAuthenticated) {
+        useCollectionStore.getState().loadWorkspace(workspaceId);
       }
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [activeWorkspace, isAuthenticated]);
+  }, [workspaceId, isAuthenticated]);
 
   return null;
 }

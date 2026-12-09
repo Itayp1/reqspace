@@ -1,5 +1,5 @@
 import { test, expect, API_URL } from '../fixtures';
-import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId } from '../helpers';
 import { io } from 'socket.io-client';
 
 
@@ -348,4 +348,80 @@ test('[SEC-L3] presence shows the sender as the server knows them, not the ident
   } finally {
     a.close(); b.close();
   }
+});
+
+// RT-M2: SocketSync's effect depended on the activeWorkspace object, so a
+// rename (workspace:updated -> new object) tore the socket down, reconnected
+// and reloaded the whole tree on every member's tab.
+test('[RT-M2] a workspace rename does not reconnect the socket or reload the tree', async ({ page }) => {
+  const email = await registerUser(page, 'rtm2', 'RT M2');
+  await page.waitForLoadState('networkidle');
+  const wsId = await activeWorkspaceId(page);
+
+  const sockets: string[] = [];
+  const treeLoads: string[] = [];
+  page.on('websocket', (ws) => { if (/\/ws\//.test(ws.url())) sockets.push(ws.url()); });
+  page.on('request', (req) => { if (req.method() === 'GET' && /\/workspaces\/[^/]+\/tree/.test(req.url())) treeLoads.push(req.url()); });
+
+  const api = await apiAs(email);
+  const res = await api.put(`${API_URL}/api/workspaces/${wsId}`, { data: { name: 'Renamed RT M2' } });
+  expect(res.ok()).toBeTruthy();
+  await expect(page.getByTestId('workspace-select')).toContainText('Renamed RT M2', { timeout: 15000 });
+  await page.waitForTimeout(1500);
+
+  expect(sockets).toEqual([]);
+  expect(treeLoads).toEqual([]);
+});
+
+// RT-M3: a reconnect only reloaded the tree. Environments and the open clean
+// tabs changed while the socket was down stayed stale (and unsaved edits must
+// never be overwritten).
+test('[RT-M3] after a reconnect environments and clean open tabs are refreshed, dirty tabs are kept', async ({ page }) => {
+  // Proxy the app's own socket so the test can drop its events and then cut it,
+  // which makes socket.io reconnect (a mocked network-offline does not close it).
+  let down = false;
+  let live: { page: any; server: any } | null = null;
+  await page.routeWebSocket(/\/ws\/\?EIO=/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((m) => { if (!down) ws.send(m); });
+    ws.onMessage((m) => server.send(m));
+    live = { page: ws, server };
+  });
+  await registerUser(page, 'rtm3', 'RT M3');
+  const ws = (await (await page.request.get('/api/workspaces')).json()).find((w: any) => w.isPersonal);
+  const wsId = ws.id ?? ws._id;
+  const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'M3Col' } })).json();
+  const colId = col.id ?? col._id;
+  const mk = async (name: string) => (await (await page.request.post(`/api/collections/${colId}/requests`, { data: { name, method: 'GET', url: `http://localhost/${name}-one` } })).json());
+  const clean = await mk('M3Clean');
+  const dirty = await mk('M3Dirty');
+  await page.reload();
+  await page.getByTestId('node-M3Col').click();
+  for (const n of ['M3Clean', 'M3Dirty']) {
+    const loaded = page.waitForResponse((r) => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'GET');
+    await page.getByTestId(`node-${n}`).click();
+    await loaded;
+  }
+  // The Dirty tab is active: make a local edit, then focus the clean tab.
+  await page.getByTestId('request-url-input').fill('http://localhost/local-edit');
+  await page.getByTestId('node-M3Clean').click();
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://localhost/M3Clean-one');
+  await page.waitForLoadState('networkidle');
+
+  // Socket down; changes happen meanwhile.
+  down = true;
+  expect((await page.request.put(`/api/requests/${clean.id ?? clean._id}`, { data: { url: 'http://localhost/M3Clean-two' } })).ok()).toBeTruthy();
+  expect((await page.request.put(`/api/requests/${dirty.id ?? dirty._id}`, { data: { url: 'http://localhost/remote-dirty' } })).ok()).toBeTruthy();
+  expect((await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'M3 Offline Env', variables: [] } })).ok()).toBeTruthy();
+  down = false;
+  live!.server.close();
+  live!.page.close();
+
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://localhost/M3Clean-two', { timeout: 20000 });
+  await page.getByTestId('env-select').click();
+  await expect(page.getByTestId('env-select-list').getByText('M3 Offline Env', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  // The unsaved edit survives the reconnect.
+  await page.getByTestId('node-M3Dirty').click();
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://localhost/local-edit');
 });
