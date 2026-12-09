@@ -192,6 +192,23 @@ describe('TEST-6 Perf Budgets', () => {
     delete process.env.CERT_ENCRYPTION_KEY;
   });
 
+  it('admin workspaces page counts requests in SQL without reading request rows (QP-7)', async () => {
+    const sq = getSequelize();
+    const sqls: string[] = [];
+    (sq as any).options.logging = (m: string) => { sqls.push(String(m)); };
+    let res;
+    try { res = await request(app).get('/api/admin/workspaces?limit=50').set('Cookie', `token=${token}`); } finally { (sq as any).options.logging = (_m: any) => { queryCount++; }; }
+    expect(res.status).toBe(200);
+    const ws0 = res.body.workspaces.find((w: any) => w._id === workspaceId);
+    const cols = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id'], raw: true }) as any[];
+    expect(ws0.collectionCount).toBe(cols.length);
+    expect(ws0.requestCount).toBe(await SqlRequest.count({ where: { collectionId: cols.map(c => c.id) } }));
+    expect(ws0.storageBytes).toBeGreaterThan(0);
+    const onRequests = sqls.filter(q => /FROM [`"]?requests[`"]?/i.test(q));
+    expect(onRequests.length).toBeGreaterThan(0);
+    for (const q of onRequests) expect(q).toContain('GROUP BY'); // an aggregate, never the rows themselves
+  });
+
   it('lists history within budget', async () => {
     const res = await request(app)
       .get(`/api/workspaces/${workspaceId}/history`)

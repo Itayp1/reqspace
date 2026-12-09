@@ -20,7 +20,7 @@ import { buildDump, encryptDump, decryptDump, previewImport, applyImport, Transf
 import { systemConfigCache } from '../utils/cache';
 import { likeAnyColumn, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
 import { isPrivateOrReservedHost, SsrfBlockedError } from '../utils/ssrf';
-import { Op, fn, col } from 'sequelize';
+import { Op, fn, col, literal } from 'sequelize';
 import { OAUTH_PROVIDERS, OAUTH_HOST_FIELD, configKey, missingOAuthFields } from '../utils/oauthProviders';
 import { testRedis } from '../utils/redisAdapter';
 import { buildServerEnvironment } from '../utils/serverEnvironment';
@@ -236,20 +236,22 @@ router.get('/workspaces', async (req: AuthRequest, res: Response) => {
   const ownerById = new Map(owners.map((u: any) => [String(u.id), u]));
   const collections = wsIds.length ? await SqlCollection.findAll({ where: { workspaceId: wsIds }, attributes: ['id', 'workspaceId'], raw: true }) : [];
   const wsOfCollection = new Map(collections.map((c: any) => [String(c.id), String(c.workspaceId)]));
-  const requestRows = collections.length
-    ? await SqlRequest.findAll({ where: { collectionId: collections.map((c: any) => c.id) }, raw: true })
+  // Counts and sizes come from SQL (one row per collection), not from loading every request row.
+  const sized = ['name', 'url', 'params', 'headers', 'auth', 'body', 'settings', 'preRequestScript', 'testScript', 'description', 'comments']
+    .map(c => `COALESCE(LENGTH(${SqlRequest.sequelize!.getQueryInterface().quoteIdentifier(c)}), 0)`).join(' + ');
+  const perCollection = collections.length
+    ? await SqlRequest.findAll({
+        where: { collectionId: collections.map((c: any) => c.id) },
+        attributes: ['collectionId', [fn('COUNT', col('id')), 'n'], [literal(`SUM(${sized})`), 'bytes']],
+        group: ['collectionId'], raw: true,
+      }) as any[]
     : [];
   const storageBytes = new Map<string, number>();
   const requestCounts: any[] = [];
-  {
-    const perCol = new Map<string, number>();
-    for (const r of requestRows as any[]) {
-      const k = String(r.collectionId);
-      perCol.set(k, (perCol.get(k) || 0) + 1);
-      const wsId = wsOfCollection.get(k);
-      if (wsId) storageBytes.set(wsId, (storageBytes.get(wsId) || 0) + Buffer.byteLength(JSON.stringify(r)));
-    }
-    for (const [collectionId, n] of perCol) requestCounts.push({ collectionId, n });
+  for (const r of perCollection) {
+    requestCounts.push({ collectionId: r.collectionId, n: r.n });
+    const wsId = wsOfCollection.get(String(r.collectionId));
+    if (wsId) storageBytes.set(wsId, (storageBytes.get(wsId) || 0) + (Number(r.bytes) || 0));
   }
   const collectionCount = new Map<string, number>();
   const requestCount = new Map<string, number>();
