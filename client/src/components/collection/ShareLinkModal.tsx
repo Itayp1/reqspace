@@ -286,7 +286,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
           <div role="tabpanel" id="share-panel" aria-labelledby="share-tab-active" data-testid="share-link-existing">
             {links.length === 0
               ? <p className="text-sm text-text-muted text-center py-6">No active links for this collection.</p>
-              : <ShareLinksTable links={links} prefix="share-link-existing" onChanged={loadLinks} />}
+              : <ShareLinksTable links={links} prefix="share-link-existing" onChanged={loadLinks} collectionName={collectionName} />}
           </div>
         )}
 
