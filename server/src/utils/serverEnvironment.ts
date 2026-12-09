@@ -19,6 +19,7 @@ export const ENV_REGISTRY: EnvVarSpec[] = [
   { name: 'NODE_ENV', group: 'Runtime', kind: 'plain', description: 'production enables secure cookies and same-origin CORS' },
   { name: 'PORT', group: 'Runtime', kind: 'plain', default: '3005', description: 'API port' },
   { name: 'DB_CONNECTION_STRING', group: 'Database', kind: 'url', description: 'postgres:// / mysql:// / mssql:// URL; unset = SQLite' },
+  { name: 'DB_POOL_MAX', group: 'Database', kind: 'plain', default: '20', description: 'Postgres/MySQL connections per server process; pods x this must stay under the database limit' },
   { name: 'DB_STORAGE_PATH', group: 'Database', kind: 'plain', description: 'SQLite file path' },
   { name: 'APPDATA', group: 'Database', kind: 'plain', description: 'Windows app-data folder for the production SQLite file' },
   { name: 'HOME', group: 'Database', kind: 'plain', description: 'Home folder for the production SQLite file (macOS/Linux)' },

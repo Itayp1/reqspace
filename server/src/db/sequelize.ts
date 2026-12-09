@@ -8,6 +8,12 @@ export function getSequelize(): Sequelize {
   return _sequelize;
 }
 
+/** Postgres/MySQL pool: Sequelize's default of 5 connections caps a pod at 5 concurrent queries. DB_POOL_MAX sets it (default 20). */
+function poolOptions(): Options['pool'] {
+  const max = Number.parseInt(process.env.DB_POOL_MAX || '', 10);
+  return { max: max > 0 ? max : 20, acquire: 30000 };
+}
+
 export function initSequelize(config: DbConfig): Sequelize {
   if (config.type === 'sqlite') {
     _sequelize = new Sequelize({
@@ -62,6 +68,7 @@ export function initSequelize(config: DbConfig): Sequelize {
     _sequelize = new Sequelize(config.connectionString, {
       dialect,
       logging: false,
+      pool: poolOptions(),
       dialectOptions: config.type === 'mssql'
         ? { options: { encrypt: false, trustServerCertificate: true } }
         : {},
@@ -76,6 +83,7 @@ export function initSequelize(config: DbConfig): Sequelize {
         host: config.host,
         port: config.port,
         logging: false,
+        pool: poolOptions(),
         dialectOptions: config.type === 'mssql'
           ? { options: { encrypt: false, trustServerCertificate: true } }
           : {},

@@ -152,3 +152,20 @@ function freshConfigSequelize() {
   jest.resetModules();
   return require('../db/sequelize');
 }
+
+describe('initSequelize — connection pool for postgres/mysql (QP-5)', () => {
+  const url = 'postgres://u:p@127.0.0.1:1/db';
+  const pool = (config: any) => { const sq = freshConfigSequelize().initSequelize(config); return (sq as any).options.pool; };
+  afterEach(() => { delete process.env.DB_POOL_MAX; });
+
+  it('defaults to 20 connections, not the Sequelize default of 5', () => {
+    expect(pool({ type: 'postgres', connectionString: url })).toMatchObject({ max: 20, acquire: 30000 });
+  });
+
+  it('takes the size from DB_POOL_MAX and ignores a bad value', () => {
+    process.env.DB_POOL_MAX = '7';
+    expect(pool({ type: 'postgres', connectionString: url }).max).toBe(7);
+    process.env.DB_POOL_MAX = 'lots';
+    expect(pool({ type: 'mysql', host: 'h', database: 'd', username: 'u' }).max).toBe(20);
+  });
+});
