@@ -236,9 +236,14 @@ router.post('/import/wsdl', validate(schemas.importWsdlSchema), requireWorkspace
   });
 
   let requestCount = 0;
+  let folderCount = 0;
+  const ports: { name: string; soapVersion: string }[] = [];
   for (const service of plan.services) {
+    folderCount++;
     const serviceFolder = await FolderRepository.create({ name: service.name, collectionId: collection._id });
     for (const port of service.ports) {
+      folderCount++;
+      ports.push({ name: port.name, soapVersion: plan.validation.operations[port.requests[0]?.operationKey]?.soapVersion ?? '1.1' });
       const portFolder = await FolderRepository.create({ name: port.name, collectionId: collection._id, parentFolderId: serviceFolder._id });
       for (const r of port.requests) {
         await RequestRepository.create({
@@ -264,7 +269,7 @@ router.post('/import/wsdl', validate(schemas.importWsdlSchema), requireWorkspace
     }
   }
 
-  res.json({ message: 'WSDL Imported Successfully', collectionId: collection._id, schemaId: schema.id, requestCount, warnings: plan.warnings });
+  res.json({ message: 'WSDL Imported Successfully', collectionId: collection._id, schemaId: schema.id, name: plan.name, requestCount, folderCount, ports, warnings: plan.warnings });
 });
 
 export default router;

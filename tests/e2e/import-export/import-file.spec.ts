@@ -491,6 +491,20 @@ paths:
     ],
   });
 
+  const RPC_WSDL = `<?xml version="1.0"?>
+  <definitions xmlns="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+    xmlns:tns="urn:rpc" targetNamespace="urn:rpc" name="RpcSvc">
+    <message name="AddIn"><part name="a" type="xsd:int"/><part name="b" type="xsd:int"/></message>
+    <message name="AddOut"><part name="sum" type="xsd:int"/></message>
+    <portType name="CalcPT"><operation name="Add"><input message="tns:AddIn"/><output message="tns:AddOut"/></operation></portType>
+    <binding name="CalcLit" type="tns:CalcPT"><soap:binding style="rpc" transport="http://schemas.xmlsoap.org/soap/http"/>
+      <operation name="Add"><soap:operation soapAction="urn:add"/><input><soap:body use="literal" namespace="urn:rpc"/></input><output><soap:body use="literal" namespace="urn:rpc"/></output></operation></binding>
+    <binding name="CalcEnc" type="tns:CalcPT"><soap:binding style="rpc" transport="http://schemas.xmlsoap.org/soap/http"/>
+      <operation name="Add"><soap:operation soapAction="urn:add"/><input><soap:body use="encoded" namespace="urn:rpc" encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"/></input><output><soap:body use="encoded" namespace="urn:rpc"/></output></operation></binding>
+    <service name="Calc"><port name="CalcLitPort" binding="tns:CalcLit"><soap:address location="http://example.test/lit"/></port>
+      <port name="CalcEncPort" binding="tns:CalcEnc"><soap:address location="http://example.test/enc"/></port></service>
+  </definitions>`;
+
   async function importBundle(u: { ctx: APIRequestContext; wsId: string }, data: object) {
     return u.ctx.post('/api/import/wsdl', { data: { workspaceId: u.wsId, ...data } });
   }
@@ -569,19 +583,7 @@ paths:
 
     test('rpc/literal wraps the parts in <ns:op xmlns:ns=soap:body@namespace> with unqualified children; encoded bindings are warned about', async () => {
       const u = await newUser('wsdl_rpc');
-      const rpc = `<?xml version="1.0"?>
-  <definitions xmlns="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xsd="http://www.w3.org/2001/XMLSchema"
-    xmlns:tns="urn:rpc" targetNamespace="urn:rpc" name="RpcSvc">
-    <message name="AddIn"><part name="a" type="xsd:int"/><part name="b" type="xsd:int"/></message>
-    <message name="AddOut"><part name="sum" type="xsd:int"/></message>
-    <portType name="CalcPT"><operation name="Add"><input message="tns:AddIn"/><output message="tns:AddOut"/></operation></portType>
-    <binding name="CalcLit" type="tns:CalcPT"><soap:binding style="rpc" transport="http://schemas.xmlsoap.org/soap/http"/>
-      <operation name="Add"><soap:operation soapAction="urn:add"/><input><soap:body use="literal" namespace="urn:rpc"/></input><output><soap:body use="literal" namespace="urn:rpc"/></output></operation></binding>
-    <binding name="CalcEnc" type="tns:CalcPT"><soap:binding style="rpc" transport="http://schemas.xmlsoap.org/soap/http"/>
-      <operation name="Add"><soap:operation soapAction="urn:add"/><input><soap:body use="encoded" namespace="urn:rpc" encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"/></input><output><soap:body use="encoded" namespace="urn:rpc"/></output></operation></binding>
-    <service name="Calc"><port name="CalcLitPort" binding="tns:CalcLit"><soap:address location="http://example.test/lit"/></port>
-      <port name="CalcEncPort" binding="tns:CalcEnc"><soap:address location="http://example.test/enc"/></port></service>
-  </definitions>`;
+      const rpc = RPC_WSDL;
       const res = await importBundle(u, { main: 'f0', files: [{ id: 'f0', name: 'rpc.wsdl', content: rpc }] });
       expect(res.status(), await res.text()).toBe(200);
       const body = await res.json();
@@ -618,6 +620,71 @@ paths:
       expect(outside.status()).toBe(400);
       expect(JSON.stringify(await outside.json())).toContain('not-in-bundle.xsd');
       await u.ctx.dispose();
+    });
+  });
+
+  test.describe('WSDL-IMPORT - Import dialog', () => {
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+    async function openWsdlTab(page: import('@playwright/test').Page) {
+      await page.getByTestId('import-btn').click();
+      await page.getByTestId('import-tab-wsdl').click();
+    }
+
+    test('a URL import follows the relative xsd:import in the browser and imports the collection', async ({ page }) => {
+      const hits: string[] = [];
+      await page.route('https://wsdl.example.test/**', async (route) => {
+        const url = route.request().url();
+        if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+        hits.push(url);
+        const body = url.includes('.xsd') ? QUOTE_XSD : quoteWsdl();
+        return route.fulfill({ status: 200, contentType: 'text/xml', headers: cors, body });
+      });
+      await registerUser(page, 'wsdl_url');
+      await openWsdlTab(page);
+      await page.getByTestId('import-wsdl-input').fill('https://wsdl.example.test/svc/quote.wsdl?wsdl');
+      await page.getByTestId('import-submit').click();
+      await expectToast(page, 'success', 'Imported “QuoteSvc”: 2 requests in 3 folders');
+      expect(hits.some((h) => h.endsWith('/svc/quote.xsd'))).toBe(true);
+      await expect(page.getByTestId('node-QuoteSvc')).toBeVisible();
+    });
+
+    test('an uploaded WSDL lists its missing imports; adding the file by name resolves it and the import works', async ({ page }) => {
+      await registerUser(page, 'wsdl_missing');
+      await openWsdlTab(page);
+      await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'quote.wsdl', mimeType: 'text/xml', buffer: Buffer.from(quoteWsdl()) });
+      const box = page.getByTestId('import-wsdl-missing');
+      await expect(box).toBeVisible();
+      const item = page.getByTestId('import-wsdl-missing-item');
+      await expect(item).toHaveCount(1);
+      await expect(item).toContainText('quote.xsd');
+      await expect(item).toContainText('Missing');
+      await expect(page.getByTestId('import-submit')).toBeEnabled();
+
+      await page.getByTestId('import-wsdl-add-files').setInputFiles([
+        { name: 'quote.xsd', mimeType: 'text/xml', buffer: Buffer.from(QUOTE_XSD) },
+        { name: 'stray.xsd', mimeType: 'text/xml', buffer: Buffer.from('<x/>') },
+      ]);
+      await expect(item).toContainText('Added');
+      await expect(page.getByTestId('import-wsdl-extra')).toContainText('stray.xsd');
+      await page.getByTestId('import-submit').click();
+      await expectToast(page, 'success', 'Imported “QuoteSvc”');
+      await expect(page.getByTestId('node-QuoteSvc')).toBeVisible();
+    });
+
+    test('warnings (encoded binding, skipped HTTP port) show a result view with Open collection', async ({ page }) => {
+      await registerUser(page, 'wsdl_warn');
+      await openWsdlTab(page);
+      const wsdl = RPC_WSDL.replace('</service>', '<port name="CalcHttp" binding="tns:CalcHttpB"><http:address location="http://example.test/h"/></port></service>')
+        .replace('<service name="Calc">', '<binding name="CalcHttpB" type="tns:CalcPT"><http:binding verb="GET"/></binding><service name="Calc">')
+        .replace('xmlns:tns="urn:rpc"', 'xmlns:tns="urn:rpc" xmlns:http="http://schemas.xmlsoap.org/wsdl/http/"');
+      await page.getByTestId('import-wsdl-text').fill(wsdl);
+      await page.getByTestId('import-submit').click();
+      await expect(page.getByTestId('import-wsdl-result')).toContainText('Imported “RpcSvc”');
+      const warnings = page.getByTestId('import-wsdl-warnings');
+      await expect(warnings).toContainText('use="encoded"');
+      await expect(warnings).toContainText('CalcHttp');
+      await page.getByTestId('import-open-collection').click();
+      await expect(page.getByTestId('node-RpcSvc')).toBeVisible();
     });
   });
 
