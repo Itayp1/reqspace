@@ -86,7 +86,8 @@ export function SharedRequestEditor({ draft, originalAuthType, changed, edited, 
       <div role="tabpanel" className="min-h-24">
         {tab === 'params' && <KeyValueEditor items={draft.params} onChange={p => onChange(withParams(draft, p))} />}
         {tab === 'headers' && <KeyValueEditor items={draft.headers} onChange={h => onChange({ ...draft, headers: h })} />}
-        {tab === 'body' && <BodyEditor value={draft.body} onChange={b => onChange({ ...draft, body: b })} allowFiles={false} />}
+        {/* A definite height: the raw editor fills 100% of its parent and collapsed to one line in an auto-height card. */}
+        {tab === 'body' && <div className="h-80"><BodyEditor value={draft.body} onChange={b => onChange({ ...draft, body: b })} allowFiles={false} /></div>}
         {tab === 'auth' && (
           <div>
             {originalAuthType === 'inherit' && (

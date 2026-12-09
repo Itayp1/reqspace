@@ -480,6 +480,32 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await ctx.close();
   });
 
+  test('[SHARE-view-hb] a recipient sees a request\'s headers and JSON body without opening anything, and the editor tabs show them too', async ({ browser }) => {
+    const { link } = await seed('shvhb', [
+      { name: 'Create', method: 'POST', url: 'https://echo.example.test/in', headers: [{ key: 'X-Trace', value: 'abc-123', enabled: true }, { key: 'Content-Type', value: 'application/json', enabled: true }], body: { mode: 'raw', rawLanguage: 'json', raw: '{"hello":"world"}' } },
+    ], { accessCode: { enabled: false } });
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(`/share/${link.shortId}`);
+    const row = page.getByTestId('shared-request-row').filter({ hasText: 'Create' });
+    // Collapsed: a read-only summary already shows both.
+    const summary = row.getByTestId('shared-request-summary');
+    await expect(summary).toContainText('X-Trace');
+    await expect(summary).toContainText('abc-123');
+    await expect(summary).toContainText('"hello"');
+    // Open: the Headers and Body tabs hold the real data.
+    await row.getByTestId('shared-request-edit-toggle').click();
+    await row.getByTestId('shared-tab-headers').click();
+    await expect(row.getByLabel('Key, row 1')).toHaveValue('X-Trace');
+    await expect(row.getByLabel('Value, row 1')).toHaveValue('abc-123');
+    await row.getByTestId('shared-tab-body').click();
+    await expect(row.getByTestId('body-mode-raw').locator('input')).toBeChecked();
+    const monaco = row.getByTestId('monaco-editor-container');
+    await expect(monaco).toContainText('{', { timeout: 15000 });
+    expect((await monaco.boundingBox())!.height).toBeGreaterThan(150); // not collapsed to a sliver
+    await expect(monaco).toContainText('hello'); // the pretty-printed second line is drawn
+    await expect(row.getByTestId('shared-request-summary')).toHaveCount(0);
+  });
+
   test('[SHARE-edit-vars] a variable added while editing is asked for and kept; a link secret is never shown; a changed original shows the stale banner', async ({ browser }) => {
     const { u, link, col } = await seed('shpev', [
       { name: 'Login', url: 'https://api.example.test/login?k={{apiKey}}' },

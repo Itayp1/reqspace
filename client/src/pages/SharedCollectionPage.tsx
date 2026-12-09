@@ -23,6 +23,38 @@ const tokenKey = (id: string) => `reqspace.share.${id}.token`;
 const read = (k: string) => { try { return sessionStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string | null) => { try { v === null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch { /* private mode */ } };
 
+/** What the card shows while it is closed: the enabled headers and the body, read-only (the editor shows them as tabs). */
+function RequestSummary({ req }: { req: any }) {
+  const headers = (Array.isArray(req.headers) ? req.headers : []).filter((h: any) => h && h.key && h.enabled !== false);
+  const b = req.body ?? {};
+  const rows = (list: any) => (Array.isArray(list) ? list : []).filter((i: any) => i && i.key && i.enabled !== false).map((i: any) => `${i.key}: ${i.value ?? ''}`).join('\n');
+  const body = b.mode === 'raw' ? (b.raw ?? '')
+    : b.mode === 'urlencoded' ? rows(b.urlencoded)
+    : b.mode === 'form-data' ? rows(b.formData)
+    : b.mode === 'graphql' ? [b.graphql?.query, b.graphql?.variables].filter(Boolean).join('\n\n')
+    : '';
+  if (!headers.length && !body) return null;
+  const label = b.mode === 'raw' ? `Body (${b.rawLanguage || 'json'})` : `Body (${b.mode})`;
+  return (
+    <div data-testid="shared-request-summary" className="px-4 py-3 text-xs space-y-2 border-t border-border bg-surface">
+      {headers.length > 0 && (
+        <div data-testid="shared-summary-headers">
+          <div className="font-medium text-text mb-1">Headers ({headers.length})</div>
+          <dl className="font-mono text-text-muted grid grid-cols-[max-content_1fr] gap-x-3 break-all">
+            {headers.map((h: any, i: number) => <div key={i} className="contents"><dt className="text-text">{h.key}</dt><dd>{h.value}</dd></div>)}
+          </dl>
+        </div>
+      )}
+      {body && (
+        <div data-testid="shared-summary-body">
+          <div className="font-medium text-text mb-1">{label}</div>
+          <pre className="font-mono text-text-muted whitespace-pre-wrap break-all max-h-40 overflow-auto m-0">{body}</pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Names a request needs: every `{{name}}` in its URL, headers, auth and body (dynamic `{{$x}}` ones excluded). */
 function usedIn(req: any): { name: string; fields: string[] }[] {
   const parts: [string, unknown][] = [['URL', req.url], ['Headers', req.headers], ['Auth', req.auth], ['Body', req.body]];
@@ -351,6 +383,8 @@ export default function SharedCollectionPage() {
             <Play size={16} aria-hidden="true" /><span className="text-sm font-medium">Send</span>
           </button>
         </div>
+
+        {!open && <RequestSummary req={req} />}
 
         {open && (
           <SharedRequestEditor
