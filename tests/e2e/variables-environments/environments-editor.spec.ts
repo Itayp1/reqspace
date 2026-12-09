@@ -265,6 +265,38 @@ test.describe('environment selector UX', () => {
     await page.getByTestId('env-select-option-none').click();
     await expect(sheet).toHaveCount(0);
   });
+
+  test('[UI-S3][UI-S8] in the mobile sheet typing filters, the list draws no focus outline, the grab handle is out of flow', async ({ page }) => {
+    await registerUser(page, 'envsheet2');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByTestId('env-select').focus();
+    await page.keyboard.press('Enter');
+    const sheet = page.getByTestId('env-select-sheet');
+    await expect(sheet).toBeVisible();
+    const list = page.getByTestId('env-select-list');
+    await list.focus(); // on touch devices the list (not the filter box) holds focus
+    expect(await list.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('none');
+    const handle = await sheet.evaluate((el) => { const c = getComputedStyle(el, '::before'); return { pos: c.position, left: c.left }; });
+    expect(handle.pos).toBe('absolute');
+    await page.keyboard.type('zzz');
+    await expect(page.getByTestId('env-select-search')).toHaveValue('zzz');
+    await expect(page.getByTestId('env-select-list').getByRole('option')).toHaveCount(0);
+  });
+
+  test('[UI-S2] on mobile a toast does not cover the buttons of an open sheet', async ({ page }) => {
+    await registerUser(page, 'sheettoast');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByTestId('env-select').click();
+    await expect(page.getByTestId('env-select-sheet')).toBeVisible();
+    await page.evaluate(async () => { (window as any).__t = true; });
+    await page.evaluate(() => (window as any).dispatchEvent(new Event('x')));
+    // a real toast: a failed save elsewhere is hard to provoke here, so use the store through the Vite module graph
+    await page.evaluate(async () => { const m = await import('/src/store/toastStore.ts'); m.useToastStore.getState().addToast('success', 'Hello'); });
+    const toast = page.getByTestId('toast-success');
+    await expect(toast).toBeVisible();
+    const t = (await toast.boundingBox())!;
+    expect(t.y).toBeLessThan(120);
+  });
 });
 
 test('environment tab: adding a row and never filling it leaves the tab clean', async ({ page }) => {

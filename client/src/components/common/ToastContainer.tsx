@@ -1,12 +1,22 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useToastStore } from '../../store/toastStore';
 import { X } from 'lucide-react';
 
 export const ToastContainer: React.FC = () => {
   const { toasts, removeToast } = useToastStore();
+  // Below md a bottom sheet owns the bottom edge (its action buttons), so toasts move to the top while one is open.
+  const [sheetOpen, setSheetOpen] = useState(false);
+  useEffect(() => {
+    const check = () => setSheetOpen(!!document.querySelector('[data-modal-overlay][data-sheet]'));
+    check();
+    const mo = new MutationObserver(check);
+    mo.observe(document.body, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, []);
 
   return (
-    <div role="status" aria-live="polite" className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+2.75rem)] items-end sm:inset-x-auto sm:bottom-4 sm:right-4 z-[10000] flex flex-col gap-2 sm:max-w-[calc(100vw-2rem)]">
+    <div role="status" aria-live="polite" data-toast-top={sheetOpen ? '' : undefined}
+      className={`fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+2.75rem)] items-end sm:inset-x-auto sm:bottom-4 sm:right-4 z-[10000] flex flex-col gap-2 sm:max-w-[calc(100vw-2rem)] ${sheetOpen ? 'max-md:top-[calc(env(safe-area-inset-top)+0.5rem)] max-md:bottom-auto' : ''}`}>
       {toasts.map((toast) => (
         <div
           key={toast.id}
