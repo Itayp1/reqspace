@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
-import { ShieldCheck, Settings2, FolderOpen, Clock, DownloadCloud, SlidersHorizontal, LogOut, ChevronsLeft, Users } from 'lucide-react';
+import { ShieldCheck, Settings2, DownloadCloud, LogOut, ChevronsLeft, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CollectionExplorer from '../collection/CollectionExplorer';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
@@ -144,11 +144,11 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         </div>
       )}
 
-      <Tabs ariaLabel="Sidebar panels" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} triggerClassName="flex-1 justify-center text-xs"
+      <Tabs ariaLabel="Sidebar panels" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} triggerClassName="flex-auto justify-center text-xs px-1.5"
         items={[
-          { id: 'collections', domId: 'tab-collections', controls: 'panel-collections', testId: 'tab-collections', label: 'Collections', icon: <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" /> },
-          { id: 'environments', domId: 'tab-environments', controls: 'panel-environments', testId: 'tab-environments', label: 'Envs', icon: <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" /> },
-          { id: 'history', domId: 'tab-history', controls: 'panel-history', testId: 'tab-history', label: 'History', icon: <Clock className="w-3.5 h-3.5" aria-hidden="true" /> },
+          { id: 'collections', domId: 'tab-collections', controls: 'panel-collections', testId: 'tab-collections', label: 'Collections' },
+          { id: 'environments', domId: 'tab-environments', controls: 'panel-environments', testId: 'tab-environments', label: 'Envs' },
+          { id: 'history', domId: 'tab-history', controls: 'panel-history', testId: 'tab-history', label: 'History' },
         ]} />
 
       <div className="flex-1 overflow-y-auto min-h-0 flex flex-col">
