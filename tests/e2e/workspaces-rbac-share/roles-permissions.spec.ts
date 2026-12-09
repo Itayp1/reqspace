@@ -86,37 +86,42 @@ test.describe('RBAC Roles', () => {
   });
 });
 
-// QA-47: a viewer saw an editable request editor with no hint that it is read-only.
-test('a viewer gets a read-only URL bar and a "View only" note', async ({ page }) => {
-  await registerUser(page, 'qa47');
-  await createCollectionUi(page, 'QA47 Col');
-  await addViaMenu(page, 'QA47 Col', 'new-request', 'QA47 Req');
+test.describe('viewer UI after reload', () => {
+  // page.reload() aborts in-flight requests; Electron reports "AbortError: The connection was closed"
+  test.use({ allowFpErrors: [/AbortError/] });
 
-  // Serve the workspace list as if this user were only a viewer of it.
-  await page.route(/\/api\/workspaces$/, async (route) => {
-    const res = await route.fetch();
-    const list = await res.json();
-    await route.fulfill({ response: res, json: list.map((w: any) => ({ ...w, myRole: 'viewer' })) });
+  // QA-47: a viewer saw an editable request editor with no hint that it is read-only.
+  test('a viewer gets a read-only URL bar and a "View only" note', async ({ page }) => {
+    await registerUser(page, 'qa47');
+    await createCollectionUi(page, 'QA47 Col');
+    await addViaMenu(page, 'QA47 Col', 'new-request', 'QA47 Req');
+
+    // Serve the workspace list as if this user were only a viewer of it.
+    await page.route(/\/api\/workspaces$/, async (route) => {
+      const res = await route.fetch();
+      const list = await res.json();
+      await route.fulfill({ response: res, json: list.map((w: any) => ({ ...w, myRole: 'viewer' })) });
+    });
+    await page.reload();
+    await page.getByTestId('node-QA47 Col').click();
+    await page.getByTestId('node-QA47 Req').click();
+
+    await expect(page.getByTestId('view-only-note')).toBeVisible();
+    await expect(page.getByTestId('request-url-input')).toHaveAttribute('readonly', '');
   });
-  await page.reload();
-  await page.getByTestId('node-QA47 Col').click();
-  await page.getByTestId('node-QA47 Req').click();
 
-  await expect(page.getByTestId('view-only-note')).toBeVisible();
-  await expect(page.getByTestId('request-url-input')).toHaveAttribute('readonly', '');
-});
-
-// [UI-Q6] a viewer with no request open is not offered "Create a Request".
-test('[UI-Q6] viewer empty state hides the Create a Request button', async ({ page }) => {
-  await registerUser(page, 'q6');
-  await page.route(/\/api\/workspaces$/, async (route) => {
-    const res = await route.fetch();
-    const list = await res.json();
-    await route.fulfill({ response: res, json: list.map((w: any) => ({ ...w, myRole: 'viewer' })) });
+  // [UI-Q6] a viewer with no request open is not offered "Create a Request".
+  test('[UI-Q6] viewer empty state hides the Create a Request button', async ({ page }) => {
+    await registerUser(page, 'q6');
+    await page.route(/\/api\/workspaces$/, async (route) => {
+      const res = await route.fetch();
+      const list = await res.json();
+      await route.fulfill({ response: res, json: list.map((w: any) => ({ ...w, myRole: 'viewer' })) });
+    });
+    await page.reload();
+    await expect(page.getByTestId('viewer-empty-hint')).toBeVisible();
+    await expect(page.getByTestId('create-request-btn')).toHaveCount(0);
   });
-  await page.reload();
-  await expect(page.getByTestId('viewer-empty-hint')).toBeVisible();
-  await expect(page.getByTestId('create-request-btn')).toHaveCount(0);
 });
 
 test.describe('Permission toast', () => {

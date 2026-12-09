@@ -45,7 +45,8 @@ export async function startMockIdp(): Promise<MockIdp> {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   idp.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  idp.close = () => new Promise<void>((r) => server.close(() => r()));
+  // close() alone waits for keep-alive sockets (the app server's and Chromium's) and can stall worker teardown
+  idp.close = () => new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });
   return idp;
 }
 
