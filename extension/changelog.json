@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.3.0",
+    "changes": [
+      "New reqSpace look: the cube logo, the app's colours and fonts, and a light theme that follows your browser.",
+      "The popup says what to do next in one line, with an Allow this site or Reload tab button.",
+      "The popup tells you when a newer version is available.",
+      "Options: press Enter to add a site."
+    ]
+  },
+  {
     "version": "1.2.3",
     "changes": [
       "Removed an unneeded permission (declarativeNetRequest); header overrides still work through declarativeNetRequestWithHostAccess."

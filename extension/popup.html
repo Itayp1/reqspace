@@ -2,308 +2,58 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>reqSpace Transport</title>
+  <link rel="stylesheet" href="ui.css" />
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-
-    body {
-      width: 300px;
-      min-height: 200px;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      background: #0f1117;
-      color: #e2e8f0;
-      padding: 0;
-    }
-
-    /* ── Header ─────────────────────────────────── */
-    .header {
-      background: linear-gradient(135deg, #1e1b4b 0%, #312e81 100%);
-      padding: 16px;
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      border-bottom: 1px solid #2d2b55;
-    }
-
-    .header img {
-      width: 36px;
-      height: 36px;
-      border-radius: 8px;
-    }
-
-    .header-text h1 {
-      font-size: 14px;
-      font-weight: 700;
-      color: #fff;
-      letter-spacing: 0.01em;
-    }
-
-    .header-text p {
-      font-size: 11px;
-      color: #a5b4fc;
-      margin-top: 1px;
-    }
-
-    /* ── Status ──────────────────────────────────── */
-    .status-card {
-      margin: 14px 14px 0;
-      background: #1a1f2e;
-      border: 1px solid #2d3348;
-      border-radius: 10px;
-      padding: 12px 14px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .status-left {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .status-dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      flex-shrink: 0;
-    }
-
-    .status-dot.active {
-      background: #22c55e;
-      box-shadow: 0 0 6px #22c55e88;
-    }
-
-    .status-dot.inactive {
-      background: #6b7280;
-    }
-
-    .status-label {
-      font-size: 13px;
-      font-weight: 600;
-    }
-
-    .status-label.active { color: #22c55e; }
-    .status-label.inactive { color: #9ca3af; }
-
-    .status-sub {
-      font-size: 11px;
-      color: #64748b;
-      margin-top: 2px;
-    }
-
-    /* ── Stats ───────────────────────────────────── */
-    .stats-row {
-      display: flex;
-      gap: 10px;
-      margin: 10px 14px 0;
-    }
-
-    .stat-card {
-      flex: 1;
-      background: #1a1f2e;
-      border: 1px solid #2d3348;
-      border-radius: 8px;
-      padding: 10px 12px;
-      text-align: center;
-    }
-
-    .stat-value {
-      font-size: 20px;
-      font-weight: 700;
-      color: #a5b4fc;
-      line-height: 1;
-    }
-
-    .stat-label {
-      font-size: 10px;
-      color: #64748b;
-      margin-top: 4px;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-    }
-
-    /* ── Allowed origin strip ────────────────────── */
-    .origin-strip {
-      margin: 10px 14px 0;
-      background: #1a1f2e;
-      border: 1px solid #2d3348;
-      border-radius: 8px;
-      padding: 10px 12px;
-    }
-
-    .origin-strip-title {
-      font-size: 10px;
-      font-weight: 600;
-      color: #64748b;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      margin-bottom: 6px;
-    }
-
-    #allowedOrigins {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      max-height: 110px;
-      overflow-y: auto;
-    }
-
-    .origin-pill {
-      flex: none;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 11px;
-      color: #94a3b8;
-      background: #0f1117;
-      border: 1px solid #2d3348;
-      border-radius: 4px;
-      padding: 4px 4px 4px 8px;
-    }
-
-    .origin-pill span {
-      flex: 1;
-      min-width: 0;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .origin-pill button {
-      flex: none;
-      width: 24px;
-      height: 24px;
-      border: none;
-      border-radius: 4px;
-      background: transparent;
-      color: #94a3b8;
-      font-size: 14px;
-      line-height: 1;
-      cursor: pointer;
-    }
-
-    .origin-pill button:hover { background: #3b1d2a; color: #f87171; }
-    .origin-pill button:focus-visible, .origin-add button:focus-visible, .btn:focus-visible { outline: 2px solid #818cf8; outline-offset: 1px; }
-
-    .origin-add {
-      display: flex;
-      gap: 6px;
-      margin-top: 8px;
-    }
-
-    .origin-add input {
-      flex: 1;
-      min-width: 0;
-      background: #0f1117;
-      border: 1px solid #2d3348;
-      border-radius: 4px;
-      padding: 5px 8px;
-      font-size: 11px;
-      color: #e2e8f0;
-    }
-
-    .origin-add input:focus { outline: 1px solid #4f46e5; }
-
-    .origin-add button {
-      border: none;
-      border-radius: 4px;
-      background: #4f46e5;
-      color: #fff;
-      font-size: 11px;
-      font-weight: 600;
-      padding: 0 10px;
-      cursor: pointer;
-    }
-
-    #originError { font-size: 10px; color: #f87171; min-height: 12px; margin-top: 4px; }
-
-    /* ── Footer actions ──────────────────────────── */
-    .actions {
-      display: flex;
-      gap: 8px;
-      margin: 12px 14px 14px;
-    }
-
-    .btn {
-      flex: 1;
-      padding: 8px 10px;
-      border: none;
-      border-radius: 7px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: filter 0.15s;
-      text-align: center;
-    }
-
-    .btn:hover { filter: brightness(1.15); }
-
-    .btn-primary {
-      background: #4f46e5;
-      color: #fff;
-    }
-
-    .btn-secondary {
-      background: #1e293b;
-      color: #94a3b8;
-      border: 1px solid #2d3348;
-    }
-
-    /* ── Test result flash ───────────────────────── */
-    #testResult {
-      font-size: 11px;
-      text-align: center;
-      min-height: 16px;
-      color: #64748b;
-      margin: 0 14px 2px;
-      transition: color 0.3s;
-    }
+    body { width: 320px; }
+    header { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--color-border); background: var(--color-surface); }
+    header img { width: 24px; height: 24px; }
+    header h1 { margin: 0; font-size: 14px; font-weight: 600; flex: 1; }
+    main { padding: 12px; display: grid; gap: 12px; }
+    .section-head { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; font-weight: 600; }
+    .section-head .count { margin-left: auto; font-weight: 400; color: var(--color-text-muted); }
+    .add { display: flex; gap: 6px; margin-top: 8px; }
+    #allowedOrigins { max-height: 148px; overflow-y: auto; }
+    footer { padding: 8px 12px; border-top: 1px solid var(--color-border); font-size: 12px; color: var(--color-text-muted); display: flex; justify-content: space-between; }
   </style>
 </head>
 <body>
-  <div class="header">
-    <img src="icons/icon48.png" alt="reqSpace icon" />
-    <div class="header-text">
-      <h1>reqSpace Transport</h1>
-      <p>CORS bypass for reqSpace</p>
-    </div>
-  </div>
+  <header>
+    <img src="icons/icon48.png" alt="" />
+    <h1>reqSpace Transport</h1>
+    <span class="badge mono" id="version"></span>
+    <button class="btn btn-ghost btn-icon btn-sm" id="optionsBtn" aria-label="Options" title="Options">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
+  </header>
 
-  <div class="status-card">
-    <div class="status-left">
-      <div class="status-dot active" id="statusDot"></div>
-      <div>
-        <div class="status-label active" id="statusLabel">Active</div>
-        <div class="status-sub" id="statusSub">Extension running</div>
+  <main>
+    <div id="status" class="callout" role="status" aria-live="polite">
+      <span class="dot" aria-hidden="true"></span>
+      <div><strong id="statusLabel">Checking this tab…</strong><p id="testResult"></p><div class="actions" id="statusActions"></div><button type="button" class="btn btn-ghost btn-sm" id="testBtn" style="margin-top:4px" hidden>Check again</button></div>
+    </div>
+
+    <div id="update" class="callout" data-tone="info" hidden>
+      <span class="dot" aria-hidden="true"></span>
+      <div><strong>Update available</strong><p id="updateText"></p>
+        <div class="actions"><a class="btn btn-secondary btn-sm" id="updateLink" target="_blank" rel="noopener">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>Download</a></div>
       </div>
     </div>
-  </div>
 
-  <div class="stats-row">
-    <div class="stat-card">
-      <div class="stat-value" id="reqCount">0</div>
-      <div class="stat-label">Requests sent</div>
-    </div>
-  </div>
+    <section aria-labelledby="originsTitle">
+      <h2 class="section-head" id="originsTitle">Allowed sites <span class="count" id="originsCount"></span></h2>
+      <ul class="site-list" id="allowedOrigins"></ul>
+      <form id="originForm" class="add" novalidate>
+        <label for="originInput" class="sr-only">Site to allow</label>
+        <input id="originInput" class="input" type="text" aria-describedby="originError" placeholder="https://host:port" autocomplete="off" spellcheck="false" />
+        <button class="btn btn-secondary" type="submit">Add</button>
+      </form>
+      <p id="originError" class="field-error" role="alert"></p>
+    </section>
+  </main>
 
-  <div class="origin-strip">
-    <div class="origin-strip-title" id="originsTitle">Allowed sites</div>
-    <form id="originForm" class="origin-add" novalidate>
-      <input id="originInput" type="text" aria-label="Origin to allow" aria-describedby="originError" placeholder="https://host:port" autocomplete="off" spellcheck="false" />
-      <button type="submit">Add</button>
-    </form>
-    <div id="originError" role="alert"></div>
-    <div id="allowedOrigins"></div>
-  </div>
-
-  <div id="testResult"></div>
-
-  <div class="actions">
-    <button class="btn btn-primary" id="testBtn">⚡ Test</button>
-    <button class="btn btn-secondary" id="optionsBtn">⚙ Options</button>
-  </div>
+  <footer><span id="reqCount"></span></footer>
 
   <script src="origin.js"></script>
   <script src="popup.js"></script>

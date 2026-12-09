@@ -2,7 +2,7 @@ const DEFAULT_ALLOWLIST = ['http://localhost:5173', 'http://localhost:3005', 'ht
 
 // The content script runs on every page and never relays requests unless the
 // page's origin is in the user's allowlist. A non-allowlisted page only learns
-// "installed, not allowed" (so Reqspace can offer to add itself) and can add its
+// "installed, not allowed" (so reqSpace can offer to add itself) and can add its
 // origin only after the user confirms a dialog.
 async function isAllowed() {
   try {
@@ -33,13 +33,23 @@ async function addOrigin() {
   pong();
 }
 
-// Only the Reqspace app posts these messages (it pings on load), so seeing one marks the page as Reqspace.
+// Only the reqSpace app posts these messages (it pings on load), so seeing one marks the page as reqSpace.
 let isReqspacePage = false;
 
 // The popup's Test button asks about the tab behind it.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type !== 'PAGE_STATUS') return;
-  isAllowed().then((allowed) => sendResponse({ reqspace: isReqspacePage, allowed, origin: window.location.origin }));
+  isAllowed().then(async (allowed) => {
+    const reply = { reqspace: isReqspacePage, allowed, origin: window.location.origin };
+    if (isReqspacePage && allowed) {
+      // Same-origin: the reqSpace server publishes the extension version it ships (the popup shows "Update available").
+      try {
+        const r = await fetch(`${window.location.origin}/extension/version.json`, { cache: 'no-store' });
+        if (r.ok) reply.latestExtension = (await r.json()).version;
+      } catch (e) { /* no package on this server */ }
+    }
+    sendResponse(reply);
+  });
   return true; // async
 });
 

@@ -1,113 +1,116 @@
-const DEFAULT_ALLOWLIST = [
-  'http://localhost:5173',
-  'http://localhost:3005',
-  'http://127.0.0.1:5173',
-  'http://127.0.0.1:3005',
-];
+const DEFAULT_ALLOWLIST = ['http://localhost:5173', 'http://localhost:3005', 'http://127.0.0.1:5173', 'http://127.0.0.1:3005'];
+// True only when both are plain x.y.z versions and `a` is higher (same rule as the app's update banner).
+function isNewerVersion(a, b) {
+  const parse = (v) => (/^\d+(\.\d+)*$/.test(v) ? v.split('.').map(Number) : null);
+  const pa = parse(a), pb = parse(b);
+  if (!pa || !pb) return false;
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return d > 0;
+  }
+  return false;
+}
+const $ = (id) => document.getElementById(id);
+let tab = null, tabOrigin = null;
 
 async function getList() {
   const { originAllowlist } = await chrome.storage.local.get({ originAllowlist: DEFAULT_ALLOWLIST });
   return originAllowlist;
 }
-
-async function init() {
-  const originAllowlist = await getList();
-
-  // Request counter is session-scoped so it resets on browser restart
-  const { reqCount = 0 } = await chrome.storage.session.get({ reqCount: 0 }).catch(() => ({ reqCount: 0 }));
-
-  document.getElementById('originsTitle').textContent = `Allowed sites (${originAllowlist.length})`;
-  document.getElementById('reqCount').textContent = reqCount;
-
-  const originsEl = document.getElementById('allowedOrigins');
-  originsEl.replaceChildren();
-  if (originAllowlist.length === 0) {
-    originsEl.innerHTML = '<span style="font-size:11px;color:#64748b;">No sites allowed yet</span>';
-  }
-  originAllowlist.forEach((origin) => {
-    const pill = document.createElement('div');
-    pill.className = 'origin-pill';
-    const label = document.createElement('span');
-    label.textContent = origin;
-    label.title = origin;
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.textContent = '×';
-    remove.setAttribute('aria-label', `Remove ${origin}`);
-    remove.addEventListener('click', async () => {
-      await chrome.storage.local.set({ originAllowlist: (await getList()).filter((o) => o !== origin) });
-      init();
-checkPage();
-    });
-    pill.append(label, remove);
-    originsEl.appendChild(pill);
-  });
-}
-
-document.getElementById('originForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const input = document.getElementById('originInput');
-  const errEl = document.getElementById('originError');
-  const parsed = parseOrigin(input.value);
-  input.setAttribute('aria-invalid', parsed.error ? 'true' : 'false');
-  if (parsed.error) {
-    errEl.textContent = parsed.error;
-    input.focus();
-    return;
-  }
-  const origin = parsed.origin;
-  errEl.textContent = '';
+async function addOrigin(origin) {
   const list = await getList();
   if (!list.includes(origin)) await chrome.storage.local.set({ originAllowlist: [...list, origin] });
+  render();
+}
+
+function button(label, cls, onClick) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = `btn btn-sm ${cls}`; b.textContent = label; b.addEventListener('click', onClick);
+  return b;
+}
+
+// The tab behind the popup; asked again on every check so a re-check sees the tab the user is on now.
+async function queryTab() {
+  [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  try { tabOrigin = new URL(tab.url).origin; } catch (e) { tabOrigin = null; }
+}
+
+async function renderList() {
+  const list = await getList();
+  $('originsCount').textContent = String(list.length);
+  const ul = $('allowedOrigins');
+  ul.replaceChildren();
+  if (!list.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'No sites allowed yet.'; ul.append(li); }
+  for (const origin of list) {
+    const li = document.createElement('li');
+    const label = document.createElement('span'); label.className = 'origin'; label.textContent = origin; label.title = origin;
+    li.append(label);
+    if (origin === tabOrigin) { const b = document.createElement('span'); b.className = 'badge'; b.dataset.tone = 'success'; b.textContent = 'This tab'; li.append(b); }
+    const rm = document.createElement('button');
+    rm.type = 'button'; rm.className = 'btn btn-ghost btn-icon btn-sm btn-remove'; rm.setAttribute('aria-label', `Remove ${origin}`); rm.title = 'Remove';
+    rm.innerHTML = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+    rm.addEventListener('click', async () => { await chrome.storage.local.set({ originAllowlist: (await getList()).filter((o) => o !== origin) }); render(); });
+    li.append(rm);
+    ul.append(li);
+  }
+}
+
+// One status, one tone, at most one action: what the user should do next.
+async function renderStatus() {
+  await queryTab();
+  const list = await getList();
+  let page = null;
+  try { page = await chrome.tabs.sendMessage(tab.id, { type: 'PAGE_STATUS' }); } catch (e) { /* no content script here */ }
+  const web = /^https?:/.test(tabOrigin || '');
+  let tone = '', title, text, actions = [];
+  if (page?.reqspace && page.allowed) {
+    tone = 'success'; title = 'Connected'; text = 'Requests from this reqSpace tab go through the extension.';
+  } else if (web && !list.includes(tabOrigin)) {
+    tone = 'warning'; title = 'This site is not allowed'; text = `Allow ${tabOrigin} to send requests from it.`;
+    actions = [button('Allow this site', 'btn-primary', () => addOrigin(tabOrigin))];
+  } else if (web) {
+    title = 'Allowed, not connected yet'; text = 'Reload the reqSpace tab to connect it.';
+    actions = [button('Reload tab', 'btn-secondary', () => { chrome.tabs.reload(tab.id); window.close(); })];
+  } else {
+    title = 'No reqSpace page in this tab'; text = list.length ? 'Open reqSpace in a tab, then open this popup there.' : 'No sites are allowed yet. Open your reqSpace tab, then click the extension icon there.';
+  }
+  const box = $('status');
+  if (tone) box.dataset.tone = tone; else delete box.dataset.tone;
+  $('statusLabel').textContent = title; $('testResult').textContent = text; $('statusActions').replaceChildren(...actions);
+  $('statusActions').hidden = !actions.length;
+  $('testBtn').hidden = tone === 'success';
+
+  // Update: the reqSpace page reports the version its server ships (content.js reads /extension/version.json).
+  const installed = chrome.runtime.getManifest().version;
+  const latest = page?.latestExtension;
+  $('update').hidden = !(latest && isNewerVersion(latest, installed));
+  if (latest && isNewerVersion(latest, installed)) { $('updateText').textContent = `Version ${latest} is available (installed ${installed}).`; $('updateLink').href = `${tabOrigin}/extension/reqspace-transport.zip`; }
+}
+
+async function render() {
+  await queryTab();
+  await renderList();
+  await renderStatus();
+  const { reqCount = 0 } = await chrome.storage.session.get({ reqCount: 0 }).catch(() => ({ reqCount: 0 }));
+  $('reqCount').textContent = `${reqCount} ${reqCount === 1 ? 'request' : 'requests'} sent this session`;
+}
+
+$('originForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = $('originInput');
+  const parsed = parseOrigin(input.value);
+  input.setAttribute('aria-invalid', parsed.error ? 'true' : 'false');
+  $('originError').textContent = parsed.error || '';
+  if (parsed.error) { input.focus(); return; }
   input.value = '';
-  init();
-checkPage();
+  addOrigin(parsed.origin);
 });
+$('testBtn').addEventListener('click', renderStatus);
+$('optionsBtn').addEventListener('click', () => chrome.runtime.openOptionsPage());
 
-// ── Status of the current tab ─────────────────────────────────────────────────
-async function pageStatus() {
-  try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const origin = new URL(tab.url).origin;
-    if (/^https?:/.test(origin) && !(await getList()).includes(origin)) {
-      // No content script runs on origins outside the allowlist, so the tab cannot answer.
-      return { ok: false, text: `✗ ${origin} is not allowed. Press Add to allow this site.`, origin };
-    }
-    const page = await chrome.tabs.sendMessage(tab.id, { type: 'PAGE_STATUS' });
-    if (page?.reqspace) {
-      return page.allowed
-        ? { ok: true, text: '✓ Active on this reqSpace page' }
-        : { ok: false, text: `✗ reqSpace page found, but ${page.origin} is not allowed. Add it above.` };
-    }
-  } catch (e) { /* no content script in this tab (browser page, or opened before the extension was loaded) */ }
-  return { ok: false, text: '✗ No reqSpace page in this tab. If it is reqSpace, refresh the page.' };
-}
-
-async function checkPage() {
-  const status = await pageStatus();
-  const state = status.ok ? 'active' : 'inactive';
-  document.getElementById('statusDot').className = `status-dot ${state}`;
-  const label = document.getElementById('statusLabel');
-  label.className = `status-label ${state}`;
-  label.textContent = status.ok ? 'Active' : 'Not connected';
-  document.getElementById('statusSub').textContent = status.ok ? 'Connected to this reqSpace page'
-    : status.origin ? `${status.origin} is not allowed. Press Add below.`
-    : (await getList()).length === 0 ? 'No sites are allowed yet. Open your reqSpace tab, then press Add.'
-    : status.text.replace(/^✗ /, '');
-  return status;
-}
-
-document.getElementById('testBtn').addEventListener('click', async () => {
-  const resultEl = document.getElementById('testResult');
-  const status = await checkPage();
-  resultEl.style.color = status.ok ? '#22c55e' : '#f59e0b';
-  resultEl.textContent = status.text;
-});
-
-// ── Options button ────────────────────────────────────────────────────────────
-document.getElementById('optionsBtn').addEventListener('click', () => {
-  chrome.runtime.openOptionsPage();
-});
-
-init();
-checkPage().then((s) => { if (s.origin) { const i = document.getElementById('originInput'); i.value = s.origin; i.focus(); } });
+(async () => {
+  $('version').textContent = `v${chrome.runtime.getManifest().version}`;
+  await render();
+  // Keyboard: land on the one action when there is one.
+  $('statusActions').querySelector('button')?.focus();
+})();
