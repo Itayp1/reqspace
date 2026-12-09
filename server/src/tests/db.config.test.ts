@@ -130,3 +130,25 @@ describe('dbConfig — connection string mode', () => {
     expect(cfg.connectionString).toBe('postgres://user:pass@host:5432/db');
   });
 });
+
+describe('initSequelize — SQLite PRAGMAs (QP-2)', () => {
+  it('applies WAL, synchronous=NORMAL and a busy timeout on the default and on a transaction connection', async () => {
+    const { initSequelize } = freshConfigSequelize();
+    const sq = initSequelize({ type: 'sqlite', storagePath: path.join(tmpDir, 'pragmas.sqlite') });
+    const pragma = async (name: string, t?: any) => Object.values((await sq.query(`PRAGMA ${name}`, { transaction: t, plain: true, raw: true }) as any)!)[0];
+    try {
+      expect(await pragma('journal_mode')).toBe('wal');
+      expect(await pragma('synchronous')).toBe(1);
+      expect(await pragma('busy_timeout')).toBe(10000);
+      await sq.transaction(async (t: any) => {
+        expect(await pragma('synchronous', t)).toBe(1);
+        expect(await pragma('busy_timeout', t)).toBe(10000);
+      });
+    } finally { await sq.close(); }
+  });
+});
+
+function freshConfigSequelize() {
+  jest.resetModules();
+  return require('../db/sequelize');
+}
