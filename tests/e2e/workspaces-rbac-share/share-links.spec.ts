@@ -335,3 +335,33 @@ test('[SHARE-asked] the creator summary counts variables the requests use but th
   // plan and apiKey are used by the request but not shared: the recipient fills them in.
   await expect(page.getByTestId('share-vars-summary')).toHaveText('Shares 1 value · Recipient fills in 2 (2 not shared)');
 });
+
+test('[SHARE-labels] the value choices say what they do, and the dialog links to every public link', async ({ page }) => {
+  await registerUser(page, 'sharelabels');
+  await createCollectionUi(page, 'Labels');
+  await openNodeMenu(page, 'Labels');
+  await page.getByTestId('action-menu-share').click();
+  const modal = page.getByTestId('share-link-modal');
+  await expect(modal.getByLabel(/Don't share any values/)).toBeChecked();
+  await expect(modal).toContainText('The recipient fills in every variable.');
+  await expect(modal.getByLabel(/Copy from an environment/)).toBeVisible();
+  await expect(modal.getByLabel(/Choose values myself/)).toBeVisible();
+  await expect(modal).not.toContainText('Start empty');
+  await page.getByTestId('share-see-all-links').click();
+  await expect(modal).toHaveCount(0);
+  await expect(page.getByTestId('settings-tab-shared')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('[SHARE-mobile-link] on a phone the generated link wraps, so its start is not clipped', async ({ page }) => {
+  await registerUser(page, 'sharemob');
+  await createCollectionUi(page, 'Mobile Link');
+  await openNodeMenu(page, 'Mobile Link');
+  await page.getByTestId('action-menu-share').click();
+  await page.setViewportSize({ width: 375, height: 800 }); // the dialog re-lays out as a phone sheet
+  await page.getByTestId('share-link-generate-btn').click();
+  const box = page.getByTestId('share-link-result');
+  await expect(box).toBeVisible();
+  const fit = await box.evaluate((el: HTMLTextAreaElement) => ({ across: el.scrollWidth <= el.clientWidth, down: el.scrollHeight <= el.clientHeight, top: el.scrollTop }));
+  expect(fit).toEqual({ across: true, down: true, top: 0 });
+  expect(await box.inputValue()).toContain('/share/');
+});

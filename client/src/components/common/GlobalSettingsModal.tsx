@@ -165,7 +165,7 @@ function ClientCertificatesManager() {
   );
 }
 
-export default function GlobalSettingsModal({ onClose }: { onClose: () => void }) {
+export default function GlobalSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'shared' }) {
   // While a new access token value is on screen it can't be closed away: it is shown only once.
   const [tokenShown, setTokenShown] = useState(false);
   useEscape(() => { if (!tokenShown) onClose(); });
@@ -173,7 +173,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
   // Super admins can't use access tokens (server rejects them), so they get no tab.
   const canUseTokens = !useAuthStore(state => state.user?.isSuperAdmin);
   type SettingsTab = 'general' | 'tokens' | 'shared';
-  const [tab, setTab] = useState<SettingsTab>('general');
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const tabs: SettingsTab[] = canUseTokens ? ['general', 'tokens', 'shared'] : ['general', 'shared'];
   const TAB_LABEL: Record<SettingsTab, string> = { general: 'General', tokens: 'Access tokens', shared: 'My public links' };
   const proxyUrlInvalid = settings.proxyEnabled && !isValidProxyUrl(settings.proxyUrl || '');

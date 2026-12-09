@@ -62,6 +62,12 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
   const { openEnvironmentTab } = useRequestStore();
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'general' | 'shared'>('general');
+  useEffect(() => {
+    const open = (e: Event) => { setSettingsTab((e as CustomEvent).detail?.tab === 'shared' ? 'shared' : 'general'); setIsSettingsModalOpen(true); };
+    window.addEventListener('open-settings', open);
+    return () => window.removeEventListener('open-settings', open);
+  }, []);
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = localStorage.getItem('reqspace_theme');
@@ -414,7 +420,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
       
       <CookieManagerModal isOpen={isCookieModalOpen} onClose={() => setIsCookieModalOpen(false)} />
 
-      {isSettingsModalOpen && <GlobalSettingsModal onClose={() => setIsSettingsModalOpen(false)} />}
+      {isSettingsModalOpen && <GlobalSettingsModal initialTab={settingsTab} onClose={() => { setIsSettingsModalOpen(false); setSettingsTab('general'); }} />}
       {isSearchModalOpen && <GlobalSearchModal onClose={() => setIsSearchModalOpen(false)} />}
     </>
   );
