@@ -15,7 +15,9 @@ const shareVariableItem = z.object({
 export const createShareSchema = z.object({
   // Only the three presets the dialog offers; the old 1..365 range and the silent default of 7 are gone.
   expiresInDays: z.union([z.literal(1), z.literal(7), z.literal(30)]),
+  // The private label is now the public Note shown to recipients.
   label: z.string().trim().max(120).optional(),
+  showName: z.boolean().optional(),
   // On by default: a random 6-digit code. `enabled: false` is the "anyone with the link" choice; `code` is the creator's own.
   accessCode: z.object({ enabled: z.boolean().default(true), code: z.string().min(4).max(12).optional() }).strict().optional(),
   variables: z.object({

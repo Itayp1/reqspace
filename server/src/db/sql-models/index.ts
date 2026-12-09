@@ -183,6 +183,7 @@ export class SqlSharedLink extends Model {
   declare sourceEnvironmentId: string | null;
   declare sourceEnvironmentName: string | null;
   declare label: string | null;
+  declare showName: boolean;
   declare accessCount: number;
   declare lastAccessedAt: Date | null;
   declare codeHash: string | null;
@@ -479,6 +480,7 @@ export function initSqlModels() {
     sourceEnvironmentId: { type: DataTypes.STRING(36), allowNull: true },
     sourceEnvironmentName: { type: DataTypes.STRING(255), allowNull: true },
     label: { type: DataTypes.STRING(120), allowNull: true },
+    showName: { type: DataTypes.BOOLEAN, allowNull: true, defaultValue: true },
     accessCount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     lastAccessedAt: { type: DataTypes.DATE, allowNull: true },
     codeHash: { type: DataTypes.STRING(200), allowNull: true },
