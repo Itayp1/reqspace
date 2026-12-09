@@ -13,6 +13,10 @@ const COLUMNS: [string, any, any?][] = [
   ['label', DataTypes.STRING(120)],
   ['accessCount', DataTypes.INTEGER, 0],
   ['lastAccessedAt', DataTypes.DATE],
+  // Access code: salted scrypt hash, wrong-guess counter shared by every pod, and the moment the link locked.
+  ['codeHash', DataTypes.STRING(200)],
+  ['codeAttempts', DataTypes.INTEGER, 0],
+  ['lockedAt', DataTypes.DATE],
 ];
 const INDEXES = [
   { fields: ['createdBy'], name: 'idx_shared_links_created_by' },

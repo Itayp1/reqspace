@@ -679,6 +679,40 @@ describe('AuditLogRepository (SQL)', () => {
       expect(await AuditLogRepository.purgeOlderThan(365)).toBeGreaterThanOrEqual(1);
     });
 
+    it('purgeExpiredShareLinks deletes only expired links, audits them, and yields to a held lock 3', async () => {
+      const { SqlSharedLink, SqlAuditLog } = await import('../db/sql-models');
+      const { CascadeRepository } = await import('../repositories/CascadeRepository');
+      const { getSequelize } = await import('../db/sequelize');
+      const mk = (shortId: string, expiresAt: Date) => SqlSharedLink.create({
+        shortId, token: uuidv4(), workspaceId: uuidv4(), collectionId: uuidv4(), createdBy: uuidv4(), expiresAt,
+        variables: JSON.stringify([{ key: 'k', value: 'v', secret: false, origin: 'custom' }]),
+      } as any);
+      await mk('purgeold0000000000001', new Date(Date.now() - 3600_000));
+      await mk('purgeold0000000000002', new Date(Date.now() - 7200_000));
+      await mk('purgelive000000000001', new Date(Date.now() + 3600_000));
+
+      const sq = getSequelize();
+      await sq.query('CREATE TABLE IF NOT EXISTS reqspace_migration_lock (id INTEGER PRIMARY KEY, locked_at BIGINT NOT NULL)');
+      // Lock 2 (audit retention) is a different job and does not block this one; lock 3 does.
+      await sq.query('INSERT INTO reqspace_migration_lock (id, locked_at) VALUES (3, :now)', { replacements: { now: Date.now() } });
+      try {
+        expect(await CascadeRepository.purgeExpiredShareLinks()).toBe(0);
+        expect(await SqlSharedLink.count({ where: { shortId: 'purgeold0000000000001' } })).toBe(1);
+      } finally {
+        await sq.query('DELETE FROM reqspace_migration_lock WHERE id = 3');
+      }
+      // A stale lock (older than 30 minutes) is taken over.
+      await sq.query('INSERT INTO reqspace_migration_lock (id, locked_at) VALUES (3, :t)', { replacements: { t: Date.now() - 31 * 60_000 } });
+      expect(await CascadeRepository.purgeExpiredShareLinks(1)).toBe(2);
+      expect(await SqlSharedLink.count({ where: { shortId: ['purgeold0000000000001', 'purgeold0000000000002'] } })).toBe(0);
+      expect(await SqlSharedLink.count({ where: { shortId: 'purgelive000000000001' } })).toBe(1);
+      await new Promise(r => setTimeout(r, 100));
+      const audits = await SqlAuditLog.findAll({ where: { action: 'share.expire' }, raw: true }) as any[];
+      expect(audits.length).toBeGreaterThanOrEqual(2);
+      expect(JSON.stringify(audits)).not.toContain('"value"');
+      expect(await CascadeRepository.purgeExpiredShareLinks()).toBe(0);
+    });
+
     it('reads AUDIT_RETENTION_DAYS (default 365, 0 keeps forever, junk falls back)', () => {
       const prev = process.env.AUDIT_RETENTION_DAYS;
       try {

@@ -11,7 +11,6 @@ import {
   SqlHistory,
   SqlLocalVariable,
   SqlUserProfileVariable,
-  SqlSharedLink,
   SqlWorkspaceInvite,
   SqlWorkspaceInviteLink,
   SqlCollectionFork,
@@ -246,16 +245,12 @@ async function moveUserData(workspaceIds: string[], fromId: string, toId: string
   }
 }
 
-/** Share links and forks name a user who may manage them; hand those to the owner of the workspace they are in. */
+/** Forks name a user who may manage them; hand those to the owner of the workspace they are in. */
 async function reassignCreatedItems(userId: string, transaction: Transaction) {
   const ownerOf = async (workspaceId: string) =>
     (await SqlWorkspace.findByPk(workspaceId, { attributes: ['ownerId'], transaction }))?.ownerId;
 
-  const links = await SqlSharedLink.findAll({ where: { createdBy: userId }, attributes: ['id', 'workspaceId'], transaction });
-  for (const link of links) {
-    const ownerId = await ownerOf(link.workspaceId);
-    if (ownerId) await SqlSharedLink.update({ createdBy: ownerId }, { where: { id: link.id }, transaction });
-  }
+  // Public share links are not handed over: they stop working with their creator (the workspace owner still sees them, inactive, and can delete them).
   const forks = await SqlCollectionFork.findAll({ where: { forkedByUserId: userId }, attributes: ['id', 'forkedCollectionId'], transaction });
   for (const fork of forks) {
     const collection = await SqlCollection.findByPk(fork.forkedCollectionId, { attributes: ['workspaceId'], transaction });

@@ -16,6 +16,7 @@ import {
   SqlWorkspace,
   SqlWorkspaceMember,
 } from '../db/sql-models';
+import { logAudit, withDbLock, SHARE_PURGE_LOCK_ID } from './AuditLogRepository';
 
 /**
  * Deletes that have to reach every descendant row. The per-table repositories
@@ -81,6 +82,30 @@ export const CascadeRepository = {
     await SqlSharedLink.destroy({ where: { collectionId } });
     await cleanupForkRows([collectionId]);
     await SqlCollection.destroy({ where: { id: collectionId } });
+  },
+
+  /**
+   * Deletes share links past their expiry (with the values they carry), in batches, and records `share.expire` for each.
+   * One pod runs it at a time (lock id 3 in the shared lock table); another returns 0 and tries again next hour.
+   * Reads check `expiresAt` themselves, so correctness never waits for this job.
+   */
+  async purgeExpiredShareLinks(batchSize = 500): Promise<number> {
+    return (await withDbLock(SHARE_PURGE_LOCK_ID, async () => {
+      let total = 0;
+      for (;;) {
+        const rows = await SqlSharedLink.findAll({
+          where: { expiresAt: { [Op.lt]: new Date() } },
+          attributes: ['id', 'workspaceId', 'collectionId', 'createdBy'], limit: batchSize, raw: true,
+        }) as unknown as Array<{ id: string; workspaceId: string; collectionId: string; createdBy: string }>;
+        if (rows.length === 0) break;
+        total += await SqlSharedLink.destroy({ where: { id: { [Op.in]: rows.map(r => r.id) } } });
+        for (const r of rows) {
+          logAudit(r.createdBy, 'share.expire', { targetType: 'Workspace', targetId: r.workspaceId, details: { linkId: r.id, collectionId: r.collectionId } }).catch(() => {});
+        }
+        if (rows.length < batchSize) break;
+      }
+      return total;
+    })) ?? 0;
   },
 
   /** Removes a workspace and everything that belongs to it. */

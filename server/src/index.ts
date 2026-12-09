@@ -30,6 +30,7 @@ import forksRouter from './routes/forks';
 import errorsRouter from './routes/errors';
 import { recordError, recordHandledError } from './utils/errorReporter';
 import { FpErrorRepository } from './repositories/FpErrorRepository';
+import { CascadeRepository } from './repositories/CascadeRepository';
 import { AuditLogRepository } from './repositories/AuditLogRepository';
 import { SystemConfigRepository, getServerSettings } from './repositories/SystemConfigRepository';
 import { UserRepository } from './repositories/UserRepository';
@@ -587,6 +588,14 @@ function startFpErrorPurge() {
   setInterval(purge, 24 * 60 * 60 * 1000).unref();
 }
 
+/** Expired public share links (and the values they carry) are deleted at boot and then hourly. */
+function startSharePurge() {
+  const purge = () => CascadeRepository.purgeExpiredShareLinks()
+    .catch((err: Error) => { console.error('[share] expired-link purge failed:', err.message); recordHandledError('share-purge', err); });
+  void purge();
+  setInterval(purge, 60 * 60 * 1000).unref();
+}
+
 /** Audit rows older than AUDIT_RETENTION_DAYS (default 365, 0 = keep forever) go at boot and then daily. */
 function startAuditPurge() {
   const days = AuditLogRepository.retentionDays();
@@ -633,6 +642,7 @@ async function bootstrap() {
     dbStatus = 'ok';
     startFpErrorPurge();
     startAuditPurge();
+    startSharePurge();
   } catch (err: any) {
     dbStatus = 'error';
     dbError = err?.message ?? String(err);

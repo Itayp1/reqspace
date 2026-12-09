@@ -1,7 +1,7 @@
 import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/share.schemas';
 import { Router, Request, Response } from 'express';
-import { SqlSharedLink, SqlCollection } from '../db/sql-models';
+import { SqlSharedLink, SqlCollection, SqlWorkspace } from '../db/sql-models';
 import crypto from 'crypto';
 import { z } from 'zod';
 import { Op } from 'sequelize';
@@ -16,6 +16,7 @@ import { FolderRepository } from '../repositories/FolderRepository';
 import { emitToWorkspace } from '../socketUtils';
 import { logAudit } from '../repositories/AuditLogRepository';
 import { rateLimit } from '../middleware/rateLimit';
+import { getJwtSecret } from '../utils/secrets';
 import { getServerSettings } from '../repositories/SystemConfigRepository';
 
 const router = Router();
@@ -175,12 +176,113 @@ function noteAccess(linkId: string) {
     .catch(() => { /* a counter must never fail the request */ });
 }
 
+/** What a list says about a link: names and counts, never values. */
+function linkRow(l: SqlSharedLink, extra: Record<string, unknown>) {
+  return {
+    shortId: l.shortId,
+    url: '/share/' + l.shortId,
+    expiresAt: l.expiresAt,
+    createdAt: l.createdAt,
+    label: l.label,
+    envMode: l.envMode || 'none',
+    environmentName: l.sourceEnvironmentName,
+    ...variableSummary(linkVariables(l)),
+    accessCount: Number(l.accessCount) || 0,
+    lastAccessedAt: l.lastAccessedAt,
+    hasCode: !!l.codeHash,
+    locked: !!l.lockedAt,
+    attemptsLeft: Math.max(0, MAX_CODE_ATTEMPTS - (Number(l.codeAttempts) || 0)),
+    ...extra,
+  };
+}
+
+// Every active link the signed-in user made, across workspaces (before /:shortId so "mine" is not read as an id).
+router.get('/mine', authenticate, async (req: AuthRequest, res: Response) => {
+  const links = await SqlSharedLink.findAll({
+    where: { createdBy: String(req.user!._id), expiresAt: { [Op.gte]: new Date() } },
+    order: [['createdAt', 'DESC']], limit: 200,
+  });
+  const cols = new Map<string, any>();
+  const wss = new Map<string, any>();
+  const out = [];
+  for (const l of links) {
+    if (!cols.has(l.collectionId)) cols.set(l.collectionId, await SqlCollection.findByPk(l.collectionId, { raw: true }));
+    if (!wss.has(l.workspaceId)) wss.set(l.workspaceId, await SqlWorkspace.findByPk(l.workspaceId, { attributes: ['id', 'name'], raw: true }));
+    const col = cols.get(l.collectionId);
+    out.push(linkRow(l, {
+      collectionId: l.collectionId,
+      collectionName: col?.name ?? null,
+      workspaceId: l.workspaceId,
+      workspaceName: wss.get(l.workspaceId)?.name ?? null,
+      inactive: !col || !(await creatorStillEditor(l, String(col.workspaceId))),
+      canRevoke: true,
+    }));
+  }
+  return res.json(out);
+});
+
+
+// ---- Access code ----------------------------------------------------------------------------
+const MAX_CODE_ATTEMPTS = 3;
+const TOKEN_MAX_MS = 12 * 60 * 60 * 1000;
+
+function hashCode(code: string): string {
+  const salt = crypto.randomBytes(16);
+  return 's1$' + salt.toString('hex') + '$' + crypto.scryptSync(code, salt, 32).toString('hex');
+}
+function codeMatches(code: string, stored: string): boolean {
+  const [v, salt, hash] = stored.split('$');
+  if (v !== 's1' || !salt || !hash) return false;
+  const a = crypto.scryptSync(code, Buffer.from(salt, 'hex'), 32);
+  const b = Buffer.from(hash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function randomCode(): string { return String(crypto.randomInt(0, 1_000_000)).padStart(6, '0'); }
+
+/** Signed, short-lived proof that someone entered the code. Bound to the link and to the current code (a new code voids it). */
+function signAccessToken(link: SqlSharedLink): string | null {
+  const secret = getJwtSecret();
+  if (!secret || !link.codeHash) return null;
+  const exp = Math.min(Date.now() + TOKEN_MAX_MS, link.expiresAt ? link.expiresAt.getTime() : Infinity);
+  const body = Buffer.from(JSON.stringify({ s: link.shortId, c: link.codeHash.slice(-12), e: exp })).toString('base64url');
+  return body + '.' + crypto.createHmac('sha256', secret).update('share-access:' + body).digest('base64url');
+}
+function accessTokenValid(link: SqlSharedLink, token: unknown): boolean {
+  const secret = getJwtSecret();
+  if (!secret || typeof token !== 'string' || !link.codeHash) return false;
+  const [body, sig] = token.split('.');
+  if (!body || !sig) return false;
+  const want = crypto.createHmac('sha256', secret).update('share-access:' + body).digest();
+  const got = Buffer.from(sig, 'base64url');
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return false;
+  try {
+    const p = JSON.parse(Buffer.from(body, 'base64url').toString());
+    return p.s === link.shortId && p.c === link.codeHash.slice(-12) && Number(p.e) > Date.now();
+  } catch { return false; }
+}
+/** True when the link needs no code, or the request carries a valid token and the link is not locked. */
+function codeSatisfied(link: SqlSharedLink, req: Request): boolean {
+  if (!link.codeHash) return true;
+  return !link.lockedAt && accessTokenValid(link, req.get('x-share-token'));
+}
+function codeState(link: SqlSharedLink) {
+  return {
+    requiresCode: !!link.codeHash,
+    locked: !!link.lockedAt,
+    attemptsLeft: Math.max(0, MAX_CODE_ATTEMPTS - (Number(link.codeAttempts) || 0)),
+    attemptsUsed: Math.min(MAX_CODE_ATTEMPTS, Number(link.codeAttempts) || 0),
+    maxAttempts: MAX_CODE_ATTEMPTS,
+  };
+}
+
 router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, res: Response) => {
   // The body can hold variable values: nothing may cache it, index it, or leak the id in a Referer.
   res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
   const found = await findLiveLink(String(req.params.shortId));
   if (!found) return res.status(404).json({ message: GONE });
   const { link, collection } = found;
+  // Without the code, the page learns only that one is needed (and whether the link is locked), never the collection.
+  if (!codeSatisfied(link, req)) return res.json(codeState(link));
 
   const rawRequests = await RequestRepository.findByCollection(String(collection.id));
   // Folders are exposed by position only (no internal ids, no auth or scripts),
@@ -209,8 +311,30 @@ router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, 
     requests: safeRequests,
     variables: linkVariables(link).map(v => ({ key: v.key, value: v.value ?? null, secret: !!v.secret })),
     usedVariables: usedVariableNames(safeRequests),
-    expiresAt: link.expiresAt
+    expiresAt: link.expiresAt,
+    requiresCode: false,
   });
+});
+
+router.post('/:shortId/unlock', shareGetLimiter, shareLinkLimiter, validate(schemas.unlockShareSchema), async (req: Request, res: Response) => {
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
+  const found = await findLiveLink(String(req.params.shortId));
+  if (!found) return res.status(404).json({ message: GONE });
+  const { link } = found;
+  if (!link.codeHash) return res.json({ requiresCode: false });
+  if (link.lockedAt) return res.status(423).json({ message: 'This link is locked after too many wrong codes. Ask the person who shared it.', ...codeState(link) });
+  if (codeMatches(String(req.body.code), link.codeHash)) {
+    return res.json({ token: signAccessToken(link), expiresAt: link.expiresAt });
+  }
+  // Atomic increment, so the count holds across pods; the 3rd miss locks the whole link.
+  await SqlSharedLink.increment('codeAttempts', { by: 1, where: { id: link.id } });
+  await link.reload();
+  if (link.codeAttempts >= MAX_CODE_ATTEMPTS && !link.lockedAt) {
+    const [n] = await SqlSharedLink.update({ lockedAt: new Date() }, { where: { id: link.id, lockedAt: null } });
+    if (n) logAudit(String(link.createdBy), 'share.locked', { targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip, details: { linkId: link.id, collectionId: String(link.collectionId) } }).catch(() => {});
+    await link.reload();
+  }
+  return res.status(link.lockedAt ? 423 : 401).json({ message: link.lockedAt ? 'This link is locked after too many wrong codes. Ask the person who shared it.' : 'Wrong code', ...codeState(link) });
 });
 
 const MAX_LINKS_PER_COLLECTION = 20;
@@ -235,7 +359,7 @@ function variableSummary(vars: IShareVar[]) {
 }
 
 router.post('/collection/:id', authenticate, validate(schemas.createShareSchema), async (req: AuthRequest, res: Response) => {
-  const { expiresInDays, label, variables } = req.body as z.infer<typeof schemas.createShareSchema>;
+  const { expiresInDays, label, variables, accessCode: codeOpt } = req.body as z.infer<typeof schemas.createShareSchema>;
 
   const collection = await SqlCollection.findByPk(req.params.id);
   if (!collection) {
@@ -297,6 +421,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
 
   const shortId = crypto.randomBytes(15).toString('base64url');
   const expiresAt = new Date(now.getTime() + expiresInDays * 86_400_000);
+  const accessCode: string | null = codeOpt?.enabled === false ? null : (codeOpt?.code ?? randomCode());
 
   const link = await SqlSharedLink.create({
     shortId,
@@ -310,6 +435,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     sourceEnvironmentId: env?.id ?? null,
     sourceEnvironmentName: env?.name ?? null,
     variables: stored.length ? JSON.stringify(stored) : null,
+    codeHash: accessCode ? hashCode(accessCode) : null,
   });
 
   // Names only, never values.
@@ -318,7 +444,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     details: {
       linkId: link.id, collectionId: String(collection.id), expiresAt, label: label || null, envMode: mode,
       environmentName: env?.name ?? null, keys: stored.map(v => v.key),
-      keysWithValue: stored.filter(v => v.value).map(v => v.key), secretKeysWithValue,
+      keysWithValue: stored.filter(v => v.value).map(v => v.key), secretKeysWithValue, accessCode: !!accessCode,
     },
   }).catch(() => {});
 
@@ -329,6 +455,8 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     expiresAt: link.expiresAt,
     label: link.label,
     envMode: mode,
+    // Shown once, here only: the server keeps just a salted hash.
+    accessCode: accessCode ?? null,
     ...variableSummary(stored),
   });
 });
@@ -349,15 +477,23 @@ router.get('/collection/:id/links', authenticate, async (req: AuthRequest, res: 
   }
   const links = await SqlSharedLink.findAll({ where: { collectionId: collection.id }, order: [['createdAt', 'DESC']] });
   const now = new Date();
-  return res.json(links
-    .filter(l => !l.expiresAt || l.expiresAt >= now)
-    .map(l => ({
-      shortId: l.shortId,
-      url: '/share/' + l.shortId,
-      expiresAt: l.expiresAt,
-      createdAt: l.createdAt,
-      canRevoke: req.user!.isSuperAdmin || String(l.createdBy) === String(req.user!._id) || workspaceRole === 'owner',
-    })));
+  const creators = new Map<string, { name: string | null; active: boolean }>();
+  const out = [];
+  for (const l of links.filter(l => !l.expiresAt || l.expiresAt >= now)) {
+    const id = String(l.createdBy);
+    if (!creators.has(id)) {
+      const u = await UserRepository.findById(id).catch(() => null);
+      creators.set(id, { name: u ? ((u as any).name || u.email || null) : null, active: await creatorStillEditor(l, String(collection.workspaceId)) });
+    }
+    const c = creators.get(id)!;
+    out.push(linkRow(l, {
+      createdByName: c.name,
+      mine: id === String(req.user!._id),
+      inactive: !c.active,
+      canRevoke: req.user!.isSuperAdmin || id === String(req.user!._id) || workspaceRole === 'owner',
+    }));
+  }
+  return res.json(out);
 });
 
 // A signed-in user copies a shared collection into one of their workspaces.
@@ -366,6 +502,7 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
   const found = await findLiveLink(String(req.params.shortId));
   if (!found) return res.status(404).json({ message: GONE });
   const source = found.collection;
+  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link) });
 
   const { workspaceId } = req.body;
   if (!req.user!.isSuperAdmin) {
@@ -400,6 +537,28 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
   return res.json({ collectionId: collection._id, requests: requests.length });
 });
 
+// The creator, a workspace owner or a super admin clears a lock, or replaces the code (which also clears it).
+router.post('/:shortId/reset', authenticate, validate(schemas.resetShareSchema), async (req: AuthRequest, res: Response) => {
+  if (!SHORT_ID_RE.test(String(req.params.shortId))) return res.status(404).json({ message: 'Link not found' });
+  const link = await SqlSharedLink.findOne({ where: { shortId: req.params.shortId } });
+  if (!link) return res.status(404).json({ message: 'Link not found' });
+  if (!req.user!.isSuperAdmin && String(link.createdBy) !== String(req.user!._id)) {
+    const col = await SqlCollection.findByPk(link.collectionId);
+    const role = col ? await getUserWorkspaceRole(String(req.user!._id), String(col.workspaceId)) : null;
+    if (role !== 'owner') return res.status(403).json({ message: 'Only the creator or a workspace owner can manage this link' });
+  }
+  const base = { targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip, details: { linkId: link.id, collectionId: String(link.collectionId) } };
+  if (req.body.action === 'unlock') {
+    await link.update({ codeAttempts: 0, lockedAt: null });
+    logAudit(String(req.user!._id), 'share.unlock', base).catch(() => {});
+    return res.json({ ...codeState(link) });
+  }
+  const code = req.body.code ?? randomCode();
+  await link.update({ codeHash: hashCode(code), codeAttempts: 0, lockedAt: null });
+  logAudit(String(req.user!._id), 'share.code_reset', base).catch(() => {});
+  return res.json({ accessCode: code, ...codeState(link) });
+});
+
 router.delete('/:shortId', authenticate, async (req: AuthRequest, res: Response) => {
   if (!SHORT_ID_RE.test(String(req.params.shortId))) {
     return res.status(404).json({ message: 'Link not found' });
@@ -414,6 +573,10 @@ router.delete('/:shortId', authenticate, async (req: AuthRequest, res: Response)
     if (role !== 'owner') return res.status(403).json({ message: 'Only the creator or a workspace owner can revoke this link' });
   }
   await link.destroy();
+  logAudit(String(req.user!._id), 'share.revoke', {
+    targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip,
+    details: { linkId: link.id, collectionId: String(link.collectionId), label: link.label || null },
+  }).catch(() => {});
   return res.status(200).json({ message: 'Link revoked' });
 });
 

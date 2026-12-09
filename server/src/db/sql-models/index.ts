@@ -185,6 +185,9 @@ export class SqlSharedLink extends Model {
   declare label: string | null;
   declare accessCount: number;
   declare lastAccessedAt: Date | null;
+  declare codeHash: string | null;
+  declare codeAttempts: number;
+  declare lockedAt: Date | null;
 }
 
 // ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
@@ -478,6 +481,9 @@ export function initSqlModels() {
     label: { type: DataTypes.STRING(120), allowNull: true },
     accessCount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     lastAccessedAt: { type: DataTypes.DATE, allowNull: true },
+    codeHash: { type: DataTypes.STRING(200), allowNull: true },
+    codeAttempts: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    lockedAt: { type: DataTypes.DATE, allowNull: true },
   }, {
     sequelize: sq, tableName: 'shared_links', timestamps: true, updatedAt: false,
     indexes: [{ fields: ['createdBy'], name: 'idx_shared_links_created_by' }, { fields: ['expiresAt'], name: 'idx_shared_links_expires' }],
