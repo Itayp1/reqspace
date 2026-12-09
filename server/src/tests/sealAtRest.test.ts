@@ -11,7 +11,7 @@ jest.mock('../db/sequelize', () => {
 import { initSqlModels, SqlSystemConfig } from '../db/sql-models';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { systemConfigCache } from '../utils/cache';
-import { sealSystemConfig, sealPendingSecrets, secretsStatus, resealAllSecrets } from '../utils/sealAtRest';
+import { sealSystemConfig, sealPendingSecrets, secretsStatus, resealAllSecrets, sealPendingSecretsAtBoot } from '../utils/sealAtRest';
 
 const KEY_A = '0123456789abcdef'.repeat(4);
 const KEY_B = 'fedcba9876543210'.repeat(4);
@@ -193,5 +193,24 @@ describe('sealing secrets inside JSON columns', () => {
     expect(after.plaintext).toBe(0);
     expect(after.pending).toBe(0);
     expect(JSON.parse((await SqlEnvironment.findByPk(env.id)).variables)[1].value).toBe('tok-123');
+  });
+});
+
+describe('sealing at boot', () => {
+  it('seals plaintext once a key exists, and a failure is logged instead of thrown', async () => {
+    process.env.CERT_ENCRYPTION_KEY = KEY_A;
+    await storePlaintextSecret('boot-secret');
+    await sealPendingSecretsAtBoot();
+    expect((await rawSecret()).startsWith('v1.gcm.')).toBe(true);
+
+    const err = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const realQuery = sq.query;
+    (sq as any).query = () => { throw new Error('db gone'); };
+    try {
+      await expect(sealPendingSecretsAtBoot()).resolves.toBeUndefined();
+    } finally {
+      (sq as any).query = realQuery;
+      err.mockRestore();
+    }
   });
 });
