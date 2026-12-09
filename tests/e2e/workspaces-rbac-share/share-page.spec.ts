@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '../fixtures';
 import { startNewRequest, registerUser, createCollectionUi, addViaMenu, openNodeMenu } from '../helpers';
+import { makeUser } from './invite-helpers';
 
 /**
  * `SharedCollectionPage`, the public page a share link opens. `share.spec.ts`
@@ -36,6 +37,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
     await col.hover();
     await col.getByTestId('action-menu-btn').click();
     await page.getByTestId('action-menu-public-view-link').click();
+    await page.getByTestId('share-link-anyone').check();
     await page.getByTestId('share-link-generate-btn').click();
     const link = await page.getByTestId('share-link-result').inputValue();
     expect(link.length).toBeGreaterThan(0);
@@ -57,9 +59,9 @@ test.describe('Shared page, viewer fork, fork options', () => {
 
     // The Play button runs the request from the recipient's own browser.
     await anonPage.getByTestId('shared-request-run-btn').click();
-    // The viewer sees the whole response envelope, body included.
+    // The viewer sees a readable response: status line and body.
     const result = anonPage.getByTestId('shared-request-result');
-    await expect(result).toContainText('"status": 200', { timeout: 15000 });
+    await expect(result).toContainText('200', { timeout: 15000 });
     await expect(result).toContainText('shared');
 
     await anon.close();
@@ -86,6 +88,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
     await col.hover();
     await col.getByTestId('action-menu-btn').click();
     await page.getByTestId('action-menu-public-view-link').click();
+    await page.getByTestId('share-link-anyone').check();
     await page.getByTestId('share-link-generate-btn').click();
     const shortId = new URL(await page.getByTestId('share-link-result').inputValue()).pathname.split('/').pop()!;
 
@@ -155,6 +158,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
 
     await openNodeMenu(page, 'Grouped Collection');
     await page.getByTestId('action-menu-public-view-link').click();
+    await page.getByTestId('share-link-anyone').check();
     await page.getByTestId('share-link-generate-btn').click();
     const shortId = new URL(await page.getByTestId('share-link-result').inputValue()).pathname.split('/').pop()!;
 
@@ -168,5 +172,134 @@ test.describe('Shared page, viewer fork, fork options', () => {
     await expect(admin.getByTestId('shared-request-name')).toHaveText(['List admins']);
     await expect(anonPage.getByRole('region', { name: 'Users' }).getByTestId('shared-request-name')).toHaveText(['List admins', 'List users']);
     await anon.close();
+  });
+});
+
+test.describe('Share page: access code, variables, sessionStorage', () => {
+  // wrong codes and a locked link answer 401/423 on purpose
+  test.use({ allowFpErrors: [/status code 40[134]|status code 423|responded (40[134]|423)/] });
+  const idOf = (o: any) => (o.id ?? o._id) as string;
+
+  async function seed(prefix: string, requests: Array<Record<string, any>>, share: Record<string, any>) {
+    const u = await makeUser(prefix);
+    const ws = (await (await u.ctx.get('/api/workspaces')).json()).find((w: any) => w.isPersonal);
+    const col = await (await u.ctx.post(`/api/workspaces/${idOf(ws)}/collections`, { data: { name: 'Coded' } })).json();
+    for (const r of requests) expect((await u.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { method: 'GET', ...r } })).ok()).toBeTruthy();
+    const link = await (await u.ctx.post(`/api/share/collection/${idOf(col)}`, { data: { expiresInDays: 7, ...share } })).json();
+    return { u, link };
+  }
+
+  test('[SHARE-code] the page asks for the code, counts attempts from the server, warns before the last one, locks, and the creator unlocks', async ({ browser }) => {
+    const { u, link } = await seed('shpc', [{ name: 'Ping', url: 'https://public.example.com/ping' }], {});
+    const wrong = link.accessCode === '000000' ? '111111' : '000000';
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    await page.goto(`/share/${link.shortId}`);
+    // The code is never in the URL and the collection is not shown before it is entered.
+    expect(page.url()).not.toContain(link.accessCode);
+    await expect(page.getByTestId('share-code-gate')).toBeVisible();
+    await expect(page.getByTestId('share-code-status')).toHaveText('Attempt 1 of 3');
+    await expect(page.getByTestId('shared-collection-name')).toHaveCount(0);
+
+    await page.getByTestId('share-code-input').fill(wrong);
+    await page.getByTestId('share-code-submit').click();
+    await expect(page.getByTestId('share-code-status')).toHaveText('Wrong code. Attempt 2 of 3');
+    await page.reload();
+    await expect(page.getByTestId('share-code-status')).toHaveText('Attempt 2 of 3'); // the server's count, not the page's
+    await page.getByTestId('share-code-input').fill(wrong);
+    await page.getByTestId('share-code-submit').click();
+    await expect(page.getByTestId('share-code-status')).toHaveText('Wrong code. Attempt 3 of 3');
+    await expect(page.getByTestId('share-code-warning')).toHaveText('Last attempt. A wrong code locks this link for everyone.');
+    await expect(page.getByTestId('share-code-status')).toHaveAttribute('aria-live', 'polite');
+
+    await page.getByTestId('share-code-input').fill(wrong);
+    await page.getByTestId('share-code-submit').click();
+    await expect(page.getByTestId('share-code-status')).toContainText('locked after too many wrong codes');
+    // Locked for everyone, the right code included.
+    const other = await (await browser.newContext()).newPage();
+    await other.goto(`/share/${link.shortId}`);
+    await expect(other.getByTestId('share-code-status')).toContainText('locked after too many wrong codes');
+
+    expect((await u.ctx.post(`/api/share/${link.shortId}/reset`, { data: { action: 'unlock' } })).ok()).toBeTruthy();
+    await page.reload();
+    await page.getByTestId('share-code-input').fill(link.accessCode);
+    await page.getByTestId('share-code-submit').click();
+    await expect(page.getByTestId('shared-collection-name')).toHaveText('Coded');
+    // The token lives in this tab's sessionStorage, so a reload stays open; a new tab asks again.
+    await page.reload();
+    await expect(page.getByTestId('shared-collection-name')).toHaveText('Coded');
+    const fresh = await ctx.newPage();
+    await fresh.goto(`/share/${link.shortId}`);
+    await expect(fresh.getByTestId('share-code-gate')).toBeVisible();
+    await ctx.close();
+  });
+
+  test('[SHARE-vars] link values fill the URL, a missing value is asked for and kept in this tab only, an empty host blocks the send, private targets warn', async ({ browser }) => {
+    const { link } = await seed('shpv', [
+      { name: 'Login', url: '{{baseUrl}}/login?u={{phone}}' },
+      { name: 'Hosty', url: 'https://{{host}}.example.com/x' },
+      { name: 'Local', url: 'http://localhost:9/x' },
+    ], {
+      accessCode: { enabled: false },
+      variables: { mode: 'custom', items: [{ key: 'baseUrl', value: 'https://api.example.test' }, { key: 'phone', prompt: true }, { key: 'host', prompt: true }] },
+    });
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    const sent: string[] = [];
+    await page.route('https://api.example.test/**', (route) => { sent.push(route.request().url()); return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}', headers: { 'access-control-allow-origin': '*' } }); });
+    await page.goto(`/share/${link.shortId}`);
+
+    const panel = page.getByTestId('share-variables-panel');
+    await expect(panel).toContainText('Variables');
+    await expect(page.getByTestId('share-var-input-baseUrl')).toHaveValue('https://api.example.test');
+    await expect(page.getByTestId('share-var-input-phone')).toHaveValue('');
+    const row = (n: string) => page.getByTestId('shared-request-row').filter({ hasText: n });
+    await expect(row('Login').getByTestId('shared-var-chip').first()).toHaveText('{{baseUrl}}');
+    await expect(row('Local').getByTestId('shared-private-warning')).toBeVisible();
+
+    // Missing value: the public modal asks, saves to sessionStorage only, then sends.
+    const posts: string[] = [];
+    page.on('request', r => { if (r.method() !== 'GET') posts.push(r.url()); });
+    await row('Login').getByTestId('shared-request-run-btn').click();
+    const modal = page.getByTestId('missing-variables-modal');
+    await expect(modal).toHaveAttribute('data-mode', 'public');
+    await expect(modal.getByRole('button', { name: 'Save & send' })).toBeVisible();
+    await expect(modal.getByRole('button', { name: 'Send without them' })).toBeVisible();
+    await expect(modal).not.toContainText(/scope|environment/i);
+    await modal.getByTestId('missing-var-value-phone').fill('555-0100');
+    await modal.getByRole('button', { name: 'Save & send' }).click();
+    await expect(row('Login').getByTestId('shared-request-result')).toContainText('200', { timeout: 15000 });
+    expect(sent[0]).toBe('https://api.example.test/login?u=555-0100');
+    expect(posts.filter(u => u.includes('/api/'))).toEqual([]); // nothing went to the server
+    await expect(row('Login').getByTestId('shared-resolved-url')).toContainText('https://api.example.test/login?u=555-0100');
+    const stored = await page.evaluate((id) => sessionStorage.getItem(`reqspace.share.${id}.vars`), link.shortId);
+    expect(JSON.parse(stored!)).toEqual({ phone: '555-0100' });
+
+    // A reload of the tab keeps it (no prompt); a new tab asks again.
+    await page.reload();
+    await expect(page.getByTestId('share-var-input-phone')).toHaveValue('555-0100');
+    const tab2 = await ctx.newPage();
+    await tab2.goto(`/share/${link.shortId}`);
+    await expect(tab2.getByTestId('share-var-input-phone')).toHaveValue('');
+
+    // An empty variable in the host blocks the send, even with "Send without them".
+    await page.getByTestId('shared-request-row').filter({ hasText: 'Hosty' }).getByTestId('shared-request-run-btn').click();
+    await page.getByTestId('missing-variables-modal').getByRole('button', { name: 'Send without them' }).click();
+    await expect(page.getByTestId('shared-block-note')).toContainText('Nothing was sent');
+    await ctx.close();
+  });
+
+  test('[SHARE-cors] a CORS failure explains itself and offers the extension, the desktop app, or a fork', async ({ browser }) => {
+    const { link } = await seed('shpcors', [{ name: 'Blocked', url: 'https://blocked.example.test/x' }], { accessCode: { enabled: false } });
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    await page.route('https://blocked.example.test/**', (route) => route.abort('failed'));
+    await page.goto(`/share/${link.shortId}`);
+    await page.getByTestId('shared-request-run-btn').click();
+    const note = page.getByTestId('shared-cors-note');
+    await expect(note).toContainText('blocked');
+    await expect(note.getByRole('button', { name: /extension or desktop app/ })).toBeVisible();
+    await expect(note.getByRole('link', { name: /Sign in to fork/ })).toBeVisible();
+    await ctx.close();
   });
 });
