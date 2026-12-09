@@ -51,12 +51,12 @@ test.describe("History Logging", () => {
     const historyItems = page.locator('[data-testid="history-item"]');
     await expect(historyItems.first()).toBeVisible();
     await expect(
-      page.locator('[data-testid="history-item"]:has-text("httpbin.org/get")'),
+      page.locator('[data-testid="history-item"][title*="httpbin.org/get"], [data-testid="history-item"]:has([title*="httpbin.org/get"])'),
     ).toBeVisible();
 
     // Click the history item to restore it
     await page.click(
-      '[data-testid="history-item"]:has-text("httpbin.org/get")',
+      '[data-testid="history-item"][title*="httpbin.org/get"], [data-testid="history-item"]:has([title*="httpbin.org/get"])',
     );
 
     // Verify the URL input now has the restored URL

@@ -19,6 +19,12 @@ test.describe('Tabs, history and theme', () => {
     await page.getByTestId('tab-history').click();
     const items = page.getByTestId('history-item');
     await expect(items).toHaveCount(2);
+    // [UI-F08] path first, status chip, relative time, day group header
+    const row = items.filter({ hasText: '/first' });
+    expect((await row.innerText()).indexOf('/first')).toBeLessThan((await row.innerText()).indexOf('hist.example.test'));
+    await expect(row.getByTestId('history-status')).toHaveText('200');
+    await expect(row).toContainText('just now');
+    await expect(page.getByTestId('history-day')).toHaveText('Today');
 
     const del = page.waitForResponse(r => /\/api\/history\//.test(r.url()) && r.request().method() === 'DELETE');
     // The row's actions only show on hover.
