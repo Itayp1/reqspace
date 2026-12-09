@@ -874,6 +874,20 @@ ${body}
         ['a.xsd', A_XSD('b.xsd')], ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD],
         ['more/a-more.xsd', xsd('urn:a', '<xs:import namespace="urn:c" schemaLocation="../c.xsd"/><xs:element name="Other" type="c:Status"/>')],
       ]), valid: '    <a:Other xmlns:a="urn:a">NEW</a:Other>', bad: [{ payload: '    <a:Other xmlns:a="urn:a">X</a:Other>', msg: /not an element of the set/, line: 4 }] },
+      { name: 'rpc/literal on a SOAP 1.1 and a SOAP 1.2 binding of the same operation', files: at(B, [
+        ['main.wsdl', dwsdl({ style: 'rpc', bodyNs: 'urn:rpcop', types: IMPORT_A('a.xsd'), parts: '<wsdl:part name="st" type="c:Status"/>' })
+          .replace('<wsdl:service name="S">', `<wsdl:binding name="B12" type="tns:PT"><soap12:binding style="rpc" transport="http://schemas.xmlsoap.org/soap/http"/><wsdl:operation name="Submit"><soap12:operation soapAction="urn:submit"/><wsdl:input><soap12:body use="literal" namespace="urn:rpcop"/></wsdl:input></wsdl:operation></wsdl:binding>
+  <wsdl:service name="S"><wsdl:port name="P12" binding="tns:B12"><soap12:address location="http://example.test/s12"/></wsdl:port>`)
+          .replace('xmlns:soap=', 'xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/" xmlns:soap=')],
+        ['a.xsd', A_XSD('b.xsd')], ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD],
+      ]), valid: '    <r:Submit xmlns:r="urn:rpcop">\n      <st>NEW</st>\n    </r:Submit>', bad: [{ payload: '    <r:Submit xmlns:r="urn:rpcop">\n      <st>X</st>\n    </r:Submit>', msg: /not an element of the set/, line: 5 }] },
+      // WSDL-DOCTYPE-PART: a document/literal part given by type= (not WS-I, but common) had no global element, so every
+      // body was "No matching global declaration". The body is <partName> in no namespace; validate it as that.
+      { name: 'document/literal part given by type= (b:OrderType from b.xsd -> c.xsd)', files: at(B, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd'), parts: '<wsdl:part name="order" type="b:OrderType"/>' })],
+        ['a.xsd', A_XSD('b.xsd')], ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD],
+      ]), valid: '    <order xmlns:b="urn:b">\n      <b:id>1</b:id>\n      <b:status>NEW</b:status>\n    </order>',
+      bad: [{ payload: '    <order xmlns:b="urn:b">\n      <b:id>1</b:id>\n      <b:status>BAD</b:status>\n    </order>', msg: /not an element of the set/, line: 6 }], body: /<order xmlns:(ns\d)="urn:b">\s*<\1:id/ },
     ];
     for (const v of variations) test(v.name, async () => { await check(v); });
 

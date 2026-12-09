@@ -468,7 +468,8 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   const operations: ValidationSet['operations'] = {};
   const plannedServices: PlannedService[] = [];
   const encodedByBinding = new Map<string, number>();
-  const rpcSchemas: { name: string; ns: string; local: string; parts: { name: string; typeQ?: { ns: string; local: string }; elementQ?: { ns: string; local: string } }[] }[] = [];
+  // rpc/literal wrappers, and document/literal parts given by type= (`bare`: the part element itself, in no namespace)
+  const rpcSchemas: { name: string; ns: string; local: string; bare?: { ns: string; local: string }; parts: { name: string; typeQ?: { ns: string; local: string }; elementQ?: { ns: string; local: string } }[] }[] = [];
   const planned: { svc: PlannedService; port: PlannedPort; req: PlannedRequest; render: (sb: SampleBuilder) => string }[] = [];
 
   for (const svc of services) {
@@ -515,6 +516,10 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         let inputElement: { ns: string; local: string } | null = null;
         if (style === 'rpc') inputElement = { ns: namespace, local: opName };
         else if (partInfo[0]?.elementQ) inputElement = partInfo[0].elementQ;
+        else if (partInfo[0]?.typeQ && use !== 'encoded') {
+          inputElement = { ns: '', local: partInfo[0].name };
+          rpcSchemas.push({ name: `doc-${rpcSchemas.length + 1}-${safeName(opName)}.xsd`, ns: '', local: partInfo[0].name, bare: partInfo[0].typeQ, parts: [] });
+        }
         operations[key] = { soapVersion, style, use: use === 'encoded' ? 'encoded' : 'literal', soapAction, inputElement };
         if (style === 'rpc' && use !== 'encoded') {
           rpcSchemas.push({ name: `rpc-${rpcSchemas.length + 1}-${safeName(opName)}.xsd`, ns: namespace, local: opName, parts: partInfo.map((p) => ({ name: p.name, typeQ: p.typeQ, elementQ: p.elementQ })) });
@@ -550,21 +555,31 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
     }
   }
 
-  // ── rpc/literal: synthesize one schema per operation so the wrapper element can be validated ──
+  // ── rpc/literal (and document parts given by type=): synthesize one schema per operation so the body element can be
+  // validated. The same element twice (a SOAP 1.1 and a 1.2 binding of one operation) is declared once: a duplicate
+  // global declaration would stop the whole set from compiling. ──
+  const synthesized = new Set<string>();
   for (const r of rpcSchemas) {
+    const key = `{${r.ns}}${r.local}`;
+    if (synthesized.has(key)) continue;
+    synthesized.add(key);
     const nss = new Set<string>();
-    const lines = r.parts.map((p) => {
-      if (p.elementQ) { if (p.elementQ.ns) nss.add(p.elementQ.ns); return `<xs:element ref="p${Array.from(nss).indexOf(p.elementQ.ns)}:${p.elementQ.local}"/>`; }
-      const t = p.typeQ!;
+    const typeRef = (t: { ns: string; local: string }) => {
       if (t.ns && t.ns !== NS.xsd) nss.add(t.ns);
-      const nsList = Array.from(nss);
-      const pre = t.ns === NS.xsd ? 'xs' : t.ns ? `p${nsList.indexOf(t.ns)}` : '';
-      return `<xs:element name="${p.name}" type="${pre ? pre + ':' : ''}${t.local}"/>`;
+      const pre = t.ns === NS.xsd ? 'xs' : t.ns ? `p${Array.from(nss).indexOf(t.ns)}` : '';
+      return `${pre ? pre + ':' : ''}${t.local}`;
+    };
+    const lines = r.parts.map((p) => {
+      if (p.elementQ) { if (p.elementQ.ns) nss.add(p.elementQ.ns); return `<xs:element ref="${p.elementQ.ns ? `p${Array.from(nss).indexOf(p.elementQ.ns)}:` : ''}${p.elementQ.local}"/>`; }
+      return `<xs:element name="${p.name}" type="${typeRef(p.typeQ!)}"/>`;
     });
+    const element = r.bare
+      ? `<xs:element name="${r.local}" type="${typeRef(r.bare)}"/>`
+      : `<xs:element name="${r.local}"><xs:complexType><xs:sequence>${lines.join('')}</xs:sequence></xs:complexType></xs:element>`;
     const nsList = Array.from(nss);
     const decl = nsList.map((n, i) => ` xmlns:p${i}="${n}"`).join('');
     const imports = nsList.map((n) => `<xs:import namespace="${n}"/>`).join('');
-    const content = `<?xml version="1.0"?><xs:schema xmlns:xs="${NS.xsd}"${decl}${r.ns ? ` targetNamespace="${r.ns}"` : ''}>${imports}<xs:element name="${r.local}"><xs:complexType><xs:sequence>${lines.join('')}</xs:sequence></xs:complexType></xs:element></xs:schema>`;
+    const content = `<?xml version="1.0"?><xs:schema xmlns:xs="${NS.xsd}"${decl}${r.ns ? ` targetNamespace="${r.ns}"` : ''}>${imports}${element}</xs:schema>`;
     schemaFiles.set(r.name, { content, tns: r.ns, includedOnly: false });
     const doc = parseXml(content, r.name);
     rewrite({ name: r.name, from: main, doc });
