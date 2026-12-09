@@ -245,12 +245,13 @@ test.describe('WSDL validate', () => {
   const VALID = env('    <q:GetQuote>\n      <q:symbol>ACME</q:symbol>\n      <q:qty>5</q:qty>\n    </q:GetQuote>');
 
   /** Imports the WSDL through the API, sets the body of operation `op`, opens it on the Body tab. */
-  async function open(page: import('@playwright/test').Page, raw: string, op = 'GetQuote', headers: { key: string; value: string; enabled: boolean }[] = []) {
+  async function open(page: import('@playwright/test').Page, raw: string, op = 'GetQuote', headers: { key: string; value: string; enabled: boolean }[] = [],
+    files: { id: string; name: string; url?: string; content: string }[] = [{ id: 'f0', name: 'q.wsdl', content: WSDL }], nodes = ['QuoteSvc', 'QuoteService', 'QuoteSoap']) {
     await page.route(/\/api\//, async (route) => { try { const res = await route.fetch({ headers: { ...route.request().headers(), origin: new URL(page.url()).origin } }); await route.fulfill({ response: res }); } catch { /* page closed */ } });
     await registerUser(page, 'wsdlv');
     const wsList = await (await page.request.get('/api/workspaces')).json();
     const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
-    const imp = await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files: [{ id: 'f0', name: 'q.wsdl', content: WSDL }] } });
+    const imp = await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files } });
     expect(imp.ok(), await imp.text()).toBeTruthy();
     const { collectionId } = await imp.json();
     const list = await (await page.request.get(`/api/collections/${collectionId}/requests`)).json();
@@ -259,9 +260,7 @@ test.describe('WSDL validate', () => {
     expect(put.ok(), await put.text()).toBeTruthy();
     await page.reload();
     await expect(page.getByTestId('workspace-select')).toBeVisible();
-    await page.getByTestId('node-QuoteSvc').click();
-    await page.getByTestId('node-QuoteService').click();
-    await page.getByTestId('node-QuoteSoap').click();
+    for (const n of nodes) await page.getByTestId(`node-${n}`).click();
     await page.getByTestId(`node-${op}`).click();
     await page.getByTestId('req-tab-body').click();
     await expect(page.getByTestId('body-validate-btn')).toBeVisible();
@@ -374,6 +373,58 @@ test.describe('WSDL validate', () => {
     await page.keyboard.press('Alt+Shift+Enter');
     await expect(page.getByTestId('validation-summary')).toContainText('Valid against', { timeout: 30000 });
     await expect(page.getByTestId('validation-summary')).toBeFocused();
+  });
+
+  // WSDL-DEEP: the operation element lives in a.xsd, its type in ../common/b.xsd, the enum and the facet in ./c.xsd
+  // and sub/d.xsd. The real worker must compile that set and point at the editor line of an error from the deepest file.
+  test.describe('a WSDL -> a.xsd -> b.xsd -> c.xsd / d.xsd chain', () => {
+    const XS = 'http://www.w3.org/2001/XMLSchema';
+    const sch = (tns: string, body: string) => `<?xml version="1.0"?>\n<xs:schema xmlns:xs="${XS}" targetNamespace="${tns}" xmlns:b="urn:b" xmlns:c="urn:c" xmlns:d="urn:d" elementFormDefault="qualified">${body}</xs:schema>`;
+    const B = 'https://deep.example.test/svc/';
+    const files = [
+      { id: 'f0', name: 'main.wsdl', url: B + 'main.wsdl', content: `<?xml version="1.0"?>
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/" xmlns:xs="${XS}" xmlns:tns="urn:main" xmlns:a="urn:a" targetNamespace="urn:main" name="DeepSvc">
+  <wsdl:types><xs:schema targetNamespace="urn:main"><xs:import namespace="urn:a" schemaLocation="xsd/a.xsd"/></xs:schema></wsdl:types>
+  <wsdl:message name="In"><wsdl:part name="parameters" element="a:Order"/></wsdl:message>
+  <wsdl:portType name="PT"><wsdl:operation name="Submit"><wsdl:input message="tns:In"/></wsdl:operation></wsdl:portType>
+  <wsdl:binding name="B" type="tns:PT"><soap12:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="Submit"><soap12:operation soapAction="urn:submit"/><wsdl:input><soap12:body use="literal"/></wsdl:input></wsdl:operation></wsdl:binding>
+  <wsdl:service name="DeepService"><wsdl:port name="DeepPort" binding="tns:B"><soap12:address location="http://example.test/deep"/></wsdl:port></wsdl:service>
+</wsdl:definitions>` },
+      { id: 'f1', name: 'a.xsd', url: B + 'xsd/a.xsd', content: sch('urn:a', '<xs:import namespace="urn:b" schemaLocation="../common/b.xsd"/><xs:element name="Order" type="b:OrderType"/>') },
+      { id: 'f2', name: 'b.xsd', url: B + 'common/b.xsd', content: sch('urn:b', '<xs:import namespace="urn:c" schemaLocation="./c.xsd"/><xs:import namespace="urn:d" schemaLocation="sub/d.xsd"/><xs:complexType name="OrderType"><xs:sequence><xs:element name="id" type="xs:string"/><xs:element name="status" type="c:Status"/><xs:element name="note" type="d:Note" minOccurs="0"/></xs:sequence></xs:complexType>') },
+      { id: 'f3', name: 'c.xsd', url: B + 'common/c.xsd', content: sch('urn:c', '<xs:simpleType name="Status"><xs:restriction base="xs:string"><xs:enumeration value="NEW"/><xs:enumeration value="DONE"/></xs:restriction></xs:simpleType>') },
+      { id: 'f4', name: 'd.xsd', url: B + 'common/sub/d.xsd', content: sch('urn:d', '<xs:simpleType name="Note"><xs:restriction base="xs:string"><xs:maxLength value="5"/></xs:restriction></xs:simpleType>') },
+    ];
+    const env12 = (inner: string) => `<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:a="urn:a" xmlns:b="urn:b">\n  <soap:Body>\n${inner}\n  </soap:Body>\n</soap:Envelope>`;
+    const order = (children: string) => env12(`    <a:Order>\n${children}\n    </a:Order>`);
+    const deepOpen = (page: import('@playwright/test').Page, raw: string) => open(page, raw, 'Submit', [], files, ['DeepSvc', 'DeepService', 'DeepPort']);
+
+    test('a valid body passes against the whole chain', async ({ page }) => {
+      await deepOpen(page, order('      <b:id>1</b:id>\n      <b:status>NEW</b:status>\n      <b:note>hi</b:note>'));
+      await page.getByTestId('body-validate-btn').click();
+      await expect(page.getByTestId('validation-summary')).toContainText('Valid against DeepPort#Submit', { timeout: 30000 });
+      await expect(issues(page)).toHaveCount(0);
+    });
+
+    const deepCases: { name: string; children: string; line: RegExp; expected?: string; found?: string }[] = [
+      { name: 'an enum value from c.xsd (3 files down)', children: '      <b:id>1</b:id>\n      <b:status>OPEN</b:status>', line: /Ln 5,/, found: 'OPEN' },
+      { name: 'a maxLength facet from sub/d.xsd', children: '      <b:id>1</b:id>\n      <b:status>NEW</b:status>\n      <b:note>much too long</b:note>', line: /Ln 6,/, found: "length of '13'; this exceeds the allowed maximum length of '5'" },
+      { name: 'the order of b.xsd\'s sequence', children: '      <b:status>NEW</b:status>\n      <b:id>1</b:id>', line: /Ln 4,/, found: '{urn:b}status', expected: '{urn:b}id' },
+      { name: 'a child in a.xsd\'s namespace instead of b.xsd\'s', children: '      <a:id>1</a:id>\n      <b:status>NEW</b:status>', line: /Ln 4,/, found: '{urn:a}id', expected: '{urn:b}id' },
+    ];
+    for (const c of deepCases) {
+      test(`${c.name} is reported on its editor line`, async ({ page }) => {
+        await deepOpen(page, order(c.children));
+        await page.getByTestId('body-validate-btn').click();
+        await expect(page.getByTestId('validation-summary')).toContainText('Not valid', { timeout: 30000 });
+        const first = issues(page).first();
+        await expect(first).toHaveAttribute('data-code', 'xsd');
+        await expect(first).toContainText(c.line);
+        if (c.found) await expect(first).toContainText(c.found);
+        if (c.expected) await expect(first).toContainText(c.expected);
+      });
+    }
   });
 
   test('a request that was not imported from a WSDL has no Validate button', async ({ page }) => {
