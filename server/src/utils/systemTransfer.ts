@@ -11,7 +11,8 @@ import { readWorkspaceMembers, writeManyWorkspaceMembers } from '../db/workspace
 import { SystemConfigRepository, sealSecret } from '../repositories/SystemConfigRepository';
 import { open } from './cryptoBox';
 import { openRowSecrets } from './fieldSecrets';
-import { invalidateCache } from '../socketUtils';
+import { invalidateCache, closeUserTransports } from '../socketUtils';
+import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
 
 const scrypt = promisify(crypto.scrypt) as (pw: string, salt: Buffer, len: number, opts: crypto.ScryptOptions) => Promise<Buffer>;
 const gzip = promisify(zlib.gzip);
@@ -142,7 +143,28 @@ function pick(model: ModelStatic<Model>, row: any) {
 
 const chunk = <T,>(a: T[], n = 500) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, (i + 1) * n));
 
-export interface ImportResult { inserted: Record<string, number>; skipped: Record<string, number>; configApplied: boolean }
+export interface ImportResult { inserted: Record<string, number>; skipped: Record<string, number>; overwritten: Record<string, number>; configApplied: boolean }
+
+export type OnConflict = 'keep' | 'overwrite';
+const CONFLICT_LIST_MAX = 50;
+
+/** Accounts (by email) and rows (by id) of the file that already exist here. Only for a merge. */
+async function findConflicts(dump: SystemDump) {
+  const existing = await SqlUser.findAll({ attributes: ['email', 'isSuperAdmin'], raw: true }) as Array<{ email: string; isSuperAdmin: boolean }>;
+  const mine = new Map(existing.map(u => [u.email.toLowerCase(), !!u.isSuperAdmin]));
+  const all = (dump.tables.users ?? []).filter((u: any) => mine.has(String(u.email).toLowerCase()))
+    .map((u: any) => ({ email: String(u.email), existingIsSuperAdmin: mine.get(String(u.email).toLowerCase())!, backupIsSuperAdmin: !!u.isSuperAdmin }));
+  const itemConflicts: Record<string, number> = {};
+  for (const [name, model] of TABLES) {
+    if (name === 'users') continue;
+    let n = 0;
+    for (const part of chunk((dump.tables[name] ?? []).map((r: any) => r.id))) {
+      n += await model.count({ where: { id: part } });
+    }
+    if (n > 0) itemConflicts[name] = n;
+  }
+  return { accountConflicts: all.slice(0, CONFLICT_LIST_MAX), accountConflictsTotal: all.length, itemConflicts };
+}
 
 export async function previewImport(dump: SystemDump, mode: 'merge' | 'replace') {
   validate(dump);
@@ -150,15 +172,25 @@ export async function previewImport(dump: SystemDump, mode: 'merge' | 'replace')
   const existing = await SqlUser.findAll({ attributes: ['email'], raw: true }) as Array<{ email: string }>;
   const mine = new Set(existing.map(u => u.email.toLowerCase()));
   const emailConflicts = mode === 'merge' ? (dump.tables.users ?? []).filter((u: any) => mine.has(String(u.email).toLowerCase())).length : 0;
-  return { createdAt: dump.meta?.createdAt, counts, includesHistory: !!dump.meta?.includesHistory, hasConfig: !!dump.config, emailConflicts };
+  const conflicts = mode === 'merge' ? await findConflicts(dump) : { accountConflicts: [], accountConflictsTotal: 0, itemConflicts: {} };
+  return { createdAt: dump.meta?.createdAt, counts, includesHistory: !!dump.meta?.includesHistory, hasConfig: !!dump.config, emailConflicts, ...conflicts };
 }
 
-export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'replace'; applyConfig: boolean }): Promise<ImportResult> {
+export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'replace'; applyConfig: boolean; onConflict?: OnConflict }): Promise<ImportResult> {
   validate(dump);
-  const inserted: Record<string, number> = {}, skipped: Record<string, number> = {};
+  if (opts.mode === 'merge') {
+    const c = await findConflicts(dump);
+    if (!opts.onConflict && (c.accountConflictsTotal > 0 || Object.keys(c.itemConflicts).length > 0)) {
+      throw new TransferError('The file conflicts with what is here: choose onConflict "keep" or "overwrite".');
+    }
+  }
+  const overwrite = opts.mode === 'merge' && opts.onConflict === 'overwrite';
+  const inserted: Record<string, number> = {}, skipped: Record<string, number> = {}, overwritten: Record<string, number> = {};
+  const restartedUsers: string[] = [];
   const sq = getSequelize();
   try {
    await sq.transaction(async (t: Transaction) => {
+    let keptWs = new Set<string>(); // workspaces that already exist here and stay as they are (keep)
     let tables = Object.fromEntries(TABLES.map(([n]) => [n, [...(dump.tables[n] ?? [])]])) as Record<string, any[]>;
 
     // Certificates: plaintext in the file -> sealed with this server's key.
@@ -176,11 +208,33 @@ export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'rep
       const byEmail = new Map(existing.map(u => [u.email.toLowerCase(), u.id]));
       const remap = new Map<string, string>();
       for (const u of tables.users) { const id = byEmail.get(String(u.email).toLowerCase()); if (id) remap.set(u.id, id); }
+      const matched = tables.users.filter(u => remap.has(u.id));
       tables.users = tables.users.filter(u => !remap.has(u.id));
       skipped.users = remap.size;
+      if (overwrite) {
+        skipped.users = 0;
+        overwritten.users = 0;
+        for (const u of matched) {
+          const row = await SqlUser.findByPk(remap.get(u.id)!, { transaction: t });
+          if (!row) continue;
+          const securityChanged = row.passwordHash !== u.passwordHash || row.authType !== u.authType || !!row.isSuperAdmin !== !!u.isSuperAdmin || row.status !== u.status;
+          row.set({ passwordHash: u.passwordHash, authType: u.authType, isSuperAdmin: !!u.isSuperAdmin, status: u.status, name: u.name } as any);
+          if (u.settings !== undefined) row.set('settings', u.settings); // the setter seals it again
+          // Same as a password change: older sessions and tokens stop working.
+          if (securityChanged) { row.tokenVersion = (row.tokenVersion ?? 0) + 1; restartedUsers.push(row.id); }
+          await row.save({ transaction: t });
+          if (securityChanged) await AccessTokenRepository.revokeAllForUser(row.id, 'password_changed', t);
+          overwritten.users++;
+        }
+        if ((await SqlUser.count({ where: { isSuperAdmin: true, status: 'active' }, transaction: t })) === 0) {
+          throw new TransferError('Overwriting would leave no active admin account, so nothing was changed.', 409);
+        }
+      }
+      const existingWs = new Set((await SqlWorkspace.findAll({ attributes: ['id'], where: { id: tables.workspaces.map(w => w.id) }, raw: true, transaction: t }) as any[]).map(w => w.id));
+      if (!overwrite) keptWs = existingWs;
       if (remap.size > 0) {
         // The same person's personal workspace already exists here; keep the imported one as a normal workspace.
-        for (const w of tables.workspaces) if (remap.has(w.ownerId) && w.isPersonal) { w.isPersonal = false; w.name = `${w.name} (imported)`; }
+        for (const w of tables.workspaces) if (remap.has(w.ownerId) && w.isPersonal && !existingWs.has(w.id)) { w.isPersonal = false; w.name = `${w.name} (imported)`; }
         for (const [table, cols] of Object.entries(USER_REFS)) for (const r of tables[table]) for (const c of cols) if (remap.has(r[c])) r[c] = remap.get(r[c]);
         for (const w of tables.workspaces) {
           const list = typeof w.members === 'string' ? (() => { try { return JSON.parse(w.members); } catch { return []; } })() : w.members;
@@ -195,14 +249,24 @@ export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'rep
       const rows = tables[name];
       let n = 0;
       for (const part of chunk(rows)) {
-        const res = await model.bulkCreate(part.map(r => pick(model, r)) as any, { transaction: t, ignoreDuplicates: opts.mode === 'merge' });
-        n += res.length;
+        if (overwrite) {
+          // Upsert: rows with the same id are updated from the file.
+          const have = await model.count({ where: { id: part.map(r => r.id) }, transaction: t });
+          const picked = part.map(r => pick(model, r));
+          const update = Object.keys(picked[0] ?? {}).filter(c => c !== 'id' && c !== 'createdAt');
+          await model.bulkCreate(picked as any, { transaction: t, updateOnDuplicate: update });
+          overwritten[name] = (overwritten[name] ?? 0) + have;
+          n += part.length - have;
+        } else {
+          const res = await model.bulkCreate(part.map(r => pick(model, r)) as any, { transaction: t, ignoreDuplicates: opts.mode === 'merge' });
+          n += res.length;
+        }
       }
       inserted[name] = n;
-      if (opts.mode === 'merge') skipped[name] = (skipped[name] ?? 0) + Math.max(0, rows.length - n);
+      if (opts.mode === 'merge' && !overwrite) skipped[name] = (skipped[name] ?? 0) + Math.max(0, rows.length - n);
     }
     // Members travel as an array on each workspace (a JSON string in files from older versions); they go into workspace_members.
-    await writeManyWorkspaceMembers(new Map(tables.workspaces.map(w => [w.id, w.members])), t);
+    await writeManyWorkspaceMembers(new Map(tables.workspaces.filter(w => !keptWs.has(w.id)).map(w => [w.id, w.members])), t);
    });
   } catch (err) {
     if (err instanceof TransferError) throw err;
@@ -224,5 +288,6 @@ export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'rep
   }
   invalidateCache({ cache: 'superAdmin', op: 'clear' });
   invalidateCache({ cache: 'role', op: 'clear' });
-  return { inserted, skipped, configApplied };
+  for (const id of restartedUsers) closeUserTransports(id).catch(() => {});
+  return { inserted, skipped, overwritten, configApplied };
 }

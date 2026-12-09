@@ -104,7 +104,7 @@ Super admins open the Admin Dashboard with tabs for Users, Workspaces, Logs, Err
 - **Super-admin password login:** it can be turned off in Settings (use OAuth instead). Setting the environment variable `ALLOW_ADMIN_LOGIN=true` turns it back on, as a break-glass when OAuth or the database is broken.
 - **History limits:** maximum request body size (KB), total per user (MB), total per workspace (MB), maximum number of records and retention in days (0 or empty means no limit). Personal history is searchable and an entry can be saved to a collection.
 - **Server tab:** a masked view of the server environment, Stored secrets (see key rotation below), and a Redis test. Redis host, port, TLS and database can also be set in Settings (`REDIS_URL` wins over them). Rate limits run in memory until Redis is configured and switch to it as soon as it is saved, with no restart; if Redis fails they fall back to memory. The live-sync adapter picks up Redis at the next restart.
-- **Backup:** an encrypted full-system export and import with a preview (`SYSTEM_IMPORT_MAX_SIZE`, default 500mb), and per-workspace export and import as JSON.
+- **Backup:** an encrypted full-system export and import with a preview (`SYSTEM_IMPORT_MAX_SIZE`, default 500mb), and per-workspace export and import as JSON. A merge import that conflicts with what is here (an account with the same email, or items with the same id) asks you to choose: keep what is here, or overwrite with the backup (passwords, roles and items; overwritten accounts are signed out). Replace mode replaces every account and password.
 
 ### Environment variables beyond the basics
 

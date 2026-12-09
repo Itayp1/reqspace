@@ -529,9 +529,10 @@ router.post('/system/import', rawBackup, validate(schemas.systemImportSchema), a
   const pw = transferPassword(req);
   if (!pw || !Buffer.isBuffer(req.body)) return res.status(400).json({ message: 'A file and its password are required.' });
   const mode = req.query.mode === 'merge' ? 'merge' : 'replace';
+  const onConflict = req.query.onConflict === 'keep' || req.query.onConflict === 'overwrite' ? req.query.onConflict : undefined;
   try {
-    const result = await applyImport(await decryptDump(req.body, pw), { mode, applyConfig: req.query.applyConfig === 'true' });
-    await logAudit(req.user!._id as any, 'admin.import.system', { ip: req.ip, details: { mode, ...result } });
+    const result = await applyImport(await decryptDump(req.body, pw), { mode, applyConfig: req.query.applyConfig === 'true', onConflict });
+    await logAudit(req.user!._id as any, 'admin.import.system', { ip: req.ip, details: { mode, onConflict, ...result } });
     return res.json(result);
   } catch (e) { return transferErr(res, e); }
 });
