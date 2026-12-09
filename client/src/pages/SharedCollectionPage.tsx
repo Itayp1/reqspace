@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import api from '../api/axios';
-import { Play, GitFork, Folder as FolderIcon, Lock, TriangleAlert, Eye, EyeOff } from 'lucide-react';
+import { Play, Info, GitFork, Folder as FolderIcon, Lock, TriangleAlert, Eye, EyeOff } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useToastStore } from '../store/toastStore';
 import { sendRequest, normalizeRequestUrl, EXTENSION_NOT_INSTALLED_ERROR } from '../transport';
@@ -297,16 +297,16 @@ export default function SharedCollectionPage() {
             aria-label={`Run ${req.name}`}
             onClick={() => run(req, index)}
             disabled={executing === index}
-            className="bg-primary-strong text-white p-2 pointer-coarse:p-3 rounded hover:bg-primary-strong-hover disabled:opacity-50 shrink-0 ml-3 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
+            className="inline-flex items-center gap-1.5 bg-primary-strong text-white p-2 pointer-coarse:p-3 rounded hover:bg-primary-strong-hover disabled:opacity-50 shrink-0 ml-3 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
           >
-            <Play size={16} aria-hidden="true" />
+            <Play size={16} aria-hidden="true" /><span className="text-sm font-medium">Send</span>
           </button>
         </div>
 
         {(chips.some(c => c.type === 'var') || isPrivateTarget(resolved)) && (
           <div className="px-4 py-2 text-xs space-y-1 border-b border-border">
             {chips.some(c => c.type === 'var') && <div data-testid="shared-resolved-url" className="font-mono break-all text-text-muted"><span className="font-sans font-medium text-text">Will send to: </span>{resolved}</div>}
-            {isPrivateTarget(resolved) && <div data-testid="shared-private-warning" role="note" className="flex gap-2 text-delete"><TriangleAlert size={14} className="shrink-0 mt-0.5" aria-hidden="true" />This address points at a local or private network. It will be called from your browser, so it reaches your own machine or network, not the sharer's.</div>}
+            {isPrivateTarget(resolved) && <div data-testid="shared-private-warning" role="note" className="flex gap-2 text-text-muted"><Info size={14} className="shrink-0 mt-0.5" aria-hidden="true" />This sends from your computer to a local address.</div>}
           </div>
         )}
 
