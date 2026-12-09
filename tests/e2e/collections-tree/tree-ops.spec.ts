@@ -44,6 +44,24 @@ test.describe('Tree operations', () => {
     await expect(page.getByTestId('node-Inside Box')).toHaveCount(0);
   });
 
+  test('[UI-F04] "Add request" row only in empty folders; folder rows have a hover "+"; long names stay on one line', async ({ page }) => {
+    const long = 'A very long collection name that would wrap over several lines';
+    await createCollectionUi(page, long);
+    await expect(treeNode(page, long)).toBeVisible();
+    expect((await treeNode(page, long).boundingBox())!.height).toBeLessThan(40);
+    await addViaMenu(page, long, 'new-folder', 'Empty Box');
+    await treeNode(page, 'Empty Box').click();
+    await expect(page.locator('[data-testid="add-request-row"]:visible')).toHaveCount(1);
+    // quick "+" on the folder row opens the inline name input inside it
+    await treeNode(page, 'Empty Box').hover();
+    await treeNode(page, 'Empty Box').getByTestId('add-request-btn').click();
+    await page.getByTestId('prompt-input').fill('First');
+    await page.getByTestId('prompt-input').press('Enter');
+    await expect(page.getByTestId('node-First')).toBeVisible();
+    // the folder and the collection now hold something: no filler rows
+    await expect(page.locator('[data-testid="add-request-row"]:visible')).toHaveCount(0);
+  });
+
   test('deleting a folder removes its subfolders and every request inside them', async ({ page }) => {
     await createCollectionUi(page, 'Cascade Col');
     await addViaMenu(page, 'Cascade Col', 'new-request', 'Root Req');

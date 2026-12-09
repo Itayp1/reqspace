@@ -47,13 +47,11 @@ export async function createCollectionUi(page: Page, name: string) {
   await expect(page.getByTestId(`node-${name}`)).toBeVisible();
 }
 
-/** Opens the inline "new request" row of a collection/folder through its "Add Request" row (expanding it if needed). */
+/** Opens the inline "new request" row of a collection/folder through the "+" on its row (it also expands the node). */
 export async function startNewRequest(page: Page, parent: string | Locator) {
   const node = typeof parent === 'string' ? treeNode(page, parent) : parent;
-  // The parent's own row is the last one in its subtree (nested folders render theirs above it).
-  const row = node.locator('xpath=..').getByTestId('add-request-row').last();
-  if (await row.count() === 0) await node.click();
-  await row.click();
+  await node.hover();
+  await node.getByTestId('add-request-btn').click();
 }
 
 export async function addViaMenu(page: Page, parent: string, kind: 'new-request' | 'new-folder', name: string) {
