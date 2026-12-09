@@ -1,5 +1,6 @@
 import { SqlRequest } from '../db/sql-models';
 import { v4 as uuidv4 } from 'uuid';
+import { openRowSecrets } from '../utils/fieldSecrets';
 import { escapeLike, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
 
 export interface IRequestRecord {
@@ -88,6 +89,30 @@ export const RequestRepository = {
       preRequestScript: '', testScript: '', description: '', comments: [],
       createdBy: '', createdAt: new Date(),
     }) as IRequestRecord : sqlToRecord(r));
+  },
+
+  /**
+   * Full-mode requests of the collections as the JSON array text findByCollections would produce (same keys, order and
+   * values), built from raw rows: the stored JSON column text is passed through instead of parsed and stringified again.
+   * Only auth and settings are touched, and only when they hold a sealed secret (those are opened first).
+   */
+  async findJsonByCollections(collectionIds: string[]): Promise<string> {
+    if (!collectionIds.length) return '[]';
+    const { Op } = await import('sequelize');
+    const rows = await SqlRequest.findAll({ where: { collectionId: { [Op.in]: collectionIds } }, order: [['order', 'ASC']], raw: true }) as any[];
+    const str = JSON.stringify;
+    const json = (v: unknown, d: unknown) => (typeof v === 'string' && v !== '' ? v : str(v ?? d));
+    const iso = (v: unknown) => str(v instanceof Date ? v : new Date(v as any));
+    const parts = rows.map((r) => {
+      if ((typeof r.auth === 'string' && r.auth.includes('v1.gcm.')) || (typeof r.settings === 'string' && r.settings.includes('v1.gcm.'))) openRowSecrets('requests', r);
+      return '{"_id":' + str(r.id) + ',"id":' + str(r.id) + ',"collectionId":' + str(r.collectionId) + ',"folderId":' + str(r.folderId)
+        + ',"name":' + str(r.name) + ',"method":' + str(r.method) + ',"url":' + str(r.url)
+        + ',"params":' + json(r.params, []) + ',"headers":' + json(r.headers, []) + ',"auth":' + json(r.auth, { type: 'none' }) + ',"body":' + json(r.body, { mode: 'none' }) + ',"settings":' + json(r.settings, {})
+        + ',"preRequestScript":' + str(r.preRequestScript) + ',"testScript":' + str(r.testScript) + ',"description":' + str(r.description) + ',"order":' + str(r.order)
+        + ',"comments":' + json(r.comments, []) + ',"createdBy":' + str(r.createdBy) + ',"updatedBy":' + str(r.updatedBy ?? null)
+        + ',"createdAt":' + iso(r.createdAt) + ',"updatedAt":' + iso(r.updatedAt) + '}';
+    });
+    return '[' + parts.join(',') + ']';
   },
 
   async create(data: Partial<IRequestRecord> & { name: string; collectionId: string; createdBy: string }): Promise<IRequestRecord> {
