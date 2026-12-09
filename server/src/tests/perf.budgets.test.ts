@@ -222,7 +222,7 @@ describe('TEST-6 Perf Budgets', () => {
     expect(res.body.members.length).toBe(users.length + 1);
     expect(res.body.members.find((m: any) => m.userId?.email === 'user1@example.com').userId).toEqual(expect.objectContaining({ name: 'User 1' }));
     expect(res.body.members.find((m: any) => m.userId === ghost)).toBeTruthy(); // unknown user keeps the plain id
-    expect(Object.keys(res.body.members[0].userId).sort()).toEqual(['_id', 'avatar', 'email', 'id', 'name']); // no password hash etc.
+    expect(Object.keys(res.body.members.find((m: any) => m.userId?.email === 'user1@example.com').userId).sort()).toEqual(['_id', 'avatar', 'email', 'id', 'name']); // no password hash etc.
     expect(queryCount).toBeLessThanOrEqual(8);
   });
 
