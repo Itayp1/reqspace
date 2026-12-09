@@ -49,6 +49,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
   const [accessCode, setAccessCode] = useState<string | null>(null);
   const [copied, setCopied] = useState('');
   const [links, setLinks] = useState<ShareLinkInfo[]>([]);
+  const [used, setUsed] = useState<string[]>([]);
   const resultRef = useRef<HTMLInputElement>(null);
 
   const loadLinks = useCallback(async () => {
@@ -60,6 +61,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
     }
   }, [collectionId]);
   useEffect(() => { loadLinks(); }, [loadLinks]);
+  useEffect(() => { api.get('/share/collection/' + collectionId + '/used-variables').then(r => setUsed(Array.isArray(r.data) ? r.data : [])).catch(() => setUsed([])); }, [collectionId]);
   useEffect(() => { if (sharedLink) resultRef.current?.focus(); }, [sharedLink]);
 
   // Only the environments of the workspace the collection is in can be picked.
@@ -95,8 +97,11 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
 
   const included = rows.filter(r => r.include);
   const withValue = included.filter(r => r.value).length;
-  const summary = mode === 'none' ? 'No values are shared. The recipient fills in every variable.'
-    : `Shares ${withValue} value${withValue === 1 ? '' : 's'} · Recipient fills in ${included.length - withValue} · ${rows.length - included.length} left out`;
+  // Same rule as the server's variablesAsked: included variables with no value, plus names the requests use that are not included.
+  const notShared = used.filter(n => !included.some(r => r.key === n)).length;
+  const fillIn = included.length - withValue + notShared;
+  const summary = mode === 'none' ? `No values are shared. The recipient fills in ${used.length ? used.length : 'every variable'}${used.length ? ` (${used.length} not shared)` : ''}.`
+    : `Shares ${withValue} value${withValue === 1 ? '' : 's'} · Recipient fills in ${fillIn}${notShared ? ` (${notShared} not shared)` : ''}`;
   const lockedCount = links.filter(l => l.locked).length;
   const prod = mode === 'environment' && env && PROD_RE.test(env.name || '');
 

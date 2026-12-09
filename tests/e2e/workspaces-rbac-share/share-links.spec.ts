@@ -205,9 +205,9 @@ test('[SHARE-dialog] creator picks expiry and variables; a secret needs a confir
   await page.getByTestId('share-var-new').press('Enter');
   await page.getByTestId('share-var-value-baseUrl').fill('https://qa.example.test');
   await page.getByTestId('share-var-value-apiToken').fill('TOPSECRET123');
-  await expect(page.getByTestId('share-vars-summary')).toHaveText('Shares 2 values · Recipient fills in 0 · 0 left out');
+  await expect(page.getByTestId('share-vars-summary')).toHaveText('Shares 2 values · Recipient fills in 0');
   await page.getByTestId('share-var-include-apiToken').uncheck();
-  await expect(page.getByTestId('share-vars-summary')).toHaveText('Shares 1 value · Recipient fills in 0 · 1 left out');
+  await expect(page.getByTestId('share-vars-summary')).toHaveText('Shares 1 value · Recipient fills in 0');
   // A secret with a value is shared only after a yes.
   await page.getByTestId('share-var-include-apiToken').click();
   await expect(page.getByText('Share a secret value?')).toBeVisible();
@@ -304,4 +304,21 @@ test.describe('[SHARE-ux] creator dialog and link lists', () => {
     await expect(page.getByTestId('share-link-existing-new-code-value')).toContainText('The old code no longer works.');
     await anon.dispose();
   });
+});
+
+test('[SHARE-asked] the creator summary counts variables the requests use but the creator left out, like the recipient sees', async ({ page }) => {
+  await registerUser(page, 'shareasked');
+  const ws = (await (await page.request.get('/api/workspaces')).json()).find((w: any) => w.isPersonal);
+  const wsId = ws._id ?? ws.id;
+  const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Counts' } })).json();
+  expect((await page.request.post(`/api/collections/${col._id ?? col.id}/requests`, { data: { name: 'R', method: 'GET', url: '{{baseUrl}}/x?p={{plan}}&k={{apiKey}}' } })).ok()).toBeTruthy();
+  await page.reload();
+  await openNodeMenu(page, 'Counts');
+  await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-vars-custom').check();
+  await page.getByTestId('share-var-new').fill('baseUrl');
+  await page.getByTestId('share-var-new').press('Enter');
+  await page.getByTestId('share-var-value-baseUrl').fill('https://qa.example.test');
+  // plan and apiKey are used by the request but not shared: the recipient fills them in.
+  await expect(page.getByTestId('share-vars-summary')).toHaveText('Shares 1 value · Recipient fills in 2 (2 not shared)');
 });
