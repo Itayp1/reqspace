@@ -58,7 +58,7 @@ test.describe('request editor UX', () => {
   });
 
   test('[UI-TAB-FOCUS-CLIP] the focus mark of a request section tab is not cut off by the scrolling tab row', async ({ page }) => {
-    expect(page.viewportSize()!.width).toBeGreaterThanOrEqual(1024);
+    expect(await page.evaluate(() => window.innerWidth)).toBeGreaterThanOrEqual(1024); // viewportSize() is null in the Electron window
     for (const id of ['req-tab-params', 'req-tab-headers']) {
       await page.getByTestId(id).click();
       await page.keyboard.press('Shift+Tab');
@@ -113,9 +113,12 @@ test('empty raw body editor shows a placeholder that disappears once you type', 
   const ph = page.getByTestId('editor-placeholder');
   await expect(ph).toBeVisible();
   // the placeholder starts exactly where the caret/first character is drawn (it used to sit ~9px to the left)
-  const phLeft = (await ph.boundingBox())!.x;
-  const textLeft = (await page.locator('.monaco-editor .view-lines').first().boundingBox())!.x;
-  expect(Math.abs(phLeft - textLeft)).toBeLessThanOrEqual(2);
+  // (poll: on a high-DPI screen Monaco narrows the gutter right after mount and the placeholder follows a frame later)
+  await expect.poll(async () => {
+    const phLeft = (await ph.boundingBox())!.x;
+    const textLeft = (await page.locator('.monaco-editor .view-lines').first().boundingBox())!.x;
+    return Math.abs(phLeft - textLeft);
+  }).toBeLessThanOrEqual(2);
   await page.locator('.monaco-editor').first().click();
   await page.keyboard.type('{}');
   await expect(ph).toBeHidden();
