@@ -3,6 +3,10 @@ import api from '../../api/axios';
 import { useCollectionStore } from '../../store/collectionStore';
 import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { Tabs } from '../ui/Tabs';
+import { Button } from '../ui/Button';
+import { Plus, DownloadCloud } from 'lucide-react';
+import { useEnvironmentStore } from '../../store/environmentStore';
+import { replayHistoryItem, splitUrl, relTime } from '../history/HistorySidebar';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { UrlBar } from './UrlBar';
@@ -26,65 +30,99 @@ const TABS = [
 
 type TabType = typeof TABS[number];
 
+const METHOD_COLOR: Record<string, string> = { GET: 'text-get', POST: 'text-post', PUT: 'text-put', DELETE: 'text-delete', PATCH: 'text-patch' };
+
 function Launchpad() {
   const activeWorkspace = useAuthStore((st) => st.activeWorkspace);
   const collections = useCollectionStore((st) => st.collections);
+  const requestCount = useCollectionStore((st) => Object.values(st.requestsByFolder).reduce((n, r) => n + (Array.isArray(r) ? r.length : 0), 0));
+  const envName = useEnvironmentStore((st) => st.environments.find(e => e._id === st.activeEnvironmentId)?.name);
   const shortcuts = useSettingsStore((st) => st.settings.shortcuts);
+  const saveHistory = useSettingsStore((st) => st.settings.saveHistory);
   const [recent, setRecent] = useState<any[]>([]);
   useEffect(() => {
-    if (!activeWorkspace) return;
+    if (!activeWorkspace || saveHistory === false) { setRecent([]); return; }
     let live = true;
-    api.get(`/workspaces/${activeWorkspace._id}/history`, { params: { page: 1, limit: 5 } })
-      .then(r => { if (live) setRecent(r.data.items ?? []); }).catch(() => {});
+    api.get(`/workspaces/${activeWorkspace._id}/history`, { params: { page: 1, limit: 20 } })
+      .then(r => {
+        if (!live) return;
+        // One row per request (saved id, else method + URL as typed), newest first.
+        const seen = new Set<string>();
+        const rows: any[] = [];
+        for (const h of r.data.items ?? []) {
+          const snap = h.requestSnapshot ?? {};
+          const key = snap.requestId ?? `${snap.method} ${snap.rawUrl ?? snap.url}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          rows.push(h);
+          if (rows.length === 5) break;
+        }
+        setRecent(rows);
+      }).catch(() => {});
     return () => { live = false; };
-  }, [activeWorkspace?._id]);
+  }, [activeWorkspace?._id, saveHistory]);
   const sc = (n: 'search' | 'save' | 'send') => formatShortcut(shortcuts?.[n] || DEFAULT_SHORTCUTS[n]);
-  const open = (h: any) => {
-    const rs = useRequestStore.getState();
-    rs.newTab();
-    rs.updateActiveRequest({ name: `${h.requestSnapshot.method} ${h.requestSnapshot.rawUrl ?? h.requestSnapshot.url}`, method: h.requestSnapshot.method, url: h.requestSnapshot.rawUrl ?? h.requestSnapshot.url });
+  const open = async (h: any) => {
+    const id = h.requestSnapshot?.requestId;
+    if (id) {
+      try {
+        const res = await api.get(`/requests/${id}`);
+        useRequestStore.getState().setActiveRequest(res.data);
+        return;
+      } catch { /* deleted since: fall back to the history copy */ }
+    }
+    replayHistoryItem(h);
   };
+  const countText = [
+    collections.length === 1 ? '1 collection' : `${collections.length} collections`,
+    requestCount === 1 ? '1 request' : `${requestCount} requests`,
+  ].join(' \u00b7 ');
   return (
     <div data-testid="home-launchpad" className="flex-1 flex flex-col items-center justify-center bg-background text-text-muted p-8 h-full overflow-y-auto">
       <div className="w-full max-w-md">
-        {activeWorkspace && <h2 className="text-base font-semibold text-text">{activeWorkspace.name}</h2>}
-        <p data-testid="launchpad-summary" className="text-sm mb-4">{collections.length === 1 ? '1 collection' : `${collections.length} collections`}. Select a request from the sidebar or start fresh.</p>
-        <div className="flex gap-2 mb-5">
-          <button
+        {activeWorkspace && <h2 className="text-xl font-semibold text-text">{activeWorkspace.name}</h2>}
+        <p data-testid="launchpad-summary" className="text-sm mb-4">{countText} \u00b7 {envName ? `Environment: ${envName}` : 'No environment selected'}</p>
+        <div className="flex flex-wrap gap-2 mb-5">
+          <Button
+            variant="primary"
             data-testid="create-request-btn"
+            className="pointer-coarse:h-11"
             onClick={() => {
               const detail = { handled: false };
               window.dispatchEvent(new CustomEvent('create-request-prompt', { detail }));
               if (!detail.handled) useRequestStore.getState().newTab();
             }}
-            className="px-4 py-2 bg-primary-strong hover:bg-primary-strong-hover text-white rounded-md text-sm font-medium transition-colors"
           >
-            Create a Request
-          </button>
-          <button
-            data-testid="launchpad-import-btn"
-            onClick={() => window.dispatchEvent(new CustomEvent('open-import'))}
-            className="px-4 py-2 border border-border hover:bg-hover text-text rounded-md text-sm font-medium transition-colors"
-          >
-            Import
-          </button>
+            <Plus size={14} aria-hidden="true" /> New request
+          </Button>
+          <Button variant="secondary" data-testid="launchpad-import-btn" className="pointer-coarse:h-11" onClick={() => window.dispatchEvent(new CustomEvent('open-import'))}>
+            <DownloadCloud size={14} aria-hidden="true" /> Import cURL or collection
+          </Button>
         </div>
         {recent.length > 0 && (
           <div className="mb-5">
             <h3 className="text-xs font-semibold uppercase tracking-wide mb-1">Recent</h3>
             <ul data-testid="launchpad-recent">
-              {recent.map(h => (
-                <li key={h._id}>
-                  <button onClick={() => open(h)} className="w-full text-left flex gap-2 py-1 text-xs hover:bg-hover rounded px-1 min-w-0">
-                    <span className="font-mono font-bold shrink-0">{h.requestSnapshot.method}</span>
-                    <span className="font-mono truncate text-text">{String(h.requestSnapshot.url ?? '').replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')}</span>
-                  </button>
-                </li>
-              ))}
+              {recent.map(h => {
+                const snap = h.requestSnapshot ?? {};
+                const { path } = splitUrl(snap.rawUrl ?? snap.url);
+                const method = String(snap.method ?? '').toUpperCase();
+                return (
+                  <li key={h._id}>
+                    <button data-testid="launchpad-recent-row" onClick={() => open(h)} className="w-full text-left flex items-center gap-2 h-[34px] pointer-coarse:h-11 text-xs hover:bg-hover rounded px-1 min-w-0">
+                      <span className={`font-mono font-bold shrink-0 ${METHOD_COLOR[method] ?? 'text-text-muted'}`}>{method}</span>
+                      <span className="truncate text-text">{snap.name || path}</span>
+                      <span className="ml-auto shrink-0 whitespace-nowrap">{relTime(h.createdAt)}</span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}
-        <p data-testid="launchpad-shortcuts" className="text-xs">Send {sc('send')} · Save {sc('save')} · Search {sc('search')}</p>
+        <p data-testid="launchpad-shortcuts" className="text-xs hidden md:block pointer-coarse:hidden">
+          <kbd className="px-1 rounded border border-border bg-surface font-mono text-2xs">{sc('send')}</kbd> Send \u00b7 <kbd className="px-1 rounded border border-border bg-surface font-mono text-2xs">{sc('save')}</kbd> Save \u00b7 <kbd className="px-1 rounded border border-border bg-surface font-mono text-2xs">{sc('search')}</kbd> Search
+        </p>
       </div>
     </div>
   );

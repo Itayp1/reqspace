@@ -69,7 +69,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
         onKeyDown={(e) => {
           if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); openList(); }
         }}
-        className="w-full flex items-center justify-between gap-1 px-2 py-1.5 bg-background border border-border rounded text-sm font-semibold text-left hover:bg-hover outline-none focus-visible:ring-1 focus-visible:ring-primary"
+        className="w-full flex items-center justify-between gap-1 px-2 py-1.5 pointer-coarse:min-h-11 bg-transparent rounded text-[15px] font-semibold text-left hover:bg-hover outline-none focus-visible:ring-1 focus-visible:ring-primary"
       >
         <span className="truncate" title={active?.name}>{active?.name ?? ''}</span>
         <ChevronDown className="w-4 h-4 shrink-0 text-text-muted" aria-hidden="true" />

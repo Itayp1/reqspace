@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { registerUser } from '../helpers';
+import { registerUser, treeNode, activeWorkspaceId } from '../helpers';
 
 /** History housekeeping and the theme toggle. */
 test.describe('Tabs, history and theme', () => {
@@ -96,6 +96,31 @@ test.describe('Tabs, history and theme', () => {
 test.describe('Theme follows the system and the editor', () => {
   // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
   test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
+
+  test('[UI-P1-2] Home "Recent" lists each request once with its name and opens the SAVED request (headers kept, variables unresolved)', async ({ page }) => {
+    await registerUser(page, 'p12');
+    const wsId = await activeWorkspaceId(page);
+    const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'RecentCol' } })).json();
+    await page.request.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'List widgets', method: 'GET', url: 'https://hist.example.test/{{pathVar}}', headers: [{ key: 'X-Keep', value: 'yes', enabled: true }] } });
+    await page.route('https://hist.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
+    await page.reload();
+    await treeNode(page, 'RecentCol').click();
+    await treeNode(page, 'List widgets').click();
+    for (let i = 0; i < 2; i++) {
+      const saved = page.waitForResponse(r => /\/history$/.test(r.url()) && r.request().method() === 'POST');
+      await page.getByTestId('request-send-btn').click();
+      await page.getByRole('button', { name: 'Run Anyway' }).click({ timeout: 1500 }).catch(() => {});
+      await saved;
+    }
+    await page.getByTestId('close-tab-btn').first().click();
+    const rows = page.getByTestId('launchpad-recent-row');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('List widgets');
+    await rows.first().click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://hist.example.test/{{pathVar}}');
+    await page.getByTestId('req-tab-headers').click();
+    await expect(page.getByTestId('kv-key-0')).toHaveValue('X-Keep');
+  });
 
   test('[P5.2] first visit follows prefers-color-scheme (light and dark), then the choice persists', async ({ browser }) => {
     for (const scheme of ['light', 'dark'] as const) {

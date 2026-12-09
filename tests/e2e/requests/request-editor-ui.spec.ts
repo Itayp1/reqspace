@@ -34,12 +34,19 @@ test.describe('request editor UX', () => {
 
   test('[UI-F06] a saved request shows a collection / folder breadcrumb, an unsaved one does not', async ({ page }) => {
     await expect(page.getByTestId('request-breadcrumb')).toHaveCount(0);
+    await expect(page.getByTestId('request-breadcrumb-draft')).toContainText('Not saved to a collection');
     await createCollectionUi(page, 'Crumb Col');
     await startNewRequest(page, 'Crumb Col');
     await page.getByTestId('prompt-input').fill('Crumb Req');
     await page.getByTestId('prompt-input').press('Enter');
     await treeNode(page, 'Crumb Req').click();
-    await expect(page.getByTestId('request-breadcrumb')).toContainText('Crumb Col');
+    await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText('Crumb Col');
+    await expect(page.getByTestId('request-breadcrumb-draft')).toHaveCount(0);
+    // the collection segment reveals the node in the tree (collapse it first)
+    await treeNode(page, 'Crumb Col').click();
+    await expect(treeNode(page, 'Crumb Req')).toBeHidden();
+    await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Crumb Col' }).click();
+    await expect(treeNode(page, 'Crumb Req')).toBeVisible();
   });
 
   test('[UI-F01] URL bar icon buttons keep a 16x16 glyph (padding never squashes it)', async ({ page }) => {

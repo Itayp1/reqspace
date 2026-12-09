@@ -11,12 +11,28 @@ test.describe('App shell', () => {
     await expect(page.getByTestId('workspace-select')).toBeVisible();
   });
 
+  test('[UI-P1-4] sidebar tab strip never overflows and the tree starts high (1280 and 1440)', async ({ page }) => {
+    await registerUser(page, 'shell_tabs');
+    await page.getByTestId('new-collection-btn').click();
+    await page.getByTestId('prompt-input').fill('Top Col');
+    await page.getByTestId('prompt-input').press('Enter');
+    for (const w of [1280, 1440]) {
+      await page.setViewportSize({ width: w, height: 800 });
+      for (const tab of ['tab-history', 'tab-environments', 'tab-collections']) {
+        await page.getByTestId(tab).click();
+        const fits = await page.getByRole('tablist', { name: 'Sidebar panels' }).evaluate((el) => el.scrollWidth <= el.clientWidth);
+        expect(fits, `${tab} at ${w}`).toBe(true);
+      }
+    }
+    expect((await page.getByTestId('node-Top Col').boundingBox())!.y).toBeLessThanOrEqual(190);
+  });
+
   test('[UI-P1-11] with no request tab open there is no response pane or resize handle', async ({ page }) => {
     await registerUser(page, 'shell_empty');
     await expect(page.getByTestId('create-request-btn')).toBeVisible();
     // [UI-F07] the empty state is a launchpad: summary, Import, shortcut hints
     await expect(page.getByTestId('launchpad-summary')).toContainText('0 collections');
-    await expect(page.getByTestId('launchpad-shortcuts')).toContainText(/Send .*Save .*Search/);
+    await expect(page.getByTestId('launchpad-shortcuts')).toContainText(/Send.*Save.*Search/);
     await page.getByTestId('launchpad-import-btn').click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.keyboard.press('Escape');

@@ -294,7 +294,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
               <ShortcutField name="save" />
               <ShortcutField name="send" />
               <div className="flex items-center justify-between pt-1">
-                <p className="text-xs text-text-muted">Click a shortcut and type the new keys, e.g. ctrl+shift+p. Browser-reserved keys and duplicates are rejected.</p>
+                <p className="text-xs text-text-muted">Click a shortcut and press the new keys. Browser-reserved keys and duplicates are rejected.</p>
                 <button
                   type="button"
                   data-testid="shortcuts-reset-btn"

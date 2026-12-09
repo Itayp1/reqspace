@@ -573,6 +573,24 @@ useRequestStore.subscribe((state) => {
 // Tabs belong to the workspace they were opened in: switching workspace parks the open set and brings
 // back the target's set (empty the first time), so no tab of workspace A is ever shown in workspace B.
 const parkedTabs = new Map<string, { tabs: ActiveRequest[]; activeTabId: string | null }>();
+const PARKED_KEY_BASE = 'parked-tabs';
+type Parked = { tabs: ActiveRequest[]; activeTabId: string | null };
+// The parked sets survive a reload (secrets stripped, like the open tabs).
+function persistParked() {
+  try {
+    const key = scopedKey(PARKED_KEY_BASE);
+    if (!key) return;
+    const out: Record<string, Parked> = {};
+    parkedTabs.forEach((v, id) => { out[id] = { tabs: v.tabs.map(stripSecrets), activeTabId: v.activeTabId }; });
+    localStorage.setItem(key, JSON.stringify(out));
+  } catch { /* storage unavailable: the parked sets stay in memory only */ }
+}
+function readParked(id: string): Parked | undefined {
+  try {
+    const key = scopedKey(PARKED_KEY_BASE);
+    return key ? (JSON.parse(localStorage.getItem(key) || '{}') as Record<string, Parked>)[id] : undefined;
+  } catch { return undefined; }
+}
 let lastWorkspaceId: string | null = useAuthStore.getState().activeWorkspace?._id ?? null;
 useAuthStore.subscribe((state) => {
   const id = state.activeWorkspace?._id ?? null;
@@ -582,8 +600,9 @@ useAuthStore.subscribe((state) => {
   if (!prevId) return;
   const cur = useRequestStore.getState();
   parkedTabs.set(prevId, { tabs: cur.tabs, activeTabId: cur.activeTabId });
-  const next = parkedTabs.get(id);
+  const next = parkedTabs.get(id) ?? readParked(id);
   parkedTabs.delete(id);
+  persistParked();
   const tabs = next?.tabs ?? [];
   const activeTab = tabs.find(t => t.tabId === next?.activeTabId) ?? tabs[0] ?? null;
   useRequestStore.setState({
@@ -595,6 +614,7 @@ useAuthStore.subscribe((state) => {
 onUserScopeChange((prev) => {
   if (prev) {
     parkedTabs.clear();
+    persistParked();
     lastWorkspaceId = null;
     useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
     for (const k of Object.keys(historyMap)) delete historyMap[k];

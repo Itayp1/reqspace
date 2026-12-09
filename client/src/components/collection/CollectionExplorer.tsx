@@ -538,7 +538,7 @@ const FolderNodeImpl = ({
                 aria-label={`Add request to ${folder.name}`}
                 title="Add request"
                 onClick={(e) => { e.stopPropagation(); setIsOpen(true); setCreating('request'); }}
-                className="p-1 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden text-text-muted hover:text-text"
+                className="w-0 p-0 overflow-hidden group-hover:w-auto group-hover:p-1 focus-visible:w-auto focus-visible:p-1 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary pointer-coarse:hidden text-text-muted hover:text-text"
               >
                 <Plus size={13} aria-hidden="true" />
               </button>
@@ -849,7 +849,7 @@ const CollectionNodeImpl = ({
                 aria-label={`Add request to ${collection.name}`}
                 title="Add request"
                 onClick={(e) => { e.stopPropagation(); if (!isOpen) onToggle(); setCreating('request'); }}
-                className="p-1 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden text-text-muted hover:text-text"
+                className="w-0 p-0 overflow-hidden group-hover:w-auto group-hover:p-1 focus-visible:w-auto focus-visible:p-1 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary pointer-coarse:hidden text-text-muted hover:text-text"
               >
                 <Plus size={13} aria-hidden="true" />
               </button>
@@ -1215,10 +1215,13 @@ export const CollectionExplorer: React.FC = () => {
   return (
     <>
       <div className="w-full h-full text-sm text-text bg-surface flex flex-col">
-        {/* Header */}
-        <div className="p-3 border-b border-border font-semibold text-text flex justify-between items-center">
-          <span>Collections</span>
-          <label htmlFor="collection-sort-select" className="ml-auto pl-2 mr-1 text-xs font-normal text-text-muted">Sort</label>
+        {/* Filter, sort and new collection share one row (the tab strip above already names the panel). */}
+        <div className="px-2 py-1.5 border-b border-border flex items-center gap-1">
+          <div className="flex flex-1 min-w-0 items-center bg-border rounded px-2 gap-1">
+            <Search size={12} className="text-text-muted shrink-0" />
+            <TreeFilterInput onChange={setDebouncedFilter} />
+          </div>
+          <label htmlFor="collection-sort-select" className="sr-only">Sort</label>
           <select
             id="collection-sort-select"
             data-testid="collection-sort-select"
@@ -1226,7 +1229,7 @@ export const CollectionExplorer: React.FC = () => {
             title="Sort collections"
             value={sortMode}
             onChange={(e) => setSortMode(e.target.value as CollectionSort)}
-            className="mr-2 pointer-coarse:py-2.5 bg-transparent text-xs font-normal text-text-muted hover:text-text cursor-pointer rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+            className="w-[4.5rem] pointer-coarse:py-2.5 bg-transparent text-xs font-normal text-text-muted hover:text-text cursor-pointer rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
           >
             <option value="manual">Manual</option>
             <option value="created">Created</option>
@@ -1235,21 +1238,13 @@ export const CollectionExplorer: React.FC = () => {
           </select>
           {canEdit && <button
             data-testid="new-collection-btn"
-            className="p-1 pointer-coarse:p-2.5 rounded hover:bg-hover text-text-muted hover:text-text transition-colors"
+            className="p-1 pointer-coarse:p-2.5 rounded hover:bg-hover text-text-muted hover:text-text transition-colors shrink-0"
             title="New Collection"
             aria-label="New collection"
             onClick={handleCreateCollection}
           >
             <Plus size={16} aria-hidden="true" />
           </button>}
-        </div>
-
-        {/* Search Input */}
-        <div className="px-2 py-1.5 border-b border-border">
-          <div className="flex items-center bg-border rounded px-2 gap-1">
-            <Search size={12} className="text-text-muted shrink-0" />
-            <TreeFilterInput onChange={setDebouncedFilter} />
-          </div>
         </div>
 
         {/* Tree */}

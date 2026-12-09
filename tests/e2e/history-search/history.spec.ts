@@ -288,6 +288,21 @@ test.describe('History recording and storage', () => {
     expect(await historyCount(u.ctx, u.wsId)).toBe(before + 2);
   });
 
+  test('[UI-P1-3] a request with no response shows a red ERR chip, 4xx amber, 2xx green', async ({ page }) => {
+    const u = await newUser('p13');
+    for (const [i, st] of [0, 404, 200].entries()) {
+      await u.ctx.post(`/api/workspaces/${u.wsId}/history`, { data: hist(st, { requestSnapshot: { method: 'GET', url: `http://h.test/chip${i}`, headers: [], body: { mode: 'none' } } }) });
+    }
+    await loginUi(page, u.email);
+    await page.getByTestId('tab-history').click();
+    const chip = (path: string) => page.getByTestId('history-item').filter({ hasText: path }).getByTestId('history-status');
+    await expect(chip('/chip0')).toHaveText('ERR');
+    await expect(chip('/chip0')).toHaveClass(/text-danger/);
+    await expect(chip('/chip1')).toHaveText('404');
+    await expect(chip('/chip1')).toHaveClass(/text-warning/);
+    await expect(chip('/chip2')).toHaveText('200');
+  });
+
   test('[K1.4] history UI pages through >50 entries (Load more) instead of loading only page 1', async ({ page }) => {
     const u = await newUser('k14');
     for (let i = 0; i < 60; i++) {

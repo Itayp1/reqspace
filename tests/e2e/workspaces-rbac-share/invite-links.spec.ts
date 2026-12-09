@@ -199,6 +199,7 @@ test.describe('invite links UI', () => {
     await expect(page.getByTestId('invite-links-cards')).toBeVisible();
     await expect(page.getByTestId('invite-links-table')).toHaveCount(0);
     await expect(page.getByTestId('invite-link-revoke-btn')).toBeInViewport({ ratio: 1 });
+    expect((await page.getByTestId('invite-link-revoke-btn').boundingBox())!.height).toBeGreaterThanOrEqual(44);
     const dlg = page.getByRole('dialog', { name: 'Workspace settings' });
     const sw = await dlg.evaluate(el => [el.scrollWidth, el.clientWidth]);
     expect(sw[0]).toBeLessThanOrEqual(sw[1]);
