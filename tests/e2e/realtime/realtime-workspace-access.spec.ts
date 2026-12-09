@@ -253,6 +253,45 @@ test.describe('workspace access over the socket', () => {
         socks.forEach(s => s.close());
       }
     });
+
+    test('[WS-DEL-BROADCAST] deleting a workspace reaches members who are not in its room', async () => {
+      const owner = await newUser('wdbo');
+      const member = await newUser('wdbm');
+      const outsider = await newUser('wdbx');
+      const wsId = await seedWorkspace(owner.ctx);
+      expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: member.email, role: 'viewer' } })).status()).toBe(201);
+      await member.ctx.get('/api/workspaces'); // a pending invite becomes a membership on the invitee's next request
+      // Connected but never joined to the workspace room, like a client whose active workspace is another one.
+      const mSock = await connectSocket(await cookieFor(member.email));
+      const xSock = await connectSocket(await cookieFor(outsider.email));
+      try {
+        const mGot: string[] = [], xGot: string[] = [];
+        mSock.on('workspace:deleted', (p: any) => mGot.push(p.workspaceId));
+        xSock.on('workspace:deleted', (p: any) => xGot.push(p.workspaceId));
+        expect((await owner.ctx.delete(`/api/workspaces/${wsId}`)).ok()).toBeTruthy();
+        await expect.poll(() => mGot).toEqual([wsId]);
+        await new Promise(r => setTimeout(r, 500));
+        expect(xGot, 'a private workspace is not announced to outsiders').toEqual([]);
+      } finally {
+        mSock.disconnect(); xSock.disconnect();
+      }
+    });
+
+    test('[WS-DEL-BROADCAST] a public workspace of a removed user reaches every connected client', async () => {
+      const owner = await newUser('wdpo');
+      const outsider = await newUser('wdpx');
+      const wsId = idOf(await (await owner.ctx.post('/api/workspaces', { data: { name: uniq('pub'), isPublic: true } })).json());
+      const xSock = await connectSocket(await cookieFor(outsider.email));
+      try {
+        const got: string[] = [];
+        xSock.on('workspace:deleted', (p: any) => got.push(p.workspaceId));
+        const admin = await apiAsAdmin();
+        expect((await admin.delete(`/api/admin/users/${owner.id}`)).ok()).toBeTruthy();
+        await expect.poll(() => got).toEqual([wsId]);
+      } finally {
+        xSock.disconnect();
+      }
+    });
   });
 
 });

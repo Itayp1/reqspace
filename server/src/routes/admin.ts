@@ -2,7 +2,7 @@ import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/admin.schemas';
 import express, { Router, Response } from 'express';
 import { authenticate, AuthRequest, requireSuperAdmin, createPersonalWorkspace } from '../middleware/auth';
-import { invalidateCache, disconnectUserSockets, closeUserTransports, emitToUser, emitToWorkspace } from '../socketUtils';
+import { invalidateCache, disconnectUserSockets, closeUserTransports, emitToUser, emitToWorkspace, emitWorkspaceDeleted } from '../socketUtils';
 import { UserRepository } from '../repositories/UserRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
@@ -215,11 +215,8 @@ function afterUserDeleted(userId: string, adminId: string, result: UserDeletionR
   // Collection/folder/request -> workspace lookups of the deleted workspaces.
   if (result.deleted.length) invalidateCache({ cache: 'workspaceId', op: 'clear' });
   disconnectUserSockets(userId);
-  for (const w of result.deleted) {
-    emitToWorkspace(w._id, 'workspace:deleted', { workspaceId: w._id, name: w.name });
-    // The admin's other tabs list public workspaces without being in their room.
-    emitToUser(adminId, 'workspace:deleted', { workspaceId: w._id, name: w.name });
-  }
+  // Only the deleted user was in them; the admins and, for a public one, everybody else still list them.
+  for (const w of result.deleted) emitWorkspaceDeleted({ id: w._id, name: w.name, isPublic: w.isPublic });
   for (const w of result.transferred) emitToUser(adminId, 'workspace:added', { workspaceId: w._id });
   for (const w of result.handedOver) {
     emitToUser(w.newOwnerId, 'workspace:added', { workspaceId: w._id });

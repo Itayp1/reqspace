@@ -1,5 +1,6 @@
 import { io } from './index';
 import { UserRepository } from './repositories/UserRepository';
+import { SqlUser } from './db/sql-models';
 import { applyCacheInvalidation, CacheInvalidation } from './utils/cache';
 import { redisState } from './utils/redisAdapter';
 
@@ -37,6 +38,19 @@ export function emitToWorkspace(workspaceId: string | string[] | undefined, even
 /** Pushes an event to every socket (tab/device) of one user. */
 export function emitToUser(userId: string, event: string, data: unknown) {
   io.to('user:' + userId).emit(event, data);
+}
+
+/**
+ * Tells everyone who can see a deleted workspace: its room, each member (not all are in the room,
+ * only the active workspace is), every super admin, and every client when it is public.
+ * One emit to a room list reaches each socket once.
+ */
+export async function emitWorkspaceDeleted(w: { id: string; name: string; isPublic?: boolean; memberIds?: string[] }) {
+  const payload = { workspaceId: w.id, name: w.name };
+  if (w.isPublic) { io.emit('workspace:deleted', payload); return; }
+  const admins = await SqlUser.findAll({ where: { isSuperAdmin: true }, attributes: ['id'], raw: true }) as unknown as Array<{ id: string }>;
+  const ids = new Set([...(w.memberIds ?? []), ...admins.map(a => String(a.id))]);
+  io.to(['workspace:' + w.id, ...[...ids].map(id => 'user:' + id)]).emit('workspace:deleted', payload);
 }
 
 /**

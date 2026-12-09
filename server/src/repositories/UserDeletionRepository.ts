@@ -66,7 +66,7 @@ export interface UserDeletionChoices {
 }
 
 export interface UserDeletionResult {
-  deleted: Array<{ _id: string; name: string; reason: 'chosen' | 'empty' }>;
+  deleted: Array<{ _id: string; name: string; isPublic: boolean; reason: 'chosen' | 'empty' }>;
   transferred: Array<{ _id: string; name: string }>;
   handedOver: Array<{ _id: string; name: string; newOwnerId: string; newOwnerEmail: string; previousRole: string }>;
   membershipsRemoved: string[];
@@ -279,12 +279,12 @@ export async function deleteUserAccount(userId: string, adminId: string, choices
         result.transferred.push({ _id: w._id, name: w.name });
       } else {
         await CascadeRepository.deleteWorkspaceTree(w._id, transaction);
-        result.deleted.push({ _id: w._id, name: w.name, reason: 'chosen' });
+        result.deleted.push({ _id: w._id, name: w.name, isPublic: w.isPublic, reason: 'chosen' });
       }
     }
     for (const w of plan.empty) {
       await CascadeRepository.deleteWorkspaceTree(w._id, transaction);
-      result.deleted.push({ _id: w._id, name: w.name, reason: 'empty' });
+      result.deleted.push({ _id: w._id, name: w.name, isPublic: w.isPublic, reason: 'empty' });
     }
 
     for (const w of plan.handover) {
