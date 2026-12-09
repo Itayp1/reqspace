@@ -688,6 +688,194 @@ paths:
     });
   });
 
+  /**
+   * WSDL-DEEP: a WSDL whose schema imports an XSD that imports another XSD (and every other shape a real service
+   * publishes). Each variation is imported through the API, then the stored validation set is compiled and run with
+   * the same xmllint (WASM) the browser uses: a valid body must pass, and a broken one (often broken in a type that
+   * lives several files deep) must be reported on the right line.
+   */
+  test.describe('WSDL-DEEP - WSDL -> XSD -> XSD chains, every shape', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { validateXML } = require(path.join(__dirname, '../../../client/node_modules/xmllint-wasm/index-node.js'));
+    const XSN = 'http://www.w3.org/2001/XMLSchema';
+    const dwsdl = (o: { types?: string; imports?: string; parts?: string; style?: 'document' | 'rpc'; bodyNs?: string } = {}) => `<?xml version="1.0" encoding="UTF-8"?>
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="${XSN}" xmlns:tns="urn:main" xmlns:a="urn:a" xmlns:b="urn:b" xmlns:c="urn:c" targetNamespace="urn:main" name="Deep">
+  ${o.imports ?? ''}
+  <wsdl:types>${o.types ?? ''}</wsdl:types>
+  <wsdl:message name="In">${o.parts ?? '<wsdl:part name="parameters" element="a:Order"/>'}</wsdl:message>
+  <wsdl:portType name="PT"><wsdl:operation name="Submit"><wsdl:input message="tns:In"/></wsdl:operation></wsdl:portType>
+  <wsdl:binding name="B" type="tns:PT"><soap:binding style="${o.style ?? 'document'}" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="Submit"><soap:operation soapAction="urn:submit"/><wsdl:input><soap:body use="literal"${o.bodyNs ? ` namespace="${o.bodyNs}"` : ''}/></wsdl:input></wsdl:operation></wsdl:binding>
+  <wsdl:service name="S"><wsdl:port name="P" binding="tns:B"><soap:address location="http://example.test/s"/></wsdl:port></wsdl:service>
+</wsdl:definitions>`;
+    const xsd = (tns: string | null, body: string) => `<?xml version="1.0"?>
+<xs:schema xmlns:xs="${XSN}"${tns ? ` targetNamespace="${tns}" xmlns:t="${tns}"` : ''} xmlns:a="urn:a" xmlns:b="urn:b" xmlns:c="urn:c" xmlns:d="urn:d" elementFormDefault="qualified">
+${body}
+</xs:schema>`;
+    const C_XSD = xsd('urn:c', '<xs:simpleType name="Status"><xs:restriction base="xs:string"><xs:enumeration value="NEW"/><xs:enumeration value="DONE"/></xs:restriction></xs:simpleType>');
+    const D_XSD = xsd('urn:d', '<xs:simpleType name="Note"><xs:restriction base="xs:string"><xs:maxLength value="5"/></xs:restriction></xs:simpleType>');
+    const B_XSD = (cLoc: string, dLoc?: string) => xsd('urn:b', `<xs:import namespace="urn:c" schemaLocation="${cLoc}"/>${dLoc ? `<xs:import namespace="urn:d" schemaLocation="${dLoc}"/>` : ''}
+<xs:complexType name="OrderType"><xs:sequence><xs:element name="id" type="xs:string"/><xs:element name="status" type="c:Status"/>${dLoc ? '<xs:element name="note" type="d:Note" minOccurs="0"/>' : ''}</xs:sequence></xs:complexType>`);
+    const A_XSD = (bLoc: string) => xsd('urn:a', `<xs:import namespace="urn:b" schemaLocation="${bLoc}"/><xs:element name="Order" type="b:OrderType"/>`);
+    const IMPORT_A = (loc: string) => `<xs:schema targetNamespace="urn:main"><xs:import namespace="urn:a" schemaLocation="${loc}"/></xs:schema>`;
+    // Body lines: 1 Envelope, 2 Header, 3 Body, 4 payload start, 5.. children
+    const ORDER = (id: string, status: string, note?: string) => `    <a:Order xmlns:a="urn:a" xmlns:b="urn:b">\n      <b:id>${id}</b:id>\n      <b:status>${status}</b:status>${note !== undefined ? `\n      <b:note>${note}</b:note>` : ''}\n    </a:Order>`;
+    const SWAPPED = '    <a:Order xmlns:a="urn:a" xmlns:b="urn:b">\n      <b:status>NEW</b:status>\n      <b:id>1</b:id>\n    </a:Order>';
+    const ENUM = { payload: ORDER('1', 'BAD'), msg: /not an element of the set/, line: 6 };
+    const ORDERING = { payload: SWAPPED, msg: /status': This element is not expected/, line: 5 };
+    const WRONG_NS = { payload: ORDER('1', 'NEW').replace(/b:id/g, 'a:id'), msg: /\{urn:a\}id': This element is not expected/, line: 5 };
+    const DEEP_FACET = { payload: ORDER('1', 'NEW', 'toolongnote'), msg: /maxLength/, line: 7 };
+
+    type V = { name: string; files: { id: string; name: string; url?: string; content: string }[]; valid: string; bad?: { payload: string; msg: RegExp; line: number }[]; op?: string; body?: RegExp };
+    const at = (base: string | null, list: [string, string][]) => list.map(([p, content], i) => ({
+      id: `f${i}`, name: p.split('/').pop()!.split('?')[0], ...(base ? { url: new URL(p, base).href } : {}), content,
+    }));
+    const B = 'https://deep.example.test/svc/';
+
+    async function check(v: V) {
+      const u = await newUser('wsdl_deep');
+      const res = await importBundle(u, { main: 'f0', files: v.files });
+      expect(res.status(), `${v.name}: ${await res.text()}`).toBe(200);
+      const { collectionId } = await res.json();
+      if (v.body) {
+        const reqs = await requestsOf(u, collectionId);
+        expect(reqs[0].body.raw, v.name).toMatch(v.body);
+      }
+      const [schema] = await (await u.ctx.get(`/api/collections/${collectionId}/schemas`)).json();
+      const set = await (await u.ctx.get(`/api/schemas/${schema.id}/validation`)).json();
+      const run = async (payload: string) => {
+        const r = await validateXML({
+          xml: [{ fileName: 'payload.xml', contents: '\n\n\n' + payload }],
+          schema: [{ fileName: set.root, contents: set.files[set.root] }],
+          preload: Object.entries(set.files).filter(([n]) => n !== set.root).map(([fileName, contents]) => ({ fileName, contents })),
+        });
+        return { valid: r.valid as boolean, errors: (r.errors as { rawMessage: string }[]).map((e) => e.rawMessage) };
+      };
+      const ok = await run(v.valid);
+      expect(ok.errors, `${v.name}: the valid body must pass`).toEqual([]);
+      for (const b of v.bad ?? []) {
+        const r = await run(b.payload);
+        expect(r.valid, `${v.name}: ${b.msg} must be reported`).toBe(false);
+        const hit = r.errors.find((e) => b.msg.test(e));
+        expect(hit, `${v.name}: ${JSON.stringify(r.errors)}`).toBeTruthy();
+        expect(hit!, v.name).toMatch(new RegExp(`^payload\\.xml:${b.line}:`));
+      }
+      await u.ctx.dispose();
+    }
+
+    const variations: V[] = [
+      { name: 'URL: 4 levels wsdl -> xsd/a.xsd -> ../common/b.xsd -> ./c.xsd + sub/d.xsd', files: at(B, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('xsd/a.xsd') })], ['xsd/a.xsd', A_XSD('../common/b.xsd')],
+        ['common/b.xsd', B_XSD('./c.xsd', 'sub/d.xsd')], ['common/c.xsd', C_XSD], ['common/sub/d.xsd', D_XSD],
+      ]), valid: ORDER('1', 'NEW', 'hi'), bad: [ENUM, ORDERING, WRONG_NS, DEEP_FACET], body: /<(ns\d):Order xmlns:\1="urn:a"[^>]*>\s*<(ns\d):id>/ },
+      { name: 'upload: the same 4 levels matched by file name', files: at(null, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('xsd/a.xsd') })], ['xsd/a.xsd', A_XSD('../common/b.xsd')],
+        ['common/b.xsd', B_XSD('./c.xsd', 'sub/d.xsd')], ['common/c.xsd', C_XSD], ['common/sub/d.xsd', D_XSD],
+      ]), valid: ORDER('1', 'NEW', 'hi'), bad: [ENUM, DEEP_FACET] },
+      { name: 'include chain a -> a2 -> inc/a3 (one namespace)', files: at(B, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') })],
+        ['a.xsd', xsd('urn:a', '<xs:include schemaLocation="a2.xsd"/><xs:element name="Order" type="t:OrderType"/>')],
+        ['a2.xsd', xsd('urn:a', '<xs:include schemaLocation="inc/a3.xsd"/>')],
+        ['inc/a3.xsd', xsd('urn:a', '<xs:import namespace="urn:c" schemaLocation="../c.xsd"/><xs:complexType name="OrderType"><xs:sequence><xs:element name="id" type="xs:string"/><xs:element name="status" type="c:Status"/></xs:sequence></xs:complexType>')],
+        ['c.xsd', C_XSD],
+      ]), valid: ORDER('1', 'NEW').replace(/b:/g, 'a:'), bad: [{ ...ENUM, payload: ORDER('1', 'BAD').replace(/b:/g, 'a:') }] },
+      { name: 'mixed: include -> import -> include -> import', files: at(B, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') })],
+        ['a.xsd', xsd('urn:a', '<xs:include schemaLocation="a-types.xsd"/>')],
+        ['a-types.xsd', xsd('urn:a', '<xs:import namespace="urn:b" schemaLocation="b/b.xsd"/><xs:element name="Order" type="b:OrderType"/>')],
+        ['b/b.xsd', xsd('urn:b', '<xs:include schemaLocation="b-types.xsd"/>')],
+        ['b/b-types.xsd', xsd('urn:b', '<xs:import namespace="urn:c" schemaLocation="../c.xsd"/><xs:complexType name="OrderType"><xs:sequence><xs:element name="id" type="xs:string"/><xs:element name="status" type="c:Status"/></xs:sequence></xs:complexType>')],
+        ['c.xsd', C_XSD],
+      ]), valid: ORDER('1', 'NEW'), bad: [ENUM, ORDERING] },
+      { name: 'chameleon include (included schema has no targetNamespace)', files: at(B, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') })],
+        ['a.xsd', xsd('urn:a', '<xs:include schemaLocation="cham.xsd"/><xs:element name="Order" type="t:OrderType"/>')],
+        ['cham.xsd', xsd(null, '<xs:complexType name="OrderType"><xs:sequence><xs:element name="id" type="xs:string"/><xs:element name="status" type="Status"/></xs:sequence></xs:complexType><xs:simpleType name="Status"><xs:restriction base="xs:string"><xs:enumeration value="NEW"/></xs:restriction></xs:simpleType>')],
+      ]), valid: ORDER('1', 'NEW').replace(/b:/g, 'a:'), bad: [{ ...ENUM, payload: ORDER('1', 'BAD').replace(/b:/g, 'a:') }] },
+      { name: 'URL: same file name types.xsd in v1/ and v2/', files: at(B, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') })],
+        ['a.xsd', A_XSD('v1/types.xsd')], ['v1/types.xsd', B_XSD('../v2/types.xsd')], ['v2/types.xsd', C_XSD],
+      ]), valid: ORDER('1', 'NEW'), bad: [ENUM] },
+      { name: 'diamond: inline imports a and c, a imports b and ./c, b imports c', files: at(B, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') + '<xs:schema targetNamespace="urn:x"><xs:import namespace="urn:c" schemaLocation="c.xsd"/></xs:schema>' })],
+        ['a.xsd', xsd('urn:a', '<xs:import namespace="urn:b" schemaLocation="b.xsd"/><xs:import namespace="urn:c" schemaLocation="./c.xsd"/><xs:element name="Order" type="b:OrderType"/>')],
+        ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD],
+      ]), valid: ORDER('1', 'NEW'), bad: [ENUM] },
+      { name: 'circular imports a -> b -> a', files: at(B, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') })], ['a.xsd', A_XSD('b.xsd')],
+        ['b.xsd', xsd('urn:b', '<xs:import namespace="urn:a" schemaLocation="a.xsd"/><xs:import namespace="urn:c" schemaLocation="c.xsd"/><xs:complexType name="OrderType"><xs:sequence><xs:element name="id" type="xs:string"/><xs:element name="status" type="c:Status"/></xs:sequence></xs:complexType>')],
+        ['c.xsd', C_XSD],
+      ]), valid: ORDER('1', 'NEW'), bad: [ENUM] },
+      { name: 'circular includes a <-> a2', files: at(B, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') })],
+        ['a.xsd', xsd('urn:a', '<xs:include schemaLocation="a2.xsd"/><xs:element name="Order" type="t:OrderType"/>')],
+        ['a2.xsd', xsd('urn:a', '<xs:include schemaLocation="a.xsd"/><xs:complexType name="OrderType"><xs:sequence><xs:element name="id" type="xs:int"/></xs:sequence></xs:complexType>')],
+      ]), valid: '    <a:Order xmlns:a="urn:a">\n      <a:id>1</a:id>\n    </a:Order>', bad: [{ payload: '    <a:Order xmlns:a="urn:a">\n      <a:id>x</a:id>\n    </a:Order>', msg: /not a valid value/, line: 5 }] },
+      { name: 'namespace-only xs:import (no schemaLocation) of another inline schema', files: at(B, [
+        ['main.wsdl', dwsdl({ types: '<xs:schema targetNamespace="urn:b" elementFormDefault="qualified"><xs:import namespace="urn:c" schemaLocation="c.xsd"/><xs:complexType name="OrderType"><xs:sequence><xs:element name="id" type="xs:string"/><xs:element name="status" type="c:Status"/></xs:sequence></xs:complexType></xs:schema><xs:schema targetNamespace="urn:a" elementFormDefault="qualified"><xs:import namespace="urn:b"/><xs:element name="Order" type="b:OrderType"/></xs:schema>' })],
+        ['c.xsd', C_XSD],
+      ]), valid: ORDER('1', 'NEW'), bad: [ENUM] },
+      { name: 'namespace-only xs:import inside an external xsd, satisfied by a file imported elsewhere', files: at(B, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') + '<xs:schema targetNamespace="urn:y"><xs:import namespace="urn:b" schemaLocation="b.xsd"/></xs:schema>' })],
+        ['a.xsd', xsd('urn:a', '<xs:import namespace="urn:b"/><xs:element name="Order" type="b:OrderType"/>')],
+        ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD],
+      ]), valid: ORDER('1', 'NEW'), bad: [ENUM] },
+      { name: 'wsdl:import of defs/types.wsdl whose types import ../xsd/a.xsd -> b -> c', files: at(B, [
+        ['main.wsdl', dwsdl({ imports: '<wsdl:import namespace="urn:types" location="defs/types.wsdl"/>' })],
+        ['defs/types.wsdl', `<?xml version="1.0"?><wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:xs="${XSN}" targetNamespace="urn:types"><wsdl:types>${IMPORT_A('../xsd/a.xsd')}</wsdl:types></wsdl:definitions>`],
+        ['xsd/a.xsd', A_XSD('b.xsd')], ['xsd/b.xsd', B_XSD('c.xsd')], ['xsd/c.xsd', C_XSD],
+      ]), valid: ORDER('1', 'NEW'), bad: [ENUM] },
+      { name: 'absolute http(s) schemaLocations on other hosts', files: at(B, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('https://other.example.test/x/a.xsd') })],
+        ['https://other.example.test/x/a.xsd', A_XSD('http://third.example.test/b.xsd')],
+        ['http://third.example.test/b.xsd', B_XSD('c.xsd')], ['http://third.example.test/c.xsd', C_XSD],
+      ]), valid: ORDER('1', 'NEW'), bad: [ENUM] },
+      { name: 'query-string locations (?wsdl, ?xsd=1, svc?xsd=2, ?xsd=3), all named "svc"', files: [
+        { id: 'f0', name: 'svc', url: 'https://deep.example.test/svc?wsdl', content: dwsdl({ types: IMPORT_A('https://deep.example.test/svc?xsd=1') }) },
+        { id: 'f1', name: 'svc', url: 'https://deep.example.test/svc?xsd=1', content: A_XSD('svc?xsd=2') },
+        { id: 'f2', name: 'svc', url: 'https://deep.example.test/svc?xsd=2', content: B_XSD('?xsd=3') },
+        { id: 'f3', name: 'svc', url: 'https://deep.example.test/svc?xsd=3', content: C_XSD },
+      ], valid: ORDER('1', 'NEW'), bad: [ENUM] },
+      { name: 'upload: case differences and ?query / #fragment in locations', files: at(null, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('XSD/A.XSD?v=2') })], ['a.xsd', A_XSD('B.xsd#frag')], ['b.xsd', B_XSD('c.XSD')], ['c.xsd', C_XSD],
+      ]), valid: ORDER('1', 'NEW'), bad: [ENUM] },
+      { name: 'UTF-8 BOM at the start of every file', files: at(B, [
+        ['main.wsdl', '\uFEFF' + dwsdl({ types: IMPORT_A('a.xsd') })], ['a.xsd', '\uFEFF' + A_XSD('b.xsd')], ['b.xsd', '\uFEFF' + B_XSD('c.xsd')], ['c.xsd', '\uFEFF' + C_XSD],
+      ]), valid: ORDER('1', 'NEW'), bad: [ENUM] },
+      { name: 'xs:redefine of a base schema that imports c', files: at(B, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') })], ['a.xsd', A_XSD('b.xsd')],
+        ['b.xsd', xsd('urn:b', '<xs:redefine schemaLocation="b-base.xsd"><xs:complexType name="OrderType"><xs:complexContent><xs:extension base="t:OrderType"><xs:sequence><xs:element name="extra" type="xs:string" minOccurs="0"/></xs:sequence></xs:extension></xs:complexContent></xs:complexType></xs:redefine>')],
+        ['b-base.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD],
+      ]), valid: ORDER('1', 'NEW'), bad: [ENUM] },
+      { name: 'rpc/literal: type parts from b.xsd and c.xsd plus an element part', files: at(B, [
+        ['main.wsdl', dwsdl({ style: 'rpc', bodyNs: 'urn:rpcop', types: IMPORT_A('a.xsd'), parts: '<wsdl:part name="order" type="b:OrderType"/><wsdl:part name="st" type="c:Status"/><wsdl:part name="o2" element="a:Order"/>' })],
+        ['a.xsd', A_XSD('b.xsd')], ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD],
+      ]), op: 'P#Submit',
+      valid: '    <r:Submit xmlns:r="urn:rpcop" xmlns:a="urn:a" xmlns:b="urn:b">\n      <order><b:id>1</b:id><b:status>NEW</b:status></order>\n      <st>DONE</st>\n      <a:Order><b:id>1</b:id><b:status>NEW</b:status></a:Order>\n    </r:Submit>',
+      bad: [{ payload: '    <r:Submit xmlns:r="urn:rpcop" xmlns:a="urn:a" xmlns:b="urn:b">\n      <order><b:id>1</b:id><b:status>NEW</b:status></order>\n      <st>NOPE</st>\n      <a:Order><b:id>1</b:id><b:status>NEW</b:status></a:Order>\n    </r:Submit>', msg: /not an element of the set/, line: 6 }],
+      body: /<(ns\d):Submit [^>]*xmlns:\1="urn:rpcop"/ },
+    ];
+    for (const v of variations) test(v.name, async () => { await check(v); });
+
+    test('a missing file deep in the chain is named in missingImports', async () => {
+      const u = await newUser('wsdl_deep_missing');
+      const res = await importBundle(u, { main: 'f0', files: at(null, [['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') })], ['a.xsd', A_XSD('b.xsd')], ['b.xsd', B_XSD('deeper/c.xsd')]]) });
+      expect(res.status()).toBe(400);
+      const j = await res.json();
+      expect(j.missingImports).toEqual(['deeper/c.xsd']);
+      expect(j.message).toContain('deeper/c.xsd was not included');
+      await u.ctx.dispose();
+    });
+
+    test('a DOCTYPE in a file three imports deep is refused', async () => {
+      const u = await newUser('wsdl_deep_dtd');
+      const res = await importBundle(u, { main: 'f0', files: at(B, [['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') })], ['a.xsd', A_XSD('b.xsd')], ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD.replace('<?xml version="1.0"?>', '<?xml version="1.0"?><!DOCTYPE x SYSTEM "http://127.0.0.1:1/x.dtd">')]]) });
+      expect(res.status()).toBe(400);
+      expect((await res.json()).message).toContain('DTDs are not allowed in WSDL/XSD');
+      await u.ctx.dispose();
+    });
+  });
+
   test.describe('SEC10 - WSDL import does not follow external imports', () => {
     test('an xsd:import pointing at an http URL is refused and the URL is never requested', async () => {
       const hitServer = await startHitServer();
