@@ -162,9 +162,17 @@ function App() {
             // After a role change or removal, replace it with the server copy
             // so myRole is current as soon as the app finishes loading.
             const currentActive = useAuthStore.getState().activeWorkspace;
-            const fresh = currentActive
+            let fresh = currentActive
               ? workspaces.find((w: any) => w._id === currentActive._id)
               : undefined;
+            // A super admin may have opened a workspace they are not a member of (Admin > Workspaces > Open):
+            // keep it as the current one, without adding it to the list.
+            if (!fresh && currentActive && user.isSuperAdmin) {
+              try {
+                const { data: w } = await api.get(`/workspaces/${currentActive._id}`);
+                fresh = { _id: w._id, name: w.name, myRole: 'owner', isPublic: w.isPublic, isPersonal: w.isPersonal };
+              } catch { /* gone: fall back below */ }
+            }
             setActiveWorkspace(fresh || workspaces.find((w: any) => w.isPersonal) || workspaces[0]);
           } else {
             setActiveWorkspace(null);

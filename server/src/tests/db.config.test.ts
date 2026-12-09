@@ -130,3 +130,42 @@ describe('dbConfig — connection string mode', () => {
     expect(cfg.connectionString).toBe('postgres://user:pass@host:5432/db');
   });
 });
+
+describe('initSequelize — SQLite PRAGMAs (QP-2)', () => {
+  it('applies WAL, synchronous=NORMAL and a busy timeout on the default and on a transaction connection', async () => {
+    const { initSequelize } = freshConfigSequelize();
+    const sq = initSequelize({ type: 'sqlite', storagePath: path.join(tmpDir, 'pragmas.sqlite') });
+    const pragma = async (name: string, t?: any) => Object.values((await sq.query(`PRAGMA ${name}`, { transaction: t, plain: true, raw: true }) as any)!)[0];
+    try {
+      expect(await pragma('journal_mode')).toBe('wal');
+      expect(await pragma('synchronous')).toBe(1);
+      expect(await pragma('busy_timeout')).toBe(10000);
+      await sq.transaction(async (t: any) => {
+        expect(await pragma('synchronous', t)).toBe(1);
+        expect(await pragma('busy_timeout', t)).toBe(10000);
+      });
+    } finally { await sq.close(); }
+  });
+});
+
+function freshConfigSequelize() {
+  jest.resetModules();
+  return require('../db/sequelize');
+}
+
+describe('initSequelize — connection pool for postgres/mysql (QP-5)', () => {
+  const url = 'postgres://u:p@127.0.0.1:1/db';
+  const pool = (config: any) => { const sq = freshConfigSequelize().initSequelize(config); return (sq as any).options.pool; };
+  afterEach(() => { delete process.env.DB_POOL_MAX; });
+
+  it('defaults to 20 connections, not the Sequelize default of 5', () => {
+    expect(pool({ type: 'postgres', connectionString: url })).toMatchObject({ max: 20, acquire: 30000 });
+  });
+
+  it('takes the size from DB_POOL_MAX and ignores a bad value', () => {
+    process.env.DB_POOL_MAX = '7';
+    expect(pool({ type: 'postgres', connectionString: url }).max).toBe(7);
+    process.env.DB_POOL_MAX = 'lots';
+    expect(pool({ type: 'mysql', host: 'h', database: 'd', username: 'u' }).max).toBe(20);
+  });
+});

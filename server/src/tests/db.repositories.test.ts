@@ -162,7 +162,7 @@ describe('WorkspaceRepository (SQL)', () => {
     const shared = await WorkspaceRepository.create({ name: 'F-shared', ownerId: stranger });
     await WorkspaceRepository.update(shared.id, { members: [...shared.members, { userId: member, role: 'viewer', joinedAt: new Date() }] });
     const hidden = await WorkspaceRepository.create({ name: 'F-hidden', ownerId: stranger });
-    const ids = async (u: string, all = false) => (await WorkspaceRepository.findForUser(u, all)).map(w => w.id);
+    const ids = async (u: string) => (await WorkspaceRepository.findForUser(u)).map(w => w.id);
 
     const spy = jest.spyOn(SqlWorkspace, 'findAll');
     const ownerIds = await ids(owner);
@@ -180,8 +180,9 @@ describe('WorkspaceRepository (SQL)', () => {
     expect(strangerIds).toContain(pub.id);
     expect(strangerIds).not.toContain(shared.id);
     expect(strangerIds).not.toContain(hidden.id);
-    const everything = await ids(admin, true);
-    expect(everything).toEqual(expect.arrayContaining([own.id, pub.id, shared.id, hidden.id]));
+    const adminIds = await ids(admin); // QP-3: a super admin's list is theirs too; every workspace is in Admin > Workspaces
+    expect(adminIds).toContain(pub.id);
+    expect(adminIds).not.toEqual(expect.arrayContaining([shared.id, hidden.id]));
   });
 
   it('findForUser filters in SQL and returns the same set as the JS check', async () => {
@@ -192,7 +193,7 @@ describe('WorkspaceRepository (SQL)', () => {
     const shared = await WorkspaceRepository.create({ name: 'F-shared', ownerId: stranger });
     await WorkspaceRepository.update(shared.id, { members: [...shared.members, { userId: member, role: 'viewer', joinedAt: new Date() }] });
     const hidden = await WorkspaceRepository.create({ name: 'F-hidden', ownerId: stranger });
-    const ids = async (u: string, all = false) => (await WorkspaceRepository.findForUser(u, all)).map(w => w.id);
+    const ids = async (u: string) => (await WorkspaceRepository.findForUser(u)).map(w => w.id);
 
     const spy = jest.spyOn(SqlWorkspace, 'findAll');
     const ownerIds = await ids(owner);
@@ -210,8 +211,9 @@ describe('WorkspaceRepository (SQL)', () => {
     expect(strangerIds).toContain(pub.id);
     expect(strangerIds).not.toContain(shared.id);
     expect(strangerIds).not.toContain(hidden.id);
-    const everything = await ids(admin, true);
-    expect(everything).toEqual(expect.arrayContaining([own.id, pub.id, shared.id, hidden.id]));
+    const adminIds = await ids(admin); // QP-3: a super admin's list is theirs too; every workspace is in Admin > Workspaces
+    expect(adminIds).toContain(pub.id);
+    expect(adminIds).not.toEqual(expect.arrayContaining([shared.id, hidden.id]));
   });
 
   it('updates workspace', async () => {
@@ -270,6 +272,27 @@ describe('WorkspaceRepository writes workspace_members (SCALE-3b, 3d)', () => {
     expect(await SqlWorkspaceMember.count({ where: { workspaceId: w.id } })).toBe(0);
   });
 
+  it('changes membership one row at a time (QP-1)', async () => {
+    const w = await WorkspaceRepository.create({ name: 'Rows', ownerId: owner });
+    await WorkspaceRepository.addMember(w.id, u2, 'viewer', owner);
+    const cur = await WorkspaceRepository.findById(w.id);
+    const destroy = jest.spyOn(SqlWorkspaceMember, 'destroy');
+    const bulk = jest.spyOn(SqlWorkspaceMember, 'bulkCreate');
+    try {
+      await WorkspaceRepository.update(w.id, { members: cur!.members.map(m => (m.userId === u2 ? { ...m, role: 'editor' } : m)) });
+      expect(bulk).not.toHaveBeenCalled();
+      for (const call of destroy.mock.calls) expect((call[0] as any).where.userId).toBeDefined(); // never delete the whole workspace
+    } finally { destroy.mockRestore(); bulk.mockRestore(); }
+    expect(await expectInSync(w.id)).toBe(2);
+  });
+
+  it('keeps both members when two people join at once (QP-1)', async () => {
+    const w = await WorkspaceRepository.create({ name: 'Race', ownerId: owner });
+    const [a, b] = [uuidv4(), uuidv4()];
+    await Promise.all([WorkspaceRepository.addMember(w.id, a, 'viewer', owner), WorkspaceRepository.addMember(w.id, b, 'viewer', owner)]);
+    expect(await expectInSync(w.id)).toBe(3);
+  });
+
   it('rolls the table back when the workspace write fails', async () => {
     const w = await WorkspaceRepository.create({ name: 'Atomic', ownerId: owner });
     await expect(WorkspaceRepository.update(w.id, { members: [{ userId: owner, role: 'owner', joinedAt: new Date() }, { userId: u3, role: 'editor', joinedAt: new Date() }], name: null as any }))
@@ -319,16 +342,13 @@ describe('workspace reads from workspace_members (SCALE-3c)', () => {
     expect(await getUserWorkspaceRole(editor, pub)).toBe('owner');
   });
 
-  it('lists member, public and owned workspaces for a user, and everything for a super admin', async () => {
-    const ids = async (u: string, all = false) => (await WorkspaceRepository.findForUser(u, all)).map(w => w.id);
+  it('lists member, public and owned workspaces for a user', async () => {
+    const ids = async (u: string) => (await WorkspaceRepository.findForUser(u)).map(w => w.id);
     expect(await ids(viewer)).toEqual(expect.arrayContaining([priv, pub]));
     expect(await ids(viewer)).not.toContain(orphan);
     expect(await ids(stranger)).toEqual(expect.arrayContaining([pub]));
     expect(await ids(stranger)).not.toContain(priv);
     expect(await ids(leftOwner)).toContain(orphan); // ownerId arm, as before
-    const everything = await ids(stranger, true);
-    expect(everything).toEqual(expect.arrayContaining([priv, pub, orphan]));
-    expect(everything).toHaveLength(await SqlWorkspace.count());
     const w = (await WorkspaceRepository.findForUser(editor)).find(x => x.id === priv)!;
     expect(w.members.map(m => `${m.userId}:${m.role}`).sort()).toEqual([`${owner}:owner`, `${editor}:editor`, `${viewer}:viewer`].sort());
   });

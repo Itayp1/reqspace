@@ -35,6 +35,22 @@ export async function writeWorkspaceMembers(workspaceId: string, members: unknow
   if (rows.length) await SqlWorkspaceMember.bulkCreate(rows as any[], { transaction });
 }
 
+/**
+ * Makes the rows of one workspace match the given members by touching only the rows that differ (insert new users,
+ * update changed roles, delete missing users). Same input shape as writeWorkspaceMembers.
+ */
+export async function syncWorkspaceMembers(workspaceId: string, members: unknown, transaction?: Transaction): Promise<void> {
+  const want = new Map(memberRows(workspaceId, members).map(r => [r.userId, r]));
+  const have = new Map((await SqlWorkspaceMember.findAll({ where: { workspaceId }, raw: true, transaction }) as unknown as MemberRow[]).map(r => [r.userId, r]));
+  const gone = [...have.keys()].filter(id => !want.has(id));
+  if (gone.length) await SqlWorkspaceMember.destroy({ where: { workspaceId, userId: gone }, transaction });
+  for (const r of want.values()) {
+    const cur = have.get(r.userId);
+    if (!cur) await SqlWorkspaceMember.create(r as any, { transaction });
+    else if (cur.role !== r.role) await SqlWorkspaceMember.update({ role: r.role }, { where: { workspaceId, userId: r.userId }, transaction });
+  }
+}
+
 /** Replaces the rows of many workspaces at once (system import). `byWorkspace`: id -> members array. */
 export async function writeManyWorkspaceMembers(byWorkspace: Map<string, unknown>, transaction?: Transaction): Promise<void> {
   const ids = [...byWorkspace.keys()];

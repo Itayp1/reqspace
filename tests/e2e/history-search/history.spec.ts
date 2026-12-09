@@ -344,9 +344,22 @@ test.describe('History recording and storage', () => {
     await u.ctx.post(`/api/workspaces/${u.wsId}/history`, { data: hist(200, { responseBody: 'x'.repeat(3 * 1024 * 1024), responseSize: 3 * 1024 * 1024 }) });
     const item = (await (await u.ctx.get(`/api/workspaces/${u.wsId}/history`)).json()).items[0];
     const full = await (await u.ctx.get(`/api/history/${idOf(item)}`)).json();
-    // The configured cap is 1 MB; the row exposes the same body twice (responseData / responseSnapshot).
-    expect(JSON.stringify(full.responseData).length).toBeLessThan(1.2 * 1024 * 1024);
-    expect(JSON.stringify(full.responseData)).toContain('[truncated]');
+    // The configured cap is 1 MB.
+    expect(JSON.stringify(full.responseSnapshot).length).toBeLessThan(1.2 * 1024 * 1024);
+    expect(JSON.stringify(full.responseSnapshot)).toContain('[truncated]');
+  });
+
+  test('[QP-8] history entries carry each payload once (snapshots only, no raw requestData/responseData copy)', async () => {
+    const u = await newUser('qp8');
+    await u.ctx.post(`/api/workspaces/${u.wsId}/history`, { data: hist(200, { responseBody: 'payload-qp8' }) });
+    const list = (await (await u.ctx.get(`/api/workspaces/${u.wsId}/history`)).json()).items;
+    const full = await (await u.ctx.get(`/api/history/${idOf(list[0])}`)).json();
+    for (const item of [list[0], full]) {
+      expect(item).not.toHaveProperty('requestData');
+      expect(item).not.toHaveProperty('responseData');
+      expect(JSON.stringify(item.responseSnapshot)).toContain('payload-qp8');
+      expect(item.requestSnapshot.url).toBeTruthy();
+    }
   });
 
   test('[K3.3] a 1 MB file in form-data is not stored as full base64 in history', async () => {

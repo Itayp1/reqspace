@@ -52,6 +52,12 @@ router.post('/workspaces/:workspaceId/history', validate(schemas.createHistoryEn
 // ── GET /api/workspaces/:workspaceId/history ────────────────────────────────
 // Require workspace membership — previously this filtered on userId only, with
 // no membership check (CR#11).
+/** One entry as the API returns it: the parsed snapshots only, not the raw requestData/responseData strings as well. */
+function historyJson(i: SqlHistory) {
+  const { requestData, responseData, ...rest } = i.toJSON();
+  return { ...rest, requestSnapshot: JSON.parse(requestData), responseSnapshot: JSON.parse(responseData), _id: i.id };
+}
+
 router.get('/workspaces/:workspaceId/history', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
   const { method, status, page = '1', limit = '50' } = req.query as Record<string, string>;
   const where: any = {
@@ -72,7 +78,7 @@ router.get('/workspaces/:workspaceId/history', requireWorkspaceRole('viewer'), a
     limit: limitNum,
   });
   const total = await SqlHistory.count({ where });
-  return res.json({ items: items.map(i => ({...i.toJSON(), requestSnapshot: JSON.parse(i.requestData), responseSnapshot: JSON.parse(i.responseData), _id: i.id})), total });
+  return res.json({ items: items.map(historyJson), total });
 });
 
 // ── GET /api/history/:id ────────────────────────────────────────────────────
@@ -84,8 +90,7 @@ router.get('/history/:id', async (req: AuthRequest, res: Response) => {
     }
   });
   if (!item) return res.status(404).json({ message: 'Not found' });
-  const parsed = item.toJSON();
-  return res.json({ ...parsed, _id: parsed.id, requestSnapshot: JSON.parse(parsed.requestData), responseSnapshot: JSON.parse(parsed.responseData) });
+  return res.json(historyJson(item));
 });
 
 // ── DELETE /api/history/:id ─────────────────────────────────────────────────

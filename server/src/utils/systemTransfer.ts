@@ -157,8 +157,8 @@ export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'rep
   validate(dump);
   const inserted: Record<string, number> = {}, skipped: Record<string, number> = {};
   const sq = getSequelize();
-  const t: Transaction = await sq.transaction();
   try {
+   await sq.transaction(async (t: Transaction) => {
     let tables = Object.fromEntries(TABLES.map(([n]) => [n, [...(dump.tables[n] ?? [])]])) as Record<string, any[]>;
 
     // Certificates: plaintext in the file -> sealed with this server's key.
@@ -203,9 +203,8 @@ export async function applyImport(dump: SystemDump, opts: { mode: 'merge' | 'rep
     }
     // Members travel as an array on each workspace (a JSON string in files from older versions); they go into workspace_members.
     await writeManyWorkspaceMembers(new Map(tables.workspaces.map(w => [w.id, w.members])), t);
-    await t.commit();
+   });
   } catch (err) {
-    await t.rollback();
     if (err instanceof TransferError) throw err;
     throw new TransferError(`Import failed and nothing was changed: ${(err as Error).message}`, 400);
   }

@@ -406,6 +406,17 @@ export default function AdminPage() {
                       >
                         Manage Permissions
                       </button>
+                      <button
+                        data-testid={`admin-open-workspace-${w.name}`}
+                        onClick={() => {
+                          // Opens it in the main app as the current workspace; it is not added to the switcher list.
+                          useAuthStore.getState().setActiveWorkspace({ _id: w._id, name: w.name, myRole: 'owner', isPublic: w.isPublic, isPersonal: w.isPersonal });
+                          navigate('/');
+                        }}
+                        className={`ml-4 text-primary-strong dark:text-primary hover:underline text-sm font-semibold whitespace-nowrap ${FOCUS}`}
+                      >
+                        Open
+                      </button>
                     </td>
                   </tr>
                 ))}

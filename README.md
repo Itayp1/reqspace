@@ -301,6 +301,8 @@ reqSpace picks the database from the scheme of `DB_CONNECTION_STRING`: `postgres
 DB_CONNECTION_STRING=postgres://user:password@host:5432/reqspace
 ```
 
+For Postgres, MySQL and SQL Server, `DB_POOL_MAX` sets how many database connections one server process may open (default `20`; Sequelize's own default is 5). With several pods, pods x `DB_POOL_MAX` must stay below the database's connection limit.
+
 **What belongs in `.env` and what does not.** The `.env` file holds only what the server needs *before* the
 database is reachable: the database connection, `REDIS_URL`, the secrets `JWT_SECRET` and `CERT_ENCRYPTION_KEY`,
 and process parameters (`NODE_ENV`, `PORT`, `CLIENT_DIST_PATH`, `MAX_BODY_SIZE`). The admin account is

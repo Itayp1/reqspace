@@ -95,7 +95,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         <Link to="/" className="shrink-0 hover:opacity-80 transition-opacity" aria-label="reqSpace home" title="reqSpace home">
           <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-8 w-8 rounded-md object-cover border border-border" />
         </Link>
-        <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} onSelect={setActiveWorkspace} onJoinWithLink={() => setJoiningByLink(true)} onCreate={() => setCreatingWs(true)} />
+        <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} current={activeWorkspace} onSelect={setActiveWorkspace} onJoinWithLink={() => setJoiningByLink(true)} onCreate={() => setCreatingWs(true)} />
         {onCollapse && <button
           data-testid="sidebar-collapse"
           className="hidden md:block text-text-muted hover:text-text p-1 shrink-0"

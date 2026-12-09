@@ -8,6 +8,12 @@ export function getSequelize(): Sequelize {
   return _sequelize;
 }
 
+/** Postgres/MySQL pool: Sequelize's default of 5 connections caps a pod at 5 concurrent queries. DB_POOL_MAX sets it (default 20). */
+function poolOptions(): Options['pool'] {
+  const max = Number.parseInt(process.env.DB_POOL_MAX || '', 10);
+  return { max: max > 0 ? max : 20, acquire: 30000 };
+}
+
 export function initSequelize(config: DbConfig): Sequelize {
   if (config.type === 'sqlite') {
     _sequelize = new Sequelize({
@@ -17,13 +23,21 @@ export function initSequelize(config: DbConfig): Sequelize {
       // R-CONC: wait for the write lock instead of failing with SQLITE_BUSY.
       retry: { max: 5, match: [/SQLITE_BUSY/, /database is locked/] },
     });
-    // Sequelize's sqlite connection manager never runs the afterConnect hook, so set the busy timeout on every
-    // connection it hands out (transactions get their own connection): wait for the write lock, not SQLITE_BUSY.
+    // Sequelize's sqlite connection manager never runs the afterConnect hook, so set the PRAGMAs on every connection
+    // it creates (transactions get their own): wait for the write lock instead of SQLITE_BUSY, and for a file
+    // database use WAL (readers don't block the writer) with synchronous=NORMAL (no fsync on every commit).
     const cm: any = _sequelize.connectionManager;
     const getConnection = cm.getConnection.bind(cm);
+    const configured = new WeakSet<object>();
+    const isFile = !!config.storagePath && config.storagePath !== ':memory:' && !config.storagePath.startsWith('file::memory:');
     cm.getConnection = async (opts: any) => {
       const conn = await getConnection(opts);
       conn.configure('busyTimeout', 10000);
+      if (isFile && !configured.has(conn)) {
+        configured.add(conn);
+        await new Promise<void>((resolve, reject) =>
+          conn.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;', (err: Error | null) => (err ? reject(err) : resolve())));
+      }
       return conn;
     };
     // Waiting for the write lock parks a libuv thread (4 by default) per waiting connection; with enough concurrent
@@ -54,6 +68,7 @@ export function initSequelize(config: DbConfig): Sequelize {
     _sequelize = new Sequelize(config.connectionString, {
       dialect,
       logging: false,
+      pool: poolOptions(),
       dialectOptions: config.type === 'mssql'
         ? { options: { encrypt: false, trustServerCertificate: true } }
         : {},
@@ -68,6 +83,7 @@ export function initSequelize(config: DbConfig): Sequelize {
         host: config.host,
         port: config.port,
         logging: false,
+        pool: poolOptions(),
         dialectOptions: config.type === 'mssql'
           ? { options: { encrypt: false, trustServerCertificate: true } }
           : {},

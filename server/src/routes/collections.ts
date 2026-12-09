@@ -136,17 +136,19 @@ router.get('/workspaces/:workspaceId/tree', requireWorkspaceRole('viewer'), asyn
   const full = req.query.full === '1' || req.query.full === 'true';
   const collections = await CollectionRepository.findByWorkspace(req.params.workspaceId, full ? undefined : { limit: 200 });
   const ids = collections.map(c => c._id);
-  let body: { collections: unknown; folders: unknown[]; requests: unknown[] } = { collections, folders: [], requests: [] };
-  if (ids.length > 0) {
-    const [folders, requests] = await Promise.all([
-      FolderRepository.findByCollections(ids),
-      RequestRepository.findByCollections(ids, { summaryOnly: !full }),
-    ]);
-    body = { collections, folders, requests };
+  let json: string;
+  if (ids.length > 0 && full) {
+    // Full mode: the requests' JSON columns go out as stored (no parse, no stringify again).
+    const [folders, requests] = await Promise.all([FolderRepository.findByCollections(ids), RequestRepository.findJsonByCollections(ids)]);
+    json = '{"collections":' + JSON.stringify(collections) + ',"folders":' + JSON.stringify(folders) + ',"requests":' + requests + '}';
+  } else if (ids.length > 0) {
+    const [folders, requests] = await Promise.all([FolderRepository.findByCollections(ids), RequestRepository.findByCollections(ids, { summaryOnly: true })]);
+    json = JSON.stringify({ collections, folders, requests });
+  } else {
+    json = JSON.stringify({ collections, folders: [], requests: [] });
   }
   // Strong ETag over the exact JSON sent (after the role check above), so it changes with anything
   // this caller can see. no-cache makes the browser revalidate and send If-None-Match every time.
-  const json = JSON.stringify(body);
   const etag = `"${createHash('sha1').update(json).digest('base64')}"`;
   res.setHeader('ETag', etag);
   res.setHeader('Cache-Control', 'private, no-cache');

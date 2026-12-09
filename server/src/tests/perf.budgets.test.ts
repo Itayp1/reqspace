@@ -153,7 +153,8 @@ describe('TEST-6 Perf Budgets', () => {
     
     expect(res.status).toBe(200);
     // 5 + the one query that reads every listed workspace's members from workspace_members (SCALE-3c). Still not per-workspace.
-    expect(queryCount).toBeLessThanOrEqual(6);
+    // QP-3: a super admin takes the same path as everyone (membership ids, then the workspaces): one query more than the old read-all.
+    expect(queryCount).toBeLessThanOrEqual(7);
   });
 
   it('opens workspace (loads tree) within budget', async () => {
@@ -163,6 +164,66 @@ describe('TEST-6 Perf Budgets', () => {
     
     expect(res.status).toBe(200);
     expect(queryCount).toBeLessThanOrEqual(15);
+  });
+
+  it('builds the full tree from raw rows, byte-identical to the model path (QP-4)', async () => {
+    const { CollectionRepository } = await import('../repositories/CollectionRepository');
+    const { FolderRepository } = await import('../repositories/FolderRepository');
+    const { RequestRepository } = await import('../repositories/RequestRepository');
+    const col = (await SqlCollection.findOne({ where: { workspaceId } }))!;
+    process.env.CERT_ENCRYPTION_KEY = 'a'.repeat(64); // the auth/settings secrets are sealed at rest and must come out opened
+    await SqlRequest.create({ id: uuidv4(), collectionId: col.id, name: 'With auth', method: 'POST', url: 'https://x.test', params: JSON.stringify([{ key: 'a', value: '1' }]),
+      auth: JSON.stringify({ type: 'bearer', bearer: { token: 'tok-secret' } }), settings: JSON.stringify({ proxyPassword: 'pw' }), comments: JSON.stringify([{ text: 'c' }]), order: -1, createdBy: uuidv4() } as any);
+    const collections = await CollectionRepository.findByWorkspace(workspaceId);
+    const ids = collections.map(c => c._id);
+    const expected = JSON.stringify({ collections, folders: await FolderRepository.findByCollections(ids), requests: await RequestRepository.findByCollections(ids, { summaryOnly: false }) });
+    const parse = jest.spyOn(JSON, 'parse');
+    let res;
+    try {
+      res = await request(app).get(`/api/workspaces/${workspaceId}/tree?full=1`).set('Cookie', `token=${token}`);
+      const mine = parse.mock.calls.length;
+      expect(mine).toBeLessThan(100); // was 6+ parses per request row (over 100 rows here)
+    } finally { parse.mockRestore(); }
+    expect(res.status).toBe(200);
+    expect(res.text).toBe(expected);
+    expect(JSON.parse(res.text).requests.find((r: any) => r.name === 'With auth').auth.bearer.token).toBe('tok-secret');
+    expect((await SqlRequest.findOne({ where: { name: 'With auth' }, raw: true }) as any).auth).toContain('v1.gcm.');
+    const etag = res.headers.etag;
+    expect((await request(app).get(`/api/workspaces/${workspaceId}/tree?full=1`).set('Cookie', `token=${token}`).set('If-None-Match', etag)).status).toBe(304);
+    delete process.env.CERT_ENCRYPTION_KEY;
+  });
+
+  it('admin workspaces page counts requests in SQL without reading request rows (QP-7)', async () => {
+    const sq = getSequelize();
+    const sqls: string[] = [];
+    (sq as any).options.logging = (m: string) => { sqls.push(String(m)); };
+    let res;
+    try { res = await request(app).get('/api/admin/workspaces?limit=50').set('Cookie', `token=${token}`); } finally { (sq as any).options.logging = (_m: any) => { queryCount++; }; }
+    expect(res.status).toBe(200);
+    const ws0 = res.body.workspaces.find((w: any) => w._id === workspaceId);
+    const cols = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id'], raw: true }) as any[];
+    expect(ws0.collectionCount).toBe(cols.length);
+    expect(ws0.requestCount).toBe(await SqlRequest.count({ where: { collectionId: cols.map(c => c.id) } }));
+    expect(ws0.storageBytes).toBeGreaterThan(0);
+    const onRequests = sqls.filter(q => /FROM [`"]?requests[`"]?/i.test(q));
+    expect(onRequests.length).toBeGreaterThan(0);
+    for (const q of onRequests) expect(q).toContain('GROUP BY'); // an aggregate, never the rows themselves
+  });
+
+  it('workspace detail reads all member profiles in one query (QP-6)', async () => {
+    const users = await SqlUser.findAll({ attributes: ['id'], raw: true }) as any[];
+    const { SqlWorkspaceMember } = await import('../db/sql-models');
+    await SqlWorkspaceMember.bulkCreate(users.map(u => ({ workspaceId, userId: u.id, role: 'viewer', joinedAt: new Date() })) as any[], { ignoreDuplicates: true });
+    const ghost = uuidv4();
+    await SqlWorkspaceMember.create({ workspaceId, userId: ghost, role: 'viewer', joinedAt: new Date() } as any);
+    queryCount = 0;
+    const res = await request(app).get(`/api/workspaces/${workspaceId}`).set('Cookie', `token=${token}`);
+    expect(res.status).toBe(200);
+    expect(res.body.members.length).toBe(users.length + 1);
+    expect(res.body.members.find((m: any) => m.userId?.email === 'user1@example.com').userId).toEqual(expect.objectContaining({ name: 'User 1' }));
+    expect(res.body.members.find((m: any) => m.userId === ghost)).toBeTruthy(); // unknown user keeps the plain id
+    expect(Object.keys(res.body.members.find((m: any) => m.userId?.email === 'user1@example.com').userId).sort()).toEqual(['_id', 'avatar', 'email', 'id', 'name']); // no password hash etc.
+    expect(queryCount).toBeLessThanOrEqual(8);
   });
 
   it('lists history within budget', async () => {
