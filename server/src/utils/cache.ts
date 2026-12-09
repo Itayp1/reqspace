@@ -46,3 +46,15 @@ export const workspaceIdCache = new TtlCache<string | null>(30000);
 export const workspaceRoleCache = new TtlCache<string | null>(30000);
 export const superAdminCache = new TtlCache<boolean>(30000);
 export const systemConfigCache = new TtlCache<any>(30000);
+
+export type CacheInvalidation = { cache: 'role' | 'superAdmin' | 'workspaceId'; op: 'delete' | 'suffix' | 'prefix' | 'clear'; key?: string };
+
+/** Applies an invalidation to this pod's cache. Also what a pod does when another pod broadcasts one (RT-H1). */
+export function applyCacheInvalidation({ cache, op, key }: CacheInvalidation): void {
+  const c = cache === 'role' ? workspaceRoleCache : cache === 'superAdmin' ? superAdminCache : workspaceIdCache;
+  if (op === 'clear') c.clear();
+  else if (typeof key !== 'string') return;
+  else if (op === 'delete') c.delete(key);
+  else if (op === 'suffix') c.deleteBySuffix(key);
+  else if (op === 'prefix') c.deleteByPrefix(key);
+}

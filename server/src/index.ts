@@ -115,7 +115,11 @@ async function checkSocketAuth(socket: import('socket.io').Socket): Promise<{ us
   return { userId: String(payload.sub), revoked: false, presenceUser: { id: user.id, name: user.name, avatar: user.avatar } };
 }
 
-import { workspaceRoleCache, superAdminCache } from './utils/cache';
+import { workspaceRoleCache, superAdminCache, applyCacheInvalidation } from './utils/cache';
+
+// Another pod changed a role / super-admin flag / workspace visibility: drop this pod's cached answer (RT-H1).
+// The socket drops themselves (socketsLeave / disconnectSockets) already reach every pod through the adapter.
+io.on('cache:invalidate' as any, ((inv: any) => { if (inv && typeof inv === 'object') applyCacheInvalidation(inv); }) as any);
 
 // A socket with no cookie still connects (anonymous); a revoked token is refused in the connection handler.
 io.use(async (socket, next) => {
@@ -147,7 +151,9 @@ io.on('connection', (socket) => {
   const tokenInterval = setInterval(async () => {
     const check = await checkSocketAuth(socket).catch(() => null);
     if (check && (!check.userId || check.userId !== userId)) {
-      socket.disconnect(true);
+      // Only a revoked token is a final "io server disconnect" (the client never reconnects). A merely expired
+      // handshake token drops the transport so the client reconnects with its refreshed cookie (RT-M1).
+      if (check.revoked) socket.disconnect(true); else socket.conn.close();
     }
   }, 60000);
 
@@ -221,6 +227,19 @@ const isProd = process.env.NODE_ENV === 'production';
 // HTTPS-only behaviour (upgrade-insecure-requests, HSTS) follows the same switch
 // as the session cookie's Secure flag: setting it to "Never" in Admin > Settings is the
 // documented opt-out for HTTP-only self-hosting, where forcing an upgrade breaks the app.
+// The inline theme script in index.html (applies dark mode before React mounts) is allowed by its hash, nothing broader.
+// Read from the served build (hash follows the build's own bytes); the source index.html covers dev and tests.
+function inlineScriptHashes(): string[] {
+  const dist = process.env.CLIENT_DIST_PATH ? path.resolve(__dirname, '..', process.env.CLIENT_DIST_PATH) : path.resolve(__dirname, '../../client/dist');
+  for (const file of [path.join(dist, 'index.html'), path.resolve(__dirname, '../../client/index.html')]) {
+    try {
+      const html = require('fs').readFileSync(file, 'utf8') as string;
+      return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => `'sha256-${require('crypto').createHash('sha256').update(m[1]).digest('base64')}'`);
+    } catch { /* try the next file */ }
+  }
+  return [];
+}
+const inlineScriptSrc = inlineScriptHashes();
 const buildHelmet = (httpsOnly: boolean) => helmet({
   contentSecurityPolicy: {
     useDefaults: false,
@@ -231,7 +250,7 @@ const buildHelmet = (httpsOnly: boolean) => helmet({
       // NOTE: We implemented SEC-3 which uses new Function inside worker.ts. So the worker needs 'unsafe-eval'.
       // Actually, since we still use new Function in worker.ts, we need it.
       // static.cloudflareinsights.com: Cloudflare Web Analytics beacon, auto-injected when the site is proxied by Cloudflare.
-      scriptSrc: ["'self'", "'unsafe-eval'", "https://static.cloudflareinsights.com"],
+      scriptSrc: ["'self'", "'unsafe-eval'", "https://static.cloudflareinsights.com", ...inlineScriptSrc],
       styleSrc: ["'self'", "'unsafe-inline'"],          // Tailwind + inline <style> in App.tsx
       imgSrc: ["'self'", "data:", "blob:"],
       // Open on purpose: the browser transport calls arbitrary third-party APIs.

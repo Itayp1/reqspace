@@ -20,6 +20,18 @@ describe('SEC-10: CSP and HSTS headers', () => {
     expect(csp).toContain('object-src');
   });
 
+  it('allows the inline theme script by hash, with no blanket unsafe-inline for scripts (RT-CSP)', async () => {
+    const fs = require('fs'); const path = require('path'); const crypto = require('crypto');
+    const html = fs.readFileSync(path.resolve(__dirname, '../../../client/index.html'), 'utf-8');
+    const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m: RegExpMatchArray) => m[1]);
+    expect(inline).toHaveLength(1);
+    const hash = `'sha256-${crypto.createHash('sha256').update(inline[0]).digest('base64')}'`;
+    const csp = (await request(app).get('/api/health')).headers['content-security-policy'];
+    const scriptSrc = csp.split(';').map((d: string) => d.trim()).find((d: string) => d.startsWith('script-src'));
+    expect(scriptSrc).toContain(hash);
+    expect(scriptSrc).not.toContain("'unsafe-inline'");
+  });
+
   it('sets Strict-Transport-Security based on NODE_ENV, captured once at boot', async () => {
     // index.ts reads process.env.NODE_ENV === 'production' once when the
     // module first loads (helmet's hsts option), so this asserts against

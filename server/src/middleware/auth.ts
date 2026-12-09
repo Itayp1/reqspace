@@ -4,7 +4,6 @@ import { UserRepository, IUserRecord } from '../repositories/UserRepository';
 import { SystemConfigRepository, getServerSettings } from '../repositories/SystemConfigRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { getJwtSecret } from '../utils/secrets';
-import { workspaceRoleCache } from '../utils/cache';
 import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
 
 export type AuthUser = IUserRecord;
@@ -214,9 +213,9 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
     // account); they become memberships on the invitee's first request after the invite.
     const joined = await WorkspaceRepository.redeemInvites(String(user._id), user.email);
     if (joined.length) {
-      const { emitToUser, emitToWorkspace } = await import('../socketUtils');
+      const { emitToUser, emitToWorkspace, invalidateCache } = await import('../socketUtils');
       for (const wsId of joined) {
-        workspaceRoleCache.delete(`${String(user._id)}:${wsId}`);
+        invalidateCache({ cache: 'role', op: 'delete', key: `${String(user._id)}:${wsId}` });
         emitToUser(String(user._id), 'workspace:added', { workspaceId: wsId });
         emitToWorkspace(wsId, 'workspace:members_changed', { workspaceId: wsId });
       }

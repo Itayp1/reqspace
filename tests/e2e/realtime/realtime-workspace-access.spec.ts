@@ -192,6 +192,22 @@ test.describe('workspace access over the socket', () => {
       } finally { sock.close(); }
     });
 
+    test('[RT-M1] a revoked super admin\'s tab reconnects instead of being closed for good', async () => {
+      const promoted = await newUser('m1p');
+      const admin = await apiAsAdmin();
+      expect((await admin.post(`/api/admin/users/${promoted.id}/promote`, { data: {} })).ok(), 'promote').toBeTruthy();
+      const sock = io(API_URL, { path: '/ws', extraHeaders: { Cookie: await cookieFor(promoted.email) }, transports: ['websocket'], reconnectionDelay: 100 });
+      try {
+        await expect.poll(() => sock.connected).toBe(true);
+        const reasons: string[] = [];
+        sock.on('disconnect', (r) => reasons.push(r));
+        expect((await admin.post(`/api/admin/users/${promoted.id}/revoke`, { data: {} })).ok(), 'revoke').toBeTruthy();
+        await expect.poll(() => reasons.length, { timeout: 5000 }).toBeGreaterThan(0);
+        expect(reasons[0]).not.toBe('io server disconnect');
+        await expect.poll(() => sock.connected, { timeout: 10000 }).toBe(true);
+      } finally { sock.close(); }
+    });
+
     test('[SEC12] a logged-out token opens no socket, and its live socket is dropped', async () => {
       const owner = await newUser('sec12o');
       const member = await newUser('sec12m');
