@@ -61,7 +61,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
     }
   }, [collectionId]);
   useEffect(() => { loadLinks(); }, [loadLinks]);
-  useEffect(() => { api.get('/share/collection/' + collectionId + '/used-variables').then(r => setUsed(Array.isArray(r.data) ? r.data : [])).catch(() => setUsed([])); }, [collectionId]);
+  useEffect(() => { (async () => { try { const r = await api.get('/share/collection/' + collectionId + '/used-variables'); setUsed(Array.isArray(r.data) ? r.data : []); } catch { setUsed([]); } })(); }, [collectionId]);
   useEffect(() => { if (sharedLink) resultRef.current?.focus(); }, [sharedLink]);
 
   // Only the environments of the workspace the collection is in can be picked.
