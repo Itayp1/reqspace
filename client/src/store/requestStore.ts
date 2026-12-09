@@ -68,6 +68,8 @@ export interface RequestSettings {
   encodeUrl?: boolean;
   /** Saved connection tab (WS / Socket.IO / SSE): reopening restores the connection editor. */
   connection?: ConnectionSettings;
+  /** Link to the imported WSDL (api_schemas row) and the operation inside it; set by the WSDL import. */
+  schema?: { id: string; operation: string };
 }
 
 export interface ConnectionSettings {

@@ -1,0 +1,612 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { createHash } from 'crypto';
+import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
+import * as soap from 'soap';
+
+/**
+ * WSDL 1.1 import. The client collects the WSDL and every file it imports (the server never fetches anything),
+ * this module turns that bundle into: the folders/requests to create, the warnings to show, and the prepared XSD
+ * set the client validates request bodies against.
+ */
+
+const NS = {
+  wsdl: 'http://schemas.xmlsoap.org/wsdl/',
+  soap11: 'http://schemas.xmlsoap.org/wsdl/soap/',
+  soap12: 'http://schemas.xmlsoap.org/wsdl/soap12/',
+  http: 'http://schemas.xmlsoap.org/wsdl/http/',
+  wsdl2: 'http://www.w3.org/ns/wsdl',
+  xsd: 'http://www.w3.org/2001/XMLSchema',
+  env11: 'http://schemas.xmlsoap.org/soap/envelope/',
+  env12: 'http://www.w3.org/2003/05/soap-envelope',
+  xmlns: 'http://www.w3.org/2000/xmlns/',
+};
+
+export class WsdlImportError extends Error {
+  missingImports?: string[];
+  constructor(message: string, missingImports?: string[]) {
+    super(message);
+    this.missingImports = missingImports;
+  }
+}
+
+export interface BundleFile { id: string; name: string; url?: string; content: string }
+
+export interface PlannedRequest {
+  name: string;
+  url: string;
+  operationKey: string;
+  headers: { key: string; value: string; enabled: boolean }[];
+  body: string;
+}
+export interface PlannedPort { name: string; requests: PlannedRequest[] }
+export interface PlannedService { name: string; ports: PlannedPort[] }
+export interface ImportWarning { code: 'encoded-binding' | 'http-binding'; message: string }
+
+export interface ValidationSet {
+  root: string;
+  files: Record<string, string>;
+  operations: Record<string, { soapVersion: '1.1' | '1.2'; style: 'document' | 'rpc'; use: 'literal' | 'encoded'; soapAction: string; inputElement: { ns: string; local: string } | null }>;
+}
+
+export interface WsdlImportPlan {
+  name: string;
+  sourceUrl: string | null;
+  services: PlannedService[];
+  warnings: ImportWarning[];
+  validation: ValidationSet;
+  validationJson: string;
+  sha256: string;
+  storedFiles: BundleFile[];
+  sizeBytes: number;
+}
+
+type El = any;
+
+// ───────────────────────── small DOM helpers ─────────────────────────
+
+function parseXml(content: string, name: string): El {
+  // Entities and external DTD subsets are never expanded or fetched; refusing the declaration keeps that true for the client validator too.
+  if (/<!DOCTYPE/i.test(content)) throw new WsdlImportError('DTDs are not allowed in WSDL/XSD');
+  const errors: string[] = [];
+  const doc = new DOMParser({
+    errorHandler: { warning: () => {}, error: (m: string) => errors.push(m), fatalError: (m: string) => errors.push(m) },
+  }).parseFromString(content, 'text/xml');
+  if (errors.length || !doc || !doc.documentElement) throw new WsdlImportError(`${name} is not well-formed XML${errors[0] ? ` (${String(errors[0]).split('\n')[0]})` : ''}`);
+  return doc;
+}
+
+function kids(el: El, ns?: string, local?: string): El[] {
+  const out: El[] = [];
+  for (let n = el?.firstChild; n; n = n.nextSibling) {
+    if (n.nodeType !== 1) continue;
+    if (ns !== undefined && n.namespaceURI !== ns) continue;
+    if (local !== undefined && n.localName !== local) continue;
+    out.push(n);
+  }
+  return out;
+}
+const kid = (el: El, ns: string, local: string): El | undefined => kids(el, ns, local)[0];
+const attr = (el: El, name: string): string => (el && el.hasAttribute && el.hasAttribute(name) ? el.getAttribute(name) : '');
+const localOf = (qname: string): string => (qname.includes(':') ? qname.slice(qname.indexOf(':') + 1) : qname);
+
+/** {namespace, local} of a QName attribute value, resolved with the namespaces in scope at `el`. */
+function resolveQName(el: El, qname: string): { ns: string; local: string } {
+  const i = qname.indexOf(':');
+  const prefix = i >= 0 ? qname.slice(0, i) : null;
+  const local = i >= 0 ? qname.slice(i + 1) : qname;
+  let ns = '';
+  try { ns = (el.lookupNamespaceURI(prefix) as string | null) ?? ''; } catch { ns = ''; }
+  return { ns, local };
+}
+
+function allDescendants(el: El, ns: string, local: string): El[] {
+  return Array.from(el.getElementsByTagNameNS(ns, local) as ArrayLike<El>);
+}
+
+// ───────────────────────── bundle graph ─────────────────────────
+
+interface Parsed { file: BundleFile; doc: El; kind: 'wsdl' | 'xsd'; base: string }
+
+const baseOf = (f: BundleFile): string => f.url || `bundle:///${encodeURIComponent(f.name)}`;
+const basename = (s: string): string => decodeURIComponent((s.split(/[?#]/)[0].split('/').pop() || '').trim());
+
+function stripFragment(u: string): string {
+  try { const x = new URL(u); x.hash = ''; return x.href; } catch { return u; }
+}
+
+class Resolver {
+  private byUrl = new Map<string, string>();
+  private byBase = new Map<string, string>();
+  constructor(private files: BundleFile[]) {
+    for (const f of files) {
+      if (f.url) this.byUrl.set(stripFragment(f.url), f.id);
+      else this.byBase.set(f.name.toLowerCase(), f.id);
+    }
+  }
+  /** The bundle file a `location` found inside `from` points to, or null when the upload does not contain it. */
+  resolve(from: BundleFile, location: string): string | null {
+    let abs = location;
+    try { abs = new URL(location, baseOf(from)).href; } catch { /* keep raw */ }
+    const hit = this.byUrl.get(stripFragment(abs));
+    if (hit) return hit;
+    // Uploaded files carry no URL: match them by file name.
+    return this.byBase.get(basename(location).toLowerCase()) ?? null;
+  }
+}
+
+function refsOf(p: Parsed): string[] {
+  const out: string[] = [];
+  if (p.kind === 'wsdl') for (const i of kids(p.doc.documentElement, NS.wsdl, 'import')) if (attr(i, 'location')) out.push(attr(i, 'location'));
+  for (const tag of ['import', 'include', 'redefine']) {
+    for (const i of allDescendants(p.doc.documentElement, NS.xsd, tag)) if (attr(i, 'schemaLocation')) out.push(attr(i, 'schemaLocation'));
+  }
+  return out;
+}
+
+function classify(file: BundleFile): Parsed {
+  const doc = parseXml(file.content, file.name);
+  const root = doc.documentElement;
+  if (root.namespaceURI === NS.wsdl2 && root.localName === 'description') {
+    throw new WsdlImportError('This is a WSDL 2.0 document (<description>). reqSpace imports WSDL 1.1 with SOAP 1.1 or 1.2 bindings.');
+  }
+  if (root.namespaceURI === NS.wsdl && root.localName === 'definitions') return { file, doc, kind: 'wsdl', base: baseOf(file) };
+  if (root.namespaceURI === NS.xsd && root.localName === 'schema') return { file, doc, kind: 'xsd', base: baseOf(file) };
+  throw new WsdlImportError(`${file.name} is not a WSDL document (root element <${root.nodeName}>)`);
+}
+
+// ───────────────────────── XSD sample builder ─────────────────────────
+
+interface SchemaDoc { doc: El; root: El; tns: string; qualified: boolean }
+
+class SampleBuilder {
+  private elements = new Map<string, { node: El; sd: SchemaDoc }>();
+  private complex = new Map<string, { node: El; sd: SchemaDoc }>();
+  private simple = new Set<string>();
+  private groups = new Map<string, { node: El; sd: SchemaDoc }>();
+  private prefixes = new Map<string, string>();
+  constructor(schemaTexts: string[]) {
+    for (const t of schemaTexts) {
+      let doc: El;
+      try { doc = parseXml(t, 'schema'); } catch { continue; }
+      const root = doc.documentElement;
+      const sd: SchemaDoc = { doc, root, tns: attr(root, 'targetNamespace'), qualified: attr(root, 'elementFormDefault') === 'qualified' };
+      for (const c of kids(root, NS.xsd)) {
+        const key = `{${sd.tns}}${attr(c, 'name')}`;
+        if (c.localName === 'element') this.elements.set(key, { node: c, sd });
+        else if (c.localName === 'complexType') this.complex.set(key, { node: c, sd });
+        else if (c.localName === 'simpleType') this.simple.add(key);
+        else if (c.localName === 'group') this.groups.set(key, { node: c, sd });
+      }
+    }
+  }
+
+  hasElement(ns: string, local: string): boolean { return this.elements.has(`{${ns}}${local}`); }
+
+  prefixFor(ns: string): string {
+    if (!ns) return '';
+    let p = this.prefixes.get(ns);
+    if (!p) { p = `ns${this.prefixes.size + 1}`; this.prefixes.set(ns, p); }
+    return p;
+  }
+  usedNamespaces(): [string, string][] { return Array.from(this.prefixes.entries()).map(([ns, p]) => [p, ns]); }
+
+  private tag(ns: string, local: string): string {
+    const p = this.prefixFor(ns);
+    return p ? `${p}:${local}` : local;
+  }
+
+  /** Renders an element declared in the schema (`ns`/`local`). */
+  renderGlobal(ns: string, local: string, indent: string): string {
+    const e = this.elements.get(`{${ns}}${local}`);
+    if (!e) return `${indent}<${this.tag(ns, local)}>?</${this.tag(ns, local)}>`;
+    return this.renderDecl(e.node, e.sd, indent, 0, [], true);
+  }
+
+  /** Renders a part given by `type` as an unqualified wrapper element. */
+  renderTyped(name: string, type: { ns: string; local: string } | null, typeAttr: string, indent: string): string {
+    if (type && type.ns !== NS.xsd) {
+      const ct = this.complex.get(`{${type.ns}}${type.local}`);
+      if (ct) {
+        const body = this.renderParticles(this.childrenOfComplex(ct.node, ct.sd, [`{${type.ns}}${type.local}`]), indent + '  ', 1, [`{${type.ns}}${type.local}`]);
+        return body ? `${indent}<${name}>\n${body}\n${indent}</${name}>` : `${indent}<${name}/>`;
+      }
+    }
+    return `${indent}<${name}>?<!-- ${typeAttr || 'xsd:anyType'} --></${name}>`;
+  }
+
+  private renderDecl(node: El, sd: SchemaDoc, indent: string, depth: number, stack: string[], qualifiedOverride?: boolean): string {
+    let decl = node, dsd = sd;
+    if (attr(node, 'ref')) {
+      const q = resolveQName(node, attr(node, 'ref'));
+      const g = this.elements.get(`{${q.ns}}${q.local}`);
+      if (!g) return `${indent}<${this.tag(q.ns, q.local)}>?</${this.tag(q.ns, q.local)}>`;
+      decl = g.node; dsd = g.sd; qualifiedOverride = true;
+    }
+    const name = attr(decl, 'name');
+    const form = attr(decl, 'form');
+    const qualified = qualifiedOverride ?? (form ? form === 'qualified' : dsd.qualified);
+    const tag = this.tag(qualified ? dsd.tns : '', name);
+    const typeAttr = attr(decl, 'type');
+    let children: El[] | null = null;
+    let leafType = typeAttr;
+    let nextStack = stack;
+    if (typeAttr) {
+      const q = resolveQName(decl, typeAttr);
+      const key = `{${q.ns}}${q.local}`;
+      const ct = q.ns === NS.xsd ? undefined : this.complex.get(key);
+      if (ct) {
+        if (stack.includes(key) || depth > 8) children = [];
+        else { nextStack = [...stack, key]; children = this.childrenOfComplex(ct.node, ct.sd, nextStack); }
+      }
+    } else {
+      const inline = kid(decl, NS.xsd, 'complexType');
+      if (inline) children = this.childrenOfComplex(inline, dsd, stack);
+      else if (!kid(decl, NS.xsd, 'simpleType')) leafType = 'xsd:anyType';
+    }
+    if (children === null) return `${indent}<${tag}>?<!-- ${leafType || 'xsd:string'} --></${tag}>`;
+    const body = this.renderParticles(children.map((c) => ({ node: c.node, sd: c.sd })), indent + '  ', depth + 1, nextStack);
+    return body ? `${indent}<${tag}>\n${body}\n${indent}</${tag}>` : `${indent}<${tag}/>`;
+  }
+
+  private renderParticles(list: { node: El; sd: SchemaDoc }[], indent: string, depth: number, stack: string[]): string {
+    return list.map((c) => this.renderDecl(c.node, c.sd, indent, depth, stack)).join('\n');
+  }
+
+  /** The element declarations a complexType contains, in order, with the first branch of every choice. */
+  private childrenOfComplex(ct: El, sd: SchemaDoc, stack: string[]): { node: El; sd: SchemaDoc }[] {
+    const out: { node: El; sd: SchemaDoc }[] = [];
+    for (const c of kids(ct, NS.xsd)) {
+      if (c.localName === 'sequence' || c.localName === 'all' || c.localName === 'choice' || c.localName === 'group') out.push(...this.particles(c, sd, stack));
+      else if (c.localName === 'complexContent') {
+        for (const d of kids(c, NS.xsd)) {
+          if (d.localName !== 'extension' && d.localName !== 'restriction') continue;
+          if (d.localName === 'extension' && attr(d, 'base')) {
+            const q = resolveQName(d, attr(d, 'base'));
+            const key = `{${q.ns}}${q.local}`;
+            const base = this.complex.get(key);
+            if (base && !stack.includes(key)) out.push(...this.childrenOfComplex(base.node, base.sd, [...stack, key]));
+          }
+          for (const e of kids(d, NS.xsd)) if (['sequence', 'all', 'choice', 'group'].includes(e.localName)) out.push(...this.particles(e, sd, stack));
+        }
+      }
+    }
+    return out;
+  }
+
+  private particles(node: El, sd: SchemaDoc, stack: string[]): { node: El; sd: SchemaDoc }[] {
+    const out: { node: El; sd: SchemaDoc }[] = [];
+    if (node.localName === 'group') {
+      if (attr(node, 'ref')) {
+        const q = resolveQName(node, attr(node, 'ref'));
+        const key = `{${q.ns}}${q.local}`;
+        const g = this.groups.get(key);
+        if (g && !stack.includes(key)) for (const c of kids(g.node, NS.xsd)) if (['sequence', 'all', 'choice'].includes(c.localName)) out.push(...this.particles(c, g.sd, [...stack, key]));
+      }
+      return out;
+    }
+    const list = kids(node, NS.xsd);
+    const use = node.localName === 'choice' ? list.slice(0, 1) : list;
+    for (const c of use) {
+      if (c.localName === 'element') out.push({ node: c, sd });
+      else if (['sequence', 'choice', 'all', 'group'].includes(c.localName)) out.push(...this.particles(c, sd, stack));
+    }
+    return out;
+  }
+}
+
+// ───────────────────────── main ─────────────────────────
+
+function sanitizeSourceUrl(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    u.username = ''; u.password = ''; u.hash = '';
+    for (const k of Array.from(u.searchParams.keys())) if (k !== 'wsdl' && k !== 'xsd') u.searchParams.delete(k);
+    return u.href.replace(/([?&](?:wsdl|xsd))=(?=&|$)/g, '$1');
+  } catch { return null; }
+}
+
+const safeName = (s: string): string => s.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'schema';
+
+function serializeInlineSchema(schema: El, defs: El): string {
+  const clone = schema.cloneNode(true) as El;
+  const inherit = (anc: El) => {
+    for (let i = 0; i < anc.attributes.length; i++) {
+      const a = anc.attributes.item(i);
+      if ((a.name === 'xmlns' || a.name.startsWith('xmlns:')) && !clone.hasAttribute(a.name)) clone.setAttributeNS(NS.xmlns, a.name, a.value);
+    }
+  };
+  // nearest ancestors win: walk from the schema's parent up to the document element.
+  for (let p = schema.parentNode; p && p.nodeType === 1; p = p.parentNode) inherit(p);
+  if (defs) inherit(defs);
+  return new XMLSerializer().serializeToString(clone);
+}
+
+function bodyNs(opInput: El): { use: string; namespace: string; parts: string } {
+  return { use: attr(opInput, 'use') || 'literal', namespace: attr(opInput, 'namespace'), parts: attr(opInput, 'parts') };
+}
+
+export async function buildWsdlImport(files: BundleFile[], mainId: string, opts: { name?: string; sourceUrl?: string } = {}): Promise<WsdlImportPlan> {
+  const main = files.find((f) => f.id === mainId) ?? files[0];
+  if (!main) throw new WsdlImportError('No WSDL document was provided');
+  for (const f of files) if (/<!DOCTYPE/i.test(f.content)) throw new WsdlImportError('DTDs are not allowed in WSDL/XSD');
+
+  const resolver = new Resolver(files);
+  const parsed = new Map<string, Parsed>();
+  const order: string[] = [];
+  const missing: string[] = [];
+  const queue = [main.id];
+  while (queue.length) {
+    const id = queue.shift()!;
+    if (parsed.has(id)) continue;
+    const f = files.find((x) => x.id === id)!;
+    const p = classify(f);
+    parsed.set(id, p);
+    order.push(id);
+    for (const loc of refsOf(p)) {
+      const target = resolver.resolve(f, loc);
+      if (!target) { if (!missing.includes(loc)) missing.push(loc); continue; }
+      queue.push(target);
+    }
+  }
+  if (parsed.get(main.id)!.kind !== 'wsdl') throw new WsdlImportError('The main document is not a WSDL (its root element is <schema>)');
+  if (missing.length) throw new WsdlImportError(`Import ${missing[0]} was not included in the upload`, missing);
+  const reachable = order.map((id) => parsed.get(id)!);
+
+  // Hand soap temp files, never a path from the client. It resolves every import through the bundle map, so it can
+  // reach neither the network nor arbitrary paths.
+  let tmpDir: string | null = null;
+  try {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsdl-'));
+    const tmpOf = new Map<string, string>();
+    const idOfTmp = new Map<string, string>();
+    for (const p of reachable) {
+      const fp = path.join(tmpDir, `${safeName(p.file.id)}.${p.kind === 'wsdl' ? 'wsdl' : 'xsd'}`);
+      fs.writeFileSync(fp, p.file.content);
+      tmpOf.set(p.file.id, fp);
+      idOfTmp.set(path.resolve(fp), p.file.id);
+    }
+    await soap.createClientAsync(tmpOf.get(main.id)!, {
+      wsdl_options: {
+        overrideImportLocation: (_includePath: string, parentUri: string, location: string) => {
+          const parentId = idOfTmp.get(path.resolve(parentUri));
+          const target = parentId ? resolver.resolve(files.find((f) => f.id === parentId)!, location) : null;
+          if (!target || !tmpOf.has(target)) throw new Error(`Import ${location} was not included in the upload`);
+          return tmpOf.get(target)!;
+        },
+      },
+    });
+  } catch (e: any) {
+    throw new WsdlImportError('Failed to parse WSDL: ' + (e?.message ?? e));
+  } finally {
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // ── merge the WSDL parts (main first) ──
+  const wsdls = reachable.filter((p) => p.kind === 'wsdl');
+  const messages = new Map<string, El>();
+  const portTypes = new Map<string, El>();
+  const bindings = new Map<string, El>();
+  const services: El[] = [];
+  for (const w of wsdls) {
+    const r = w.doc.documentElement;
+    for (const m of kids(r, NS.wsdl, 'message')) if (!messages.has(attr(m, 'name'))) messages.set(attr(m, 'name'), m);
+    for (const m of kids(r, NS.wsdl, 'portType')) if (!portTypes.has(attr(m, 'name'))) portTypes.set(attr(m, 'name'), m);
+    for (const m of kids(r, NS.wsdl, 'binding')) if (!bindings.has(attr(m, 'name'))) bindings.set(attr(m, 'name'), m);
+    services.push(...kids(r, NS.wsdl, 'service'));
+  }
+  const mainDefs = parsed.get(main.id)!.doc.documentElement;
+
+  // ── schema files: inline <types> schemas, plus every bundled xsd, under flat virtual names ──
+  const schemaFiles = new Map<string, { content: string; tns: string; includedOnly: boolean }>();
+  const virtualOf = new Map<string, string>(); // bundle file id -> virtual name
+  const fixups: { name: string; from: BundleFile; doc: El }[] = [];
+  let inlineN = 0;
+  for (const w of wsdls) {
+    const defs = w.doc.documentElement;
+    for (const types of kids(defs, NS.wsdl, 'types')) {
+      for (const sch of kids(types, NS.xsd, 'schema')) {
+        const name = `inline-${++inlineN}.xsd`;
+        const text = serializeInlineSchema(sch, defs);
+        const doc = parseXml(text, name);
+        schemaFiles.set(name, { content: text, tns: attr(doc.documentElement, 'targetNamespace'), includedOnly: false });
+        fixups.push({ name, from: w.file, doc });
+      }
+    }
+  }
+  let extN = 0;
+  for (const p of reachable) {
+    if (p.kind !== 'xsd') continue;
+    const name = `f${++extN}-${safeName(basename(p.file.name) || 'schema')}`.replace(/(\.xsd)?$/i, '.xsd');
+    virtualOf.set(p.file.id, name);
+    schemaFiles.set(name, { content: p.file.content, tns: attr(p.doc.documentElement, 'targetNamespace'), includedOnly: false });
+    fixups.push({ name, from: p.file, doc: parseXml(p.file.content, p.file.name) });
+  }
+  // Which bundled schemas are only ever pulled in by xs:include (those join their includer; importing them again would duplicate).
+  const importedIds = new Set<string>();
+  const includedIds = new Set<string>();
+  for (const p of reachable) {
+    for (const tag of ['import', 'include', 'redefine']) {
+      for (const el of allDescendants(p.doc.documentElement, NS.xsd, tag)) {
+        const loc = attr(el, 'schemaLocation');
+        if (!loc) continue;
+        const target = resolver.resolve(p.file, loc);
+        if (target) (tag === 'import' ? importedIds : includedIds).add(target);
+      }
+    }
+  }
+  for (const [id, vname] of virtualOf) {
+    if (includedIds.has(id) && !importedIds.has(id) && id !== main.id) schemaFiles.get(vname)!.includedOnly = true;
+  }
+  const rewrite = (fx: { name: string; from: BundleFile; doc: El }) => {
+    let changed = false;
+    for (const tag of ['import', 'include', 'redefine']) {
+      for (const el of allDescendants(fx.doc.documentElement, NS.xsd, tag)) {
+        const loc = attr(el, 'schemaLocation');
+        if (!loc) {
+          if (tag === 'import' && attr(el, 'namespace')) {
+            const sib = Array.from(schemaFiles.entries()).find(([n, s]) => n !== fx.name && s.tns === attr(el, 'namespace'));
+            if (sib) { el.setAttribute('schemaLocation', sib[0]); changed = true; }
+          }
+          continue;
+        }
+        const target = resolver.resolve(fx.from, loc);
+        const v = target ? virtualOf.get(target) : undefined;
+        if (v) { el.setAttribute('schemaLocation', v); changed = true; }
+      }
+    }
+    if (changed) schemaFiles.get(fx.name)!.content = new XMLSerializer().serializeToString(fx.doc);
+  };
+  for (const fx of fixups) rewrite(fx);
+
+  // ── services → ports → operations ──
+  const warnings: ImportWarning[] = [];
+  const operations: ValidationSet['operations'] = {};
+  const plannedServices: PlannedService[] = [];
+  const encodedByBinding = new Map<string, number>();
+  const rpcSchemas: { name: string; ns: string; local: string; parts: { name: string; typeQ?: { ns: string; local: string }; elementQ?: { ns: string; local: string } }[] }[] = [];
+  const planned: { svc: PlannedService; port: PlannedPort; req: PlannedRequest; render: (sb: SampleBuilder) => string }[] = [];
+
+  for (const svc of services) {
+    const ps: PlannedService = { name: attr(svc, 'name') || 'Service', ports: [] };
+    plannedServices.push(ps);
+    for (const port of kids(svc, NS.wsdl, 'port')) {
+      const portName = attr(port, 'name');
+      const binding = bindings.get(localOf(attr(port, 'binding')));
+      const soapBinding = binding && (kid(binding, NS.soap11, 'binding') ?? kid(binding, NS.soap12, 'binding'));
+      if (!binding || !soapBinding) {
+        const httpish = binding && kid(binding, NS.http, 'binding');
+        warnings.push({ code: 'http-binding', message: `Port ${portName} uses ${httpish ? 'an HTTP' : 'a non-SOAP'} binding and was skipped. Only SOAP 1.1 and 1.2 bindings are imported.` });
+        continue;
+      }
+      const soapVersion: '1.1' | '1.2' = soapBinding.namespaceURI === NS.soap12 ? '1.2' : '1.1';
+      const sns = soapVersion === '1.2' ? NS.soap12 : NS.soap11;
+      const address = kid(port, sns, 'address');
+      const url = (address && attr(address, 'location')) || sanitizeSourceUrl(opts.sourceUrl)?.split('?')[0] || '';
+      const pt = portTypes.get(localOf(attr(binding, 'type')));
+      const pp: PlannedPort = { name: portName, requests: [] };
+      ps.ports.push(pp);
+      for (const bop of kids(binding, NS.wsdl, 'operation')) {
+        const opName = attr(bop, 'name');
+        const sop = kid(bop, sns, 'operation');
+        const soapAction = (sop && attr(sop, 'soapAction')) || '';
+        const style = ((sop && attr(sop, 'style')) || attr(soapBinding, 'style') || 'document') as 'document' | 'rpc';
+        const bin = kid(bop, NS.wsdl, 'input');
+        const sbody = bin && kid(bin, sns, 'body');
+        const { use, namespace, parts: partsAttr } = sbody ? bodyNs(sbody) : { use: 'literal', namespace: '', parts: '' };
+        const ptOp = pt && kids(pt, NS.wsdl, 'operation').find((o) => attr(o, 'name') === opName);
+        const inMsgEl = ptOp && kid(ptOp, NS.wsdl, 'input');
+        const msg = inMsgEl ? messages.get(localOf(attr(inMsgEl, 'message'))) : undefined;
+        let parts = msg ? kids(msg, NS.wsdl, 'part') : [];
+        if (partsAttr) { const want = partsAttr.split(/\s+/); parts = parts.filter((p) => want.includes(attr(p, 'name'))); }
+        const key = `${portName}#${opName}`;
+        const partInfo = parts.map((p) => ({
+          el: p,
+          name: attr(p, 'name'),
+          elementQ: attr(p, 'element') ? resolveQName(p, attr(p, 'element')) : undefined,
+          typeQ: attr(p, 'type') ? resolveQName(p, attr(p, 'type')) : undefined,
+          typeAttr: attr(p, 'type'),
+        }));
+
+        let inputElement: { ns: string; local: string } | null = null;
+        if (style === 'rpc') inputElement = { ns: namespace, local: opName };
+        else if (partInfo[0]?.elementQ) inputElement = partInfo[0].elementQ;
+        operations[key] = { soapVersion, style, use: use === 'encoded' ? 'encoded' : 'literal', soapAction, inputElement };
+        if (style === 'rpc' && use !== 'encoded') {
+          rpcSchemas.push({ name: `rpc-${rpcSchemas.length + 1}-${safeName(opName)}.xsd`, ns: namespace, local: opName, parts: partInfo.map((p) => ({ name: p.name, typeQ: p.typeQ, elementQ: p.elementQ })) });
+        }
+        if (use === 'encoded') encodedByBinding.set(attr(binding, 'name'), (encodedByBinding.get(attr(binding, 'name')) ?? 0) + 1);
+
+        const headers = soapVersion === '1.2'
+          ? [{ key: 'Content-Type', value: `application/soap+xml; charset=utf-8${soapAction ? `; action="${soapAction}"` : ''}`, enabled: true }]
+          : [{ key: 'Content-Type', value: 'text/xml; charset=utf-8', enabled: true }, ...(soapAction ? [{ key: 'SOAPAction', value: `"${soapAction}"`, enabled: true }] : [])];
+        const req: PlannedRequest = { name: opName, url, operationKey: key, headers, body: '' };
+        pp.requests.push(req);
+        const envNs = soapVersion === '1.2' ? NS.env12 : NS.env11;
+        const render = (sb: SampleBuilder): string => {
+          const ind = '    ';
+          let payload = '';
+          if (style === 'rpc') {
+            const inner = partInfo.map((p) => (p.elementQ ? sb.renderGlobal(p.elementQ.ns, p.elementQ.local, ind + '  ') : sb.renderTyped(p.name, p.typeQ ?? null, p.typeAttr, ind + '  '))).join('\n');
+            const px = namespace ? sb.prefixFor(namespace) : '';
+            const tag = px ? `${px}:${opName}` : opName;
+            payload = inner ? `${ind}<${tag}>\n${inner}\n${ind}</${tag}>` : `${ind}<${tag}/>`;
+          } else if (partInfo[0]?.elementQ) {
+            payload = sb.renderGlobal(partInfo[0].elementQ.ns, partInfo[0].elementQ.local, ind);
+          } else if (partInfo[0]) {
+            payload = sb.renderTyped(partInfo[0].name, partInfo[0].typeQ ?? null, partInfo[0].typeAttr, ind);
+          }
+          // Declare every namespace the payload used on its first start tag so the body is well-formed on its own.
+          const decls = sb.usedNamespaces().map(([p, n]) => ` xmlns:${p}="${n}"`).join('');
+          payload = payload.replace(/^(\s*<[^\s>/]+)/, `$1${decls}`);
+          return `<soapenv:Envelope xmlns:soapenv="${envNs}">\n  <soapenv:Header/>\n  <soapenv:Body>${payload ? '\n' + payload : ''}\n  </soapenv:Body>\n</soapenv:Envelope>`;
+        };
+        planned.push({ svc: ps, port: pp, req, render });
+      }
+    }
+  }
+
+  // ── rpc/literal: synthesize one schema per operation so the wrapper element can be validated ──
+  for (const r of rpcSchemas) {
+    const nss = new Set<string>();
+    const lines = r.parts.map((p) => {
+      if (p.elementQ) { if (p.elementQ.ns) nss.add(p.elementQ.ns); return `<xs:element ref="p${Array.from(nss).indexOf(p.elementQ.ns)}:${p.elementQ.local}"/>`; }
+      const t = p.typeQ!;
+      if (t.ns && t.ns !== NS.xsd) nss.add(t.ns);
+      const nsList = Array.from(nss);
+      const pre = t.ns === NS.xsd ? 'xs' : t.ns ? `p${nsList.indexOf(t.ns)}` : '';
+      return `<xs:element name="${p.name}" type="${pre ? pre + ':' : ''}${t.local}"/>`;
+    });
+    const nsList = Array.from(nss);
+    const decl = nsList.map((n, i) => ` xmlns:p${i}="${n}"`).join('');
+    const imports = nsList.map((n) => `<xs:import namespace="${n}"/>`).join('');
+    const content = `<?xml version="1.0"?><xs:schema xmlns:xs="${NS.xsd}"${decl}${r.ns ? ` targetNamespace="${r.ns}"` : ''}>${imports}<xs:element name="${r.local}"><xs:complexType><xs:sequence>${lines.join('')}</xs:sequence></xs:complexType></xs:element></xs:schema>`;
+    schemaFiles.set(r.name, { content, tns: r.ns, includedOnly: false });
+    const doc = parseXml(content, r.name);
+    rewrite({ name: r.name, from: main, doc });
+  }
+
+  // ── root.xsd imports every schema document once per namespace ──
+  const seenNs = new Set<string>();
+  const imports: string[] = [];
+  for (const [name, s] of schemaFiles) {
+    if (s.includedOnly) continue;
+    if (seenNs.has(s.tns)) continue;
+    seenNs.add(s.tns);
+    imports.push(`<xs:import${s.tns ? ` namespace="${s.tns}"` : ''} schemaLocation="${name}"/>`);
+  }
+  const rootXsd = `<?xml version="1.0"?>\n<xs:schema xmlns:xs="${NS.xsd}">\n  ${imports.join('\n  ')}\n</xs:schema>`;
+  const validation: ValidationSet = { root: 'root.xsd', files: { 'root.xsd': rootXsd }, operations };
+  for (const [name, s] of schemaFiles) validation.files[name] = s.content;
+
+  // ── request bodies ──
+  const sb = new SampleBuilder(Array.from(schemaFiles.values()).map((s) => s.content));
+  for (const p of planned) {
+    // each body renders with its own prefix numbering
+    (sb as any).prefixes = new Map();
+    p.req.body = p.render(sb);
+  }
+
+  for (const [bname, n] of encodedByBinding) {
+    warnings.push({ code: 'encoded-binding', message: `Binding ${bname} uses SOAP encoding (use="encoded"). Its ${n} request${n === 1 ? ' was' : 's were'} imported but cannot be validated against the schema.` });
+  }
+
+  const firstService = plannedServices[0]?.name;
+  const fromUrl = (() => { const u = sanitizeSourceUrl(opts.sourceUrl); return u ? basename(u.split('?')[0]) : ''; })();
+  const name = (opts.name?.trim()) || attr(mainDefs, 'name') || firstService || fromUrl || 'WSDL Service';
+  const validationJson = JSON.stringify(validation);
+  const storedFiles = reachable.map((p) => ({ id: p.file.id, name: p.file.name, ...(p.file.url ? { url: p.file.url } : {}), content: p.file.content }));
+  return {
+    name,
+    sourceUrl: sanitizeSourceUrl(opts.sourceUrl),
+    services: plannedServices,
+    warnings,
+    validation,
+    validationJson,
+    sha256: createHash('sha256').update(validationJson).digest('hex'),
+    storedFiles,
+    sizeBytes: storedFiles.reduce((n, f) => n + Buffer.byteLength(f.content), 0),
+  };
+}

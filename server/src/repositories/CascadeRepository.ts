@@ -12,6 +12,7 @@ import {
   SqlWorkspaceInvite,
   SqlWorkspaceInviteLink,
   SqlCollectionFork,
+  SqlApiSchema,
   SqlForkItemHash,
   SqlWorkspace,
   SqlWorkspaceMember,
@@ -80,6 +81,7 @@ export const CascadeRepository = {
     await SqlRequest.destroy({ where: { collectionId } });
     await SqlFolder.destroy({ where: { collectionId } });
     await SqlSharedLink.destroy({ where: { collectionId } });
+    await SqlApiSchema.destroy({ where: { collectionId } });
     await cleanupForkRows([collectionId]);
     await SqlCollection.destroy({ where: { id: collectionId } });
   },
@@ -115,6 +117,7 @@ export const CascadeRepository = {
     if (collectionIds.length) {
       await SqlRequest.destroy({ where: { collectionId: { [Op.in]: collectionIds } }, transaction });
       await SqlFolder.destroy({ where: { collectionId: { [Op.in]: collectionIds } }, transaction });
+      await SqlApiSchema.destroy({ where: { collectionId: { [Op.in]: collectionIds } }, transaction });
       await cleanupForkRows(collectionIds, transaction);
     }
     await SqlSharedLink.destroy({ where: { workspaceId }, transaction });

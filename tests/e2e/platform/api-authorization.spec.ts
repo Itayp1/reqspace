@@ -17,6 +17,9 @@ test.describe('TEST-4: API Authorization Layer', () => {
   let requestIdA: string;
   let envIdA: string;
   let historyIdA: string;
+  let schemaCollectionIdA: string;
+  let schemaIdA: string;
+  let schemaIdB: string;
 
   let workspaceIdB: string;
   let collectionIdB: string;
@@ -126,6 +129,25 @@ test.describe('TEST-4: API Authorization Layer', () => {
     if (!colResB.ok()) throw new Error(`Collection B failed: ${await colResB.text()}`);
     const colB = await colResB.json();
     collectionIdB = colB._id || colB.id;
+
+    // Imported WSDL schemas (GET /collections/:id/schemas, GET /schemas/:id/validation) in both workspaces.
+    const WSDL = `<?xml version="1.0"?><definitions xmlns="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:tns="urn:a" targetNamespace="urn:a" name="Auth">
+      <types><xsd:schema targetNamespace="urn:a" elementFormDefault="qualified"><xsd:element name="Ping" type="xsd:string"/></xsd:schema></types>
+      <message name="In"><part name="p" element="tns:Ping"/></message>
+      <portType name="PT"><operation name="ping"><input message="tns:In"/></operation></portType>
+      <binding name="B" type="tns:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/><operation name="ping"><soap:operation soapAction="ping"/><input><soap:body use="literal"/></input></operation></binding>
+      <service name="S"><port name="P" binding="tns:B"><soap:address location="http://example.test/a"/></port></service></definitions>`;
+    const importSchema = async (ctx: APIRequestContext, workspaceId: string) => {
+      const r = await ctx.post('/api/import/wsdl', { data: { workspaceId, wsdl: WSDL } });
+      if (!r.ok()) throw new Error(`WSDL import failed: ${await r.text()}`);
+      const { collectionId } = await r.json();
+      const list = await (await ctx.get(`/api/collections/${collectionId}/schemas`)).json();
+      return { collectionId: collectionId as string, schemaId: list[0].id as string };
+    };
+    const impA = await importSchema(ownerReq, workspaceIdA);
+    schemaCollectionIdA = impA.collectionId;
+    schemaIdA = impA.schemaId;
+    schemaIdB = (await importSchema(nonMemberReq, workspaceIdB)).schemaId;
   });
 
   // Table-driven endpoints definition
@@ -212,6 +234,30 @@ test.describe('TEST-4: API Authorization Layer', () => {
       massAssignment: {
         url: () => `/api/import/wsdl`,
         body: () => ({ workspaceId: workspaceIdB, wsdl: '<not a wsdl/>' }),
+        expectedStatus: 403
+      }
+    },
+    {
+      name: 'List collection schemas (WSDL)',
+      method: 'GET',
+      url: () => `/api/collections/${schemaCollectionIdA}/schemas`,
+      body: () => undefined,
+      expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: {
+        url: () => `/api/collections/${collectionIdB}/schemas`,
+        body: () => undefined,
+        expectedStatus: 403
+      }
+    },
+    {
+      name: 'Read schema validation set (WSDL)',
+      method: 'GET',
+      url: () => `/api/schemas/${schemaIdA}/validation`,
+      body: () => undefined,
+      expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: {
+        url: () => `/api/schemas/${schemaIdB}/validation`,
+        body: () => undefined,
         expectedStatus: 403
       }
     },

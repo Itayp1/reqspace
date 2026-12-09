@@ -12,7 +12,8 @@ import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
-import * as soap from 'soap';
+import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
+import { buildWsdlImport, WsdlImportError } from '../utils/wsdlImport';
 import { noteRouteError } from '../utils/errorReporter';
 import { parseCurl } from '../utils/curlParser';
 import { emitToWorkspace } from '../socketUtils';
@@ -203,99 +204,67 @@ router.post('/requests/import/raw-http', validate(schemas.importRawHttpSchema), 
 // requireWorkspaceRole falls back to req.body.workspaceId, which is where this
 // route takes it from — without the guard it creates a collection in any
 // workspace the caller names.
+// The client collects the WSDL and every file it imports; the server only reads that bundle (SEC10: no network, no paths).
 router.post('/import/wsdl', validate(schemas.importWsdlSchema), requireWorkspaceRole('editor'), async (req: AuthRequest, res: Response) => {
-  const { wsdl: wsdlText, workspaceId } = req.body;
-  if (!wsdlText || !workspaceId) {
+  const { wsdl: wsdlText, workspaceId, files, main, name, sourceUrl } = req.body;
+  if (!workspaceId || (!wsdlText && !files?.length)) {
     return res.status(400).json({ message: 'wsdl and workspaceId are required' });
   }
-  const url = '';
+  const bundle = files?.length ? files : [{ id: 'f0', name: 'service.wsdl', content: wsdlText }];
 
-  let tmpDir: string | null = null;
+  let plan;
   try {
-    // Hand soap a temp file, never a path from the client.
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsdl-'));
-    const source = path.join(tmpDir, 'service.wsdl');
-    fs.writeFileSync(source, wsdlText);
+    plan = await buildWsdlImport(bundle, main ?? bundle[0].id, { name, sourceUrl });
+  } catch (error: any) {
+    // An unreachable, blocked or malformed WSDL is a problem with the document the
+    // user gave, not a server fault.
+    const message = error instanceof WsdlImportError ? error.message : 'Failed to parse WSDL: ' + error.message;
+    return res.status(400).json({ message, ...(error?.missingImports ? { missingImports: error.missingImports } : {}) });
+  }
 
-    // soap would otherwise follow xsd:import/include locations to http URLs and local files.
-    const client = await soap.createClientAsync(source, {
-      wsdl_options: {
-        overrideImportLocation: () => { throw new Error('External WSDL/XSD imports are not allowed'); },
-      },
-    });
-    const description = client.describe();
-    
-    // Create Collection
-    const collection = await CollectionRepository.create({
-      name: `WSDL: ${url.split('/').pop() || 'Service'}`,
-      workspaceId,
-      createdBy: req.user!._id
-    });
+  const collection = await CollectionRepository.create({ name: plan.name, workspaceId, createdBy: req.user!._id });
+  const schema = await ApiSchemaRepository.create({
+    collectionId: collection._id,
+    kind: 'wsdl',
+    name: plan.name,
+    sourceUrl: plan.sourceUrl,
+    files: JSON.stringify(plan.storedFiles),
+    validation: plan.validationJson,
+    sha256: plan.sha256,
+    sizeBytes: plan.sizeBytes,
+    createdBy: req.user!._id,
+  });
 
-    const services = (client as any).wsdl.services;
-
-    for (const [serviceName, service] of Object.entries(description)) {
-      // Create Folder for Service
-      const serviceFolder = await FolderRepository.create({
-        name: serviceName,
-        collectionId: collection._id,
-      });
-
-      for (const [portName, port] of Object.entries(service as Record<string, any>)) {
-        // Create Folder for Port
-        const portFolder = await FolderRepository.create({
-          name: portName,
+  let requestCount = 0;
+  for (const service of plan.services) {
+    const serviceFolder = await FolderRepository.create({ name: service.name, collectionId: collection._id });
+    for (const port of service.ports) {
+      const portFolder = await FolderRepository.create({ name: port.name, collectionId: collection._id, parentFolderId: serviceFolder._id });
+      for (const r of port.requests) {
+        await RequestRepository.create({
+          name: r.name,
           collectionId: collection._id,
-          parentFolderId: serviceFolder._id
+          folderId: portFolder._id,
+          method: 'POST',
+          url: r.url,
+          headers: r.headers,
+          body: { mode: 'raw', raw: r.body, rawLanguage: 'xml' },
+          settings: { schema: { id: schema.id, operation: r.operationKey } },
+          createdBy: req.user!._id,
+          params: [],
+          auth: { type: 'none' },
+          preRequestScript: '',
+          testScript: '',
+          order: 0,
+          comments: [],
+          description: ''
         });
-
-        const location = services?.[serviceName]?.ports?.[portName]?.location || url;
-
-        for (const [operationName, operation] of Object.entries(port as Record<string, any>)) {
-          const methods = (client as any).wsdl.services?.[serviceName]?.ports?.[portName]?.binding?.methods || {};
-          const soapAction = methods[operationName]?.soapAction || '';
-
-          // Generate dummy XML body
-          let xmlBody = `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">\n  <soapenv:Header/>\n  <soapenv:Body>\n    <${operationName}>\n`;
-          if (operation.input) {
-            for (const [paramName, paramType] of Object.entries(operation.input as Record<string, string>)) {
-              xmlBody += `      <${paramName}>?<!-- ${paramType} --></${paramName}>\n`;
-            }
-          }
-          xmlBody += `    </${operationName}>\n  </soapenv:Body>\n</soapenv:Envelope>`;
-
-          await RequestRepository.create({
-            name: operationName,
-            collectionId: collection._id,
-            folderId: portFolder._id,
-            method: 'POST',
-            url: location,
-            headers: [
-              { key: 'Content-Type', value: 'text/xml; charset=utf-8', enabled: true },
-              ...(soapAction ? [{ key: 'SOAPAction', value: `"${soapAction}"`, enabled: true }] : [])
-            ],
-            body: { mode: 'raw', raw: xmlBody, rawLanguage: 'xml' },
-            createdBy: req.user!._id,
-            params: [],
-            auth: { type: 'none' },
-            preRequestScript: '',
-            testScript: '',
-            order: 0,
-            comments: [],
-            description: ''
-          });
-        }
+        requestCount++;
       }
     }
-
-    res.json({ message: 'WSDL Imported Successfully', collectionId: collection._id });
-  } catch (error: any) {
-    // An unreachable, blocked or malformed WSDL is a problem with the URL the
-    // user gave, not a server fault.
-    res.status(400).json({ message: 'Failed to parse WSDL: ' + error.message });
-  } finally {
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+
+  res.json({ message: 'WSDL Imported Successfully', collectionId: collection._id, schemaId: schema.id, requestCount, warnings: plan.warnings });
 });
 
 export default router;

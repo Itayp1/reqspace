@@ -79,7 +79,9 @@ export const requestSettingsSchema = z.object({
   verifySsl: z.boolean().optional(),
   timeout: z.number().int().min(0).max(3600000).optional(),
   encodeUrl: z.boolean().optional(),
-  connection: z.record(z.string(), z.any()).optional()
+  connection: z.record(z.string(), z.any()).optional(),
+  // Link to an imported WSDL (api_schemas row) and the operation inside it; the Validate action reads this.
+  schema: z.object({ id: z.string().max(36), operation: z.string().max(512) }).strict().optional()
 }).strict();
 
 export const createRequestSchema = z.object({

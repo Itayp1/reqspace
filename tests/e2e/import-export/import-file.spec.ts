@@ -448,6 +448,179 @@ paths:
     return ((await res.json()) as unknown[]).length;
   }
 
+  // ── WSDL-IMPORT: bundle import, envelope fixes, stored validation set ──
+  const QUOTE_XSD = `<?xml version="1.0"?>
+  <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:quote" elementFormDefault="qualified">
+    <xs:element name="GetQuote">
+      <xs:complexType><xs:sequence>
+        <xs:element name="symbol" type="xs:string"/>
+        <xs:element name="exchange" minOccurs="0"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="NYSE"/><xs:enumeration value="NASDAQ"/></xs:restriction></xs:simpleType></xs:element>
+      </xs:sequence></xs:complexType>
+    </xs:element>
+    <xs:element name="GetQuoteResponse"><xs:complexType><xs:sequence><xs:element name="price" type="xs:decimal"/></xs:sequence></xs:complexType></xs:element>
+  </xs:schema>`;
+
+  function quoteWsdl(opts: { name?: string; schemaLocation?: string; extraBindings?: string } = {}) {
+    const nameAttr = opts.name === undefined ? ' name="QuoteSvc"' : opts.name ? ` name="${opts.name}"` : '';
+    return `<?xml version="1.0" encoding="UTF-8"?>
+  <wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
+    xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:quote" targetNamespace="urn:quote"${nameAttr}>
+    <wsdl:types><xs:schema targetNamespace="urn:quote:inline"><xs:import namespace="urn:quote" schemaLocation="${opts.schemaLocation ?? 'quote.xsd'}"/></xs:schema></wsdl:types>
+    <wsdl:message name="GetQuoteIn"><wsdl:part name="parameters" element="q:GetQuote"/></wsdl:message>
+    <wsdl:message name="GetQuoteOut"><wsdl:part name="parameters" element="q:GetQuoteResponse"/></wsdl:message>
+    <wsdl:portType name="QuotePT"><wsdl:operation name="GetQuote"><wsdl:input message="q:GetQuoteIn"/><wsdl:output message="q:GetQuoteOut"/></wsdl:operation></wsdl:portType>
+    <wsdl:binding name="QuoteSoap" type="q:QuotePT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+      <wsdl:operation name="GetQuote"><soap:operation soapAction="urn:quote#GetQuote"/><wsdl:input><soap:body use="literal"/></wsdl:input><wsdl:output><soap:body use="literal"/></wsdl:output></wsdl:operation></wsdl:binding>
+    <wsdl:binding name="QuoteSoap12" type="q:QuotePT"><soap12:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+      <wsdl:operation name="GetQuote"><soap12:operation soapAction="urn:quote#GetQuote12"/><wsdl:input><soap12:body use="literal"/></wsdl:input><wsdl:output><soap12:body use="literal"/></wsdl:output></wsdl:operation></wsdl:binding>
+    ${opts.extraBindings ?? ''}
+    <wsdl:service name="QuoteService">
+      <wsdl:port name="QuoteSoap" binding="q:QuoteSoap"><soap:address location="http://example.test/quote11"/></wsdl:port>
+      <wsdl:port name="QuoteSoap12" binding="q:QuoteSoap12"><soap12:address location="http://example.test/quote12"/></wsdl:port>
+    </wsdl:service>
+  </wsdl:definitions>`;
+  }
+
+  const bundle = (wsdlText: string, withXsd = true) => ({
+    main: 'f0',
+    sourceUrl: 'https://svc.example.test/q/quote.wsdl?wsdl&token=SECRET',
+    files: [
+      { id: 'f0', name: 'quote.wsdl', url: 'https://svc.example.test/q/quote.wsdl?wsdl', content: wsdlText },
+      ...(withXsd ? [{ id: 'f1', name: 'quote.xsd', url: 'https://svc.example.test/q/quote.xsd', content: QUOTE_XSD }] : []),
+    ],
+  });
+
+  async function importBundle(u: { ctx: APIRequestContext; wsId: string }, data: object) {
+    return u.ctx.post('/api/import/wsdl', { data: { workspaceId: u.wsId, ...data } });
+  }
+  async function collectionName(u: { ctx: APIRequestContext; wsId: string }, id: string) {
+    const list = (await (await u.ctx.get(`/api/workspaces/${u.wsId}/collections`)).json()) as any[];
+    return list.find((c) => (c.id ?? c._id) === id)?.name;
+  }
+  async function requestsOf(u: { ctx: APIRequestContext }, collectionId: string) {
+    const res = await u.ctx.get(`/api/collections/${collectionId}/requests`);
+    expect(res.status()).toBe(200);
+    return (await res.json()) as any[];
+  }
+
+  test.describe('WSDL-IMPORT - bundle import', () => {
+    test('doc/literal body is the part element QName with its namespace; SOAP 1.1 vs 1.2 envelope and headers; collection named by definitions@name', async () => {
+      const u = await newUser('wsdl_bundle');
+      const res = await importBundle(u, bundle(quoteWsdl()));
+      expect(res.status(), await res.text()).toBe(200);
+      const { collectionId } = await res.json();
+      expect(await collectionName(u, collectionId)).toBe('QuoteSvc');
+
+      const reqs = await requestsOf(u, collectionId);
+      const r11 = reqs.find((r) => r.url === 'http://example.test/quote11')!;
+      const r12 = reqs.find((r) => r.url === 'http://example.test/quote12')!;
+      expect(r11.body.raw).toContain('xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"');
+      expect(r11.body.raw).toMatch(/<(\w+):GetQuote xmlns:\1="urn:quote"/);
+      expect(r11.body.raw).toMatch(/<(\w+):symbol>\?<!--[^>]*string[^>]*--><\/\1:symbol>/);
+      const h11 = Object.fromEntries(r11.headers.map((h: any) => [h.key, h.value]));
+      expect(h11['Content-Type']).toBe('text/xml; charset=utf-8');
+      expect(h11['SOAPAction']).toBe('"urn:quote#GetQuote"');
+
+      expect(r12.body.raw).toContain('xmlns:soapenv="http://www.w3.org/2003/05/soap-envelope"');
+      const h12 = Object.fromEntries(r12.headers.map((h: any) => [h.key, h.value]));
+      expect(h12['Content-Type']).toBe('application/soap+xml; charset=utf-8; action="urn:quote#GetQuote12"');
+      expect(h12['SOAPAction']).toBeUndefined();
+      await u.ctx.dispose();
+    });
+
+    test('collection name falls back to the first service name', async () => {
+      const u = await newUser('wsdl_name');
+      const res = await importBundle(u, bundle(quoteWsdl({ name: '' })));
+      const { collectionId } = await res.json();
+      expect(await collectionName(u, collectionId)).toBe('QuoteService');
+      await u.ctx.dispose();
+    });
+
+    test('the import is stored as a schema the requests link to; list has no content; validation set is ETagged', async () => {
+      const u = await newUser('wsdl_schema');
+      const { collectionId } = await (await importBundle(u, bundle(quoteWsdl()))).json();
+      const list = await (await u.ctx.get(`/api/collections/${collectionId}/schemas`)).json();
+      expect(list).toHaveLength(1);
+      expect(list[0]).toMatchObject({ kind: 'wsdl', name: 'QuoteSvc' });
+      expect(list[0].files).toBeUndefined();
+      expect(list[0].validation).toBeUndefined();
+      expect(list[0].sourceUrl).toBe('https://svc.example.test/q/quote.wsdl?wsdl');
+
+      const reqs = await requestsOf(u, collectionId);
+      const r12 = reqs.find((r) => r.url === 'http://example.test/quote12')!;
+      expect(r12.settings.schema).toEqual({ id: list[0].id, operation: 'QuoteSoap12#GetQuote' });
+
+      const vres = await u.ctx.get(`/api/schemas/${list[0].id}/validation`);
+      expect(vres.status()).toBe(200);
+      expect(vres.headers()['etag']).toBeTruthy();
+      const set = await vres.json();
+      expect(set.root).toBe('root.xsd');
+      expect(Object.keys(set.files).length).toBeGreaterThan(1);
+      expect(set.operations['QuoteSoap12#GetQuote']).toMatchObject({ soapVersion: '1.2', style: 'document', use: 'literal', inputElement: { ns: 'urn:quote', local: 'GetQuote' } });
+      const again = await u.ctx.get(`/api/schemas/${list[0].id}/validation`, { headers: { 'If-None-Match': vres.headers()['etag'] } });
+      expect(again.status()).toBe(304);
+
+      // Deleting the collection removes its schemas.
+      expect((await u.ctx.delete(`/api/collections/${collectionId}`)).status()).toBe(200);
+      expect((await u.ctx.get(`/api/schemas/${list[0].id}/validation`)).status()).toBe(404);
+      await u.ctx.dispose();
+    });
+
+    test('rpc/literal wraps the parts in <ns:op xmlns:ns=soap:body@namespace> with unqualified children; encoded bindings are warned about', async () => {
+      const u = await newUser('wsdl_rpc');
+      const rpc = `<?xml version="1.0"?>
+  <definitions xmlns="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+    xmlns:tns="urn:rpc" targetNamespace="urn:rpc" name="RpcSvc">
+    <message name="AddIn"><part name="a" type="xsd:int"/><part name="b" type="xsd:int"/></message>
+    <message name="AddOut"><part name="sum" type="xsd:int"/></message>
+    <portType name="CalcPT"><operation name="Add"><input message="tns:AddIn"/><output message="tns:AddOut"/></operation></portType>
+    <binding name="CalcLit" type="tns:CalcPT"><soap:binding style="rpc" transport="http://schemas.xmlsoap.org/soap/http"/>
+      <operation name="Add"><soap:operation soapAction="urn:add"/><input><soap:body use="literal" namespace="urn:rpc"/></input><output><soap:body use="literal" namespace="urn:rpc"/></output></operation></binding>
+    <binding name="CalcEnc" type="tns:CalcPT"><soap:binding style="rpc" transport="http://schemas.xmlsoap.org/soap/http"/>
+      <operation name="Add"><soap:operation soapAction="urn:add"/><input><soap:body use="encoded" namespace="urn:rpc" encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"/></input><output><soap:body use="encoded" namespace="urn:rpc"/></output></operation></binding>
+    <service name="Calc"><port name="CalcLitPort" binding="tns:CalcLit"><soap:address location="http://example.test/lit"/></port>
+      <port name="CalcEncPort" binding="tns:CalcEnc"><soap:address location="http://example.test/enc"/></port></service>
+  </definitions>`;
+      const res = await importBundle(u, { main: 'f0', files: [{ id: 'f0', name: 'rpc.wsdl', content: rpc }] });
+      expect(res.status(), await res.text()).toBe(200);
+      const body = await res.json();
+      expect(JSON.stringify(body.warnings)).toMatch(/use=\\?"encoded\\?"/);
+      const reqs = await requestsOf(u, body.collectionId);
+      const lit = reqs.find((r) => r.url === 'http://example.test/lit')!;
+      expect(lit.body.raw).toMatch(/<(\w+):Add xmlns:\1="urn:rpc">/);
+      expect(lit.body.raw).toMatch(/<a>\?/);
+      expect(lit.body.raw).not.toMatch(/<\w+:a>/);
+      await u.ctx.dispose();
+    });
+
+    test('a missing import answers 400 with missingImports; DOCTYPE and WSDL 2.0 are refused with clear messages', async () => {
+      const u = await newUser('wsdl_errors');
+      const before = await collectionCount(u.ctx, u.wsId);
+      const missing = await importBundle(u, bundle(quoteWsdl(), false));
+      expect(missing.status()).toBe(400);
+      expect((await missing.json()).missingImports).toEqual(['quote.xsd']);
+
+      const dtd = await importBundle(u, { main: 'f0', files: [{ id: 'f0', name: 'x.wsdl', content: `<?xml version="1.0"?><!DOCTYPE definitions [<!ENTITY a "b">]>` + quoteWsdl().replace(/^<\?xml[^>]*>/, '') }] });
+      expect(dtd.status()).toBe(400);
+      expect((await dtd.json()).message).toContain('DTDs are not allowed in WSDL/XSD');
+
+      const w2 = await importBundle(u, { main: 'f0', files: [{ id: 'f0', name: 'x.wsdl', content: `<?xml version="1.0"?><description xmlns="http://www.w3.org/ns/wsdl" targetNamespace="urn:x"/>` }] });
+      expect(w2.status()).toBe(400);
+      expect((await w2.json()).message).toContain('WSDL 2.0');
+      expect(await collectionCount(u.ctx, u.wsId)).toBe(before);
+      await u.ctx.dispose();
+    });
+
+    test('an import resolved against the bundle works; one pointing outside the bundle is refused', async () => {
+      const u = await newUser('wsdl_outside');
+      const outside = await importBundle(u, bundle(quoteWsdl({ schemaLocation: 'http://127.0.0.1:1/not-in-bundle.xsd' })));
+      expect(outside.status()).toBe(400);
+      expect(JSON.stringify(await outside.json())).toContain('not-in-bundle.xsd');
+      await u.ctx.dispose();
+    });
+  });
+
   test.describe('SEC10 - WSDL import does not follow external imports', () => {
     test('an xsd:import pointing at an http URL is refused and the URL is never requested', async () => {
       const hitServer = await startHitServer();

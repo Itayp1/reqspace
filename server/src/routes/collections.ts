@@ -3,6 +3,7 @@ import * as schemas from '../schemas/collections.schemas';
 import { Router, Response, NextFunction } from 'express';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { requireWorkspaceRole, getUserWorkspaceRole } from '../middleware/rbac';
+import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
@@ -63,11 +64,11 @@ async function resolveWorkspaceId(kind: ItemKind, id: string): Promise<string | 
   return workspaceId;
 }
 
-function checkPermission(kind: ItemKind, minRole: UserRole) {
+function checkPermission(kind: ItemKind, minRole: UserRole, getId?: (req: AuthRequest) => Promise<string | undefined>) {
   return async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
-      const id = req.params.id || req.params.collectionId;
-      const workspaceId = await resolveWorkspaceId(kind, id);
+      const id = (getId ? await getId(req) : undefined) ?? (getId ? '' : req.params.id || req.params.collectionId);
+      const workspaceId = id ? await resolveWorkspaceId(kind, id) : null;
       if (!workspaceId) return res.status(404).json({ message: 'Item not found' });
       req.params.workspaceId = workspaceId;
       (req as any).resolvedWorkspaceId = workspaceId;
@@ -78,7 +79,7 @@ function checkPermission(kind: ItemKind, minRole: UserRole) {
 
       let effectiveRole: UserRole = wsRole as UserRole;
       if (kind === 'collection') {
-        const collectionId = req.params.id || req.params.collectionId;
+        const collectionId = id;
         const collection = await CollectionRepository.findById(collectionId);
         if (collection && Array.isArray(collection.roles) && collection.roles.length > 0) {
           const colEntry = collection.roles.find((r: any) => String(r.userId) === String(req.user!._id));
@@ -400,6 +401,24 @@ router.get('/requests/:id', checkPermission('request', 'viewer'), async (req: Au
   const updater = request.updatedBy ? await UserRepository.findById(request.updatedBy) : null;
   return res.json(await withCommentAuthors({ ...request, updatedByName: updater?.name }));
 });
+
+// Imported WSDL schemas of a collection (no documents), and the prepared validation set the client validates against.
+router.get('/collections/:id/schemas', checkPermission('collection', 'viewer'), async (req: AuthRequest, res: Response) => {
+  const list = await ApiSchemaRepository.findByCollection(req.params.id);
+  return res.json(list.map(({ _id, ...rest }) => rest));
+});
+
+router.get('/schemas/:id/validation',
+  checkPermission('collection', 'viewer', async (req) => (await ApiSchemaRepository.findById(req.params.id))?.collectionId),
+  async (req: AuthRequest, res: Response) => {
+    const schema = await ApiSchemaRepository.findById(req.params.id);
+    if (!schema) return res.status(404).json({ message: 'Schema not found' });
+    const etag = `"${schema.sha256}"`;
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'private, no-cache');
+    if (req.headers['if-none-match'] === etag) return res.status(304).end();
+    res.type('application/json').send(schema.validation);
+  });
 
 router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermission('request', 'editor'), async (req: AuthRequest, res: Response) => {
   const { name, method, url, params, headers, auth, body, settings, preRequestScript, testScript, description, folderId, order, collectionId } = req.body;

@@ -39,6 +39,8 @@ import { HistoryRepository } from '../repositories/HistoryRepository';
 import { AuditLogRepository } from '../repositories/AuditLogRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
+import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
+import { CascadeRepository } from '../repositories/CascadeRepository';
 
 beforeAll(async () => {
   sq = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
@@ -394,6 +396,37 @@ describe('CollectionRepository (SQL)', () => {
   it('deletes collection', async () => {
     await CollectionRepository.delete(colId);
     expect(await CollectionRepository.findById(colId)).toBeNull();
+  });
+});
+
+describe('ApiSchemaRepository (SQL)', () => {
+  const wsId = uuidv4();
+  const userId = uuidv4();
+  const mk = (collectionId: string) => ApiSchemaRepository.create({
+    collectionId, kind: 'wsdl', name: 'Quote', sourceUrl: 'https://x.test/q.wsdl?wsdl', files: '[]', validation: '{"root":"root.xsd"}', sha256: 'a'.repeat(64), sizeBytes: 2, createdBy: userId,
+  });
+
+  it('creates, reads and lists schemas without their documents', async () => {
+    const col = await CollectionRepository.create({ workspaceId: wsId, name: 'WSDL col', createdBy: userId });
+    const s = await mk(col.id);
+    expect((await ApiSchemaRepository.findById(s.id))!.validation).toBe('{"root":"root.xsd"}');
+    const list = await ApiSchemaRepository.findByCollection(col.id);
+    expect(list).toHaveLength(1);
+    expect((list[0] as any).files).toBeUndefined();
+    await ApiSchemaRepository.delete(s.id);
+    expect(await ApiSchemaRepository.findById(s.id)).toBeNull();
+  });
+
+  it('is removed with its collection and with its workspace', async () => {
+    const c1 = await CollectionRepository.create({ workspaceId: wsId, name: 'c1', createdBy: userId });
+    const c2 = await CollectionRepository.create({ workspaceId: wsId, name: 'c2', createdBy: userId });
+    const s1 = await mk(c1.id);
+    const s2 = await mk(c2.id);
+    await CascadeRepository.deleteCollectionTree(c1.id);
+    expect(await ApiSchemaRepository.findById(s1.id)).toBeNull();
+    expect(await ApiSchemaRepository.findById(s2.id)).not.toBeNull();
+    await CascadeRepository.deleteWorkspaceTree(wsId);
+    expect(await ApiSchemaRepository.findById(s2.id)).toBeNull();
   });
 });
 

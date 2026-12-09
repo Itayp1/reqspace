@@ -245,6 +245,23 @@ export class SqlForkItemHash extends Model {
 // FP ERRORS (client and server faults, reviewed in the admin screen)
 // ──────────────────────────────────────────────────────────────────────────────
 // -------------------------------------------------
+// API SCHEMAS (imported WSDL: original documents + prepared validation set)
+// -------------------------------------------------
+export class SqlApiSchema extends Model {
+  declare id: string;
+  declare collectionId: string;
+  declare kind: string;
+  declare name: string;
+  declare sourceUrl: string | null;
+  declare files: string;
+  declare validation: string;
+  declare sha256: string;
+  declare sizeBytes: number;
+  declare createdBy: string;
+  declare createdAt: Date;
+  declare updatedAt: Date;
+}
+// -------------------------------------------------
 // WORKSPACE INVITES (pending until the invitee next signs in or registers)
 // -------------------------------------------------
 export class SqlWorkspaceInvite extends Model {
@@ -524,6 +541,20 @@ export function initSqlModels() {
     baseHash: { type: DataTypes.STRING(32), allowNull: false },
   }, { sequelize: sq, tableName: 'fork_item_hashes', timestamps: false, createdAt: false, updatedAt: false,
     indexes: [{ fields: ['forkId'] }, { fields: ['itemId'] }, { fields: ['forkId', 'sourceItemId'], unique: true, name: 'uniq_fork_item_hashes_fork_source' }] });
+
+  SqlApiSchema.init({
+    id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
+    collectionId: { type: DataTypes.STRING(36), allowNull: false },
+    kind: { type: DataTypes.STRING(16), allowNull: false },
+    name: { type: DataTypes.STRING(255), allowNull: false },
+    sourceUrl: { type: DataTypes.TEXT, allowNull: true },
+    files: { type: DataTypes.TEXT('long'), allowNull: false },
+    validation: { type: DataTypes.TEXT('long'), allowNull: false },
+    sha256: { type: DataTypes.STRING(64), allowNull: false },
+    sizeBytes: { type: DataTypes.INTEGER, allowNull: false },
+    createdBy: { type: DataTypes.STRING(36), allowNull: false },
+  }, { sequelize: sq, tableName: 'api_schemas', timestamps: true,
+    indexes: [{ fields: ['collectionId'], name: 'api_schemas_collection_id' }] });
 
   SqlFpError.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },

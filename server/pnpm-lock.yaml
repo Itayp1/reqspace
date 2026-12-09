@@ -25,6 +25,9 @@ importers:
       '@socket.io/redis-adapter':
         specifier: ^8.3.0
         version: 8.3.0(socket.io-adapter@2.5.8)
+      '@xmldom/xmldom':
+        specifier: 0.8.15
+        version: 0.8.15
       bcryptjs:
         specifier: ^2.4.3
         version: 2.4.3
