@@ -809,6 +809,101 @@ describe('SystemConfigRepository (SQL)', () => {
   });
 });
 
+describe('admin recovery CLI (ADMIN-CLI)', () => {
+  const { runAdminRecovery } = require('../cli/admin');
+  const bcrypt = require('bcryptjs');
+  const { SqlSystemConfig, SqlAuditLog } = require('../db/sql-models');
+  beforeAll(async () => { await SystemConfigRepository.ensure(); });
+
+  /** Scripted operator: `answers` feed ask(), `secrets` feed askHidden(); everything printed is kept in `out`. */
+  function operator(answers: string[], secrets: string[]) {
+    const out: string[] = [];
+    return {
+      out,
+      io: {
+        ask: async (q: string) => { out.push(q); return answers.shift() ?? ''; },
+        askHidden: async (q: string) => { out.push(q); return secrets.shift() ?? ''; },
+        log: (l: string) => { out.push(l); },
+      },
+    };
+  }
+
+  it('creates a new super admin with a personal workspace and an audit entry', async () => {
+    const { io, out } = operator(['New.Admin@Example.com', ''], ['correct-horse-1', 'correct-horse-1']);
+    expect(await runAdminRecovery(io)).toBe(0);
+    const u = await UserRepository.findByEmail('new.admin@example.com');
+    expect(u).toMatchObject({ name: 'new.admin', authType: 'password', isSuperAdmin: true, status: 'active', mustChangePassword: false });
+    expect(await bcrypt.compare('correct-horse-1', u!.passwordHash!)).toBe(true);
+    expect(await WorkspaceRepository.findPersonalForUser(u!.id)).not.toBeNull();
+    const audit = await SqlAuditLog.findOne({ where: { userId: u!.id, action: 'admin.cli_recovery' } });
+    expect(JSON.parse(audit.details)).toMatchObject({ email: 'new.admin@example.com', result: 'created' });
+    expect(audit.details).not.toContain('correct-horse-1');
+    expect(audit.details).not.toContain(u!.passwordHash!);
+    expect(out.join('\n')).toMatch(/within 30 seconds/);
+  });
+
+  it('promotes an existing SSO user, sets the password and bumps tokenVersion', async () => {
+    const sso = await UserRepository.create({ name: 'Sso Person', email: 'sso.person@example.com', authType: 'sso', isSuperAdmin: false, status: 'suspended', mustChangePassword: true });
+    const { io, out } = operator(['sso.person@example.com', 'y'], ['another-pass-22', 'another-pass-22']);
+    expect(await runAdminRecovery(io)).toBe(0);
+    expect(out.join('\n')).toMatch(/exists \(not admin, suspended, sign-in: sso\)/);
+    const u = await UserRepository.findById(sso.id);
+    expect(u).toMatchObject({ authType: 'password', isSuperAdmin: true, status: 'active', mustChangePassword: false, tokenVersion: sso.tokenVersion + 1 });
+    expect(await bcrypt.compare('another-pass-22', u!.passwordHash!)).toBe(true);
+    const audit = await SqlAuditLog.findOne({ where: { userId: sso.id, action: 'admin.cli_recovery' } });
+    expect(JSON.parse(audit.details).result).toBe('updated');
+  });
+
+  it('three mismatching password pairs abort with exit 2 and write nothing', async () => {
+    const before = await UserRepository.create({ name: 'Keep', email: 'keep@example.com', passwordHash: 'old-hash', authType: 'password', isSuperAdmin: false });
+    const { io } = operator(['keep@example.com', 'y'], ['aaaaaaaa1', 'bbbbbbbb1', 'aaaaaaaa2', 'bbbbbbbb2', 'aaaaaaaa3', 'bbbbbbbb3']);
+    expect(await runAdminRecovery(io)).toBe(2);
+    expect(await UserRepository.findById(before.id)).toMatchObject({ passwordHash: 'old-hash', isSuperAdmin: false, tokenVersion: before.tokenVersion });
+    expect(await SqlAuditLog.count({ where: { userId: before.id, action: 'admin.cli_recovery' } })).toBe(0);
+  });
+
+  it('answering no to the promotion changes nothing (exit 2)', async () => {
+    const { io } = operator(['keep@example.com', 'n'], []);
+    expect(await runAdminRecovery(io)).toBe(2);
+    expect((await UserRepository.findByEmail('keep@example.com'))!.isSuperAdmin).toBe(false);
+  });
+
+  it('rejects a malformed email for a new account and a password shorter than 8 characters', async () => {
+    expect(await runAdminRecovery(operator(['not-an-email'], []).io)).toBe(2);
+    expect(await UserRepository.findByEmail('not-an-email')).toBeNull();
+    const short = operator(['short@example.com', ''], ['1234567', '1234567', '1234567', '1234567', '1234567', '1234567']);
+    expect(await runAdminRecovery(short.io)).toBe(2);
+    expect(await UserRepository.findByEmail('short@example.com')).toBeNull();
+  });
+
+  it('turns admin password sign-in back on and leaves every other auth field untouched', async () => {
+    const row = await SqlSystemConfig.findOne();
+    const auth = JSON.parse(row.auth);
+    auth.disableAdminLogin = true;
+    auth.googleOAuth = { enabled: true, clientId: 'cid', clientSecret: 'enc:v1:sealed-blob' };
+    row.auth = JSON.stringify(auth);
+    await row.save();
+    const { io, out } = operator(['new.admin@example.com', 'y', 'y'], ['final-pass-333', 'final-pass-333']);
+    expect(await runAdminRecovery(io)).toBe(0);
+    expect(out.join('\n')).toMatch(/Admin password sign-in is turned off \(SSO only\)\. Turn it back on\? \(Y\/n\)/);
+    const after = JSON.parse((await SqlSystemConfig.findOne()).auth);
+    expect(after).toEqual({ ...auth, disableAdminLogin: false });
+    expect(after.googleOAuth.clientSecret).toBe('enc:v1:sealed-blob');
+  });
+
+  it('non-interactive mode: --email, password and --yes, no questions asked', async () => {
+    const row = await SqlSystemConfig.findOne();
+    row.auth = JSON.stringify({ ...JSON.parse(row.auth), disableAdminLogin: true });
+    await row.save();
+    const { io, out } = operator([], []);
+    expect(await runAdminRecovery(io, { email: 'auto@example.com', password: 'automated-pass-1', yes: true })).toBe(0);
+    const u = await UserRepository.findByEmail('auto@example.com');
+    expect(u).toMatchObject({ isSuperAdmin: true, authType: 'password' });
+    expect(JSON.parse((await SqlSystemConfig.findOne()).auth).disableAdminLogin).toBe(false);
+    expect(out.join('\n')).not.toContain('automated-pass-1');
+  });
+});
+
 describe('AccessTokenRepository (SQL)', () => {
   const owner = uuidv4();
 

@@ -435,6 +435,23 @@ the admin form. Treat this like any other write to a production database —
 credentials belong in gitignored files or a secrets manager, never inline in
 a script or committed anywhere.
 
+## 🆘 Locked out? Recover admin access
+
+If SSO stops working and nobody remembers an admin password, open a shell next to the server and run the recovery command. It asks for an email and a new password (hidden), makes that account a super admin that signs in with email and password, signs out its old sessions, and offers to turn admin password sign-in back on if Settings had switched it off. It runs no migrations, so start the server once before using it.
+
+```bash
+# Docker
+docker exec -it reqspace node dist/cli/admin.js
+
+# Kubernetes
+kubectl exec -it deploy/reqspace -- node dist/cli/admin.js
+
+# From a source checkout
+pnpm --dir server run admin
+```
+
+It prints which database it is connected to (never the password). The change takes effect within 30 seconds and is written to the audit log as `admin.cli_recovery`. For scripts, pass `--email you@example.com --yes` with the password in the `REQSPACE_ADMIN_PASSWORD` environment variable (or `--password-stdin`); the password is never accepted as an argument. Exit codes: 0 done, 1 error, 2 bad input or you answered no.
+
 ## 📚 Project docs
 
 Maintainer material that used to live in this README:
