@@ -909,6 +909,111 @@ ${body}
       await u.ctx.dispose();
     });
 
+    // ── the Import dialog itself: the browser fetches (URL) or the user adds (upload / paste) every level ──
+    const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+    const utf16 = (text: string) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text.replace(/encoding="UTF-8"/, 'encoding="UTF-16"'), 'utf16le')]);
+    /** Serves `site` (absolute URL -> body) and records every GET; a missing entry is a 404, `'hang'` never answers. */
+    async function serve(page: Page, site: Record<string, string | Buffer | 'hang'>) {
+      const hits: string[] = [];
+      await page.route(/https:\/\/(deep|other)\.example\.test\//, async (route) => {
+        if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+        const url = route.request().url();
+        hits.push(url);
+        const body = site[url];
+        if (body === 'hang') return; // never fulfilled
+        if (body === undefined) return route.fulfill({ status: 404, headers: CORS, body: 'not found' });
+        return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'text/xml' }, body });
+      });
+      return hits;
+    }
+    async function openWsdl(page: Page, prefix: string) {
+      await registerUser(page, prefix);
+      await page.getByTestId('import-btn').click();
+      await page.getByTestId('import-tab-wsdl').click();
+    }
+    const DEEP_SITE = {
+      'https://deep.example.test/svc/main.wsdl?wsdl': '﻿' + dwsdl({ types: IMPORT_A('xsd/a.xsd?v=1') }),
+      'https://deep.example.test/svc/xsd/a.xsd?v=1': A_XSD('../common/b.xsd'),
+      'https://deep.example.test/svc/common/b.xsd': B_XSD('./c.xsd', 'https://other.example.test/d.xsd'),
+      'https://deep.example.test/svc/common/c.xsd': C_XSD,
+      'https://other.example.test/d.xsd': D_XSD,
+    };
+
+    test('URL import fetches every level in the browser (?query, ./, ../, BOM, another host) and the set validates', async ({ page }) => {
+      const hits = await serve(page, DEEP_SITE);
+      await openWsdl(page, 'wsdl_deep_url');
+      await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/svc/main.wsdl?wsdl');
+      await page.getByTestId('import-submit').click();
+      await expectToast(page, 'success', 'Imported “Deep”: 1 request');
+      expect(hits.filter((h) => !h.includes('main.wsdl')).sort()).toEqual(Object.keys(DEEP_SITE).filter((k) => !k.includes('main.wsdl')).sort());
+    });
+
+    test('URL import: an XSD two levels down that answers 404 names that file', async ({ page }) => {
+      await serve(page, { ...DEEP_SITE, 'https://deep.example.test/svc/common/c.xsd': undefined as unknown as string });
+      await openWsdl(page, 'wsdl_deep_404');
+      await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/svc/main.wsdl?wsdl');
+      await page.getByTestId('import-submit').click();
+      await expect(page.getByTestId('import-error')).toContainText('https://deep.example.test/svc/common/c.xsd');
+      await expect(page.getByTestId('import-error')).toContainText('404');
+    });
+
+    // WSDL-FETCH-ERR: a deep XSD that cannot be fetched (CORS, DNS, refused) failed the import with a bare
+    // "Failed to fetch" that did not say which of the files it was; one that never answered spun forever.
+    test('URL import: a deep XSD that cannot be fetched, or never answers, is named in the error', async ({ page }) => {
+      test.setTimeout(90_000);
+      await serve(page, { ...DEEP_SITE, 'https://other.example.test/d.xsd': 'hang' });
+      await page.route('https://deep.example.test/svc/common/c.xsd', (route) => route.abort('connectionrefused'));
+      await openWsdl(page, 'wsdl_deep_neterr');
+      await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/svc/main.wsdl?wsdl');
+      await page.getByTestId('import-submit').click();
+      await expect(page.getByTestId('import-error')).toContainText('https://deep.example.test/svc/common/c.xsd');
+
+      await page.unroute('https://deep.example.test/svc/common/c.xsd');
+      await page.getByTestId('import-submit').click();
+      await expect(page.getByTestId('import-error')).toContainText(/https:\/\/other\.example\.test\/d\.xsd.*timed out/, { timeout: 45_000 });
+      await expect(page.getByTestId('import-submit')).toBeEnabled();
+    });
+
+    test('upload: the missing list grows level by level as files are added, then the import works', async ({ page }) => {
+      await openWsdl(page, 'wsdl_deep_partial');
+      await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl({ types: IMPORT_A('xsd/a.xsd') })) });
+      const items = page.getByTestId('import-wsdl-missing-item');
+      await expect(items).toHaveCount(1);
+      await page.getByTestId('import-wsdl-add-files').setInputFiles([{ name: 'a.xsd', mimeType: 'text/xml', buffer: Buffer.from(A_XSD('../common/b.xsd')) }]);
+      await expect(items).toHaveCount(2);
+      await expect(items.nth(0)).toContainText('Added');
+      await expect(items.nth(1)).toContainText('../common/b.xsd');
+      await expect(items.nth(1)).toContainText('Missing');
+      await page.getByTestId('import-wsdl-add-files').setInputFiles([
+        { name: 'b.xsd', mimeType: 'text/xml', buffer: Buffer.from(B_XSD('./c.xsd', 'sub/d.xsd')) },
+        { name: 'c.xsd', mimeType: 'text/xml', buffer: Buffer.from(C_XSD) },
+      ]);
+      await expect(items).toHaveCount(4);
+      await expect(items.nth(3)).toContainText('sub/d.xsd');
+      await expect(items.filter({ hasText: 'Missing' })).toHaveCount(1);
+      // importing with a level still missing names it
+      await page.getByTestId('import-submit').click();
+      await expect(page.getByTestId('import-error')).toContainText('sub/d.xsd');
+      await page.getByTestId('import-wsdl-add-files').setInputFiles([{ name: 'd.xsd', mimeType: 'text/xml', buffer: Buffer.from(D_XSD) }]);
+      await expect(items.filter({ hasText: 'Missing' })).toHaveCount(0);
+      await page.getByTestId('import-submit').click();
+      await expectToast(page, 'success', 'Imported “Deep”');
+    });
+
+    test('paste: a pasted WSDL with a relative chain asks for the files and imports once they are added', async ({ page }) => {
+      await openWsdl(page, 'wsdl_deep_paste');
+      await page.getByTestId('import-wsdl-text').fill(dwsdl({ types: IMPORT_A('a.xsd') }));
+      await expect(page.getByTestId('import-wsdl-missing-item')).toHaveCount(1);
+      await page.getByTestId('import-wsdl-add-files').setInputFiles([
+        { name: 'a.xsd', mimeType: 'text/xml', buffer: Buffer.from(A_XSD('b.xsd')) },
+        { name: 'b.xsd', mimeType: 'text/xml', buffer: Buffer.from(B_XSD('c.xsd')) },
+        { name: 'c.xsd', mimeType: 'text/xml', buffer: Buffer.from(C_XSD) },
+      ]);
+      await expect(page.getByTestId('import-wsdl-missing-item').filter({ hasText: 'Added' })).toHaveCount(3);
+      await page.getByTestId('import-submit').click();
+      await expectToast(page, 'success', 'Imported “Deep”');
+    });
+
     // WSDL-COLLIDE: uploaded files are matched by file name only, so v1/types.xsd and v2/types.xsd both resolved to the
     // one types.xsd the user added; the soap library crashed with "Cannot read properties of undefined".
     test('upload: two different imports matched to one same-named file give a clear 400', async () => {

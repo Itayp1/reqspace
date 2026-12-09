@@ -7,6 +7,7 @@ export interface BundleFile { id: string; name: string; url?: string; content: s
 
 export const MAX_BUNDLE_FILES = 50;
 export const MAX_BUNDLE_BYTES = 4 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 20000;
 
 const WSDL_NS = 'http://schemas.xmlsoap.org/wsdl/';
 const XSD_NS = 'http://www.w3.org/2001/XMLSchema';
@@ -51,7 +52,14 @@ export function planWsdlBundle(main: { content: string; url?: string }, extras: 
 async function defaultFetchText(url: string): Promise<string> {
   // From the user's own machine (not the server) so internal hosts work and the server is not a request relay.
   const { getTransport, normalizeRequestUrl } = await import('../transport');
-  const r = await getTransport().send({ method: 'GET', url: normalizeRequestUrl(url) });
+  // A file that cannot be fetched or never answers is named, so the user knows which of the imports it was.
+  let r;
+  try {
+    r = await getTransport().send({ method: 'GET', url: normalizeRequestUrl(url), timeout: FETCH_TIMEOUT_MS });
+  } catch (e) {
+    const m = (e as Error)?.message || 'network error';
+    throw new Error(`Could not load ${url} (${/timed out/i.test(m) ? `timed out after ${FETCH_TIMEOUT_MS / 1000} s` : m})`);
+  }
   if (r.status < 200 || r.status >= 300 || !r.body || r.isBase64) throw new Error(`Could not load ${url} (HTTP ${r.status})`);
   return r.body;
 }
