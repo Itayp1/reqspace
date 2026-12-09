@@ -1,3 +1,4 @@
+import { loopbackServer } from './setupEnv';
 import request from 'supertest';
 import { app, _setDbStatusForTest } from '../index';
 import { SqlUser, SqlWorkspace, SqlCollection, initSqlModels } from '../db/sql-models';
@@ -7,6 +8,8 @@ import { getJwtSecret } from '../utils/secrets';
 import { sign } from 'jsonwebtoken';
 
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
+
+const server = loopbackServer(app);
 
 describe('FEAT-5.1 Collection-level RBAC', () => {
   let editorUser: any;
@@ -60,7 +63,7 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
   });
 
   it('gets 403 on narrowed collection when trying to edit', async () => {
-    const res = await request(app)
+    const res = await request(server)
       .put(`/api/collections/${collNarrowed.id}`)
       .set('Cookie', `token=${token}`)
       .send({ name: 'Renamed' });
@@ -70,7 +73,7 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
   });
 
   it('gets 200 on normal collection when trying to edit', async () => {
-    const res = await request(app)
+    const res = await request(server)
       .put(`/api/collections/${collNormal.id}`)
       .set('Cookie', `token=${token}`)
       .send({ name: 'Renamed Normal' });
@@ -90,7 +93,7 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       }
       return [];
     };
-    const api = (method: 'put' | 'post' | 'delete', url: string) => (request(app) as any)[method](url).set('Cookie', `token=${token}`);
+    const api = (method: 'put' | 'post' | 'delete', url: string) => (request(server) as any)[method](url).set('Cookie', `token=${token}`);
 
     it('logs collection rename and a variables/auth change by field name only', async () => {
       const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Audited', createdBy: editorUser.id, roles: '[]' });

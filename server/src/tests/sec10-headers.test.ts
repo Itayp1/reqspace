@@ -1,5 +1,9 @@
+import http from 'http';
+import { loopbackServer } from './setupEnv';
 import request from 'supertest';
 import { app } from '../index';
+
+const server = loopbackServer(app);
 
 // The DB is not connected in jest, so 503 answers are recorded as fperrors; keep that write away from the real model.
 jest.mock('../db/sql-models', () => {
@@ -12,7 +16,7 @@ jest.mock('../db/sql-models', () => {
 // tightened — the point is that a real policy exists at all.
 describe('SEC-10: CSP and HSTS headers', () => {
   it('sends a Content-Security-Policy that is not just default-src', async () => {
-    const res = await request(app).get('/api/health');
+    const res = await request(server).get('/api/health');
     const csp = res.headers['content-security-policy'];
     expect(csp).toBeDefined();
     expect(csp).toContain("default-src 'self'");
@@ -26,7 +30,7 @@ describe('SEC-10: CSP and HSTS headers', () => {
     const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m: RegExpMatchArray) => m[1]);
     expect(inline).toHaveLength(1);
     const hash = `'sha256-${crypto.createHash('sha256').update(inline[0]).digest('base64')}'`;
-    const csp = (await request(app).get('/api/health')).headers['content-security-policy'];
+    const csp = (await request(server).get('/api/health')).headers['content-security-policy'];
     const scriptSrc = csp.split(';').map((d: string) => d.trim()).find((d: string) => d.startsWith('script-src'));
     expect(scriptSrc).toContain(hash);
     expect(scriptSrc).not.toContain("'unsafe-inline'");
@@ -38,7 +42,7 @@ describe('SEC-10: CSP and HSTS headers', () => {
     // whatever this jest process actually booted as — it can't flip it
     // per-test the way a live server restarted per-deployment would.
     const isProd = process.env.NODE_ENV === 'production';
-    const res = await request(app).get('/api/health');
+    const res = await request(server).get('/api/health');
     if (isProd) {
       expect(res.headers['strict-transport-security']).toContain('max-age=31536000');
     } else {
@@ -50,7 +54,7 @@ describe('SEC-10: CSP and HSTS headers', () => {
 // SEO: robots.txt must be a real text file (not the SPA's index.html) and the entry page needs its basic meta tags.
 describe('SEO: robots.txt and index.html meta', () => {
   it('serves /robots.txt as text/plain, blocking the API and private routes', async () => {
-    const res = await request(app).get('/robots.txt');
+    const res = await request(server).get('/robots.txt');
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toContain('text/plain');
     expect(res.text).toContain('User-agent: *');
@@ -60,7 +64,7 @@ describe('SEO: robots.txt and index.html meta', () => {
   });
 
   it('does not answer /sitemap.xml with the SPA index.html', async () => {
-    const res = await request(app).get('/sitemap.xml');
+    const res = await request(server).get('/sitemap.xml');
     expect(res.status).toBe(404);
   });
 
@@ -80,8 +84,8 @@ describe('SEC-L4: access log redacts credentials in the URL', () => {
     const lines: string[] = [];
     const spy = jest.spyOn(process.stdout, 'write').mockImplementation(((chunk: any) => { lines.push(String(chunk)); return true; }) as any);
     try {
-      await request(app).get('/api/invite-links/INVITE-TOKEN-SECRET-123');
-      await request(app).get('/api/auth/register/verify?token=SIGNUP-JWT-SECRET-456&x=1');
+      await request(server).get('/api/invite-links/INVITE-TOKEN-SECRET-123');
+      await request(server).get('/api/auth/register/verify?token=SIGNUP-JWT-SECRET-456&x=1');
     } finally {
       spy.mockRestore();
     }
@@ -96,23 +100,29 @@ describe('SEC-L4: access log redacts credentials in the URL', () => {
 // request every asset over https, which a plain-HTTP server cannot answer (blank page).
 describe('HTTP-BLANK: HTTPS-only headers follow the request scheme in production', () => {
   let prodApp: any;
+  let prodServer: http.Server;
   const prev = process.env.NODE_ENV;
-  beforeAll(() => {
+  beforeAll(async () => {
     jest.resetModules();
     process.env.NODE_ENV = 'production';
     prodApp = require('../index').app;
+    prodServer = http.createServer(prodApp);
+    await new Promise<void>(resolve => prodServer.listen(0, '127.0.0.1', resolve));
   });
-  afterAll(() => { process.env.NODE_ENV = prev; });
+  afterAll(async () => {
+    process.env.NODE_ENV = prev;
+    await new Promise(resolve => prodServer.close(resolve));
+  });
 
   it('sends no upgrade-insecure-requests and no HSTS on a plain-HTTP request', async () => {
-    const res = await request(prodApp).get('/api/health').set('Host', '192.168.1.20:3005');
+    const res = await request(prodServer).get('/api/health').set('Host', '192.168.1.20:3005');
     expect(res.headers['content-security-policy']).toContain("default-src 'self'");
     expect(res.headers['content-security-policy']).not.toContain('upgrade-insecure-requests');
     expect(res.headers['strict-transport-security']).toBeUndefined();
   });
 
   it('still sends both when the request arrived over HTTPS (X-Forwarded-Proto)', async () => {
-    const res = await request(prodApp).get('/api/health').set('X-Forwarded-Proto', 'https');
+    const res = await request(prodServer).get('/api/health').set('X-Forwarded-Proto', 'https');
     expect(res.headers['content-security-policy']).toContain('upgrade-insecure-requests');
     expect(res.headers['strict-transport-security']).toContain('max-age=31536000');
   });

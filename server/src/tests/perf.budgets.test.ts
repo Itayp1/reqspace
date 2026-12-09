@@ -1,3 +1,4 @@
+import { loopbackServer } from './setupEnv';
 import request from 'supertest';
 import { app, _setDbStatusForTest } from '../index';
 import { SqlUser, SqlWorkspace, SqlCollection, SqlRequest, SqlHistory, initSqlModels } from '../db/sql-models';
@@ -7,6 +8,8 @@ import { sign } from 'jsonwebtoken';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { v4 as uuidv4 } from 'uuid';
 import bcrypt from 'bcryptjs';
+
+const server = loopbackServer(app);
 
 describe('TEST-6 Perf Budgets', () => {
   let token: string;
@@ -147,7 +150,7 @@ describe('TEST-6 Perf Budgets', () => {
   });
 
   it('lists workspaces within budget', async () => {
-    const res = await request(app)
+    const res = await request(server)
       .get(`/api/workspaces`)
       .set('Cookie', `token=${token}`);
     
@@ -158,7 +161,7 @@ describe('TEST-6 Perf Budgets', () => {
   });
 
   it('opens workspace (loads tree) within budget', async () => {
-    const res = await request(app)
+    const res = await request(server)
       .get(`/api/workspaces/${workspaceId}/tree`)
       .set('Cookie', `token=${token}`);
     
@@ -180,7 +183,7 @@ describe('TEST-6 Perf Budgets', () => {
     const parse = jest.spyOn(JSON, 'parse');
     let res;
     try {
-      res = await request(app).get(`/api/workspaces/${workspaceId}/tree?full=1`).set('Cookie', `token=${token}`);
+      res = await request(server).get(`/api/workspaces/${workspaceId}/tree?full=1`).set('Cookie', `token=${token}`);
       const mine = parse.mock.calls.length;
       expect(mine).toBeLessThan(100); // was 6+ parses per request row (over 100 rows here)
     } finally { parse.mockRestore(); }
@@ -189,7 +192,7 @@ describe('TEST-6 Perf Budgets', () => {
     expect(JSON.parse(res.text).requests.find((r: any) => r.name === 'With auth').auth.bearer.token).toBe('tok-secret');
     expect((await SqlRequest.findOne({ where: { name: 'With auth' }, raw: true }) as any).auth).toContain('v1.gcm.');
     const etag = res.headers.etag;
-    expect((await request(app).get(`/api/workspaces/${workspaceId}/tree?full=1`).set('Cookie', `token=${token}`).set('If-None-Match', etag)).status).toBe(304);
+    expect((await request(server).get(`/api/workspaces/${workspaceId}/tree?full=1`).set('Cookie', `token=${token}`).set('If-None-Match', etag)).status).toBe(304);
     delete process.env.CERT_ENCRYPTION_KEY;
   });
 
@@ -198,7 +201,7 @@ describe('TEST-6 Perf Budgets', () => {
     const sqls: string[] = [];
     (sq as any).options.logging = (m: string) => { sqls.push(String(m)); };
     let res;
-    try { res = await request(app).get('/api/admin/workspaces?limit=50').set('Cookie', `token=${token}`); } finally { (sq as any).options.logging = (_m: any) => { queryCount++; }; }
+    try { res = await request(server).get('/api/admin/workspaces?limit=50').set('Cookie', `token=${token}`); } finally { (sq as any).options.logging = (_m: any) => { queryCount++; }; }
     expect(res.status).toBe(200);
     const ws0 = res.body.workspaces.find((w: any) => w._id === workspaceId);
     const cols = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id'], raw: true }) as any[];
@@ -217,7 +220,7 @@ describe('TEST-6 Perf Budgets', () => {
     const ghost = uuidv4();
     await SqlWorkspaceMember.create({ workspaceId, userId: ghost, role: 'viewer', joinedAt: new Date() } as any);
     queryCount = 0;
-    const res = await request(app).get(`/api/workspaces/${workspaceId}`).set('Cookie', `token=${token}`);
+    const res = await request(server).get(`/api/workspaces/${workspaceId}`).set('Cookie', `token=${token}`);
     expect(res.status).toBe(200);
     expect(res.body.members.length).toBe(users.length + 1);
     expect(res.body.members.find((m: any) => m.userId?.email === 'user1@example.com').userId).toEqual(expect.objectContaining({ name: 'User 1' }));
@@ -227,7 +230,7 @@ describe('TEST-6 Perf Budgets', () => {
   });
 
   it('lists history within budget', async () => {
-    const res = await request(app)
+    const res = await request(server)
       .get(`/api/workspaces/${workspaceId}/history`)
       .set('Cookie', `token=${token}`);
     
