@@ -215,7 +215,11 @@ function afterUserDeleted(userId: string, adminId: string, result: UserDeletionR
   // Collection/folder/request -> workspace lookups of the deleted workspaces.
   if (result.deleted.length) invalidateCache({ cache: 'workspaceId', op: 'clear' });
   disconnectUserSockets(userId);
-  for (const w of result.deleted) emitToWorkspace(w._id, 'workspace:deleted', { workspaceId: w._id, name: w.name });
+  for (const w of result.deleted) {
+    emitToWorkspace(w._id, 'workspace:deleted', { workspaceId: w._id, name: w.name });
+    // The admin's other tabs list public workspaces without being in their room.
+    emitToUser(adminId, 'workspace:deleted', { workspaceId: w._id, name: w.name });
+  }
   for (const w of result.transferred) emitToUser(adminId, 'workspace:added', { workspaceId: w._id });
   for (const w of result.handedOver) {
     emitToUser(w.newOwnerId, 'workspace:added', { workspaceId: w._id });

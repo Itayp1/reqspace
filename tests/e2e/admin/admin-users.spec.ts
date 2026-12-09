@@ -121,6 +121,49 @@ test('deleting a user with content asks what to do with each workspace', async (
   expect((await admin.get(`/api/workspaces/${ids[`Drop ${tag}`]}`)).status()).toBe(404);
 });
 
+test('[USER-DEL-WS-STALE] deleting a user drops their public workspace from open workspace lists without a reload', async ({ page, context }) => {
+  const tag = `stale${Date.now()}`;
+  const name = `Owner ${tag}`;
+  const email = `${tag}@example.com`;
+  const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.0.12' } });
+  expect((await registerApi(ctx, { name, email, password: 'password123' })).status()).toBe(201);
+  const wsId = (await (await ctx.post('/api/workspaces', { data: { name: `Pub ${tag}`, isPublic: true } })).json())._id;
+  await ctx.dispose();
+
+  // A second admin tab, parked in the app with the workspace list loaded.
+  await loginAdminUi(page);
+  // The desktop shell has one window and cannot open a second page; the same-tab checks still run there.
+  const other = process.env.REQSPACE_TARGET === 'electron' ? null : await context.newPage();
+  if (other) {
+    await other.goto('/');
+    await expect(other.getByTestId('workspace-select')).toBeVisible();
+    await other.getByTestId('workspace-select').click();
+    await expect(other.getByTestId(`workspace-option-${wsId}`)).toBeVisible();
+    await other.keyboard.press('Escape');
+  }
+
+  await page.getByTestId('admin-dashboard-link').click();
+  await page.getByTestId('admin-tab-users').click();
+  await page.getByTestId('admin-user-search').fill(email);
+  await page.getByTestId('admin-user-search-btn').click();
+  await page.getByTestId(`user-delete-${name}`).click();
+  await page.getByTestId('confirm-btn').click();
+  await expectToast(page, 'success', 'User deleted');
+
+  // Same tab: back in the app the picker no longer offers it.
+  await page.getByTestId('admin-close').click();
+  await page.getByTestId('workspace-select').click();
+  await expect(page.getByTestId('workspace-search')).toBeVisible();
+  await expect(page.getByTestId(`workspace-option-${wsId}`)).toHaveCount(0);
+
+  // Other tab: no reload.
+  if (other) {
+    await other.getByTestId('workspace-select').click();
+    await expect(other.getByTestId('workspace-search')).toBeVisible();
+    await expect(other.getByTestId(`workspace-option-${wsId}`)).toHaveCount(0);
+  }
+});
+
 test('[Q7.7] concurrent /api/admin/users reads never answer 5xx (SQLITE_BUSY)', async () => {
   const admin = await apiAsAdmin();
   const rs = await Promise.all(Array.from({ length: 40 }, () => admin.get('/api/admin/users')));
