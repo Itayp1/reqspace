@@ -28,7 +28,7 @@ export interface ShareLinkInfo {
   workspaceName?: string | null;
 }
 
-const btn = 'text-sm text-text-muted hover:text-text px-2 py-1 pointer-coarse:min-h-11 pointer-coarse:px-3 rounded focus-visible:ring-2 focus-visible:ring-primary';
+const btn = 'whitespace-nowrap text-sm text-text-muted hover:text-text px-2 py-1 pointer-coarse:min-h-11 pointer-coarse:px-3 rounded focus-visible:ring-2 focus-visible:ring-primary';
 
 /** A link's path is not a secret by itself; the code is. Copy puts the full URL on the clipboard. */
 function useNarrow() {
@@ -124,16 +124,16 @@ export function ShareLinksTable({ links, prefix, onChanged, showCollection }: { 
     );
   }
   return (
-    <div className="border border-border rounded overflow-hidden">
-      <table data-testid={`${prefix}-table`} className="w-full text-sm text-left">
+    <div className="border border-border rounded overflow-x-auto">
+      <table data-testid={`${prefix}-table`} className="w-full table-fixed text-sm text-left">
         <thead className="bg-surface border-b border-border">
-          <tr><th className="p-2">{showCollection ? 'Collection' : 'Link'}</th><th className="p-2">Expires</th><th className="p-2">Values</th><th className="p-2">Opened</th><th className="p-2">Status</th><th className="p-2"><span className="sr-only">Actions</span></th></tr>
+          <tr><th className="p-2 w-[20%]">{showCollection ? 'Collection' : 'Link'}</th><th className="p-2 w-[17%]">Expires</th><th className="p-2 w-[16%]">Values</th><th className="p-2 w-[8%]">Opened</th><th className="p-2 w-[12%]">Status</th><th className="p-2 w-[27%]"><span className="sr-only">Actions</span></th></tr>
         </thead>
         <tbody>
           {links.map(l => (
             <tr key={l.shortId} data-testid={`${prefix}-row`} className="border-b border-border last:border-0 hover:bg-surface align-top">
               <td className="p-2 min-w-0 max-w-[180px] truncate" title={title(l)}>{title(l)}{l.label && showCollection ? <span className="block text-xs text-text-muted truncate">{l.label}</span> : null}{l.createdByName ? <span className="block text-xs text-text-muted truncate">by {l.createdByName}</span> : null}</td>
-              <td className="p-2 whitespace-nowrap">{when(l.expiresAt)}</td>
+              <td className="p-2">{when(l.expiresAt)}</td>
               <td className="p-2 text-xs" title={l.variableKeys.join(', ')}>{vars(l)}</td>
               <td className="p-2 tabular-nums" title={l.lastAccessedAt ? 'Last ' + new Date(l.lastAccessedAt).toLocaleString() : undefined}>{l.accessCount}</td>
               <td className="p-2"><Status l={l} /></td>

@@ -226,6 +226,13 @@ test('[SHARE-dialog] creator picks expiry and variables; a secret needs a confir
   await expect(row).toHaveCount(1);
   await expect(row).toContainText('Vars Shared');
   await expect(page.getByRole('dialog', { name: 'Global Settings' })).not.toContainText('qa.example.test');
+  // The Actions column must not be clipped at 1440px: every button shows its whole label inside the table.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const clipped = await row.locator('button').evaluateAll((bs) => {
+    const box = bs[0].closest('[data-testid="my-share-link-table"]')!.parentElement!.getBoundingClientRect();
+    return bs.filter(b => { const r = b.getBoundingClientRect(); return b.scrollWidth > b.clientWidth || r.right > box.right + 0.5; }).map(b => b.textContent);
+  });
+  expect(clipped).toEqual([]);
   await row.getByTestId('my-share-link-revoke').click();
   await page.getByRole('button', { name: 'Revoke', exact: true }).last().click();
   await expect(page.getByTestId('my-share-links-empty')).toBeVisible();
