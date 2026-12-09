@@ -16,18 +16,28 @@ export function initSequelize(config: DbConfig): Sequelize {
       logging: false,
       // R-CONC: wait for the write lock instead of failing with SQLITE_BUSY.
       retry: { max: 5, match: [/SQLITE_BUSY/, /database is locked/] },
-      hooks: {
-        afterConnect: async (conn: any) => {
-          await new Promise<void>((resolve) => {
-            conn.serialize(() => {
-              conn.run('PRAGMA busy_timeout = 10000');
-              conn.run('PRAGMA journal_mode = WAL');
-              conn.run('PRAGMA synchronous = NORMAL', () => resolve());
-            });
-          });
-        },
-      },
     });
+    // Sequelize's sqlite connection manager never runs the afterConnect hook, so set the busy timeout on every
+    // connection it hands out (transactions get their own connection): wait for the write lock, not SQLITE_BUSY.
+    const cm: any = _sequelize.connectionManager;
+    const getConnection = cm.getConnection.bind(cm);
+    cm.getConnection = async (opts: any) => {
+      const conn = await getConnection(opts);
+      conn.configure('busyTimeout', 10000);
+      return conn;
+    };
+    // Waiting for the write lock parks a libuv thread (4 by default) per waiting connection; with enough concurrent
+    // write transactions every thread sleeps and the lock holder can never run its next statement. So run managed
+    // (callback) transactions one at a time in this process.
+    const transaction = _sequelize.transaction.bind(_sequelize) as (...a: any[]) => Promise<any>;
+    let queue: Promise<unknown> = Promise.resolve();
+    (_sequelize as any).transaction = (...args: any[]) => {
+      const cb = args.find((a) => typeof a === 'function');
+      if (!cb || args.some((a) => a && typeof a === 'object' && a.transaction)) return transaction(...args);
+      const run = queue.then(() => transaction(...args));
+      queue = run.catch(() => {});
+      return run;
+    };
     return _sequelize;
   }
 
