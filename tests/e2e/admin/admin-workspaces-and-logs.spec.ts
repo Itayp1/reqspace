@@ -111,6 +111,9 @@ test('the audit log names the acting user and the target', async ({ page }) => {
   await expect(promoteRow).toBeVisible();
   await expect(promoteRow).toContainText('Admin');
   await expect(promoteRow).toContainText('User (');
+  // [UI-S6] auth.* / admin.* codes have labels; the code stays as the small second line
+  await expect(promoteRow).toContainText('Promoted a user to admin');
+  await expect(page.getByTestId('audit-log-row').filter({ hasText: 'admin.user.create' }).first()).toContainText('Created a user');
   await expect(page.getByTestId('audit-log-row').filter({ hasText: 'undefined' })).toHaveCount(0);
 });
 

@@ -15,7 +15,7 @@ import { DuplicateWorkspaceModal } from './DuplicateWorkspaceModal';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
 import { apiErrorMessage } from '../../utils/apiError';
 import { InviteLinksTab } from './InviteLinksTab';
-import { ACTION_TEXT } from '../../utils/auditActions';
+import { ACTION_TEXT, changedFieldsText } from '../../utils/auditActions';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -24,7 +24,7 @@ function activityText(log: { action: string; details?: any }) {
   const d = log.details || {};
   const verb = ACTION_TEXT[log.action] ?? log.action.replace(/[._]/g, ' ');
   const name = d.requestName || d.name || d.email;
-  const fields = Array.isArray(d.fields) && /\.update$/.test(log.action) ? d.fields.join(', ') : '';
+  const fields = Array.isArray(d.fields) && /\.update$/.test(log.action) ? changedFieldsText(d.fields) : '';
   const extra = log.action === 'workspace.member.role_change' && d.oldRole && d.newRole ? ` (${d.oldRole} → ${d.newRole})`
     : /\.rename$/.test(log.action) && d.from ? ` (was “${d.from}”)`
     : fields ? ` (${fields})` : '';
