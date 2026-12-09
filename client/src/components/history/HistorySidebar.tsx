@@ -13,7 +13,46 @@ import { parseUrlParams } from '../../utils/urlParams';
 
 const PAGE_SIZE = 50;
 
-function splitUrl(url: unknown): { path: string; host: string } {
+// The snapshot holds the body exactly as it was sent: a string for raw /
+// urlencoded / GraphQL, an { _isFormData, items } object for form-data, or
+// nothing at all. Forcing every one of those into a raw editor put an
+// object into Monaco and turned a GET into a request with an empty body.
+const bodyFromSnapshot = (body: any) => {
+  if (body && typeof body === 'object' && body._isFormData) {
+    return {
+      mode: 'form-data' as const,
+      formData: (body.items || []).filter((i: any) => i && i.key).map((i: any) => (
+        i.type === 'file'
+          ? { key: i.key, value: '', enabled: true, type: 'file' as const }
+          : { key: i.key, value: String(i.value ?? ''), enabled: true, type: 'text' as const }
+      )),
+    };
+  }
+  if (body == null || body === '') return { mode: 'none' as const };
+  return { mode: 'raw' as const, raw: typeof body === 'string' ? body : JSON.stringify(body, null, 2) };
+};
+
+export const requestFromHistory = (item: any) => ({
+  name: item.requestSnapshot.name || `${item.requestSnapshot.method} ${item.requestSnapshot.rawUrl ?? item.requestSnapshot.url}`,
+  method: item.requestSnapshot.method,
+  url: item.requestSnapshot.rawUrl ?? item.requestSnapshot.url,
+  headers: Object.entries(item.requestSnapshot.headers || {}).map(([k, v]) => ({
+    key: k, value: String(v ?? ''), enabled: true, description: '',
+  })),
+  params: item.requestSnapshot.params?.length ? item.requestSnapshot.params : parseUrlParams(item.requestSnapshot.rawUrl ?? item.requestSnapshot.url ?? ''),
+  auth: { type: 'none' as const },
+  body: bodyFromSnapshot(item.requestSnapshot.body),
+});
+
+
+/** Opens a history entry in the active tab, with its saved response shown (sending again replaces it). */
+export const replayHistoryItem = (item: any) => {
+  useRequestStore.getState().setActiveRequest(requestFromHistory(item));
+  const s = useRequestStore.getState();
+  if (item.responseSnapshot?.status !== undefined) s.setResponseForTab(s.activeTabId!, { ...item.responseSnapshot, fromHistory: true });
+};
+
+export function splitUrl(url: unknown): { path: string; host: string } {
   const raw = String(url ?? '');
   const bare = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
   const i = bare.search(/[/?#]/);
@@ -23,7 +62,7 @@ function splitUrl(url: unknown): { path: string; host: string } {
   return { path: rest.startsWith('/') ? rest : '/' + rest, host };
 }
 
-function relTime(iso: string): string {
+export function relTime(iso: string): string {
   const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
   if (s < 60) return 'just now';
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
@@ -103,43 +142,7 @@ export default function HistorySidebar() {
     setShowClearConfirm(false);
   };
 
-  // The snapshot holds the body exactly as it was sent: a string for raw /
-  // urlencoded / GraphQL, an { _isFormData, items } object for form-data, or
-  // nothing at all. Forcing every one of those into a raw editor put an
-  // object into Monaco and turned a GET into a request with an empty body.
-  const bodyFromSnapshot = (body: any) => {
-    if (body && typeof body === 'object' && body._isFormData) {
-      return {
-        mode: 'form-data' as const,
-        formData: (body.items || []).filter((i: any) => i && i.key).map((i: any) => (
-          i.type === 'file'
-            ? { key: i.key, value: '', enabled: true, type: 'file' as const }
-            : { key: i.key, value: String(i.value ?? ''), enabled: true, type: 'text' as const }
-        )),
-      };
-    }
-    if (body == null || body === '') return { mode: 'none' as const };
-    return { mode: 'raw' as const, raw: typeof body === 'string' ? body : JSON.stringify(body, null, 2) };
-  };
-
-  const requestFromHistory = (item: any) => ({
-    name: item.requestSnapshot.name || `${item.requestSnapshot.method} ${item.requestSnapshot.rawUrl ?? item.requestSnapshot.url}`,
-    method: item.requestSnapshot.method,
-    url: item.requestSnapshot.rawUrl ?? item.requestSnapshot.url,
-    headers: Object.entries(item.requestSnapshot.headers || {}).map(([k, v]) => ({
-      key: k, value: String(v ?? ''), enabled: true, description: '',
-    })),
-    params: item.requestSnapshot.params?.length ? item.requestSnapshot.params : parseUrlParams(item.requestSnapshot.rawUrl ?? item.requestSnapshot.url ?? ''),
-    auth: { type: 'none' as const },
-    body: bodyFromSnapshot(item.requestSnapshot.body),
-  });
-
-  const handleReplay = (item: any) => {
-    setActiveRequest(requestFromHistory(item));
-    // Show the saved response too; sending again replaces it.
-    const s = useRequestStore.getState();
-    if (item.responseSnapshot?.status !== undefined) s.setResponseForTab(s.activeTabId!, { ...item.responseSnapshot, fromHistory: true });
-  };
+  const handleReplay = (item: any) => replayHistoryItem(item);
 
   const handleSaveFromHistory = (item: any, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -273,9 +276,7 @@ export default function HistorySidebar() {
                   <span className="font-mono text-xs text-text truncate">{path}</span>
                 </div>
                 <div className="mt-0.5 flex items-center gap-2 min-w-0 text-2xs text-text-muted">
-                  {status != null && (
-                    <span data-testid="history-status" className={`shrink-0 px-1.5 rounded font-medium ${status >= 400 ? 'bg-danger-subtle text-danger' : 'bg-background text-get'}`}>{status}</span>
-                  )}
+                  <span data-testid="history-status" className={`shrink-0 px-1.5 rounded font-medium ${!status || status >= 500 ? 'bg-danger-subtle text-danger' : status >= 400 ? 'bg-warning-subtle text-warning' : 'bg-background text-get'}`}>{status ? status : 'ERR'}</span>
                   <span className="truncate font-mono">{host}</span>
                   <span className="ml-auto whitespace-nowrap shrink-0" title={new Date(item.createdAt).toLocaleString()}>{relTime(item.createdAt)}</span>
                 </div>
