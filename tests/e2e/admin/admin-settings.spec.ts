@@ -61,6 +61,9 @@ test('[UI-SETTINGS-ICON] the system settings link at the bottom left of the side
   const link = page.getByTestId('admin-dashboard-link');
   await expect(link).toHaveAccessibleName('System administration settings');
   await expect(link.locator('svg')).toHaveClass(/\blucide-shield-check\b/);
+  // [UI-ADMIN-LABEL] the shield alone was unclear, so the link also says "Admin" in words
+  await expect(link).toContainText('Admin');
+  await expect(link.getByText('Admin', { exact: true })).toBeVisible();
 });
 
 test('[UI-P1-14] the admin page has a one-line title and no env selector or cookies tools', async ({ page }) => {
