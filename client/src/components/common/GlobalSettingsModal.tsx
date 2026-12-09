@@ -350,7 +350,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
                   </div>
                   {isPureBrowser() && (
                     <p data-testid="proxy-browser-warning" className="text-xs text-warning">
-                      A plain browser can't route requests through a proxy. The proxy applies only with the Reqspace Desktop app or browser extension transport.
+                      A plain browser can't route requests through a proxy. The proxy applies only with the reqSpace Desktop app or browser extension transport.
                     </p>
                   )}
 
@@ -397,7 +397,7 @@ export default function GlobalSettingsModal({ onClose }: { onClose: () => void }
           <div data-testid="about-section">
             <h3 className="font-semibold mb-3">About</h3>
             <div className="bg-surface p-4 rounded border border-border flex items-center justify-between text-sm">
-              <span className="font-medium">Reqspace version</span>
+              <span className="font-medium">reqSpace version</span>
               <span data-testid="app-version" className="font-mono text-text-muted">{__APP_VERSION__}</span>
             </div>
           </div>

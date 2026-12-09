@@ -385,7 +385,7 @@ export const ResponseViewer: React.FC = () => {
                     <>
                       <p className="text-sm mb-4">
                         The response is <strong>{oversized.sizeKnown ? formatSize(size || 0) : `over ${formatSize(MAX_RESPONSE_BYTES)}`}</strong>,
-                        more than the {formatSize(MAX_RESPONSE_BYTES)} Reqspace loads, so it is not shown.
+                        more than the {formatSize(MAX_RESPONSE_BYTES)} reqSpace loads, so it is not shown.
                         {oversized.canSaveToFile ? ' Save it straight to disk, or discard it.' : ' This browser cannot stream it to disk (use Chrome, Edge or the Desktop App); you can discard it.'}
                       </p>
                       <div className="flex flex-wrap items-center justify-center gap-2">

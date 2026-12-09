@@ -130,7 +130,7 @@ function describeNetworkError(url: string, corsBlocked = false): string {
   if (corsBlocked) {
     const extension = (window as any).electron || isExtensionInstalled()
       ? 'The request was sent through the Desktop App / extension, so check the extension is allowed for this site.'
-      : 'Extension not installed.\nInstall the Reqspace Transport extension (Get App button) to send requests to servers that block CORS.';
+      : 'Extension not installed.\nInstall the reqSpace Transport extension (Get App button) to send requests to servers that block CORS.';
     return [`Blocked by CORS: ${url}`, '', `The server is reachable, but it does not allow requests from this web page (${window.location.origin}), so the browser blocked the response.`, '', extension, 'Alternatively, make the server send an Access-Control-Allow-Origin header for this origin.'].join('\n');
   }
   const out = [`Could not reach ${url}`, '', 'The request never left the browser.'];

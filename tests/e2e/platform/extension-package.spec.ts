@@ -184,7 +184,7 @@ test.describe('extension install prompt', () => {
     await new Promise<void>((res) => srv.listen(0, '127.0.0.1', res));
     await seedRequest(page, 'p61', `http://127.0.0.1:${(srv.address() as any).port}/x`);
     await page.getByTestId('request-send-btn').click();
-    await expect(page.getByRole('dialog', { name: /Install Reqspace Extension/ })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: /Install reqSpace Extension/ })).toBeVisible();
     srv.close();
     const prompt = page.getByTestId('extension-install-prompt');
     await expect(prompt).toBeVisible({ timeout: 10000 });

@@ -144,7 +144,7 @@ test('the popup loads without errors, lists the allowed origins and adds one', a
   expect(errors).toEqual([]);
 });
 
-test('the popup Test button says whether the current tab is a connected Reqspace page', async ({ context, extensionId, page, baseURL }) => {
+test('the popup Test button says whether the current tab is a connected reqSpace page', async ({ context, extensionId, page, baseURL }) => {
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
   // Click without focusing the popup: like the real popup, it must report on the tab behind it.
@@ -156,7 +156,7 @@ test('the popup Test button says whether the current tab is a connected Reqspace
 
   await page.goto('/');
   await testTab(page);
-  await expect(result).toContainText('Active on this Reqspace page');
+  await expect(result).toContainText('Active on this reqSpace page');
   await expect(popup.locator('#statusLabel')).toHaveText('Active');
 
   const other = await context.newPage();

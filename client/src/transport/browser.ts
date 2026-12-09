@@ -86,7 +86,7 @@ export function getBrowserTransportWarnings(req: Pick<TransportRequest, 'headers
   const warnings: string[] = [];
   const dropped = Object.keys(req.headers || {}).filter((k) => FORBIDDEN_HEADERS.has(k.toLowerCase()) || /^(sec-|proxy-)/i.test(k));
   if (dropped.length) {
-    warnings.push(`The browser does not allow setting these headers, so they were not sent: ${dropped.join(', ')}. Use the Reqspace Desktop App or Browser Extension to send them.`);
+    warnings.push(`The browser does not allow setting these headers, so they were not sent: ${dropped.join(', ')}. Use the reqSpace Desktop App or Browser Extension to send them.`);
   }
   if (req.verifySsl === false) {
     warnings.push('"Verify SSL" is off, but a web browser cannot skip certificate checks, so self-signed/invalid certificates will still fail. Use the Desktop App or Browser Extension.');
