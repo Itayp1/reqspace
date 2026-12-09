@@ -144,7 +144,7 @@ test('the popup loads without errors, lists the allowed origins and adds one', a
   expect(errors).toEqual([]);
 });
 
-test('the popup Test button says whether the current tab is a connected reqSpace page', async ({ context, extensionId, page, baseURL }) => {
+test('the popup status says whether the current tab is a connected reqSpace page', async ({ context, extensionId, page, baseURL }) => {
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
   // Click without focusing the popup: like the real popup, it must report on the tab behind it.
@@ -156,20 +156,43 @@ test('the popup Test button says whether the current tab is a connected reqSpace
 
   await page.goto('/');
   await testTab(page);
-  await expect(result).toContainText('Active on this reqSpace page');
-  await expect(popup.locator('#statusLabel')).toHaveText('Active');
+  await expect(result).toContainText('Requests from this reqSpace tab go through the extension');
+  await expect(popup.locator('#statusLabel')).toHaveText('Connected');
+  await expect(popup.locator('#update')).toBeHidden(); // same version as the server ships
+
+  // The server ships a newer package: the popup offers the download.
+  await context.route('**/extension/version.json', (route: any) => route.fulfill({ json: { version: '99.0.0', changelog: [] } }));
+  await testTab(page);
+  await expect(popup.locator('#update')).toContainText('Version 99.0.0 is available');
+  await context.unroute('**/extension/version.json');
 
   const other = await context.newPage();
   await context.route('https://other.test/**', (route: any) => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>other</p>' }));
   await other.goto('https://other.test/');
   await testTab(other);
-  await expect(result).toContainText('https://other.test is not allowed');
-  await expect(popup.locator('#statusLabel')).toHaveText('Not connected');
+  await expect(result).toContainText('Allow https://other.test to send requests');
+  await expect(popup.locator('#statusLabel')).toHaveText('This site is not allowed');
 
   await popup.evaluate(() => (globalThis as any).chrome.storage.local.set({ originAllowlist: [] }));
   await page.reload();
   await testTab(page);
-  await expect(result).toContainText(`${new URL(baseURL!).origin} is not allowed`);
+  await expect(result).toContainText(`Allow ${new URL(baseURL!).origin} to send requests`);
+  // One click on the status action allows the tab's site.
+  await popup.getByRole('button', { name: 'Allow this site' }).click();
+  await expect(popup.locator('#allowedOrigins')).toContainText(new URL(baseURL!).origin);
+});
+
+test('the options page adds a site when Enter is pressed and rejects a bad address', async ({ context, extensionId }) => {
+  const options = await context.newPage();
+  await options.goto(`chrome-extension://${extensionId}/options.html`);
+  const input = options.locator('#newOrigin');
+  await input.fill('not an address *');
+  await input.press('Enter');
+  await expect(input).toHaveAttribute('aria-invalid', 'true');
+  await expect(options.locator('#error')).not.toBeEmpty();
+  await input.fill('https://enter.example:8443/path');
+  await input.press('Enter');
+  await expect(options.locator('#list')).toContainText('https://enter.example:8443');
 });
 
 test('the content script only runs on allowed origins: silent elsewhere, injected right after the origin is added', async ({ context, extensionId, page, baseURL }) => {
