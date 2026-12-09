@@ -52,6 +52,19 @@ function PublicMissingVariables({ missing, requestName, onSave, onRunAnyway, onC
   useEffect(() => { if (firstEmpty) { const t = setTimeout(() => document.getElementById(`pub-mv-${firstEmpty}`)?.focus(), 0); return () => clearTimeout(t); } }, [firstEmpty]);
   // Only what the user changed is kept for this tab; the link's own values stay the link's.
   const changed = Object.fromEntries(missing.filter(m => values[m.name] !== '' && values[m.name] !== (m.value ?? '')).map(m => [m.name, values[m.name]]));
+  const filled = missing.filter(m => !!m.value);
+  const renderRow = (m: MissingVariable) => (
+    <div key={m.name} data-testid={`missing-var-${m.name}`}>
+    <label htmlFor={`pub-mv-${m.name}`} className="block text-sm font-mono mb-1" translate="no">{m.name}{m.value ? <span className="font-sans text-xs text-text-muted"> · {m.from === 'you' ? 'your value' : 'from the link'}</span> : null}</label>
+    <div className="flex gap-2">
+      <input id={`pub-mv-${m.name}`} data-testid={`missing-var-value-${m.name}`} autoFocus={m.name === firstEmpty} type={secretish(m.name) && !show[m.name] ? 'password' : 'text'} autoComplete="off" data-1p-ignore data-lpignore="true" spellCheck={false}
+        value={values[m.name] ?? ''} onChange={e => setValues(v => ({ ...v, [m.name]: e.target.value }))}
+        className="w-full p-2 pointer-coarse:min-h-11 border border-border rounded bg-surface font-mono" />
+      {secretish(m.name) && <button type="button" aria-label={`${show[m.name] ? 'Hide' : 'Show'} value of ${m.name}`} onClick={() => setShow(s => ({ ...s, [m.name]: !s[m.name] }))} className="px-2 text-sm underline pointer-coarse:min-h-11">{show[m.name] ? 'Hide' : 'Show'}</button>}
+    </div>
+    <p className="text-xs text-text-muted mt-1">Used in {m.usedIn.join(', ')}</p>
+            </div>
+  );
   const title = `Fill in ${empty.length} value${empty.length === 1 ? '' : 's'}${requestName ? ` to send “${requestName}”` : ''}`;
   return (
     <ModalOverlay className="max-sm:!p-0 max-sm:!items-stretch">
@@ -65,18 +78,13 @@ function PublicMissingVariables({ missing, requestName, onSave, onRunAnyway, onC
           <button type="button" onClick={onCancel} aria-label="Close" className="p-1 pointer-coarse:p-3 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
         <form className="p-4 overflow-y-auto space-y-3" onSubmit={e => { e.preventDefault(); onSave(changed); }}>
-          {missing.map(m => (
-            <div key={m.name} data-testid={`missing-var-${m.name}`}>
-              <label htmlFor={`pub-mv-${m.name}`} className="block text-sm font-mono mb-1" translate="no">{m.name}{m.value ? <span className="font-sans text-xs text-text-muted"> · {m.from === 'you' ? 'your value' : 'from the link'}</span> : null}</label>
-              <div className="flex gap-2">
-                <input id={`pub-mv-${m.name}`} data-testid={`missing-var-value-${m.name}`} autoFocus={m.name === firstEmpty} type={secretish(m.name) && !show[m.name] ? 'password' : 'text'} autoComplete="off" data-1p-ignore data-lpignore="true" spellCheck={false}
-                  value={values[m.name] ?? ''} onChange={e => setValues(v => ({ ...v, [m.name]: e.target.value }))}
-                  className="w-full p-2 pointer-coarse:min-h-11 border border-border rounded bg-surface font-mono" />
-                {secretish(m.name) && <button type="button" aria-label={`${show[m.name] ? 'Hide' : 'Show'} value of ${m.name}`} onClick={() => setShow(s => ({ ...s, [m.name]: !s[m.name] }))} className="px-2 text-sm underline pointer-coarse:min-h-11">{show[m.name] ? 'Hide' : 'Show'}</button>}
-              </div>
-              <p className="text-xs text-text-muted mt-1">Used in {m.usedIn.join(', ')}</p>
-            </div>
-          ))}
+          {empty.map(renderRow)}
+          {filled.length > 0 && (
+            <details data-testid="missing-vars-filled" className="border border-border rounded">
+              <summary className="cursor-pointer p-2 text-sm text-text-muted">{filled.every(m => m.from !== 'you') ? 'Values from the link' : 'Values already set'} ({filled.length}) — change</summary>
+              <div className="p-2 space-y-3">{filled.map(renderRow)}</div>
+            </details>
+          )}
           <div className="flex justify-end gap-2 pt-2 max-sm:flex-wrap">
             <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
             <Button type="button" variant="secondary" data-testid="missing-variables-skip" onClick={onRunAnyway} title="Requests that use these values will send the text as written, for example {{apiKey}}.">Send with blanks</Button>

@@ -258,6 +258,9 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     const row = (n: string) => page.getByTestId('shared-request-row').filter({ hasText: n });
     await expect(row('Login').getByTestId('shared-var-chip').first()).toHaveText('{{baseUrl}}');
     await expect(row('Local').getByTestId('shared-private-warning')).toBeVisible();
+    await expect(row('Local').getByTestId('shared-private-warning')).toHaveText('This sends from your computer to a local address.');
+    await expect(row('Local').getByTestId('shared-private-warning')).not.toHaveClass(/text-delete/); // neutral info, not an error
+    await expect(row('Login').getByTestId('shared-request-run-btn')).toHaveText('Send'); // a visible label, not an icon only
 
     // Missing value: the public modal asks, saves to sessionStorage only, then sends.
     const posts: string[] = [];
@@ -356,6 +359,9 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await expect(modal).toContainText('Fill in 1 value to send “Signup”');
     await expect(modal.locator('[data-testid^="missing-var-value-"]')).toHaveCount(2);
     await expect(modal.getByTestId('missing-var-value-plan')).toBeFocused();
+    // Values that came with the link are not asked for: they sit in a collapsed section.
+    await expect(modal.getByTestId('missing-var-value-baseUrl')).toBeHidden();
+    await modal.getByText('Values from the link (1) — change').click();
     await expect(modal.getByTestId('missing-var-value-baseUrl')).toHaveValue('828618');
     await modal.getByTestId('missing-var-value-plan').fill('pro');
     await modal.getByRole('button', { name: 'Send', exact: true }).click();
@@ -372,5 +378,24 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await expect(gone.getByRole('link', { name: /login/i })).toHaveCount(0);
     await expect(gone.getByTestId('shared-collection-error')).not.toContainText('not found');
     await ctx.close();
+  });
+
+  test('[SHARE-ctype] a JSON body is sent as application/json, like the main app', async ({ browser }) => {
+    const { link } = await seed('shpct', [
+      { name: 'Post', method: 'POST', url: 'https://echo.example.test/in', body: { mode: 'raw', raw: '{"a":1}' } },
+    ], { accessCode: { enabled: false } });
+    const page = await (await browser.newContext()).newPage();
+    let seen: { ct?: string; body?: string } = {};
+    await page.route('https://echo.example.test/**', (route) => {
+      const r = route.request();
+      if (r.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' } });
+      seen = { ct: r.headers()['content-type'], body: r.postData() ?? undefined };
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}', headers: { 'access-control-allow-origin': '*' } });
+    });
+    await page.goto(`/share/${link.shortId}`);
+    await page.getByTestId('shared-request-run-btn').click();
+    await expect(page.getByTestId('shared-request-result')).toContainText('200', { timeout: 15000 });
+    expect(seen.ct).toMatch(/^application\/json/);
+    expect(JSON.parse(seen.body!)).toEqual({ a: 1 });
   });
 });

@@ -30,21 +30,8 @@ export interface ShareLinkInfo {
 
 const btn = 'whitespace-nowrap text-sm text-text-muted hover:text-text px-2 py-1 pointer-coarse:min-h-11 pointer-coarse:px-3 rounded focus-visible:ring-2 focus-visible:ring-primary';
 
-/** A link's path is not a secret by itself; the code is. Copy puts the full URL on the clipboard. */
-function useNarrow() {
-  const [narrow, setNarrow] = useState(() => !!window.matchMedia?.('(max-width: 639px)').matches);
-  useEffect(() => {
-    const mq = window.matchMedia?.('(max-width: 639px)');
-    if (!mq) return;
-    const f = () => setNarrow(mq.matches);
-    mq.addEventListener('change', f);
-    return () => mq.removeEventListener('change', f);
-  }, []);
-  return narrow;
-}
-
 /** Revoke (confirmed), Copy, and for a locked link Unlock / New code. A 404 on revoke means it is already gone, so it counts as done. */
-function LinkActions({ l, prefix, onChanged }: { l: ShareLinkInfo; prefix: string; onChanged: () => void }) {
+function LinkActions({ l, prefix, onChanged, collectionName }: { l: ShareLinkInfo; prefix: string; onChanged: () => void; collectionName?: string }) {
   const toast = useToastStore.getState().addToast;
   const [confirming, setConfirming] = useState(false);
   const [newCode, setNewCode] = useState<string | null>(null);
@@ -72,7 +59,7 @@ function LinkActions({ l, prefix, onChanged }: { l: ShareLinkInfo; prefix: strin
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-1">
+    <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
       <button type="button" data-testid={`${prefix}-copy`} aria-label={`Copy link ${name}`} onClick={copy} className={btn}><Copy size={14} aria-hidden="true" className="inline mr-1" />Copy</button>
       {l.locked && l.canRevoke && <>
         <button type="button" data-testid={`${prefix}-unlock`} aria-label={`Unlock link ${name}`} onClick={() => reset('unlock')} className={btn}>Unlock</button>
@@ -80,18 +67,22 @@ function LinkActions({ l, prefix, onChanged }: { l: ShareLinkInfo; prefix: strin
       </>}
       {!l.locked && l.hasCode && l.canRevoke && <button type="button" data-testid={`${prefix}-new-code`} aria-label={`New code for link ${name}`} onClick={() => reset('new-code')} className={btn}>New code</button>}
       {l.canRevoke && <button type="button" data-testid={`${prefix}-revoke`} aria-label={`Revoke link ${name}`} onClick={() => setConfirming(true)} className={btn + ' hover:text-delete'}>Revoke</button>}
-      {newCode && <span role="status" data-testid={`${prefix}-new-code-value`} className="basis-full text-xs">New code: <span className="font-mono font-semibold">{newCode}</span> (shown once). The old code no longer works.</span>}
-      {unlocked && <span role="status" data-testid={`${prefix}-unlocked-note`} className="basis-full text-xs">Unlocked. The current code works again; 3 tries.</span>}
+      {newCode && <span role="status" data-testid={`${prefix}-new-code-value`} className="basis-full w-0 min-w-full whitespace-normal text-xs">New code: <span className="font-mono font-semibold">{newCode}</span> (shown once). The old code no longer works.</span>}
+      {unlocked && <span role="status" data-testid={`${prefix}-unlocked-note`} className="basis-full w-0 min-w-full whitespace-normal text-xs">Unlocked. The current code works again; 3 tries.</span>}
       {confirming && (
-        <ConfirmModal title={`Revoke “${l.label || l.collectionName || 'this link'}”?`} message={`The link ending …${l.shortId.slice(-6)} (expires ${when(l.expiresAt)}) stops working at once for everyone who has it. Values stored with it are deleted. Forks people already made are not affected. This can't be undone.`} confirmLabel="Revoke link" onConfirm={revoke} onCancel={() => setConfirming(false)} />
+        <ConfirmModal title={`Revoke “${l.label || l.collectionName || collectionName || 'this link'}”?`} message={`${l.label ? `The link “${l.label}” for ` : 'The link for '}“${l.collectionName || collectionName || 'this collection'}” (expires ${when(l.expiresAt)}, ending …${l.shortId.slice(-6)}) stops working at once for everyone who has it. Values stored with it are deleted. Forks people already made are not affected. This can't be undone.`} confirmLabel="Revoke link" onConfirm={revoke} onCancel={() => setConfirming(false)} />
       )}
     </div>
   );
 }
 
 function Status({ l }: { l: ShareLinkInfo }) {
+  const days = l.expiresAt ? Math.ceil((new Date(l.expiresAt).getTime() - Date.now()) / 86_400_000) : null;
   return (
     <>
+      {!l.locked && !l.inactive && (days !== null && days <= 3
+        ? <span data-testid="share-link-status" className="text-xs text-warning font-medium whitespace-nowrap">Expires in {Math.max(days, 0)} day{days === 1 ? '' : 's'}</span>
+        : <span data-testid="share-link-status" className="text-xs text-text-muted">Active</span>)}
       {l.locked && <span data-testid="share-link-locked" className="inline-flex items-center gap-1 text-xs text-delete font-medium"><Lock size={12} aria-hidden="true" />Locked</span>}
       {l.inactive && <span data-testid="share-link-inactive" className="text-xs text-text-muted" title="The person who made this link can no longer edit the workspace, so it does not open.">Inactive</span>}
     </>
@@ -105,46 +96,35 @@ function vars(l: ShareLinkInfo) {
 
 function when(iso: string | null) { return iso ? new Date(iso).toLocaleDateString() : 'Never'; }
 
+/** "3 min ago", "yesterday", "never". Per-minute precision is all the server records. */
+function ago(iso: string | null) {
+  if (!iso) return 'Never';
+  const sec = Math.round((new Date(iso).getTime() - Date.now()) / 1000);
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  for (const [unit, size] of [['day', 86400], ['hour', 3600], ['minute', 60]] as const) if (Math.abs(sec) >= size) return rtf.format(Math.round(sec / size), unit);
+  return 'just now';
+}
+
 /** The link table (cards on a narrow screen), shared by the dialog's "Active links" tab and the settings tab "My shared links". */
-export function ShareLinksTable({ links, prefix, onChanged, showCollection }: { links: ShareLinkInfo[]; prefix: string; onChanged: () => void; showCollection?: boolean }) {
-  const narrow = useNarrow();
-  const title = (l: ShareLinkInfo) => (showCollection ? `${l.collectionName ?? 'Deleted collection'}${l.workspaceName ? ' · ' + l.workspaceName : ''}` : l.label || l.url);
-  if (narrow) {
-    return (
-      <ul data-testid={`${prefix}-cards`} className="border border-border rounded divide-y divide-border">
-        {links.map(l => (
-          <li key={l.shortId} data-testid={`${prefix}-row`} className="p-2 space-y-1">
-            <div className="flex items-center justify-between gap-2 min-w-0">
-              <span className="text-sm font-medium truncate">{title(l)}</span>
-              <Status l={l} />
-            </div>
-            <div className="text-xs text-text-muted">{l.label && showCollection ? l.label + ' · ' : ''}Expires {when(l.expiresAt)} · {vars(l)} · opened {l.accessCount}×{l.createdByName ? ` · by ${l.createdByName}` : ''}</div>
-            <LinkActions l={l} prefix={prefix} onChanged={onChanged} />
-          </li>
-        ))}
-      </ul>
-    );
-  }
+export function ShareLinksTable({ links, prefix, onChanged, showCollection, collectionName }: { links: ShareLinkInfo[]; prefix: string; onChanged: () => void; showCollection?: boolean; collectionName?: string }) {
+  // The note names a link; without one the collection does. Where it lives goes underneath.
+  const title = (l: ShareLinkInfo) => l.label || (showCollection ? l.collectionName ?? 'Deleted collection' : collectionName ?? l.url);
+  const sub = (l: ShareLinkInfo) => [l.label && showCollection ? l.collectionName ?? 'Deleted collection' : '', showCollection ? l.workspaceName : '', l.createdByName ? `by ${l.createdByName}` : ''].filter(Boolean).join(' · ');
+  // A list, not a table: the dialogs are narrow, and a row with six columns overlapped its headers and stacked its buttons.
   return (
-    <div className="border border-border rounded overflow-x-auto">
-      <table data-testid={`${prefix}-table`} className="w-full table-fixed text-sm text-left">
-        <thead className="bg-surface border-b border-border">
-          <tr><th className="p-2 w-[20%]">{showCollection ? 'Collection' : 'Link'}</th><th className="p-2 w-[17%]">Expires</th><th className="p-2 w-[16%]">Values</th><th className="p-2 w-[8%]">Opened</th><th className="p-2 w-[12%]">Status</th><th className="p-2 w-[27%]"><span className="sr-only">Actions</span></th></tr>
-        </thead>
-        <tbody>
-          {links.map(l => (
-            <tr key={l.shortId} data-testid={`${prefix}-row`} className="border-b border-border last:border-0 hover:bg-surface align-top">
-              <td className="p-2 min-w-0 max-w-[180px] truncate" title={title(l)}>{title(l)}{l.label && showCollection ? <span className="block text-xs text-text-muted truncate">{l.label}</span> : null}{l.createdByName ? <span className="block text-xs text-text-muted truncate">by {l.createdByName}</span> : null}</td>
-              <td className="p-2">{when(l.expiresAt)}</td>
-              <td className="p-2 text-xs" title={l.variableKeys.join(', ')}>{vars(l)}</td>
-              <td className="p-2 tabular-nums" title={l.lastAccessedAt ? 'Last ' + new Date(l.lastAccessedAt).toLocaleString() : undefined}>{l.accessCount}</td>
-              <td className="p-2"><Status l={l} /></td>
-              <td className="p-2"><LinkActions l={l} prefix={prefix} onChanged={onChanged} /></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ul data-testid={`${prefix}-cards`} className="border border-border rounded divide-y divide-border">
+      {links.map(l => (
+        <li key={l.shortId} data-testid={`${prefix}-row`} className="p-3 space-y-1">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <span className="text-sm font-medium truncate" title={[title(l), sub(l)].filter(Boolean).join(' · ')}>{title(l)}</span>
+            <span className="shrink-0"><Status l={l} /></span>
+          </div>
+          {sub(l) && <div className="text-xs text-text-muted truncate">{sub(l)}</div>}
+          <div className="text-xs text-text-muted">Expires {when(l.expiresAt)} · {vars(l)} · last opened <span title={l.lastAccessedAt ? new Date(l.lastAccessedAt).toLocaleString() : undefined}>{ago(l.lastAccessedAt)}</span></div>
+          <LinkActions l={l} prefix={prefix} onChanged={onChanged} collectionName={collectionName} />
+        </li>
+      ))}
+    </ul>
   );
 }
 

@@ -205,9 +205,9 @@ test('[SHARE-dialog] creator picks expiry and variables; a secret needs a confir
   await page.getByTestId('share-var-new').press('Enter');
   await page.getByTestId('share-var-value-baseUrl').fill('https://qa.example.test');
   await page.getByTestId('share-var-value-apiToken').fill('TOPSECRET123');
-  await expect(page.getByTestId('share-vars-summary')).toHaveText('Shares 2 values · Recipient fills in 0 · 0 left out');
+  await expect(page.getByTestId('share-vars-summary')).toHaveText('Shares 2 values · Recipient fills in 0');
   await page.getByTestId('share-var-include-apiToken').uncheck();
-  await expect(page.getByTestId('share-vars-summary')).toHaveText('Shares 1 value · Recipient fills in 0 · 1 left out');
+  await expect(page.getByTestId('share-vars-summary')).toHaveText('Shares 1 value · Recipient fills in 0');
   // A secret with a value is shared only after a yes.
   await page.getByTestId('share-var-include-apiToken').click();
   await expect(page.getByText('Share a secret value?')).toBeVisible();
@@ -229,14 +229,27 @@ test('[SHARE-dialog] creator picks expiry and variables; a secret needs a confir
   await expect(row).toHaveCount(1);
   await expect(row).toContainText('Vars Shared');
   await expect(page.getByRole('dialog', { name: 'Global Settings' })).not.toContainText('qa.example.test');
-  // The Actions column must not be clipped at 1440px: every button shows its whole label inside the table.
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const clipped = await row.locator('button').evaluateAll((bs) => {
-    const box = bs[0].closest('[data-testid="my-share-link-table"]')!.parentElement!.getBoundingClientRect();
-    return bs.filter(b => { const r = b.getBoundingClientRect(); return b.scrollWidth > b.clientWidth || r.right > box.right + 0.5; }).map(b => b.textContent);
-  });
-  expect(clipped).toEqual([]);
+  // The link is named by its note, Status says Active, and the opened column is a relative "last opened".
+  await expect(row).toContainText('for QA');
+  await expect(row).toContainText('Vars Shared');
+  await expect(row.getByTestId('share-link-status')).toHaveText('Active');
+  await expect(row).toContainText('last opened Never');
+  // At 1440 and 1280 the buttons sit on one row and nothing is clipped or scrolls sideways.
+  for (const width of [1440, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const layout = await row.evaluate((tr) => {
+      const box = tr.parentElement!.getBoundingClientRect();
+      const bs = [...tr.querySelectorAll('button')];
+      const tops = new Set(bs.map(b => Math.round(b.getBoundingClientRect().top)));
+      const clipped = bs.filter(b => b.scrollWidth > b.clientWidth || b.getBoundingClientRect().right > box.right + 0.5).map(b => b.textContent);
+      return { rows: tops.size, clipped, scrolls: tr.parentElement!.scrollWidth > tr.parentElement!.clientWidth };
+    });
+    expect(layout, `at ${width}px`).toEqual({ rows: 1, clipped: [], scrolls: false });
+  }
   await row.getByTestId('my-share-link-revoke').click();
+  // The confirmation names the note, the collection and the expiry, not only the last characters.
+  await expect(page.getByText('Revoke “for QA”?')).toBeVisible();
+  await expect(page.getByText(/The link “for QA” for “Vars Shared” \(expires .*ending …/)).toBeVisible();
   await page.getByRole('button', { name: 'Revoke link', exact: true }).last().click();
   await expect(page.getByTestId('my-share-links-empty')).toBeVisible();
 });
@@ -304,4 +317,51 @@ test.describe('[SHARE-ux] creator dialog and link lists', () => {
     await expect(page.getByTestId('share-link-existing-new-code-value')).toContainText('The old code no longer works.');
     await anon.dispose();
   });
+});
+
+test('[SHARE-asked] the creator summary counts variables the requests use but the creator left out, like the recipient sees', async ({ page }) => {
+  await registerUser(page, 'shareasked');
+  const ws = (await (await page.request.get('/api/workspaces')).json()).find((w: any) => w.isPersonal);
+  const wsId = ws._id ?? ws.id;
+  const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Counts' } })).json();
+  expect((await page.request.post(`/api/collections/${col._id ?? col.id}/requests`, { data: { name: 'R', method: 'GET', url: '{{baseUrl}}/x?p={{plan}}&k={{apiKey}}' } })).ok()).toBeTruthy();
+  await page.reload();
+  await openNodeMenu(page, 'Counts');
+  await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-vars-custom').check();
+  await page.getByTestId('share-var-new').fill('baseUrl');
+  await page.getByTestId('share-var-new').press('Enter');
+  await page.getByTestId('share-var-value-baseUrl').fill('https://qa.example.test');
+  // plan and apiKey are used by the request but not shared: the recipient fills them in.
+  await expect(page.getByTestId('share-vars-summary')).toHaveText('Shares 1 value · Recipient fills in 2 (2 not shared)');
+});
+
+test('[SHARE-labels] the value choices say what they do, and the dialog links to every public link', async ({ page }) => {
+  await registerUser(page, 'sharelabels');
+  await createCollectionUi(page, 'Labels');
+  await openNodeMenu(page, 'Labels');
+  await page.getByTestId('action-menu-share').click();
+  const modal = page.getByTestId('share-link-modal');
+  await expect(modal.getByLabel(/Don't share any values/)).toBeChecked();
+  await expect(modal).toContainText('The recipient fills in every variable.');
+  await expect(modal.getByLabel(/Copy from an environment/)).toBeVisible();
+  await expect(modal.getByLabel(/Choose values myself/)).toBeVisible();
+  await expect(modal).not.toContainText('Start empty');
+  await page.getByTestId('share-see-all-links').click();
+  await expect(modal).toHaveCount(0);
+  await expect(page.getByTestId('settings-tab-shared')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('[SHARE-mobile-link] on a phone the generated link wraps, so its start is not clipped', async ({ page }) => {
+  await registerUser(page, 'sharemob');
+  await createCollectionUi(page, 'Mobile Link');
+  await openNodeMenu(page, 'Mobile Link');
+  await page.getByTestId('action-menu-share').click();
+  await page.setViewportSize({ width: 375, height: 800 }); // the dialog re-lays out as a phone sheet
+  await page.getByTestId('share-link-generate-btn').click();
+  const box = page.getByTestId('share-link-result');
+  await expect(box).toBeVisible();
+  const fit = await box.evaluate((el: HTMLTextAreaElement) => ({ across: el.scrollWidth <= el.clientWidth, down: el.scrollHeight <= el.clientHeight, top: el.scrollTop }));
+  expect(fit).toEqual({ across: true, down: true, top: 0 });
+  expect(await box.inputValue()).toContain('/share/');
 });

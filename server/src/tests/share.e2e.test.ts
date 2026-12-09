@@ -227,4 +227,11 @@ describe('E2E Share - SEC-0.6', () => {
     expect(seen2.sharedBy).toBeNull();
     expect(seen2.note).toBeNull();
   });
+
+  it('lists the variable names the requests of a collection use, for the creator summary', async () => {
+    const res = await fetch(`${BASE_URL}/api/share/collection/${collectionId}/used-variables`, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    expect(Array.isArray(await res.json())).toBe(true);
+    expect((await fetch(`${BASE_URL}/api/share/collection/${collectionId}/used-variables`)).status).toBe(401);
+  });
 });

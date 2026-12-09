@@ -49,7 +49,8 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
   const [accessCode, setAccessCode] = useState<string | null>(null);
   const [copied, setCopied] = useState('');
   const [links, setLinks] = useState<ShareLinkInfo[]>([]);
-  const resultRef = useRef<HTMLInputElement>(null);
+  const [used, setUsed] = useState<string[]>([]);
+  const resultRef = useRef<HTMLTextAreaElement>(null);
 
   const loadLinks = useCallback(async () => {
     try {
@@ -60,6 +61,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
     }
   }, [collectionId]);
   useEffect(() => { loadLinks(); }, [loadLinks]);
+  useEffect(() => { (async () => { try { const r = await api.get('/share/collection/' + collectionId + '/used-variables'); setUsed(Array.isArray(r.data) ? r.data : []); } catch { setUsed([]); } })(); }, [collectionId]);
   useEffect(() => { if (sharedLink) resultRef.current?.focus(); }, [sharedLink]);
 
   // Only the environments of the workspace the collection is in can be picked.
@@ -95,9 +97,14 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
 
   const included = rows.filter(r => r.include);
   const withValue = included.filter(r => r.value).length;
-  const summary = mode === 'none' ? 'No values are shared. The recipient fills in every variable.'
-    : `Shares ${withValue} value${withValue === 1 ? '' : 's'} · Recipient fills in ${included.length - withValue} · ${rows.length - included.length} left out`;
+  // Same rule as the server's variablesAsked: included variables with no value, plus names the requests use that are not included.
+  const notShared = used.filter(n => !included.some(r => r.key === n)).length;
+  const fillIn = included.length - withValue + notShared;
+  const summary = mode === 'none' ? `No values are shared. The recipient fills in ${used.length ? used.length : 'every variable'}${used.length ? ` (${used.length} not shared)` : ''}.`
+    : `Shares ${withValue} value${withValue === 1 ? '' : 's'} · Recipient fills in ${fillIn}${notShared ? ` (${notShared} not shared)` : ''}`;
   const lockedCount = links.filter(l => l.locked).length;
+  // Every public link you made, in all workspaces, lives in Settings.
+  const seeAll = <button type="button" data-testid="share-see-all-links" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('open-settings', { detail: { tab: 'shared' } })); }} className="underline text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary/40 rounded">See all your public links</button>;
   const prod = mode === 'environment' && env && PROD_RE.test(env.name || '');
 
   const handleShare = async () => {
@@ -218,10 +225,10 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
             <fieldset>
               <legend className="block text-sm font-medium mb-1">Variable values</legend>
               <div className="flex flex-wrap gap-2" role="radiogroup">
-                {([['none', 'None'], ['environment', 'From environment'], ['custom', 'Start empty']] as [Mode, string][]).map(([m, t]) => (
-                  <label key={m} className="flex items-center gap-2 text-sm border border-border rounded px-3 py-1.5 pointer-coarse:min-h-11 cursor-pointer has-[:checked]:border-primary has-[:checked]:bg-primary/5">
-                    <input type="radio" name="share-var-mode" data-testid={`share-vars-${m}`} checked={mode === m} onChange={() => setMode(m)} className="accent-primary" />
-                    {t}
+                {([['none', "Don't share any values", 'The recipient fills in every variable.'], ['environment', 'Copy from an environment', 'Pick one of your environments and choose which values to include.'], ['custom', 'Choose values myself', 'Type the variable names and values to share.']] as [Mode, string, string][]).map(([m, t, hint]) => (
+                  <label key={m} className="flex items-start gap-2 text-sm border border-border rounded px-3 py-1.5 pointer-coarse:min-h-11 cursor-pointer has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+                    <input type="radio" name="share-var-mode" data-testid={`share-vars-${m}`} checked={mode === m} onChange={() => setMode(m)} className="accent-primary mt-1" />
+                    <span><span className="block">{t}</span><span className="block text-xs text-text-muted">{hint}</span></span>
                   </label>
                 ))}
               </div>
@@ -281,7 +288,8 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
           <div role="tabpanel" id="share-panel" aria-labelledby="share-tab-active" data-testid="share-link-existing">
             {links.length === 0
               ? <p className="text-sm text-text-muted text-center py-6">No active links for this collection.</p>
-              : <ShareLinksTable links={links} prefix="share-link-existing" onChanged={loadLinks} />}
+              : <ShareLinksTable links={links} prefix="share-link-existing" onChanged={loadLinks} collectionName={collectionName} />}
+            <p className="mt-3 text-sm">{seeAll}</p>
           </div>
         )}
 
@@ -289,15 +297,16 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
           <div className="space-y-4">
             <p role="status" className="text-sm text-success">Link generated. Copy it to share.</p>
             <div className="flex gap-2">
-              <input
+              {/* A wrapping box, not a one-line input: on a phone the start of a long link was scrolled out of sight. */}
+              <textarea
                 ref={resultRef}
                 data-testid="share-link-result"
-                type="text"
                 readOnly
+                rows={3}
                 aria-label="Share link"
                 onFocus={e => e.currentTarget.select()}
                 value={sharedLink}
-                className="flex-1 min-w-0 p-2 border border-border rounded bg-surface text-text font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="flex-1 min-w-0 p-2 border border-border rounded bg-surface text-text font-mono text-xs break-all resize-none outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               />
               <button
                 onClick={() => copy('link', sharedLink)}
@@ -330,7 +339,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
 
         {!sharedLink && tab === 'create' && (
           <div className="border-t border-border p-3 sm:px-6 flex items-center justify-end gap-2">
-            {error && <div role="alert" className="text-danger text-sm mr-auto">{error}</div>}
+            {error ? <div role="alert" className="text-danger text-sm mr-auto">{error}</div> : <span className="mr-auto text-sm">{seeAll}</span>}
             <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
             <button
               data-testid="share-link-generate-btn"

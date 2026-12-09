@@ -523,6 +523,17 @@ router.get('/collection/:id/links', authenticate, async (req: AuthRequest, res: 
   return res.json(out);
 });
 
+// Names the requests use, so the creator's summary counts what the recipient fills in the same way the list endpoints do.
+router.get('/collection/:id/used-variables', authenticate, async (req: AuthRequest, res: Response) => {
+  const collection = await SqlCollection.findByPk(req.params.id);
+  if (!collection) return res.status(404).json({ message: 'Collection not found' });
+  if (!req.user!.isSuperAdmin) {
+    const role = await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId));
+    if (!role || role === 'viewer') return res.status(403).json({ message: 'Editor role required in this workspace to share a collection' });
+  }
+  return res.json(await usedNamesOf(String(collection.id)).catch(() => []));
+});
+
 // A signed-in user copies a shared collection into one of their workspaces.
 // Only the public view is copied (no auth values, no secret-looking headers).
 router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, async (req: AuthRequest, res: Response) => {
