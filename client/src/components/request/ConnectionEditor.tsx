@@ -57,6 +57,7 @@ async function runSse(opts: {
   let lastId = '';
   let retry = 3000;
   let attempt = 0;
+  let opened = false;
   while (!opts.signal.aborted) {
     try {
       const headers: Record<string, string> = { Accept: 'text/event-stream', 'Cache-Control': 'no-cache', ...opts.headers };
@@ -72,6 +73,7 @@ async function runSse(opts: {
         return;
       }
       attempt = 0;
+      opened = true;
       opts.onOpen();
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -105,6 +107,11 @@ async function runSse(opts: {
       opts.onInfo(`SSE stream ended; reconnecting in ${retry}ms${lastId ? ` (Last-Event-ID: ${lastId})` : ''}`);
     } catch (err: any) {
       if (opts.signal.aborted) return;
+      // A fetch that fails before any response and never connected is almost always CORS (or an unreachable host); retrying cannot fix it.
+      if (err instanceof TypeError && !opened) {
+        opts.onFatal(`SSE request failed (${err.message}). Most likely blocked by CORS: the endpoint must send Access-Control-Allow-Origin, or use the desktop app. It may also be unreachable.`);
+        return;
+      }
       attempt++;
       if (attempt > 5) {
         opts.onFatal(`SSE connection failed: ${err?.message || err}`);
@@ -310,7 +317,7 @@ export const ConnectionEditor: React.FC = () => {
         // empty listen list means "everything"; otherwise only named events.
         socket.onAny((event, ...args) => {
           if (listenRef.current.length && !listenRef.current.includes(event)) return;
-          addMsg('received', `Event [${event}]: ${JSON.stringify(args)}`);
+          addMsg('received', `Event [${event}]: ${JSON.stringify(args, (_k, v) => (v instanceof ArrayBuffer || ArrayBuffer.isView(v) ? binaryToText(v) : v))}`);
         });
         socketIoRef.current = socket;
       } catch (err: any) {

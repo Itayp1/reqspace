@@ -40,6 +40,7 @@ test.describe('O — connections (real servers)', () => {
       s.on('disconnect', () => { live.count--; });
       s.emit('hello', { token: s.handshake.auth.token, a: s.handshake.query.a });
       s.on('go', () => { s.emit('evA', 1); s.emit('evB', 2); });
+      s.on('bin', () => { s.emit('binev', Buffer.from([1, 2, 3])); });
       s.on('multi', (...a: any[]) => { const ack = a.pop(); ack(a); });
     });
     const port = await listen(http);
@@ -199,6 +200,19 @@ test.describe('O — connections (real servers)', () => {
     } finally { io.close(); http.close(); }
   });
 
+  test('[RT-L1] Socket.IO: a binary payload is shown with its size, not as {}', async ({ page }) => {
+    const { http, io, port } = await sioServer();
+    try {
+      await connectSio(page, port);
+      await page.getByTestId('connection-event-name-input').fill('bin');
+      await page.getByTestId('connection-message-input').fill('x');
+      await page.getByTestId('connection-send-btn').click();
+      const rec = page.getByTestId('connection-msg-received').filter({ hasText: 'Event [binev]' });
+      await expect(rec).toContainText('binary, 3 bytes');
+      await expect(rec).not.toContainText('{}');
+    } finally { io.close(); http.close(); }
+  });
+
   test('[O2.5] Socket.IO reserved event names are refused for emit and listen', async ({ page }) => {
     const { http, io, port } = await sioServer();
     try {
@@ -290,6 +304,19 @@ test.describe('O — connections (real servers)', () => {
         await expect(page.getByTestId('connection-msg-error').first()).toContainText(re);
         await expect(page.getByTestId('connection-connect-btn')).toBeVisible();
       }
+    } finally { http.closeAllConnections(); http.close(); }
+  });
+
+  test('[RT-L3] SSE blocked by CORS says so at once instead of retrying for 15 s', async ({ page }) => {
+    // No Access-Control-Allow-Origin header: the page's fetch fails before any response is readable.
+    const http = createServer((_req, res) => { res.writeHead(200, sseHead); res.write('data: hi\n\n'); });
+    const port = await listen(http);
+    try {
+      await openConnectionTab(page, 'SSE');
+      await page.getByTestId('connection-url-input').fill(`http://127.0.0.1:${port}/sse`);
+      await page.getByTestId('connection-connect-btn').click();
+      await expect(page.getByTestId('connection-msg-error').first()).toContainText('CORS', { timeout: 5000 });
+      await expect(page.getByTestId('connection-connect-btn')).toBeVisible();
     } finally { http.closeAllConnections(); http.close(); }
   });
 });
