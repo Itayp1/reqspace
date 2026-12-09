@@ -31,7 +31,8 @@ export async function up({ context: qi }: { context: QueryInterface }) {
   // Dialect-aware quoting: "x" on sqlite/postgres, `x` on mysql.
   const isPersonalCol = qi.quoteIdentifier('isPersonal');
   // SCALE-3d: workspaces.members may already be gone (startup upgrades it before sync); then count workspace_members rows.
-  const hasJson = 'members' in (await qi.describeTable('workspaces'));
+  let hasJson = false;
+  try { hasJson = 'members' in (await qi.describeTable('workspaces')); } catch {}
   const candidates: { id: string; members: string; n: number }[] = await sequelize.query(
     hasJson
       ? `SELECT id, members FROM workspaces WHERE description = 'Personal workspace' AND ${isPersonalCol} = false`
