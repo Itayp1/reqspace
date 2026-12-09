@@ -38,7 +38,7 @@ import { getUserWorkspaceRole } from './middleware/rbac';
 import { authenticate } from './middleware/auth';
 import { buildOpenApi } from './utils/openapi';
 import { checkEnvSecrets, getJwtSecret, warnMissingSecrets } from './utils/secrets';
-import { sealPendingSecrets } from './utils/sealAtRest';
+import { sealPendingSecretsAtBoot } from './utils/sealAtRest';
 import bootstrapRouter from './routes/bootstrap';
 import { secretsGate } from './middleware/secretsGate';
 import { dbDownBody } from './utils/dbGate';
@@ -621,7 +621,7 @@ async function bootstrap() {
     console.log(`ג… DB connected (${dbConfig.type})`);
 
     await SystemConfigRepository.ensure();
-    await sealPendingSecrets();
+    await sealPendingSecretsAtBoot();
     await attachRedisAdapter(io);
     console.log('ג… SystemConfig initialized');
 

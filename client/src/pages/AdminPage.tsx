@@ -687,7 +687,7 @@ export default function AdminPage() {
                         onChange={e => setServer({ cookieSecure: e.target.value })}
                         className="w-full p-2 border border-border rounded bg-surface"
                       >
-                        <option value="auto">Auto (secure in production only)</option>
+                        <option value="auto">Auto (secure over HTTPS, follows the request)</option>
                         <option value="on">Always secure (HTTPS only)</option>
                         <option value="off">Never (plain HTTP, trusted network only)</option>
                       </select>

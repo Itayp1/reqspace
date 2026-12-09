@@ -299,6 +299,14 @@ test.describe('Admin settings that change the saved config', () => {
     }
   });
 
+  test('[UI-COOKIE-LABEL] the cookie Secure "auto" option says it follows the request scheme', async ({ page }) => {
+    await openAdminTab(page, 'settings');
+    await page.getByTestId('admin-server-settings').getByRole('button').first().click();
+    const auto = page.getByTestId('admin-server-cookie-secure').locator('option[value="auto"]');
+    await expect(auto).toHaveText('Auto (secure over HTTPS, follows the request)');
+    await expect(auto).not.toContainText('production');
+  });
+
   test('Ctrl+Z reverts an unsaved admin setting and Ctrl+S saves', async ({ page }) => {
     await openAdminTab(page, 'settings');
     await page.getByTestId('admin-server-settings').getByRole('button').first().click();

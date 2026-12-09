@@ -196,6 +196,16 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     expect((await page.request.get('/api/auth/me')).status()).toBe(401);
   });
 
+  test('an email with no email_verified claim is refused', async ({ page }) => {
+    idp.userinfo = { email: `noclaim_${Date.now()}@example.com` };
+
+    await page.goto('/login');
+    await page.getByTestId('oauth-custom').click();
+
+    await expect(page.getByText('OAuth Error')).toBeVisible({ timeout: 15000 });
+    expect((await page.request.get('/api/auth/me')).status()).toBe(401);
+  });
+
   test('a provider that returns no email is refused', async ({ page }) => {
     idp.userinfo = { name: 'No Email' };
 
