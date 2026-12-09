@@ -64,9 +64,8 @@ export const WorkspaceRepository = {
     return { exists: true, isPublic: !!w.isPublic, role: m ? m.role : null };
   },
 
-  /** Workspaces the user is a member of, owns, or that are public. `everything` (super admin) returns all of them. */
-  async findForUser(userId: string, everything = false): Promise<IWorkspaceRecord[]> {
-    if (everything) return toRecords(await SqlWorkspace.findAll());
+  /** Workspaces the user is a member of, owns, or that are public. A super admin gets the same: all of them are in Admin > Workspaces. */
+  async findForUser(userId: string): Promise<IWorkspaceRecord[]> {
     const mine = await SqlWorkspaceMember.findAll({ where: { userId }, attributes: ['workspaceId'], raw: true });
     const rows = await SqlWorkspace.findAll({
       where: { [Op.or]: [...(mine.length ? [{ id: mine.map(m => m.workspaceId) }] : []), { isPublic: true }, { ownerId: userId }] },

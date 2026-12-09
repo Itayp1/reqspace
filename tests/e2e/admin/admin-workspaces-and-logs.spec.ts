@@ -18,7 +18,7 @@ async function openAdminTab(page: import('@playwright/test').Page, tab: string) 
 let seq = 0;
 const ip = () => `10.${200 + (seq++ % 50)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
 
-/** A superadmin must see every workspace, including other users' private ones. */
+/** Admin > Workspaces lists every workspace, including other users' private ones; the app's own list (GET /workspaces) is only the caller's (QP-3). */
 test('admin workspace list includes private workspaces of other users', async () => {
   const email = `ws_owner_${Date.now()}@example.com`;
   const anon = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.7.7' } });
@@ -31,8 +31,32 @@ test('admin workspace list includes private workspaces of other users', async ()
   const id = (await created.json())._id ?? (await created.json()).id;
 
   const admin = await apiAsAdmin();
-  const list = await (await admin.get('/api/workspaces')).json();
-  expect(list.map((w: any) => w._id ?? w.id)).toContain(id);
+  const all = (await (await admin.get('/api/admin/workspaces?limit=200')).json()).workspaces;
+  expect(all.map((w: any) => w._id ?? w.id)).toContain(id);
+  const mine = await (await admin.get('/api/workspaces')).json();
+  expect(mine.map((w: any) => w._id ?? w.id)).not.toContain(id); // not in the switcher list
+  expect((await admin.get(`/api/workspaces/${id}`)).status()).toBe(200); // but a super admin can still open it by id
+});
+
+test('[QP-3] Open in Admin > Workspaces switches the app to a workspace the admin is not a member of, without adding it to the list', async ({ page }) => {
+  const email = `ws_open_${Date.now()}@example.com`;
+  const anon = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.7.8' } });
+  expect((await registerApi(anon, { name: 'Opener Owner', email, password: 'password123' })).ok()).toBeTruthy();
+  const owner = await apiAs(email);
+  const name = `Foreign ${Date.now()}`;
+  const id = (await (await owner.post('/api/workspaces', { data: { name, isPublic: false } })).json())._id;
+
+  await openAdminTab(page, 'workspaces');
+  await page.getByTestId(`admin-open-workspace-${name}`).click();
+  const trigger = page.getByTestId('workspace-select');
+  await expect(trigger).toHaveText(name);
+  await expect(trigger).toHaveAttribute('data-value', id);
+  await trigger.click();
+  await expect(page.getByTestId(`workspace-option-${id}`)).toHaveCount(0); // not a permanent entry of the switcher
+  await page.keyboard.press('Escape');
+
+  await page.reload(); // still the current workspace after a reload, not replaced by the personal one
+  await expect(page.getByTestId('workspace-select')).toHaveText(name);
 });
 
 test('the Workspaces tab renders and Manage Permissions adds, re-roles and removes a member', async ({ page }) => {

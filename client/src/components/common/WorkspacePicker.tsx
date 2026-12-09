@@ -7,19 +7,21 @@ interface Item { _id: string; name: string }
 interface Props<T extends Item> {
   items: T[];
   activeId: string;
+  /** The current item when it is not in `items` (a super admin who opened someone else's workspace). */
+  current?: T | null;
   onSelect: (item: T) => void;
   onJoinWithLink?: () => void;
 }
 
 /** Searchable single-select (combobox + listbox) used for the workspace switcher. */
-export function WorkspacePicker<T extends Item>({ items, activeId, onSelect, onJoinWithLink }: Props<T>) {
+export function WorkspacePicker<T extends Item>({ items, activeId, current, onSelect, onJoinWithLink }: Props<T>) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [hi, setHi] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
-  const active = items.find(i => i._id === activeId);
+  const active = items.find(i => i._id === activeId) ?? (current && current._id === activeId ? current : undefined);
   const shown = items.filter(i => i.name.toLowerCase().includes(query.trim().toLowerCase()));
 
   useEffect(() => {

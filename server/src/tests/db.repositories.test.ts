@@ -162,7 +162,7 @@ describe('WorkspaceRepository (SQL)', () => {
     const shared = await WorkspaceRepository.create({ name: 'F-shared', ownerId: stranger });
     await WorkspaceRepository.update(shared.id, { members: [...shared.members, { userId: member, role: 'viewer', joinedAt: new Date() }] });
     const hidden = await WorkspaceRepository.create({ name: 'F-hidden', ownerId: stranger });
-    const ids = async (u: string, all = false) => (await WorkspaceRepository.findForUser(u, all)).map(w => w.id);
+    const ids = async (u: string) => (await WorkspaceRepository.findForUser(u)).map(w => w.id);
 
     const spy = jest.spyOn(SqlWorkspace, 'findAll');
     const ownerIds = await ids(owner);
@@ -180,8 +180,9 @@ describe('WorkspaceRepository (SQL)', () => {
     expect(strangerIds).toContain(pub.id);
     expect(strangerIds).not.toContain(shared.id);
     expect(strangerIds).not.toContain(hidden.id);
-    const everything = await ids(admin, true);
-    expect(everything).toEqual(expect.arrayContaining([own.id, pub.id, shared.id, hidden.id]));
+    const adminIds = await ids(admin); // QP-3: a super admin's list is theirs too; every workspace is in Admin > Workspaces
+    expect(adminIds).toContain(pub.id);
+    expect(adminIds).not.toEqual(expect.arrayContaining([shared.id, hidden.id]));
   });
 
   it('findForUser filters in SQL and returns the same set as the JS check', async () => {
@@ -192,7 +193,7 @@ describe('WorkspaceRepository (SQL)', () => {
     const shared = await WorkspaceRepository.create({ name: 'F-shared', ownerId: stranger });
     await WorkspaceRepository.update(shared.id, { members: [...shared.members, { userId: member, role: 'viewer', joinedAt: new Date() }] });
     const hidden = await WorkspaceRepository.create({ name: 'F-hidden', ownerId: stranger });
-    const ids = async (u: string, all = false) => (await WorkspaceRepository.findForUser(u, all)).map(w => w.id);
+    const ids = async (u: string) => (await WorkspaceRepository.findForUser(u)).map(w => w.id);
 
     const spy = jest.spyOn(SqlWorkspace, 'findAll');
     const ownerIds = await ids(owner);
@@ -210,8 +211,9 @@ describe('WorkspaceRepository (SQL)', () => {
     expect(strangerIds).toContain(pub.id);
     expect(strangerIds).not.toContain(shared.id);
     expect(strangerIds).not.toContain(hidden.id);
-    const everything = await ids(admin, true);
-    expect(everything).toEqual(expect.arrayContaining([own.id, pub.id, shared.id, hidden.id]));
+    const adminIds = await ids(admin); // QP-3: a super admin's list is theirs too; every workspace is in Admin > Workspaces
+    expect(adminIds).toContain(pub.id);
+    expect(adminIds).not.toEqual(expect.arrayContaining([shared.id, hidden.id]));
   });
 
   it('updates workspace', async () => {
@@ -340,16 +342,13 @@ describe('workspace reads from workspace_members (SCALE-3c)', () => {
     expect(await getUserWorkspaceRole(editor, pub)).toBe('owner');
   });
 
-  it('lists member, public and owned workspaces for a user, and everything for a super admin', async () => {
-    const ids = async (u: string, all = false) => (await WorkspaceRepository.findForUser(u, all)).map(w => w.id);
+  it('lists member, public and owned workspaces for a user', async () => {
+    const ids = async (u: string) => (await WorkspaceRepository.findForUser(u)).map(w => w.id);
     expect(await ids(viewer)).toEqual(expect.arrayContaining([priv, pub]));
     expect(await ids(viewer)).not.toContain(orphan);
     expect(await ids(stranger)).toEqual(expect.arrayContaining([pub]));
     expect(await ids(stranger)).not.toContain(priv);
     expect(await ids(leftOwner)).toContain(orphan); // ownerId arm, as before
-    const everything = await ids(stranger, true);
-    expect(everything).toEqual(expect.arrayContaining([priv, pub, orphan]));
-    expect(everything).toHaveLength(await SqlWorkspace.count());
     const w = (await WorkspaceRepository.findForUser(editor)).find(x => x.id === priv)!;
     expect(w.members.map(m => `${m.userId}:${m.role}`).sort()).toEqual([`${owner}:owner`, `${editor}:editor`, `${viewer}:viewer`].sort());
   });

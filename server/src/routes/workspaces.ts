@@ -45,7 +45,7 @@ async function enrichMembers(members: IWorkspaceMemberRecord[]) {
 // ── GET /api/workspaces ─────────────────────────────────────────────────────
 router.get('/', async (req: AuthRequest, res: Response) => {
   const userId = String(req.user!._id);
-  const workspaces = await WorkspaceRepository.findForUser(userId, !!req.user!.isSuperAdmin);
+  const workspaces = await WorkspaceRepository.findForUser(userId);
   const result = workspaces.map((ws) => {
     const member = ws.members.find((m) => String(m.userId) === userId);
     return { ...ws, myRole: member?.role ?? (req.user!.isSuperAdmin ? 'owner' : ws.isPublic ? 'viewer' : undefined) };
