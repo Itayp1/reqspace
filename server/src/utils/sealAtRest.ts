@@ -82,7 +82,12 @@ export async function sealJsonColumnSecrets(qi: QueryInterface): Promise<void> {
   if (!hasUsableKey()) return;
   for (const [table, columns] of Object.entries(SECRET_COLUMNS)) {
     const t = qi.quoteIdentifier(table);
+    // Migration 030 runs this before later migrations add newer columns (031: shared_links.variables), and some
+    // tables may not exist yet; skip what is missing - the boot pass seals it once the column exists.
+    const existing = await qi.describeTable(table).catch(() => null);
+    if (!existing) continue;
     for (const [column, kind] of Object.entries(columns)) {
+      if (!(column in existing)) continue;
       const c = qi.quoteIdentifier(column);
       const [rows] = await qi.sequelize.query(`SELECT id, ${c} AS v FROM ${t} WHERE ${c} IS NOT NULL`);
       for (const row of rows as any[]) {
