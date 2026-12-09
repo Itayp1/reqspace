@@ -47,7 +47,7 @@ export function ExtensionDownloadModal() {
               <h2 id="ext-modal-title" className="text-base font-semibold text-text">
                 Install reqSpace Extension
               </h2>
-              <p className="text-xs text-text-muted mt-0.5">Required to bypass CORS restrictions</p>
+              <p className="text-xs text-text-muted mt-0.5">Lets reqSpace call APIs on sites you allow</p>
             </div>
           </div>
           <button
@@ -66,7 +66,7 @@ export function ExtensionDownloadModal() {
           <p className="text-sm text-text-muted leading-relaxed">
             Your browser's CORS policy blocks direct requests to external APIs.
             The <span className="text-text font-semibold">reqSpace Transport</span> extension
-            routes requests through its service worker, bypassing this restriction securely.
+            sends requests from its service worker, only to the sites you allow.
           </p>
 
           {/* Install instructions */}
