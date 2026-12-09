@@ -49,7 +49,7 @@ export default function CompleteRegistrationPage() {
     }
   };
 
-  const logo = <img src="/reqspace-logo.jpg" alt="Reqspace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />;
+  const logo = <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />;
 
   if (state !== 'ready') {
     return (

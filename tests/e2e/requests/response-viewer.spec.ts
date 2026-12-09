@@ -477,6 +477,7 @@ test.describe('extension streaming transport', () => {
 
 // QA-55 / QA-78: dragging the request/response splitter resizes the panes and selects no text.
 test('QA-55: dragging the splitter up makes the response pane taller', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 }); // the split starts at 50/50, so it needs room to grow
   await scene(page);
   const pane = page.getByTestId('response-pane');
   const before = (await pane.boundingBox())!.height;
@@ -488,6 +489,26 @@ test('QA-55: dragging the splitter up makes the response pane taller', async ({ 
   await page.mouse.up();
   expect((await pane.boundingBox())!.height).toBeGreaterThan(before + 30);
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('');
+});
+
+test('[UI-F11] the response gets half the height, keeps a dragged height after reload, double-click resets', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await scene(page);
+  const pane = page.getByTestId('response-pane');
+  const initial = (await pane.boundingBox())!.height;
+  expect(initial).toBeGreaterThanOrEqual(380);
+  const box = (await page.getByTestId('response-splitter').boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 60, { steps: 5 });
+  await page.mouse.up();
+  const dragged = (await pane.boundingBox())!.height;
+  expect(dragged).toBeGreaterThan(initial + 40);
+  await page.reload();
+  await expect.poll(async () => Math.abs(((await pane.boundingBox())?.height ?? 0) - dragged)).toBeLessThanOrEqual(1);
+  await page.getByTestId('response-splitter').dblclick();
+  await expect.poll(async () => Math.abs(((await pane.boundingBox())?.height ?? 0) - initial)).toBeLessThanOrEqual(2);
 });
 
 test.describe('binary and PDF responses', () => {

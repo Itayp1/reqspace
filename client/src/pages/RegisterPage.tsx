@@ -44,7 +44,7 @@ export default function RegisterPage() {
       <div className="flex h-screen items-center justify-center bg-surface">
         <div className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border text-center">
           <div className="flex flex-col items-center mb-6">
-            <img src="/reqspace-logo.jpg" alt="Reqspace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
+            <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
             <h1 className="text-2xl font-bold text-center text-balance">Registration disabled</h1>
           </div>
           <p className="text-text-muted mb-6">Accounts are created by sign-in with a provider or by an emailed link, and neither is set up here. Please contact the administrator.</p>
@@ -59,7 +59,7 @@ export default function RegisterPage() {
       <div className="flex h-screen items-center justify-center bg-surface">
         <form onSubmit={requestLink} noValidate className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border">
           <div className="flex flex-col items-center mb-6">
-            <img src="/reqspace-logo.jpg" alt="Reqspace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
+            <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
             <h1 className="text-2xl font-bold text-center text-balance">{sentTo ? 'Check your email' : 'Create your account'}</h1>
           </div>
           {sentTo ? (

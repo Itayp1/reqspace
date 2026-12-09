@@ -150,7 +150,7 @@ export async function fetchIdentity(
     if (token.error || !token.access_token) throw new Error('token exchange failed');
     const u = await getJson(cfg.userinfoUrl, { Authorization: `Bearer ${token.access_token}` }, cfg.proxyUrl);
     if (!u.email) throw new Error('no email');
-    if (u.email_verified === false) throw new Error('email not verified');
+    if (u.email_verified !== true && u.email_verified !== 'true') throw new Error('email not verified');
     return { email: u.email, name: u.name || u.preferred_username, avatar: u.picture };
   }
 

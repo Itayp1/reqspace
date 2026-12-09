@@ -133,10 +133,10 @@ export function ExtensionInstallPrompt() {
       <Puzzle size={16} className="hidden sm:block text-info shrink-0" aria-hidden="true" />
       {/* Small screens: one short line plus the buttons, not a 200px block (UX-031).
           From sm up it stays one row: the explanation is cut with an ellipsis and shown whole on hover. */}
-      <span className="flex-1 min-w-0 sm:truncate" title="Requests to servers that block CORS will fail until the Reqspace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.">
+      <span className="flex-1 min-w-0 sm:truncate" title="Requests to servers that block CORS will fail until the reqSpace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.">
         <span className="font-semibold">Extension not active.</span>{' '}
         <span className="lg:hidden">A request was blocked by CORS.</span>
-        <span className="hidden lg:inline">Requests to servers that block CORS will fail until the Reqspace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.</span>
+        <span className="hidden lg:inline">Requests to servers that block CORS will fail until the reqSpace Transport extension is installed. Already installed? Click its icon on this tab and press Add to allow this site.</span>
       </span>
       <Button size="sm" onClick={() => setShowDownloadModal(true)} className="shrink-0">
         How to install

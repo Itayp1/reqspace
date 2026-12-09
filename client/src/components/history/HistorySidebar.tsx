@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuthStore } from '../../store/authStore';
 import { useRequestStore } from '../../store/requestStore';
@@ -12,6 +12,33 @@ import { subscribeHistoryUpdated } from '../../utils/historySync';
 import { parseUrlParams } from '../../utils/urlParams';
 
 const PAGE_SIZE = 50;
+
+function splitUrl(url: unknown): { path: string; host: string } {
+  const raw = String(url ?? '');
+  const bare = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+  const i = bare.search(/[/?#]/);
+  if (i < 0) return { path: '/', host: bare };
+  const host = bare.slice(0, i);
+  const rest = bare.slice(i);
+  return { path: rest.startsWith('/') ? rest : '/' + rest, host };
+}
+
+function relTime(iso: string): string {
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
+}
+
+function dayLabel(iso: string): string {
+  const d = new Date(iso);
+  const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((start(new Date()) - start(d)) / 86400000);
+  if (diff <= 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
 
 export default function HistorySidebar() {
   const { settings, updateSettings } = useSettingsStore();
@@ -225,25 +252,32 @@ export default function HistorySidebar() {
             </div>
           ) : (
             <>
-            {filteredHistory.map(item => (
+            {filteredHistory.map((item, idx) => {
+              const day = dayLabel(item.createdAt);
+              const newDay = idx === 0 || dayLabel(filteredHistory[idx - 1].createdAt) !== day;
+              const { path, host } = splitUrl(item.requestSnapshot.url);
+              const status = item.responseSnapshot?.status;
+              return (
+              <Fragment key={item._id}>
+              {newDay && <div data-testid="history-day" className="px-3 py-1 text-2xs font-semibold uppercase tracking-wide text-text-muted bg-background border-b border-border sticky top-0">{day}</div>}
               <div
-                key={item._id}
                 data-testid="history-item"
                 className="relative px-3 py-2 border-b border-border hover:bg-background cursor-pointer group"
                 onClick={() => handleReplay(item)}
               >
-                {/* Line 1: method, status and time; line 2: the URL across the full width (UX-054). */}
-                <div className="flex items-center gap-2 min-w-0 text-2xs text-text-muted">
+                {/* Line 1: method and path; line 2: status chip, host and relative time. */}
+                <div className="flex items-center gap-2 min-w-0" title={item.requestSnapshot.url}>
                   <span className={`text-2xs font-bold font-mono shrink-0 ${getMethodColor(item.requestSnapshot.method)}`}>
                     {item.requestSnapshot.method}
                   </span>
-                  <span className={`font-medium shrink-0 ${item.responseSnapshot?.status >= 400 ? 'text-danger' : 'text-get'}`}>
-                    {item.responseSnapshot?.status}
-                  </span>
-                  <span className="ml-auto whitespace-nowrap truncate pointer-coarse:max-w-[55%]">{new Date(item.createdAt).toLocaleString()}</span>
+                  <span className="font-mono text-xs text-text truncate">{path}</span>
                 </div>
-                <div className="mt-0.5 font-mono text-xs text-text truncate" title={item.requestSnapshot.url}>
-                  {String(item.requestSnapshot.url ?? '').replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')}
+                <div className="mt-0.5 flex items-center gap-2 min-w-0 text-2xs text-text-muted">
+                  {status != null && (
+                    <span data-testid="history-status" className={`shrink-0 px-1.5 rounded font-medium ${status >= 400 ? 'bg-danger-subtle text-danger' : 'bg-background text-get'}`}>{status}</span>
+                  )}
+                  <span className="truncate font-mono">{host}</span>
+                  <span className="ml-auto whitespace-nowrap shrink-0" title={new Date(item.createdAt).toLocaleString()}>{relTime(item.createdAt)}</span>
                 </div>
                 {/* Visible on hover or keyboard focus, over the time; opacity (not display) keeps them tabbable.
                     Absolutely placed, so they no longer take width from the URL. */}
@@ -266,7 +300,9 @@ export default function HistorySidebar() {
                   </button>
                 </div>
               </div>
-            ))}
+              </Fragment>
+              );
+            })}
             {history.length < total && (
               <button
                 data-testid="history-load-more"

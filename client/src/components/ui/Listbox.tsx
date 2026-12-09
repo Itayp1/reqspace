@@ -164,6 +164,13 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
       if (o) choose(o);
       return;
     }
+    // Sheet with a filter box that is not focused (it stays unfocused on touch): typing goes into the filter.
+    if (searchable && asSheet && document.activeElement === listRef.current && k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      setQuery(q => q + k); setActive(0);
+      searchRef.current?.focus();
+      return;
+    }
     // Type-ahead (only when there is no filter box to type into).
     if (!searchable && k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const now = Date.now();
@@ -206,7 +213,7 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
         aria-activedescendant={shown[active] ? optId(active) : undefined}
         data-testid={testId ? `${testId}-list` : undefined}
         onKeyDown={onKeyDown}
-        className="max-h-72 overflow-y-auto py-1 outline-none"
+        className="max-h-72 overflow-y-auto py-1 outline-none!"
       >
         {shown.length === 0 && <div className="px-3 py-2 text-sm text-text-muted">No matches</div>}
         {shown.map((o, i) => (

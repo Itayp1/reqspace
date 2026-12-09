@@ -43,6 +43,43 @@ test('workspace picker filters by typing and switches workspace on pick', async 
   await expect(page.getByTestId('workspace-settings-btn')).toHaveAccessibleName('Workspace settings');
 });
 
+test('[UI-S1] switching workspace hides the previous workspace\'s tabs and restores them on return', async ({ page }) => {
+  const email = await registerUser(page, 'wstabs');
+  const api = await apiAs(email);
+  const other = (await (await api.post('/api/workspaces', { data: { name: `Other ${Date.now()}` } })).json())._id;
+  await page.reload();
+  const home = await activeWorkspaceId(page);
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('new-tab-btn').click();
+  const tabs = page.locator('[data-testid^="tab-"]').filter({ has: page.getByTestId('close-tab-btn') });
+  await expect(tabs).toHaveCount(2);
+
+  await page.getByTestId('workspace-select').click();
+  await page.getByTestId(`workspace-option-${other}`).click();
+  await expect.poll(() => activeWorkspaceId(page)).toBe(other);
+  await expect(tabs).toHaveCount(0);
+  await expect(page.getByText('Environment not found')).toHaveCount(0);
+
+  await page.getByTestId('workspace-select').click();
+  await page.getByTestId(`workspace-option-${home}`).click();
+  await expect(tabs).toHaveCount(2);
+});
+
+test('[UI-F03][UI-S7] sidebar header: logo + switcher on top, no brand word, "New workspace…" lives in the switcher menu', async ({ page }) => {
+  await registerUser(page, 'f03hdr');
+  const nav = page.getByRole('navigation', { name: 'Application sidebar' });
+  await expect(nav.getByText('reqSpace', { exact: true })).toHaveCount(0);
+  await expect(nav.getByText('Reqspace', { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('new-workspace-btn')).toHaveCount(0);
+  const logo = (await nav.getByRole('link', { name: 'reqSpace home' }).boundingBox())!;
+  const sel = (await page.getByTestId('workspace-select').boundingBox())!;
+  expect(Math.abs(logo.y + logo.height / 2 - (sel.y + sel.height / 2))).toBeLessThan(8);
+  await page.getByTestId('workspace-select').click();
+  await expect(page.getByTestId('workspace-new-btn')).toContainText('New workspace');
+  await page.getByTestId('workspace-new-btn').click();
+  await expect(page.getByTestId('prompt-input')).toBeVisible();
+});
+
 test.describe('invite links UI', () => {
   // same allowance the invite-link specs carry; this test provokes no 4xx on purpose
   test.use({ allowFpErrors: [/server-auth|status code 40[13]/] });

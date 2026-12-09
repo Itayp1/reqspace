@@ -130,7 +130,7 @@ function describeNetworkError(url: string, corsBlocked = false): string {
   if (corsBlocked) {
     const extension = (window as any).electron || isExtensionInstalled()
       ? 'The request was sent through the Desktop App / extension, so check the extension is allowed for this site.'
-      : 'Extension not installed.\nInstall the Reqspace Transport extension (Get App button) to send requests to servers that block CORS.';
+      : 'Extension not installed.\nInstall the reqSpace Transport extension (Get App button) to send requests to servers that block CORS.';
     return [`Blocked by CORS: ${url}`, '', `The server is reachable, but it does not allow requests from this web page (${window.location.origin}), so the browser blocked the response.`, '', extension, 'Alternatively, make the server send an Access-Control-Allow-Origin header for this origin.'].join('\n');
   }
   const out = [`Could not reach ${url}`, '', 'The request never left the browser.'];
@@ -483,7 +483,11 @@ export function UrlBar() {
       // verification being off and proxy settings - say so instead.
       if (getTransport() instanceof BrowserTransport) {
         const warnings = getBrowserTransportWarnings(reqPayload);
-        warnings.forEach((message) => useConsoleStore.getState().addLog({ type: 'warn', message }));
+        // "Verify SSL is off" is logged once until the Console is cleared; other warnings on every send.
+        warnings.forEach((message) => {
+          const dup = message.startsWith('"Verify SSL" is off') && useConsoleStore.getState().logs.some(l => l.type === 'warn' && l.message === message);
+          if (!dup) useConsoleStore.getState().addLog({ type: 'warn', message });
+        });
         // Toast each warning once per session; the Console still logs it on every send.
         // The "Verify SSL is off" warning only toasts when this request turned it off itself; the untouched global default stays in the Console.
         warnings.filter((m) => !SHOWN_TRANSPORT_WARNINGS.has(m) && (!m.startsWith('"Verify SSL" is off') || activeRequest.settings?.verifySsl === false)).forEach((message) => {
@@ -778,11 +782,37 @@ export function UrlBar() {
   };
 
   const isUnsaved = !activeRequest.collectionId || isDirty;
+  // Collection / folder path above the request name (F06).
+  const crumbs: string[] = [];
+  if (activeRequest.collectionId) {
+    const cs = useCollectionStore.getState();
+    const col = cs.collections.find(c => c._id === activeRequest.collectionId);
+    if (col) crumbs.push(col.name);
+    const folders = cs.foldersByCollection[activeRequest.collectionId];
+    if (Array.isArray(folders)) {
+      const chain: string[] = [];
+      let fid: string | null | undefined = (activeRequest as any).folderId;
+      for (let n = 0; fid && n < 20; n++) {
+        const f = folders.find(x => x._id === fid);
+        if (!f) break;
+        chain.unshift(f.name);
+        fid = f.parentFolderId;
+      }
+      crumbs.push(...chain);
+    }
+  }
 
   return (
     <>
       {/* Request Name + Unsaved Indicator */}
-      <div className="flex items-center gap-2 px-4 pt-2 pb-1 bg-background border-b border-border">
+      <div className="flex items-center gap-1.5 px-4 pt-2 pb-1 bg-background border-b border-border min-w-0">
+        {crumbs.length > 0 && (
+          <span data-testid="request-breadcrumb" className="flex items-center gap-1.5 min-w-0 text-xs text-text-muted">
+            {crumbs.map((c, i) => (
+              <span key={i} className="flex items-center gap-1.5 min-w-0"><span className="truncate max-w-[10rem]">{c}</span><span aria-hidden>/</span></span>
+            ))}
+          </span>
+        )}
         {isRenamingTitle ? (
           <input
             autoFocus

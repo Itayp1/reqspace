@@ -24,6 +24,9 @@ import {
   ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Pin, Settings
 } from 'lucide-react';
 
+// The hover "+" on folder rows is hidden on touch, so there the ⋮ menu offers "New Request".
+const isTouch = () => !!window.matchMedia?.('(pointer: coarse)').matches;
+
 // ── Shared Types ──────────────────────────────────────────────────
 
 interface ConfirmConfig {
@@ -474,6 +477,7 @@ const FolderNodeImpl = ({
   };
 
   const menuOptions = forRole(canEdit, [
+    ...(isTouch() ? [{ label: 'New Request', onClick: () => { setIsOpen(true); setCreating('request'); } }] : []),
     { label: 'New Folder', onClick: () => { setIsOpen(true); setCreating('folder'); } },
     { label: 'Rename', onClick: () => setIsRenaming(true), separator: true },
     { label: 'Edit settings', onClick: () => {
@@ -523,10 +527,22 @@ const FolderNodeImpl = ({
             onCancel={() => setIsRenaming(false)}
           />
         ) : (
-          <span data-testid={`node-${folder.name}`} title={folder.name} className="flex-1 min-w-0 break-words text-sm">{folder.name}</span>
+          <span data-testid={`node-${folder.name}`} title={folder.name} className="flex-1 min-w-0 truncate text-sm">{folder.name}</span>
         )}
         {!isRenaming && (
           <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0">
+            {canEdit && (
+              <button
+                type="button"
+                data-testid="add-request-btn"
+                aria-label={`Add request to ${folder.name}`}
+                title="Add request"
+                onClick={(e) => { e.stopPropagation(); setIsOpen(true); setCreating('request'); }}
+                className="p-1 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden text-text-muted hover:text-text"
+              >
+                <Plus size={13} aria-hidden="true" />
+              </button>
+            )}
             <ActionMenu options={menuOptions} />
           </div>
         )}
@@ -579,10 +595,10 @@ const FolderNodeImpl = ({
             data-testid="add-request-row"
             className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded hover:bg-hover mt-0.5"
             onClick={() => setCreating('request')}
-            style={{ display: isLoading || !canEdit ? 'none' : 'flex' }}
+            style={{ display: isLoading || !canEdit || creating || childFolders.length > 0 || childRequests.length > 0 ? 'none' : 'flex' }}
           >
             <FilePlus size={11} aria-hidden="true" />
-            <span>Add Request</span>
+            <span>Add request</span>
           </button>
         </div>
       )}
@@ -715,6 +731,7 @@ const CollectionNodeImpl = ({
   };
 
   const menuOptions = forRole(canEdit, [
+    ...(isTouch() ? [{ label: 'New Request', onClick: () => { if (!isOpen) onToggle(); setCreating('request'); } }] : []),
     { label: 'New Folder', onClick: () => { if (!isOpen) onToggle(); setCreating('folder'); } },
     { label: 'Rename', onClick: () => setIsRenaming(true), separator: true },
     { label: isPinned ? 'Unpin' : 'Pin to top', onClick: togglePin },
@@ -787,7 +804,7 @@ const CollectionNodeImpl = ({
             onCancel={() => setIsRenaming(false)}
           />
         ) : (
-          <span data-testid={`node-${collection.name}`} title={collection.name} className="flex-1 min-w-0 break-words text-sm font-medium text-text">{collection.name}</span>
+          <span data-testid={`node-${collection.name}`} title={collection.name} className="flex-1 min-w-0 truncate text-sm font-medium text-text">{collection.name}</span>
         )}
         {!isRenaming && forkSyncError && (
           <span title={`Fork sync is failing: ${forkSyncError}`} className="shrink-0 mx-1 inline-flex">
@@ -823,6 +840,18 @@ const CollectionNodeImpl = ({
                 className="p-1 pointer-coarse:p-2.5 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden text-text-muted hover:text-text"
               >
                 <Settings size={12} aria-hidden="true" />
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                data-testid="add-request-btn"
+                aria-label={`Add request to ${collection.name}`}
+                title="Add request"
+                onClick={(e) => { e.stopPropagation(); if (!isOpen) onToggle(); setCreating('request'); }}
+                className="p-1 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden text-text-muted hover:text-text"
+              >
+                <Plus size={13} aria-hidden="true" />
               </button>
             )}
             <ActionMenu options={menuOptions} />
@@ -885,10 +914,10 @@ const CollectionNodeImpl = ({
             data-testid="add-request-row"
             className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded hover:bg-hover mt-0.5"
             onClick={() => setCreating('request')}
-            style={{ display: isLoading || !canEdit ? 'none' : 'flex' }}
+            style={{ display: isLoading || !canEdit || creating || childFolders.length > 0 || childRequests.length > 0 ? 'none' : 'flex' }}
           >
             <FilePlus size={11} aria-hidden="true" />
-            <span>Add Request</span>
+            <span>Add request</span>
           </button>
         </div>
       )}

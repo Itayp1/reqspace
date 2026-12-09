@@ -75,7 +75,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
   return (
     <div className="space-y-6" data-testid="access-tokens-tab">
       <p className="text-xs text-text-muted">
-        An access token lets an agent call Reqspace as you, with the permissions you have at the time of each call.
+        An access token lets an agent call reqSpace as you, with the permissions you have at the time of each call.
         It is not valid for super admins. Changing your password revokes your active tokens right after the change is saved; signing out does not.
         {' '}The agent sends <code dir="ltr">Authorization: Bearer &lt;token&gt;</code>; every endpoint is described in the{' '}
         <a href="/api/docs/" target="_blank" rel="noreferrer" data-testid="api-docs-link" className="underline text-primary">API docs (Swagger)</a>.

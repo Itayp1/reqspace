@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Listbox, ROLE_OPTIONS } from '../ui/Listbox';
+import { Button } from '../ui/Button';
 import api from '../../api/axios';
 import { apiErrorMessage } from '../../utils/apiError';
 import { useToastStore } from '../../store/toastStore';
@@ -7,7 +8,8 @@ import { useToastStore } from '../../store/toastStore';
 interface Link { id: string; role: string; singleUse: boolean; expiresAt: string; useCount: number }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const select = 'p-2 border border-border rounded bg-surface text-text focus-visible:ring-2 focus-visible:ring-primary/40';
+const USE_OPTIONS = [{ value: 'single', label: 'One-time' }, { value: 'multi', label: 'Multi-use' }];
+const EXPIRY_OPTIONS = [{ value: '1h', label: '1 hour' }, { value: '1d', label: '1 day' }];
 const secondaryBtn = 'border border-border px-4 py-2 rounded hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary';
 
 function expiresIn(iso: string): string {
@@ -31,6 +33,14 @@ export function InviteLinksTab({ workspaceId, confirm }: {
   const copyRef = useRef<HTMLButtonElement>(null);
   const roleRef = useRef<HTMLButtonElement | null>(null);
   const toast = useToastStore.getState().addToast;
+  const [narrow, setNarrow] = useState(() => !!window.matchMedia?.('(max-width: 639px)').matches);
+  useEffect(() => {
+    const mq = window.matchMedia?.('(max-width: 639px)');
+    if (!mq) return;
+    const f = () => setNarrow(mq.matches);
+    mq.addEventListener('change', f);
+    return () => mq.removeEventListener('change', f);
+  }, []);
 
   const load = () => api.get(`/workspaces/${workspaceId}/invite-links`)
     .then(r => { setLinks(r.data); setLoadError(false); })
@@ -88,18 +98,16 @@ export function InviteLinksTab({ workspaceId, confirm }: {
           <span id="invite-link-role-label">Role</span>
           <Listbox buttonRef={roleRef} data-testid="invite-link-role" aria-label="Role" aria-labelledby="invite-link-role-label" value={role} onChange={setRole} options={ROLE_OPTIONS} className="h-10" />
         </div>
-        <label className="text-sm font-medium flex flex-col gap-1">Uses
-          <select data-testid="invite-link-use" value={use} onChange={e => setUse(e.target.value)} className={select}>
-            <option value="single">One-time</option><option value="multi">Multi-use</option>
-          </select>
-        </label>
-        <label className="text-sm font-medium flex flex-col gap-1">Valid for
-          <select data-testid="invite-link-expiry" value={expiry} onChange={e => setExpiry(e.target.value)} className={select}>
-            <option value="1h">1 hour</option><option value="1d">1 day</option>
-          </select>
-        </label>
+        <div className="text-sm font-medium flex flex-col gap-1">
+          <span id="invite-link-use-label">Uses</span>
+          <Listbox data-testid="invite-link-use" aria-label="Uses" aria-labelledby="invite-link-use-label" value={use} onChange={setUse} options={USE_OPTIONS} className="h-10" />
+        </div>
+        <div className="text-sm font-medium flex flex-col gap-1">
+          <span id="invite-link-expiry-label">Valid for</span>
+          <Listbox data-testid="invite-link-expiry" aria-label="Valid for" aria-labelledby="invite-link-expiry-label" value={expiry} onChange={setExpiry} options={EXPIRY_OPTIONS} className="h-10" />
+        </div>
         <button data-testid="invite-link-create-btn" type="submit" disabled={creating}
-          className="bg-primary-strong text-white px-4 py-2 rounded hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
+          className="bg-primary-strong text-white px-4 h-10 rounded hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">
           {creating ? 'Creating…' : 'Create Link'}
         </button>
       </form>
@@ -113,7 +121,7 @@ export function InviteLinksTab({ workspaceId, confirm }: {
             <button ref={copyRef} data-testid="invite-link-copy-btn" type="button" onClick={copy} className={secondaryBtn}>{copied ? 'Copied' : 'Copy'}</button>
           </div>
           <p className="text-xs text-text-muted mt-2">This link is shown only once. If you lose it, revoke it and create a new one.</p>
-          <button data-testid="invite-link-dismiss-btn" type="button" onClick={() => setUrl(null)} className="mt-2 text-sm text-text-muted hover:text-text px-2 py-1 rounded focus-visible:ring-2 focus-visible:ring-primary">Done</button>
+          <Button data-testid="invite-link-dismiss-btn" variant="secondary" size="sm" onClick={() => setUrl(null)} className="mt-2">Done</Button>
         </div>
       )}
 
@@ -121,6 +129,19 @@ export function InviteLinksTab({ workspaceId, confirm }: {
       {loadError && <p role="alert" className="text-xs text-delete mb-2">Could not load invite links. Close and reopen settings to retry.</p>}
       {links.length === 0 && !loadError ? (
         <p data-testid="invite-links-empty" className="text-sm text-text-muted text-center py-6">No active links. Create one above to invite people without knowing their email.</p>
+      ) : links.length > 0 && narrow ? (
+        <ul data-testid="invite-links-cards" className="border border-border rounded divide-y divide-border">
+          {links.map(l => (
+            <li key={l.id} data-testid="invite-link-row" className="flex items-center justify-between gap-2 p-2">
+              <div className="min-w-0 text-sm">
+                <div>{cap(l.role)} · {l.singleUse ? 'One-time' : 'Multi-use'}</div>
+                <div className="text-xs text-text-muted" title={new Date(l.expiresAt).toLocaleString()}>Expires {expiresIn(l.expiresAt)} · {l.singleUse ? `${l.useCount}/1` : l.useCount} used</div>
+              </div>
+              <button data-testid="invite-link-revoke-btn" aria-label={`Revoke ${l.role} link expiring ${expiresIn(l.expiresAt)}`} onClick={() => revoke(l)}
+                className="shrink-0 text-sm text-text-muted hover:text-delete px-2 py-1 rounded focus-visible:ring-2 focus-visible:ring-primary">Revoke</button>
+            </li>
+          ))}
+        </ul>
       ) : links.length > 0 && (
         <div className="border border-border rounded overflow-hidden">
           <table data-testid="invite-links-table" className="w-full text-sm text-left">

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useId } from 'react';
-import { ChevronDown, Search, Link2 } from 'lucide-react';
+import { ChevronDown, Search, Link2, Plus } from 'lucide-react';
 import clsx from 'clsx';
 
 interface Item { _id: string; name: string }
@@ -11,10 +11,11 @@ interface Props<T extends Item> {
   current?: T | null;
   onSelect: (item: T) => void;
   onJoinWithLink?: () => void;
+  onCreate?: () => void;
 }
 
 /** Searchable single-select (combobox + listbox) used for the workspace switcher. */
-export function WorkspacePicker<T extends Item>({ items, activeId, current, onSelect, onJoinWithLink }: Props<T>) {
+export function WorkspacePicker<T extends Item>({ items, activeId, current, onSelect, onJoinWithLink, onCreate }: Props<T>) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [hi, setHi] = useState(0);
@@ -49,7 +50,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
     else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(h - 1, 0)); }
     else if (e.key === 'Enter') { e.preventDefault(); if (shown[hi]) pick(shown[hi]); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
-    else if (e.key === 'Tab' && (e.shiftKey || !onJoinWithLink)) close(false);
+    else if (e.key === 'Tab' && (e.shiftKey || !(onJoinWithLink || onCreate))) close(false);
   };
 
   return (
@@ -68,7 +69,7 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
         onKeyDown={(e) => {
           if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); openList(); }
         }}
-        className="w-full flex items-center justify-between gap-1 p-2 bg-background border border-border rounded text-sm text-left hover:bg-hover outline-none focus-visible:ring-1 focus-visible:ring-primary"
+        className="w-full flex items-center justify-between gap-1 px-2 py-1.5 bg-background border border-border rounded text-sm font-semibold text-left hover:bg-hover outline-none focus-visible:ring-1 focus-visible:ring-primary"
       >
         <span className="truncate" title={active?.name}>{active?.name ?? ''}</span>
         <ChevronDown className="w-4 h-4 shrink-0 text-text-muted" aria-hidden="true" />
@@ -117,13 +118,24 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
             ))}
             {shown.length === 0 && <li role="presentation" className="px-2 py-1.5 text-sm text-text-muted">No matching workspaces</li>}
           </ul>
+          {onCreate && (
+            <button
+              type="button"
+              data-testid="workspace-new-btn"
+              onClick={() => { close(true); onCreate(); }}
+              onBlur={(e) => { if (!rootRef.current?.contains(e.relatedTarget as Node)) setOpen(false); }}
+              className="w-full flex items-center gap-2 px-2 py-2 text-sm text-text-muted border-t border-border hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" /> New workspace…
+            </button>
+          )}
           {onJoinWithLink && (
             <button
               type="button"
               data-testid="workspace-join-link-btn"
               onClick={() => { close(true); onJoinWithLink(); }}
               onBlur={(e) => { if (!rootRef.current?.contains(e.relatedTarget as Node)) setOpen(false); }}
-              className="w-full flex items-center gap-2 px-2 py-2 text-sm text-text-muted border-t border-border hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+              className={clsx('w-full flex items-center gap-2 px-2 py-2 text-sm text-text-muted hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary', !onCreate && 'border-t border-border')}
             >
               <Link2 className="w-4 h-4" aria-hidden="true" /> Join with Invite Link…
             </button>

@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { pickOption, selectWorkspace, expectWorkspaceListed, registerUser, createCollectionUi, addViaMenu, apiAs } from '../helpers';
+import { pickOption, selectWorkspace, expectWorkspaceListed, registerUser, createCollectionUi, addViaMenu, apiAs, openNewWorkspace } from '../helpers';
 test.describe('Conflict Resolution', () => {
   test('User B gets overwrite prompt when saving an outdated request', async ({ browser }) => {
     const contextA = await browser.newContext();
@@ -17,7 +17,7 @@ test.describe('Conflict Resolution', () => {
     const emailA = await registerUser(pageA, 'userA', 'User A');
 
     // 3. User A creates Workspace (custom in-app modal, not a native dialog)
-    await pageA.getByTestId('new-workspace-btn').click();
+    await openNewWorkspace(pageA);
     await pageA.getByTestId('prompt-input').fill(`WS_${timestamp}`);
     await pageA.getByTestId('prompt-submit').click();
     await expectWorkspaceListed(pageA, `WS_${timestamp}`);

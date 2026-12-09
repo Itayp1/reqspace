@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, type Page } from '../fixtures';
-import { pickOption, startNewRequest, expectWorkspaceListed, registerUser } from '../helpers';
+import { pickOption, startNewRequest, expectWorkspaceListed, registerUser, openNewWorkspace } from '../helpers';
 import { mockServer, scene, envVar } from '../scene';
 test.describe('Script Execution', () => {
   test.describe.configure({ mode: 'serial' });
@@ -250,7 +250,7 @@ test('Pre-request scripts run at Collection and Folder levels', async ({ page })
   await registerUser(page, 'scripts', 'Script User');
 
   // Create Workspace (custom in-app modal, not a native dialog)
-  await page.getByTestId('new-workspace-btn').click();
+  await openNewWorkspace(page);
   await page.getByTestId('prompt-input').fill(`WS_${timestamp}`);
   await page.getByTestId('prompt-submit').click();
   await expectWorkspaceListed(page, `WS_${timestamp}`);

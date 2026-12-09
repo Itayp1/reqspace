@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { toRequestPayload } from '../utils/requestPayload';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { onUserScopeChange, scopedKey, userScopedStorage } from './userScope';
+import { useAuthStore } from './authStore';
 import type { OversizedResponse } from '../transport/types';
 export interface KeyValueItem {
   key: string;
@@ -569,8 +570,32 @@ useRequestStore.subscribe((state) => {
   writeOpenTabsSecrets(state.tabs);
 });
 
+// Tabs belong to the workspace they were opened in: switching workspace parks the open set and brings
+// back the target's set (empty the first time), so no tab of workspace A is ever shown in workspace B.
+const parkedTabs = new Map<string, { tabs: ActiveRequest[]; activeTabId: string | null }>();
+let lastWorkspaceId: string | null = useAuthStore.getState().activeWorkspace?._id ?? null;
+useAuthStore.subscribe((state) => {
+  const id = state.activeWorkspace?._id ?? null;
+  if (!id || id === lastWorkspaceId) return;
+  const prevId = lastWorkspaceId;
+  lastWorkspaceId = id;
+  if (!prevId) return;
+  const cur = useRequestStore.getState();
+  parkedTabs.set(prevId, { tabs: cur.tabs, activeTabId: cur.activeTabId });
+  const next = parkedTabs.get(id);
+  parkedTabs.delete(id);
+  const tabs = next?.tabs ?? [];
+  const activeTab = tabs.find(t => t.tabId === next?.activeTabId) ?? tabs[0] ?? null;
+  useRequestStore.setState({
+    tabs, activeTabId: activeTab?.tabId ?? null, activeRequest: activeTab,
+    activeResponse: (activeTab?.tabId && cur.responsesByTab[activeTab.tabId]) || null,
+  });
+});
+
 onUserScopeChange((prev) => {
   if (prev) {
+    parkedTabs.clear();
+    lastWorkspaceId = null;
     useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null });
     for (const k of Object.keys(historyMap)) delete historyMap[k];
   }

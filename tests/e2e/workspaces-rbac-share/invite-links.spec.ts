@@ -180,6 +180,30 @@ test.describe('invite links UI', () => {
     await ctx3.close();
   });
 
+  test('[UI-S4] role, uses and valid-for controls share one look; at 390px active links are cards with no clipping', async ({ page }) => {
+    await registerUser(page, 'ui_lnk_s4');
+    await openSettingsTab(page, 'workspace-links-tab');
+    const boxes = [];
+    for (const id of ['invite-link-role', 'invite-link-use', 'invite-link-expiry']) {
+      const el = page.getByTestId(id);
+      boxes.push(await el.evaluate((e) => { const r = e.getBoundingClientRect(); const c = getComputedStyle(e); return { top: Math.round(r.top), h: Math.round(r.height), bg: c.backgroundColor, bc: c.borderTopColor }; }));
+    }
+    expect(new Set(boxes.map(b => b.top)).size).toBe(1);
+    expect(new Set(boxes.map(b => b.h)).size).toBe(1);
+    expect(new Set(boxes.map(b => b.bg)).size).toBe(1);
+    expect(new Set(boxes.map(b => b.bc)).size).toBe(1);
+    await pickOption(page, 'invite-link-use', 'Multi-use');
+    await page.getByTestId('invite-link-create-btn').click();
+    await page.getByTestId('invite-link-dismiss-btn').click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId('invite-links-cards')).toBeVisible();
+    await expect(page.getByTestId('invite-links-table')).toHaveCount(0);
+    await expect(page.getByTestId('invite-link-revoke-btn')).toBeInViewport({ ratio: 1 });
+    const dlg = page.getByRole('dialog', { name: 'Workspace settings' });
+    const sw = await dlg.evaluate(el => [el.scrollWidth, el.clientWidth]);
+    expect(sw[0]).toBeLessThanOrEqual(sw[1]);
+  });
+
   test('error states on the invite page: unknown, revoked', async ({ page }) => {
     const owner = await makeUser('pg_owner');
     const ws = await makeWorkspace(owner.ctx);

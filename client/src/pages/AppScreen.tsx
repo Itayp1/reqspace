@@ -14,7 +14,18 @@ export default function AppScreen() {
   const isEnvTab = activeRequest?.tabType === 'environment';
   const isConnTab = activeRequest?.tabType === 'connection';
   const rootRef = useRef<HTMLDivElement>(null);
-  const [responseH, setResponseH] = useState<number | null>(null);
+  const [responseH, setResponseHState] = useState<number | null>(() => Number(localStorage.getItem('responseHeight')) || null);
+  const setResponseH = (h: number | null) => {
+    setResponseHState(h);
+    if (h == null) localStorage.removeItem('responseHeight'); else localStorage.setItem('responseHeight', String(h));
+  };
+  // A stored height from a bigger window must not squeeze the request pane below its minimum.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (responseH == null || !root) return;
+    const max = root.clientHeight - 40 /* tab bar */ - 10 - 300;
+    if (max >= 120 && responseH > max) setResponseHState(max);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Below md the request and response panes are a segmented switch instead of a split.
   const [isMobile, setIsMobile] = useState(() => !!window.matchMedia?.('(max-width: 767px)').matches);
   const [mobileView, setMobileView] = useState<'request' | 'response'>('request');
@@ -105,7 +116,7 @@ export default function AppScreen() {
           ))}
         </div>
       )}
-      <div className={`flex-[2_1_0%] flex md:min-h-[300px] ${showReq ? '' : 'hidden'}`}>
+      <div className={`flex-[1_1_0%] flex md:min-h-[300px] ${showReq ? '' : 'hidden'}`}>
         <div className="flex-1 flex flex-col min-w-0">
           {isEnvTab ? (
             activeRequest?.environmentId === 'profile-variables' ? <ProfileVariablesEditor /> : <EnvironmentTabEditor />
@@ -123,6 +134,7 @@ export default function AppScreen() {
             aria-label="Resize response panel"
             tabIndex={0}
             onPointerDown={startDrag}
+            onDoubleClick={() => { setResponseH(null); const pane = rootRef.current?.querySelector<HTMLElement>('[data-testid="response-pane"]'); if (pane) pane.style.flex = ''; }}
             onKeyDown={(e) => {
               if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
               e.preventDefault();

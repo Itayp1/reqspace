@@ -23,7 +23,7 @@ async function failWithCors(page: import('@playwright/test').Page, tag: string, 
   await seedRequest(page, tag, `http://127.0.0.1:${(srv.address() as any).port}/x`);
   await beforeSend?.();
   await page.getByTestId('request-send-btn').click();
-  await expect(page.getByRole('dialog', { name: /Install Reqspace Extension/ })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: /Install reqSpace Extension/ })).toBeVisible();
   await page.keyboard.press('Escape');
   return srv;
 }

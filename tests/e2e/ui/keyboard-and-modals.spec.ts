@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { registerUser } from '../helpers';
+import { registerUser, openNewWorkspace } from '../helpers';
 import fs from 'fs';
 import path from 'path';
 
@@ -28,7 +28,7 @@ test('Ctrl+S saves Workspace Settings', async ({ page }) => {
 /** UX: creating a workspace is an inline name field (no dialog). */
 test('New Workspace is an inline name field, no dialog', async ({ page }) => {
   await registerUser(page, 'uxprompt');
-  await page.getByTestId('new-workspace-btn').click();
+  await openNewWorkspace(page);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const input = page.getByTestId('prompt-input');
   await expect(input).toBeFocused();

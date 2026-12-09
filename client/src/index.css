@@ -214,16 +214,15 @@ body {
     padding-bottom: env(safe-area-inset-bottom);
     animation: sheet-up var(--duration-base) var(--ease-out-quint);
   }
+  /* Absolute, so it stays out of the panel's own layout (flex row/column or block) and centres on the sheet. */
   [data-modal-overlay][data-sheet] > *::before {
     content: "";
-    display: block;
-    position: sticky;
+    position: absolute;
     top: 6px;
-    flex: none;
-    align-self: center;
+    left: 50%;
+    transform: translateX(-50%);
     width: 2.25rem;
     height: 4px;
-    margin: 6px 0 -10px;
     border-radius: 9999px;
     background: var(--color-border);
     pointer-events: none;

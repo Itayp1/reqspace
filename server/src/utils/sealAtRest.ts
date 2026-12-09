@@ -103,6 +103,15 @@ export async function sealPendingSecrets(): Promise<void> {
   await sealJsonColumnSecrets(qi);
 }
 
+/** Boot-time sealing: a failure is logged and never blocks or crashes startup; the next boot retries. */
+export async function sealPendingSecretsAtBoot(): Promise<void> {
+  try {
+    await sealPendingSecrets();
+  } catch (err: any) {
+    console.error('Sealing stored secrets at boot failed:', err?.message ?? err);
+  }
+}
+
 export interface SecretsStatus extends SecretCounts {
   keyConfigured: boolean;
   /** Values that still need the action: plaintext or sealed with a retired key. */

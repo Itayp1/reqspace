@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { pickOption, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNodeMenu, registerUser, createCollectionUi, addViaMenu, startNewRequest } from '../helpers';
+import { pickOption, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNodeMenu, registerUser, createCollectionUi, addViaMenu, startNewRequest, openNewWorkspace } from '../helpers';
 import { makeUser, makeWorkspace } from './invite-helpers';
 test.describe('RBAC Roles', () => {
   test('Viewer cannot edit, Editor can edit', async ({ browser }) => {
@@ -16,7 +16,7 @@ test.describe('RBAC Roles', () => {
 
     // User A Creates Workspace (custom in-app modal, not a native dialog)
     const wsName = `RBAC WS ${timestamp}`;
-    await pageA.getByTestId('new-workspace-btn').click();
+    await openNewWorkspace(pageA);
     await pageA.getByTestId('prompt-input').fill(wsName);
     await pageA.getByTestId('prompt-submit').click();
     await expectWorkspaceListed(pageA, wsName);
@@ -144,7 +144,7 @@ test.describe('Permission toast', () => {
 
     // Owner creates a workspace and a collection, invites the viewer as viewer.
     const wsName = `Perm WS ${timestamp}`;
-    await pageOwner.getByTestId('new-workspace-btn').click();
+    await openNewWorkspace(pageOwner);
     await pageOwner.getByTestId('prompt-input').fill(wsName);
     await pageOwner.getByTestId('prompt-submit').click();
     await expectWorkspaceListed(pageOwner, wsName);

@@ -1,5 +1,5 @@
 import { test, expect, registerApi } from '../fixtures';
-import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed } from '../helpers';
+import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace } from '../helpers';
 const uuidv4 = () => require('crypto').randomUUID();
 
 test.describe('Collection Operations', () => {
@@ -25,7 +25,7 @@ test.describe('Collection Operations', () => {
 
   test('Login and create workspace', async ({ page }) => {
     // Create Workspace (custom in-app modal, not a native dialog)
-    await page.getByTestId('new-workspace-btn').click();
+    await openNewWorkspace(page);
     await page.getByTestId('prompt-input').fill(WORKSPACE_NAME);
     await page.getByTestId('prompt-submit').click();
 
@@ -206,7 +206,7 @@ test.describe('Full CRUD / Rename Matrix', () => {
     const wsName = `WS_${timestamp}`;
     const renamedWs = `${wsName}_Renamed`;
 
-    await page.getByTestId('new-workspace-btn').click();
+    await openNewWorkspace(page);
     await page.getByTestId('prompt-input').fill(wsName);
     await page.getByTestId('prompt-submit').click();
     await expectWorkspaceListed(page, wsName);

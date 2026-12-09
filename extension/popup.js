@@ -76,11 +76,11 @@ async function pageStatus() {
     const page = await chrome.tabs.sendMessage(tab.id, { type: 'PAGE_STATUS' });
     if (page?.reqspace) {
       return page.allowed
-        ? { ok: true, text: '✓ Active on this Reqspace page' }
-        : { ok: false, text: `✗ Reqspace page found, but ${page.origin} is not allowed. Add it above.` };
+        ? { ok: true, text: '✓ Active on this reqSpace page' }
+        : { ok: false, text: `✗ reqSpace page found, but ${page.origin} is not allowed. Add it above.` };
     }
   } catch (e) { /* no content script in this tab (browser page, or opened before the extension was loaded) */ }
-  return { ok: false, text: '✗ No Reqspace page in this tab. If it is Reqspace, refresh the page.' };
+  return { ok: false, text: '✗ No reqSpace page in this tab. If it is reqSpace, refresh the page.' };
 }
 
 async function checkPage() {
@@ -90,9 +90,9 @@ async function checkPage() {
   const label = document.getElementById('statusLabel');
   label.className = `status-label ${state}`;
   label.textContent = status.ok ? 'Active' : 'Not connected';
-  document.getElementById('statusSub').textContent = status.ok ? 'Connected to this Reqspace page'
+  document.getElementById('statusSub').textContent = status.ok ? 'Connected to this reqSpace page'
     : status.origin ? `${status.origin} is not allowed. Press Add below.`
-    : (await getList()).length === 0 ? 'No sites are allowed yet. Open your Reqspace tab, then press Add.'
+    : (await getList()).length === 0 ? 'No sites are allowed yet. Open your reqSpace tab, then press Add.'
     : status.text.replace(/^✗ /, '');
   return status;
 }

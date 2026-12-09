@@ -1,5 +1,5 @@
 import { test, expect, request as pwRequest, API_URL, registerApi } from '../fixtures';
-import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed, registerUser } from '../helpers';
+import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed, registerUser, openNewWorkspace } from '../helpers';
 import { makeUser } from './invite-helpers';
 
 test.describe('Workspace Management', () => {
@@ -16,7 +16,7 @@ test.describe('Workspace Management', () => {
     const newWorkspaceName = `Test Workspace ${timestamp}`;
     const editedWorkspaceName = `${newWorkspaceName} Edited`;
 
-    await page.click('[data-testid="new-workspace-btn"]');
+    await openNewWorkspace(page);
     await page.getByTestId('prompt-input').fill(newWorkspaceName);
     await page.getByTestId('prompt-submit').click();
     
