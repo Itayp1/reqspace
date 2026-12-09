@@ -379,7 +379,9 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
       },
     });
   } catch (e: any) {
-    throw new WsdlImportError('Failed to parse WSDL: ' + (e?.message ?? e));
+    // A TypeError is the soap library tripping over a shape it does not model (e.g. a part element in no namespace);
+    // the bundle was already parsed and every import resolved above, so the import goes on without it.
+    if (!(e instanceof TypeError)) throw new WsdlImportError('Failed to parse WSDL: ' + (e?.message ?? e));
   } finally {
     if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -573,6 +575,8 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   const imports: string[] = [];
   for (const [name, s] of schemaFiles) {
     if (s.includedOnly) continue;
+    // root.xsd has no targetNamespace, so it may not xs:import a no-namespace schema; it includes each one instead.
+    if (!s.tns) { imports.push(`<xs:include schemaLocation="${name}"/>`); continue; }
     if (seenNs.has(s.tns)) continue;
     seenNs.add(s.tns);
     imports.push(`<xs:import${s.tns ? ` namespace="${s.tns}"` : ''} schemaLocation="${name}"/>`);

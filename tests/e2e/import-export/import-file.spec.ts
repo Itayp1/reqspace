@@ -744,11 +744,12 @@ ${body}
       const [schema] = await (await u.ctx.get(`/api/collections/${collectionId}/schemas`)).json();
       const set = await (await u.ctx.get(`/api/schemas/${schema.id}/validation`)).json();
       const run = async (payload: string) => {
+        // xmllint-wasm rejects (instead of resolving) when the schema itself does not compile
         const r = await validateXML({
           xml: [{ fileName: 'payload.xml', contents: '\n\n\n' + payload }],
           schema: [{ fileName: set.root, contents: set.files[set.root] }],
           preload: Object.entries(set.files).filter(([n]) => n !== set.root).map(([fileName, contents]) => ({ fileName, contents })),
-        });
+        }).catch((e: Error) => ({ valid: false, errors: [{ rawMessage: `schema did not compile: ${e.message}` }] }));
         return { valid: r.valid as boolean, errors: (r.errors as { rawMessage: string }[]).map((e) => e.rawMessage) };
       };
       const ok = await run(v.valid);
@@ -854,6 +855,18 @@ ${body}
       valid: '    <r:Submit xmlns:r="urn:rpcop" xmlns:a="urn:a" xmlns:b="urn:b">\n      <order><b:id>1</b:id><b:status>NEW</b:status></order>\n      <st>DONE</st>\n      <a:Order><b:id>1</b:id><b:status>NEW</b:status></a:Order>\n    </r:Submit>',
       bad: [{ payload: '    <r:Submit xmlns:r="urn:rpcop" xmlns:a="urn:a" xmlns:b="urn:b">\n      <order><b:id>1</b:id><b:status>NEW</b:status></order>\n      <st>NOPE</st>\n      <a:Order><b:id>1</b:id><b:status>NEW</b:status></a:Order>\n    </r:Submit>', msg: /not an element of the set/, line: 6 }],
       body: /<(ns\d):Submit [^>]*xmlns:\1="urn:rpcop"/ },
+      // WSDL-NONS: a schema with no targetNamespace (here the rpc wrapper of an operation without soap:body@namespace)
+      // was xs:import-ed by root.xsd without a namespace, which libxml refuses, so no body of the WSDL could be validated.
+      { name: 'rpc/literal without soap:body@namespace (no-namespace wrapper) and a type from c.xsd', files: at(B, [
+        ['main.wsdl', dwsdl({ style: 'rpc', types: IMPORT_A('a.xsd'), parts: '<wsdl:part name="st" type="c:Status"/>' })],
+        ['a.xsd', A_XSD('b.xsd')], ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD],
+      ]), valid: '    <Submit>\n      <st>NEW</st>\n    </Submit>', bad: [{ payload: '    <Submit>\n      <st>X</st>\n    </Submit>', msg: /not an element of the set/, line: 5 }] },
+      // WSDL-NONS-PART: a part element declared in no namespace made the soap library throw a TypeError and the import failed.
+      { name: 'doc/literal part element in no namespace (inline schema includes nons.xsd, which imports c.xsd)', files: at(B, [
+        ['main.wsdl', dwsdl({ types: '<xs:schema><xs:include schemaLocation="nons.xsd"/></xs:schema>', parts: '<wsdl:part name="parameters" element="Order"/>' })],
+        ['nons.xsd', xsd(null, '<xs:import namespace="urn:c" schemaLocation="c.xsd"/><xs:element name="Order"><xs:complexType><xs:sequence><xs:element name="id" type="xs:int"/><xs:element name="status" type="c:Status"/></xs:sequence></xs:complexType></xs:element>').replace(' elementFormDefault="qualified"', '')],
+        ['c.xsd', C_XSD],
+      ]), valid: '    <Order>\n      <id>1</id>\n      <status>NEW</status>\n    </Order>', bad: [{ payload: '    <Order>\n      <id>1</id>\n      <status>NO</status>\n    </Order>', msg: /not an element of the set/, line: 6 }], body: /<Order>\s*<id>/ },
     ];
     for (const v of variations) test(v.name, async () => { await check(v); });
 
