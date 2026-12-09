@@ -623,7 +623,9 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   }
   const rootXsd = `<?xml version="1.0"?>\n<xs:schema xmlns:xs="${NS.xsd}">\n  ${imports.join('\n  ')}\n</xs:schema>`;
   const validation: ValidationSet = { root: 'root.xsd', files: { 'root.xsd': rootXsd }, operations };
-  for (const [name, s] of schemaFiles) validation.files[name] = s.content;
+  // The files are decoded text and reach xmllint as UTF-8: an encoding="UTF-16"/"ISO-8859-1" declaration would misread them.
+  const asUtf8 = (t: string) => t.replace(/^﻿?(\s*<\?xml\b[^>]*?)\s+encoding\s*=\s*(["'])[^"']*\2/, '$1');
+  for (const [name, s] of schemaFiles) validation.files[name] = asUtf8(s.content);
 
   // ── request bodies ──
   const sb = new SampleBuilder(Array.from(schemaFiles.values()).map((s) => s.content));

@@ -888,6 +888,14 @@ ${body}
         ['a.xsd', A_XSD('b.xsd')], ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD],
       ]), valid: '    <order xmlns:b="urn:b">\n      <b:id>1</b:id>\n      <b:status>NEW</b:status>\n    </order>',
       bad: [{ payload: '    <order xmlns:b="urn:b">\n      <b:id>1</b:id>\n      <b:status>BAD</b:status>\n    </order>', msg: /not an element of the set/, line: 6 }], body: /<order xmlns:(ns\d)="urn:b">\s*<\1:id/ },
+      // WSDL-ENCODING: the files arrive decoded (JS strings) but kept their encoding="UTF-16" / "ISO-8859-1" declaration;
+      // xmllint reads the UTF-8 bytes it is given with that encoding: UTF-16 did not parse, Latin-1 garbled non-ASCII enums.
+      { name: 'encoding="UTF-16" and encoding="ISO-8859-1" declarations on decoded files (non-ASCII enum value)', files: at(B, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') }).replace('encoding="UTF-8"', 'encoding="UTF-16"')],
+        ['a.xsd', A_XSD('b.xsd').replace('<?xml version="1.0"?>', '<?xml version="1.0" encoding="UTF-16"?>')],
+        ['b.xsd', B_XSD('c.xsd').replace('<?xml version="1.0"?>', "<?xml version='1.0' encoding='ISO-8859-1' standalone='yes'?>")],
+        ['c.xsd', C_XSD.replace('<?xml version="1.0"?>', '<?xml version="1.0" encoding="iso-8859-1"?>').replace('value="DONE"', 'value="GRÜN"')],
+      ]), valid: ORDER('1', 'GRÜN'), bad: [ENUM] },
     ];
     for (const v of variations) test(v.name, async () => { await check(v); });
 
