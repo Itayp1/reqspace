@@ -94,7 +94,7 @@ export async function collectWsdlBundle(input: CollectInput): Promise<{ files: B
   let bytes = 0;
   const add = (f: Omit<BundleFile, 'id'>): BundleFile => {
     if (files.length >= MAX_BUNDLE_FILES) throw new Error(`The WSDL imports more than ${MAX_BUNDLE_FILES} files`);
-    bytes += f.content.length;
+    bytes += new TextEncoder().encode(f.content).length; // UTF-8 bytes: what the upload weighs
     if (bytes > MAX_BUNDLE_BYTES) throw new Error('The WSDL and its imports are larger than 4 MB');
     const file = { id: `f${files.length}`, ...f };
     files.push(file);

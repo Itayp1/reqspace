@@ -1036,6 +1036,41 @@ ${body}
       await expectToast(page, 'success', 'Imported “Deep');
     });
 
+    test('the largest bundle the client sends (50 files, 4 MB of attribute-dense XSD) imports and validates', async () => {
+      test.setTimeout(120_000);
+      const u = await newUser('wsdl_deep_big');
+      const n = 48;
+      const main = dwsdl({ types: Array.from({ length: n }, (_, i) => `<xs:schema targetNamespace="urn:w${i}"><xs:import namespace="urn:n${i}" schemaLocation="n${i}.xsd"/></xs:schema>`).join('') + IMPORT_A('a.xsd') });
+      // n0.xsd .. n47.xsd: thousands of declarations each; a.xsd (the 50th file) holds the operation's element
+      const aXsd = xsd('urn:a', '<xs:import namespace="urn:n1" schemaLocation="n1.xsd"/><xs:element name="Order"><xs:complexType><xs:sequence><xs:element ref="n1:e7" xmlns:n1="urn:n1"/></xs:sequence></xs:complexType></xs:element>');
+      const per = Math.floor((4 * 1024 * 1024 - main.length - aXsd.length) / n);
+      const files = [{ id: 'f0', name: 'main.wsdl', content: main }];
+      for (let i = 0; i < n; i++) {
+        const head = `<?xml version="1.0"?>\n<xs:schema xmlns:xs="${XSN}" targetNamespace="urn:n${i}" elementFormDefault="qualified">\n`;
+        const tail = '</xs:schema>';
+        let body = '';
+        for (let k = 0; head.length + body.length + tail.length < per - 60; k++) body += `<xs:element name="e${k}" type="xs:string" nillable="true"/>\n`;
+        const content = head + body + `<!--${'x'.repeat(per - head.length - body.length - tail.length - 7)}-->` + tail;
+        files.push({ id: `f${i + 1}`, name: `n${i}.xsd`, content });
+      }
+      files.push({ id: `f${n + 1}`, name: 'a.xsd', content: aXsd });
+      const total = files.reduce((s, f) => s + f.content.length, 0);
+      expect(files).toHaveLength(50);
+      expect(total).toBeLessThanOrEqual(4 * 1024 * 1024);
+      expect(total).toBeGreaterThan(4 * 1024 * 1024 - 200);
+      const t0 = Date.now();
+      const res = await importBundle(u, { main: 'f0', files });
+      expect(res.status(), (await res.text()).slice(0, 300)).toBe(200);
+      expect(Date.now() - t0, 'import time').toBeLessThan(30_000);
+      const { collectionId } = await res.json();
+      const [schema] = await (await u.ctx.get(`/api/collections/${collectionId}/schemas`)).json();
+      const set = await (await u.ctx.get(`/api/schemas/${schema.id}/validation`)).json();
+      const run = (payload: string) => validateXML({ xml: [{ fileName: 'payload.xml', contents: payload }], schema: [{ fileName: set.root, contents: set.files[set.root] }], preload: Object.entries(set.files).filter(([k]) => k !== set.root).map(([fileName, contents]) => ({ fileName, contents })), initialMemoryPages: 256, maxMemoryPages: 1024 });
+      expect((await run('<a:Order xmlns:a="urn:a" xmlns:n="urn:n1"><n:e7>x</n:e7></a:Order>')).valid).toBe(true);
+      expect((await run('<a:Order xmlns:a="urn:a" xmlns:n="urn:n1"><n:e8>x</n:e8></a:Order>')).valid).toBe(false);
+      await u.ctx.dispose();
+    });
+
     // WSDL-COLLIDE: uploaded files are matched by file name only, so v1/types.xsd and v2/types.xsd both resolved to the
     // one types.xsd the user added; the soap library crashed with "Cannot read properties of undefined".
     test('upload: two different imports matched to one same-named file give a clear 400', async () => {

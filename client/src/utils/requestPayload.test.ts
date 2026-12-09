@@ -96,6 +96,13 @@ describe('WSDL bundle collection (pure parts)', () => {
     expect(out.missing).toEqual([]);
   });
 
+  // WSDL-BYTES: the 4 MB cap counted characters, so 1.5 M CJK characters (4.5 MB as UTF-8) passed the client and hit
+  // the server's 5 MB body limit (413) once JSON-encoded.
+  it('counts the 4 MB cap in UTF-8 bytes, not characters', async () => {
+    const doc = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:annotation><xs:documentation>${'中'.repeat(1_500_000)}</xs:documentation></xs:annotation></xs:schema>`;
+    await expect(collectWsdlBundle({ url: 'https://h.test/big.wsdl', fetchText: async () => doc })).rejects.toThrow(/4 MB/);
+  });
+
   it('refuses a bundle over 50 files or 4 MB', async () => {
     const many = (n: number) => '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:xs="http://www.w3.org/2001/XMLSchema"><wsdl:types><xs:schema>' + Array.from({ length: n }, (_, i) => `<xs:import schemaLocation="f${i}.xsd"/>`).join('') + '</xs:schema></wsdl:types></wsdl:definitions>';
     const fetchText = async (u: string) => (u.endsWith('main.wsdl') ? many(60) : '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>');
