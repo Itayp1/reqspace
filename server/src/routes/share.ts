@@ -177,7 +177,7 @@ function noteAccess(linkId: string) {
 }
 
 /** What a list says about a link: names and counts, never values. */
-function linkRow(l: SqlSharedLink, extra: Record<string, unknown>) {
+function linkRow(l: SqlSharedLink, extra: Record<string, unknown>, used: string[] = []) {
   return {
     shortId: l.shortId,
     url: '/share/' + l.shortId,
@@ -186,7 +186,7 @@ function linkRow(l: SqlSharedLink, extra: Record<string, unknown>) {
     label: l.label,
     envMode: l.envMode || 'none',
     environmentName: l.sourceEnvironmentName,
-    ...variableSummary(linkVariables(l)),
+    ...variableSummary(linkVariables(l), used),
     accessCount: Number(l.accessCount) || 0,
     lastAccessedAt: l.lastAccessedAt,
     hasCode: !!l.codeHash,
@@ -205,7 +205,9 @@ router.get('/mine', authenticate, async (req: AuthRequest, res: Response) => {
   const cols = new Map<string, any>();
   const wss = new Map<string, any>();
   const out = [];
+  const useds = new Map<string, string[]>();
   for (const l of links) {
+    if (!useds.has(l.collectionId)) useds.set(l.collectionId, await usedNamesOf(l.collectionId).catch(() => []));
     if (!cols.has(l.collectionId)) cols.set(l.collectionId, await SqlCollection.findByPk(l.collectionId, { raw: true }));
     if (!wss.has(l.workspaceId)) wss.set(l.workspaceId, await SqlWorkspace.findByPk(l.workspaceId, { attributes: ['id', 'name'], raw: true }));
     const col = cols.get(l.collectionId);
@@ -216,7 +218,7 @@ router.get('/mine', authenticate, async (req: AuthRequest, res: Response) => {
       workspaceName: wss.get(l.workspaceId)?.name ?? null,
       inactive: !col || !(await creatorStillEditor(l, String(col.workspaceId))),
       canRevoke: true,
-    }));
+    }, useds.get(l.collectionId)));
   }
   return res.json(out);
 });
@@ -343,6 +345,11 @@ const SECRET_NAME_RE = /key|token|secret|password|passwd|auth/i;
 
 interface IShareVar { key: string; value: string | null; secret: boolean; origin: 'environment' | 'custom' }
 
+/** The value the app uses for an environment variable everywhere: current, else initial (else the legacy `value`). */
+function envEffective(v: any): string {
+  return String(v?.currentValue || v?.initialValue || v?.value || '');
+}
+
 /** The stored variable list of a link (values opened by the model getter). */
 function linkVariables(link: SqlSharedLink): IShareVar[] {
   if (!link.variables) return [];
@@ -353,9 +360,16 @@ function linkVariables(link: SqlSharedLink): IShareVar[] {
 }
 
 /** What the list endpoints say about a link's variables: names and counts, never values. */
-function variableSummary(vars: IShareVar[]) {
+function variableSummary(vars: IShareVar[], used: string[] = []) {
   const set = vars.filter(v => v.value).length;
-  return { variableKeys: vars.map(v => v.key), variablesSet: set, variablesAsked: vars.length - set };
+  // Same rule as the recipient's panel: the link's variables plus any name the requests use that the link does not list.
+  const extra = used.filter(n => !vars.some(v => v.key === n)).length;
+  return { variableKeys: vars.map(v => v.key), variablesSet: set, variablesAsked: vars.length - set + extra };
+}
+
+/** Variable names the requests of a collection use, as the recipient's page computes them. */
+async function usedNamesOf(collectionId: string): Promise<string[]> {
+  return usedVariableNames((await RequestRepository.findByCollection(collectionId)).map(r => toSafeRequest(r)));
 }
 
 router.post('/collection/:id', authenticate, validate(schemas.createShareSchema), async (req: AuthRequest, res: Response) => {
@@ -406,7 +420,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     const fromEnv = !!src;
     const secret = fromEnv ? (src!.type === 'secret' || (src as any).isSecret === true) : item.secret === true;
     // An explicit value (also '') wins; otherwise the environment's own value. `prompt` always means "recipient fills in".
-    let value: string | null = item.prompt ? null : item.value !== undefined ? item.value : (fromEnv ? (src!.value ?? '') : null);
+    let value: string | null = item.prompt ? null : item.value !== undefined ? item.value : (fromEnv ? envEffective(src!) : null);
     if (value === '') value = null;
     // A secret value leaves only when the creator confirmed that exact key.
     if (value && secret && !allowSecret.has(item.key)) value = null;
@@ -457,7 +471,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     envMode: mode,
     // Shown once, here only: the server keeps just a salted hash.
     accessCode: accessCode ?? null,
-    ...variableSummary(stored),
+    ...variableSummary(stored, await usedNamesOf(String(collection.id)).catch(() => [])),
   });
 });
 
@@ -479,6 +493,7 @@ router.get('/collection/:id/links', authenticate, async (req: AuthRequest, res: 
   const now = new Date();
   const creators = new Map<string, { name: string | null; active: boolean }>();
   const out = [];
+  const used = await usedNamesOf(String(collection.id)).catch(() => []);
   for (const l of links.filter(l => !l.expiresAt || l.expiresAt >= now)) {
     const id = String(l.createdBy);
     if (!creators.has(id)) {
@@ -491,7 +506,7 @@ router.get('/collection/:id/links', authenticate, async (req: AuthRequest, res: 
       mine: id === String(req.user!._id),
       inactive: !c.active,
       canRevoke: req.user!.isSuperAdmin || id === String(req.user!._id) || workspaceRole === 'owner',
-    }));
+    }, used));
   }
   return res.json(out);
 });

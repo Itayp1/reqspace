@@ -74,7 +74,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
     const vars: any[] = (env?.variables || []).filter((v: any) => v.enabled !== false && v.key);
     setRows(vars.map(v => {
       const secret = v.type === 'secret' || !!v.isSecret || SECRET_NAME_RE.test(v.key);
-      const value = String(v.currentValue ?? v.value ?? v.initialValue ?? '');
+      const value = String(v.currentValue || v.initialValue || v.value || '');
       return { key: v.key, value, include: !secret, edited: false, secret, origin: 'env' as const };
     }));
   }, [mode, envId, env]);
