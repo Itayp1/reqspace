@@ -16,7 +16,7 @@ test.describe('App shell', () => {
     await expect(page.getByTestId('create-request-btn')).toBeVisible();
     // [UI-F07] the empty state is a launchpad: summary, Import, shortcut hints
     await expect(page.getByTestId('launchpad-summary')).toContainText('0 collections');
-    await expect(page.getByTestId('launchpad-shortcuts')).toContainText(/Send .*Save .*Search/);
+    await expect(page.getByTestId('launchpad-shortcuts')).toContainText(/Send.*Save.*Search/);
     await page.getByTestId('launchpad-import-btn').click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.keyboard.press('Escape');

@@ -464,7 +464,7 @@ export function UrlBar() {
       }
 
       // name/rawUrl: restoring or saving from History must give back the {{variable}} form, not the resolved URL.
-      sentSnapshot = { method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, headers: reqHeaders, body: requestBody };
+      sentSnapshot = { method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody };
       const { sendRequest, getTransport, BrowserTransport, getBrowserTransportWarnings } = await import('../../transport');
       const reqPayload = {
         method: reqMethod,
