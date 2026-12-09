@@ -270,6 +270,27 @@ describe('WorkspaceRepository writes workspace_members (SCALE-3b, 3d)', () => {
     expect(await SqlWorkspaceMember.count({ where: { workspaceId: w.id } })).toBe(0);
   });
 
+  it('changes membership one row at a time (QP-1)', async () => {
+    const w = await WorkspaceRepository.create({ name: 'Rows', ownerId: owner });
+    await WorkspaceRepository.addMember(w.id, u2, 'viewer', owner);
+    const cur = await WorkspaceRepository.findById(w.id);
+    const destroy = jest.spyOn(SqlWorkspaceMember, 'destroy');
+    const bulk = jest.spyOn(SqlWorkspaceMember, 'bulkCreate');
+    try {
+      await WorkspaceRepository.update(w.id, { members: cur!.members.map(m => (m.userId === u2 ? { ...m, role: 'editor' } : m)) });
+      expect(bulk).not.toHaveBeenCalled();
+      for (const call of destroy.mock.calls) expect((call[0] as any).where.userId).toBeDefined(); // never delete the whole workspace
+    } finally { destroy.mockRestore(); bulk.mockRestore(); }
+    expect(await expectInSync(w.id)).toBe(2);
+  });
+
+  it('keeps both members when two people join at once (QP-1)', async () => {
+    const w = await WorkspaceRepository.create({ name: 'Race', ownerId: owner });
+    const [a, b] = [uuidv4(), uuidv4()];
+    await Promise.all([WorkspaceRepository.addMember(w.id, a, 'viewer', owner), WorkspaceRepository.addMember(w.id, b, 'viewer', owner)]);
+    expect(await expectInSync(w.id)).toBe(3);
+  });
+
   it('rolls the table back when the workspace write fails', async () => {
     const w = await WorkspaceRepository.create({ name: 'Atomic', ownerId: owner });
     await expect(WorkspaceRepository.update(w.id, { members: [{ userId: owner, role: 'owner', joinedAt: new Date() }, { userId: u3, role: 'editor', joinedAt: new Date() }], name: null as any }))

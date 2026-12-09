@@ -199,9 +199,7 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
       }
     }
 
-    const t = await SqlWorkspace.sequelize!.transaction();
-    let copy;
-    try {
+    await SqlWorkspace.sequelize!.transaction(async (t) => {
       await SqlWorkspace.create({
         id: copyId, name, description: src.description || '', ownerId: userId,
         isPublic: includeMembers && src.isPublic, isPersonal: false,
@@ -212,12 +210,8 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
       await SqlCollection.bulkCreate(colRows, { transaction: t });
       await SqlFolder.bulkCreate(folderRows, { transaction: t });
       await SqlRequest.bulkCreate(reqRows, { transaction: t });
-      await t.commit();
-      copy = await WorkspaceRepository.findById(copyId);
-    } catch (e) {
-      await t.rollback();
-      throw e;
-    }
+    });
+    const copy = await WorkspaceRepository.findById(copyId);
 
     logAudit(userId, 'workspace.duplicate', { targetType: 'Workspace', targetId: copyId, ip: req.ip, details: { sourceId: req.params.id, name } });
     // Live-update every added member's workspace list (including the creator's other tabs).
@@ -361,10 +355,7 @@ router.put(
       }
     }
 
-    const members = workspace.members.map((m) =>
-      String(m.userId) === req.params.userId ? { ...m, role: role as UserRole } : m
-    );
-    await WorkspaceRepository.update(req.params.id, { members });
+    await WorkspaceRepository.setMemberRole(req.params.id, req.params.userId, role);
     invalidateCache({ cache: 'role', op: 'delete', key: `${req.params.userId}:${req.params.id}` });
     logAudit(String(req.user!._id), 'workspace.member.role_change', {
       targetType: 'Workspace', targetId: req.params.id, ip: req.ip,
@@ -402,8 +393,7 @@ router.delete(
       }
     }
 
-    const members = workspace.members.filter((m) => String(m.userId) !== req.params.userId);
-    await WorkspaceRepository.update(req.params.id, { members });
+    await WorkspaceRepository.removeMember(req.params.id, req.params.userId);
     invalidateCache({ cache: 'role', op: 'delete', key: `${req.params.userId}:${req.params.id}` });
     logAudit(String(req.user!._id), isSelf ? 'workspace.member.leave' : 'workspace.member.remove', {
       targetType: 'Workspace', targetId: req.params.id, ip: req.ip,

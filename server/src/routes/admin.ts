@@ -590,8 +590,8 @@ router.post('/import/:workspaceId', validate(schemas.importDumpSchema), async (r
 
   const idMap = new Map<string, string>();
   
-  const t = await SqlCollection.sequelize!.transaction();
   try {
+   await SqlCollection.sequelize!.transaction(async (t) => {
     if (dump.collections) {
       const mapped = dump.collections.map((c: any) => {
         const newId = uuidv4();
@@ -642,10 +642,8 @@ router.post('/import/:workspaceId', validate(schemas.importDumpSchema), async (r
       });
       await SqlEnvironment.bulkCreate(mapped, { transaction: t });
     }
-    
-    await t.commit();
+   });
   } catch (err) {
-    await t.rollback();
     return res.status(400).json({ message: 'Import failed due to constraints', error: String(err) });
   }
 

@@ -2,7 +2,7 @@ import { decodeCursor, encodeCursor, getCursorWhere } from '../utils/pagination'
 import { Op } from 'sequelize';
 import crypto from 'crypto';
 import { SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember } from '../db/sql-models';
-import { writeWorkspaceMembers, readWorkspaceMembers } from '../db/workspaceMembersSync';
+import { writeWorkspaceMembers, syncWorkspaceMembers, readWorkspaceMembers } from '../db/workspaceMembersSync';
 import { UserRepository } from './UserRepository';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -106,9 +106,10 @@ export const WorkspaceRepository = {
 
   async update(id: string, data: Partial<{ name: string; description: string; isPublic: boolean; members: IWorkspaceMemberRecord[] }>): Promise<IWorkspaceRecord | null> {
     const { members, ...patch } = data;
-    await SqlWorkspace.sequelize!.transaction(async (transaction) => {
+    if (!members) await SqlWorkspace.update(patch, { where: { id } });
+    else await SqlWorkspace.sequelize!.transaction(async (transaction) => {
       await SqlWorkspace.update(patch, { where: { id }, transaction });
-      if (members) await writeWorkspaceMembers(id, members, transaction);
+      await syncWorkspaceMembers(id, members, transaction);
     });
     return this.findById(id);
   },
@@ -149,7 +150,7 @@ export const WorkspaceRepository = {
       const ws = await this.findById(inv.workspaceId);
       if (!ws || ws.members.some(m => String(m.userId) === userId)) continue;
       if (!(await this.inviterCanGrant(ws, inv.invitedBy))) continue;
-      await this.update(ws.id, { members: [...ws.members, { userId, role: inv.role, joinedAt: new Date(), invitedBy: inv.invitedBy }] });
+      await this.addMember(ws.id, userId, inv.role, inv.invitedBy);
       joined.push(ws.id);
     }
     return joined;
@@ -202,9 +203,19 @@ export const WorkspaceRepository = {
   },
 
   async addMember(workspaceId: string, userId: string, role: string, invitedBy: string): Promise<void> {
-    const ws = await this.findById(workspaceId);
-    if (!ws || ws.members.some(m => String(m.userId) === userId)) return;
-    await this.update(workspaceId, { members: [...ws.members, { userId, role, joinedAt: new Date(), invitedBy }] });
+    if (!(await SqlWorkspace.findByPk(workspaceId, { attributes: ['id'], raw: true }))) return;
+    // One row; an existing member keeps their role (the primary key makes the second of two parallel adds a no-op).
+    await SqlWorkspaceMember.bulkCreate([{ workspaceId, userId, role, joinedAt: new Date(), invitedBy: invitedBy || null }] as any[], { ignoreDuplicates: true });
+  },
+
+  /** Changes one member's role (one row). */
+  async setMemberRole(workspaceId: string, userId: string, role: string): Promise<void> {
+    await SqlWorkspaceMember.update({ role }, { where: { workspaceId, userId } });
+  },
+
+  /** Removes one member (one row). */
+  async removeMember(workspaceId: string, userId: string): Promise<void> {
+    await SqlWorkspaceMember.destroy({ where: { workspaceId, userId } });
   },
 
   async delete(id: string): Promise<void> {
