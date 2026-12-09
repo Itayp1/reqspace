@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { registerUser, treeNode, startNewRequest, createCollectionUi } from '../helpers';
+import { registerUser, treeNode, startNewRequest, createCollectionUi, expectToast } from '../helpers';
 import { mockServer, scene } from '../scene';
 
 // UX pass on the request editor screens (QA-08, QA-50, QA-57, script snippets, a11y names).
@@ -218,4 +218,170 @@ test('[KV1] Key and Value boxes of a params row have the same height and top', a
   const val = (await page.getByTestId('kv-val-0').boundingBox())!;
   expect(Math.abs(key.height - val.height), `same height ${key.height} vs ${val.height}`).toBeLessThanOrEqual(1);
   expect(Math.abs(key.y - val.y), 'same top').toBeLessThanOrEqual(1);
+});
+
+/** WSDL-VALIDATE: "Validate against WSDL" on a request imported from a WSDL (client-side XSD check in a worker). */
+test.describe('WSDL validate', () => {
+  const WSDL = `<?xml version="1.0"?>
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+  xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:q" targetNamespace="urn:q" name="QuoteSvc">
+  <wsdl:types><xs:schema targetNamespace="urn:q" elementFormDefault="qualified">
+    <xs:element name="GetQuote"><xs:complexType><xs:sequence>
+      <xs:element name="symbol" type="xs:string"/>
+      <xs:element name="qty" type="xs:int"/>
+      <xs:element name="exchange" minOccurs="0"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="NYSE"/><xs:enumeration value="NASDAQ"/></xs:restriction></xs:simpleType></xs:element>
+    </xs:sequence></xs:complexType></xs:element>
+  </xs:schema></wsdl:types>
+  <wsdl:message name="In"><wsdl:part name="parameters" element="q:GetQuote"/></wsdl:message>
+  <wsdl:message name="RpcIn"><wsdl:part name="a" type="xs:int"/></wsdl:message>
+  <wsdl:portType name="PT"><wsdl:operation name="GetQuote"><wsdl:input message="q:In"/></wsdl:operation><wsdl:operation name="Legacy"><wsdl:input message="q:RpcIn"/></wsdl:operation></wsdl:portType>
+  <wsdl:binding name="QuoteSoap" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="GetQuote"><soap:operation soapAction="urn:q#GetQuote"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation>
+    <wsdl:operation name="Legacy"><soap:operation soapAction="urn:q#Legacy" style="rpc"/><wsdl:input><soap:body use="encoded" namespace="urn:q" encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"/></wsdl:input></wsdl:operation>
+  </wsdl:binding>
+  <wsdl:service name="QuoteService"><wsdl:port name="QuoteSoap" binding="q:QuoteSoap"><soap:address location="http://example.test/q"/></wsdl:port></wsdl:service>
+</wsdl:definitions>`;
+  const env = (inner: string, extraNs = '') => `<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:q="urn:q"${extraNs}>\n  <soap:Body>\n${inner}\n  </soap:Body>\n</soap:Envelope>`;
+  const VALID = env('    <q:GetQuote>\n      <q:symbol>ACME</q:symbol>\n      <q:qty>5</q:qty>\n    </q:GetQuote>');
+
+  /** Imports the WSDL through the API, sets the body of operation `op`, opens it on the Body tab. */
+  async function open(page: import('@playwright/test').Page, raw: string, op = 'GetQuote', headers: { key: string; value: string; enabled: boolean }[] = []) {
+    await page.route(/\/api\//, async (route) => { try { const res = await route.fetch({ headers: { ...route.request().headers(), origin: new URL(page.url()).origin } }); await route.fulfill({ response: res }); } catch { /* page closed */ } });
+    await registerUser(page, 'wsdlv');
+    const wsList = await (await page.request.get('/api/workspaces')).json();
+    const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+    const imp = await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files: [{ id: 'f0', name: 'q.wsdl', content: WSDL }] } });
+    expect(imp.ok(), await imp.text()).toBeTruthy();
+    const { collectionId } = await imp.json();
+    const list = await (await page.request.get(`/api/collections/${collectionId}/requests`)).json();
+    const req = (Array.isArray(list) ? list : list.requests).find((r: any) => r.name === op);
+    const put = await page.request.put(`/api/requests/${req._id}`, { data: { body: { mode: 'raw', rawLanguage: 'xml', raw }, headers } });
+    expect(put.ok(), await put.text()).toBeTruthy();
+    await page.reload();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await page.getByTestId('node-QuoteSvc').click();
+    await page.getByTestId('node-QuoteService').click();
+    await page.getByTestId('node-QuoteSoap').click();
+    await page.getByTestId(`node-${op}`).click();
+    await page.getByTestId('req-tab-body').click();
+    await expect(page.getByTestId('body-validate-btn')).toBeVisible();
+    return { collectionId, requestId: req._id as string };
+  }
+  const issues = (page: import('@playwright/test').Page) => page.getByTestId('validation-issue');
+
+  test('Validate on a correct body reports valid, with a chip and a success toast @electron', async ({ page }) => {
+    await open(page, VALID);
+    await expect(page.getByTestId('body-schema-link')).toContainText('QuoteSoap#GetQuote');
+    await page.getByTestId('body-validate-btn').click();
+    await expect(page.getByTestId('validation-summary')).toContainText('Valid against QuoteSoap#GetQuote', { timeout: 30000 });
+    await expect(page.getByTestId('body-validation-chip')).toContainText('Valid');
+    await expectToast(page, 'success', 'Valid against QuoteSoap#GetQuote');
+    await expect(issues(page)).toHaveCount(0);
+  });
+
+  const body = (children: string) => env(`    <q:GetQuote>\n${children}\n    </q:GetQuote>`);
+  const SYM = '      <q:symbol>ACME</q:symbol>';
+  const QTY = '      <q:qty>5</q:qty>';
+
+  const cases: { name: string; raw: string; line: RegExp; expected?: string; found?: string }[] = [
+    { name: 'a missing required element', raw: body(SYM), line: /Ln \d/, expected: '{urn:q}qty' },
+    { name: 'a wrong enum value', raw: body(`${SYM}\n${QTY}\n      <q:exchange>LSE</q:exchange>`), line: /Ln 6,/, found: 'LSE' },
+    { name: 'a wrong element order', raw: body(`${QTY}\n${SYM}`), line: /Ln 4,/, expected: '{urn:q}symbol', found: '{urn:q}qty' },
+    { name: 'an unqualified child (wrong namespace)', raw: body('      <symbol>ACME</symbol>\n' + QTY), line: /Ln 4,/, expected: '{urn:q}symbol', found: 'Found symbol' },
+  ];
+  for (const c of cases) {
+    test(`${c.name} gives an xsd issue with line and expected/found`, async ({ page }) => {
+      await open(page, c.raw);
+      await page.getByTestId('body-validate-btn').click();
+      await expect(page.getByTestId('validation-summary')).toContainText('Not valid', { timeout: 30000 });
+      const first = issues(page).first();
+      await expect(first).toHaveAttribute('data-code', 'xsd');
+      await expect(first).toHaveAttribute('data-severity', 'error');
+      await expect(first).toContainText(c.line);
+      if (c.expected) await expect(first).toContainText(c.expected);
+      if (c.found) await expect(first).toContainText(c.found);
+      await expect(page.getByTestId('body-validation-chip')).toContainText('error');
+      await expectToast(page, 'error', /Not valid against QuoteSoap#GetQuote: 1 error/);
+    });
+  }
+
+  test('a payload element in the wrong namespace is an operation mismatch and stops before the schema', async ({ page }) => {
+    await open(page, env('    <GetQuote><symbol>A</symbol></GetQuote>'));
+    await page.getByTestId('body-validate-btn').click();
+    const first = issues(page).first();
+    await expect(first).toHaveAttribute('data-code', 'operation-mismatch', { timeout: 30000 });
+    await expect(first).toContainText('Expected {urn:q}GetQuote, found GetQuote with no namespace');
+    await expect(issues(page)).toHaveCount(1);
+  });
+
+  test('an error is underlined in the editor, and the underline goes with the first edit while the list dims', async ({ page }) => {
+    await open(page, body(`${QTY}\n${SYM}`));
+    await page.getByTestId('body-validate-btn').click();
+    await expect(page.getByTestId('validation-summary')).toContainText('Not valid', { timeout: 30000 });
+    await expect(page.locator('.monaco-editor .squiggly-error').first()).toBeVisible();
+    await expect(page.getByTestId('validation-stale')).toHaveCount(0);
+    await page.locator('.monaco-editor').first().click();
+    await page.keyboard.type(' ');
+    await expect(page.getByTestId('validation-stale')).toBeVisible();
+    await expect(page.locator('.monaco-editor .squiggly-error')).toHaveCount(0);
+    // clicking a row reveals its line
+    await issues(page).first().click();
+    await expect(issues(page).first()).toHaveAttribute('aria-current', 'true');
+  });
+
+  test('an unresolved {{variable}} is a warning, validated as literal text', async ({ page }) => {
+    await open(page, body(`      <q:symbol>{{ticker}}</q:symbol>\n${QTY}`));
+    await page.getByTestId('body-validate-btn').click();
+    await expect(page.getByTestId('validation-summary')).toContainText('Valid · 1 warning', { timeout: 30000 });
+    const w = issues(page).first();
+    await expect(w).toHaveAttribute('data-code', 'unresolved-variable');
+    await expect(w).toHaveAttribute('data-severity', 'warning');
+    await expect(w).toContainText('{{ticker}}');
+    await expect(w).toContainText('Ln 4');
+    await expect(page.getByTestId('body-validation-chip')).toContainText('1 warning');
+  });
+
+  test('a SOAPAction that does not match the operation is a warning on the Headers tab', async ({ page }) => {
+    await open(page, VALID, 'GetQuote', [{ key: 'SOAPAction', value: '"urn:q#Other"', enabled: true }]);
+    await page.getByTestId('body-validate-btn').click();
+    const w = issues(page).first();
+    await expect(w).toHaveAttribute('data-code', 'header', { timeout: 30000 });
+    await expect(w).toContainText('urn:q#GetQuote');
+    await w.click();
+    await expect(page.getByTestId('kv-key-0')).toHaveValue('SOAPAction');
+  });
+
+  test('a SOAP-encoded operation checks the envelope only and says "Not checked"', async ({ page }) => {
+    await open(page, env('    <q:Legacy><a>1</a></q:Legacy>'), 'Legacy');
+    await page.getByTestId('body-validate-btn').click();
+    await expect(page.getByTestId('validation-summary')).toContainText('Envelope OK · payload not checked', { timeout: 30000 });
+    await expect(page.getByTestId('body-validation-chip')).toContainText('Not checked');
+    await expectToast(page, 'info', /uses SOAP encoding/);
+  });
+
+  test('a body that is not well-formed stops at the XML check with its line', async ({ page }) => {
+    await open(page, body(`      <q:symbol>ACME</q:symbl>\n${QTY}`));
+    await page.getByTestId('body-validate-btn').click();
+    const first = issues(page).first();
+    await expect(first).toHaveAttribute('data-code', 'not-well-formed', { timeout: 30000 });
+    await expect(first).toContainText('not well-formed');
+    await expect(first).toContainText('Ln 4');
+  });
+
+  test('Alt+Shift+Enter runs the check and moves focus to the result', async ({ page }) => {
+    await open(page, VALID);
+    await page.getByTestId('body-validate-btn').focus();
+    await page.keyboard.press('Alt+Shift+Enter');
+    await expect(page.getByTestId('validation-summary')).toContainText('Valid against', { timeout: 30000 });
+    await expect(page.getByTestId('validation-summary')).toBeFocused();
+  });
+
+  test('a request that was not imported from a WSDL has no Validate button', async ({ page }) => {
+    await registerUser(page, 'wsdlnone');
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('req-tab-body').click();
+    await page.getByTestId('body-mode-raw').click();
+    await page.getByTestId('body-raw-language-select').selectOption('xml');
+    await expect(page.getByTestId('body-validate-btn')).toHaveCount(0);
+  });
 });

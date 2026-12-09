@@ -19,7 +19,7 @@ import { useToastStore } from '../../store/toastStore';
 // controls the connection; a plain browser fetch() cannot (P3.3, P4.10).
 const isPureBrowser = () => !(window as any).electron && !isExtensionInstalled();
 
-const SHORTCUT_LABELS: Record<ShortcutName, string> = { search: 'Global search', save: 'Save request', send: 'Send request' };
+const SHORTCUT_LABELS: Record<ShortcutName, string> = { search: 'Global search', save: 'Save request', send: 'Send request', validate: 'Validate against WSDL' };
 
 function ShortcutField({ name }: { name: ShortcutName }) {
   const { settings, updateSettings } = useSettingsStore();
@@ -300,6 +300,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <ShortcutField name="search" />
               <ShortcutField name="save" />
               <ShortcutField name="send" />
+              <ShortcutField name="validate" />
               <div className="flex items-center justify-between pt-1">
                 <p className="text-xs text-text-muted">Click a shortcut and press the new keys. Browser-reserved keys and duplicates are rejected.</p>
                 <button

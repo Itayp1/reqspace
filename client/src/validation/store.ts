@@ -1,0 +1,48 @@
+import { create } from 'zustand';
+import type { ValidationResult } from './index';
+
+export type ValidationStatus = 'loading' | 'ready' | 'loadfail' | 'nolink' | 'encoded';
+
+export interface TabValidation {
+  status: ValidationStatus;
+  result?: ValidationResult;
+  error?: string;
+  /** The body text the result belongs to: any other text makes the result stale. */
+  bodyAtRun: string;
+  open: boolean;
+  running: boolean;
+}
+
+interface State {
+  byTab: Record<string, TabValidation>;
+  /** True once the validator has loaded in this session (the first run shows "Loading validator…"). */
+  validatorReady: boolean;
+  set: (tabId: string, patch: Partial<TabValidation>) => void;
+  setReady: () => void;
+  drop: (tabId: string) => void;
+}
+
+export const useValidationStore = create<State>((set) => ({
+  byTab: {},
+  validatorReady: false,
+  set: (tabId, patch) => set((s) => {
+    const base: TabValidation = s.byTab[tabId] ?? { status: 'ready', bodyAtRun: '', open: false, running: false };
+    return { byTab: { ...s.byTab, [tabId]: { ...base, ...patch } } };
+  }),
+  setReady: () => set({ validatorReady: true }),
+  drop: (tabId) => set((s) => { const { [tabId]: _gone, ...rest } = s.byTab; return { byTab: rest }; }),
+}));
+
+export const chipOf = (t: TabValidation | undefined): { tone: 'success' | 'danger' | 'warning' | 'info' | 'neutral'; text: string } | null => {
+  if (!t || t.running && t.status === 'loading') return null;
+  if (t.status === 'loadfail') return { tone: 'danger', text: 'Not checked' };
+  if (t.status === 'nolink') return { tone: 'neutral', text: 'No schema' };
+  if (t.status === 'encoded') return { tone: 'info', text: 'Not checked' };
+  const r = t.result;
+  if (!r) return null;
+  const e = r.issues.filter((i) => i.severity === 'error').length;
+  const w = r.issues.filter((i) => i.severity === 'warning').length;
+  if (e) return { tone: 'danger', text: `${e} error${e === 1 ? '' : 's'}` };
+  if (w) return { tone: 'warning', text: `Valid · ${w} warning${w === 1 ? '' : 's'}` };
+  return { tone: 'success', text: 'Valid' };
+};

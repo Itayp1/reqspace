@@ -1,13 +1,19 @@
-import { useId } from 'react';
+import { useId, useEffect, useState } from 'react';
 import { useRequestStore } from '../../store/requestStore';
 import type { RequestBody } from '../../store/requestStore';
 import { KeyValueEditor } from './KeyValueEditor';
 import Editor from '../common/LazyEditor';
-import { Wand2 } from 'lucide-react';
+import { Wand2, FileCheck2, FileCode, Loader2, CircleCheck, CircleX, TriangleAlert, Info } from 'lucide-react';
 import { useMonacoTheme } from '../../utils/useMonacoTheme';
 import { stripJsonComments } from '../../utils/jsonComments';
 import { useToastStore } from '../../store/toastStore';
 import { setupVariableCompletion } from '../../utils/monacoVariables';
+import { useSettingsStore } from '../../store/settingsStore';
+import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
+import { ValidationPanel } from './ValidationPanel';
+import { useValidationStore, chipOf } from '../../validation/store';
+import { runValidation } from '../../validation/run';
+import { registerBodyEditor, setEditorTab, applyMarkers, clearMarkers } from '../../validation/editorBridge';
 
 const CONTENT_TYPE_MAP: Record<string, string> = {
   json: 'application/json',
@@ -29,6 +35,18 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
   const { activeRequest, updateActiveRequest: updateStore } = useRequestStore();
   const monacoTheme = useMonacoTheme();
   const uid = useId();
+  const linked = activeRequest?.settings?.schema;
+  const tabId = activeRequest?.tabId ?? '';
+  const [mounted, setMounted] = useState(0); // Monaco loads lazily: a run can finish before the editor exists
+  const vTab = useValidationStore((s) => s.byTab[tabId]);
+  const validateBinding = useSettingsStore((s) => s.settings.shortcuts?.validate) || DEFAULT_SHORTCUTS.validate;
+  const rawNow = activeRequest?.body?.raw ?? '';
+  const stale = !!vTab?.result && rawNow !== vTab.bodyAtRun;
+  // Underlines belong to the text they were computed for: gone on the first edit, back when switching to a tab with a fresh result.
+  useEffect(() => {
+    setEditorTab(tabId);
+    if (vTab?.result && !stale && vTab.status !== 'loadfail') applyMarkers(vTab.result.issues); else clearMarkers();
+  }, [tabId, stale, vTab?.result, mounted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const controlled = onChange !== undefined;
   if (!controlled && !activeRequest) return null;
@@ -109,6 +127,46 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
               <option value="javascript">JavaScript</option>
             </select>
 
+            {!controlled && linked && body.rawLanguage === 'xml' && (() => {
+              const running = !!vTab?.running;
+              const chip = chipOf(vTab);
+              const sc = formatShortcut(validateBinding);
+              const ChipIcon = !chip ? null : chip.tone === 'success' ? CircleCheck : chip.tone === 'danger' ? CircleX : chip.tone === 'warning' ? TriangleAlert : Info;
+              const tone = { success: 'bg-success-subtle text-success', danger: 'bg-danger-subtle text-danger', warning: 'bg-warning-subtle text-warning', info: 'bg-info-subtle text-info', neutral: 'bg-surface text-text-muted' } as const;
+              return (
+                <>
+                  <button
+                    type="button"
+                    data-testid="body-validate-btn"
+                    aria-disabled={running || undefined}
+                    aria-busy={running || undefined}
+                    aria-keyshortcuts={formatShortcut(validateBinding, false)}
+                    title={`Validate against ${linked.operation} (${sc})`}
+                    onClick={() => runValidation('button')}
+                    className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  >
+                    {running ? <Loader2 size={12} aria-hidden="true" className="animate-spin" /> : <FileCheck2 size={12} aria-hidden="true" />}
+                    {running ? 'Validating…' : 'Validate'}
+                  </button>
+                  {chip && ChipIcon && (
+                    <button
+                      type="button"
+                      data-testid="body-validation-chip"
+                      aria-expanded={!!vTab?.open}
+                      title="Show or hide validation results"
+                      onClick={() => useValidationStore.getState().set(tabId, { open: !vTab?.open })}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium ${tone[chip.tone]}`}
+                    >
+                      <ChipIcon size={12} aria-hidden="true" />{chip.text}
+                    </button>
+                  )}
+                  <span data-testid="body-schema-link" title="Linked when imported from a WSDL" className="ml-auto inline-flex items-center gap-1.5 text-xs text-text-muted">
+                    <FileCode size={14} aria-hidden="true" />WSDL <span className="font-mono text-text">{linked.operation}</span>
+                  </span>
+                </>
+              );
+            })()}
+
             {(body.rawLanguage === 'json' || !body.rawLanguage) && (
               <button
                 onClick={handleBeautifyJson}
@@ -164,7 +222,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
               placeholder="Enter request body"
               value={body.raw || ''}
               onChange={(value) => updateActiveRequest({ body: { ...body, raw: value || '' } })}
-              onMount={setupVariableCompletion}
+              onMount={(ed: any, monaco: any) => { registerBodyEditor(ed, monaco); setEditorTab(tabId); setMounted((n) => n + 1); setupVariableCompletion(ed, monaco); }}
               options={{
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,
@@ -202,6 +260,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
           </div>
         )}
       </div>
+      {!controlled && linked && body.mode === 'raw' && body.rawLanguage === 'xml' && <ValidationPanel tabId={tabId} currentBody={rawNow} />}
     </div>
   );
 }

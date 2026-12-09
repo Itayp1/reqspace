@@ -23,6 +23,7 @@ export interface GlobalSettings {
     search: string;
     save: string;
     send: string;
+    validate: string;
   };
   collectionSort?: Record<string, CollectionSort>; // per workspace id
   pinnedCollections?: Record<string, string[]>; // collection ids per workspace id
@@ -81,7 +82,8 @@ export const useSettingsStore = create<SettingsStore>()(
         shortcuts: {
           search: 'ctrl+k',
           save: 'ctrl+s',
-          send: 'ctrl+enter'
+          send: 'ctrl+enter',
+          validate: 'alt+shift+enter'
         },
       },
       setSettings: (settings) => set((state) => ({ settings: { ...state.settings, ...settings } })),

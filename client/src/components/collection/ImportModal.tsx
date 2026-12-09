@@ -139,10 +139,10 @@ function isEnvironmentFile(parsed: any): boolean {
   return Array.isArray(parsed.values) || Array.isArray(parsed.variables);
 }
 
-export default function ImportModal({ onClose, initialFiles }: { onClose: () => void; initialFiles?: File[] }) {
+export default function ImportModal({ onClose, initialFiles, initialTab }: { onClose: () => void; initialFiles?: File[]; initialTab?: 'wsdl' }) {
   useEscape(onClose);
   const { activeWorkspace } = useAuthStore();
-  const [activeTab, setActiveTab] = useState<'file' | 'openapi' | 'curl' | 'raw' | 'wsdl'>('file');
+  const [activeTab, setActiveTab] = useState<'file' | 'openapi' | 'curl' | 'raw' | 'wsdl'>(initialTab ?? 'file');
   const [rawData, setRawData] = useState('');
   const [openApiRaw, setOpenApiRaw] = useState('');
   const [wsdlUrl, setWsdlUrl] = useState('');

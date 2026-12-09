@@ -1,9 +1,10 @@
-export type ShortcutName = 'search' | 'save' | 'send';
+export type ShortcutName = 'search' | 'save' | 'send' | 'validate';
 
 export const DEFAULT_SHORTCUTS: Record<ShortcutName, string> = {
   search: 'ctrl+k',
   save: 'ctrl+s',
   send: 'ctrl+enter',
+  validate: 'alt+shift+enter',
 };
 
 /** Combos the browser handles itself before the page ever sees them (P3.7). */

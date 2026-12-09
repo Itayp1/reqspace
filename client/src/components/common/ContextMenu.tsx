@@ -11,6 +11,7 @@ interface ContextMenuProps {
     danger?: boolean;
     /** Draw a divider above this item (groups create / manage / share / delete). */
     separator?: boolean;
+    testId?: string;
   }[];
   onClose: () => void;
 }
@@ -82,7 +83,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
         {item.separator && i > 0 && <div role="separator" data-testid="context-menu-separator" className="my-1 border-t border-border" />}
         <button
           role="menuitem"
-          data-testid="context-menu-item"
+          data-testid={item.testId ?? 'context-menu-item'}
           className={`w-full flex items-center gap-2 px-3 py-2 text-sm text-left whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary transition-colors ${
             item.danger
               ? 'text-danger hover:bg-danger-subtle focus-visible:bg-danger-subtle hover:text-danger focus-visible:text-danger'

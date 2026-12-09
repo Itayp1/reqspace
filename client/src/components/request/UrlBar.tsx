@@ -1,5 +1,6 @@
 import type React from 'react';
-import { matchesShortcut } from '../../utils/shortcuts';
+import { matchesShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
+import { runValidation } from '../../validation/run';
 import { saveShortcutClaimed } from '../../hooks/useSaveShortcut';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useRequestStore } from '../../store/requestStore';
@@ -9,7 +10,7 @@ import { revealState } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore, getLocalProxyConfig } from '../../store/settingsStore';
-import { Save, Play, Code2, Cookie, Activity, ChevronDown, MoreHorizontal } from 'lucide-react';
+import { Save, Play, Code2, Cookie, Activity, ChevronDown, MoreHorizontal, FileCheck2 } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
 import api from '../../api/axios';
 import { IconButton } from '../ui/Button';
@@ -765,6 +766,11 @@ export function UrlBar() {
         e.preventDefault();
         handleSend();
       }
+      if (activeRequest?.settings?.schema && matchShortcut(settings.shortcuts?.validate || DEFAULT_SHORTCUTS.validate)) {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' }));
+        void runValidation('shortcut');
+      }
     };
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
@@ -921,6 +927,7 @@ export function UrlBar() {
                 { id: 'url-more-cookies', label: 'Cookies', icon: <Cookie size={16} />, run: () => setIsCookieModalOpen(true) },
                 { id: 'url-more-codegen', label: 'Code snippet', icon: <Code2 size={16} />, run: () => setIsCodeGenOpen(true) },
                 { id: 'url-more-load-test', label: 'Load test', icon: <Activity size={16} />, run: () => setIsLoadTestModalOpen(true) },
+                ...(activeRequest.settings?.schema ? [{ id: 'url-more-validate', label: 'Validate against WSDL', icon: <FileCheck2 size={16} />, run: () => { window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' })); void runValidation('menu'); } }] : []),
               ].map(it => (
                 <button key={it.id} role="menuitem" data-testid={it.id} className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-sm text-text hover:bg-hover" onClick={() => { setIsMoreMenuOpen(false); it.run(); }}>
                   {it.icon}{it.label}

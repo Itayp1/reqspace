@@ -1,0 +1,245 @@
+// Pure helpers behind "Validate against WSDL": a position-aware element scan (the browser DOM has no line numbers),
+// the SOAP envelope / operation checks, the slice handed to the XSD validator and the parsing of its messages.
+
+export const SOAP11_NS = 'http://schemas.xmlsoap.org/soap/envelope/';
+export const SOAP12_NS = 'http://www.w3.org/2003/05/soap-envelope';
+
+export type Severity = 'error' | 'warning' | 'info';
+export type IssueCode = 'not-well-formed' | 'envelope' | 'operation-mismatch' | 'xsd' | 'header' | 'unresolved-variable' | 'encoded-binding' | 'schema-missing';
+
+export interface ValidationIssue {
+  severity: Severity;
+  code: IssueCode;
+  message: string;
+  line?: number;
+  column?: number;
+  path?: string;
+  expected?: string;
+  found?: string;
+  /** Not in the editor: the issue lives in this other place (e.g. 'Headers'). */
+  where?: string;
+  /** The text to underline on `line` (the editor marker covers it, else the whole line). */
+  token?: string;
+}
+
+export interface El {
+  name: string; prefix: string; local: string; ns: string;
+  attrs: { name: string; value: string }[];
+  start: number; startEnd: number; end: number;
+  line: number; col: number; depth: number; parent: number; selfClose: boolean;
+  /** In-scope namespace declarations ('' = default namespace). */
+  scope: Record<string, string>;
+}
+
+/** Start/end positions of every element; assumes well-formed input (callers check that first). */
+export function scanElements(xml: string): El[] {
+  const els: El[] = [];
+  const stack: number[] = [];
+  const len = xml.length;
+  const lineStarts = [0];
+  for (let k = 0; k < len; k++) if (xml.charCodeAt(k) === 10) lineStarts.push(k + 1);
+  const where = (o: number) => {
+    let lo = 0, hi = lineStarts.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (lineStarts[mid] <= o) lo = mid; else hi = mid - 1; }
+    return { line: lo + 1, col: o - lineStarts[lo] + 1 };
+  };
+  let i = 0;
+  while ((i = xml.indexOf('<', i)) !== -1) {
+    const skipTo = (end: string, add: number) => { const e = xml.indexOf(end, i + 2); i = e < 0 ? len : e + add; };
+    if (xml.startsWith('<!--', i)) { skipTo('-->', 3); continue; }
+    if (xml.startsWith('<![CDATA[', i)) { skipTo(']]>', 3); continue; }
+    if (xml.startsWith('<?', i)) { skipTo('?>', 2); continue; }
+    if (xml.startsWith('<!', i)) {
+      let d = 0, j = i + 2;
+      for (; j < len; j++) { const c = xml[j]; if (c === '[') d++; else if (c === ']') d--; else if (c === '>' && d <= 0) break; }
+      i = j + 1; continue;
+    }
+    if (xml[i + 1] === '/') {
+      const e = xml.indexOf('>', i);
+      const idx = stack.pop();
+      if (idx !== undefined) els[idx].end = e < 0 ? len : e + 1;
+      i = e < 0 ? len : e + 1; continue;
+    }
+    let j = i + 1, q = '';
+    for (; j < len; j++) { const c = xml[j]; if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '>') break; }
+    const inner = xml.slice(i + 1, j);
+    const selfClose = inner.endsWith('/');
+    const name = /^[^\s/>]+/.exec(inner)?.[0] ?? '';
+    const attrs: { name: string; value: string }[] = [];
+    for (const m of inner.slice(name.length).matchAll(/([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs.push({ name: m[1], value: m[2] ?? m[3] ?? '' });
+    const parent = stack.length ? stack[stack.length - 1] : -1;
+    const scope: Record<string, string> = parent >= 0 ? { ...els[parent].scope } : {};
+    for (const a of attrs) {
+      if (a.name === 'xmlns') scope[''] = a.value;
+      else if (a.name.startsWith('xmlns:')) scope[a.name.slice(6)] = a.value;
+    }
+    const colon = name.indexOf(':');
+    const prefix = colon > 0 ? name.slice(0, colon) : '';
+    const { line, col } = where(i);
+    els.push({
+      name, prefix, local: colon > 0 ? name.slice(colon + 1) : name, ns: scope[prefix] ?? '', attrs,
+      start: i, startEnd: j + 1, end: j + 1, line, col, depth: stack.length, parent, selfClose, scope,
+    });
+    if (!selfClose) stack.push(els.length - 1);
+    i = j + 1;
+  }
+  return els;
+}
+
+export function pathOf(els: El[], idx: number): string {
+  const parts: string[] = [];
+  for (let k = idx; k >= 0; k = els[k].parent) parts.unshift(els[k].local);
+  return '/' + parts.join('/');
+}
+
+export interface OperationInfo {
+  soapVersion: '1.1' | '1.2';
+  use: 'literal' | 'encoded';
+  soapAction: string;
+  inputElement: { ns: string; local: string } | null;
+}
+
+export interface PayloadSlice { index: number; start: number; startEnd: number; end: number; startLine: number; local: string; ns: string }
+
+const qname = (ns: string, local: string) => (ns ? `{${ns}}${local}` : local);
+
+/** Envelope shape, operation match and header warnings. `fatal` = the payload must not be validated. */
+export function checkSoap(xml: string, op: OperationInfo, headers: { key: string; value: string }[]): { issues: ValidationIssue[]; fatal: boolean; payload?: PayloadSlice; els: El[] } {
+  const els = scanElements(xml);
+  const issues: ValidationIssue[] = [];
+  const at = (e: El) => ({ line: e.line, column: e.col, path: pathOf(els, els.indexOf(e)) });
+  const fail = (message: string, e: El, extra: Partial<ValidationIssue> = {}) => {
+    issues.push({ severity: 'error', code: 'envelope', message, ...at(e), ...extra });
+    return { issues, fatal: true, els };
+  };
+  const want = op.soapVersion === '1.2' ? SOAP12_NS : SOAP11_NS;
+  const root = els[0];
+  if (!root) return { issues: [{ severity: 'error', code: 'envelope', message: 'The body has no XML element: a SOAP Envelope is required' }], fatal: true, els };
+  if (root.local !== 'Envelope') return fail(`The root element must be Envelope, found ${root.name}`, root, { token: root.name });
+  if (root.ns !== want) {
+    return fail(`Envelope is in ${root.ns ? `namespace ${root.ns}` : 'no namespace'}; a SOAP ${op.soapVersion} port needs ${want}`, root, { expected: want, found: root.ns || 'no namespace' });
+  }
+  const kids = (idx: number) => els.map((e, k) => (e.parent === idx ? k : -1)).filter((k) => k >= 0);
+  const top = kids(0);
+  let header = -1, body = -1;
+  for (const k of top) {
+    const e = els[k];
+    if (e.ns !== want || (e.local !== 'Header' && e.local !== 'Body')) return fail(`Unexpected element ${e.name} in Envelope: only Header and Body are allowed`, e, { token: e.name });
+    if (e.local === 'Header') {
+      if (header >= 0) return fail('Envelope has more than one Header', e);
+      if (body >= 0) return fail('Header must come before Body', e);
+      header = k;
+    } else {
+      if (body >= 0) return fail('Envelope has more than one Body', e);
+      body = k;
+    }
+  }
+  if (body < 0) return fail('Envelope has no Body', root);
+  const inBody = kids(body);
+  if (inBody.length !== 1) {
+    return fail(inBody.length === 0 ? `Body is empty: it must contain ${op.inputElement ? qname(op.inputElement.ns, op.inputElement.local) : 'the operation element'}` : `Body must contain exactly one element, found ${inBody.length}`, els[inBody.length ? inBody[1] : body]);
+  }
+  const p = els[inBody[0]];
+  const payload: PayloadSlice = { index: inBody[0], start: p.start, startEnd: p.startEnd, end: p.end, startLine: p.line, local: p.local, ns: p.ns };
+  const exp = op.inputElement;
+  if (exp && (exp.ns !== p.ns || exp.local !== p.local)) {
+    const found = p.ns ? qname(p.ns, p.local) : p.local;
+    issues.push({
+      severity: 'error', code: 'operation-mismatch', ...at(p), token: p.name,
+      message: `Expected ${qname(exp.ns, exp.local)}, found ${p.ns ? found : `${p.local} with no namespace`}`,
+      expected: qname(exp.ns, exp.local), found,
+    });
+    return { issues, fatal: true, payload, els };
+  }
+  // Header warnings: only a header that is present and wrong; a missing one is the sender's business.
+  const h = (name: string) => headers.find((x) => x.key.trim().toLowerCase() === name)?.value;
+  const ct = h('content-type');
+  const warn = (message: string, expected: string, found: string) => issues.push({ severity: 'warning', code: 'header', message, where: 'Headers', expected, found });
+  if (op.soapVersion === '1.1') {
+    const sa = h('soapaction');
+    if (sa !== undefined && sa.trim().replace(/^"|"$/g, '') !== op.soapAction) warn('SOAPAction header does not match the operation', `"${op.soapAction}"`, sa.trim());
+    if (ct !== undefined && !/text\/xml/i.test(ct)) warn('Content-Type should be text/xml for a SOAP 1.1 port', 'text/xml', ct.trim());
+  } else if (ct !== undefined) {
+    if (!/application\/soap\+xml/i.test(ct)) warn('Content-Type should be application/soap+xml for a SOAP 1.2 port', 'application/soap+xml', ct.trim());
+    else {
+      const a = /;\s*action\s*=\s*("([^"]*)"|[^;\s]+)/i.exec(ct);
+      const got = a ? (a[2] ?? a[1]) : undefined;
+      if (got !== undefined && got !== op.soapAction) warn('The action parameter of Content-Type does not match the operation', `"${op.soapAction}"`, `"${got}"`);
+    }
+  }
+  return { issues, fatal: false, payload, els };
+}
+
+/** The document for the XSD validator: the payload element alone, on its original line, with every in-scope prefix declared. */
+export function buildXsdDocument(xml: string, payload: PayloadSlice, els: El[] = scanElements(xml)): string {
+  const el = els[payload.index];
+  const declared = new Set(el.attrs.map((a) => a.name));
+  let inject = '';
+  for (const [prefix, uri] of Object.entries(el.scope)) {
+    const attr = prefix ? `xmlns:${prefix}` : 'xmlns';
+    if (!declared.has(attr) && prefix !== 'xml') inject += ` ${attr}="${uri.replace(/"/g, '&quot;')}"`;
+  }
+  const cut = el.start + 1 + el.name.length;
+  const text = xml.slice(payload.start, cut) + inject + xml.slice(cut, payload.end);
+  return '\n'.repeat(payload.startLine - 1) + text;
+}
+
+const FACET = /\[facet '([^']+)'\]/;
+
+/** libxml schema messages ("file_0.xml:5: element x: Schemas validity error : Element '{ns}x': ...") into issues. */
+export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[]): ValidationIssue[] {
+  const out: ValidationIssue[] = [];
+  for (const { rawMessage } of errors) {
+    const m = /^[^:]*:(\d+): (?:element [^:]*: )?Schemas (?:validity|parser) error : (.*)$/s.exec(rawMessage.trim());
+    if (!m) { if (rawMessage.trim()) out.push({ severity: 'error', code: 'xsd', message: rawMessage.trim() }); continue; }
+    const issue: ValidationIssue = { severity: 'error', code: 'xsd', message: m[2].trim(), line: Number(m[1]) };
+    const e = /^Element '([^']+)'(?:, attribute '([^']+)')?: (.*)$/s.exec(m[2]);
+    let elemQ = '';
+    if (e) {
+      elemQ = e[1];
+      const rest = e[3];
+      let r: RegExpExecArray | null;
+      if ((r = /This element is not expected\.(?: Expected is(?: one of)? \( (.*?) \))?/.exec(rest))) { issue.found = elemQ; if (r[1]) issue.expected = r[1]; }
+      else if ((r = /Missing child element\(s\)\. Expected is(?: one of)? \( (.*?) \)/.exec(rest))) { issue.expected = r[1]; }
+      else if ((r = /The value '([^']*)' is not an element of the set (\{.*\})/.exec(rest))) { issue.found = r[1]; issue.expected = r[2]; }
+      else if ((r = /'([^']*)' is not a valid value of the (?:atomic|list|union) type '([^']+)'/.exec(rest))) { issue.found = r[1]; issue.expected = r[2]; }
+      else if ((r = /The attribute '([^']+)' is not allowed/.exec(rest))) { issue.found = `@${r[1]}`; }
+      else if ((r = /The attribute '([^']+)' is required but missing/.exec(rest))) { issue.expected = `@${r[1]}`; }
+      else if ((r = new RegExp(`${FACET.source} The value '([^']*)' (.*?)\\.?$`, 's').exec(rest))) { issue.found = r[2]; issue.expected = `${r[1]}: ${r[3]}`; }
+    }
+    if (els && elemQ) {
+      const local = elemQ.replace(/^\{[^}]*\}/, '');
+      const idx = els.findIndex((x) => x.line === issue.line && x.local === local);
+      if (idx >= 0) { issue.column = els[idx].col; issue.path = pathOf(els, idx); issue.token = els[idx].name; }
+    }
+    out.push(issue);
+  }
+  return out;
+}
+
+/** Line and column out of a browser XML parser error (Chrome: "error on line 6 at column 23: ...", Firefox: "Line Number 4, Column 9"). */
+export function parseXmlParserError(text: string): { message: string; line?: number; column?: number } {
+  const t = (text || '').replace(/^This page contains the following errors:/, '').trim();
+  let m = /error on line (\d+) at column (\d+):\s*([^\n]*)/i.exec(t);
+  if (m) return { message: m[3].trim(), line: Number(m[1]), column: Number(m[2]) };
+  m = /Line Number (\d+), Column (\d+):?\s*([^\n]*)/i.exec(t);
+  if (m) {
+    const head = t.split(/\n|Location:/)[0].replace(/^XML Parsing Error:\s*/i, '').trim();
+    return { message: head && !/^Line Number/i.test(head) ? head : m[3].trim() || 'not well-formed', line: Number(m[1]), column: Number(m[2]) };
+  }
+  return { message: t.split('\n')[0] || 'not well-formed' };
+}
+
+/** `{{name}}` left in the resolved text: validated as written, flagged so the user knows. */
+export function unresolvedVarIssues(text: string, envName?: string): ValidationIssue[] {
+  const out: ValidationIssue[] = [];
+  for (const m of text.matchAll(/\{\{([^{}]+)\}\}/g)) {
+    const before = text.slice(0, m.index);
+    const line = before.split('\n').length;
+    out.push({
+      severity: 'warning', code: 'unresolved-variable', line, column: (m.index ?? 0) - before.lastIndexOf('\n'), token: m[0],
+      message: `${m[0]} is not defined${envName ? ` in the active environment (${envName})` : ''}; it was validated as literal text`,
+    });
+  }
+  return out;
+}

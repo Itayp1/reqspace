@@ -133,6 +133,12 @@ export function RequestEditor() {
   const [activeTab, setActiveTab] = useState<TabType>('Params');
   const globalSettings = useSettingsStore((s) => s.settings);
   const canEdit = useAuthStore((s) => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
+  // The tree's "Validate against WSDL" and the phone menu open the Body tab first.
+  useEffect(() => {
+    const h = (e: Event) => { const t = (e as CustomEvent).detail; if ((TABS as readonly string[]).includes(t)) setActiveTab(t); };
+    window.addEventListener('select-request-tab', h);
+    return () => window.removeEventListener('select-request-tab', h);
+  }, []);
 
   if (!activeRequest) {
     if (!canEdit) {

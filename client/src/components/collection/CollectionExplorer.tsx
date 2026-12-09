@@ -20,6 +20,7 @@ import { DocumentationModal } from './DocumentationModal';
 import { ShareLinkModal } from './ShareLinkModal';
 import { ForkModal } from './ForkModal';
 import { useContextMenu } from '../common/ContextMenuProvider';
+import { runValidation } from '../../validation/run';
 import {
   ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Pin, Settings
 } from 'lucide-react';
@@ -260,9 +261,9 @@ const RequestNodeImpl = ({
     
   
 
-  const handleClick = async (e: React.MouseEvent) => {
+  const handleClick = async (e?: React.MouseEvent) => {
     if (isRenaming) return;
-    e.stopPropagation();
+    e?.stopPropagation();
 
     // Already open in a tab: just switch to it. Re-opening it from the tree
     // used to overwrite the tab with the stored copy, silently throwing away
@@ -320,6 +321,14 @@ const RequestNodeImpl = ({
     }
   };
 
+  // Opens the request on its Body tab, then runs the check.
+  const validateFromTree = async () => {
+    await handleClick();
+    window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' }));
+    await new Promise((r) => setTimeout(r, 0));
+    await runValidation('menu');
+  };
+
   const menuOptions = () => forRole(canEdit, [
     { label: 'Rename', onClick: () => setIsRenaming(true) },
     { label: 'Duplicate', onClick: () => onDuplicate(request._id) },
@@ -328,6 +337,7 @@ const RequestNodeImpl = ({
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'request', id: request._id, name: request.name } });
       window.dispatchEvent(event);
     }},
+    ...((request as any).settings?.schema ? [{ label: 'Validate against WSDL', testId: 'context-menu-validate', separator: true, onClick: () => { void validateFromTree(); } }] : []),
     { label: 'Delete', onClick: () => onDelete(request._id, request.name), danger: true, separator: true },
   ]);
 

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { cleanSettings } from './requestPayload';
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle } from './wsdlBundle';
+import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues } from '../validation/soap';
 
 describe('cleanSettings', () => {
   it('saves connection passwords and tokens with the request', () => {
@@ -61,5 +62,91 @@ describe('WSDL bundle collection (pure parts)', () => {
     const fetchText = async (u: string) => (u.endsWith('main.wsdl') ? many(60) : '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>');
     await expect(collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText })).rejects.toThrow(/50 files/);
     await expect(collectWsdlBundle({ url: 'https://h.test/big.wsdl', fetchText: async () => 'x'.repeat(4 * 1024 * 1024 + 1) })).rejects.toThrow(/4 MB/);
+  });
+});
+
+
+describe('WSDL validate: pure helpers', () => {
+  const S11 = 'http://schemas.xmlsoap.org/soap/envelope/';
+  const S12 = 'http://www.w3.org/2003/05/soap-envelope';
+  const env = (body: string, ns = S11, header = '') => `<soap:Envelope xmlns:soap="${ns}" xmlns:q="urn:quote">\n${header}  <soap:Body>\n${body}\n  </soap:Body>\n</soap:Envelope>`;
+  const op = { soapVersion: '1.1' as const, use: 'literal' as const, soapAction: 'urn:quote#GetQuote', inputElement: { ns: 'urn:quote', local: 'GetQuote' } };
+  const good = env('    <q:GetQuote><q:symbol>ACME</q:symbol></q:GetQuote>');
+
+  it('scans elements with line, column, resolved namespace and nesting', () => {
+    const els = scanElements('<a xmlns="urn:d" xmlns:p="urn:p">\n  <p:b x="1"/><!-- <c> -->\n  <![CDATA[<z>]]><d>t</d></a>');
+    expect(els.map((e) => [e.local, e.ns, e.line, e.depth])).toEqual([['a', 'urn:d', 1, 0], ['b', 'urn:p', 2, 1], ['d', 'urn:d', 3, 1]]);
+    expect(els[1].col).toBe(3);
+    expect(els[0].end).toBeGreaterThan(els[2].end - 1);
+  });
+
+  it('accepts a well-shaped SOAP 1.1 envelope and slices the payload with its line', () => {
+    const r = checkSoap(good, op, []);
+    expect(r.issues).toEqual([]);
+    expect(r.payload).toMatchObject({ local: 'GetQuote', ns: 'urn:quote', startLine: 3 });
+  });
+
+  it('flags the wrong envelope namespace for the port SOAP version', () => {
+    const r = checkSoap(env('<q:GetQuote/>', S12), op, []);
+    expect(r.fatal).toBe(true);
+    expect(r.issues[0]).toMatchObject({ severity: 'error', code: 'envelope', line: 1 });
+    expect(r.issues[0].message).toContain(S11);
+  });
+
+  it('flags a Body with no or several children and a Header after the Body', () => {
+    expect(checkSoap(env(''), op, []).issues[0]).toMatchObject({ code: 'envelope' });
+    expect(checkSoap(env('<q:GetQuote/><q:GetQuote/>'), op, []).issues[0]).toMatchObject({ code: 'envelope' });
+    const late = '<soap:Envelope xmlns:soap="' + S11 + '"><soap:Body><q:GetQuote xmlns:q="urn:quote"/></soap:Body><soap:Header/></soap:Envelope>';
+    expect(checkSoap(late, op, []).issues[0]).toMatchObject({ code: 'envelope' });
+  });
+
+  it('reports the operation element mismatch with expected and found', () => {
+    const r = checkSoap(env('<GetQuote/>'), op, []);
+    expect(r.fatal).toBe(true);
+    expect(r.issues[0]).toMatchObject({ code: 'operation-mismatch', message: 'Expected {urn:quote}GetQuote, found GetQuote with no namespace', expected: '{urn:quote}GetQuote', found: 'GetQuote' });
+  });
+
+  it('warns about a SOAPAction or Content-Type that does not fit the port', () => {
+    const r = checkSoap(good, op, [{ key: 'SOAPAction', value: '"urn:quote#Other"' }, { key: 'Content-Type', value: 'application/json' }]);
+    expect(r.fatal).toBe(false);
+    expect(r.issues.map((i) => [i.severity, i.code])).toEqual([['warning', 'header'], ['warning', 'header']]);
+    expect(checkSoap(good, op, [{ key: 'soapaction', value: '"urn:quote#GetQuote"' }, { key: 'content-type', value: 'text/xml; charset=utf-8' }]).issues).toEqual([]);
+    const v12 = { ...op, soapVersion: '1.2' as const };
+    const ok12 = checkSoap(env('<q:GetQuote/>', S12), v12, [{ key: 'Content-Type', value: 'application/soap+xml; charset=utf-8; action="urn:quote#GetQuote"' }]);
+    expect(ok12.issues).toEqual([]);
+  });
+
+  it('builds the XSD document so libxml lines equal editor lines, keeping in-scope prefixes', () => {
+    const r = checkSoap(good, op, []);
+    const doc = buildXsdDocument(good, r.payload!);
+    expect(doc.startsWith('\n\n<q:GetQuote')).toBe(true);
+    expect(doc.split('\n')).toHaveLength(3);
+    expect(doc).toContain('xmlns:q="urn:quote"');
+    expect(doc).not.toContain('soap:Body');
+  });
+
+  it('parses libxml schema messages into line, found and expected', () => {
+    const out = parseLibxmlErrors([
+      "file_0.xml:5: element qty: Schemas validity error : Element '{urn:quote}qty': This element is not expected. Expected is ( {urn:quote}symbol ).",
+      "file_0.xml:6: element symbol: Schemas validity error : Element '{urn:quote}symbol': [facet 'enumeration'] The value 'Z' is not an element of the set {'A', 'B'}.",
+      "file_0.xml:7: element a: Schemas validity error : Element '{urn:quote}a': 'x' is not a valid value of the atomic type 'xs:int'.",
+      'weird output without a location',
+    ].map((rawMessage) => ({ rawMessage })));
+    expect(out[0]).toMatchObject({ severity: 'error', code: 'xsd', line: 5, found: '{urn:quote}qty', expected: '{urn:quote}symbol' });
+    expect(out[1]).toMatchObject({ line: 6, found: 'Z', expected: "{'A', 'B'}" });
+    expect(out[2]).toMatchObject({ line: 7, found: 'x', expected: 'xs:int' });
+    expect(out[3]).toMatchObject({ code: 'xsd', message: 'weird output without a location' });
+    expect(out[3].line).toBeUndefined();
+  });
+
+  it('reads line and column out of browser XML parser errors', () => {
+    expect(parseXmlParserError('error on line 6 at column 23: Opening and ending tag mismatch: symbol line 6 and symbl')).toMatchObject({ line: 6, column: 23 });
+    expect(parseXmlParserError('Line Number 4, Column 9: mismatched tag')).toMatchObject({ line: 4, column: 9 });
+    expect(parseXmlParserError('something else')).toMatchObject({ message: 'something else' });
+  });
+
+  it('lists unresolved variables with position', () => {
+    const out = unresolvedVarIssues('<a>\n  <b>{{ticker}}</b></a>');
+    expect(out).toEqual([expect.objectContaining({ severity: 'warning', code: 'unresolved-variable', line: 2, column: 6, token: '{{ticker}}' })]);
   });
 });
