@@ -23,7 +23,7 @@ test.describe('email validation, owner role, revoke', () => {
     await expect(err).toBeHidden();
     await page.getByTestId('workspace-invite-btn').click();
     await expect(page.getByTestId('invite-email').filter({ hasText: email })).toBeVisible();
-    await expect(page.getByTestId('invite-row')).toContainText(/Viewer.*Pending, joins on first sign-in/);
+    await expect(page.getByTestId('invite-row')).toContainText(/Invited as Viewer.*Pending/);
   });
 
   test('[UI-Q3] sharing lands on Members: labelled Share button and "Share with people…" in the collection menu', async ({ page }) => {
@@ -54,7 +54,9 @@ test.describe('email validation, owner role, revoke', () => {
     const email = `q4_${Date.now()}@example.com`;
     await page.getByTestId('user-autocomplete-input').fill(email);
     await page.getByTestId('workspace-invite-btn').click();
-    await expect(page.getByTestId('invite-row')).toContainText('Pending, joins on first sign-in');
+    await expect(page.getByTestId('invite-row')).toContainText('Pending');
+    await expect(page.getByTestId('invite-row').getByText('Pending', { exact: true })).toHaveAttribute('title', 'Gets access the next time they open reqSpace.');
+    await expect(page.getByRole('heading', { name: /^Members \(\d+\) · Pending \(1\)$/ })).toBeVisible();
     const inviteBorder = await page.getByTestId('workspace-invite-role').evaluate(el => getComputedStyle(el).borderTopColor);
     expect(inviteBorder).not.toBe('rgba(0, 0, 0, 0)');
     // Mobile: tabs scroll (one row), "Activity" label, every row's controls visible without horizontal scroll.
@@ -64,6 +66,10 @@ test.describe('email validation, owner role, revoke', () => {
     const sw = await dlg.evaluate(el => [el.scrollWidth, el.clientWidth]);
     expect(sw[0]).toBeLessThanOrEqual(sw[1]);
     await expect(page.getByTestId('invite-cancel-btn')).toBeInViewport();
+    // [UI-F09] the full email is readable on a phone
+    const em = page.getByTestId('invite-email');
+    expect(await em.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(page.getByText('has no account yet')).toHaveCount(0);
   });
 
   test('server rejects a malformed email with 400', async () => {
