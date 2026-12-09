@@ -11,6 +11,8 @@ const COLUMNS: [string, any, any?][] = [
   ['sourceEnvironmentId', DataTypes.STRING(36)],
   ['sourceEnvironmentName', DataTypes.STRING(255)],
   ['label', DataTypes.STRING(120)],
+  // Whether the recipient page shows the creator's name ("Shared by ..."). On unless the creator unticks it.
+  ['showName', DataTypes.BOOLEAN, true],
   ['accessCount', DataTypes.INTEGER, 0],
   ['lastAccessedAt', DataTypes.DATE],
   // Access code: salted scrypt hash, wrong-guess counter shared by every pod, and the moment the link locked.

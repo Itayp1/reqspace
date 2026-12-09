@@ -81,7 +81,7 @@ function Launchpad() {
     <div data-testid="home-launchpad" className="flex-1 flex flex-col items-center justify-center bg-background text-text-muted p-8 h-full overflow-y-auto">
       <div className="w-full max-w-md">
         {activeWorkspace && <h2 className="text-xl font-semibold text-text">{activeWorkspace.name}</h2>}
-        <p data-testid="launchpad-summary" className="text-sm mb-4">{countText} \u00b7 {envName ? `Environment: ${envName}` : 'No environment selected'}</p>
+        <p data-testid="launchpad-summary" className="text-sm mb-4">{countText} &middot; {envName ? `Environment: ${envName}` : 'No environment selected'}</p>
         <div className="flex flex-wrap gap-2 mb-5">
           <Button
             variant="primary"
@@ -121,7 +121,7 @@ function Launchpad() {
           </div>
         )}
         <p data-testid="launchpad-shortcuts" className="text-xs hidden md:block pointer-coarse:hidden">
-          <kbd className="px-1 rounded border border-border bg-surface font-mono text-2xs">{sc('send')}</kbd> Send \u00b7 <kbd className="px-1 rounded border border-border bg-surface font-mono text-2xs">{sc('save')}</kbd> Save \u00b7 <kbd className="px-1 rounded border border-border bg-surface font-mono text-2xs">{sc('search')}</kbd> Search
+          <kbd className="px-1 rounded border border-border bg-surface font-mono text-2xs">{sc('send')}</kbd> Send &middot; <kbd className="px-1 rounded border border-border bg-surface font-mono text-2xs">{sc('save')}</kbd> Save &middot; <kbd className="px-1 rounded border border-border bg-surface font-mono text-2xs">{sc('search')}</kbd> Search
         </p>
       </div>
     </div>

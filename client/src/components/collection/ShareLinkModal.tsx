@@ -2,7 +2,6 @@ import { useEscape } from '../../hooks/useEscape';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { ConfirmModal } from '../common/ConfirmModal';
-import { Switch } from '../ui/Switch';
 import { Tabs } from '../ui/Tabs';
 import { X, Copy, Check, Plus } from 'lucide-react';
 import api from '../../api/axios';
@@ -15,6 +14,8 @@ interface Props {
   collectionId: string;
   collectionName: string;
   onClose: () => void;
+  /** Chooser: the workspace-wide alternative (invite people to the workspace). */
+  onInviteToWorkspace?: () => void;
 }
 
 type Mode = 'none' | 'environment' | 'custom';
@@ -27,13 +28,14 @@ const field = 'w-full p-2 pointer-coarse:min-h-11 border border-border rounded b
 
 function endDate(days: number) { return new Date(Date.now() + days * 86_400_000).toLocaleDateString(undefined, { dateStyle: 'medium' }); }
 
-export function ShareLinkModal({ collectionId, collectionName, onClose }: Props) {
+export function ShareLinkModal({ collectionId, collectionName, onClose, onInviteToWorkspace }: Props) {
   useEscape(onClose);
   const workspaceId = useAuthStore(s => s.activeWorkspace?._id);
   const [tab, setTab] = useState<'create' | 'active'>('create');
   const [expiresInDays, setExpiresInDays] = useState(7);
-  const [label, setLabel] = useState('');
-  const [anyone, setAnyone] = useState(false); // "Anyone with the link": no access code. Off by default, so a code is made.
+  const [label, setLabel] = useState(''); // the public Note: recipients see it
+  const [showName, setShowName] = useState(true);
+  const [requireCode, setRequireCode] = useState(true);
   const [ownCode, setOwnCode] = useState('');
   const [mode, setMode] = useState<Mode>('none');
   const [envs, setEnvs] = useState<any[]>([]);
@@ -45,7 +47,6 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
   const [error, setError] = useState('');
   const [sharedLink, setSharedLink] = useState('');
   const [accessCode, setAccessCode] = useState<string | null>(null);
-  const [shortId, setShortId] = useState('');
   const [copied, setCopied] = useState('');
   const [links, setLinks] = useState<ShareLinkInfo[]>([]);
   const resultRef = useRef<HTMLInputElement>(null);
@@ -74,7 +75,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
     const vars: any[] = (env?.variables || []).filter((v: any) => v.enabled !== false && v.key);
     setRows(vars.map(v => {
       const secret = v.type === 'secret' || !!v.isSecret || SECRET_NAME_RE.test(v.key);
-      const value = String(v.currentValue ?? v.value ?? v.initialValue ?? '');
+      const value = String(v.currentValue || v.initialValue || v.value || '');
       return { key: v.key, value, include: !secret, edited: false, secret, origin: 'env' as const };
     }));
   }, [mode, envId, env]);
@@ -94,8 +95,9 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
 
   const included = rows.filter(r => r.include);
   const withValue = included.filter(r => r.value).length;
-  const summary = mode === 'none' ? 'No variable values are shared.'
-    : `${withValue} value${withValue === 1 ? '' : 's'} · asks for ${included.length - withValue} · ${rows.length - included.length} not shared`;
+  const summary = mode === 'none' ? 'No values are shared. The recipient fills in every variable.'
+    : `Shares ${withValue} value${withValue === 1 ? '' : 's'} · Recipient fills in ${included.length - withValue} · ${rows.length - included.length} left out`;
+  const lockedCount = links.filter(l => l.locked).length;
   const prod = mode === 'environment' && env && PROD_RE.test(env.name || '');
 
   const handleShare = async () => {
@@ -103,8 +105,9 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
       setLoading(true);
       setError('');
       const secretKeys = rows.filter(r => r.include && r.secret && r.value).map(r => r.key);
-      const body: any = { expiresInDays, accessCode: anyone ? { enabled: false } : (ownCode ? { code: ownCode } : { enabled: true }) };
+      const body: any = { expiresInDays, accessCode: requireCode ? (ownCode ? { code: ownCode } : { enabled: true }) : { enabled: false } };
       if (label.trim()) body.label = label.trim();
+      if (!showName) body.showName = false;
       if (mode !== 'none') {
         body.variables = {
           mode,
@@ -120,7 +123,6 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
       const res = await api.post('/share/collection/' + collectionId, body);
       setSharedLink(window.location.origin + res.data.url);
       setAccessCode(res.data.accessCode ?? null);
-      setShortId(res.data.shortId);
       setLoading(false);
       loadLinks();
     } catch (err: any) {
@@ -142,70 +144,82 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
 
   const valid = (mode !== 'environment' || !!envId) && (!ownCode || (ownCode.length >= 4 && ownCode.length <= 12));
 
+  const hint = requireCode
+    ? 'People need the link and a code to open it. 3 wrong codes lock the link until you unlock it.'
+    : 'Anyone who has the link can open it. Use this only for collections with nothing private.';
+
   return (
     <ModalOverlay data-testid="share-link-modal" className="max-sm:!p-0 max-sm:!items-stretch">
-      <div role="dialog" aria-modal="true" aria-label={`Share ${collectionName}`} className="bg-background text-text border border-border rounded-lg shadow-2xl p-4 sm:p-6 w-[560px] max-w-[95vw] max-h-[92dvh] overflow-y-auto max-sm:w-full max-sm:max-w-none max-sm:h-dvh max-sm:max-h-none max-sm:rounded-none">
-        <div className="flex items-center justify-between gap-3 mb-3">
-          <h2 className="text-base font-semibold truncate min-w-0" title={collectionName}>Public view link for “{collectionName}”</h2>
+      <div role="dialog" aria-modal="true" aria-label={`Share ${collectionName}`} className="bg-background text-text border border-border rounded-lg shadow-2xl w-[560px] max-w-[95vw] max-h-[92dvh] flex flex-col overflow-hidden max-sm:w-full max-sm:max-w-none max-sm:h-dvh max-sm:max-h-none max-sm:rounded-none">
+        <div className="flex items-center justify-between gap-3 p-4 sm:px-6 pb-2">
+          <h2 className="text-base font-semibold truncate min-w-0" title={collectionName}>Share “{collectionName}”</h2>
           <button aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-3 hover:bg-surface rounded text-text-muted hover:text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
             <X size={18} aria-hidden="true" />
           </button>
         </div>
 
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-4">
+        {!sharedLink && onInviteToWorkspace && (
+          <div role="group" aria-label="What do you want to share?" data-testid="share-chooser" className="grid gap-2 sm:grid-cols-2 mb-3">
+            <button type="button" data-testid="share-choice-workspace" onClick={onInviteToWorkspace} className="text-left border border-border rounded p-2 pointer-coarse:min-h-11 hover:bg-surface focus-visible:ring-2 focus-visible:ring-primary/40">
+              <span className="block text-sm font-medium">Invite people to the workspace</span>
+              <span className="block text-xs text-text-muted">They sign in and can see every collection in this workspace.</span>
+            </button>
+            <div data-testid="share-choice-link" aria-current="true" className="border border-primary bg-primary/5 rounded p-2">
+              <span className="block text-sm font-medium">Public link to this collection</span>
+              <span className="block text-xs text-text-muted">Read-only page, no sign-in, expires. You choose which values go with it.</span>
+            </div>
+          </div>
+        )}
+
         {!sharedLink && (
-          <Tabs ariaLabel="Share link sections" value={tab} onChange={(id) => setTab(id as 'create' | 'active')} className="mb-4"
+          <Tabs ariaLabel="Share link sections" value={tab} onChange={(id) => setTab(id as 'create' | 'active')} className="mb-3"
             items={[
               { id: 'create', label: 'New link', testId: 'share-tab-create', domId: 'share-tab-create', controls: 'share-panel' },
-              { id: 'active', label: 'Active links', badge: links.length || undefined, testId: 'share-tab-active', domId: 'share-tab-active', controls: 'share-panel' },
+              { id: 'active', label: 'Active links', badge: lockedCount ? <span data-testid="share-active-locked" className="text-delete">{lockedCount} locked</span> : (links.length || undefined), testId: 'share-tab-active', domId: 'share-tab-active', controls: 'share-panel' },
             ]} />
         )}
 
         {!sharedLink && tab === 'create' && (
-          <div role="tabpanel" id="share-panel" aria-labelledby="share-tab-create" className="space-y-4">
+          <div role="tabpanel" id="share-panel" aria-labelledby="share-tab-create" className="space-y-3">
             <p className="text-sm text-text-muted">
-              Anyone with this link{anyone ? '' : ' and its access code'} can view (not edit) this collection without signing in. To give a teammate access, use <span className="font-medium">Share with people</span>. The link expires automatically and you can revoke it at any time. The collection stays live; variable values are frozen when you create the link.
-            </p>
-            <p data-testid="share-link-exposure" className="text-xs text-text-muted">
-              Shared: request names, methods, URLs, descriptions, bodies, params and headers (a header or auth value is kept only when it is a {'{{variable}}'}). Not shared: auth credentials, secret-looking values, scripts, or environment values you do not choose below.
+              A read-only page {requireCode ? 'anyone with the link and its code' : 'anyone with the link'} can open without signing in.
             </p>
 
             <fieldset>
               <legend className="block text-sm font-medium mb-1">Expires in</legend>
-              <div className="flex flex-wrap gap-2" role="radiogroup">
+              <div className="flex flex-wrap items-center gap-2" role="radiogroup">
                 {EXPIRY.map(o => (
-                  <label key={o.days} className="flex items-center gap-2 text-sm border border-border rounded px-3 py-2 pointer-coarse:min-h-11 cursor-pointer has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+                  <label key={o.days} className="flex items-center gap-2 text-sm border border-border rounded px-3 py-1.5 pointer-coarse:min-h-11 cursor-pointer has-[:checked]:border-primary has-[:checked]:bg-primary/5">
                     <input type="radio" name="share-expiry" data-testid={`share-expiry-${o.days}`} checked={expiresInDays === o.days} onChange={() => setExpiresInDays(o.days)} className="accent-primary" />
                     {o.label}
                   </label>
                 ))}
+                <span className="text-xs text-text-muted" aria-live="polite">Ends on {endDate(expiresInDays)}</span>
               </div>
-              <p className="text-xs text-text-muted mt-1" aria-live="polite">Ends on {endDate(expiresInDays)}.</p>
             </fieldset>
 
-            <div>
-              <label htmlFor="share-label" className="block text-sm font-medium mb-1">Label <span className="text-text-muted font-normal">(optional, only you see it)</span></label>
-              <input id="share-label" data-testid="share-label" value={label} maxLength={120} onChange={e => setLabel(e.target.value)} className={field} placeholder="For Acme QA" />
-            </div>
-
-            <fieldset className="border border-border rounded p-3 space-y-2">
-              <legend className="text-sm font-medium px-1">Access code</legend>
-              <div className="flex items-center justify-between gap-3">
-                <label htmlFor="share-anyone" className="text-sm">Anyone with the link <span className="block text-xs text-text-muted">Off: a 6-digit code is required to open it. 3 wrong codes lock the link.</span></label>
-                <Switch id="share-anyone" data-testid="share-link-anyone" checked={anyone} onChange={e => setAnyone(e.target.checked)} />
-              </div>
-              {!anyone && (
-                <div>
-                  <label htmlFor="share-own-code" className="block text-xs text-text-muted mb-1">Your own code (4 to 12 characters), or leave empty for a random one</label>
+            <div className="space-y-2">
+              <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
+                <input type="checkbox" data-testid="share-link-require-code" checked={requireCode} onChange={e => setRequireCode(e.target.checked)} className="accent-primary mt-0.5" />
+                <span>Require an access code
+                  <span data-testid="share-code-hint" className={'block text-xs ' + (requireCode ? 'text-text-muted' : 'text-delete')}>{hint}</span>
+                </span>
+              </label>
+              {requireCode && (
+                <details>
+                  <summary className="text-xs text-text-muted cursor-pointer">Choose the code yourself (otherwise a random 6-digit code)</summary>
+                  <label htmlFor="share-own-code" className="block text-xs text-text-muted mt-1 mb-1">Your code (4 to 12 characters)</label>
                   <input id="share-own-code" data-testid="share-link-code-input" value={ownCode} maxLength={12} autoComplete="off" onChange={e => setOwnCode(e.target.value)} className={field + ' font-mono'} aria-invalid={!!ownCode && ownCode.length < 4} />
-                </div>
+                </details>
               )}
-            </fieldset>
+            </div>
 
             <fieldset>
               <legend className="block text-sm font-medium mb-1">Variable values</legend>
               <div className="flex flex-wrap gap-2" role="radiogroup">
                 {([['none', 'None'], ['environment', 'From environment'], ['custom', 'Start empty']] as [Mode, string][]).map(([m, t]) => (
-                  <label key={m} className="flex items-center gap-2 text-sm border border-border rounded px-3 py-2 pointer-coarse:min-h-11 cursor-pointer has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+                  <label key={m} className="flex items-center gap-2 text-sm border border-border rounded px-3 py-1.5 pointer-coarse:min-h-11 cursor-pointer has-[:checked]:border-primary has-[:checked]:bg-primary/5">
                     <input type="radio" name="share-var-mode" data-testid={`share-vars-${m}`} checked={mode === m} onChange={() => setMode(m)} className="accent-primary" />
                     {t}
                   </label>
@@ -222,9 +236,9 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
                 </div>
               )}
               {mode !== 'none' && (
-                <div className="mt-3 space-y-2" data-testid="share-vars-table">
+                <div className="mt-2 space-y-1.5" data-testid="share-vars-table">
                   {rows.map((r, i) => (
-                    <div key={r.key} className="border border-border rounded p-2 flex flex-wrap items-center gap-2" data-testid="share-var-row">
+                    <div key={r.key} className="border border-border rounded p-1.5 flex flex-wrap items-center gap-2" data-testid="share-var-row">
                       <label className="flex items-center gap-2 text-sm font-mono min-w-0 pointer-coarse:min-h-11" translate="no">
                         <input type="checkbox" className="accent-primary" data-testid={`share-var-include-${r.key}`} checked={r.include} onChange={e => toggle(i, e.target.checked)} />
                         <span className="truncate" title={r.key}>{r.key}</span>
@@ -232,7 +246,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
                       </label>
                       <input aria-label={`Value for ${r.key}`} data-testid={`share-var-value-${r.key}`} type={r.secret ? 'password' : 'text'} autoComplete="off" spellCheck={false}
                         value={r.value} disabled={!r.include} onChange={e => patch(i, { value: e.target.value })}
-                        placeholder={r.include ? 'recipient fills in' : 'not shared'} className={field + ' font-mono flex-1 min-w-[10rem]'} />
+                        placeholder={r.include ? 'Left blank: recipient fills it in' : 'Left out'} className={field + ' font-mono flex-1 min-w-[10rem]'} />
                     </div>
                   ))}
                   {mode === 'environment' && envId && rows.length === 0 && <p className="text-xs text-text-muted">This environment has no variables.</p>}
@@ -245,19 +259,21 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
               <p data-testid="share-vars-summary" role="status" aria-live="polite" className="text-xs text-text-muted mt-2">{summary}</p>
             </fieldset>
 
-            {error && <div role="alert" className="text-danger text-sm">{error}</div>}
-
-            <div className="pt-2 flex justify-end gap-2">
-              <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
-              <button
-                data-testid="share-link-generate-btn"
-                onClick={handleShare}
-                disabled={loading || !valid}
-                className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-              >
-                {loading ? 'Generating…' : 'Generate link'}
-              </button>
+            <div>
+              <label htmlFor="share-label" className="block text-sm font-medium mb-1">Note for the recipient <span className="text-text-muted font-normal">(optional, visible to recipients on the page and in your list)</span></label>
+              <input id="share-label" data-testid="share-label" value={label} maxLength={120} onChange={e => setLabel(e.target.value)} className={field} placeholder="e.g. Signup flow for the Acme QA team. Use your test phone number." />
+              <label className="flex items-center gap-2 text-sm mt-2 pointer-coarse:min-h-11">
+                <input type="checkbox" data-testid="share-show-name" checked={showName} onChange={e => setShowName(e.target.checked)} className="accent-primary" />
+                Show my name on the page (“Shared by …”)
+              </label>
             </div>
+
+            <details>
+              <summary className="text-xs text-text-muted cursor-pointer">What’s shared?</summary>
+              <p data-testid="share-link-exposure" className="text-xs text-text-muted mt-1">
+                Shared: request names, methods, URLs, descriptions, bodies, params and headers (a header or auth value is kept only when it is a {'{{variable}}'}). Not shared: auth credentials, secret-looking values, scripts, or environment values you do not choose above. The link expires automatically and you can revoke it at any time. The collection stays live; variable values are frozen when you create the link.
+              </p>
+            </details>
           </div>
         )}
 
@@ -266,9 +282,6 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
             {links.length === 0
               ? <p className="text-sm text-text-muted text-center py-6">No active links for this collection.</p>
               : <ShareLinksTable links={links} prefix="share-link-existing" onChanged={loadLinks} />}
-            <div className="pt-4 flex justify-end">
-              <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Close</button>
-            </div>
           </div>
         )}
 
@@ -307,32 +320,38 @@ export function ShareLinkModal({ collectionId, collectionName, onClose }: Props)
                 <p className="text-xs text-text-muted mt-2">Shown once. Send it through a different channel than the link. If you lose it, use “New code” in Active links.</p>
               </div>
             ) : <p className="text-xs text-text-muted">No access code: anyone with the link can open it.</p>}
-            <div className="pt-2 flex justify-between">
-              <button
-                data-testid="share-link-revoke-btn"
-                onClick={async () => {
-                  try {
-                    await api.delete('/share/' + shortId);
-                  } catch (e: any) {
-                    // Already gone (404) is the state the user asked for.
-                    if (e?.response?.status !== 404) {
-                      useToastStore.getState().addToast('error', e.response?.data?.message || 'Failed to revoke link');
-                      console.error('Failed to revoke:', e);
-                      return;
-                    }
-                  }
-                  setSharedLink('');
-                  setAccessCode(null);
-                  loadLinks();
-                }}
-                className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface text-danger rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-              >
-                Revoke Link
-              </button>
-              <button onClick={onClose} className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background">
-                Done
-              </button>
-            </div>
+            <p className="text-xs text-text-muted">
+              Made a mistake?{' '}
+              <button type="button" data-testid="share-result-active-links" onClick={() => { setSharedLink(''); setAccessCode(null); setTab('active'); loadLinks(); }} className="underline hover:text-text focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Revoke it in Active links.</button>
+            </p>
+          </div>
+        )}
+        </div>
+
+        {!sharedLink && tab === 'create' && (
+          <div className="border-t border-border p-3 sm:px-6 flex items-center justify-end gap-2">
+            {error && <div role="alert" className="text-danger text-sm mr-auto">{error}</div>}
+            <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
+            <button
+              data-testid="share-link-generate-btn"
+              onClick={handleShare}
+              disabled={loading || !valid}
+              className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            >
+              {loading ? 'Generating…' : 'Generate link'}
+            </button>
+          </div>
+        )}
+        {!sharedLink && tab === 'active' && (
+          <div className="border-t border-border p-3 sm:px-6 flex justify-end">
+            <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Close</button>
+          </div>
+        )}
+        {sharedLink && (
+          <div className="border-t border-border p-3 sm:px-6 flex justify-end">
+            <button onClick={onClose} className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background">
+              Done
+            </button>
           </div>
         )}
       </div>

@@ -3,7 +3,7 @@ import { useEnvironmentStore } from '../../store/environmentStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { Button } from '../ui/Button';
-import { Lock, Unlock, Eye, EyeOff, Trash2, Download, Save, Plus } from 'lucide-react';
+import { Lock, Eye, EyeOff, Trash2, Download, Save, Plus } from 'lucide-react';
 import { useToastStore } from '../../store/toastStore';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
 import api from '../../api/axios';
@@ -229,7 +229,7 @@ export function EnvironmentTabEditor() {
             <tr className="bg-surface border-b border-border sticky top-0 z-10 text-xs font-medium text-text-muted">
               <th className="p-2 w-8"><span className="sr-only">Enabled</span></th>
               <th className="p-2 border-l border-border">Variable</th>
-              <th className="p-2 border-l border-border w-24">Type</th>
+              <th className="p-2 border-l border-border w-24" title="Secret values are hidden on screen and left out of public links by default">Masked</th>
               <th data-testid="env-initial-header" title="Saved and shared with the workspace" className="p-2 border-l border-border">Initial value</th>
               <th data-testid="env-current-header" title="Only on this device; overrides Initial when set. Leave empty to use Initial." className="p-2 border-l border-border">Current value</th>
               <th className="p-2 w-16"></th>
@@ -248,13 +248,17 @@ export function EnvironmentTabEditor() {
                   </td>
                   <td className="p-1 border-l border-border text-center max-lg:border-l-0 max-lg:col-start-3 max-lg:row-start-1 max-lg:self-center">
                     <button
-                      type="button"
-                      onClick={() => handleUpdateVar(i, 'isSecret', !v.isSecret)}
-                      className={`px-2 py-0.5 text-xs rounded border flex items-center justify-center gap-1 w-full ${v.isSecret ? 'border-warning/40 text-warning bg-warning-subtle' : 'border-border text-text-muted hover:bg-surface'}`}
-                      title={v.isSecret ? 'Secret (Masked)' : 'Default (Plain text)'}
+                      type="button" role="switch" aria-checked={v.isSecret}
+                      aria-label={`Mask value of ${v.key || 'variable'}`}
+                      onClick={() => {
+                        handleUpdateVar(i, 'isSecret', !v.isSecret);
+                        if (v.isSecret) useToastStore.getState().addToast('info', `“${v.key || 'variable'}” is now plain text.`, { label: 'Undo', run: () => handleUpdateVar(i, 'isSecret', true) });
+                      }}
+                      className={`inline-flex items-center justify-center gap-1 px-2 py-0.5 text-xs rounded w-full hover:bg-surface ${v.isSecret ? 'text-warning' : 'text-text-muted'}`}
+                      title={v.isSecret ? 'Secret: value is masked. Click to show it as plain text.' : 'Plain text. Click to mask the value as a secret.'}
                     >
-                      {v.isSecret ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3 text-text-muted" />}
-                      {v.isSecret ? 'secret' : 'default'}
+                      {v.isSecret ? <Lock className="w-3 h-3" aria-hidden="true" /> : <Eye className="w-3 h-3" aria-hidden="true" />}
+                      <span>{v.isSecret ? 'Secret' : 'Plain'}</span>
                     </button>
                   </td>
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:col-span-3 max-lg:row-start-2 max-lg:flex max-lg:items-center">

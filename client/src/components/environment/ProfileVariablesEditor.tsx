@@ -1,7 +1,7 @@
 ﻿import { useEffect, useRef, useState } from 'react';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import type { EnvironmentVariable } from '../../store/environmentStore';
-import { Save, Plus, Trash2, Eye, EyeOff, Lock, Unlock, Download } from 'lucide-react';
+import { Save, Plus, Trash2, Eye, EyeOff, Lock, Download } from 'lucide-react';
 import api from '../../api/axios';
 import { v4 as uuidv4 } from 'uuid';
 import { useToastStore } from '../../store/toastStore';
@@ -42,7 +42,7 @@ function VariableTable({
           <tr className="bg-surface border-b border-border sticky top-0 z-10 text-xs font-medium text-text-muted">
             <th className="p-2 w-8"><span className="sr-only">Enabled</span></th>
             <th className="p-2 border-l border-border">Variable</th>
-            <th className="p-2 border-l border-border w-24">Type</th>
+            <th className="p-2 border-l border-border w-24" title="Secret values are hidden on screen and left out of public links by default">Masked</th>
             <th className="p-2 border-l border-border">Value</th>
             <th className="p-2 w-16"></th>
           </tr>
@@ -70,13 +70,17 @@ function VariableTable({
               </td>
               <td className="p-1 border-l border-border text-center">
                 <button
-                  type="button"
-                  onClick={() => onUpdate(v.id, 'type', v.type === 'secret' ? 'default' : 'secret')}
-                  className={`px-2 py-0.5 text-xs rounded border flex items-center justify-center gap-1 w-full ${v.type === 'secret' ? 'border-warning/40 text-warning bg-warning-subtle' : 'border-border text-text-muted hover:bg-surface'}`}
-                  title={v.type === 'secret' ? 'Secret (Masked)' : 'Default (Plain text)'}
+                  type="button" role="switch" aria-checked={v.type === 'secret'}
+                  aria-label={`Mask value of ${v.key || 'variable'}`}
+                  onClick={() => {
+                    onUpdate(v.id, 'type', v.type === 'secret' ? 'default' : 'secret');
+                    if (v.type === 'secret') useToastStore.getState().addToast('info', `“${v.key || 'variable'}” is now plain text.`, { label: 'Undo', run: () => onUpdate(v.id, 'type', 'secret') });
+                  }}
+                  className={`inline-flex items-center justify-center gap-1 px-2 py-0.5 text-xs rounded w-full hover:bg-surface ${v.type === 'secret' ? 'text-warning' : 'text-text-muted'}`}
+                  title={v.type === 'secret' ? 'Secret: value is masked. Click to show it as plain text.' : 'Plain text. Click to mask the value as a secret.'}
                 >
-                  {v.type === 'secret' ? <Lock className="w-3 h-3" aria-hidden="true" /> : <Unlock className="w-3 h-3" aria-hidden="true" />}
-                  {v.type === 'secret' ? 'secret' : 'default'}
+                  {v.type === 'secret' ? <Lock className="w-3 h-3" aria-hidden="true" /> : <Eye className="w-3 h-3" aria-hidden="true" />}
+                  <span>{v.type === 'secret' ? 'Secret' : 'Plain'}</span>
                 </button>
               </td>
               <td className="p-0 border-l border-border">

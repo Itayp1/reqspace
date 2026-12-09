@@ -200,4 +200,31 @@ describe('E2E Share - SEC-0.6', () => {
     expect(open2.accessCode).toBeNull();
     expect((await (await fetch(`${BASE_URL}/api/share/${open2.shortId}`)).json() as any).collection).toBeTruthy();
   });
+
+  it('a correct code resets the wrong-attempt count; the public view returns the note and who shared it unless hidden', async () => {
+    const mk = async (body: any) => (await (await fetch(`${BASE_URL}/api/share/collection/${collectionId}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ expiresInDays: 1, ...body }),
+    })).json()) as any;
+    const unlock = (shortId: string, code: string) => fetch(`${BASE_URL}/api/share/${shortId}/unlock`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+    });
+    const l = await mk({ label: 'Signup flow for Acme' });
+    expect((await unlock(l.shortId, 'wrong1')).status).toBe(401);
+    expect((await unlock(l.shortId, 'wrong2')).status).toBe(401);
+    expect((await unlock(l.shortId, l.accessCode)).status).toBe(200);
+    // Two typos, then a right code: the next fresh visitor sees a clean slate and gets 3 tries again.
+    expect(await (await fetch(`${BASE_URL}/api/share/${l.shortId}`)).json()).toEqual({ requiresCode: true, locked: false, attemptsLeft: 3, attemptsUsed: 0, maxAttempts: 3 });
+    expect((await unlock(l.shortId, 'wrong3')).status).toBe(401);
+    expect((await unlock(l.shortId, 'wrong4')).status).toBe(401);
+    expect((await unlock(l.shortId, 'wrong5')).status).toBe(423);
+
+    const open = await mk({ label: 'Signup flow for Acme', accessCode: { enabled: false } });
+    const seen = await (await fetch(`${BASE_URL}/api/share/${open.shortId}`)).json() as any;
+    expect(seen.note).toBe('Signup flow for Acme');
+    expect(typeof seen.sharedBy).toBe('string');
+    const hidden = await mk({ showName: false, accessCode: { enabled: false } });
+    const seen2 = await (await fetch(`${BASE_URL}/api/share/${hidden.shortId}`)).json() as any;
+    expect(seen2.sharedBy).toBeNull();
+    expect(seen2.note).toBeNull();
+  });
 });

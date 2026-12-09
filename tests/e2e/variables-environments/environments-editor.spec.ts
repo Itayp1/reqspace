@@ -80,7 +80,18 @@ test.describe('Environments Operations', () => {
     await page.getByTestId('env-var-initial-0').fill('global_secret');
 
     // 2. Secret masking in Globals
-    await page.getByRole('button', { name: /default/i }).click();
+    const maskSwitch = page.getByRole('switch', { name: 'Mask value of api_key' });
+    await expect(maskSwitch).toHaveAttribute('aria-checked', 'false');
+    await maskSwitch.click();
+    await expect(maskSwitch).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('env-var-initial-0')).toHaveAttribute('type', 'password');
+
+    // [SHARE-ux] turning a secret back to plain text is undoable from a toast
+    await maskSwitch.click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveAttribute('type', 'text');
+    await expect(page.getByTestId('toast-info')).toContainText('“api_key” is now plain text.');
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(maskSwitch).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByTestId('env-var-initial-0')).toHaveAttribute('type', 'password');
 
     await page.getByTitle('Show value').click();

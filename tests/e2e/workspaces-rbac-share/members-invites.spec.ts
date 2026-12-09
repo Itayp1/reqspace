@@ -26,8 +26,9 @@ test.describe('email validation, owner role, revoke', () => {
     await expect(page.getByTestId('invite-row')).toContainText(/Invited as Viewer.*Pending/);
   });
 
-  test('[UI-Q3] sharing lands on Members: labelled Share button and "Share with people…" in the collection menu', async ({ page }) => {
+  test('[UI-Q3] sharing lands on Members: the Invite button, and one Share… item in the collection menu whose chooser opens Members', async ({ page }) => {
     await registerUser(page, 'q3share');
+    await expect(page.getByTestId('workspace-share-btn')).toHaveText('Invite');
     await page.getByTestId('workspace-share-btn').click();
     await expect(page.getByTestId('workspace-members-tab')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('members-access-note')).toContainText('everything in this workspace');
@@ -35,8 +36,11 @@ test.describe('email validation, owner role, revoke', () => {
 
     await createCollectionUi(page, 'Shared Col');
     await openNodeMenu(page, 'Shared Col');
-    await expect(page.getByTestId('action-menu-public-view-link')).toBeVisible();
-    await page.getByTestId('action-menu-share-with-people').click();
+    await expect(page.getByTestId('action-menu-share')).toBeVisible();
+    await expect(page.getByTestId('action-menu-share-with-people')).toHaveCount(0);
+    await page.getByTestId('action-menu-share').click();
+    await expect(page.getByTestId('share-choice-link')).toContainText('Public link to this collection');
+    await page.getByTestId('share-choice-workspace').click();
     await expect(page.getByTestId('workspace-members-tab')).toHaveAttribute('aria-selected', 'true');
   });
 

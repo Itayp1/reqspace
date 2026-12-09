@@ -300,6 +300,38 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(direct.collection.name).toBe('Shared');
   });
 
+  test('[SHARE-env] environment mode shares the effective value (current, else initial) and creator and recipient counts agree', async () => {
+    const u = await newUser('shenv');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'EnvShared', [{ name: 'S', url: '{{baseUrl}}/x/{{plan}}?p={{phone}}' }]);
+    const envId = idOf(await (await u.ctx.post(`/api/workspaces/${u.wsId}/environments`, { data: { name: 'QA', variables: [
+      { key: 'baseUrl', initialValue: 'https://qa.example.test', currentValue: '', enabled: true },
+      { key: 'plan', initialValue: 'free', currentValue: 'pro', enabled: true },
+      { key: 'phone', initialValue: '', currentValue: '', enabled: true },
+    ] } })).json());
+    const made = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false }, variables: {
+      mode: 'environment', environmentId: envId, items: [{ key: 'baseUrl' }, { key: 'plan' }, { key: 'phone' }],
+    } } })).json();
+    const anon = await (await newCtx()).get(`/api/share/${made.shortId}`);
+    const body = await anon.json();
+    expect(body.variables).toEqual([
+      { key: 'baseUrl', value: 'https://qa.example.test', secret: false },
+      { key: 'plan', value: 'pro', secret: false },
+      { key: 'phone', value: null, secret: false },
+    ]);
+    // One source for the counts: the link's variables plus the names the requests use.
+    expect(made).toMatchObject({ variablesSet: 2, variablesAsked: 1 });
+    const list = await (await u.ctx.get(`/api/share/collection/${colId}/links`)).json();
+    expect(list.find((l: any) => l.shortId === made.shortId)).toMatchObject({ variablesSet: 2, variablesAsked: 1 });
+    const unsetNeeded = body.variables.filter((v: any) => !v.value).length + body.usedVariables.filter((n: string) => !body.variables.some((v: any) => v.key === n)).length;
+    expect(unsetNeeded).toBe(made.variablesAsked);
+
+    // A request that uses a name the link does not list is counted on both sides.
+    const { colId: col2 } = await mkCollection(u.ctx, u.wsId, 'Extra', [{ name: 'S', url: '{{baseUrl}}/{{other}}' }]);
+    const m2 = await (await u.ctx.post(`/api/share/collection/${col2}`, { data: { expiresInDays: 7, accessCode: { enabled: false }, variables: { mode: 'custom', items: [{ key: 'baseUrl', value: 'https://a.test' }] } } })).json();
+    expect(m2).toMatchObject({ variablesSet: 1, variablesAsked: 1 });
+    expect((await (await u.ctx.get('/api/share/mine')).json()).find((l: any) => l.shortId === m2.shortId)).toMatchObject({ variablesAsked: 1 });
+  });
+
   test('[SHARE-mine] My links and the collection list show names and counts, never values; revoke is audited; creator-lost links show inactive', async () => {
     const owner = await newUser('shm1o');
     const editor = await newUser('shm1e');

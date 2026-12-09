@@ -6,11 +6,12 @@ export interface Toast {
   id: string;
   type: ToastType;
   message: string;
+  action?: { label: string; run: () => void };
 }
 
 interface ToastState {
   toasts: Toast[];
-  addToast: (type: ToastType, message: string) => void;
+  addToast: (type: ToastType, message: string, action?: Toast['action']) => void;
   removeToast: (id: string) => void;
 }
 
@@ -18,12 +19,12 @@ const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
 export const useToastStore = create<ToastState>((set, get) => ({
   toasts: [],
-  addToast: (type, message) => {
+  addToast: (type, message, action) => {
     // Identical toast already showing: refresh its timer instead of stacking a duplicate.
     const dup = get().toasts.find((t) => t.type === type && t.message === message);
     if (dup) clearTimeout(timers.get(dup.id));
     const id = dup ? dup.id : crypto.randomUUID();
-    if (!dup) set((state) => ({ toasts: [...state.toasts, { id, type, message }] }));
+    if (!dup) set((state) => ({ toasts: [...state.toasts, { id, type, message, action }] }));
     timers.set(id, setTimeout(() => {
       set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
     }, 5000)); // 5 seconds duration

@@ -4,7 +4,7 @@ import api from '../api/axios';
 import { Play, GitFork, Folder as FolderIcon, Lock, TriangleAlert, Eye, EyeOff } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useToastStore } from '../store/toastStore';
-import { sendRequest, EXTENSION_NOT_INSTALLED_ERROR } from '../transport';
+import { sendRequest, normalizeRequestUrl, EXTENSION_NOT_INSTALLED_ERROR } from '../transport';
 import { useExtensionStore } from '../store/extensionStore';
 import { MissingVariablesModal } from '../components/collection/MissingVariablesModal';
 import {
@@ -25,9 +25,32 @@ const read = (k: string) => { try { return sessionStorage.getItem(k); } catch { 
 const write = (k: string, v: string | null) => { try { v === null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch { /* private mode */ } };
 
 /** Names a request needs: every `{{name}}` in its URL, headers, auth and body (dynamic `{{$x}}` ones excluded). */
-function usedIn(req: any): string[] {
-  const text = JSON.stringify([req.url, req.headers, req.auth, req.body]);
-  return [...new Set([...text.matchAll(/\{\{([^{}]+)\}\}/g)].map(m => m[1].trim()).filter(n => !n.startsWith('$')))];
+function usedIn(req: any): { name: string; fields: string[] }[] {
+  const parts: [string, unknown][] = [['URL', req.url], ['Headers', req.headers], ['Auth', req.auth], ['Body', req.body]];
+  const found = new Map<string, string[]>();
+  for (const [field, v] of parts) {
+    for (const m of JSON.stringify(v ?? '').matchAll(/\{\{([^{}]+)\}\}/g)) {
+      const name = m[1].trim();
+      if (name.startsWith('$')) continue;
+      const f = found.get(name) ?? [];
+      if (!f.includes(field)) f.push(field);
+      found.set(name, f);
+    }
+  }
+  return [...found].map(([name, fields]) => ({ name, fields }));
+}
+
+/** `{{names}}` in the host part of a URL, for the "check these" hint. */
+function varsInHost(url: string): string[] {
+  const host = url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[/?#]/)[0];
+  return [...host.matchAll(/\{\{([^{}]+)\}\}/g)].map(m => m[1].trim());
+}
+
+function whenText(iso: string): string {
+  const d = new Date(iso);
+  const days = Math.round((d.getTime() - Date.now()) / 86_400_000);
+  const rel = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(days, 'day');
+  return `${d.toLocaleDateString(undefined, { dateStyle: 'medium' })} (${rel})`;
 }
 
 function looksLikeCors(err: any): boolean {
@@ -117,6 +140,7 @@ export default function SharedCollectionPage() {
       const res = await api.post('/share/' + shortId + '/unlock', { code: code.trim() });
       write(tokenKey(shortId), res.data.token);
       setCode('');
+      (document.activeElement as HTMLElement | null)?.blur?.();
       await load();
     } catch (err: any) {
       const d = err.response?.data;
@@ -150,6 +174,15 @@ export default function SharedCollectionPage() {
       setRowNotes(n => ({ ...n, [index]: { kind: 'block', text: `Nothing was sent: {{${host}}} is empty and it is part of the host. Fill it in under Variables.` } }));
       return;
     }
+    const target = substituteVars(req.url, look);
+    // The URL parser turns a bare number such as 828618 into an IP address, so judge the host as written.
+    const rawHost = normalizeRequestUrl(target).replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^[^@/]*@/, '').split(/[/?#]/)[0].replace(/:\d+$/, '');
+    const hostName = (() => { try { return new URL(normalizeRequestUrl(target)).hostname; } catch { return ''; } })();
+    if (!(hostName && !/^\d+$/.test(rawHost) && (hostName === 'localhost' || hostName.includes('.') || hostName.includes(':')))) {
+      const culprits = varsInHost(req.url).map(v => `{{${v}}}`).join(', ') || 'the URL';
+      setRowNotes(n => ({ ...n, [index]: { kind: 'block', text: `Nothing was sent: “${target}” is not a web address. Check ${culprits} under Variables. It should look like https://api.example.com.` } }));
+      return;
+    }
     setExecuting(index);
     try {
       const response = await sendRequest(buildShareSend(req, look));
@@ -158,7 +191,7 @@ export default function SharedCollectionPage() {
       if ((err as any).code === EXTENSION_NOT_INSTALLED_ERROR) {
         setShowDownloadModal(true);
       } else if (looksLikeCors(err)) {
-        setRowNotes(n => ({ ...n, [index]: { kind: 'cors', text: 'The browser blocked this request (the server does not allow it from this page, or it could not be reached).' } }));
+        setRowNotes(n => ({ ...n, [index]: { kind: 'cors', text: `Couldn't get a response from ${hostName ? new URL(normalizeRequestUrl(target)).origin : target}. Either the server can't be reached from your browser, or it doesn't accept requests from other sites (CORS). The browser extension or the desktop app avoids the second problem.` } }));
       } else {
         setResults(prev => ({ ...prev, [index]: err.response?.data || err.message }));
       }
@@ -167,8 +200,11 @@ export default function SharedCollectionPage() {
   };
 
   const run = (req: any, index: number) => {
-    const missing = usedIn(req).filter(n => !lookup(n)).map(name => ({ name, usedIn: [`${req.name} › URL, headers or body`] }));
-    if (missing.length) { setPending({ index, missing }); return; }
+    const rows: MissingVariable[] = usedIn(req).map(({ name, fields }) => {
+      const value = lookup(name) ?? '';
+      return { name, usedIn: fields, value, from: session[name] ? 'you' as const : 'link' as const };
+    }).sort((a, b) => Number(!!a.value) - Number(!!b.value));
+    if (rows.some(r => !r.value)) { setPending({ index, missing: rows }); return; }
     send(req, index, session);
   };
 
@@ -178,21 +214,24 @@ export default function SharedCollectionPage() {
         <div className="bg-background p-8 rounded-lg shadow-md w-96 max-w-[calc(100vw-2rem)] border border-border text-center">
           <div className="flex flex-col items-center mb-4">
             <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
-            <h1 className="text-2xl font-bold text-balance">This link does not work</h1>
+            <h1 className="text-2xl font-bold text-balance">This link no longer works</h1>
           </div>
-          <p data-testid="shared-collection-error" role="alert" className="text-text-muted mb-6 break-words">{error}</p>
-          <Link to={isAuthenticated ? '/' : '/login'} className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">{isAuthenticated ? 'Back to reqSpace' : 'Back to login'}</Link>
+          <p data-testid="shared-collection-error" data-reason={error} role="alert" className="text-text-muted mb-6 break-words">It may have expired, or the person who shared it turned it off. Ask them for a new link.</p>
+          {isAuthenticated && <Link to="/" className="inline-block py-2 text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Open reqSpace</Link>}
         </div>
       </div>
     );
   }
 
   if (gate) {
-    const next = Math.min(gate.attemptsUsed + 1, gate.maxAttempts);
-    const last = !gate.locked && gate.attemptsUsed >= gate.maxAttempts - 1;
+    const left = Math.max(0, gate.maxAttempts - gate.attemptsUsed);
+    const last = !gate.locked && left === 1;
+    const tries = `${left} ${left === 1 ? 'try' : 'tries'} left before this link locks`;
+    // No counter until a wrong code has been entered, by anyone; a correct code resets the count on the server.
     const status = gate.locked
       ? 'This link is locked after too many wrong codes. Ask the person who shared it.'
-      : `${gate.wrong ? 'Wrong code. ' : ''}Attempt ${next} of ${gate.maxAttempts}`;
+      : gate.wrong ? `Wrong code. ${tries} for everyone.`
+      : gate.attemptsUsed > 0 ? `${tries}.` : '';
     return (
       <div className="flex h-screen items-center justify-center bg-surface p-4">
         <form onSubmit={unlock} data-testid="share-code-gate" className="bg-background p-8 rounded-lg shadow-md w-96 max-w-full border border-border">
@@ -200,8 +239,8 @@ export default function SharedCollectionPage() {
             <Lock size={28} className="text-text-muted mb-2" aria-hidden="true" />
             <h1 className="text-xl font-bold text-balance">{gate.locked ? 'This link is locked' : 'Enter the access code'}</h1>
           </div>
-          <p data-testid="share-code-status" role="status" aria-live="polite" className={'text-sm mb-3 ' + (gate.wrong || gate.locked ? 'text-delete' : 'text-text-muted')}>{status}</p>
-          {last && <p data-testid="share-code-warning" role="alert" className="text-sm font-medium text-delete mb-3 flex gap-2"><TriangleAlert size={16} className="shrink-0 mt-0.5" aria-hidden="true" />Last attempt. A wrong code locks this link for everyone.</p>}
+          <p data-testid="share-code-status" role="status" aria-live="polite" className={'text-sm ' + (status ? 'mb-3 ' : '') + (gate.wrong || gate.locked ? 'text-delete' : 'text-text-muted')}>{status}</p>
+          {last && <p data-testid="share-code-warning" role="alert" className="text-sm font-medium text-delete mb-3 flex gap-2"><TriangleAlert size={16} className="shrink-0 mt-0.5" aria-hidden="true" />Last try. Another wrong code locks this link for everyone.</p>}
           {!gate.locked && (
             <>
               <label htmlFor="share-code" className="block text-sm font-medium mb-1">Access code</label>
@@ -226,6 +265,8 @@ export default function SharedCollectionPage() {
 
   // The panel lists the link's variables, then any a request needs that nobody provided.
   const used: string[] = data.usedVariables ?? [];
+  const toFillNames = [...linkVars.map(v => v.key), ...used.filter(u => !linkVars.some(v => v.key === u))].filter(n => !lookup(n));
+  const toFill = toFillNames.length;
   const panelNames = [...linkVars.map(v => v.key), ...used.filter(u => !linkVars.some(v => v.key === u))];
 
   const renderRequest = (req: any, index: number) => {
@@ -321,7 +362,11 @@ export default function SharedCollectionPage() {
       <div className="max-w-4xl mx-auto">
         <div className="mb-6">
           <h1 data-testid="shared-collection-name" className="text-2xl font-bold mb-1 break-words">{data.collection.name}</h1>
-          <p className="text-sm text-text-muted">Shared Collection (Expires {new Date(data.expiresAt).toLocaleString()})</p>
+          <p data-testid="share-meta" className="text-sm text-text-muted">
+            {data.sharedBy ? <>Shared by {data.sharedBy} · </> : 'Shared · '}read-only · link expires {whenText(data.expiresAt)}
+          </p>
+          {data.note && <p data-testid="share-note" className="mt-2 border-l-4 border-primary pl-3 text-sm break-words">{data.note}</p>}
+          {data.collection.description && <p data-testid="share-description" className="mt-2 text-sm text-text-muted break-words">{data.collection.description}</p>}
           {isAuthenticated && activeWorkspace && (
             <button
               data-testid="share-page-fork"
@@ -336,8 +381,8 @@ export default function SharedCollectionPage() {
 
         {panelNames.length > 0 && (
           <fieldset data-testid="share-variables-panel" className="mb-6 border border-border rounded-lg p-3 bg-surface">
-            <legend className="px-1 text-sm font-semibold">Variables</legend>
-            <p className="text-xs text-text-muted mb-2">Values from the link are filled in. Change them or add the missing ones; what you type stays in this browser tab and is never sent to the server.</p>
+            <legend className="px-1 text-sm font-semibold" aria-live="polite" data-testid="share-variables-heading">Variables · {toFill ? `${toFill} to fill in` : 'all set'}</legend>
+            <p className="text-xs text-text-muted mb-2">Values from the link are filled in. Fill in the empty ones. What you type stays in this browser tab and is never sent to reqSpace.</p>
             <div className="grid gap-2 sm:grid-cols-2">
               {panelNames.map(name => {
                 const lv = linkVars.find(v => v.key === name);
@@ -345,9 +390,9 @@ export default function SharedCollectionPage() {
                 const shown = reveal[name] || !secret;
                 return (
                   <div key={name} data-testid="share-var-card" className="flex flex-col gap-1">
-                    <label htmlFor={`sv-${name}`} className="text-xs font-mono" translate="no">{name}{lv?.value ? <span className="font-sans text-text-muted"> (from link)</span> : <span className="font-sans text-delete"> (needed)</span>}</label>
+                    <label htmlFor={`sv-${name}`} className="text-xs font-mono" translate="no">{name}<span className="font-sans text-text-muted">{session[name] ? ' · your value' : lv?.value ? ' · from the link' : ''}</span>{!lookup(name) && <span className="font-sans text-delete"> · fill in</span>}</label>
                     <div className="flex gap-1">
-                      <input id={`sv-${name}`} data-testid={`share-var-input-${name}`} type={shown ? 'text' : 'password'} autoComplete="off" spellCheck={false}
+                      <input id={`sv-${name}`} data-testid={`share-var-input-${name}`} type={shown ? 'text' : 'password'} autoComplete="off" data-1p-ignore data-lpignore="true" spellCheck={false}
                         value={session[name] ?? lv?.value ?? ''} onChange={e => setSessionValue(name, e.target.value)}
                         placeholder={lv?.value ? '' : 'Type a value'}
                         className="w-full p-2 pointer-coarse:min-h-11 border border-border rounded bg-background font-mono text-sm" />
@@ -371,6 +416,7 @@ export default function SharedCollectionPage() {
         <MissingVariablesModal
           mode="public"
           missing={pending.missing}
+          requestName={data.requests[pending.index]?.name}
           onSave={(values) => {
             const next = { ...session, ...values };
             setSession(next);

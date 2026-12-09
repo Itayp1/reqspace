@@ -28,7 +28,7 @@ export interface ShareLinkInfo {
   workspaceName?: string | null;
 }
 
-const btn = 'text-sm text-text-muted hover:text-text px-2 py-1 pointer-coarse:min-h-11 pointer-coarse:px-3 rounded focus-visible:ring-2 focus-visible:ring-primary';
+const btn = 'whitespace-nowrap text-sm text-text-muted hover:text-text px-2 py-1 pointer-coarse:min-h-11 pointer-coarse:px-3 rounded focus-visible:ring-2 focus-visible:ring-primary';
 
 /** A link's path is not a secret by itself; the code is. Copy puts the full URL on the clipboard. */
 function useNarrow() {
@@ -48,6 +48,7 @@ function LinkActions({ l, prefix, onChanged }: { l: ShareLinkInfo; prefix: strin
   const toast = useToastStore.getState().addToast;
   const [confirming, setConfirming] = useState(false);
   const [newCode, setNewCode] = useState<string | null>(null);
+  const [unlocked, setUnlocked] = useState(false);
   const name = l.label || l.url;
 
   const copy = async () => {
@@ -57,8 +58,8 @@ function LinkActions({ l, prefix, onChanged }: { l: ShareLinkInfo; prefix: strin
   const reset = async (action: 'unlock' | 'new-code') => {
     try {
       const { data } = await api.post(`/share/${l.shortId}/reset`, { action });
-      if (action === 'new-code') setNewCode(data.accessCode);
-      else toast('success', 'Link unlocked');
+      if (action === 'new-code') { setNewCode(data.accessCode); setUnlocked(false); }
+      else { setUnlocked(true); setNewCode(null); toast('success', 'Link unlocked'); }
       onChanged();
     } catch (err: any) { toast('error', apiErrorMessage(err, 'Could not update the link')); }
   };
@@ -79,9 +80,10 @@ function LinkActions({ l, prefix, onChanged }: { l: ShareLinkInfo; prefix: strin
       </>}
       {!l.locked && l.hasCode && l.canRevoke && <button type="button" data-testid={`${prefix}-new-code`} aria-label={`New code for link ${name}`} onClick={() => reset('new-code')} className={btn}>New code</button>}
       {l.canRevoke && <button type="button" data-testid={`${prefix}-revoke`} aria-label={`Revoke link ${name}`} onClick={() => setConfirming(true)} className={btn + ' hover:text-delete'}>Revoke</button>}
-      {newCode && <span role="status" data-testid={`${prefix}-new-code-value`} className="basis-full text-xs">New code (shown once): <span className="font-mono font-semibold">{newCode}</span></span>}
+      {newCode && <span role="status" data-testid={`${prefix}-new-code-value`} className="basis-full text-xs">New code: <span className="font-mono font-semibold">{newCode}</span> (shown once). The old code no longer works.</span>}
+      {unlocked && <span role="status" data-testid={`${prefix}-unlocked-note`} className="basis-full text-xs">Unlocked. The current code works again; 3 tries.</span>}
       {confirming && (
-        <ConfirmModal title="Revoke public link" message="Anyone who has this link will no longer be able to open it. Variable values stored with it are deleted." confirmLabel="Revoke" onConfirm={revoke} onCancel={() => setConfirming(false)} />
+        <ConfirmModal title={`Revoke “${l.label || l.collectionName || 'this link'}”?`} message={`The link ending …${l.shortId.slice(-6)} (expires ${when(l.expiresAt)}) stops working at once for everyone who has it. Values stored with it are deleted. Forks people already made are not affected. This can't be undone.`} confirmLabel="Revoke link" onConfirm={revoke} onCancel={() => setConfirming(false)} />
       )}
     </div>
   );
@@ -98,7 +100,7 @@ function Status({ l }: { l: ShareLinkInfo }) {
 
 function vars(l: ShareLinkInfo) {
   if (!l.variableKeys.length) return 'No values';
-  return `${l.variablesSet} value${l.variablesSet === 1 ? '' : 's'} · asks for ${l.variablesAsked}`;
+  return `${l.variablesSet} shared · ${l.variablesAsked} to fill in`;
 }
 
 function when(iso: string | null) { return iso ? new Date(iso).toLocaleDateString() : 'Never'; }
@@ -124,16 +126,16 @@ export function ShareLinksTable({ links, prefix, onChanged, showCollection }: { 
     );
   }
   return (
-    <div className="border border-border rounded overflow-hidden">
-      <table data-testid={`${prefix}-table`} className="w-full text-sm text-left">
+    <div className="border border-border rounded overflow-x-auto">
+      <table data-testid={`${prefix}-table`} className="w-full table-fixed text-sm text-left">
         <thead className="bg-surface border-b border-border">
-          <tr><th className="p-2">{showCollection ? 'Collection' : 'Link'}</th><th className="p-2">Expires</th><th className="p-2">Values</th><th className="p-2">Opened</th><th className="p-2">Status</th><th className="p-2"><span className="sr-only">Actions</span></th></tr>
+          <tr><th className="p-2 w-[20%]">{showCollection ? 'Collection' : 'Link'}</th><th className="p-2 w-[17%]">Expires</th><th className="p-2 w-[16%]">Values</th><th className="p-2 w-[8%]">Opened</th><th className="p-2 w-[12%]">Status</th><th className="p-2 w-[27%]"><span className="sr-only">Actions</span></th></tr>
         </thead>
         <tbody>
           {links.map(l => (
             <tr key={l.shortId} data-testid={`${prefix}-row`} className="border-b border-border last:border-0 hover:bg-surface align-top">
               <td className="p-2 min-w-0 max-w-[180px] truncate" title={title(l)}>{title(l)}{l.label && showCollection ? <span className="block text-xs text-text-muted truncate">{l.label}</span> : null}{l.createdByName ? <span className="block text-xs text-text-muted truncate">by {l.createdByName}</span> : null}</td>
-              <td className="p-2 whitespace-nowrap">{when(l.expiresAt)}</td>
+              <td className="p-2">{when(l.expiresAt)}</td>
               <td className="p-2 text-xs" title={l.variableKeys.join(', ')}>{vars(l)}</td>
               <td className="p-2 tabular-nums" title={l.lastAccessedAt ? 'Last ' + new Date(l.lastAccessedAt).toLocaleString() : undefined}>{l.accessCount}</td>
               <td className="p-2"><Status l={l} /></td>
@@ -154,10 +156,10 @@ export function MySharedLinksTab() {
   useEffect(() => { load(); }, []);
   return (
     <div>
-      <p className="text-sm text-text-muted mb-3">Public view links you created, in all workspaces. Values stored with a link are never shown here.</p>
+      <p className="text-sm text-text-muted mb-3">Public links you created, in all workspaces. Values stored with a link are never shown here.</p>
       {loadError && <p role="alert" className="text-xs text-delete mb-2">Could not load your shared links. Close and reopen settings to retry.</p>}
       {links && links.length === 0 && !loadError && <p data-testid="my-share-links-empty" className="text-sm text-text-muted text-center py-6">You have no active public links.</p>}
-      {links && links.length > 0 && <ShareLinksTable links={links} prefix="my-share-link" onChanged={load} showCollection />}
+      {links && links.length > 0 && <ShareLinksTable links={[...links].sort((a, b) => Number(!!b.locked) - Number(!!a.locked))} prefix="my-share-link" onChanged={load} showCollection />}
     </div>
   );
 }
