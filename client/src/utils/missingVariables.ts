@@ -1,5 +1,5 @@
 import { resolveDynamicVars } from './dynamicVars';
-export interface MissingVariable { name: string; usedIn: string[] }
+export interface MissingVariable { name: string; usedIn: string[]; /** Public share page only: the value already known (from the link or typed in this tab), and where it came from. */ value?: string; from?: 'link' | 'you' }
 
 interface Source { label: string; fields: Record<string, unknown> }
 

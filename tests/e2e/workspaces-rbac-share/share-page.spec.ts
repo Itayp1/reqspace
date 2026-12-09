@@ -55,7 +55,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
     await expect(anonPage.getByTestId('shared-collection-name')).toHaveText('Public Collection');
     await expect(anonPage.getByTestId('shared-request-name')).toHaveText('Public Request');
     await expect(anonPage.getByTestId('shared-request-url')).toHaveText('https://public.example.com/data');
-    await expect(anonPage.getByText(/Shared Collection \(Expires/)).toBeVisible();
+    await expect(anonPage.getByTestId('share-meta')).toContainText(/Shared.*read-only.*link expires/);
 
     // The Play button runs the request from the recipient's own browser.
     await anonPage.getByTestId('shared-request-run-btn').click();
@@ -135,7 +135,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
       (r) => r.url().includes(`/share/${shortId}`) && r.request().method() === 'DELETE'
     );
     await page.getByTestId('share-result-active-links').click();
-    await page.getByTestId('share-link-existing-revoke').click();
+    await page.getByRole('button', { name: `Revoke link /share/${shortId}` }).click();
     await page.getByRole('button', { name: 'Revoke link', exact: true }).click();
     expect((await revoke).status()).toBe(200);
 
@@ -200,18 +200,18 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     // The code is never in the URL and the collection is not shown before it is entered.
     expect(page.url()).not.toContain(link.accessCode);
     await expect(page.getByTestId('share-code-gate')).toBeVisible();
-    await expect(page.getByTestId('share-code-status')).toHaveText('Attempt 1 of 3');
+    await expect(page.getByTestId('share-code-status')).toHaveText(''); // no counter before a wrong code
     await expect(page.getByTestId('shared-collection-name')).toHaveCount(0);
 
     await page.getByTestId('share-code-input').fill(wrong);
     await page.getByTestId('share-code-submit').click();
-    await expect(page.getByTestId('share-code-status')).toHaveText('Wrong code. Attempt 2 of 3');
+    await expect(page.getByTestId('share-code-status')).toHaveText('Wrong code. 2 tries left before this link locks for everyone.');
     await page.reload();
-    await expect(page.getByTestId('share-code-status')).toHaveText('Attempt 2 of 3'); // the server's count, not the page's
+    await expect(page.getByTestId('share-code-status')).toHaveText('2 tries left before this link locks.'); // the server's count, not the page's
     await page.getByTestId('share-code-input').fill(wrong);
     await page.getByTestId('share-code-submit').click();
-    await expect(page.getByTestId('share-code-status')).toHaveText('Wrong code. Attempt 3 of 3');
-    await expect(page.getByTestId('share-code-warning')).toHaveText('Last attempt. A wrong code locks this link for everyone.');
+    await expect(page.getByTestId('share-code-status')).toHaveText('Wrong code. 1 try left before this link locks for everyone.');
+    await expect(page.getByTestId('share-code-warning')).toHaveText('Last try. Another wrong code locks this link for everyone.');
     await expect(page.getByTestId('share-code-status')).toHaveAttribute('aria-live', 'polite');
 
     await page.getByTestId('share-code-input').fill(wrong);
@@ -265,11 +265,11 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await row('Login').getByTestId('shared-request-run-btn').click();
     const modal = page.getByTestId('missing-variables-modal');
     await expect(modal).toHaveAttribute('data-mode', 'public');
-    await expect(modal.getByRole('button', { name: 'Save & send' })).toBeVisible();
-    await expect(modal.getByRole('button', { name: 'Send without them' })).toBeVisible();
+    await expect(modal.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
+    await expect(modal.getByRole('button', { name: 'Send with blanks' })).toBeVisible();
     await expect(modal).not.toContainText(/scope|environment/i);
     await modal.getByTestId('missing-var-value-phone').fill('555-0100');
-    await modal.getByRole('button', { name: 'Save & send' }).click();
+    await modal.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(row('Login').getByTestId('shared-request-result')).toContainText('200', { timeout: 15000 });
     expect(sent[0]).toBe('https://api.example.test/login?u=555-0100');
     expect(posts.filter(u => u.includes('/api/'))).toEqual([]); // nothing went to the server
@@ -286,7 +286,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
 
     // An empty variable in the host blocks the send, even with "Send without them".
     await page.getByTestId('shared-request-row').filter({ hasText: 'Hosty' }).getByTestId('shared-request-run-btn').click();
-    await page.getByTestId('missing-variables-modal').getByRole('button', { name: 'Send without them' }).click();
+    await page.getByTestId('missing-variables-modal').getByRole('button', { name: 'Send with blanks' }).click();
     await expect(page.getByTestId('shared-block-note')).toContainText('Nothing was sent');
     await ctx.close();
   });
@@ -302,6 +302,75 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await expect(note).toContainText('blocked');
     await expect(note.getByRole('button', { name: /extension or desktop app/ })).toBeVisible();
     await expect(note.getByRole('link', { name: /Sign in to fork/ })).toBeVisible();
+    await ctx.close();
+  });
+
+  test('[SHARE-code-reset] a correct code clears earlier typos: a fresh visitor sees no counter', async ({ browser }) => {
+    const { link } = await seed('shprs', [{ name: 'Ping', url: 'https://public.example.com/ping' }], {});
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    await page.goto(`/share/${link.shortId}`);
+    await page.getByTestId('share-code-input').fill(link.accessCode === '000000' ? '111111' : '000000');
+    await page.getByTestId('share-code-submit').click();
+    await expect(page.getByTestId('share-code-status')).toContainText('2 tries left');
+    await page.getByTestId('share-code-input').fill(link.accessCode);
+    await page.getByTestId('share-code-submit').click();
+    await expect(page.getByTestId('shared-collection-name')).toBeVisible();
+    const fresh = await (await browser.newContext()).newPage();
+    await fresh.goto(`/share/${link.shortId}`);
+    await expect(fresh.getByTestId('share-code-status')).toHaveText('');
+    await ctx.close();
+  });
+
+  test('[SHARE-page-ux] header says who shared it and the note; the variable tag follows what was typed; the dialog lists every used variable; a non-address is not sent; a revoked link offers no login', async ({ browser }) => {
+    const { u, link } = await seed('shpux', [
+      { name: 'Signup', url: '{{baseUrl}}/signup?plan={{plan}}' },
+    ], {
+      accessCode: { enabled: false }, label: 'Signup flow for the Acme QA team',
+      variables: { mode: 'custom', items: [{ key: 'baseUrl', value: '828618' }, { key: 'plan', prompt: true }] },
+    });
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    const sent: string[] = [];
+    await page.route('http://828618/**', (route) => { sent.push(route.request().url()); return route.abort(); });
+    await page.goto(`/share/${link.shortId}`);
+    const meta = page.getByTestId('share-meta');
+    await expect(meta).toContainText('Shared by');
+    await expect(meta).toContainText('read-only');
+    await expect(meta).toContainText('link expires');
+    await expect(meta).not.toContainText(/\d:\d\d:\d\d/); // no seconds
+    await expect(page.getByTestId('share-note')).toHaveText('Signup flow for the Acme QA team');
+
+    await expect(page.getByTestId('share-variables-heading')).toContainText('1 to fill in');
+    const card = page.getByTestId('share-var-card').filter({ hasText: 'plan' });
+    await expect(card).toContainText('fill in');
+    await page.getByTestId('share-var-input-plan').fill('pro');
+    await expect(card).toContainText('your value');
+    await expect(card).not.toContainText('fill in');
+    await expect(page.getByTestId('share-variables-heading')).toContainText('all set');
+    await page.getByTestId('share-var-input-plan').fill('');
+
+    // The dialog lists every variable the request uses, empty first, focus on the first empty one.
+    await page.getByTestId('shared-request-run-btn').click();
+    const modal = page.getByTestId('missing-variables-modal');
+    await expect(modal).toContainText('Fill in 1 value to send “Signup”');
+    await expect(modal.locator('[data-testid^="missing-var-value-"]')).toHaveCount(2);
+    await expect(modal.getByTestId('missing-var-value-plan')).toBeFocused();
+    await expect(modal.getByTestId('missing-var-value-baseUrl')).toHaveValue('828618');
+    await modal.getByTestId('missing-var-value-plan').fill('pro');
+    await modal.getByRole('button', { name: 'Send', exact: true }).click();
+    // 828618 is not a web address: say so, and send nothing.
+    await expect(page.getByTestId('shared-block-note')).toContainText('is not a web address');
+    await expect(page.getByTestId('shared-block-note')).toContainText('{{baseUrl}}');
+    expect(sent).toEqual([]);
+
+    // A stranger who opens a revoked link gets no login link.
+    expect((await u.ctx.delete(`/api/share/${link.shortId}`)).ok()).toBeTruthy();
+    const gone = await (await browser.newContext()).newPage();
+    await gone.goto(`/share/${link.shortId}`);
+    await expect(gone.getByRole('heading', { name: 'This link no longer works' })).toBeVisible();
+    await expect(gone.getByRole('link', { name: /login/i })).toHaveCount(0);
+    await expect(gone.getByTestId('shared-collection-error')).not.toContainText('not found');
     await ctx.close();
   });
 });
