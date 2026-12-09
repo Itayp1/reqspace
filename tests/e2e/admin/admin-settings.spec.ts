@@ -56,12 +56,12 @@ test('Admin login and dashboard', async ({ page }) => {
   await expandAdminSections(page);
 });
 
-test('[UI-SETTINGS-ICON] the system settings link at the bottom left of the sidebar shows a shield (admin), not the user-settings gear', async ({ page }) => {
+test('[UI-SETTINGS-ICON] the system settings link at the bottom left of the sidebar shows a server-cog with the word Admin, not the user-settings gear or a shield', async ({ page }) => {
   await loginAdminUi(page);
   const link = page.getByTestId('admin-dashboard-link');
   await expect(link).toHaveAccessibleName('System administration settings');
-  await expect(link.locator('svg')).toHaveClass(/\blucide-shield-check\b/);
-  // [UI-ADMIN-LABEL] the shield alone was unclear, so the link also says "Admin" in words
+  await expect(link.locator('svg')).toHaveClass(/\blucide-server-cog\b/);
+  // [UI-ADMIN-LABEL] a shield (and before it a gear) was unclear, so the link also says "Admin" in words
   await expect(link).toContainText('Admin');
   await expect(link.getByText('Admin', { exact: true })).toBeVisible();
 });
