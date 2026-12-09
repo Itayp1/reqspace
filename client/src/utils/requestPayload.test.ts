@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { cleanSettings } from './requestPayload';
-import { listWsdlRefs, planWsdlBundle, collectWsdlBundle } from './wsdlBundle';
+import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
 import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues } from '../validation/soap';
 
 describe('cleanSettings', () => {
@@ -55,6 +55,45 @@ describe('WSDL bundle collection (pure parts)', () => {
     expect(out.files.map((f) => f.name)).toEqual(['main.wsdl', 'a.xsd', 'b.xsd']);
     expect(out.files.map((f) => f.id)).toEqual(['f0', 'f1', 'f2']);
     expect(out.missing).toEqual(['file:///etc/passwd']);
+  });
+
+  it('decodes uploaded WSDL/XSD bytes: UTF-16 LE/BE by BOM, UTF-8 with or without BOM, Latin-1 by its declaration', () => {
+    const text = '<?xml version="1.0"?><x>Grün</x>';
+    const le = new Uint8Array([0xff, 0xfe, ...Array.from(text).flatMap((c) => [c.charCodeAt(0) & 0xff, c.charCodeAt(0) >> 8])]);
+    const be = new Uint8Array([0xfe, 0xff, ...Array.from(text).flatMap((c) => [c.charCodeAt(0) >> 8, c.charCodeAt(0) & 0xff])]);
+    expect(decodeXmlBytes(le)).toBe(text);
+    expect(decodeXmlBytes(be.buffer)).toBe(text);
+    expect(decodeXmlBytes(new TextEncoder().encode(text))).toBe(text);
+    expect(decodeXmlBytes(new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(text)])).replace(/^﻿/, '')).toBe(text);
+    const latin = '<?xml version="1.0" encoding="ISO-8859-1"?><x>Grün</x>';
+    expect(decodeXmlBytes(new Uint8Array(Array.from(latin).map((c) => c.charCodeAt(0))))).toBe(latin);
+  });
+
+  it('a bundle of exactly 50 files and exactly 4 MB is accepted', async () => {
+    const many = (n: number) => '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:xs="http://www.w3.org/2001/XMLSchema"><wsdl:types><xs:schema>' + Array.from({ length: n }, (_, i) => `<xs:import schemaLocation="f${i}.xsd"/>`).join('') + '</xs:schema></wsdl:types></wsdl:definitions>';
+    const xsdDoc = '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>';
+    const out = await collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText: async (u) => (u.endsWith('main.wsdl') ? many(49) : xsdDoc) });
+    expect(out.files).toHaveLength(50);
+    const main = many(1);
+    const pad = 4 * 1024 * 1024 - main.length - xsdDoc.length;
+    const big = await collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText: async (u) => (u.endsWith('main.wsdl') ? main + ' '.repeat(pad) : xsdDoc) });
+    expect(big.files).toHaveLength(2);
+    await expect(collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText: async (u) => (u.endsWith('main.wsdl') ? main + ' '.repeat(pad + 1) : xsdDoc) })).rejects.toThrow(/4 MB/);
+  });
+
+  it('follows a 3-level chain by URL: same names in other folders, query strings, a cycle and a diamond are fetched once each', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const docs: Record<string, string> = {
+      'https://h.test/svc?wsdl': `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" ${X}><wsdl:types><xs:schema><xs:import schemaLocation="svc?xsd=1"/><xs:import schemaLocation="v2/types.xsd"/></xs:schema></wsdl:types></wsdl:definitions>`,
+      'https://h.test/svc?xsd=1': `<xs:schema ${X}><xs:import schemaLocation="v1/types.xsd"/><xs:import schemaLocation="https://h.test/svc?xsd=1#self"/></xs:schema>`,
+      'https://h.test/v1/types.xsd': `<xs:schema ${X}><xs:import schemaLocation="../v2/types.xsd"/><xs:include schemaLocation="./inc/../types.xsd"/></xs:schema>`,
+      'https://h.test/v2/types.xsd': `<xs:schema ${X}><xs:import schemaLocation="../svc?xsd=1"/></xs:schema>`,
+    };
+    const seen: string[] = [];
+    const out = await collectWsdlBundle({ url: 'https://h.test/svc?wsdl', fetchText: async (u) => { seen.push(u); return docs[u]; } });
+    expect(seen).toEqual(['https://h.test/svc?wsdl', 'https://h.test/svc?xsd=1', 'https://h.test/v2/types.xsd', 'https://h.test/v1/types.xsd']);
+    expect(out.files.map((f) => f.name)).toEqual(['svc', 'svc', 'types.xsd', 'types.xsd']);
+    expect(out.missing).toEqual([]);
   });
 
   it('refuses a bundle over 50 files or 4 MB', async () => {

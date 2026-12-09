@@ -11,7 +11,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useToastStore } from '../../store/toastStore';
-import { collectWsdlBundle, planWsdlBundle } from '../../utils/wsdlBundle';
+import { collectWsdlBundle, planWsdlBundle, decodeXmlBytes } from '../../utils/wsdlBundle';
 
 // Follows an internal `#/a/b` reference. External refs are never fetched (no
 // SSRF, no hanging): they resolve to undefined and the caller falls back.
@@ -197,7 +197,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
   const handleWsdlFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setWsdlText(await file.text());
+    setWsdlText(decodeXmlBytes(await file.arrayBuffer()));
     setWsdlFileName(file.name);
     setWsdlExtras([]);
     setError('');
@@ -206,7 +206,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
   const handleWsdlExtras = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []);
     e.target.value = '';
-    const read = await Promise.all(picked.map(async (f) => ({ name: f.name, content: await f.text() })));
+    const read = await Promise.all(picked.map(async (f) => ({ name: f.name, content: decodeXmlBytes(await f.arrayBuffer()) })));
     setWsdlExtras((prev) => [...prev.filter((p) => !read.some((r) => r.name === p.name)), ...read]);
   };
 

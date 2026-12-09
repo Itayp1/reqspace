@@ -1014,6 +1014,28 @@ ${body}
       await expectToast(page, 'success', 'Imported “Deep”');
     });
 
+    // WSDL-UTF16: files saved as UTF-16 (BOM FF FE) were decoded as UTF-8, so they were not XML at all.
+    test('UTF-16 files import: by URL (deep XSD) and by upload (WSDL and an added XSD)', async ({ page }) => {
+      await serve(page, { ...DEEP_SITE, 'https://deep.example.test/svc/common/c.xsd': utf16(C_XSD) as unknown as string });
+      await openWsdl(page, 'wsdl_deep_utf16');
+      await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/svc/main.wsdl?wsdl');
+      await page.getByTestId('import-submit').click();
+      await expectToast(page, 'success', 'Imported “Deep”');
+
+      await page.getByTestId('import-btn').click();
+      await page.getByTestId('import-tab-wsdl').click();
+      await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: utf16(dwsdl({ types: IMPORT_A('a.xsd') })) });
+      await expect(page.getByTestId('import-wsdl-missing-item')).toContainText('a.xsd');
+      await page.getByTestId('import-wsdl-add-files').setInputFiles([
+        { name: 'a.xsd', mimeType: 'text/xml', buffer: utf16(A_XSD('b.xsd')) },
+        { name: 'b.xsd', mimeType: 'text/xml', buffer: Buffer.from(B_XSD('c.xsd')) },
+        { name: 'c.xsd', mimeType: 'text/xml', buffer: Buffer.from(C_XSD) },
+      ]);
+      await expect(page.getByTestId('import-wsdl-missing-item').filter({ hasText: 'Added' })).toHaveCount(3);
+      await page.getByTestId('import-submit').click();
+      await expectToast(page, 'success', 'Imported “Deep');
+    });
+
     // WSDL-COLLIDE: uploaded files are matched by file name only, so v1/types.xsd and v2/types.xsd both resolved to the
     // one types.xsd the user added; the soap library crashed with "Cannot read properties of undefined".
     test('upload: two different imports matched to one same-named file give a clear 400', async () => {

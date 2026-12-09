@@ -178,7 +178,9 @@ export class BrowserTransport implements Transport {
         }
         responseBody = btoa(binary);
       } else {
-        responseBody = new TextDecoder('utf-8').decode(arrayBuffer);
+        // UTF-16 text (BOM FF FE / FE FF) is decoded as such; everything else as UTF-8.
+        const b = arrayBuffer;
+        responseBody = new TextDecoder(b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : b[0] === 0xfe && b[1] === 0xff ? 'utf-16be' : 'utf-8').decode(arrayBuffer);
       }
 
       return {

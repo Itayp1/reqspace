@@ -61,6 +61,13 @@ function connectViaProxy(proxy, targetHost, targetPort, signal) {
 
 const canceled = () => Object.assign(new Error('Request was canceled by user.'), { name: 'AbortError', canceled: true });
 
+/** Response text: UTF-16 (BOM FF FE / FE FF) as such, everything else as UTF-8. */
+function decodeText(buf) {
+  if (buf[0] === 0xff && buf[1] === 0xfe) return buf.subarray(2).toString('utf16le');
+  if (buf[0] === 0xfe && buf[1] === 0xff) return Buffer.from(buf.subarray(2, 2 + ((buf.length - 2) & ~1))).swap16().toString('utf16le');
+  return buf.toString('utf8');
+}
+
 /**
  * payload: { method, url, headers, body, timeout, verifySsl, followRedirects,
  *            clientCertificates: [{hostname,cert,key,passphrase}], cert?: {cert,key,passphrase},
@@ -186,7 +193,7 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   const isBase64 = buf.length > 0 && !isText;
   return {
     status, statusText: res.statusMessage || '', headers: outHeaders,
-    body: isBase64 ? buf.toString('base64') : buf.toString('utf8'),
+    body: isBase64 ? buf.toString('base64') : decodeText(buf),
     isBase64, responseTime: Date.now() - start, size: buf.length,
   };
 }

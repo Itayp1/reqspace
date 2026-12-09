@@ -25,6 +25,19 @@ export function listWsdlRefs(content: string): string[] {
   return out;
 }
 
+/** Text of an uploaded WSDL/XSD: UTF-16 by its BOM, else the encoding its XML declaration names, else UTF-8. */
+export function decodeXmlBytes(input: ArrayBuffer | Uint8Array): string {
+  const b = input instanceof Uint8Array ? input : new Uint8Array(input);
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+  if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
+  const head = String.fromCharCode(...Array.from(b.subarray(0, 200)));
+  const declared = /^(?:﻿|\xEF\xBB\xBF)?\s*<\?xml\b[^>]*\bencoding\s*=\s*["']([A-Za-z0-9._-]+)["']/.exec(head)?.[1];
+  if (declared && !/^utf-?(8|16)/i.test(declared)) {
+    try { return new TextDecoder(declared).decode(b); } catch { /* unknown label: UTF-8 */ }
+  }
+  return new TextDecoder('utf-8').decode(b);
+}
+
 const isHttp = (u: string) => /^https?:\/\//i.test(u);
 const basenameOf = (s: string) => { try { return decodeURIComponent((s.split(/[?#]/)[0].split('/').pop() || '').trim()); } catch { return s; } };
 
