@@ -1,4 +1,6 @@
 import { Button } from '../components/ui/Button';
+import { Badge } from '../components/ui/Badge';
+import { UserAutocomplete } from '../components/common/UserAutocomplete';
 import { Listbox, ROLE_OPTIONS } from '../components/ui/Listbox';
 import { Tabs } from '../components/ui/Tabs';
 import { useState, useEffect, useRef } from 'react';
@@ -60,6 +62,15 @@ export default function AdminPage() {
   const { user } = useAuthStore();
   const [users, setUsers] = useState<any[]>([]);
   const [workspaces, setWorkspaces] = useState<any[]>([]);
+  type WsScope = 'team' | 'personal' | 'all';
+  const [wsScope, setWsScope] = useState<WsScope>('team'); // not persisted: every visit starts on Team
+  const [wsSearch, setWsSearch] = useState('');
+  const [wsQ, setWsQ] = useState(''); // the debounced search actually sent
+  const [wsCounts, setWsCounts] = useState({ team: 0, personal: 0 });
+  const [wsNext, setWsNext] = useState<string | null>(null);
+  const [newWsId, setNewWsId] = useState<string | null>(null);
+  const wsReq = useRef(0); // latest request wins
+  const wsLoaded = useRef(false);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [config, setConfigRaw] = useState<any>(null);
   const navigate = useNavigate();
@@ -103,12 +114,19 @@ export default function AdminPage() {
     } catch (e) { console.error(e); }
     setLoading(false);
   };
-  const fetchWorkspaces = async () => {
-    setLoading(true);
-    // The endpoint is paginated ({ workspaces, nextCursor }); handing the whole
-    // object to the table made workspaces.map throw and took the page down.
-    try { const res = await api.get('/admin/workspaces'); setWorkspaces(res.data?.workspaces || []); } catch (e) { console.error(e); }
-    setLoading(false);
+  const WS_PAGE = 50;
+  const fetchWorkspaces = async (scope: WsScope = wsScope, q: string = wsQ, cursor?: string) => {
+    const req = ++wsReq.current;
+    if (!wsLoaded.current) setLoading(true); // later refetches keep the search box mounted
+    try {
+      const res = await api.get('/admin/workspaces', { params: { scope, q: q || undefined, limit: WS_PAGE, cursor } });
+      if (req !== wsReq.current) return;
+      setWorkspaces(prev => (cursor ? [...prev, ...(res.data?.workspaces || [])] : res.data?.workspaces || []));
+      setWsNext(res.data?.nextCursor || null);
+      if (res.data?.counts) setWsCounts(res.data.counts);
+      wsLoaded.current = true;
+    } catch (e) { console.error(e); }
+    if (req === wsReq.current) setLoading(false);
   };
   const LOGS_PAGE = 50;
   const fetchLogs = async (page = logPage, filters = logFilters) => {
@@ -137,10 +155,30 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (activeTab === 'users') fetchUsers();
-    if (activeTab === 'workspaces') fetchWorkspaces();
     if (activeTab === 'logs') fetchLogs(1);
     if (activeTab === 'settings') fetchConfig();
   }, [activeTab]);
+
+  // Workspaces: scope and search drive the list; leaving the tab resets both to the defaults.
+  useEffect(() => {
+    if (activeTab !== 'workspaces') {
+      wsLoaded.current = false;
+      setWsScope('team'); setWsSearch(''); setWsQ('');
+      return;
+    }
+    fetchWorkspaces(wsScope, wsQ);
+  }, [activeTab, wsScope, wsQ]);
+  useEffect(() => {
+    const t = setTimeout(() => setWsQ(wsSearch.trim()), 300);
+    return () => clearTimeout(t);
+  }, [wsSearch]);
+  // A workspace the admin just created: scroll to it and highlight it briefly.
+  useEffect(() => {
+    if (!newWsId || !workspaces.some(w => w._id === newWsId)) return;
+    document.querySelector(`[data-new="true"]`)?.scrollIntoView?.({ block: 'nearest' });
+    const t = setTimeout(() => setNewWsId(null), 3000);
+    return () => clearTimeout(t);
+  }, [newWsId, workspaces]);
 
   // Each action reports its own outcome; a rejected call (e.g. revoking the
   // last super admin) used to surface as an unhandled promise rejection.
@@ -209,6 +247,14 @@ export default function AdminPage() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
+
+  const link = (label: string, onClick: () => void) => <button type="button" onClick={onClick} className={`underline ${FOCUS}`}>{label}</button>;
+  const otherN = wsScope === 'team' ? wsCounts.personal : wsScope === 'personal' ? wsCounts.team : 0;
+  const wsEmpty: React.ReactNode = !wsQ
+    ? (wsScope === 'team' ? 'No team workspaces yet. Create one above.' : wsScope === 'personal' ? 'No personal workspaces yet.' : 'No workspaces yet.')
+    : otherN > 0
+      ? <>No {wsScope} workspace matches '{wsQ}'. {otherN} {wsScope === 'team' ? 'personal' : 'team'} workspace{otherN === 1 ? '' : 's'} match{otherN === 1 ? 'es' : ''}. {link('Show them', () => setWsScope(wsScope === 'team' ? 'personal' : 'team'))}</>
+      : <>No workspaces match '{wsQ}'. {link('Clear search', () => { setWsSearch(''); setWsQ(''); })}</>;
 
   return (
     <div className="flex-1 flex flex-col min-w-0 min-h-screen bg-surface p-4 sm:p-8">
@@ -369,7 +415,14 @@ export default function AdminPage() {
                 try {
                   const res = await api.post('/workspaces', { name });
                   setNewWorkspaceName('');
-                  fetchWorkspaces();
+                  // Make sure the new workspace is listed: Team view, and no search that would hide it.
+                  const needle = wsQ.toLowerCase();
+                  const matches = !needle || name.toLowerCase().includes(needle) || (user?.name || '').toLowerCase().includes(needle) || (user?.email || '').toLowerCase().includes(needle);
+                  if (wsScope !== 'team' || !matches) {
+                    setWsScope('team');
+                    if (!matches) { setWsSearch(''); setWsQ(''); }
+                  } else fetchWorkspaces();
+                  setNewWsId(res.data._id);
                   setSelectedWorkspaceId(res.data._id); // opens the members dialog to add users
                 } catch (err: any) {
                   useToastStore.getState().addToast('error', err.response?.data?.message || 'Failed to create workspace');
@@ -379,6 +432,17 @@ export default function AdminPage() {
               <input data-testid="admin-new-workspace-name" aria-label="New workspace name" value={newWorkspaceName} onChange={e => setNewWorkspaceName(e.target.value)} placeholder="New workspace name" className="flex-1 min-w-0 p-2 border border-border rounded bg-surface text-sm" />
               <Button data-testid="admin-new-workspace-btn" type="submit" disabled={!newWorkspaceName.trim()} className="shrink-0">Create workspace</Button>
             </form>
+            <div className="flex flex-wrap items-center gap-3 p-4 border-b border-border">
+              <input data-testid="admin-workspace-search" aria-label="Search workspaces" value={wsSearch} onChange={e => setWsSearch(e.target.value)} placeholder="Search workspaces by name or owner…" autoComplete="off" spellCheck={false} className={`p-2 border border-border rounded bg-background text-sm w-72 max-w-full ${FOCUS}`} />
+              <div role="radiogroup" aria-label="Workspace type" data-testid="admin-workspace-scope" className="flex border border-border rounded overflow-hidden text-sm">
+                {([['team', 'Team', wsCounts.team], ['personal', 'Personal', wsCounts.personal], ['all', 'All', wsCounts.team + wsCounts.personal]] as const).map(([k, label, n]) => (
+                  <button key={k} type="button" role="radio" aria-checked={wsScope === k} data-testid={`admin-workspace-scope-${k}`} data-count={n} onClick={() => setWsScope(k)}
+                    className={`px-3 py-1.5 ${FOCUS} ${wsScope === k ? 'bg-primary-strong text-white' : 'hover:bg-surface'}`}>
+                    {label} ({n})
+                  </button>
+                ))}
+              </div>
+            </div>
             <ScrollX><table className="w-full text-left text-sm">
               <thead className="bg-surface border-b border-border">
                 <tr>
@@ -392,9 +456,12 @@ export default function AdminPage() {
               </thead>
               <tbody>
                 {workspaces.map(w => (
-                  <tr key={w._id} data-testid={`admin-workspace-row-${w.name}`} className="border-b border-border last:border-0 hover:bg-surface">
-                    <td className="p-4 font-medium sticky left-0 bg-background">{w.name}</td>
-                    <td className="p-4">{w.owner ? (w.owner.name || w.owner.email) : '—'}</td>
+                  <tr key={w._id} data-testid={`admin-workspace-row-${w.name}`} data-new={w._id === newWsId ? 'true' : undefined} className={`border-b border-border last:border-0 hover:bg-surface ${w._id === newWsId ? 'bg-info-subtle' : ''}`}>
+                    <td className="p-4 font-medium sticky left-0 bg-background">
+                      {w.name}
+                      {w.isPersonal && wsScope !== 'team' && <Badge data-testid={`admin-workspace-personal-badge-${w.name}`} className="ml-2 align-middle">Personal</Badge>}
+                    </td>
+                    <td className="p-4">{w.owner ? `${w.owner.name || w.owner.email}${wsScope === 'personal' ? ' (personal)' : ''}` : '—'}</td>
                     <td className="p-4">{plural(w.members?.length || 0, 'member')}</td>
                     <td className="p-4 whitespace-nowrap text-text-muted">{plural(w.collectionCount ?? 0, 'collection')} · {plural(w.requestCount ?? 0, 'request')} · {(w.storageBytes ?? 0) < 1024 ? `${w.storageBytes ?? 0} B` : `${((w.storageBytes ?? 0) / 1024).toFixed(1)} KB`}</td>
                     <td className="p-4 text-text-muted">{new Date(w.createdAt).toLocaleDateString()}</td>
@@ -421,10 +488,20 @@ export default function AdminPage() {
                   </tr>
                 ))}
                 {workspaces.length === 0 && (
-                  <tr><td colSpan={6} className="p-8 text-center text-text-muted">No workspaces yet.</td></tr>
+                  <tr><td colSpan={6} data-testid="admin-workspaces-empty" className="p-8 text-center text-text-muted">{wsEmpty}</td></tr>
                 )}
               </tbody>
             </table></ScrollX>
+            {wsScope === 'team' && wsCounts.personal > 0 && workspaces.length > 0 && (
+              <p data-testid="admin-workspaces-hidden-note" className="p-4 text-sm text-text-muted">
+                {wsCounts.personal} personal workspace{wsCounts.personal === 1 ? ' is' : 's are'} hidden. <button type="button" onClick={() => setWsScope('all')} className={`underline ${FOCUS}`}>Show them</button>
+              </p>
+            )}
+            {wsNext && (
+              <div className="p-4 flex justify-center">
+                <Button variant="secondary" data-testid="admin-workspaces-load-more" onClick={() => fetchWorkspaces(wsScope, wsQ, wsNext)}>Load more</Button>
+              </div>
+            )}
           </div>
         )}
 
@@ -1010,14 +1087,19 @@ export default function AdminPage() {
   );
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: string, onClose: () => void }) {
   const [workspace, setWorkspace] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState('');
+  const [picked, setPicked] = useState<{ name?: string; email: string } | null>(null);
   const [role, setRole] = useState('viewer');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   useEscape(onClose);
+  const memberRoles: Record<string, string> = {};
+  for (const m of workspace?.members || []) if (m.userId?._id) memberRoles[m.userId._id] = m.role;
 
   const fetchWorkspace = async () => {
     setLoading(true);
@@ -1039,13 +1121,26 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
     e.preventDefault();
     setError('');
     setNotice('');
+    const target = (picked?.email ?? email).trim();
+    if (!picked && !EMAIL_RE.test(target)) return;
     try {
-      const res = await api.post(`/workspaces/${workspaceId}/members`, { email, role });
-      setNotice(res.data?.added ? '' : `Invitation sent to ${email}. It becomes a membership when that user next signs in.`);
+      const res = await api.post(`/workspaces/${workspaceId}/members`, { email: target, role });
+      setNotice(res.data?.added ? '' : `Invitation sent to ${target}. It becomes a membership when that user next signs in.`);
       setEmail('');
+      setPicked(null);
       fetchWorkspace();
     } catch (e: any) {
       setError(e.response?.data?.message || 'Failed to add member');
+    }
+  };
+
+  const handleCancelInvite = async (inviteEmail: string) => {
+    setNotice('');
+    try {
+      await api.delete(`/workspaces/${workspaceId}/invites/${encodeURIComponent(inviteEmail)}`);
+      fetchWorkspace();
+    } catch (e: any) {
+      setError(e.response?.data?.message || 'Failed to cancel invitation');
     }
   };
 
@@ -1089,19 +1184,28 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
           ) : (
             <>
               <form onSubmit={handleInvite} className="flex gap-2 items-end bg-surface p-4 rounded-lg border border-border">
-                <div className="flex-1">
-                  <label className="block text-xs font-semibold mb-1">User Email or Name</label>
-                  <input 
-                    type="text" 
-                    required 
-                    aria-label="User email or name"
-                    value={email} 
-                    onChange={e => setEmail(e.target.value)}
-                    className="w-full bg-background border border-border rounded px-3 py-1.5 text-sm"
-                    placeholder="email@example.com or Username…"
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
+                <div className="flex-1 min-w-0">
+                  <label className="block text-xs font-semibold mb-1">Person (name or email)</label>
+                  {picked ? (
+                    <div data-testid="admin-perm-selected-user" className="flex items-center gap-2 border border-border bg-background rounded px-2 py-1.5 text-sm">
+                      <span className="font-medium truncate">{picked.name || picked.email}</span>
+                      {picked.name && <span className="text-text-muted truncate">{picked.email}</span>}
+                      <button type="button" onClick={() => { setPicked(null); setEmail(''); }} aria-label="Clear selected person" className={`ml-auto p-0.5 text-text-muted hover:text-text rounded ${FOCUS}`}>
+                        <X size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+                  ) : (
+                    <UserAutocomplete
+                      states
+                      testIdPrefix="admin-perm"
+                      ariaLabel="Person to add, by name or email"
+                      placeholder="Type a name or email…"
+                      value={email}
+                      onChange={setEmail}
+                      onSelect={(addr, user) => { setPicked({ name: user?.name, email: addr }); setEmail(''); }}
+                      memberIds={memberRoles}
+                    />
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">Role</label>
@@ -1116,9 +1220,7 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
                     className="w-40"
                   />
                 </div>
-                <button type="submit" className="bg-primary-strong text-white px-4 py-1.5 rounded hover:bg-primary-strong-hover transition text-sm font-semibold">
-                  Add Member
-                </button>
+                <Button type="submit" data-testid="admin-perm-add-btn" disabled={!picked && !EMAIL_RE.test(email.trim())}>Add member</Button>
               </form>
               <p data-testid="admin-perm-role-help" className="-mt-3 text-xs text-text-muted">
                 <strong>Viewer</strong> can read. <strong>Editor</strong> can also change requests and collections. <strong>Owner</strong> can also manage members and delete the workspace. A workspace always keeps at least one Owner.
@@ -1127,7 +1229,19 @@ function WorkspacePermissionsModal({ workspaceId, onClose }: { workspaceId: stri
               {(notice || workspace?.invites?.length > 0) && (
                 <div data-testid="admin-perm-pending" role="status" className="text-sm text-text-muted">
                   {notice && <p>{notice}</p>}
-                  {workspace?.invites?.length > 0 && <p>Pending invitations: {workspace.invites.map((i: any) => `${i.email} (${i.role})`).join(', ')}</p>}
+                  {workspace?.invites?.length > 0 && (
+                    <div>
+                      <p>Pending invitations</p>
+                      <ul>
+                        {workspace.invites.map((i: any) => (
+                          <li key={i.email} className="flex items-center gap-2">
+                            <span>{i.email} ({i.role})</span>
+                            <button type="button" onClick={() => handleCancelInvite(i.email)} aria-label={`Cancel invitation for ${i.email}`} className={`text-xs underline hover:text-text rounded ${FOCUS}`}>Cancel</button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
 

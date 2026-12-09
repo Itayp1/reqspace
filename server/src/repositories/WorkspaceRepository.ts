@@ -1,7 +1,7 @@
 import { decodeCursor, encodeCursor, getCursorWhere } from '../utils/pagination';
-import { Op } from 'sequelize';
+import { Op, fn, col, where as sqlWhere } from 'sequelize';
 import crypto from 'crypto';
-import { SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember } from '../db/sql-models';
+import { SqlUser, SqlWorkspace, SqlWorkspaceInvite, SqlWorkspaceInviteLink, SqlWorkspaceMember } from '../db/sql-models';
 import { writeWorkspaceMembers, syncWorkspaceMembers, readWorkspaceMembers } from '../db/workspaceMembersSync';
 import { UserRepository } from './UserRepository';
 import { v4 as uuidv4 } from 'uuid';
@@ -224,11 +224,34 @@ export const WorkspaceRepository = {
     });
   },
 
-  async list(options?: { limit?: number, cursor?: string }): Promise<{ items: IWorkspaceRecord[], nextCursor: string | null }> {
+  /** Admin search filter: workspace name or owner name/email contains q (case-insensitive). */
+  async searchWhere(q?: string): Promise<any[]> {
+    const term = String(q ?? '').trim().toLowerCase().replace(/[%\\]/g, '').slice(0, 100);
+    if (!term) return [];
+    const like = `%${term}%`;
+    const owners = await SqlUser.findAll({
+      where: { [Op.or]: [sqlWhere(fn('LOWER', col('name')), Op.like, like), sqlWhere(fn('LOWER', col('email')), Op.like, like)] },
+      attributes: ['id'], raw: true,
+    }) as any[];
+    return [{ [Op.or]: [sqlWhere(fn('LOWER', col('name')), Op.like, like), ...(owners.length ? [{ ownerId: owners.map(o => o.id) }] : [])] }];
+  },
+
+  /** How many team / personal workspaces match q (scope is ignored: both tabs show their count). */
+  async countScopes(q?: string): Promise<{ team: number; personal: number }> {
+    const base = await this.searchWhere(q);
+    const personal = await SqlWorkspace.count({ where: { [Op.and]: [...base, { isPersonal: true }] } });
+    const all = await SqlWorkspace.count({ where: { [Op.and]: base } });
+    return { team: all - personal, personal };
+  },
+
+  async list(options?: { limit?: number, cursor?: string, scope?: 'team' | 'personal' | 'all', q?: string }): Promise<{ items: IWorkspaceRecord[], nextCursor: string | null }> {
     const limit = (options && options.limit && options.limit <= 200) ? options.limit : 200;
     const cursorObj = decodeCursor(options?.cursor);
-    const cursorWhere = getCursorWhere(cursorObj, 'createdAt', true); // DESC
-    
+    const filters: any[] = [getCursorWhere(cursorObj, 'createdAt', true), ...(await this.searchWhere(options?.q))];
+    if (options?.scope === 'team') filters.push({ isPersonal: false });
+    if (options?.scope === 'personal') filters.push({ isPersonal: true });
+    const cursorWhere = { [Op.and]: filters };
+
     const workspaces = await SqlWorkspace.findAll({ 
       where: cursorWhere,
       order: [['createdAt', 'DESC'], ['id', 'DESC']],

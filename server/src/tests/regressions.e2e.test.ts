@@ -95,6 +95,36 @@ describe('admin user management (routes were missing: every button 404d)', () =>
     expect(users.data.users.some((x: Json) => x._id === u.id)).toBe(false);
   });
 
+  it('lists admin workspaces by scope (team / personal / all) with counts that follow q, and pages with a cursor', async () => {
+    const u = await register(`Scope Owner ${ts}`, `scope_owner_${ts}@example.com`);
+    const team = await newWorkspace(u.cookie, `Scope Team ${ts}`);
+    const team2 = await newWorkspace(u.cookie, `Scope Team Two ${ts}`);
+    const q = encodeURIComponent(`scope_owner_${ts}`); // matches by owner email
+    const all = await call('GET', `/admin/workspaces?scope=all&q=${q}`, admin);
+    expect(all.data.counts).toEqual({ team: 2, personal: 1 });
+    expect(all.data.workspaces).toHaveLength(3);
+    const t = await call('GET', `/admin/workspaces?scope=team&q=${q}`, admin);
+    expect(t.data.workspaces.map((w: Json) => w._id).sort()).toEqual([team, team2].sort());
+    expect(t.data.workspaces.every((w: Json) => !w.isPersonal)).toBe(true);
+    expect(t.data.counts).toEqual({ team: 2, personal: 1 }); // counts ignore scope
+    const p = await call('GET', `/admin/workspaces?scope=personal&q=${q}`, admin);
+    expect(p.data.workspaces).toHaveLength(1);
+    expect(p.data.workspaces[0].isPersonal).toBe(true);
+    // q also matches the workspace name; counts follow q
+    const byName = await call('GET', `/admin/workspaces?scope=team&q=${encodeURIComponent(`Scope Team Two ${ts}`)}`, admin);
+    expect(byName.data.workspaces.map((w: Json) => w._id)).toEqual([team2]);
+    expect(byName.data.counts).toEqual({ team: 1, personal: 0 });
+    // cursor paging
+    const page1 = await call('GET', `/admin/workspaces?scope=all&q=${q}&limit=2`, admin);
+    expect(page1.data.workspaces).toHaveLength(2);
+    expect(page1.data.nextCursor).toBeTruthy();
+    const page2 = await call('GET', `/admin/workspaces?scope=all&q=${q}&limit=2&cursor=${page1.data.nextCursor}`, admin);
+    expect(page2.data.workspaces).toHaveLength(1);
+    expect(page2.data.nextCursor).toBeNull();
+    // without scope the endpoint still lists everything
+    expect((await call('GET', `/admin/workspaces?q=${q}`, admin)).data.workspaces).toHaveLength(3);
+  });
+
   it('refuses to act on yourself or remove the last super admin', async () => {
     const me = await call('GET', '/auth/me', admin);
     expect((await call('POST', `/admin/users/${me.data.id}/revoke`, admin, {})).status).toBe(400);

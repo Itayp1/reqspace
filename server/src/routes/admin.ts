@@ -226,8 +226,13 @@ function afterUserDeleted(userId: string, adminId: string, result: UserDeletionR
 }
 
 router.get('/workspaces', async (req: AuthRequest, res: Response) => {
-  const { cursor, limit } = req.query as Record<string, string>;
-  const result = await WorkspaceRepository.list({ limit: Math.min(Number(limit) || 50, 200), cursor });
+  const { cursor, limit, scope, q } = req.query as Record<string, string>;
+  const query = typeof q === 'string' ? q : '';
+  const result = await WorkspaceRepository.list({
+    limit: Math.min(Number(limit) || 50, 200), cursor, q: query,
+    scope: scope === 'team' || scope === 'personal' ? scope : 'all',
+  });
+  const counts = await WorkspaceRepository.countScopes(query);
 
   // Owner and size are what an admin scans this table for; the stored row only
   // has the owner's id and no counts.
@@ -273,7 +278,7 @@ router.get('/workspaces', async (req: AuthRequest, res: Response) => {
       storageBytes: storageBytes.get(w.id) || 0,
     };
   });
-  return res.json({ workspaces, nextCursor: result.nextCursor });
+  return res.json({ workspaces, nextCursor: result.nextCursor, counts });
 });
 
 router.get('/logs', async (req: AuthRequest, res: Response) => {
