@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { useRequestStore } from '../../store/requestStore';
 import type { RequestBody } from '../../store/requestStore';
 import { KeyValueEditor } from './KeyValueEditor';
@@ -16,13 +17,28 @@ const CONTENT_TYPE_MAP: Record<string, string> = {
   text: 'text/plain',
 };
 
-export function BodyEditor() {
-  const { activeRequest, updateActiveRequest } = useRequestStore();
+/**
+ * Drives the active request's body by default. Pass `value`/`onChange` to edit a body that lives elsewhere
+ * (the public share page keeps it in the recipient's tab); `allowFiles={false}` hides the File type for form-data.
+ */
+export function BodyEditor({ value, onChange, allowFiles = true }: {
+  value?: RequestBody | null;
+  onChange?: (body: RequestBody) => void;
+  allowFiles?: boolean;
+} = {}) {
+  const { activeRequest, updateActiveRequest: updateStore } = useRequestStore();
   const monacoTheme = useMonacoTheme();
+  const uid = useId();
 
-  if (!activeRequest) return null;
+  const controlled = onChange !== undefined;
+  if (!controlled && !activeRequest) return null;
 
-  const { body, headers = [] } = activeRequest;
+  const body: RequestBody = (controlled ? value : activeRequest?.body) || { mode: 'none' };
+  const headers = controlled ? [] : (activeRequest?.headers ?? []);
+  // A controlled body has no store request to change: only the body goes through `onChange`.
+  const updateActiveRequest = (partial: { body?: RequestBody; headers?: typeof headers }) => {
+    if (controlled) { if (partial.body) onChange!(partial.body); } else updateStore(partial as any);
+  };
 
   const handleModeChange = (mode: RequestBody['mode']) => {
     updateActiveRequest({ body: { ...body, mode } });
@@ -67,7 +83,7 @@ export function BodyEditor() {
           <label key={m.value} data-testid={`body-mode-${m.value}`} className="flex items-center gap-1 cursor-pointer">
             <input
               type="radio"
-              name="bodyMode"
+              name={`bodyMode-${uid}`}
               value={m.value}
               checked={body.mode === m.value}
               onChange={() => handleModeChange(m.value)}
@@ -125,7 +141,7 @@ export function BodyEditor() {
             <KeyValueEditor
               items={body.formData || []}
               onChange={(items) => updateActiveRequest({ body: { ...body, formData: items } })}
-              allowFiles={true}
+              allowFiles={allowFiles}
             />
           </div>
         )}

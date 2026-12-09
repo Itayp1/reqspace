@@ -228,6 +228,24 @@ describe('E2E Share - SEC-0.6', () => {
     expect(seen2.note).toBeNull();
   });
 
+  it('gives each request a stable key that is not its id and differs per link (SHARE-EDIT)', async () => {
+    const post = (path: string, body: any) => fetch(`${BASE_URL}/api${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body),
+    }).then(r => r.json() as any);
+    const a = await post(`/share/collection/${collectionId}`, { expiresInDays: 7, accessCode: { enabled: false } });
+    const b = await post(`/share/collection/${collectionId}`, { expiresInDays: 7, accessCode: { enabled: false } });
+    const get = (id: string) => fetch(`${BASE_URL}/api/share/${id}`).then(r => r.json()) as Promise<any>;
+    const a1 = await get(a.shortId), a2 = await get(a.shortId), b1 = await get(b.shortId);
+    const keys = a1.requests.map((r: any) => r.key);
+    expect(keys.every((k: unknown) => typeof k === 'string' && (k as string).length === 12)).toBe(true);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(a2.requests.map((r: any) => r.key)).toEqual(keys); // stable
+    expect(b1.requests.map((r: any) => r.key)).not.toEqual(keys); // differs per link
+    const ids = (await fetch(`${BASE_URL}/api/collections/${collectionId}/requests`, { headers: { cookie } }).then(r => r.json()) as any[]).map(r => String(r._id || r.id));
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids) expect(JSON.stringify(a1)).not.toContain(id);
+  });
+
   it('lists the variable names the requests of a collection use, for the creator summary', async () => {
     const res = await fetch(`${BASE_URL}/api/share/collection/${collectionId}/used-variables`, { headers: { cookie } });
     expect(res.status).toBe(200);

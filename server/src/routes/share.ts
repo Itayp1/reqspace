@@ -284,6 +284,11 @@ function codeState(link: SqlSharedLink) {
   };
 }
 
+/** A stable per-request handle for the recipient's tab (where edits are kept): not the id, not traceable, different for every link. */
+function requestKey(linkId: unknown, requestId: unknown): string {
+  return crypto.createHmac('sha256', getJwtSecret() || 'share').update(`share-request:${linkId}:${requestId}`).digest('base64url').slice(0, 12);
+}
+
 router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, res: Response) => {
   // The body can hold variable values: nothing may cache it, index it, or leak the id in a Referer.
   res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
@@ -305,6 +310,7 @@ router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, 
     order: f.order ?? 0,
   }));
   const safeRequests = rawRequests.map(r => ({
+    key: requestKey(link.id, r.id),
     ...toSafeRequest(r),
     folder: r.folderId != null ? (folderIndex.get(r.folderId) ?? null) : null,
     order: r.order ?? 0,

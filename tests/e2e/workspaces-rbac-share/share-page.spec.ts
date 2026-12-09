@@ -55,7 +55,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
     await expect(anonPage.getByTestId('shared-collection-name')).toHaveText('Public Collection');
     await expect(anonPage.getByTestId('shared-request-name')).toHaveText('Public Request');
     await expect(anonPage.getByTestId('shared-request-url')).toHaveText('https://public.example.com/data');
-    await expect(anonPage.getByTestId('share-meta')).toContainText(/Shared.*read-only.*link expires/);
+    await expect(anonPage.getByTestId('share-meta')).toContainText(/Shared.*Changes you make stay in this tab.*link expires/);
 
     // The Play button runs the request from the recipient's own browser.
     await anonPage.getByTestId('shared-request-run-btn').click();
@@ -188,7 +188,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     const col = await (await u.ctx.post(`/api/workspaces/${idOf(ws)}/collections`, { data: { name: 'Coded' } })).json();
     for (const r of requests) expect((await u.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { method: 'GET', ...r } })).ok()).toBeTruthy();
     const link = await (await u.ctx.post(`/api/share/collection/${idOf(col)}`, { data: { expiresInDays: 7, ...share } })).json();
-    return { u, link };
+    return { u, link, col };
   }
 
   test('[SHARE-code] the page asks for the code, counts attempts from the server, warns before the last one, locks, and the creator unlocks', async ({ browser }) => {
@@ -339,7 +339,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await page.goto(`/share/${link.shortId}`);
     const meta = page.getByTestId('share-meta');
     await expect(meta).toContainText('Shared by');
-    await expect(meta).toContainText('read-only');
+    await expect(meta).toContainText('Changes you make stay in this tab');
     await expect(meta).toContainText('link expires');
     await expect(meta).not.toContainText(/\d:\d\d:\d\d/); // no seconds
     await expect(page.getByTestId('share-note')).toHaveText('Signup flow for the Acme QA team');
@@ -397,5 +397,148 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await expect(page.getByTestId('shared-request-result')).toContainText('200', { timeout: 15000 });
     expect(seen.ct).toMatch(/^application\/json/);
     expect(JSON.parse(seen.body!)).toEqual({ a: 1 });
+  });
+  // The recipient edits a copy that lives in this tab (sessionStorage); the shared original and the server never change.
+  function echo(page: Page, host: string) {
+    const seen: { method: string; url: string; body?: string }[] = [];
+    return page.route(`https://${host}/**`, (route) => {
+      const r = route.request();
+      if (r.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+      seen.push({ method: r.method(), url: r.url(), body: r.postData() ?? undefined });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}', headers: { 'access-control-allow-origin': '*' } });
+    }).then(() => seen);
+  }
+
+  test('[SHARE-edit] a recipient edits the URL, method and body, sends the edit, keeps it on reload but not in a new tab; reset has undo; nothing is written to the server', async ({ browser }) => {
+    const { u, link } = await seed('shpe', [
+      { name: 'Users', url: 'https://echo.example.test/users/alice' },
+      { name: 'Form', method: 'POST', url: 'https://echo.example.test/form', body: { mode: 'urlencoded', urlencoded: [{ key: 'phoneNumber', value: '111', enabled: true }] } },
+    ], { accessCode: { enabled: false } });
+    const payload = async () => JSON.stringify(await (await u.ctx.get(`/api/share/${link.shortId}`)).json());
+    const original = await payload();
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    const seen = await echo(page, 'echo.example.test');
+    const writes: string[] = [];
+    page.on('request', r => { if (r.url().includes('/api/') && r.method() !== 'GET') writes.push(`${r.method()} ${r.url()}`); });
+    await page.goto(`/share/${link.shortId}`);
+    const row = (n: string) => page.getByTestId('shared-request-row').filter({ hasText: n });
+
+    // Collapsed by default; the chevron opens the editor.
+    await expect(row('Users').getByTestId('shared-request-edit-toggle')).toHaveAttribute('aria-expanded', 'false');
+    await expect(row('Users').getByTestId('shared-request-edited-badge')).toHaveCount(0);
+    await row('Users').getByTestId('shared-request-edit-toggle').click();
+    await expect(row('Users').getByTestId('shared-request-edit-toggle')).toHaveAttribute('aria-expanded', 'true');
+    await row('Users').getByTestId('shared-request-url-input').fill('https://echo.example.test/users/bob?x=1');
+    await expect(row('Users').getByTestId('shared-request-edited-badge')).toHaveText('Edited');
+    await expect(row('Users').getByTestId('shared-tab-changed-params')).toBeVisible(); // the URL's query is the Params table
+    await expect(page.getByTestId('share-edits-summary')).toContainText('1 request edited in this tab');
+    await row('Users').getByTestId('shared-request-method').click();
+    await page.getByTestId('shared-request-method-option-DELETE').click(); // the list opens in a portal
+    await row('Users').getByTestId('shared-request-url-input').press('Control+Enter'); // sends the edit
+    await expect(row('Users').getByTestId('shared-request-result')).toContainText('200', { timeout: 15000 });
+    expect(seen.at(-1)).toMatchObject({ method: 'DELETE', url: 'https://echo.example.test/users/bob?x=1' });
+
+    // Body: a form field of the second request.
+    await row('Form').getByTestId('shared-request-edit-toggle').click();
+    await row('Form').getByTestId('shared-tab-body').click();
+    await row('Form').getByLabel('Value, row 1').fill('555');
+    await expect(row('Form').getByTestId('shared-tab-changed-body')).toBeVisible();
+    await row('Form').getByTestId('shared-request-run-btn').click();
+    await expect(row('Form').getByTestId('shared-request-result')).toContainText('200', { timeout: 15000 });
+    expect(seen.at(-1)!.body).toBe('phoneNumber=555');
+
+    // A reload keeps the edits; a new tab has none; the server-side payload never changed.
+    await page.reload();
+    await expect(page.getByTestId('share-edits-summary')).toContainText('2 requests edited in this tab');
+    await expect(row('Users').getByTestId('shared-request-url')).toHaveText('https://echo.example.test/users/bob?x=1');
+    const tab2 = await ctx.newPage();
+    await tab2.goto(`/share/${link.shortId}`);
+    await expect(tab2.getByTestId('shared-request-edited-badge')).toHaveCount(0);
+    await expect(tab2.getByTestId('share-edits-summary')).toHaveCount(0);
+    await expect(tab2.getByTestId('shared-request-url').first()).toHaveText('https://echo.example.test/users/alice');
+
+    // Reset one: immediate, with an undo.
+    await row('Users').getByTestId('shared-request-edit-toggle').click();
+    await row('Users').getByTestId('shared-request-reset').click();
+    await expect(row('Users').getByTestId('shared-request-edited-badge')).toHaveCount(0);
+    await expect(row('Users').getByTestId('shared-request-url')).toHaveText('https://echo.example.test/users/alice');
+    await page.getByTestId('toast-info').getByRole('button', { name: 'Undo' }).click();
+    await expect(row('Users').getByTestId('shared-request-url')).toHaveText('https://echo.example.test/users/bob?x=1');
+    await expect(row('Users').getByTestId('shared-request-edited-badge')).toBeVisible();
+
+    // Reset all asks first.
+    await page.getByTestId('share-reset-all').click();
+    await expect(page.getByTestId('confirm-btn')).toBeVisible();
+    await expect(page.getByText('Your edits to 2 requests in this tab will be lost. Variable values you typed are kept.')).toBeVisible();
+    await page.getByTestId('confirm-btn').click();
+    await expect(page.getByTestId('shared-request-edited-badge')).toHaveCount(0);
+    expect(await page.evaluate((id) => sessionStorage.getItem(`reqspace.share.${id}.edits`), link.shortId)).toBeNull();
+
+    expect(writes).toEqual([]);
+    expect(await payload()).toBe(original);
+    await ctx.close();
+  });
+
+  test('[SHARE-edit-vars] a variable added while editing is asked for and kept; a link secret is never shown; a changed original shows the stale banner', async ({ browser }) => {
+    const { u, link, col } = await seed('shpev', [
+      { name: 'Login', url: 'https://api.example.test/login?k={{apiKey}}' },
+    ], {
+      accessCode: { enabled: false },
+      variables: { mode: 'custom', items: [{ key: 'apiKey', value: 'S3CRET-VALUE', secret: true }], allowSecretKeys: ['apiKey'] },
+    });
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    const seen = await echo(page, 'api.example.test');
+    await page.goto(`/share/${link.shortId}`);
+    const row = page.getByTestId('shared-request-row').filter({ hasText: 'Login' });
+
+    // The link's secret: used, but there is nothing to reveal and it is masked everywhere on the page.
+    await expect(page.getByTestId('share-var-link-secret')).toHaveText('Set by the link · hidden');
+    await expect(page.getByRole('button', { name: /Show apiKey|Hide apiKey/ })).toHaveCount(0);
+    await expect(row.getByTestId('shared-resolved-url')).toContainText('k=••••');
+    expect(await page.evaluate(() => document.body.innerText + [...document.querySelectorAll('input')].map(i => i.value).join())).not.toContain('S3CRET-VALUE');
+
+    await row.getByTestId('shared-request-edit-toggle').click();
+    await row.getByTestId('shared-request-url-input').fill('https://api.example.test/login?k={{apiKey}}&u={{userId}}');
+    // The new name shows in the panel at once; the Variables tab points at it.
+    await expect(page.getByTestId('share-var-input-userId')).toHaveValue('');
+    await row.getByTestId('shared-tab-variables').click();
+    await expect(row.getByTestId('shared-request-vars')).toContainText('{{userId}}');
+    await expect(row.getByTestId('shared-request-vars')).toContainText('fill in');
+    await row.getByTestId('shared-var-goto-userId').click();
+    await expect(page.getByTestId('share-var-input-userId')).toBeFocused();
+
+    await row.getByTestId('shared-request-run-btn').click();
+    const modal = page.getByTestId('missing-variables-modal');
+    await expect(modal).toContainText('Fill in 1 value to send “Login”');
+    await expect(modal).not.toContainText('apiKey');
+    await modal.getByTestId('missing-var-value-userId').fill('42');
+    await modal.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(row.getByTestId('shared-request-result')).toContainText('200', { timeout: 15000 });
+    expect(seen.at(-1)!.url).toBe('https://api.example.test/login?k=S3CRET-VALUE&u=42'); // the secret still goes out
+    expect(JSON.parse((await page.evaluate((id) => sessionStorage.getItem(`reqspace.share.${id}.vars`), link.shortId))!)).toEqual({ userId: '42' });
+    await page.reload();
+    await expect(page.getByTestId('share-var-input-userId')).toHaveValue('42');
+    await page.getByTestId('share-vars-clear').click();
+    await expect(page.getByTestId('share-var-input-userId')).toHaveValue('');
+
+    // The owner changes the request after the recipient edited it.
+    const reqId = (await (await u.ctx.get(`/api/collections/${col.id ?? col._id}/requests`)).json())[0];
+    const id = (reqId.id ?? reqId._id) as string;
+    expect((await u.ctx.put(`/api/requests/${id}`, { data: { url: 'https://api.example.test/v2/login?k={{apiKey}}' } })).ok()).toBeTruthy();
+    await page.reload();
+    await row.getByTestId('shared-request-edit-toggle').click();
+    await expect(row.getByTestId('shared-request-stale')).toContainText('The person who shared this changed the request after you edited it.');
+    await row.getByRole('button', { name: 'Keep my version' }).click();
+    await expect(row.getByTestId('shared-request-stale')).toHaveCount(0);
+    await expect(row.getByTestId('shared-request-url-input')).toHaveValue('https://api.example.test/login?k={{apiKey}}&u={{userId}}');
+    expect((await u.ctx.put(`/api/requests/${id}`, { data: { url: 'https://api.example.test/v3/login?k={{apiKey}}' } })).ok()).toBeTruthy();
+    await page.reload();
+    await row.getByTestId('shared-request-edit-toggle').click();
+    await row.getByRole('button', { name: 'Use the new version' }).click();
+    await expect(row.getByTestId('shared-request-url-input')).toHaveValue('https://api.example.test/v3/login?k={{apiKey}}');
+    await expect(row.getByTestId('shared-request-edited-badge')).toHaveCount(0);
+    await ctx.close();
   });
 });
