@@ -570,6 +570,31 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
     rewrite({ name: r.name, from: main, doc });
   }
 
+  // ── one namespace spread over several documents: libxml loads only the first document it is asked to import for a
+  // namespace, so each such namespace gets a wrapper that includes all of them, and every import of it points there ──
+  const xmlAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const byNs = new Map<string, string[]>();
+  for (const [name, s] of schemaFiles) if (!s.includedOnly && s.tns) byNs.set(s.tns, [...(byNs.get(s.tns) ?? []), name]);
+  const wrapperOf = new Map<string, string>();
+  for (const [ns, names] of byNs) {
+    if (names.length < 2) continue;
+    const w = `ns-${wrapperOf.size + 1}.xsd`;
+    schemaFiles.set(w, { content: `<?xml version="1.0"?>\n<xs:schema xmlns:xs="${NS.xsd}" targetNamespace="${xmlAttr(ns)}">${names.map((n) => `<xs:include schemaLocation="${n}"/>`).join('')}</xs:schema>`, tns: ns, includedOnly: false });
+    for (const n of names) wrapperOf.set(n, w);
+  }
+  if (wrapperOf.size) {
+    for (const [name, s] of schemaFiles) {
+      if (!name.endsWith('.xsd') || /^ns-\d+\.xsd$/.test(name)) continue;
+      const doc = parseXml(s.content, name);
+      let changed = false;
+      for (const el of allDescendants(doc.documentElement, NS.xsd, 'import')) {
+        const w = wrapperOf.get(attr(el, 'schemaLocation'));
+        if (w) { el.setAttribute('schemaLocation', w); changed = true; }
+      }
+      if (changed) s.content = new XMLSerializer().serializeToString(doc);
+    }
+  }
+
   // ── root.xsd imports every schema document once per namespace ──
   const seenNs = new Set<string>();
   const imports: string[] = [];
@@ -579,7 +604,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
     if (!s.tns) { imports.push(`<xs:include schemaLocation="${name}"/>`); continue; }
     if (seenNs.has(s.tns)) continue;
     seenNs.add(s.tns);
-    imports.push(`<xs:import${s.tns ? ` namespace="${s.tns}"` : ''} schemaLocation="${name}"/>`);
+    imports.push(`<xs:import namespace="${xmlAttr(s.tns)}" schemaLocation="${wrapperOf.get(name) ?? name}"/>`);
   }
   const rootXsd = `<?xml version="1.0"?>\n<xs:schema xmlns:xs="${NS.xsd}">\n  ${imports.join('\n  ')}\n</xs:schema>`;
   const validation: ValidationSet = { root: 'root.xsd', files: { 'root.xsd': rootXsd }, operations };

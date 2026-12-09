@@ -867,6 +867,13 @@ ${body}
         ['nons.xsd', xsd(null, '<xs:import namespace="urn:c" schemaLocation="c.xsd"/><xs:element name="Order"><xs:complexType><xs:sequence><xs:element name="id" type="xs:int"/><xs:element name="status" type="c:Status"/></xs:sequence></xs:complexType></xs:element>').replace(' elementFormDefault="qualified"', '')],
         ['c.xsd', C_XSD],
       ]), valid: '    <Order>\n      <id>1</id>\n      <status>NEW</status>\n    </Order>', bad: [{ payload: '    <Order>\n      <id>1</id>\n      <status>NO</status>\n    </Order>', msg: /not an element of the set/, line: 6 }], body: /<Order>\s*<id>/ },
+      // WSDL-SAMENS: two different files with one targetNamespace, each xs:import-ed from a different place. libxml
+      // loads only the first document per namespace, so the element in the second one was "not declared".
+      { name: 'two files share urn:a (a.xsd and a-more.xsd), imported separately; the part element is in the second', files: at(B, [
+        ['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') + '<xs:schema targetNamespace="urn:z"><xs:import namespace="urn:a" schemaLocation="more/a-more.xsd"/></xs:schema>', parts: '<wsdl:part name="parameters" element="a:Other"/>' })],
+        ['a.xsd', A_XSD('b.xsd')], ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD],
+        ['more/a-more.xsd', xsd('urn:a', '<xs:import namespace="urn:c" schemaLocation="../c.xsd"/><xs:element name="Other" type="c:Status"/>')],
+      ]), valid: '    <a:Other xmlns:a="urn:a">NEW</a:Other>', bad: [{ payload: '    <a:Other xmlns:a="urn:a">X</a:Other>', msg: /not an element of the set/, line: 4 }] },
     ];
     for (const v of variations) test(v.name, async () => { await check(v); });
 
