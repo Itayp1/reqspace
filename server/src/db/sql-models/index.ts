@@ -178,6 +178,13 @@ export class SqlSharedLink extends Model {
   declare createdBy: string;
   declare expiresAt: Date | null;
   declare createdAt: Date;
+  declare variables: string | null; // JSON [{ key, value|null, secret, origin }]; values sealed at rest
+  declare envMode: string | null; // 'none' | 'environment' | 'custom'
+  declare sourceEnvironmentId: string | null;
+  declare sourceEnvironmentName: string | null;
+  declare label: string | null;
+  declare accessCount: number;
+  declare lastAccessedAt: Date | null;
 }
 
 // ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
@@ -464,7 +471,17 @@ export function initSqlModels() {
     token: { type: DataTypes.STRING(64), allowNull: false, unique: true },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
     expiresAt: { type: DataTypes.DATE, allowNull: true },
-  }, { sequelize: sq, tableName: 'shared_links', timestamps: true, updatedAt: false });
+    variables: { type: DataTypes.TEXT, allowNull: true, ...secretJsonAttribute('variables', 'shareVariables') },
+    envMode: { type: DataTypes.STRING(16), allowNull: true },
+    sourceEnvironmentId: { type: DataTypes.STRING(36), allowNull: true },
+    sourceEnvironmentName: { type: DataTypes.STRING(255), allowNull: true },
+    label: { type: DataTypes.STRING(120), allowNull: true },
+    accessCount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    lastAccessedAt: { type: DataTypes.DATE, allowNull: true },
+  }, {
+    sequelize: sq, tableName: 'shared_links', timestamps: true, updatedAt: false,
+    indexes: [{ fields: ['createdBy'], name: 'idx_shared_links_created_by' }, { fields: ['expiresAt'], name: 'idx_shared_links_expires' }],
+  });
 
   SqlLocalVariable.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },

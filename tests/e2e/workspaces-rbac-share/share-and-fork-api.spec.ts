@@ -41,7 +41,7 @@ test.describe('Share links and forks (API + share page)', () => {
   }
 
   async function share(ctx: APIRequestContext, colId: string) {
-    const res = await ctx.post(`/api/share/collection/${colId}`, { data: {} });
+    const res = await ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7 } });
     expect(res.ok(), await res.text()).toBeTruthy();
     const b = await res.json();
     return (b.shortId ?? b.url?.split('/').pop()) as string;
@@ -66,7 +66,7 @@ test.describe('Share links and forks (API + share page)', () => {
     const a = await newCtx();
     expect((await a.put(`/api/requests/${idOf(reqs[0])}`, { data: { name: 'hacked' } })).status()).toBe(401);
     expect((await a.delete(`/api/share/${id}`)).status()).toBe(401);
-    expect((await a.post(`/api/share/collection/${colId}`, { data: {} })).status()).toBe(401);
+    expect((await a.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7 } })).status()).toBe(401);
   });
 
   test('[M1.3b] BUG-03: share links of a collection can be listed after the dialog closes', async () => {
@@ -91,6 +91,66 @@ test.describe('Share links and forks (API + share page)', () => {
     const links = await (await owner.ctx.get(`/api/share/collection/${colId}/links`)).json();
     expect(links.find((l: any) => l.shortId === id)?.canRevoke).toBe(true);
     expect((await owner.ctx.delete(`/api/share/${id}`)).status()).toBe(200);
+  });
+
+  test('[SHARE-create] expiry must be 1, 7 or 30 days; the response has no token', async () => {
+    const u = await newUser('shc1');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared');
+    const url = `/api/share/collection/${colId}`;
+    for (const data of [{}, { expiresInDays: null }, { expiresInDays: 2 }, { expiresInDays: 365 }, { expiresInDays: 7, extra: 1 }]) {
+      expect((await u.ctx.post(url, { data })).status(), JSON.stringify(data)).toBe(400);
+    }
+    for (const days of [1, 7, 30]) {
+      const res = await u.ctx.post(url, { data: { expiresInDays: days, label: 'for Acme' } });
+      expect(res.status(), await res.text()).toBe(200);
+      const body = await res.json();
+      expect(body.token).toBeUndefined();
+      expect(body.label).toBe('for Acme');
+      const ms = new Date(body.expiresAt).getTime() - Date.now();
+      expect(Math.abs(ms - days * 86_400_000)).toBeLessThan(60_000);
+    }
+  });
+
+  test('[SHARE-create] variable modes: environment copies values server-side, secrets need the opt-in, blank means ask', async () => {
+    const u = await newUser('shc2');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared');
+    const other = await newUser('shc2x');
+    const mkEnv = async (ctx: APIRequestContext, wsId: string) => idOf(await (await ctx.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'QA', variables: [
+      { key: 'baseUrl', value: 'https://qa.example.test', type: 'default', enabled: true },
+      { key: 'apiKey', value: 'SECRETVALUE', type: 'secret', enabled: true },
+    ] } })).json());
+    const envId = await mkEnv(u.ctx, u.wsId);
+    const url = `/api/share/collection/${colId}`;
+    const items = [{ key: 'baseUrl' }, { key: 'apiKey' }, { key: 'phone' }, { key: 'dropped', include: false }];
+
+    const noOptIn = await (await u.ctx.post(url, { data: { expiresInDays: 7, variables: { mode: 'environment', environmentId: envId, items } } })).json();
+    expect(noOptIn.envMode).toBe('environment');
+    expect(noOptIn.variableKeys).toEqual(['baseUrl', 'apiKey', 'phone']);
+    expect([noOptIn.variablesSet, noOptIn.variablesAsked]).toEqual([1, 2]); // the secret stays with the recipient
+
+    const optIn = await (await u.ctx.post(url, { data: { expiresInDays: 7, variables: { mode: 'environment', environmentId: envId, items, allowSecretKeys: ['apiKey'] } } })).json();
+    expect([optIn.variablesSet, optIn.variablesAsked]).toEqual([2, 1]);
+
+    const custom = await (await u.ctx.post(url, { data: { expiresInDays: 1, variables: { mode: 'custom', items: [{ key: 'tenant', value: 't-1' }, { key: 'pw', prompt: true, value: 'ignored' }] } } })).json();
+    expect(custom.envMode).toBe('custom');
+    expect([custom.variablesSet, custom.variablesAsked]).toEqual([1, 1]);
+
+    // An environment of another workspace must look like it does not exist.
+    const foreignEnv = await mkEnv(other.ctx, other.wsId);
+    const foreign = await u.ctx.post(url, { data: { expiresInDays: 7, variables: { mode: 'environment', environmentId: foreignEnv, items } } });
+    expect(foreign.status()).toBe(404);
+    expect((await u.ctx.post(url, { data: { expiresInDays: 7, variables: { mode: 'environment', items } } })).status()).toBe(400);
+  });
+
+  test('[SHARE-create] a collection holds at most 20 active links; the 409 names the count', async () => {
+    const u = await newUser('shc3');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared');
+    for (let i = 0; i < 20; i++) expect((await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 1 } })).status()).toBe(200);
+    const over = await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 1 } });
+    expect(over.status()).toBe(409);
+    const body = await over.json();
+    expect(body.count).toBe(20);
+    expect(body.message).toContain('20');
   });
 
   test('[SEC-SHARE2] share ids are long and unguessable (120 bits); short legacy ids are not served', async () => {

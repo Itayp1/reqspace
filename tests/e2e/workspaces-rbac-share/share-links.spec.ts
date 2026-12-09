@@ -140,7 +140,7 @@ test.describe('Share link M1.4', () => {
     const col = await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'M14 col' } })).json();
     const rq = await owner.post(`/api/collections/${idOf(col)}/requests`, { data: { method: 'GET', name: 'internal', url: 'http://127.0.0.1:1/admin' } });
     expect(rq.ok()).toBeTruthy();
-    const link = await (await owner.post(`/api/share/collection/${idOf(col)}`, { data: {} })).json();
+    const link = await (await owner.post(`/api/share/collection/${idOf(col)}`, { data: { expiresInDays: 7 } })).json();
 
     const viewer = await anon();
     const view = await viewer.get(`/api/share/${link.shortId}`);

@@ -3,6 +3,10 @@ import * as schemas from '../schemas/share.schemas';
 import { Router, Request, Response } from 'express';
 import { SqlSharedLink, SqlCollection } from '../db/sql-models';
 import crypto from 'crypto';
+import { z } from 'zod';
+import { Op } from 'sequelize';
+import { sealValue } from '../utils/fieldSecrets';
+import { EnvironmentRepository, type IEnvironmentRecord } from '../repositories/EnvironmentRepository';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { getUserWorkspaceRole } from '../middleware/rbac';
 import { RequestRepository, type IRequestRecord } from '../repositories/RequestRepository';
@@ -99,10 +103,30 @@ router.get('/:shortId', shareGetLimiter, async (req: Request, res: Response) => 
   });
 });
 
-router.post('/collection/:id', validate(schemas.createShareSchema), authenticate, async (req: AuthRequest, res: Response) => {
-  const { expiresInDays } = req.body;
-  const days = parseInt(expiresInDays) || 7;
-  
+const MAX_LINKS_PER_COLLECTION = 20;
+const MAX_LINKS_PER_USER = 100;
+const SECRET_NAME_RE = /key|token|secret|password|passwd|auth/i;
+
+interface IShareVar { key: string; value: string | null; secret: boolean; origin: 'environment' | 'custom' }
+
+/** The stored variable list of a link (values opened by the model getter). */
+function linkVariables(link: SqlSharedLink): IShareVar[] {
+  if (!link.variables) return [];
+  try {
+    const v = JSON.parse(link.variables);
+    return Array.isArray(v) ? v : [];
+  } catch { return []; }
+}
+
+/** What the list endpoints say about a link's variables: names and counts, never values. */
+function variableSummary(vars: IShareVar[]) {
+  const set = vars.filter(v => v.value).length;
+  return { variableKeys: vars.map(v => v.key), variablesSet: set, variablesAsked: vars.length - set };
+}
+
+router.post('/collection/:id', authenticate, validate(schemas.createShareSchema), async (req: AuthRequest, res: Response) => {
+  const { expiresInDays, label, variables } = req.body as z.infer<typeof schemas.createShareSchema>;
+
   const collection = await SqlCollection.findByPk(req.params.id);
   if (!collection) {
     return res.status(404).json({ message: 'Collection not found' });
@@ -115,23 +139,87 @@ router.post('/collection/:id', validate(schemas.createShareSchema), authenticate
     }
   }
 
+  const userId = String(req.user!._id);
+  const now = new Date();
+  const active = { [Op.or]: [{ expiresAt: null }, { expiresAt: { [Op.gt]: now } }] };
+  const inCollection = await SqlSharedLink.count({ where: { collectionId: collection.id, ...active } });
+  if (inCollection >= MAX_LINKS_PER_COLLECTION) {
+    return res.status(409).json({ code: 'LINK_LIMIT', count: inCollection, limit: MAX_LINKS_PER_COLLECTION, message: `This collection already has ${inCollection} active public links (the limit is ${MAX_LINKS_PER_COLLECTION}). Revoke one first.` });
+  }
+  const byUser = await SqlSharedLink.count({ where: { createdBy: userId, ...active } });
+  if (byUser >= MAX_LINKS_PER_USER) {
+    return res.status(409).json({ code: 'LINK_LIMIT', count: byUser, limit: MAX_LINKS_PER_USER, message: `You already have ${byUser} active public links (the limit is ${MAX_LINKS_PER_USER}). Revoke one first.` });
+  }
+
+  // Resolve the variable list. In environment mode the server reads the values itself: the client only names keys.
+  const mode = variables?.mode ?? 'none';
+  let env: IEnvironmentRecord | null = null;
+  if (mode === 'environment') {
+    if (!variables?.environmentId) return res.status(400).json({ message: 'environmentId is required in environment mode' });
+    env = await EnvironmentRepository.findById(variables.environmentId);
+    // Another workspace's environment must look like it does not exist.
+    if (!env || String(env.workspaceId) !== String(collection.workspaceId)) return res.status(404).json({ message: 'Environment not found' });
+  }
+  const envByKey = new Map((env?.variables ?? []).filter(v => v.enabled !== false).map(v => [v.key, v]));
+  const allowSecret = new Set(variables?.allowSecretKeys ?? []);
+  const stored: IShareVar[] = [];
+  const secretKeysWithValue: string[] = [];
+  const seen = new Set<string>();
+  for (const item of mode === 'none' ? [] : variables?.items ?? []) {
+    if (item.include === false || seen.has(item.key)) continue;
+    seen.add(item.key);
+    const src = envByKey.get(item.key);
+    const fromEnv = !!src;
+    const secret = fromEnv ? (src!.type === 'secret' || (src as any).isSecret === true) : item.secret === true;
+    // An explicit value (also '') wins; otherwise the environment's own value. `prompt` always means "recipient fills in".
+    let value: string | null = item.prompt ? null : item.value !== undefined ? item.value : (fromEnv ? (src!.value ?? '') : null);
+    if (value === '') value = null;
+    // A secret value leaves only when the creator confirmed that exact key.
+    if (value && secret && !allowSecret.has(item.key)) value = null;
+    if (value && secret) secretKeysWithValue.push(item.key);
+    stored.push({ key: item.key, value, secret: secret || (!!value && SECRET_NAME_RE.test(item.key)), origin: fromEnv ? 'environment' : 'custom' });
+  }
+  if (stored.some(v => v.value) && process.env.NODE_ENV === 'production') {
+    try { sealValue('probe'); } catch {
+      return res.status(409).json({ code: 'NO_ENCRYPTION_KEY', message: 'Values cannot be stored in a link until an encryption key (CERT_ENCRYPTION_KEY) is configured on the server.' });
+    }
+  }
+
   const shortId = crypto.randomBytes(15).toString('base64url');
-  const expiresAt = new Date();
-  expiresAt.setDate(expiresAt.getDate() + days);
-  const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = new Date(now.getTime() + expiresInDays * 86_400_000);
 
   const link = await SqlSharedLink.create({
-    shortId, token,
+    shortId,
+    token: crypto.randomBytes(32).toString('hex'), // legacy NOT NULL column; never returned
     collectionId: collection.id,
     workspaceId: collection.workspaceId,
-    createdBy: req.user!._id,
-    expiresAt
+    createdBy: userId,
+    expiresAt,
+    label: label || null,
+    envMode: mode,
+    sourceEnvironmentId: env?.id ?? null,
+    sourceEnvironmentName: env?.name ?? null,
+    variables: stored.length ? JSON.stringify(stored) : null,
   });
 
-  return res.json({ 
-    shortId: link.shortId, token, 
+  // Names only, never values.
+  logAudit(userId, 'share.create', {
+    targetType: 'Workspace', targetId: String(collection.workspaceId), ip: req.ip,
+    details: {
+      linkId: link.id, collectionId: String(collection.id), expiresAt, label: label || null, envMode: mode,
+      environmentName: env?.name ?? null, keys: stored.map(v => v.key),
+      keysWithValue: stored.filter(v => v.value).map(v => v.key), secretKeysWithValue,
+    },
+  }).catch(() => {});
+
+  return res.json({
+    id: link.id,
+    shortId: link.shortId,
+    url: '/share/' + link.shortId,
     expiresAt: link.expiresAt,
-    url: '/share/' + link.shortId
+    label: link.label,
+    envMode: mode,
+    ...variableSummary(stored),
   });
 });
 
