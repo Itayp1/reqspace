@@ -209,6 +209,22 @@ describe('TEST-6 Perf Budgets', () => {
     for (const q of onRequests) expect(q).toContain('GROUP BY'); // an aggregate, never the rows themselves
   });
 
+  it('workspace detail reads all member profiles in one query (QP-6)', async () => {
+    const users = await SqlUser.findAll({ attributes: ['id'], raw: true }) as any[];
+    const { SqlWorkspaceMember } = await import('../db/sql-models');
+    await SqlWorkspaceMember.bulkCreate(users.map(u => ({ workspaceId, userId: u.id, role: 'viewer', joinedAt: new Date() })) as any[], { ignoreDuplicates: true });
+    const ghost = uuidv4();
+    await SqlWorkspaceMember.create({ workspaceId, userId: ghost, role: 'viewer', joinedAt: new Date() } as any);
+    queryCount = 0;
+    const res = await request(app).get(`/api/workspaces/${workspaceId}`).set('Cookie', `token=${token}`);
+    expect(res.status).toBe(200);
+    expect(res.body.members.length).toBe(users.length + 1);
+    expect(res.body.members.find((m: any) => m.userId?.email === 'user1@example.com').userId).toEqual(expect.objectContaining({ name: 'User 1' }));
+    expect(res.body.members.find((m: any) => m.userId === ghost)).toBeTruthy(); // unknown user keeps the plain id
+    expect(Object.keys(res.body.members[0].userId).sort()).toEqual(['_id', 'avatar', 'email', 'id', 'name']); // no password hash etc.
+    expect(queryCount).toBeLessThanOrEqual(8);
+  });
+
   it('lists history within budget', async () => {
     const res = await request(app)
       .get(`/api/workspaces/${workspaceId}/history`)

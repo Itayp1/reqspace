@@ -9,7 +9,7 @@ import { UserRepository } from '../repositories/UserRepository';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { v4 as uuidv4 } from 'uuid';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
-import { SqlWorkspace, SqlGlobalEnvironment, SqlEnvironment, SqlCollection, SqlFolder, SqlRequest } from '../db/sql-models';
+import { SqlWorkspace, SqlUser, SqlGlobalEnvironment, SqlEnvironment, SqlCollection, SqlFolder, SqlRequest } from '../db/sql-models';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
@@ -29,17 +29,17 @@ const ROLE_RANK: Record<UserRole, number> = {
 
 /** Attach public profile fields to each member for the UI member list. */
 async function enrichMembers(members: IWorkspaceMemberRecord[]) {
-  return Promise.all(
-    members.map(async (m) => {
-      const u = await UserRepository.findById(String(m.userId)).catch(() => null);
-      return {
-        ...m,
-        userId: u
-          ? { _id: u._id, id: u._id, name: u.name, email: u.email, avatar: u.avatar }
-          : m.userId,
-      };
-    })
-  );
+  // One query per 500 members, and only the public profile columns.
+  const ids = [...new Set(members.map(m => String(m.userId)))];
+  const byId = new Map<string, { id: string; name: string; email: string; avatar: string | null }>();
+  for (let i = 0; i < ids.length; i += 500) {
+    const rows = await SqlUser.findAll({ where: { id: ids.slice(i, i + 500) }, attributes: ['id', 'name', 'email', 'avatar'], raw: true }) as any[];
+    for (const u of rows) byId.set(String(u.id), u);
+  }
+  return members.map((m) => {
+    const u = byId.get(String(m.userId));
+    return { ...m, userId: u ? { _id: u.id, id: u.id, name: u.name, email: u.email, avatar: u.avatar } : m.userId };
+  });
 }
 
 // ── GET /api/workspaces ─────────────────────────────────────────────────────
