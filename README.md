@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://reqspace-docs.aidigitalservices.org">Documentation</a> ·
-  <a href="https://reqspace-docs.aidigitalservices.org/windows">Desktop download</a> ·
+  <a href="https://reqspace-docs.aidigitalservices.org/desktop">Desktop download</a> ·
   <a href="https://hub.docker.com/r/itayp/reqspace">Docker Hub</a> ·
   <a href="https://github.com/Itayp1/reqspace/issues">Issues</a>
 </p>
@@ -29,14 +29,14 @@ reqSpace is a self-hosted, open-source alternative to Postman, Insomnia, Hoppsco
 
 - **🌐 Complete HTTP client:** GET, POST, PUT, DELETE, PATCH, OPTIONS and more, with full control over headers, query parameters and body (JSON, text, XML, form-data, x-www-form-urlencoded, GraphQL). Code snippets for cURL, JavaScript (fetch, axios), Python (requests, httpx), Go and C#.
 - **🔌 WebSocket, Socket.IO and SSE:** connection tabs for `ws`/`wss` sockets, Socket.IO (events, custom engine path) and Server-Sent Events.
-- **📨 Kafka events:** consume a topic (group, partition, offset, commit on read) from a connection tab. Kafka, and WebSockets that need custom headers or SSL settings, run in the desktop app because browsers cannot do them. SSE connections take custom headers and a Last-Event-ID; Kafka supports SASL, SSL/mTLS and listing topics and consumer groups. gRPC and MQTT are not supported.
+- **📨 Kafka events:** consume a topic (group, partition, offset, commit on read) and produce messages to it (value, optional key and headers) from a connection tab. Kafka, and WebSockets that need custom headers or SSL settings, run in the desktop app because browsers cannot do them. SSE connections take custom headers and a Last-Event-ID; Kafka supports SASL, SSL/mTLS and listing topics and consumer groups. gRPC and MQTT are not supported.
 - **📂 Collections & folders:** organize requests in collections and nested folders; auth can be set at collection and folder level and inherited.
 - **🔄 Environments & variables:** multiple environments (Local, Staging, Prod) plus global, collection and personal variables, usable as `{{variables}}` in URLs, headers and bodies; secret variables are encrypted at rest. A right-click popover shows which scope a variable resolves from and which values it overrides, and dynamic variables are supported.
 - **📜 Scripts & tests:** pre-request and test scripts with a Postman-compatible `pm` API (`pm.test`, `pm.expect`, `pm.sendRequest`, ...), run in a sandboxed Web Worker; request chaining with `setNextRequest`; a response visualizer tab.
 - **▶️ Collection runner & load tester:** run a collection for 1 to 1000 iterations with an optional delay between requests, feed it a CSV or JSON data file, stop it at any time and export the results as JSON, and fire a request repeatedly with set concurrency.
 - **📥 Import & export:** import Postman collections (v2.0 and v2.1), reqSpace's own collection format and Postman or reqSpace environments, OpenAPI 3 and Swagger 2 (JSON or YAML, as a file or pasted; security schemes become request auth and example bodies are generated), cURL commands, raw HTTP requests and WSDL (SOAP); export collections as Postman v2.1 (secret values are included only if you choose) and environments in Postman format. Not supported yet: importing Insomnia, HAR or Bruno files, and exporting OpenAPI.
 - **🔐 Request authentication:** Bearer (with a custom prefix), Basic, API key (in a header or the query string) and OAuth 2.0 per request, client TLS certificates (mutual TLS, per host or wildcard host, desktop app), an optional personal HTTP proxy (desktop app), a cookie manager and a request console. OAuth 2.0 here means an access token you paste: it is sent as `Authorization: Bearer <token>`, and reqSpace does not run the OAuth 2.0 token flow for you. NTLM is not supported. Per-request settings: follow redirects, verify SSL, timeout and encode URL.
-- **🗂️ Shared workspaces:** every user gets a personal workspace and can create more for a team. A workspace holds its own collections and environments; invite people by email or with expiring invite links (1 hour or 1 day, optionally single-use) as viewer, editor or owner, mark a workspace public (read-only for every user), and follow its activity feed. Duplicate a workspace, copy collections, requests and environments between workspaces, or fork a shared collection (or a share link) into your personal workspace with automatic sync of upstream changes. Roles can also be set on a single collection, and you cannot grant a role at or above your own unless you are the workspace owner or a super admin. Email invites stay pending until the invitee next signs in. Presence shows who has a request open. Admins can export and import a workspace as JSON.
+- **🗂️ Shared workspaces:** every user gets a personal workspace and can create more for a team. A workspace holds its own collections and environments; invite people by email or with expiring invite links (1 hour or 1 day, optionally single-use) as viewer, editor or owner, mark a workspace public (read-only for every user), and follow its activity feed. Duplicate a workspace, copy collections, requests and environments between workspaces, or fork a shared collection (or a share link) into your personal workspace with automatic sync of upstream changes. What each role can do is listed under *Workspace roles* below. An invite to an email address that has not joined yet stays pending until that person signs in. Presence shows who has a request open. Admins can export and import a workspace as JSON.
 - **🔗 Sharing:** public, revocable share links for collections, generated documentation per collection (secret values are masked until revealed), and request comments.
 - **🔑 Sign-in:** built-in local accounts, plus Google, GitHub, Microsoft (Entra ID) and any custom OAuth2/OIDC provider (Keycloak, Okta, Authentik, ...), configured in the admin UI without a restart.
 - **🤖 Access tokens for agents:** a signed-in user who is not a super admin creates an access token in Global Settings → Access tokens (confirming with the current password; an account that signs in only through SSO must have signed in within the last 10 minutes) (expires after 7, 30 or 90 days, creation is refused once the user has 20 active tokens; this is a check at creation, not a lock, so simultaneous requests can exceed it slightly). Send it as `Authorization: Bearer <token>` to the REST API and it acts as that user, with the permissions the user has at the time of each call. The value is shown once and only its SHA-256 is stored. Revoke it in the same tab; changing the password revokes that user's active tokens in a separate step right after the new password is saved (if that step fails the request errors and the tokens stay valid), signing out does not. A token cannot create or revoke tokens, sign out, change the password, or change the proxy, TLS and client certificate settings, and it never reads the stored proxy password. Access tokens do not apply to the desktop app's `--offline` mode, where every request is signed in as the local user and the header is ignored. Every endpoint the token can call is listed in the API docs: Swagger UI at `/api/docs/`, the OpenAPI 3.1 document at `/api/openapi.json` (sign-in or token required), generated from the routes and their request schemas, so it always matches the server. The API only reads and changes data (workspaces, collections, folders, requests, environments, history, ...); it never sends a saved request from the server: the agent sends it from its own machine, as the browser does.
@@ -52,7 +52,9 @@ reqSpace is a self-hosted, open-source alternative to Postman, Insomnia, Hoppsco
 
 ### Variables
 
-Scopes, narrowest wins: variables set by a script for the current run (`pm.variables`), then iteration data from a runner data file, then personal variables, then collection variables, then the active environment, then globals. Before you press Send, reqSpace checks for variables that do not resolve and lists them, and the editor hints variable names as you type.
+Scopes, narrowest wins: variables set by a script for the current run (`pm.variables`), then iteration data from a runner data file, then personal variables, then collection variables, then the active environment, then globals. When you press Send, reqSpace checks for variables that do not resolve and lists them in a **Missing Variables** dialog. If a missing variable is defined in an environment that is not active, the dialog offers to activate that environment and run; otherwise you give each variable a value and a scope (**Create & Run**), or choose **Run Anyway**. The editor hints variable names as you type.
+
+The active environment is chosen in the **Env** picker in the top bar, which has a search box, shows how many variables each environment has and ends with **Manage environments…**. On a phone the picker opens as a bottom sheet, like the other dialogs. A new environment becomes the active one when no environment is active.
 
 Dynamic variables (written `{{$name}}`): `$guid` and `$randomUUID` (a UUID), `$timestamp` (Unix seconds), `$isoTimestamp`, `$randomInt` (0 to 999), `$randomBoolean`, `$randomFirstName`, `$randomLastName`, `$randomEmail`, `$randomColor` (a hex color) and `$randomWord`.
 
@@ -66,7 +68,27 @@ A request is sent by the desktop app when you use it, otherwise by the browser e
 
 ### Browser extension
 
-The transport extension works in Chromium browsers (Chrome, Edge, Brave; Manifest V3) and lets the web app send requests without CORS limits, only to origins on its allowlist. Install it from your own server: click **How to install** on the banner in the app, or download `https://<your-server>/extension/reqspace-transport.zip`, extract it, open `chrome://extensions`, turn on Developer mode and choose Load unpacked. Your server's origin is added to the allowlist when you download it from there. The app checks `/extension/version.json` for updates. The extension signing key is read from `EXTENSION_KEY_PATH` (default `extension.pem` next to the SQLite file).
+The transport extension works in Chromium browsers (Chrome, Edge, Brave; Manifest V3) and lets the web app send requests without CORS limits, only to origins on its allowlist. Install it from your own server: click **Get app** in the top bar, or **How to install** on the banner that appears after a request was really blocked by CORS (there is no banner before that), or download `https://<your-server>/extension/reqspace-transport.zip`, extract it, open `chrome://extensions`, turn on Developer mode and choose Load unpacked. Your server's origin is added to the allowlist when you download it from there; if the extension is already installed, click its icon on the reqSpace tab and press **Add** to allow the site. The app checks `/extension/version.json` for updates. The extension signing key is read from `EXTENSION_KEY_PATH` (default `extension.pem` next to the SQLite file).
+
+### Workspace roles
+
+Open **Share** next to the workspace name to invite people and see the members (**Share with people**); a collection's menu has **Public view link** for a read-only link that needs no sign-in. In the dialog, type an email address (suggestions show only people you already share a workspace with), pick a role and click **Invite**. The role picker describes each role: Viewer (send requests and comment), Editor (change requests, collections and environments), Owner (manage members and workspace settings). A member has one role for the whole workspace; to share only one collection, copy it to a separate workspace and invite people there.
+
+| Action | Viewer | Editor | Owner |
+|---|---|---|---|
+| Open collections, folders, requests and environments; send requests; own history | Yes | Yes | Yes |
+| See the values of secret variables | No | Yes | Yes |
+| Comment on a request, delete your own comment | Yes | Yes | Yes |
+| Delete other people's comments | No | Yes | Yes |
+| Export a collection, see the Activity tab, leave the workspace | Yes | Yes | Yes |
+| Fork a collection into your personal workspace | Yes | Yes | Yes |
+| Create, edit, move and delete collections, folders and requests; import | No | Yes | Yes |
+| Create, edit and delete environments and global variables | No | Yes | Yes |
+| Create a public view link (revoke: the link's creator or an owner) | No | Yes | Yes |
+| Invite and remove members, change roles, create invite links | No | No | Yes |
+| Rename, make public, duplicate or delete the workspace | No | No | Yes |
+
+A workspace always keeps at least one owner. In a public workspace every signed-in user who is not a member acts as a viewer. A super admin can do everything in every workspace. A personal workspace cannot be deleted.
 
 ### Admin dashboard
 
@@ -97,7 +119,7 @@ Super admins open the Admin Dashboard with tabs for Users, Workspaces, Logs, Err
 
 ### API and health check
 
-`GET /api/health` returns `{"status":"ok","dbType":"sqlite"}` (the database type is the one in use) and is meant for health checks. With an access token (see *Access tokens for agents* above): `curl -H "Authorization: Bearer $TOKEN" https://your-server/api/workspaces`.
+`GET /api/health` returns `{"status":"ok","dbType":"sqlite","uptime":12.3,"timestamp":"..."}` (the database type is the one in use) and is meant for health checks. With an access token (see *Access tokens for agents* above): `curl -H "Authorization: Bearer $TOKEN" https://your-server/api/workspaces`.
 
 ### Not supported (yet)
 
@@ -179,6 +201,16 @@ To keep it running under pm2: `pm2 start dist/index.js --name reqspace --cwd ser
 ### Open it from another machine
 
 Open the server by its address from another machine (`http://<server-ip>:3005`) and it works over plain HTTP, which is fine on a LAN or for testing. For production put it behind HTTPS (a reverse proxy such as Caddy, nginx or Traefik) and set **Admin → Settings → Server & Security → Trust proxy** to `1`. Complete the first-run setup before exposing the server.
+
+### Upgrading
+
+1. **Back up first.** Copy the SQLite file (or dump PostgreSQL/MySQL) while the server is stopped, or make a full-system export in Admin → Settings. Keep `JWT_SECRET` and `CERT_ENCRYPTION_KEY` with the backup.
+2. **Start the new version.** Docker: pull the newer tag and recreate the container with the same env file and volume. Node.js: `git pull && npm run setup`, then restart.
+3. **The database upgrades itself at startup.** The server runs the pending migrations before it accepts requests and logs `DB migrations up to date`. There is no separate migration command. For example, an older database that kept workspace members inside the `workspaces` table is moved to the `workspace_members` table on the first start of a newer version.
+
+Migrations only go forward: after an upgrade the database cannot be opened by the older version, so going back means restoring the backup. Full-system export files keep their format, and a file made by an older version still imports.
+
+**Several replicas (Kubernetes, pm2 cluster):** the migrations take a lock in the database, so only one replica runs them and the others wait. Old and new replicas share the database during a rolling update, and an old replica can fail once the new one has changed the schema. For a release that changes the schema, stop the old replicas first (scale to zero or use the `Recreate` strategy), then start the new version.
 
 ### Kubernetes
 
@@ -284,7 +316,7 @@ by every instance within about 30 seconds.
 
 | Setting | Default | Purpose |
 |---|---|---|
-| Session cookie `Secure` flag | Auto | Auto = secure in production only. *Never* is the opt-out for HTTP-only self-hosting (it also turns off HSTS / upgrade-insecure-requests) |
+| Session cookie `Secure` flag | Auto | Auto follows the request: the cookie is `Secure` when the request arrived over HTTPS (directly, or through a proxy that sends `X-Forwarded-Proto: https`) and not over plain HTTP, so sign-in works on both. HSTS and `upgrade-insecure-requests` are also sent only on HTTPS requests. *Always* forces `Secure`; *Never* turns it off |
 | Rate limiting on/off | On | Master switch for every limiter below |
 | Login / registration per IP | 15 per 15 min / 10 per hour | Brute-force and signup-abuse throttles |
 | Writes / reads per IP | 300 / 2000 per minute | General API ceilings |
@@ -325,7 +357,7 @@ The full list of environment variables, the stored runtime settings and where ea
 
 ## 🖥️ Desktop app (Electron)
 
-Desktop app guide (Windows and macOS): https://reqspace-docs.aidigitalservices.org/windows. Windows: download the latest installer from [Releases](https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Setup.exe).
+Desktop app guide (Windows and macOS): https://reqspace-docs.aidigitalservices.org/desktop. Windows: download the latest installer from [Releases](https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Setup.exe).
 The installer is not code-signed yet, so Windows SmartScreen may warn: click *More info → Run anyway*, or install from
 PowerShell, which skips the browser download warning:
 
@@ -392,8 +424,7 @@ shown with a Copy button.
 ### Setting it headlessly (no admin login needed)
 
 Steps 1-4 above assume an interactive admin session. Since this config lives
-in `system_config.auth.googleOAuth` (see *Runtime configuration stored in the
-database* above) rather than an env var, you can set it directly against the
+in `system_config.auth.googleOAuth` (see *Configuration & Databases* above) rather than an env var, you can set it directly against the
 database instead — useful for scripted/CI setup: read the row, JSON-merge in
 `{ enabled: true, clientId, clientSecret }`, write it back. Same effect as
 the admin form. Treat this like any other write to a production database —
