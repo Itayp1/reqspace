@@ -1,3 +1,4 @@
+import { loopbackServer } from './setupEnv';
 import request from 'supertest';
 import { app, _setDbStatusForTest } from '../index';
 import { SqlUser, SqlWorkspace, SqlEnvironment, SqlCollectionFork, initSqlModels } from '../db/sql-models';
@@ -10,6 +11,8 @@ import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
 import { syncForksOfCollection } from '../routes/forks';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
+
+const server = loopbackServer(app);
 
 describe('Smart Fork (collection fork + auto-sync)', () => {
   let user: any;
@@ -50,7 +53,7 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
   }
 
   async function doFork(collectionId: string, body: Record<string, any> = {}) {
-    const res = await request(app)
+    const res = await request(server)
       .post(`/api/collections/${collectionId}/fork`)
       .set('Cookie', `token=${token}`)
       .send({ targetWorkspaceId: wsB.id, ...body });
@@ -164,7 +167,7 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     const sharedWs = await SqlWorkspace.create({ name: 'Another Shared Workspace', ownerId: user.id });
     await writeWorkspaceMembers(sharedWs.id, [{ userId: user.id, role: 'owner' }]);
 
-    const res = await request(app)
+    const res = await request(server)
       .post(`/api/collections/${col._id}/fork`)
       .set('Cookie', `token=${token}`)
       .send({ targetWorkspaceId: sharedWs.id });
@@ -178,7 +181,7 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     const otherPersonalWs = await SqlWorkspace.create({ name: 'Other Personal Workspace', ownerId: otherUser.id, isPersonal: true });
     await writeWorkspaceMembers(otherPersonalWs.id, [{ userId: otherUser.id, role: 'owner' }]);
 
-    const res = await request(app)
+    const res = await request(server)
       .post(`/api/collections/${col._id}/fork`)
       .set('Cookie', `token=${token}`)
       .send({ targetWorkspaceId: otherPersonalWs.id });
@@ -189,7 +192,7 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
   it('refuses to fork a collection that already lives in a personal workspace', async () => {
     const personalCol = await CollectionRepository.create({ workspaceId: wsB.id, name: 'Already Personal', createdBy: user.id });
 
-    const res = await request(app)
+    const res = await request(server)
       .post(`/api/collections/${personalCol._id}/fork`)
       .set('Cookie', `token=${token}`)
       .send({ targetWorkspaceId: wsB.id });
@@ -243,12 +246,12 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     const { col } = await makeSourceCollection();
     const forkedColId = await doFork(col._id);
 
-    const delRes = await request(app)
+    const delRes = await request(server)
       .delete(`/api/collections/${forkedColId}/fork`)
       .set('Cookie', `token=${token}`);
     expect(delRes.status).toBe(200);
 
-    const statusRes = await request(app)
+    const statusRes = await request(server)
       .get(`/api/collections/${forkedColId}/fork-status`)
       .set('Cookie', `token=${token}`);
     expect(statusRes.body.isFork).toBe(false);
@@ -292,7 +295,7 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     const forkedColId = await doFork(col._id);
     const [forkedFolderA] = await FolderRepository.findByCollection(forkedColId);
 
-    const putRes = await request(app)
+    const putRes = await request(server)
       .put(`/api/folders/${folderA._id}`)
       .set('Cookie', `token=${token}`)
       .send({ testScript: 'pm.test("via route")' });

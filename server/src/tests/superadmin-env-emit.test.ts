@@ -1,3 +1,4 @@
+import { loopbackServer } from './setupEnv';
 import request from 'supertest';
 
 jest.mock('../socketUtils', () => ({
@@ -13,6 +14,8 @@ import { getJwtSecret } from '../utils/secrets';
 import { sign } from 'jsonwebtoken';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
+
+const server = loopbackServer(app);
 
 const emit = emitToWorkspace as unknown as jest.Mock;
 
@@ -68,7 +71,7 @@ describe('superadmin environment broadcasts', () => {
   });
 
   it('broadcasts environment:updated with the workspace id when a superadmin edits', async () => {
-    const res = await request(app)
+    const res = await request(server)
       .put(`/api/environments/${envId}`)
       .set('Cookie', `token=${adminToken}`)
       .send({ name: 'Renamed by admin' });
@@ -82,7 +85,7 @@ describe('superadmin environment broadcasts', () => {
   });
 
   it('broadcasts environment:deleted with the workspace id when a superadmin deletes', async () => {
-    const res = await request(app)
+    const res = await request(server)
       .delete(`/api/environments/${envId}`)
       .set('Cookie', `token=${adminToken}`);
 

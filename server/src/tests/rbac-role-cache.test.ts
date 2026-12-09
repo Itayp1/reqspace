@@ -1,3 +1,4 @@
+import { loopbackServer } from './setupEnv';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
 import { app, _setDbStatusForTest } from '../index';
@@ -10,6 +11,8 @@ import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { io } from '../index';
 import { workspaceRoleCache, superAdminCache } from '../utils/cache';
 import { redisState } from '../utils/redisAdapter';
+
+const server = loopbackServer(app);
 
 describe('workspace role cache invalidation', () => {
   let owner: any;
@@ -70,18 +73,18 @@ describe('workspace role cache invalidation', () => {
   });
 
   it('allows a collection rename immediately after a cached viewer is promoted to editor', async () => {
-    const cached = await request(app)
+    const cached = await request(server)
       .get(`/api/workspaces/${workspace.id}`)
       .set('Cookie', `token=${memberToken}`);
     expect(cached.status).toBe(200);
 
-    const promoted = await request(app)
+    const promoted = await request(server)
       .put(`/api/workspaces/${workspace.id}/members/${member.id}`)
       .set('Cookie', `token=${ownerToken}`)
       .send({ role: 'editor' });
     expect(promoted.status).toBe(200);
 
-    const renamed = await request(app)
+    const renamed = await request(server)
       .put(`/api/collections/${collection.id}`)
       .set('Cookie', `token=${memberToken}`)
       .send({ name: 'Renamed By Promoted Editor' });
@@ -90,17 +93,17 @@ describe('workspace role cache invalidation', () => {
   });
 
   it('denies workspace access immediately after a cached editor is removed', async () => {
-    const cached = await request(app)
+    const cached = await request(server)
       .get(`/api/workspaces/${workspace.id}`)
       .set('Cookie', `token=${memberToken}`);
     expect(cached.status).toBe(200);
 
-    const removed = await request(app)
+    const removed = await request(server)
       .delete(`/api/workspaces/${workspace.id}/members/${member.id}`)
       .set('Cookie', `token=${ownerToken}`);
     expect(removed.status).toBe(200);
 
-    const after = await request(app)
+    const after = await request(server)
       .get(`/api/workspaces/${workspace.id}`)
       .set('Cookie', `token=${memberToken}`);
     expect(after.status).toBe(403);
@@ -118,7 +121,7 @@ describe('workspace role cache invalidation', () => {
         { userId: owner.id, role: 'owner', joinedAt: new Date().toISOString() },
         { userId: member.id, role: 'editor', joinedAt: new Date().toISOString() },
       ]);
-      const res = await request(app)
+      const res = await request(server)
         .put(`/api/workspaces/${workspace.id}/members/${member.id}`)
         .set('Cookie', `token=${ownerToken}`)
         .send({ role: 'viewer' });

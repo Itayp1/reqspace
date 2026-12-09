@@ -1,8 +1,12 @@
+import http from 'http';
+import { loopbackServer } from './setupEnv';
 import request from 'supertest';
 import { app } from '../index';
 import express from 'express';
 import { SqlFpError } from '../db/sql-models';
 import { rateLimit } from '../middleware/rateLimit';
+
+const server = loopbackServer(app);
 
 jest.mock('../db/sql-models', () => {
   const actual = jest.requireActual('../db/sql-models');
@@ -42,7 +46,7 @@ describe('POST /api/errors', () => {
   beforeEach(() => create.mockClear());
 
   it('stores a client report and answers 204', async () => {
-    const res = await request(app)
+    const res = await request(server)
       .post('/api/errors')
       .set('X-Forwarded-For', nextIp())
       .set('User-Agent', 'jest-agent')
@@ -60,7 +64,7 @@ describe('POST /api/errors', () => {
   });
 
   it('accepts reports while the main DB is not initialised (no DB gate)', async () => {
-    const res = await request(app)
+    const res = await request(server)
       .post('/api/errors')
       .set('X-Forwarded-For', nextIp())
       .send({ kind: 'api', message: 'Network Error', status: 503 });
@@ -69,7 +73,7 @@ describe('POST /api/errors', () => {
   });
 
   it('rejects a body with an unknown kind', async () => {
-    const res = await request(app)
+    const res = await request(server)
       .post('/api/errors')
       .set('X-Forwarded-For', nextIp())
       .send({ kind: 'made-up', message: 'x' });
@@ -79,7 +83,7 @@ describe('POST /api/errors', () => {
   });
 
   it('rejects an unknown field so clients cannot set server-only columns', async () => {
-    const res = await request(app)
+    const res = await request(server)
       .post('/api/errors')
       .set('X-Forwarded-For', nextIp())
       .send({ kind: 'api', message: 'x', source: 'server' });
@@ -91,7 +95,7 @@ describe('POST /api/errors', () => {
     const ip = nextIp();
     let last = 0;
     for (let i = 0; i < 61; i++) {
-      const res = await request(app)
+      const res = await request(server)
         .post('/api/errors')
         .set('X-Forwarded-For', ip)
         .send({ kind: 'api', message: `burst ${i}` });
@@ -109,7 +113,11 @@ describe('rate limiter store', () => {
     return a;
   };
   let dbNo = 0; // a new URL per test = a new Redis config, so each test gets a fresh client
-  const hit = async (a: express.Express) => (await request(a).get('/')).status;
+  const hit = async (a: express.Express) => {
+    const s = http.createServer(a);
+    await new Promise<void>(resolve => s.listen(0, '127.0.0.1', resolve));
+    try { return (await request(s).get('/')).status; } finally { await new Promise(resolve => s.close(resolve)); }
+  };
 
   beforeEach(() => { instances.length = 0; delete process.env.REDIS_URL; });
   afterAll(() => { delete process.env.REDIS_URL; });
