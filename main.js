@@ -268,6 +268,10 @@ function createWindow() {
   }
 
   mainWindow.on('closed', () => { mainWindow = null; });
+  // A reload / navigation / renderer crash skips React's unmount cleanup, so close the live
+  // connections here; a Kafka consumer left running would auto-commit messages the page never shows.
+  mainWindow.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) void require('./electron/connections').closeAll(); });
+  mainWindow.webContents.on('render-process-gone', () => { void require('./electron/connections').closeAll(); });
 }
 
 // ── Database folder / offline mode (setup screen + File menu) ────────────────

@@ -203,7 +203,7 @@ export const ConnectionEditor: React.FC = () => {
         if (ev.partition !== undefined) {
           const hdr = Object.keys(ev.headers ?? {}).length ? ` headers=${JSON.stringify(ev.headers)}` : '';
           addMsg('received', `[p${ev.partition} #${ev.offset}]${ev.key !== null ? ` key=${ev.key}` : ''}${hdr} ${ev.value}`, { partition: ev.partition, offset: ev.offset });
-        } else addMsg('received', ev.value);
+        } else addMsg('received', ev.binary ? binaryToText(ev.binary) : ev.value);
       } else if (ev.type === 'error') addMsg('error', ev.error);
       else if (ev.type === 'closed') { setConnected(false); addMsg('info', 'WebSocket closed'); }
     });
