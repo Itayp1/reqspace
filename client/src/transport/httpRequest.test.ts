@@ -178,3 +178,38 @@ describe("the app's own server is refused (offline desktop)", () => {
     } finally { app.close(); other.close(); }
   });
 });
+
+describe('credentials on redirect', () => {
+  const { sendRequest } = httpRequest;
+  const http = require('http');
+  const listen = (h: any) => new Promise<any>((resolve) => { const s = http.createServer(h); s.listen(0, '127.0.0.1', () => resolve(s)); });
+  const headers = { Authorization: 'Bearer t', cookie: 'a=1', 'Proxy-Authorization': 'Basic x', 'X-Trace': '1' };
+
+  it('are dropped when the redirect leaves the host, and kept on the same host', async () => {
+    const seen: any[] = [];
+    const other = await listen((q: any, res: any) => { seen.push(q.headers); res.end(); });
+    const first = await listen((q: any, res: any) => {
+      if (q.url === '/same') { seen.push(q.headers); return res.end(); }
+      res.writeHead(307, { location: q.url === '/stay' ? '/same' : `http://127.0.0.1:${other.address().port}/` });
+      res.end();
+    });
+    const base = `http://127.0.0.1:${first.address().port}`;
+    try {
+      await sendRequest({ url: `${base}/stay`, headers });
+      await sendRequest({ url: `${base}/leave`, headers });
+      expect(seen[0]).toMatchObject({ authorization: 'Bearer t', cookie: 'a=1', 'proxy-authorization': 'Basic x' });
+      expect(seen[1]['x-trace']).toBe('1');
+      for (const h of ['authorization', 'cookie', 'proxy-authorization']) expect(seen[1]).not.toHaveProperty(h);
+    } finally { first.close(); other.close(); }
+  });
+
+  it('knows which redirects stay on the host (the client certificate follows the same rule)', () => {
+    const { sameHost } = httpRequest;
+    const same = (a: string, b: string) => sameHost(new URL(a), new URL(b));
+    expect(same('https://api.example.com/a', 'https://api.example.com/b')).toBe(true);
+    expect(same('http://api.example.com/', 'https://api.example.com/')).toBe(true); // upgrade to TLS
+    expect(same('https://api.example.com/', 'http://api.example.com/')).toBe(false); // downgrade: plaintext
+    expect(same('https://api.example.com/', 'https://evil.example.com/')).toBe(false);
+    expect(same('https://api.example.com/', 'https://api.example.com:8443/')).toBe(false);
+  });
+});

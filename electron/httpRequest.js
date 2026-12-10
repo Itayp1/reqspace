@@ -50,6 +50,13 @@ function isSameServer(url, origin) {
   return port(a) === port(b) && host(a) === host(b);
 }
 
+/** May a redirect from `from` to `to` keep the credentials? Same host and port, or the upgrade of http to https. */
+function sameHost(from, to) {
+  if (from.hostname !== to.hostname) return false;
+  if (from.protocol === to.protocol) return from.port === to.port;
+  return from.protocol === 'http:' && to.protocol === 'https:' && !from.port && !to.port;
+}
+
 function basicAuth(proxy) {
   return 'Basic ' + Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password || '')}`).toString('base64');
 }
@@ -211,6 +218,11 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
     res.resume();
     const next = { ...payload, url: new URL(res.headers.location, url).href };
     if (status === 303 || ((status === 301 || status === 302) && method === 'POST')) { next.method = 'GET'; next.body = undefined; }
+    if (!sameHost(url, new URL(next.url))) {
+      // Another host gets none of the first one's credentials; a certificate picked by hostname is looked up again.
+      next.headers = Object.fromEntries(Object.entries(payload.headers || {}).filter(([k]) => !/^(authorization|cookie|proxy-authorization)$/i.test(k)));
+      delete next.cert;
+    }
     return sendRequest(next, opts, _redirects + 1);
   }
 
@@ -257,4 +269,4 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   };
 }
 
-module.exports = { sendRequest, hostnameMatches, findClientCertificate, bypassProxy };
+module.exports = { sendRequest, hostnameMatches, findClientCertificate, bypassProxy, sameHost };
