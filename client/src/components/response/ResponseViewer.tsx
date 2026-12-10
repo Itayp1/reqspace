@@ -7,6 +7,7 @@ import { MAX_RESPONSE_BYTES } from '../../transport/browser';
 import { useRequestStore } from '../../store/requestStore';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore } from '../../store/settingsStore';
+import { useToastStore } from '../../store/toastStore';
 import type { CookieItem } from '../../store/cookieStore';
 import Editor from '../common/LazyEditor';
 import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info, FileCheck2, Bookmark, X, FlaskConical } from 'lucide-react';
@@ -44,6 +45,29 @@ const AUTO_DOWNLOAD_BYTES = 5 * 1024 * 1024;
 const autoDownloaded = new WeakSet<object>();
 // Responses saved under their request: the button says "Response saved" until the next Send brings a new response.
 const savedResponses = new WeakSet<object>();
+
+/** The text of describeNetworkError (UrlBar): "Could not reach <url>" or "Blocked by CORS: <url>", then paragraphs split by blank lines. */
+function NetworkErrorPanel({ body, canRetry }: { body: string; canRetry: boolean }) {
+  const [first, ...paragraphs] = body.split('\n\n');
+  const cors = first.startsWith('Blocked by CORS');
+  const url = first.replace(/^(Could not reach |Blocked by CORS: )/, '');
+  return (
+    <div data-testid="network-error" className="h-full overflow-auto p-4 text-sm text-text">
+      <div className="max-w-2xl flex flex-col gap-3">
+        <h3 className="text-lg font-semibold">{cors ? 'Blocked by CORS' : 'Could not reach the server'}</h3>
+        <div dir="ltr" className="font-mono text-xs bg-surface border border-border rounded px-2 py-1.5 [overflow-wrap:anywhere]">{url}</div>
+        {paragraphs.map((p, i) => <p key={i} className={`whitespace-pre-line [overflow-wrap:anywhere] ${i === 0 ? 'font-semibold' : 'text-text-muted'}`}>{p}</p>)}
+        <div className="flex flex-wrap gap-2">
+          {/* The URL bar owns sending: press its Send button, so both behave the same. */}
+          {canRetry && <button type="button" data-testid="network-error-retry" onClick={() => document.querySelector<HTMLElement>('[data-testid="request-send-btn"]')?.click()}
+            className="px-4 py-1.5 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium pointer-coarse:min-h-11">Try again</button>}
+          <button type="button" data-testid="network-error-copy" onClick={() => { void navigator.clipboard.writeText(body); useToastStore.getState().addToast('success', 'Error details copied'); }}
+            className="px-4 py-1.5 rounded-md border border-border hover:bg-hover pointer-coarse:min-h-11">Copy details</button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /**
  * The response pane. With `snapshot`, it shows a saved response read-only (no save, no sample);
@@ -159,6 +183,9 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   };
 
+  // The request never got an answer: the body is our own explanation (UrlBar describeNetworkError), shown as text, not code.
+  const networkError = !sample && status === 0 && statusText === 'Network Error';
+
   const contentType = (headers?.['content-type'] || headers?.['Content-Type'] || '').toLowerCase();
   const isHtml = contentType.includes('html') || (body && !activeResponse?.isBase64 && body.trim().startsWith('<!DOCTYPE html>'));
   const isJson = contentType.includes('json') || (body && !activeResponse?.isBase64 && (body.trim().startsWith('{') || body.trim().startsWith('[')));
@@ -251,13 +278,13 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     return body;
   }, [body, bodyMode, isJson, isXml, jsonFilter, format, isLargeResponse]);
 
-  const canValidate = !!link && !!activeResponse && !oversized && !isLargeResponse;
+  const canValidate = !!link && !!activeResponse && !networkError && !oversized && !isLargeResponse;
   const validate = (source: 'button' | 'shortcut' | 'silent' = 'button') => {
     if (!canValidate || !activeResponse) return;
     void runResponseValidation({ key: vKey, body: activeResponse.body, status: activeResponse.status, contentType, isBase64: activeResponse.isBase64, schema: link! },
       source === 'silent' ? { silent: true } : { source });
   };
-  const canSnapshot = !snapshot && canEdit && !!activeRequest?._id && !!activeResponse && !oversized && !isNotSavedToHistory && activeRequest?.tabType !== 'connection';
+  const canSnapshot = !snapshot && canEdit && !!activeRequest?._id && !!activeResponse && !networkError && !oversized && !isNotSavedToHistory && activeRequest?.tabType !== 'connection';
   const isSaved = !!activeResponse && savedResponses.has(activeResponse);
   // The Saved responses tab: on a stored request (not a saved response shown read-only, not a WebSocket tab).
   const savedFor = !snapshot && activeRequest?._id && (activeRequest.tabType ?? 'request') === 'request' ? activeRequest._id : null;
@@ -381,7 +408,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             </span>
           ) : (
             <span data-testid="response-status" className={`inline-flex items-center rounded-md px-2 h-6 font-semibold tabular-nums ${getStatusColor(status || 0)}`}>
-              {status} {statusText}
+              {networkError ? statusText : <>{status} {statusText}</>}
             </span>
           )}
           {chip && (
@@ -408,10 +435,10 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               From history
             </span>
           )}
-          <span data-testid="response-meta" className="text-text-muted tabular-nums">
+          {!networkError && <span data-testid="response-meta" className="text-text-muted tabular-nums">
             {sample ? '—' : <>{responseTime}&nbsp;ms</>} · {oversized && !oversized.sizeKnown ? `over ${formatSize(MAX_RESPONSE_BYTES)}` : formatSize(size || 0)}
-          </span>
-          {!oversized && <button
+          </span>}
+          {!oversized && !networkError && <button
             onClick={handleDownload}
             className="flex items-center justify-center text-text-muted hover:text-text ml-2 py-1 rounded pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8"
             title="Download response"
@@ -442,7 +469,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         </div>
       )}
 
-      {activeTab === 'body' && !isLargeResponse && (
+      {activeTab === 'body' && !isLargeResponse && !networkError && (
         <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border p-1.5 text-xs">
           <div className="flex space-x-1">
             {(['pretty', 'raw', 'preview'] as BodyMode[]).map((mode) => (
@@ -577,7 +604,9 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                 </div>
               </div>
             ) : null}
-            {oversized || isLargeResponse ? null : isImage ? (
+            {oversized || isLargeResponse ? null : networkError ? (
+              <NetworkErrorPanel body={body || ''} canRetry={!snapshot} />
+            ) : isImage ? (
               <div className="w-full h-full flex items-center justify-center bg-surface p-4">
                 <img src={`data:${contentType};base64,${activeResponse?.body}`} alt="Response" className="max-w-full max-h-full object-contain shadow-lg" />
               </div>
