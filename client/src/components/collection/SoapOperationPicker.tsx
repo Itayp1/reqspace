@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { X, Search, Info } from 'lucide-react';
+import { X, Search, Info, FileUp, RotateCw, TriangleAlert } from 'lucide-react';
 import api from '../../api/axios';
 import { DialogPanel } from '../ui/Dialog';
 import { ModalOverlay } from '../common/ModalOverlay';
@@ -86,6 +86,9 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
   const [schemaId, setSchemaId] = useState<string | null>(schemas?.[0]?.id ?? null);
   const [ops, setOps] = useState<Ops | null>(null);
   const [missing, setMissing] = useState(false);
+  // UX P2-16: a load error that is not a 404 (the WSDL is still there): its own state, with Retry.
+  const [loadError, setLoadError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   const [q, setQ] = useState('');
   const [sel, setSel] = useState<string[]>([]);
   const [target, setTarget] = useState<string>(folderId ?? 'auto');
@@ -103,11 +106,11 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
   useEffect(() => {
     if (!schemaId) return;
     let live = true;
-    setOps(null); setMissing(false); setSel([]);
+    setOps(null); setMissing(false); setLoadError(''); setSel([]);
     api.get(`/schemas/${schemaId}/operations`).then((r) => { if (live) setOps(r.data); })
-      .catch((e) => { if (live) { if (e?.response?.status === 404) setMissing(true); else { toast('error', e?.response?.data?.message || 'The operations could not be loaded'); setMissing(true); } } });
+      .catch((e) => { if (live) { if (e?.response?.status === 404) setMissing(true); else setLoadError(e?.response?.data?.message || e?.message || 'Network error'); } });
     return () => { live = false; };
-  }, [schemaId, toast]);
+  }, [schemaId, attempt]);
   useEffect(() => { searchRef.current?.focus(); }, [ops]);
 
   const groups = useMemo(() => {
@@ -118,6 +121,8 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
   }, [ops, q]);
   const allOps = useMemo(() => groups.flatMap((g) => g.ops.map((o) => ({ o, port: g.port.name }))), [groups]);
   const one = sel.length === 1 ? allOps.find((x) => x.o.key === sel[0]) : undefined;
+  // Selected rows the search hides are still created: the footer says so.
+  const hiddenSel = sel.filter((k) => !allOps.some((x) => x.o.key === k)).length;
   const dup = one ? existingCount(collectionId, one.o.key, one.port, target) : 0;
   const defName = one ? (dup ? `${one.o.name} (${dup + 1})` : one.o.name) : '';
   const folders = useMemo(() => folderPaths(collectionId), [collectionId]);
@@ -143,6 +148,8 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
       if (created.length === 1) {
         const r = created[0];
         useRequestStore.getState().setActiveRequest({ ...r, tabType: 'request', params: r.params || [], headers: r.headers || [], auth: r.auth || { type: 'none' }, body: r.body || { mode: 'none' } });
+        // The sample body is what to fill in: open on Body.
+        setTimeout(() => window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' })), 0);
       } else {
         const { revealState } = await import('./CollectionExplorer');
         // Open each target folder and the folders above it.
@@ -152,7 +159,10 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
           for (let guard = 0; f && guard < 50; guard++) { revealState.open.add(f); f = all.find((x) => x._id === f)?.parentFolderId; }
         }
         window.dispatchEvent(new CustomEvent('reveal-in-tree'));
-        toast('success', `Created ${created.length} requests`);
+        // Where they went: "in S / B" (one port), else the folder or the collection.
+        const ports = [...new Set(keys.map((k) => ops?.services.flatMap((sv) => sv.ports.filter((p) => p.operations.some((o) => o.key === k)).map((p) => `${sv.name} / ${p.name}`))[0] ?? ''))];
+        const where = target === 'auto' ? (ports.length === 1 ? ports[0] : `${ports.length} port folders`) : target === 'root' ? collectionName : folders.find((f) => f.id === target)?.path ?? collectionName;
+        toast('success', `Created ${created.length} requests in ${where}`);
       }
     } catch (e: any) {
       setBusy(false);
@@ -182,13 +192,13 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
         <div className="flex gap-2 px-4 py-2 border-b border-border">
           <div className="flex-1 flex items-center gap-1.5 border border-border rounded px-2 focus-within:border-primary bg-background">
             <Search size={14} className="text-text-muted" aria-hidden="true" />
-            <input ref={searchRef} type="search" data-testid="soap-op-search" aria-label="Search operations" placeholder="Search operations, elements, SOAPAction"
-              value={q} disabled={missing} onChange={(e) => setQ(e.target.value)}
+            <input ref={searchRef} type="search" data-testid="soap-op-search" aria-label="Search operations" placeholder="Search operations, elements, SOAPAction…"
+              value={q} disabled={missing || !!loadError} onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'ArrowDown') { e.preventDefault(); listRef.current?.querySelector<HTMLInputElement>('input[type=checkbox]')?.focus(); }
                 if (e.key === 'Enter' && sel.length) { e.preventDefault(); void createRequests(); }
               }}
-              className="flex-1 bg-transparent outline-none py-1.5 text-sm" />
+              className="flex-1 bg-transparent outline-none focus-visible:outline-none! py-1.5 text-sm" />
           </div>
           {(schemas?.length ?? 0) > 1 && (
             <select data-testid="soap-op-schema" aria-label="WSDL" value={schemaId ?? ''} onChange={(e) => setSchemaId(e.target.value)}
@@ -203,6 +213,16 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
               <Info size={18} aria-hidden="true" />
               <b className="text-text">The WSDL is no longer stored with this collection</b>
               Import it again to create SOAP requests from its operations.
+              <button type="button" data-testid="soap-op-import-wsdl" onClick={() => { close(); window.dispatchEvent(new CustomEvent('open-import', { detail: { tab: 'wsdl' } })); }}
+                className="mt-2 h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><FileUp size={14} aria-hidden="true" />Import WSDL…</button>
+            </div>
+          ) : loadError ? (
+            <div data-testid="soap-op-error" role="alert" className="flex flex-col items-center text-center gap-1.5 py-10 text-sm text-text-muted">
+              <TriangleAlert size={18} className="text-danger" aria-hidden="true" />
+              <b className="text-text">The operations could not be loaded</b>
+              {loadError}
+              <button type="button" data-testid="soap-op-retry" onClick={() => setAttempt((n) => n + 1)}
+                className="mt-2 h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><RotateCw size={14} aria-hidden="true" />Retry</button>
             </div>
           ) : !ops ? (
             <div aria-busy="true" aria-label="Loading operations" className="flex flex-col gap-2 p-2">
@@ -274,7 +294,7 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
           )}
         </div>
         <div className="flex items-center gap-2 px-4 py-3 border-t border-border">
-          <span className="flex-1 text-xs text-text-muted" aria-live="polite">{sel.length ? `${sel.length} selected` : 'Select one or more operations'}</span>
+          <span data-testid="soap-op-selected" className="flex-1 text-xs text-text-muted" aria-live="polite">{sel.length ? `${sel.length} selected${hiddenSel ? ` (${hiddenSel} hidden by the search)` : ''}` : 'Select one or more operations'}</span>
           <button type="button" data-testid="soap-op-cancel" onClick={close} className="px-3 py-1.5 rounded border border-border hover:bg-hover text-sm">Cancel</button>
           <button type="button" data-testid="soap-op-create" disabled={!sel.length || busy} onClick={() => void createRequests()}
             className="px-3 py-1.5 rounded bg-primary-strong text-white text-sm font-medium disabled:opacity-50">

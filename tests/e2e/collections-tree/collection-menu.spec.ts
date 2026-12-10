@@ -207,6 +207,67 @@ test('"New SOAP request…" is offered on a WSDL collection that was never expan
   await expect(page.getByTestId('context-menu-new-soap-request')).toHaveCount(0);
 });
 
+/** UX P2-16 + P3: picker load errors (Retry; a missing WSDL offers Import), the selection count, the toast, the Body tab. */
+test.describe('SOAP operation picker states', () => {
+// The 500 below is provoked on purpose.
+test.use({ allowFpErrors: [/status code 500/] });
+test('the SOAP operation picker: Retry on a load error, Import WSDL… when it is gone; hidden selections are said; Created N requests in S / B; a single request opens on Body', async ({ page }) => {
+  await registerUser(page, 'soappick');
+  const wsdl = `<?xml version="1.0"?><wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:q" targetNamespace="urn:q" name="Svc">
+  <wsdl:types><xs:schema targetNamespace="urn:q" elementFormDefault="qualified"><xs:element name="Ping" type="xs:int"/><xs:element name="Echo" type="xs:string"/></xs:schema></wsdl:types>
+  <wsdl:message name="In"><wsdl:part name="parameters" element="q:Ping"/></wsdl:message><wsdl:message name="EIn"><wsdl:part name="parameters" element="q:Echo"/></wsdl:message>
+  <wsdl:portType name="PT"><wsdl:operation name="Ping"><wsdl:input message="q:In"/></wsdl:operation><wsdl:operation name="Echo"><wsdl:input message="q:EIn"/></wsdl:operation></wsdl:portType>
+  <wsdl:binding name="B" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/><wsdl:operation name="Ping"><soap:operation soapAction="urn:q#Ping"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation><wsdl:operation name="Echo"><soap:operation soapAction="urn:q#Echo"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation></wsdl:binding>
+  <wsdl:service name="S"><wsdl:port name="B" binding="q:B"><soap:address location="http://example.test/q"/></wsdl:port></wsdl:service></wsdl:definitions>`;
+  const wsList = await (await page.request.get('/api/workspaces')).json();
+  const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+  expect((await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files: [{ id: 'f0', name: 's.wsdl', content: wsdl }] } })).ok()).toBeTruthy();
+  await page.reload();
+  const picker = page.getByTestId('soap-op-picker');
+  const openPicker = async () => { await page.getByTestId('node-Svc').click({ button: 'right' }); await page.getByTestId('context-menu-new-soap-request').click(); };
+  // A server error is not "the WSDL is gone": its own state, with Retry.
+  let fail = 500;
+  await page.route(/\/api\/schemas\/[^/]+\/operations$/, (route) => (fail ? route.fulfill({ status: fail, contentType: 'application/json', body: '{"message":"boom"}' }) : route.fallback()));
+  await openPicker();
+  await expect(picker.getByTestId('soap-op-error')).toContainText('could not be loaded');
+  await expect(picker.getByTestId('soap-op-schema-missing')).toHaveCount(0);
+  fail = 0;
+  await picker.getByTestId('soap-op-retry').click();
+  await expect(picker.getByTestId('soap-op-row')).toHaveCount(2);
+  await picker.getByTestId('soap-op-cancel').click();
+  // 404: the WSDL is gone; Import WSDL… opens the import on the WSDL tab.
+  fail = 404;
+  await openPicker();
+  await expect(picker.getByTestId('soap-op-schema-missing')).toBeVisible();
+  await picker.getByTestId('soap-op-import-wsdl').click();
+  await expect(picker).toHaveCount(0);
+  await expect(page.getByTestId('import-wsdl-text')).toBeVisible();
+  await page.keyboard.press('Escape');
+  fail = 0;
+  // A selection hidden by the search is still counted, and the footer says so.
+  await openPicker();
+  await expect(picker.getByTestId('soap-op-search')).toHaveAttribute('placeholder', /…$/);
+  // One focus ring (the field's border), not a second outline on the input inside it.
+  await picker.getByTestId('soap-op-search').focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(picker.getByTestId('soap-op-search')).toBeFocused();
+  expect(await picker.getByTestId('soap-op-search').evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('none');
+  await picker.locator('[data-op$="#Ping"] input').check();
+  await picker.getByTestId('soap-op-search').fill('Echo');
+  await expect(picker.getByTestId('soap-op-selected')).toHaveText('1 selected (1 hidden by the search)');
+  await picker.getByTestId('soap-op-search').fill('');
+  await picker.locator('[data-op$="#Echo"] input').check();
+  await picker.getByTestId('soap-op-create').click();
+  await expect(page.getByTestId('toast-success').filter({ hasText: 'Created 2 requests in S / B' })).toBeVisible();
+  // One request: it opens on the Body tab (the sample body is what to edit).
+  await openPicker();
+  await picker.locator('[data-op$="#Echo"] input').check();
+  await picker.getByTestId('soap-op-create').click();
+  await expect(page.getByTestId('req-tab-body')).toHaveAttribute('aria-selected', 'true');
+});
+});
+
 /** UX P1-4: on a phone the picker rows keep the operation name readable; the checkbox is a 24px target. */
 test('the SOAP operation picker shows full operation names at 375px', async ({ page }) => {
   await registerUser(page, 'soapphone');
