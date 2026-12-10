@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { cleanSettings } from './requestPayload';
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
-import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw } from '../validation/soap';
+import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, checkSoapResponse, prettyKeepsText, formatXml } from '../validation/soap';
 
 describe('cleanSettings', () => {
   it('saves connection passwords and tokens with the request', () => {
@@ -19,6 +19,60 @@ describe('cleanSettings keeps the WSDL link', () => {
   it('saves settings.schema with the request', () => {
     const out = cleanSettings({ settings: { schema: { id: 's1', operation: 'Port#Op' } } } as any) as any;
     expect(out.schema).toEqual({ id: 's1', operation: 'Port#Op' });
+  });
+  it('saves the per-request response validation override', () => {
+    expect((cleanSettings({ settings: { validateResponse: true } } as any) as any).validateResponse).toBe(true);
+    expect('validateResponse' in cleanSettings({ settings: {} } as any)).toBe(false);
+  });
+});
+
+describe('SOAP response check (RESP-VALIDATE)', () => {
+  const op = { soapVersion: '1.1' as const, name: 'GetQuote', outputElement: { ns: 'urn:q', local: 'GetQuoteResponse' }, outputBodyParts: 1, faults: [{ name: 'QuoteFault', element: { ns: 'urn:q', local: 'QuoteFault' } }] };
+  const env = (inner: string, ns = 'http://schemas.xmlsoap.org/soap/envelope/') => `<s:Envelope xmlns:s="${ns}" xmlns:q="urn:q"><s:Body>${inner}</s:Body></s:Envelope>`;
+  it('finds the output payload and warns on a wrong Content-Type', () => {
+    const r = checkSoapResponse(env('<q:GetQuoteResponse/>'), op, 200, 'application/json');
+    expect(r.fatal).toBe(false);
+    expect(r.payload?.local).toBe('GetQuoteResponse');
+    expect(r.issues).toEqual([expect.objectContaining({ severity: 'warning', code: 'header' })]);
+  });
+  it('a SOAP 1.2 envelope for a 1.1 operation is an envelope error', () => {
+    const r = checkSoapResponse(env('<q:GetQuoteResponse/>', 'http://www.w3.org/2003/05/soap-envelope'), op, 200, 'text/xml');
+    expect(r.fatal).toBe(true);
+    expect(r.issues[0].code).toBe('envelope');
+  });
+  it('a wrong output element is an operation mismatch; two Body children are an error', () => {
+    expect(checkSoapResponse(env('<q:Other/>'), op, 200, 'text/xml').issues[0].code).toBe('operation-mismatch');
+    expect(checkSoapResponse(env('<q:GetQuoteResponse/><q:X/>'), op, 200, 'text/xml').issues[0].message).toMatch(/exactly one element/);
+  });
+  it('a Fault: declared detail is checked, structure is required, HTTP 200 is a warning', () => {
+    const ok = checkSoapResponse(env('<s:Fault><faultcode>s:Server</faultcode><faultstring>x</faultstring><detail><q:QuoteFault/></detail></s:Fault>'), op, 500, 'text/xml');
+    expect(ok.fault).toEqual({ name: 'QuoteFault' });
+    expect(ok.payload?.local).toBe('QuoteFault');
+    expect(ok.issues).toEqual([]);
+    const bad = checkSoapResponse(env('<s:Fault><faultstring>x</faultstring></s:Fault>'), op, 200, 'text/xml');
+    expect(bad.issues.map((i) => i.code)).toEqual(['fault', 'fault']);
+    expect(bad.issues[0].message).toMatch(/no faultcode/);
+    expect(bad.issues[1].severity).toBe('warning');
+    const und = checkSoapResponse(env('<s:Fault><faultcode>a</faultcode><faultstring>x</faultstring><detail><q:Nope/></detail></s:Fault>'), op, 500, 'text/xml');
+    expect(und.issues[0]).toEqual(expect.objectContaining({ code: 'undeclared-fault', severity: 'warning' }));
+  });
+  it('one-way: an empty response is a note; an empty body for an output is an error; 500 without Fault is a note', () => {
+    expect(checkSoapResponse('', { ...op, oneWay: true, outputElement: null }, 202, '').issues[0]).toEqual(expect.objectContaining({ severity: 'info', code: 'one-way' }));
+    expect(checkSoapResponse('', op, 200, '').issues[0].severity).toBe('error');
+    expect(checkSoapResponse(env('<q:GetQuoteResponse/>'), op, 500, 'text/xml').issues[0]).toEqual(expect.objectContaining({ severity: 'info' }));
+  });
+});
+
+describe('Pretty view lines (prettyKeepsText)', () => {
+  it('is true when formatting only moved whitespace between tags', () => {
+    const raw = '<a xmlns="urn:x"><b>1</b><c d="2">t</c></a>';
+    expect(prettyKeepsText(raw, formatXml(raw))).toBe(true);
+  });
+  it('is false when formatting changed a text value (one spread over lines) or the XML does not parse', () => {
+    const raw = '<a><b>line one\n      line two</b></a>';
+    expect(formatXml(raw)).not.toBe(raw);
+    expect(prettyKeepsText(raw, formatXml(raw))).toBe(false);
+    expect(prettyKeepsText('<a>', '<a>')).toBe(false);
   });
 });
 

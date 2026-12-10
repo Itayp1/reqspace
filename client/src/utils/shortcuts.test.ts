@@ -22,4 +22,15 @@ describe('shortcuts', () => {
     expect(matchesShortcut(ev({ ctrlKey: true, shiftKey: true, key: 'k' }), 'ctrl+k')).toBe(false);
     expect(matchesShortcut(ev({ ctrlKey: true, shiftKey: true, key: 'p' }), 'ctrl+shift+p')).toBe(true);
   });
+  it('matches Alt+letter by key code (macOS Option composes another character)', () => {
+    expect(matchesShortcut(ev({ altKey: true, shiftKey: true, key: '‰', code: 'KeyR' }), 'alt+shift+r')).toBe(true);
+    expect(matchesShortcut(ev({ altKey: true, shiftKey: true, key: 'Í', code: 'KeyS' }), 'alt+shift+s')).toBe(true);
+    expect(matchesShortcut(ev({ altKey: true, shiftKey: true, key: '‰', code: 'KeyR' }), 'alt+shift+s')).toBe(false);
+    expect(matchesShortcut(ev({ ctrlKey: true, key: 'x', code: 'KeyR' }), 'ctrl+r')).toBe(false); // no Alt: the key decides
+  });
+  it('the response shortcuts are free by default', () => {
+    expect(validateShortcut('alt+shift+r', 'validateResponse', {})).toBeNull();
+    expect(validateShortcut('alt+shift+s', 'saveSnapshot', {})).toBeNull();
+    expect(validateShortcut('alt+shift+r', 'saveSnapshot', {})).toMatch(/already used/);
+  });
 });
