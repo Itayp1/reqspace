@@ -68,6 +68,8 @@ export const updateSettingsSchema = z.object({
   sendCookies: z.boolean().optional(),
   // Validate responses of WSDL-linked requests after every send (a request can override it).
   validateResponses: z.boolean().optional(),
+  // Most request tabs open at once; opening one more asks which to close (TABS-LIMIT).
+  maxOpenTabs: z.number().int().min(5).max(50).optional(),
   shortcuts: z.record(z.string(), z.string().max(64)).optional(),
   // Sidebar collection order per workspace id.
   collectionSort: z.record(z.string().max(36), z.enum(['manual', 'created', 'updated', 'name'])).optional(),

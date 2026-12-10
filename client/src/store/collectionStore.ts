@@ -745,7 +745,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       headers: res.data.headers || [],
       auth: res.data.auth || { type: 'none' },
       body: res.data.body || { mode: 'none' },
-    });
+    }, { createdNote: `Request created in ${get().collections.find(c => c._id === collectionId)?.name ?? 'the collection'} - not opened (tab limit)` });
     return res.data;
   },
 

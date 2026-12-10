@@ -5,7 +5,8 @@ import { ModalOverlay } from './ModalOverlay';
 import { X, Trash2, Plus } from 'lucide-react';
 import { FilePicker } from './FilePicker';
 import { MySharedLinksTab } from '../workspace/MySharedLinksTab';
-import { useSettingsStore, isValidProxyUrl } from '../../store/settingsStore';
+import { useSettingsStore, isValidProxyUrl, getMaxOpenTabs, DEFAULT_MAX_OPEN_TABS } from '../../store/settingsStore';
+import { useRequestStore } from '../../store/requestStore';
 import { isExtensionInstalled } from '../../transport';
 import { DEFAULT_SHORTCUTS, validateShortcut, normalizeShortcut, formatShortcut } from '../../utils/shortcuts';
 import type { ShortcutName } from '../../utils/shortcuts';
@@ -19,7 +20,47 @@ import { useToastStore } from '../../store/toastStore';
 // controls the connection; a plain browser fetch() cannot (P3.3, P4.10).
 const isPureBrowser = () => !(window as any).electron && !isExtensionInstalled();
 
-const SHORTCUT_LABELS: Record<ShortcutName, string> = { search: 'Global search', save: 'Save request', send: 'Send request', validate: 'Validate against WSDL', validateResponse: 'Validate the response', saveSnapshot: 'Save response to request', objectToJson: 'Convert object to JSON' };
+const SHORTCUT_LABELS: Record<ShortcutName, string> = { search: 'Global search', save: 'Save request', send: 'Send request', validate: 'Validate against WSDL', validateResponse: 'Validate the response', saveSnapshot: 'Save response to request', objectToJson: 'Convert object to JSON', moveTabLeft: 'Move tab left', moveTabRight: 'Move tab right' };
+
+/** TABS-LIMIT: "Maximum open tabs" (5-50). Lowering it closes nothing; the next open asks. */
+function MaxOpenTabsField() {
+  const { settings, updateSettings } = useSettingsStore();
+  const saved = settings.maxOpenTabs ?? DEFAULT_MAX_OPEN_TABS;
+  const [draft, setDraft] = useState(String(saved));
+  useEffect(() => { setDraft(String(saved)); }, [saved]);
+  const openTabs = useRequestStore((s) => s.tabs.length);
+  const n = Number(draft);
+  const valid = /^\d+$/.test(draft.trim()) && n >= 5 && n <= 50;
+  const limit = getMaxOpenTabs();
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-6">
+        <div>
+          <label htmlFor="maxOpenTabs" className="text-sm font-medium block">Maximum open tabs</label>
+          <p className="text-xs text-text-muted">Opening one more tab asks you which tabs to close. Unsaved tabs are never closed without asking.</p>
+        </div>
+        <input
+          type="number" id="maxOpenTabs" data-testid="max-open-tabs-input" min={5} max={50} step={1}
+          aria-invalid={!valid}
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            const v = Number(e.target.value);
+            if (/^\d+$/.test(e.target.value.trim()) && v >= 5 && v <= 50 && v !== saved) updateSettings({ maxOpenTabs: v });
+          }}
+          onBlur={() => { if (!valid) setDraft(String(saved)); }}
+          className={`w-20 px-2 py-1 bg-background border rounded text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40 ${valid ? 'border-border' : 'border-danger'}`}
+        />
+      </div>
+      {!valid && <p role="alert" className="text-xs text-danger mt-1">Enter a whole number from 5 to 50.</p>}
+      {valid && openTabs > limit && (
+        <p data-testid="max-open-tabs-hint" className="text-xs text-warning mt-1">
+          You have {openTabs} tabs open. Nothing is closed now; the next tab you open will ask you to close {openTabs - limit + 1}.
+        </p>
+      )}
+    </div>
+  );
+}
 
 function ShortcutField({ name }: { name: ShortcutName }) {
   const { settings, updateSettings } = useSettingsStore();
@@ -309,6 +350,13 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
           </div>
 
           <div>
+            <h3 className="font-semibold mb-3">Tabs</h3>
+            <div className="bg-surface p-4 rounded border border-border">
+              <MaxOpenTabsField />
+            </div>
+          </div>
+
+          <div>
             <h3 className="font-semibold mb-3">Keyboard shortcuts</h3>
             <div className="space-y-3 bg-surface p-4 rounded border border-border">
               <ShortcutField name="search" />
@@ -318,6 +366,8 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <ShortcutField name="validateResponse" />
               <ShortcutField name="saveSnapshot" />
               <ShortcutField name="objectToJson" />
+              <ShortcutField name="moveTabLeft" />
+              <ShortcutField name="moveTabRight" />
               <div className="flex items-center justify-between pt-1">
                 <p className="text-xs text-text-muted">Click a shortcut and press the new keys. Browser-reserved keys and duplicates are rejected.</p>
                 <button

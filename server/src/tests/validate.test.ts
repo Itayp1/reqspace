@@ -20,6 +20,11 @@ it('keeps unknown keys through a passthrough schema (the route drops them)', () 
   expect(r.body.somethingElse).toBe(1);
 });
 
+it('TABS-LIMIT: maxOpenTabs is a whole number from 5 to 50', () => {
+  for (const v of [5, 20, 50]) expect(run(updateSettingsSchema, { maxOpenTabs: v }).passed).toBe(true);
+  for (const v of [4, 51, 20.5, '20']) expect(run(updateSettingsSchema, { maxOpenTabs: v }).status).toBe(400);
+});
+
 it('forces every other object schema to be strict', () => {
   expect(run(changePasswordSchema, { newPassword: 'long-enough-1', extra: 1 }).status).toBe(400);
 });
