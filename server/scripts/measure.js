@@ -44,6 +44,32 @@ async function measure() {
   const history = await SqlHistory.findAll({ where: { workspaceId: wsId }, limit: 50, order: [['createdAt', 'DESC']] });
   console.log(`List history: ${Date.now() - startHistory}ms, ${queryCount} queries`);
 
+  // --files-mb: reading, copying and collecting the attached files seeded by seed-scale --files-mb.
+  const filesMb = Number((process.argv.find(a => a.startsWith('--files-mb=')) || '').split('=')[1] || process.argv[process.argv.indexOf('--files-mb') + 1] || 0);
+  if (process.argv.some(a => a.startsWith('--files-mb')) && filesMb > 0) {
+    process.env.FILES_MAX_WORKSPACE_MB = String(Number(process.env.FILES_MAX_WORKSPACE_MB) || filesMb * 4);
+    const { FileRepository } = require('../src/repositories/FileRepository');
+    const { SqlFileBlob } = require('../src/db/sql-models');
+    const blobs = await SqlFileBlob.findAll({ raw: true });
+    const source = blobs[0]?.workspaceId;
+    if (!source) console.log('No attached files: run seed-scale --files-mb first.');
+    else {
+      const mine = blobs.filter(b => b.workspaceId === source);
+      let start = Date.now(), bytes = 0;
+      for (const b of mine) bytes += (await FileRepository.get(source, b.sha256)).data.length;
+      console.log(`Read ${mine.length} files (${(bytes / 1048576).toFixed(1)} MB): ${Date.now() - start}ms`);
+      const target = await SqlWorkspace.create({ name: 'files benchmark copy', ownerId: user.id });
+      start = Date.now();
+      await FileRepository.carry(source, target.id, mine.map(b => b.sha256));
+      console.log(`Copy to another workspace: ${Date.now() - start}ms`);
+      start = Date.now();
+      await FileRepository.deleteByWorkspace(target.id);
+      await target.destroy();
+      await FileRepository.checkpoint();
+      console.log(`Delete the copy: ${Date.now() - start}ms, peak RSS ${(process.resourceUsage().maxRSS / 1024).toFixed(0)} MB`);
+    }
+  }
+
   process.exit(0);
 }
 

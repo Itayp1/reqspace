@@ -47,6 +47,7 @@ import { createHash } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { Op } from 'sequelize';
 import { noteRouteError, recordHandledError } from '../utils/errorReporter';
+import { FileRepository } from '../repositories/FileRepository';
 
 const router = Router();
 router.use(authenticate);
@@ -257,7 +258,7 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
         params: sr.params || [],
         headers: sr.headers || [],
         auth: sr.auth || { type: 'none' },
-        body: sr.body || { mode: 'none' },
+        body: await FileRepository.carryBody(sourceCol.workspaceId, targetWorkspaceId, sr.body || { mode: 'none' }),
         preRequestScript: sr.preRequestScript || '',
         testScript: sr.testScript || '',
         description: sr.description || '',
@@ -581,7 +582,7 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
             params: sr.params || [],
             headers: sr.headers || [],
             auth: sr.auth || { type: 'none' },
-            body: sr.body || { mode: 'none' },
+            body: await FileRepository.carryBody(sourceCol.workspaceId, forkedCol.workspaceId, sr.body || { mode: 'none' }),
             preRequestScript: sr.preRequestScript || '',
             testScript: sr.testScript || '',
             description: sr.description || '',
@@ -607,7 +608,7 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
               params: sr.params || [],
               headers: sr.headers || [],
               auth: sr.auth || { type: 'none' },
-              body: sr.body || { mode: 'none' },
+              body: await FileRepository.carryBody(sourceCol.workspaceId, forkedCol.workspaceId, sr.body || { mode: 'none' }),
               preRequestScript: sr.preRequestScript || '',
               testScript: sr.testScript || '',
               description: sr.description || '',

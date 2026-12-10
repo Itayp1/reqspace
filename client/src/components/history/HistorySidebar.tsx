@@ -18,12 +18,16 @@ const PAGE_SIZE = 50;
 // nothing at all. Forcing every one of those into a raw editor put an
 // object into Monaco and turned a GET into a request with an empty body.
 const bodyFromSnapshot = (body: any) => {
+  // History keeps a file's name and size only, so it has to be picked again.
+  if (body && typeof body === 'object' && body._isBinary) {
+    return { mode: 'binary' as const, binary: { filename: String(body.filename ?? 'file'), size: body.size, contentType: body.contentType } };
+  }
   if (body && typeof body === 'object' && body._isFormData) {
     return {
       mode: 'form-data' as const,
       formData: (body.items || []).filter((i: any) => i && i.key).map((i: any) => (
         i.type === 'file'
-          ? { key: i.key, value: '', enabled: true, type: 'file' as const }
+          ? { key: i.key, value: String(i.filename ?? ''), size: i.size, enabled: true, type: 'file' as const }
           : { key: i.key, value: String(i.value ?? ''), enabled: true, type: 'text' as const }
       )),
     };

@@ -108,3 +108,53 @@ describe('browser form-data Content-Type (FORMDATA-NATIVE)', () => {
     expect(types[0]).toMatch(/^multipart\/form-data; boundary=/);
   });
 });
+
+describe('file bodies (FILE-ATTACH)', () => {
+  const { sendRequest } = httpRequest;
+  async function echo() {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const srv = require('http').createServer((q: any, res: any) => {
+      const chunks: any[] = [];
+      q.on('data', (c: any) => chunks.push(c));
+      q.on('end', () => { got.push({ headers: q.headers, body: Buffer.concat(chunks) }); res.end(); });
+    });
+    const got: any[] = [];
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    return { got, url: `http://127.0.0.1:${srv.address().port}/`, close: () => srv.close() };
+  }
+
+  it('browser: the Blob is the whole binary body', async () => {
+    const s = await echo();
+    await new BrowserTransport().send({ method: 'POST', url: s.url, headers: { 'Content-Type': 'text/csv' }, body: { _isBinary: true, blob: new Blob(['a,b']), filename: 'a.csv' } });
+    s.close();
+    expect(s.got[0].body.toString()).toBe('a,b');
+    expect(s.got[0].headers['content-type']).toBe('text/csv');
+  });
+
+  it('desktop: streams a picked file from its path, with an exact Content-Length, as binary and as a form-data part', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fs = require('fs'), path = require('path').join(require('os').tmpdir(), `reqspace-file-${Date.now()}`);
+    const data = Buffer.alloc(3 * 1024 * 1024, 7);
+    fs.writeFileSync(path, data);
+    const s = await echo();
+    try {
+      await sendRequest({ method: 'POST', url: s.url, headers: {}, body: { _isBinary: true, filePath: path } });
+      await sendRequest({ method: 'POST', url: s.url, headers: {}, body: { _isFormData: true, items: [{ type: 'file', key: 'f', filename: 'x.bin', filePath: path }] } });
+    } finally { s.close(); fs.unlinkSync(path); }
+    expect(s.got[0].body.equals(data)).toBe(true);
+    expect(s.got[0].headers['content-length']).toBe(String(data.length));
+    const form = await new Response(new Uint8Array(s.got[1].body), { headers: { 'content-type': s.got[1].headers['content-type'] } }).formData();
+    expect(Buffer.from(await (form.get('f') as File).arrayBuffer()).equals(data)).toBe(true);
+    expect(s.got[1].headers['content-length']).toBe(String(s.got[1].body.length));
+  });
+
+  it('desktop: a big binary response comes back as bytes, not as base64', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const srv = require('http').createServer((_q: any, res: any) => { res.setHeader('content-type', 'application/octet-stream'); res.end(Buffer.alloc(6 * 1024 * 1024, 1)); });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    const res = await sendRequest({ url: `http://127.0.0.1:${srv.address().port}/` }, {});
+    srv.close();
+    expect(res.body).toBe('');
+    expect(res.bytes.length).toBe(6 * 1024 * 1024);
+  });
+});

@@ -21,6 +21,7 @@ import { systemConfigCache } from '../utils/cache';
 import { likeAnyColumn, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
 import { isPrivateOrReservedHost, SsrfBlockedError } from '../utils/ssrf';
 import { Op, fn, col, literal } from 'sequelize';
+import { FileRepository, FileQuotaError, bodyHashes, withoutHashes, maxFileBytes, sha256Of } from '../repositories/FileRepository';
 import { OAUTH_PROVIDERS, OAUTH_HOST_FIELD, configKey, missingOAuthFields } from '../utils/oauthProviders';
 import { testRedis } from '../utils/redisAdapter';
 import { buildServerEnvironment } from '../utils/serverEnvironment';
@@ -568,7 +569,14 @@ router.get('/export/:workspaceId', async (req: AuthRequest, res: Response) => {
     });
   }
 
-  const dump = { workspace, collections, folders, requests, environments };
+  // Attached files travel once each, by sha256.
+  const files: Record<string, { contentType: string; data: string }> = {};
+  for (const hash of new Set(requests.flatMap((r: any) => bodyHashes(parseBody(r.body))))) {
+    const file = await FileRepository.get(workspaceId, hash);
+    if (file) files[hash] = { contentType: file.contentType, data: file.data.toString('base64') };
+  }
+
+  const dump = { workspace, collections, folders, requests, environments, files };
   await logAudit(req.user!._id as any, includeSecrets ? 'admin.export.secrets' : 'admin.export', { ip: req.ip, targetId: workspaceId as any });
   // The client triggers this via `window.location.href` (not fetch+blob) —
   // without Content-Disposition: attachment, the browser just navigates to
@@ -577,7 +585,11 @@ router.get('/export/:workspaceId', async (req: AuthRequest, res: Response) => {
   return res.json(dump);
 });
 
-router.post('/import/:workspaceId', validate(schemas.importDumpSchema), async (req: AuthRequest, res: Response) => {
+const parseBody = (body: unknown): any => { try { return typeof body === 'string' ? JSON.parse(body) : body; } catch { return null; } };
+
+// This route parses its own body (see index.ts): a dump with attached files is bigger than the API's usual limit.
+const dumpBody = express.json({ limit: process.env.SYSTEM_IMPORT_MAX_SIZE || '500mb' });
+router.post('/import/:workspaceId', dumpBody, validate(schemas.importDumpSchema), async (req: AuthRequest, res: Response) => {
   const workspaceId = req.params.workspaceId;
   const dump = req.body;
 
@@ -598,7 +610,19 @@ router.post('/import/:workspaceId', validate(schemas.importDumpSchema), async (r
   const uuidv4 = crypto.randomUUID;
 
   const idMap = new Map<string, string>();
-  
+
+  // Files first, each in its own short transaction: what cannot be stored (too big, over quota, damaged) leaves its row
+  // marked not saved, and the garbage collector removes anything a failed import leaves behind.
+  for (const [hash, file] of Object.entries<any>(dump.files ?? {})) {
+    const data = Buffer.from(String(file?.data ?? ''), 'base64');
+    if (data.length > maxFileBytes() || sha256Of(data) !== hash) continue;
+    await FileRepository.put(workspaceId, hash, data, String(file.contentType || 'application/octet-stream'), String(req.user!._id))
+      .catch((e) => { if (!(e instanceof FileQuotaError)) throw e; });
+  }
+  const wanted: string[] = (dump.requests ?? []).flatMap((r: any) => bodyHashes(parseBody(r.body)));
+  const stored = await FileRepository.existing(workspaceId, wanted);
+  const unsaved = new Set(wanted.filter((h) => !stored.has(h)));
+
   try {
    await SqlCollection.sequelize!.transaction(async (t) => {
     if (dump.collections) {
@@ -641,6 +665,13 @@ router.post('/import/:workspaceId', validate(schemas.importDumpSchema), async (r
           folderId: r.folderId ? (idMap.get(r.folderId) || r.folderId) : null
         };
       });
+      for (const r of mapped) {
+        const body = parseBody(r.body);
+        if (!bodyHashes(body).length) continue;
+        const kept = withoutHashes(body, unsaved);
+        r.body = JSON.stringify(kept);
+        await FileRepository.setRefs(workspaceId, 'request', r.id, kept, t);
+      }
       await SqlRequest.bulkCreate(mapped, { transaction: t });
     }
     

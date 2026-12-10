@@ -45,12 +45,48 @@ chrome.runtime.onConnect?.addListener((port) => {
   port.onMessage.addListener(function onFirst(message) {
     if (message.type !== 'SEND') return;
     port.onMessage.removeListener(onFirst);
-    handleRequest(message.payload, port.sender.origin, message.id, port)
+    (message.files ? receiveFiles(port, message.payload, message.files) : Promise.resolve())
+      .then(() => handleRequest(message.payload, port.sender.origin, message.id, port))
       .then((result) => { if (result) port.postMessage({ type: 'RESULT', response: result }); })
-      .catch((e) => port.postMessage({ type: 'RESULT', response: { error: e.message } }))
+      .catch((e) => { try { port.postMessage({ type: 'RESULT', response: { error: e.message } }); } catch (gone) { /* canceled: nobody left to tell */ } })
       .finally(() => { try { port.disconnect(); } catch (e) { /* page already left */ } });
   });
 });
+
+/**
+ * File bodies arrive in base64 chunks (port messages are JSON, capped at 64 MiB), each acked so the page
+ * side never has more than a few in flight. Every chunk becomes a Blob at once, so Chrome can page it out.
+ * A disconnect (cancel, or the tab closed) drops what arrived.
+ */
+function receiveFiles(port, payload, files) {
+  return new Promise((resolve, reject) => {
+    let parts = files.map(() => []);
+    const onMessage = (m) => {
+      if (m.type === 'FILE_CHUNK') {
+        parts[m.index].push(new Blob([fromBase64(m.data)]));
+        port.postMessage({ type: 'UPLOAD_ACK' });
+      } else if (m.type === 'FILE_END') {
+        port.onMessage.removeListener(onMessage);
+        const blobs = files.map((f, i) => new Blob(parts[i], { type: f.type }));
+        parts = null;
+        if (blobs.some((b, i) => b.size !== files[i].size)) return reject(new Error('The file did not arrive in full. Send again.'));
+        const attach = (p) => (p.fileIndex === undefined ? p : { ...p, blob: blobs[p.fileIndex] });
+        payload.body = payload.body._isBinary ? attach(payload.body) : { ...payload.body, items: payload.body.items.map(attach) };
+        resolve();
+      }
+    };
+    port.onMessage.addListener(onMessage);
+    port.onDisconnect.addListener(() => { parts = null; reject(new Error('canceled')); });
+  });
+}
+
+function fromBase64(b64) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(b64);
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
 
 /** Reads the response body and forwards it as base64 chunks, pausing while the page has not acked. */
 async function streamBody(res, port, controller) {
@@ -236,11 +272,13 @@ async function handleRequest(payload, origin, requestId, port) {
       if (body._isFormData) {
         const form = new FormData();
         for (const i of body.items) {
-          if (i.type === 'file') form.append(i.key, new Blob([Uint8Array.from(atob(i.content || ''), (c) => c.charCodeAt(0))]), i.filename);
+          if (i.type === 'file') form.append(i.key, i.blob, i.filename);
           else form.append(i.key, String(i.value ?? ''));
         }
         fetchHeaders.delete('content-type'); // fetch() sets it with the boundary
         init.body = form;
+      } else if (body._isBinary) {
+        init.body = body.blob;
       } else {
         init.body = body;
       }

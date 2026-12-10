@@ -5,6 +5,7 @@ import { useToastStore } from '../../store/toastStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import { toRequestPayload } from '../../utils/requestPayload';
+import { waitForUploads } from '../../store/fileStore';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { Button } from '../ui/Button';
 
@@ -121,6 +122,7 @@ export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
       }
       
       const { default: api } = await import('../../api/axios');
+      await waitForUploads();
       
       // Every request field, scripts included — Save As used to drop the
       // pre-request and test scripts, so they vanished on the next reload.

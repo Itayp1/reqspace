@@ -2,6 +2,7 @@ import { Op, type Transaction } from 'sequelize';
 import { v4 as uuidv4 } from 'uuid';
 import { SqlRequestSnapshot, SqlUser } from '../db/sql-models';
 import { SECRET_HEADER } from '../utils/fieldSecrets';
+import { FileRepository, bodyHashes, withoutHashes } from './FileRepository';
 
 /** A request snapshot ("Save to request"): the request as written plus the response it got. */
 
@@ -172,6 +173,13 @@ export const SnapshotRepository = {
       bodyTruncated: s.bodyTruncated, binary: s.binary, isSample: !!input.isSample, secretsIncluded: s.secretsIncluded,
       ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
     }, { transaction: opts.transaction });
+    // A saved response keeps its attached files alive; a hash this workspace does not hold is not kept.
+    if (bodyHashes(s.request.body).length) {
+      const have = await FileRepository.existing(where.workspaceId, bodyHashes(s.request.body), opts.transaction);
+      const body = withoutHashes(s.request.body, new Set(bodyHashes(s.request.body).filter((h) => !have.has(h))));
+      if (body !== s.request.body) await row.update({ request: JSON.stringify({ ...s.request, body }) }, { transaction: opts.transaction });
+      await FileRepository.setRefs(where.workspaceId, 'snapshot', row.id, body, opts.transaction);
+    }
     return record(row, await authorNames([where.createdBy]));
   },
 
@@ -215,7 +223,19 @@ export const SnapshotRepository = {
       }
       return { ...r, id: uuidv4(), ...to };
     });
+    // Attached files follow the copy to its workspace.
+    const withFiles: Array<{ id: string; body: any }> = [];
+    for (const c of copies) {
+      let request: any;
+      try { request = JSON.parse(c.request); } catch { continue; }
+      const from = rows[copies.indexOf(c)].workspaceId;
+      if (!bodyHashes(request.body).length) continue;
+      const body = await FileRepository.carryBody(from, to.workspaceId, request.body);
+      c.request = JSON.stringify({ ...request, body });
+      withFiles.push({ id: c.id, body });
+    }
     await SqlRequestSnapshot.bulkCreate(copies);
+    for (const f of withFiles) await FileRepository.setRefs(to.workspaceId, 'snapshot', f.id, f.body);
     const names = await authorNames(copies.map((c) => c.createdBy));
     return copies.map((c) => summary(c, names));
   },

@@ -2,6 +2,7 @@ import { test as base, chromium, expect, API_URL } from '../fixtures';
 import path from 'path';
 import http from 'node:http';
 import { statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { seedRequest } from '../requests/seed';
 
 const extensionPath = path.join(__dirname, '../../../extension');
@@ -234,3 +235,50 @@ test('a 6 MB response through the real extension is downloaded automatically', a
   }
 });
 
+
+/** Answers with the size and sha256 of what arrived (a form-data file part: of the part). */
+async function hashServer() {
+  const srv = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    let body = Buffer.concat(chunks);
+    const type = String(req.headers['content-type']);
+    if (type.startsWith('multipart/')) body = Buffer.from(await ((await new Response(body, { headers: { 'content-type': type } }).formData()).get('f') as File).arrayBuffer());
+    res.end(JSON.stringify({ size: body.length, sha256: createHash('sha256').update(body).digest('hex'), type }));
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${(srv.address() as any).port}/up`, close: () => { srv.closeAllConnections(); srv.close(); } };
+}
+
+test('[FILE-ATTACH] binary and form-data files of several chunks go through the real extension unchanged', async ({ page }) => {
+  test.setTimeout(120_000);
+  const srv = await hashServer();
+  const SIZE = 6 * 1024 * 1024 + 123; // over the 4-chunk upload window
+  const bytes = Buffer.alloc(SIZE);
+  for (let i = 0; i < SIZE; i += 4) bytes.writeUInt32LE((i * 2654435761) >>> 0, Math.min(i, SIZE - 4));
+  const expected = { size: SIZE, sha256: createHash('sha256').update(bytes).digest('hex') };
+  try {
+    await seedRequest(page, 'extfiles', srv.url);
+    await page.getByTestId('method-select').selectOption('POST');
+    await page.getByTestId('req-tab-body').click();
+    await page.getByTestId('body-mode-binary').click();
+    await page.getByTestId('body-binary-input').setInputFiles({ name: 'blob.bin', mimeType: 'application/octet-stream', buffer: bytes });
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.locator('.monaco-editor').last()).toContainText(expected.sha256, { timeout: 60_000 });
+
+    await page.getByTestId('body-mode-form-data').click();
+    await page.getByTestId('kv-key-0').fill('f');
+    await page.getByLabel('Type, row 1').selectOption('file');
+    await page.getByTestId('kv-file-0').setInputFiles({ name: 'part.bin', mimeType: 'application/octet-stream', buffer: bytes });
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.locator('.monaco-editor').last()).toContainText('multipart/form-data', { timeout: 60_000 });
+    await expect(page.locator('.monaco-editor').last()).toContainText(expected.sha256);
+
+    // An older installed extension cannot take files: the page says so instead of sending something else.
+    await page.evaluate(() => window.postMessage({ source: 'reqspace-extension', type: 'REQSPACE_PONG', version: '1.3.0' }, '*'));
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.locator('.monaco-editor').last()).toContainText('is too old to send files. Update it to 1.4.0 or newer');
+  } finally {
+    srv.close();
+  }
+});

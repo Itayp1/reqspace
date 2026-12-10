@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.4.0",
+    "changes": [
+      "Large files (200 MB and more) can be sent as a form-data field or as the whole body; they are passed to the extension in chunks.",
+      "form-data requests are sent as real multipart/form-data."
+    ]
+  },
+  {
     "version": "1.3.0",
     "changes": [
       "New reqSpace look: the cube logo, the app's colours and fonts, and a light theme that follows your browser.",

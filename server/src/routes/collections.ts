@@ -40,6 +40,7 @@ function syncForksAsync(collectionId: string) {
   })().catch((err) => recordHandledError('fork-sync', err, { route: `fork-sync:${collectionId}` }));
 }
 
+import { FileRepository, bodyHashes, withoutHashes } from '../repositories/FileRepository';
 const router = Router();
 type ItemKind = 'collection' | 'folder' | 'request';
 const ROLE_RANK: Record<UserRole, number> = { viewer: 1, editor: 2, owner: 3 };
@@ -407,7 +408,22 @@ router.post('/collections/:collectionId/requests', validate(schemas.createReques
   // The saved responses of the source come along only when the caller can read it.
   const snapshotSource = copySnapshotsFrom ? await readableRole(req, 'request', copySnapshotsFrom) : null;
   if (copySnapshotsFrom && !snapshotSource) return res.status(404).json({ message: 'Source request not found' });
-  const request = await RequestRepository.create({ name: name || 'New Request', method, url, params, headers, auth, body, settings, preRequestScript, testScript, description, folderId: folderId ?? null, collectionId: req.params.collectionId, order: order ?? defaultOrder, createdBy: String(req.user!._id), ...createdByOrigin(req) });
+  const targetWs = String((req as any).resolvedWorkspaceId);
+  let savedBody = body;
+  // Copy to workspace: the source request's attached files come along (over quota: the row stays, marked not saved).
+  if (copySnapshotsFrom && body) {
+    const source = await RequestRepository.findById(copySnapshotsFrom);
+    const sourceWs = source ? (await CollectionRepository.findById(source.collectionId))?.workspaceId : null;
+    if (sourceWs && String(sourceWs) !== targetWs) {
+      // Only files the source request really holds are carried; anything else is refused below.
+      const attached = await FileRepository.refHashes('request', copySnapshotsFrom);
+      const missing = await FileRepository.carry(String(sourceWs), targetWs, bodyHashes(body).filter((h) => attached.has(h)));
+      savedBody = withoutHashes(body, missing);
+    }
+  }
+  const fileError = savedBody && await FileRepository.checkBody(targetWs, savedBody);
+  if (fileError) return res.status(400).json({ message: fileError });
+  const request = await RequestRepository.create({ name: name || 'New Request', method, url, params, headers, auth, body: savedBody, settings, preRequestScript, testScript, description, folderId: folderId ?? null, collectionId: req.params.collectionId, order: order ?? defaultOrder, createdBy: String(req.user!._id), ...createdByOrigin(req) });
   if (snapshotSource) {
     const wsId = String((req as any).resolvedWorkspaceId);
     // Like a fork: a viewer of the source gets the secrets masked.
@@ -950,6 +966,11 @@ router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermissi
     const destFolderId = folderId !== undefined ? (folderId ?? null) : (collectionChanged ? null : current.folderId ?? null);
     if (collectionChanged) { patch.collectionId = destCollectionId; patch.folderId = destFolderId; }
     if (order === undefined) patch.order = await RequestRepository.countInCollection(destCollectionId, destFolderId);
+  }
+
+  if (patch.body) {
+    const fileError = await FileRepository.checkBody(String((req as any).resolvedWorkspaceId), patch.body);
+    if (fileError) return res.status(400).json({ message: fileError });
   }
 
   const locationOnly = Object.keys(patch).every(k => k === 'collectionId' || k === 'folderId' || k === 'order');

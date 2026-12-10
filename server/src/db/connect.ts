@@ -4,7 +4,7 @@ import type { Sequelize } from 'sequelize';
 import { Umzug, SequelizeStorage } from 'umzug';
 import { DbConfig } from './dbConfig';
 import { initSequelize } from './sequelize';
-import { initSqlModels, SqlWorkspaceMember } from './sql-models';
+import { initSqlModels, SqlWorkspaceMember, SqlFileBlobData } from './sql-models';
 import { dropWorkspaceMembersColumn } from './migrations/029-drop-workspace-members-json';
 
 const LOCK_TABLE = 'reqspace_migration_lock';
@@ -66,7 +66,7 @@ export async function connectDb(config: DbConfig): Promise<void> {
     // key once the table holds rows ("workspaceId must be unique"), i.e. on the second dev start. Models have no
     // foreign keys, so the order does not matter.
     const alter = process.env.NODE_ENV !== 'production';
-    for (const m of Object.values(sq.models)) await m.sync(alter && m !== SqlWorkspaceMember ? { alter: true } : {});
+    for (const m of Object.values(sq.models)) await m.sync(alter && m !== SqlWorkspaceMember && m !== SqlFileBlobData ? { alter: true } : {});
     console.log('✅ SQL tables synced');
 
     // Runs after sync(), not before: a brand-new table is created above already

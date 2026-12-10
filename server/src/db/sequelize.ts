@@ -36,7 +36,7 @@ export function initSequelize(config: DbConfig): Sequelize {
       if (isFile && !configured.has(conn)) {
         configured.add(conn);
         await new Promise<void>((resolve, reject) =>
-          conn.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;', (err: Error | null) => (err ? reject(err) : resolve())));
+          conn.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=67108864;', (err: Error | null) => (err ? reject(err) : resolve())));
       }
       return conn;
     };

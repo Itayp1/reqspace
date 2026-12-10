@@ -23,6 +23,8 @@ async function seed() {
       requests: { type: 'string', default: '1000' },
       users: { type: 'string', default: '10' },
       history: { type: 'string', default: '1000' },
+      // Attached files in the first workspace, this many MB in files of FILES_MAX_FILE_KB (raise it to benchmark big files).
+      'files-mb': { type: 'string', default: '0' },
     }
   });
 
@@ -126,6 +128,19 @@ async function seed() {
   }
 
   console.log('Done!');
+  const filesMb = Number(values['files-mb']);
+  if (filesMb > 0) {
+    process.env.FILES_MAX_WORKSPACE_MB = String(Number(process.env.FILES_MAX_WORKSPACE_MB) || filesMb * 2);
+    const crypto = require('crypto');
+    const { FileRepository, maxFileBytes, sha256Of } = require('../src/repositories/FileRepository');
+    const ws = await SqlWorkspace.findOne({ order: [['name', 'ASC']] });
+    console.log(`Inserting ${filesMb} MB of attached files into "${ws.name}"...`);
+    for (let left = filesMb * 1024 * 1024; left > 0; left -= maxFileBytes()) {
+      const data = crypto.randomBytes(Math.min(left, maxFileBytes()));
+      await FileRepository.put(ws.id, sha256Of(data), data, 'application/octet-stream', allUsers[0].id);
+    }
+  }
+
   process.exit(0);
 }
 

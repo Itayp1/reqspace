@@ -36,6 +36,7 @@ export class SqlWorkspace extends Model {
   declare ownerId: string;
   declare isPublic: boolean;
   declare isPersonal: boolean;
+  declare filesUsedBytes: number;
   declare createdAt: Date;
   declare updatedAt: Date;
 }
@@ -43,6 +44,10 @@ export class SqlWorkspace extends Model {
 // ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
 // COLLECTIONS
 // ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
+export class SqlFileBlob extends Model {}
+export class SqlFileBlobData extends Model {}
+export class SqlFileRef extends Model {}
+
 export class SqlCollection extends Model {
   declare id: string;
   declare workspaceId: string;
@@ -391,11 +396,35 @@ export function initSqlModels() {
     // createPersonalWorkspace) — the only valid fork *target*, per the fork
     // restriction in routes/forks.ts. Not user-editable.
     isPersonal: { type: DataTypes.BOOLEAN, defaultValue: false },
+    // Bytes of attached files (file_blobs) held by this workspace.
+    filesUsedBytes: { type: DataTypes.BIGINT, allowNull: false, defaultValue: 0 },
   }, { sequelize: sq, tableName: 'workspaces', timestamps: true, indexes: [
     { fields: ['ownerId'] },
     { name: 'idx_workspaces_is_public', fields: ['isPublic'] },
     { name: 'idx_workspaces_created_id', fields: ['createdAt', 'id'] },
   ] });
+
+  // Attached files: content-addressed per workspace, the bytes in their own table so metadata queries stay light.
+  SqlFileBlob.init({
+    id: { type: DataTypes.STRING(36), primaryKey: true },
+    workspaceId: { type: DataTypes.STRING(36), allowNull: false },
+    sha256: { type: DataTypes.STRING(64), allowNull: false },
+    sizeBytes: { type: DataTypes.INTEGER, allowNull: false },
+    contentType: { type: DataTypes.STRING(255), allowNull: false },
+    createdBy: { type: DataTypes.STRING(36), allowNull: false },
+    createdAt: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
+  }, { sequelize: sq, tableName: 'file_blobs', timestamps: false, indexes: [{ unique: true, fields: ['workspaceId', 'sha256'] }] });
+  SqlFileBlobData.init({
+    blobId: { type: DataTypes.STRING(36), primaryKey: true },
+    data: { type: DataTypes.BLOB('long'), allowNull: false },
+  }, { sequelize: sq, tableName: 'file_blob_data', timestamps: false });
+  SqlFileRef.init({
+    id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+    workspaceId: { type: DataTypes.STRING(36), allowNull: false },
+    sha256: { type: DataTypes.STRING(64), allowNull: false },
+    ownerType: { type: DataTypes.STRING(16), allowNull: false },
+    ownerId: { type: DataTypes.STRING(36), allowNull: false },
+  }, { sequelize: sq, tableName: 'file_refs', timestamps: false, indexes: [{ fields: ['ownerType', 'ownerId'] }, { fields: ['workspaceId', 'sha256'] }] });
 
   // No foreign keys on purpose: sync({ alter: true }) rebuilds SQLite tables and would cascade-delete these rows.
   SqlWorkspaceMember.init({

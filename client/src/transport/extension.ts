@@ -1,5 +1,11 @@
 import type { OversizedResponse, Transport, TransportRequest, TransportResponse } from './types';
-import { MAX_RESPONSE_BYTES } from './browser';
+import { MAX_RESPONSE_BYTES, bufferedBody } from './browser';
+
+/** The first extension version that takes file bodies (sent to it in chunks). */
+export const EXTENSION_FILES_VERSION = '1.4.0';
+
+const olderThan = (version: string, min: string) => version.localeCompare(min, undefined, { numeric: true }) < 0;
+const sendsFiles = (body: any) => !!body?._isBinary || !!body?._isFormData && body.items.some((i: any) => i.type === 'file');
 
 /** Thrown by ExtensionTransport when the extension is not installed/enabled. */
 export const EXTENSION_NOT_INSTALLED_ERROR = 'EXTENSION_NOT_INSTALLED';
@@ -33,12 +39,6 @@ const streams = new Map<string, BodyStream>();
 const ack = (id: string) => window.postMessage({ source: 'reqspace-client', type: 'REQSPACE_ACK', id }, '*');
 const cancel = (id: string) => window.postMessage({ source: 'reqspace-client', type: 'REQSPACE_CANCEL', id }, '*');
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000) as any);
-  return btoa(bin);
-}
-
 function startStream(id: string, head: any, resolve: (res: TransportResponse) => void) {
   const s: BodyStream = { head, chunks: [], total: 0, ended: false, capped: false, resolve, chain: Promise.resolve() };
   streams.set(id, s);
@@ -46,13 +46,9 @@ function startStream(id: string, head: any, resolve: (res: TransportResponse) =>
   if ((head.size || 0) > MAX_RESPONSE_BYTES) capStream(id, s);
 }
 
-function streamResponse(s: BodyStream, bytes: Uint8Array | null): TransportResponse {
+function streamBase(s: BodyStream) {
   const { head } = s;
-  const base = { status: head.status, statusText: head.statusText, headers: head.headers, isBase64: !!head.isBase64, responseTime: head.time ?? 0 };
-  if (!bytes) return { ...base, body: '', isBase64: false, size: head.size || s.total, oversized: s.oversized };
-  // UTF-16 text (BOM FF FE / FE FF) is decoded as such; everything else as UTF-8.
-  const label = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
-  return { ...base, body: head.isBase64 ? bytesToBase64(bytes) : new TextDecoder(label).decode(bytes), size: bytes.length };
+  return { status: head.status, statusText: head.statusText, headers: head.headers, responseTime: head.time ?? 0 };
 }
 
 function capStream(id: string, s: BodyStream) {
@@ -92,7 +88,7 @@ function capStream(id: string, s: BodyStream) {
     },
   };
   s.oversized = oversized;
-  s.resolve(streamResponse(s, null));
+  s.resolve({ ...streamBase(s), body: '', isBase64: false, size: s.head.size || s.total, oversized: s.oversized });
 }
 
 function onChunk(id: string, data: ArrayBuffer) {
@@ -117,11 +113,11 @@ function onEnd(id: string) {
   s.ended = true;
   if (s.sink) { s.chain.then(() => s.finish?.()); return; }
   if (s.capped) return; // finishes when the user saves
-  const all = new Uint8Array(s.total);
-  let offset = 0;
-  for (const c of s.chunks) { all.set(c, offset); offset += c.length; }
   streams.delete(id);
-  s.resolve(streamResponse(s, all));
+  const type = String(s.head.headers?.['content-type'] || '').toLowerCase();
+  const blob = new Blob(s.chunks as BlobPart[], { type });
+  s.chunks.length = 0;
+  void bufferedBody(blob, !!s.head.isBase64, type).then((received) => s.resolve({ ...streamBase(s), ...received }));
 }
 
 // Listen for messages from the extension's content script
@@ -198,6 +194,9 @@ export class ExtensionTransport implements Transport {
       const err = new Error('reqSpace extension is not installed or not enabled for this origin');
       (err as any).code = EXTENSION_NOT_INSTALLED_ERROR;
       throw err;
+    }
+    if (sendsFiles(req.body) && olderThan(extensionVersion!, EXTENSION_FILES_VERSION)) {
+      throw new Error(`The reqSpace extension ${extensionVersion} is too old to send files. Update it to ${EXTENSION_FILES_VERSION} or newer, then reload this page.`);
     }
 
     return new Promise((resolve, reject) => {

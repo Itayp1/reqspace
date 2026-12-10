@@ -1,11 +1,19 @@
-/** History keeps a file's name and size, never its bytes: a few MB of base64 would get the whole entry a 413. */
+/** History (and the Console) keep a file's name and size, never its bytes. */
 export function withoutFileContent(snapshot: Record<string, unknown>): Record<string, unknown> {
-  const body = snapshot.body as any;
-  if (!body?._isFormData) return snapshot;
+  const body = bodyWithoutFiles(snapshot.body);
+  return body === snapshot.body ? snapshot : { ...snapshot, body };
+}
+
+export function bodyWithoutFiles(body: any): any {
+  if (body?._isBinary) {
+    const { blob, ...rest } = body;
+    return { ...rest, size: blob?.size ?? body.size };
+  }
+  if (!body?._isFormData) return body;
   const items = body.items.map((item: any) => {
     if (item.type !== 'file') return item;
-    const { content, ...rest } = item;
-    return { ...rest, size: Math.floor(content.length * 3 / 4) - (content.match(/=*$/)![0].length) };
+    const { blob, ...rest } = item;
+    return { ...rest, size: blob?.size ?? item.size };
   });
-  return { ...snapshot, body: { ...body, items } };
+  return { ...body, items };
 }

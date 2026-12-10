@@ -170,7 +170,9 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     if (!activeResponse) return;
     
     let blob: Blob;
-    if (activeResponse.isBase64) {
+    if (activeResponse.blob) {
+      blob = activeResponse.blob;
+    } else if (activeResponse.isBase64) {
       const byteCharacters = atob(activeResponse.body);
       const byteNumbers = new Array(byteCharacters.length);
       for (let i = 0; i < byteCharacters.length; i++) {

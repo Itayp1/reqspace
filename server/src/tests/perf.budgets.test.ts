@@ -229,6 +229,52 @@ describe('TEST-6 Perf Budgets', () => {
     expect(queryCount).toBeLessThanOrEqual(8);
   });
 
+  it('stores, serves and saves attached files within budget (FILE-ATTACH)', async () => {
+    const { createHash } = await import('crypto');
+    const bytes = Buffer.from('{"not": "parsed", "bytes": "\u0000\u0001"}');
+    const sha = createHash('sha256').update(bytes).digest('hex');
+    const put = (ws: string, hash: string, data: Buffer) => request(server).put(`/api/workspaces/${ws}/files/${hash}`).set('Cookie', `token=${token}`)
+      .set('Content-Type', 'application/octet-stream').set('X-File-Type', 'application/json').send(data);
+
+    expect((await put(workspaceId, '0'.repeat(64), bytes)).status).toBe(400); // the hash is verified
+    expect((await put(workspaceId, sha, Buffer.alloc(1024 * 1024 + 1))).status).toBe(413);
+    queryCount = 0;
+    const stored = await put(workspaceId, sha, bytes);
+    expect(stored.status).toBe(200);
+    expect(stored.body).toMatchObject({ size: bytes.length, usedBytes: bytes.length });
+    expect(queryCount).toBeLessThanOrEqual(12);
+
+    queryCount = 0;
+    const got = await request(server).get(`/api/workspaces/${workspaceId}/files/${sha}`).set('Cookie', `token=${token}`).buffer(true).parse((r, done) => {
+      const chunks: Buffer[] = []; r.on('data', (c: Buffer) => chunks.push(c)); r.on('end', () => done(null, Buffer.concat(chunks)));
+    });
+    expect(got.status).toBe(200);
+    expect(Buffer.from(got.body).equals(bytes)).toBe(true);
+    expect(got.headers).toMatchObject({ etag: `"${sha}"`, 'content-disposition': 'attachment', 'x-content-type-options': 'nosniff', 'cache-control': 'private, immutable, max-age=31536000' });
+    expect(queryCount).toBeLessThanOrEqual(6);
+    expect((await request(server).get(`/api/workspaces/${workspaceId}/files/${sha}`).set('Cookie', `token=${token}`).set('If-None-Match', `"${sha}"`)).status).toBe(304);
+
+    const col = (await SqlCollection.findOne({ where: { workspaceId } }))!;
+    const save = (hash: string) => request(server).post(`/api/collections/${col.id}/requests`).set('Cookie', `token=${token}`)
+      .send({ name: 'upload', method: 'POST', url: 'https://x.test', body: { mode: 'binary', binary: { filename: 'a.json', size: bytes.length, sha256: hash } } });
+    expect((await save('1'.repeat(64))).status).toBe(400); // not stored in this workspace
+    const saved = await save(sha);
+    expect(saved.status).toBe(201);
+    expect(saved.body.body.binary.sha256).toBe(sha);
+
+    const copy = await request(server).post(`/api/workspaces/${workspaceId}/duplicate`).set('Cookie', `token=${token}`).send({ name: 'copy with files', includeCollections: true });
+    expect(copy.status).toBe(201);
+    expect((await request(server).get(`/api/workspaces/${copy.body._id}/files/${sha}`).set('Cookie', `token=${token}`)).status).toBe(200);
+
+    // The workspace export carries the files, and an import stores them again.
+    const dump = await request(server).get(`/api/admin/export/${copy.body._id}`).set('Cookie', `token=${token}`);
+    expect(dump.body.files[sha]).toMatchObject({ data: bytes.toString('base64') });
+    const target = await request(server).post('/api/workspaces').set('Cookie', `token=${token}`).send({ name: 'import target' });
+    const imported = await request(server).post(`/api/admin/import/${target.body._id}?mode=append`).set('Cookie', `token=${token}`).send(dump.body);
+    expect(imported.status).toBe(200);
+    expect((await request(server).get(`/api/workspaces/${target.body._id}/files/${sha}`).set('Cookie', `token=${token}`)).status).toBe(200);
+  });
+
   it('lists history within budget', async () => {
     const res = await request(server)
       .get(`/api/workspaces/${workspaceId}/history`)

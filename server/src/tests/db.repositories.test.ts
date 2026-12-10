@@ -41,6 +41,7 @@ import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
 import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
 import { CascadeRepository } from '../repositories/CascadeRepository';
+import { FileRepository, FileQuotaError, sha256Of } from '../repositories/FileRepository';
 import { SnapshotRepository, SNAPSHOT_MASK, MAX_SNAPSHOT_BODY_BYTES, type SnapshotInput } from '../repositories/SnapshotRepository';
 import { buildWsdlImport, VALIDATION_FORMAT } from '../utils/wsdlImport';
 import { generatedHash, keepValues, keepValuesDetail, keepHeaders, diffSchemas, reviewRequests, plannedByKey, generatedMark, plannedAsRequest } from '../utils/wsdlRefresh';
@@ -1636,5 +1637,82 @@ describe('migration 035 client session', () => {
     await mig.down({ context: qi });
     expect(((await qi.showIndex('requests')) as any[]).map((i) => i.name)).toContain('idx_requests_name_probe');
     await db.close();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FileRepository: attached files (form-data rows and binary bodies)
+// ─────────────────────────────────────────────────────────────────────────────
+describe('FileRepository (attached files)', () => {
+  const user = uuidv4();
+  const content = Buffer.from([0, 1, 2, 255, 254, 10, 13]);
+  const hash = sha256Of(content);
+  const bodyWith = (h: string) => ({ mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', filename: 'a.bin', size: content.length, sha256: h }] });
+  const newWs = async () => (await WorkspaceRepository.create({ name: 'files', ownerId: user, members: [{ userId: user, role: 'owner', joinedAt: new Date() }] } as any))._id;
+
+  it('stores a file once per workspace, keeps its bytes and counts them', async () => {
+    const ws = await newWs();
+    await FileRepository.put(ws, hash, content, 'application/x-test', user);
+    await FileRepository.put(ws, hash, content, 'application/x-test', user);
+    expect(await FileRepository.usedBytes(ws)).toBe(content.length);
+    expect((await FileRepository.get(ws, hash))!.data.equals(content)).toBe(true);
+    expect(await FileRepository.checkBody(ws, bodyWith(hash))).toBeNull();
+    expect(await FileRepository.checkBody(await newWs(), bodyWith(hash))).toMatch(/not stored in this workspace/);
+    expect(await FileRepository.checkBody(ws, { mode: 'form-data', formData: Array(6).fill(bodyWith(hash).formData[0]) })).toMatch(/up to 5 files/);
+  });
+
+  it('refuses a file over the workspace quota and leaves the counter alone', async () => {
+    const ws = await newWs();
+    process.env.FILES_MAX_WORKSPACE_MB = '1';
+    try {
+      const big = Buffer.alloc(700 * 1024, 1);
+      const other = Buffer.alloc(700 * 1024, 2);
+      await FileRepository.put(ws, sha256Of(big), big, 'a/b', user);
+      await expect(FileRepository.put(ws, sha256Of(other), other, 'a/b', user)).rejects.toBeInstanceOf(FileQuotaError);
+      expect(await FileRepository.usedBytes(ws)).toBe(big.length);
+      expect((await FileRepository.existing(ws, [sha256Of(other)])).size).toBe(0);
+    } finally { delete process.env.FILES_MAX_WORKSPACE_MB; }
+  });
+
+  it('keeps a file while a request or saved response uses it, and frees it after both are gone', async () => {
+    const ws = await newWs();
+    await FileRepository.put(ws, hash, content, 'a/b', user);
+    const col = await CollectionRepository.create({ name: 'c', workspaceId: ws, createdBy: user });
+    const req = await RequestRepository.create({ name: 'r', collectionId: col._id, createdBy: user, body: bodyWith(hash) });
+    const snap = await SnapshotRepository.create({ requestId: req._id, collectionId: col._id, workspaceId: ws, createdBy: user }, {
+      name: 's', request: { method: 'POST', url: 'http://x', body: bodyWith(hash) }, response: { status: 200, statusText: 'OK', headers: {}, body: '', responseTime: 1, size: 0 },
+    });
+    expect(snap.request.body.formData[0].sha256).toBe(hash);
+    const kept = async () => (await FileRepository.get(ws, hash)) !== null;
+    await FileRepository.collectGarbage(0);
+    expect(await kept()).toBe(true);
+    await RequestRepository.update(req._id, { body: { mode: 'none' } }, { origin: null });
+    await FileRepository.collectGarbage(0);
+    expect(await kept()).toBe(true); // the saved response still holds it
+    await SnapshotRepository.delete(snap._id);
+    await FileRepository.collectGarbage();
+    expect(await kept()).toBe(true); // inside the 24 h grace period
+    expect(await FileRepository.collectGarbage(0)).toBe(1);
+    expect(await FileRepository.usedBytes(ws)).toBe(0);
+    expect(await FileRepository.get(ws, hash)).toBeNull();
+  });
+
+  it('copies files to another workspace, marking what does not fit as not saved', async () => {
+    const from = await newWs(), to = await newWs();
+    await FileRepository.put(from, hash, content, 'a/b', user);
+    expect((await FileRepository.carryBody(from, to, bodyWith(hash))).formData[0].sha256).toBe(hash);
+    expect((await FileRepository.get(to, hash))!.data.equals(content)).toBe(true);
+    expect(await FileRepository.usedBytes(to)).toBe(content.length);
+
+    const full = await newWs();
+    process.env.FILES_MAX_WORKSPACE_MB = '0.000001';
+    try {
+      const copied = await FileRepository.carryBody(from, full, bodyWith(hash));
+      expect(copied.formData[0]).toMatchObject({ filename: 'a.bin', type: 'file' });
+      expect(copied.formData[0].sha256).toBeUndefined();
+      expect(await FileRepository.usedBytes(full)).toBe(0);
+    } finally { delete process.env.FILES_MAX_WORKSPACE_MB; }
+    await CascadeRepository.deleteWorkspaceTree(to);
+    expect(await FileRepository.get(to, hash)).toBeNull();
   });
 });

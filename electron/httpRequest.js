@@ -4,6 +4,10 @@
 const http = require('http');
 const https = require('https');
 const tls = require('tls');
+const fs = require('fs');
+const crypto = require('crypto');
+const { Readable } = require('stream');
+const { pipeline } = require('stream/promises');
 
 /** Does `pattern` match `hostname`? "*.example.com" matches subdomains only, never "example.com". */
 function hostnameMatches(pattern, hostname) {
@@ -57,6 +61,30 @@ function connectViaProxy(proxy, targetHost, targetPort, signal) {
     req.on('error', (e) => reject(e.name === 'AbortError' ? e : new Error(`Proxy error: ${e.message}`)));
     req.end();
   });
+}
+
+/** The bytes of a file part: a picked file is read from disk as it is sent (`filePath` comes from preload.js only). */
+async function fileBlob(part) {
+  return part.filePath ? fs.openAsBlob(part.filePath) : new Blob([part.bytes || new Uint8Array()]);
+}
+
+/** multipart/form-data as one Blob over the file blobs: its size is known up front and nothing is copied. Escaping matches the browser's. */
+async function multipart(items) {
+  const boundary = `----reqSpaceFormBoundary${crypto.randomBytes(12).toString('hex')}`;
+  const crlf = (s) => String(s ?? '').replace(/\r\n|\r|\n/g, '\r\n');
+  const name = (s) => crlf(s).replace(/\r/g, '%0D').replace(/\n/g, '%0A').replace(/"/g, '%22');
+  const parts = [];
+  for (const i of items) {
+    parts.push(`--${boundary}\r\nContent-Disposition: form-data; name="${name(i.key)}"`);
+    if (i.type === 'file') {
+      const type = String(i.contentType || 'application/octet-stream').replace(/[\r\n]/g, '');
+      parts.push(`; filename="${name(i.filename)}"\r\nContent-Type: ${type}\r\n\r\n`, await fileBlob(i), '\r\n');
+    } else {
+      parts.push(`\r\n\r\n${crlf(i.value)}\r\n`);
+    }
+  }
+  parts.push(`--${boundary}--\r\n`);
+  return { blob: new Blob(parts), contentType: `multipart/form-data; boundary=${boundary}` };
 }
 
 const canceled = () => Object.assign(new Error('Request was canceled by user.'), { name: 'AbortError', canceled: true });
@@ -137,22 +165,20 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   }
 
   let bodyBuf;
+  let bodyBlob; // files: streamed into the socket, not read into one buffer
   let b = payload.body;
   if (b != null && method !== 'GET' && method !== 'HEAD') {
     if (b._isFormData) {
-      // Node's own FormData encoder: same multipart bytes and escaping as the browser.
-      const form = new FormData();
-      for (const i of b.items) {
-        if (i.type === 'file') form.append(i.key, new Blob([Buffer.from(i.content || '', 'base64')]), i.filename);
-        else form.append(i.key, String(i.value ?? ''));
-      }
-      const encoded = new Response(form);
-      b = Buffer.from(await encoded.arrayBuffer());
+      const form = await multipart(b.items);
+      bodyBlob = form.blob;
       for (const k of Object.keys(headers)) if (/^content-(type|length)$/i.test(k)) delete headers[k];
-      headers['Content-Type'] = encoded.headers.get('content-type');
+      headers['Content-Type'] = form.contentType;
+    } else if (b._isBinary) {
+      bodyBlob = await fileBlob(b);
+    } else {
+      bodyBuf = Buffer.isBuffer(b) ? b : typeof b === 'string' ? Buffer.from(b) : b && b.base64 ? Buffer.from(b.base64, 'base64') : Buffer.from(JSON.stringify(b));
     }
-    bodyBuf = Buffer.isBuffer(b) ? b : typeof b === 'string' ? Buffer.from(b) : b && b.base64 ? Buffer.from(b.base64, 'base64') : Buffer.from(JSON.stringify(b));
-    if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-length')) headers['Content-Length'] = bodyBuf.length;
+    if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-length')) headers['Content-Length'] = bodyBlob ? bodyBlob.size : bodyBuf.length;
   }
 
   const res = await new Promise((resolve, reject) => {
@@ -161,6 +187,10 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
       req.setTimeout(payload.timeout, () => req.destroy(Object.assign(new Error(`Request timed out after ${payload.timeout}ms`), { code: 'ETIMEDOUT' })));
     }
     req.on('error', (e) => reject(e.name === 'AbortError' || e.code === 'ABORT_ERR' ? canceled() : e));
+    if (bodyBlob) {
+      pipeline(Readable.fromWeb(bodyBlob.stream()), req).catch((e) => reject(e.name === 'AbortError' || e.code === 'ABORT_ERR' ? canceled() : e));
+      return;
+    }
     if (bodyBuf) req.write(bodyBuf);
     req.end();
   });
@@ -206,9 +236,12 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   const ct = String(res.headers['content-type'] || '').toLowerCase();
   const isText = !ct || /^text\/|json|xml|javascript|x-www-form-urlencoded|html/.test(ct);
   const isBase64 = buf.length > 0 && !isText;
+  // A big body crosses the IPC boundary as bytes: the renderer does not decode what it only downloads.
+  const asBytes = buf.length > (isBase64 ? 5 : 25) * 1024 * 1024;
   return {
     status, statusText: res.statusMessage || '', headers: outHeaders,
-    body: isBase64 ? buf.toString('base64') : decodeText(buf, ct),
+    body: asBytes ? '' : isBase64 ? buf.toString('base64') : decodeText(buf, ct),
+    ...(asBytes ? { bytes: buf } : {}),
     isBase64, responseTime: Date.now() - start, size: buf.length,
   };
 }

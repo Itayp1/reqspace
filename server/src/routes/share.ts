@@ -92,7 +92,8 @@ function safeBody(body: any) {
   }
   if (body.rawLanguage) out.rawLanguage = body.rawLanguage;
   if (Array.isArray(body.urlencoded)) out.urlencoded = safeItems(body.urlencoded, SENSITIVE_QUERY_RE);
-  if (Array.isArray(body.formData)) out.formData = safeItems(body.formData, SENSITIVE_QUERY_RE);
+  // Attached file content never travels through a share link: only the row and the file name.
+  if (Array.isArray(body.formData)) out.formData = safeItems(body.formData.map(({ sha256: _s, content: _c, ...row }: any) => row), SENSITIVE_QUERY_RE);
   if (body.graphql && typeof body.graphql === 'object') out.graphql = { query: String(body.graphql.query ?? ''), variables: String(body.graphql.variables ?? '') };
   return out;
 }

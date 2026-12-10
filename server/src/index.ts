@@ -27,6 +27,8 @@ import shareRouter from './routes/share';
 import importExportRouter from './routes/importExport';
 import userProfileVariablesRouter from './routes/userProfileVariables';
 import forksRouter from './routes/forks';
+import filesRouter from './routes/files';
+import { FileRepository } from './repositories/FileRepository';
 import errorsRouter from './routes/errors';
 import { recordError, recordHandledError } from './utils/errorReporter';
 import { FpErrorRepository } from './repositories/FpErrorRepository';
@@ -283,7 +285,9 @@ app.use(compression());
 // Cap request bodies. 50mb made the process trivial to OOM (CR#8). Override via
 // MAX_BODY_SIZE if a deployment legitimately needs larger payloads.
 const MAX_BODY_SIZE = process.env.MAX_BODY_SIZE || '5mb';
-app.use(express.json({ limit: MAX_BODY_SIZE }));
+const jsonBody = express.json({ limit: MAX_BODY_SIZE });
+// A workspace dump carries its attached files: that one route parses its own, larger body after the admin check.
+app.use((req, res, next) => (/^\/api\/admin\/import\//i.test(req.path) ? next() : jsonBody(req, res, next)));
 app.use(express.urlencoded({ extended: true, limit: MAX_BODY_SIZE }));
 // JWT_SECRET is needed to sign any login: until it exists the API answers 503 (except the setup helpers).
 checkEnvSecrets();
@@ -417,7 +421,7 @@ let openApiDoc: object | undefined;
 app.get('/api/openapi.json', authenticate, (_req, res) => {
   openApiDoc ??= buildOpenApi([
     ['/api/workspaces', workspacesRouter], ['/api/invite-links', inviteLinksRouter], ['/api/share', shareRouter],
-    ['/api', collectionsRouter], ['/api', environmentsRouter], ['/api', historyRouter], ['/api', importExportRouter],
+    ['/api', filesRouter], ['/api', collectionsRouter], ['/api', environmentsRouter], ['/api', historyRouter], ['/api', importExportRouter],
     ['/api/user-profile-variables', userProfileVariablesRouter], ['/api', forksRouter], ['/api/users', usersRouter],
   ], '1.0.0');
   res.json(openApiDoc);
@@ -435,6 +439,7 @@ app.use('/api/invite-links', inviteLinksRouter);
 // these two routers' deliberately-public routes (anonymous share-link viewing) ג€” unless
 // share is matched first.
 app.use('/api/share', shareRouter);
+app.use('/api', filesRouter);
 app.use('/api', collectionsRouter);
 app.use('/api', environmentsRouter);
 app.use('/api', historyRouter);
@@ -596,6 +601,14 @@ function startSharePurge() {
   setInterval(purge, 60 * 60 * 1000).unref();
 }
 
+/** Attached files nothing references any more are deleted at boot and then nightly. */
+function startFileGc() {
+  const gc = () => FileRepository.collectGarbage()
+    .catch((err: Error) => { console.error('[files] garbage collection failed:', err.message); recordHandledError('files-gc', err); });
+  void gc();
+  setInterval(gc, 24 * 60 * 60 * 1000).unref();
+}
+
 /** Audit rows older than AUDIT_RETENTION_DAYS (default 365, 0 = keep forever) go at boot and then daily. */
 function startAuditPurge() {
   const days = AuditLogRepository.retentionDays();
@@ -642,6 +655,7 @@ async function bootstrap() {
     dbStatus = 'ok';
     startFpErrorPurge();
     startAuditPurge();
+    startFileGc();
     startSharePurge();
   } catch (err: any) {
     dbStatus = 'error';

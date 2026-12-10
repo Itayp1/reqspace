@@ -59,8 +59,19 @@ export const requestItemSchema = z.object({
   type: z.string().optional(),
   content: z.string().optional(),
   filename: z.string().optional(),
-  description: z.string().optional()
+  description: z.string().optional(),
+  // A file row: what was attached; sha256 only when the content is saved with the request.
+  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  size: z.number().int().min(0).optional(),
+  contentType: z.string().max(255).optional()
 });
+
+export const requestBinarySchema = z.object({
+  filename: z.string().max(1024).optional(),
+  size: z.number().int().min(0).optional(),
+  contentType: z.string().max(255).optional(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional()
+}).strict();
 
 export const requestBodySchema = z.object({
   mode: z.enum(['none', 'raw', 'urlencoded', 'form-data', 'binary', 'graphql']),
@@ -69,6 +80,7 @@ export const requestBodySchema = z.object({
   urlencoded: z.array(requestItemSchema).optional(),
   formData: z.array(requestItemSchema).optional(),
   graphql: z.object({ query: z.string(), variables: z.string() }).optional(),
+  binary: requestBinarySchema.optional(),
   _isFormData: z.boolean().optional(),
   items: z.array(requestItemSchema).optional()
 }).strict();

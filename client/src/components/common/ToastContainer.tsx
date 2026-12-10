@@ -29,7 +29,10 @@ export const ToastContainer: React.FC = () => {
             'border-l-blue-600'
           }`}
         >
-          <span className="text-sm break-words min-w-0">{toast.message}</span>
+          <span className="text-sm break-words min-w-0">
+            {toast.title && <strong className="block">{toast.title}</strong>}
+            {toast.message}
+          </span>
           {toast.action && (
             <button onClick={() => { toast.action!.run(); removeToast(toast.id); }}
               className="px-2 py-1 text-sm font-medium text-primary-strong dark:text-primary hover:bg-hover rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">{toast.action.label}</button>

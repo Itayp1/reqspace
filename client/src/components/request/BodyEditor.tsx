@@ -3,6 +3,7 @@ import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import type { RequestBody } from '../../store/requestStore';
 import { KeyValueEditor } from './KeyValueEditor';
+import { BinaryBodyField, FilesFooter, useCanEditFiles } from './FileField';
 import Editor from '../common/LazyEditor';
 import { Wand2, FileCheck2, FileCode, Loader2, CircleCheck, CircleX, TriangleAlert, Info, Braces } from 'lucide-react';
 import { objectToJson, detectState, conversionSummary, bodyIndent, type DetectState } from '../../utils/objectToJson';
@@ -18,7 +19,6 @@ import { runValidation } from '../../validation/run';
 import { getValidationSet, findOperation, operationLabel, severalServices as manyServices } from '../../validation';
 import { useWsdlRefresh } from '../collection/WsdlRefreshDialog';
 import { useCollectionSchemas, notInWsdl } from '../collection/SoapOperationPicker';
-import { useAuthStore } from '../../store/authStore';
 import { registerBodyEditor, setEditorTab, applyMarkers, clearMarkers } from '../../validation/editorBridge';
 
 const CONTENT_TYPE_MAP: Record<string, string> = {
@@ -66,7 +66,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
   }, [linked?.id, linked?.operation, liveKeys]);
   const opGone = (linked ? notInWsdl(liveKeys, linked.operation) : null) ?? missingOp;
   const [linkMenu, setLinkMenu] = useState(false);
-  const canEdit = useAuthStore((s) => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
+  const canEdit = useCanEditFiles();
   useEffect(() => {
     setEditorTab(tabId);
     if (vTab?.result && !stale && vTab.status !== 'loadfail') applyMarkers(vTab.result.issues); else clearMarkers();
@@ -190,12 +190,14 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
     { label: 'form-data', value: 'form-data' },
     { label: 'x-www-form-urlencoded', value: 'urlencoded' },
     { label: 'raw', value: 'raw' },
+    // The share page has no files (allowFiles = false), so no binary there either.
+    ...(allowFiles || body.mode === 'binary' ? [{ label: 'binary', value: 'binary' as const }] : []),
     { label: 'GraphQL', value: 'graphql' },
   ];
 
   return (
     <div className="flex flex-col h-full space-y-4">
-      <div role="radiogroup" aria-label="Body type" className="flex items-center gap-4 text-sm flex-wrap">
+      <div role="radiogroup" aria-label="Body type" className="flex items-center gap-x-2 gap-y-1 text-sm flex-wrap">
         {modes.map((m) => (
           <label key={m.value} data-testid={`body-mode-${m.value}`} className="flex items-center gap-1 cursor-pointer">
             <input
@@ -215,7 +217,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
             <select
               data-testid="body-raw-language-select"
               aria-label="Raw body format"
-              className="ml-4 border border-border rounded px-2 py-1 bg-background text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40 text-sm cursor-pointer"
+              className="border border-border rounded px-2 py-1 bg-background text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40 text-sm cursor-pointer"
               value={body.rawLanguage || 'json'}
               onChange={(e) => handleRawLanguageChange(e.target.value as any)}
             >
@@ -334,14 +336,30 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
         )}
         
         {body.mode === 'form-data' && (
-          <div className="p-4 overflow-y-auto h-full">
-            <KeyValueEditor
-              items={body.formData || []}
-              onChange={(items) => updateActiveRequest({ body: { ...body, formData: items } })}
-              allowFiles={allowFiles}
-            />
+          <div className="p-4 overflow-y-auto h-full flex flex-col">
+            {/* 160px is the editor's own minimum: with less it would paint over the footer. */}
+            <div className="flex-1 basis-0 min-h-[160px]">
+              <KeyValueEditor
+                items={body.formData || []}
+                onChange={(items) => updateActiveRequest({ body: { ...body, formData: items } })}
+                allowFiles={allowFiles}
+                body={body}
+              />
+            </div>
+            {allowFiles && !controlled && canEdit && <FilesFooter body={body} />}
           </div>
         )}
+
+        {body.mode === 'binary' && (allowFiles ? (
+          <BinaryBodyField
+            body={body}
+            headerType={headers.find((h) => h.enabled && h.key.toLowerCase() === 'content-type')?.value}
+            // A file arrives after hashing: patch the body as it is by then.
+            onChange={(binary) => updateActiveRequest({ body: { ...(useRequestStore.getState().activeRequest?.body ?? body), binary } })}
+          />
+        ) : (
+          <div className="flex items-center justify-center h-full text-text-muted text-sm text-center px-4">This request sends a file, which is not included here.</div>
+        ))}
 
         {body.mode === 'urlencoded' && (
           <div className="p-4 overflow-y-auto h-full">

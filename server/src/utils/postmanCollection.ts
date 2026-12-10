@@ -200,6 +200,8 @@ function parseBody(raw: any): any {
             ? { key: String(i.key), value: '', enabled: !i.disabled, type: 'file' }
             : { key: String(i.key), value: str(i.value), enabled: !i.disabled, type: 'text' }),
       };
+    case 'file':
+      return { mode: 'binary', ...(raw.file?.src ? { binary: { filename: String(raw.file.src).split(/[\\/]/).pop() } } : {}) };
     case 'graphql':
       return {
         mode: 'graphql',
@@ -359,6 +361,8 @@ function bodyOut(body: any) {
         return out;
       }),
     };
+    // The file itself never travels in a collection file.
+    case 'binary': return { mode: 'file', file: { src: body.binary?.filename ?? '' } };
     case 'graphql': return { mode: 'graphql', graphql: { query: body.graphql?.query ?? '', variables: body.graphql?.variables ?? '' } };
     default: return undefined;
   }

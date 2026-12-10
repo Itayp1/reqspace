@@ -30,6 +30,7 @@ reqSpace is a self-hosted, open-source alternative to Postman, Insomnia, Hoppsco
 ## ✨ Features
 
 - **🌐 Complete HTTP client:** GET, POST, PUT, DELETE, PATCH, OPTIONS and more, with full control over headers, query parameters and body (JSON, text, XML, form-data, x-www-form-urlencoded, GraphQL). Paste a JavaScript object (`{name: 'x', tags: ['a',]}`) into a raw JSON body and a **Convert object to JSON** button appears after Beautify: it quotes keys, re-quotes strings, drops trailing commas and comments, keeps `{{variables}}` and exact numbers, never runs the code, and is undone with one Ctrl/⌘+Z (also `Alt+Shift+J` or the editor's right-click menu, at any body size). Code snippets for cURL, JavaScript (fetch, axios), Python (requests, httpx), Go and C#.
+- **📎 File attachments:** send a file as a form-data field, or as the whole body (**binary** body type; `Content-Type` comes from the file unless you set the header). A file of up to 1 MB is saved with the request, so it is there after a reload and for your teammates (up to 5 files per request, 100 MB per workspace, identical files stored once). A bigger file, or one over those limits, is still sent from the tab where you chose it, but is not saved: pick it again after a reload. Files of 200 MB and more can be sent with the browser, the desktop app or the extension (version 1.4.0 or newer). Share links, history and Postman export carry the file name, not the content; workspace export and import carry saved files.
 - **🔌 WebSocket, Socket.IO and SSE:** connection tabs for `ws`/`wss` sockets, Socket.IO (events, custom engine path) and Server-Sent Events.
 - **📨 Kafka events:** consume a topic (group, partition, offset, commit on read) and produce messages to it (value, optional key and headers) from a connection tab. Kafka, and WebSockets that need custom headers or SSL settings, run in the desktop app because browsers cannot do them. SSE connections take custom headers and a Last-Event-ID; Kafka supports SASL, SSL/mTLS and listing topics and consumer groups. gRPC and MQTT are not supported.
 - **📂 Collections & folders:** organize requests in collections and nested folders; auth can be set at collection and folder level and inherited.
@@ -130,6 +131,8 @@ Super admins open the Admin Dashboard with tabs for Users, Workspaces, Logs, Err
 | `BCRYPT_ROUNDS` | `12` | Password hash cost |
 | `USER_DIRECTORY_GLOBAL` | `false` | `true` lets everyone search every user; by default people only find users they share a workspace with |
 | `SYSTEM_IMPORT_MAX_SIZE` | `500mb` | Largest full-system import |
+| `FILES_MAX_FILE_KB` | `1024` | Largest attached file that is saved with a request (KB); bigger files are sent but not saved |
+| `FILES_MAX_WORKSPACE_MB` | `100` | Saved attached files per workspace (MB) |
 | `EXTENSION_KEY_PATH` | `extension.pem` next to the SQLite file | Browser-extension signing key file (path only) |
 | `CERT_ENCRYPTION_KEY_PREVIOUS` | unset | Old encryption keys (comma separated) while rotating `CERT_ENCRYPTION_KEY` |
 

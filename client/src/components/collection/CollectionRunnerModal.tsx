@@ -1,3 +1,5 @@
+import { binaryBody, filePart } from '../../utils/fileBody';
+import { bodyWithoutFiles } from '../../utils/historySnapshot';
 import React, { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useEscape } from '../../hooks/useEscape';
@@ -282,13 +284,15 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             requestBody = params.toString();
             reqHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
           } else if (req.body?.mode === 'form-data') {
-            // Text fields only: a saved request never carries the file itself.
-            requestBody = {
-              _isFormData: true,
-              items: (req.body.formData || [])
-                .filter((i: any) => i.enabled && i.key && i.type !== 'file')
-                .map((i: any) => ({ type: 'text', key: i.key, value: resolveAllVariables(i.value, collectionId, iterationData, localVariables) })),
-            };
+            // A file that was not saved with the request fails this request instead of being left out.
+            const items = [];
+            for (const i of req.body.formData || []) {
+              if (!i.enabled || !i.key) continue;
+              items.push(i.type === 'file' ? await filePart(i.key, i) : { type: 'text', key: i.key, value: resolveAllVariables(i.value, collectionId, iterationData, localVariables) });
+            }
+            requestBody = { _isFormData: true, items };
+          } else if (req.body?.mode === 'binary') {
+            requestBody = await binaryBody(req.body, reqHeaders);
           } else if (req.body?.mode === 'graphql') {
             const query = resolveAllVariables(req.body.graphql?.query || '', collectionId, iterationData, localVariables);
             const varsStr = resolveAllVariables(req.body.graphql?.variables || '{}', collectionId, iterationData, localVariables);
@@ -320,7 +324,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           const statusCode = res.status;
           const responseBody = res.body || '';
           recordRunnerHistory(
-            { method: reqMethod, url: appliedAuth.url, headers: appliedAuth.headers, body: requestBody },
+            { method: reqMethod, url: appliedAuth.url, headers: appliedAuth.headers, body: bodyWithoutFiles(requestBody) },
             { responseBody: (res.size || 0) > 512 * 1024 ? `[Response body not saved to history: ${((res.size || 0) / (1024 * 1024)).toFixed(1)} MB, over the 512 KB limit]` : responseBody, responseStatus: statusCode, responseStatusText: res.statusText || '', responseHeaders: res.headers || {}, responseTime: duration, responseSize: res.size || 0 },
           );
 

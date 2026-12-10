@@ -1,5 +1,6 @@
+import { sha256Js } from './sha256';
 import { describe, it, expect, vi } from 'vitest';
-import { cleanSettings } from './requestPayload';
+import { cleanSettings, cleanBody } from './requestPayload';
 import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from './objectToJson';
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
@@ -934,5 +935,28 @@ describe('objectToJson: detection state (D1-D7)', () => {
     expect(parse).not.toHaveBeenCalled();
     expect(detectState('{a:1}', parse)).toBe('object');
     expect(parse).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('attached files (FILE-ATTACH)', () => {
+  const sha256 = 'a'.repeat(64);
+  const row = { key: 'f', value: 'a.txt', enabled: true, type: 'file' as const, fileId: 'local', sha256, size: 3, contentType: 'text/plain' };
+  it('keeps the saved-file fields and drops the tab-only fileId', () => {
+    const { fileId: _local, ...saved } = row;
+    expect(cleanBody({ mode: 'form-data', formData: [row] }).formData).toEqual([saved]);
+    expect(cleanBody({ mode: 'binary', binary: { filename: 'a.txt', fileId: 'local', sha256, size: 3 } })).toEqual({ mode: 'binary', binary: { filename: 'a.txt', sha256, size: 3 } });
+  });
+  it('keeps no binary file once another body type is saved', () => {
+    expect(cleanBody({ mode: 'none', binary: { filename: 'a.txt', sha256 } })).toEqual({ mode: 'none' });
+  });
+});
+
+describe('sha256 without crypto.subtle (plain-HTTP origins)', () => {
+  it('matches the platform digest around the block boundaries', async () => {
+    for (const n of [0, 1, 55, 56, 63, 64, 65, 1000]) {
+      const data = new Uint8Array(n).map((_, i) => (i * 31) & 0xff);
+      const real = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), (b) => b.toString(16).padStart(2, '0')).join('');
+      expect(sha256Js(data), String(n)).toBe(real);
+    }
   });
 });

@@ -25,7 +25,9 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { CookieManagerModal } from '../common/CookieManagerModal';
 import type { KeyValueItem } from '../../store/requestStore';
 
-import { fileToBase64 } from '../../utils/fileToBase64';
+import { binaryBody, filePart, missingFileKey } from '../../utils/fileBody';
+import { bodyWithoutFiles } from '../../utils/historySnapshot';
+import { waitForUploads } from '../../store/fileStore';
 import { parseUrlParams } from '../../utils/urlParams';
 import { resolveAllVariables, variableLookup } from '../../utils/variables';
 import { applyRequestAuth, folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
@@ -241,6 +243,12 @@ export function UrlBar() {
   const [missing, setMissing] = useState<MissingVariable[] | null>(null);
   const handleSend = () => {
     if (!activeRequest) return;
+    // A file row with nothing to send stops the Send; sending without the file would look like success.
+    const missingKey = missingFileKey(activeRequest.body);
+    if (missingKey !== null) {
+      useToastStore.getState().addToast('error', `The file for "${missingKey}" was not saved. Choose it again, or turn the row off.`, undefined, 'Not sent');
+      return;
+    }
     const env = useEnvironmentStore.getState();
     const col = useCollectionStore.getState().collections.find(c => c._id === activeRequest.collectionId);
     const keys = [
@@ -420,14 +428,8 @@ export function UrlBar() {
         const formDataPayload = [];
         for (const item of (activeRequest.body?.formData || [])) {
           if (!item.enabled || !item.key) continue;
-          if (item.type === 'file' && !item.file) {
-            // Only the file name survives a save/reload; never send it as if it were the content.
-            useConsoleStore.getState().addLog({ type: 'warn', message: `form-data field "${item.key}": file "${item.value || ''}" is not attached (files are not saved with the request) - skipped` });
-            continue;
-          }
-          if (item.type === 'file' && item.file) {
-            const base64 = await fileToBase64(item.file);
-            formDataPayload.push({ type: 'file', key: item.key, filename: item.file.name, content: base64.split(',')[1] });
+          if (item.type === 'file') {
+            formDataPayload.push(await filePart(item.key, item));
           } else {
             formDataPayload.push({ type: 'text', key: item.key, value: resolveAllVariables(item.value, colId, undefined, localVariables) });
           }
@@ -436,6 +438,8 @@ export function UrlBar() {
         Object.keys(reqHeaders).filter((k) => k.toLowerCase() === 'content-type').forEach((k) => delete reqHeaders[k]);
         // No rows: send no body rather than a boundary-only multipart payload.
         requestBody = formDataPayload.length ? { _isFormData: true, items: formDataPayload } : undefined;
+      } else if (bodyMode === 'binary') {
+        requestBody = await binaryBody(activeRequest.body, reqHeaders);
       }
 
       // A raw body with no stored language is shown as JSON, so send it as JSON too.
@@ -558,6 +562,7 @@ export function UrlBar() {
         responseTime,
         size: res.size || 0,
         oversized: res.oversized,
+        blob: res.blob,
         testResults,
         visualizerData,
       } as any);
@@ -582,7 +587,7 @@ export function UrlBar() {
         // form-data mode makes requestBody a {_isFormData, items} object.
         // The drawer renders this straight into a <pre>, and React throws on
         // an object child — so it has to be a string by the time it lands.
-        requestBody: typeof requestBody === 'string' ? requestBody : JSON.stringify(requestBody, null, 2),
+        requestBody: typeof requestBody === 'string' ? requestBody : JSON.stringify(bodyWithoutFiles(requestBody), null, 2),
         responseHeaders: res.headers || {},
         responseBody,
       });
@@ -707,6 +712,7 @@ export function UrlBar() {
           });
         };
 
+        await waitForUploads();
         // The server's update schema is `.strict()` and only accepts these
         // request fields — sending the whole tab object (tabId, isDirty,
         // isConflicted, collectionId, _id, a form-data row's File, ...) gets

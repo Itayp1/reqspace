@@ -1,4 +1,5 @@
 import { useEscape } from '../../hooks/useEscape';
+import { binaryBody, filePart, missingFileKey, FileMissingError } from '../../utils/fileBody';
 import React, { useState } from 'react';
 import { X, Play, StopCircle, Activity } from 'lucide-react';
 import { useRequestStore, type ActiveRequest } from '../../store/requestStore';
@@ -38,7 +39,7 @@ interface Props {
   onClose: () => void;
 }
 
-function buildIterationRequest(req: ActiveRequest) {
+async function buildIterationRequest(req: ActiveRequest) {
   const { collections, foldersByCollection } = useCollectionStore.getState();
   const allFolders = Object.values(foldersByCollection).filter((v): v is Folder[] => Array.isArray(v)).flat();
   const colId = req.collectionId;
@@ -77,10 +78,14 @@ function buildIterationRequest(req: ActiveRequest) {
     body = JSON.stringify({ query, variables });
     headers['Content-Type'] = 'application/json';
   } else if (mode === 'form-data') {
-    const items = (req.body?.formData || [])
-      .filter(i => i.enabled && i.key && i.type !== 'file')
-      .map(i => ({ type: 'text', key: i.key, value: resolve(i.value) }));
+    const items = [];
+    for (const i of req.body?.formData || []) {
+      if (!i.enabled || !i.key) continue;
+      items.push(i.type === 'file' ? await filePart(i.key, i) : { type: 'text', key: i.key, value: resolve(i.value) });
+    }
     body = { _isFormData: true, items };
+  } else if (mode === 'binary') {
+    body = await binaryBody(req.body, headers);
   }
   return { method: req.method, url, headers, body };
 }
@@ -116,6 +121,8 @@ export function LoadTestModal({ onClose }: Props) {
     const error = validateLoadTestConfig(iterations, concurrency);
     setConfigError(error);
     if (error) return;
+    const missingKey = missingFileKey(activeRequest?.body);
+    if (missingKey !== null) { setConfigError(new FileMissingError(missingKey).message); return; }
     setIsRunning(true);
     setProgress(0);
     setResults({ total: 0, success: 0, failed: 0, minTime: 0, maxTime: 0, avgTime: 0, p95Time: 0, rps: 0, times: [] });
@@ -138,7 +145,7 @@ export function LoadTestModal({ onClose }: Props) {
         try {
           const settings = useSettingsStore.getState().settings;
           // Built per iteration so {{$guid}}/{{$timestamp}} get a fresh value each time.
-          const built = buildIterationRequest(activeRequest);
+          const built = await buildIterationRequest(activeRequest);
           const res = await sendRequest({
             ...built,
             followRedirects: settings.followRedirects,

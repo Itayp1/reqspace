@@ -14,7 +14,7 @@ describe('bodyForCode', () => {
     expect(bodyForCode({ mode: 'raw', raw: '<x/>', rawLanguage: 'xml' }, id)).toEqual({ kind: 'text', text: '<x/>', contentType: 'application/xml' });
     expect(bodyForCode({ mode: 'urlencoded', urlencoded: [{ key: 'a', value: '1', enabled: true }, { key: 'off', value: 'x', enabled: false }] }, id))
       .toEqual({ kind: 'urlencoded', pairs: [['a', '1']] });
-    expect(bodyForCode({ mode: 'form-data', formData: [{ key: 'f', value: 'v', enabled: true }, { key: 'up', type: 'file', enabled: true, file: { name: 'a.png' } }] }, id))
+    expect(bodyForCode({ mode: 'form-data', formData: [{ key: 'f', value: 'v', enabled: true }, { key: 'up', type: 'file', enabled: true, value: 'a.png' }] }, id))
       .toEqual({ kind: 'form', fields: [{ key: 'f', value: 'v' }, { key: 'up', value: '', fileName: 'a.png' }] });
     expect(bodyForCode({ mode: 'graphql', graphql: { query: '{ me { id } }', variables: '{"x":1}' } }, id))
       .toEqual({ kind: 'json', text: JSON.stringify({ query: '{ me { id } }', variables: { x: 1 } }) });
@@ -79,5 +79,18 @@ describe('generateSnippet', () => {
     expect(generateSnippet('python-requests', req({ kind: 'json', text: '{"a":true}' }))).toContain('json.loads("{\\"a\\":true}")');
     const gql = bodyForCode({ mode: 'graphql', graphql: { query: '{ x }', variables: '' } }, id);
     expect(generateSnippet('curl', req(gql))).toContain('"query":"{ x }"');
+  });
+});
+
+describe('binary body (FILE-ATTACH)', () => {
+  it('every language sends the file itself as the body, with its Content-Type', () => {
+    const body = bodyForCode({ mode: 'binary', binary: { filename: 'a.csv', contentType: 'text/csv' } }, id);
+    expect(body).toEqual({ kind: 'binary', fileName: 'a.csv', contentType: 'text/csv' });
+    for (const lang of ['curl', 'fetch', 'axios', 'python-requests', 'python-httpx', 'go', 'csharp'] as const) {
+      const code = generateSnippet(lang, req(body));
+      expect(code, lang).toContain('a.csv');
+      expect(code, lang).toContain('text/csv');
+    }
+    expect(generateSnippet('curl', req(body))).toContain("--data-binary '@a.csv'");
   });
 });

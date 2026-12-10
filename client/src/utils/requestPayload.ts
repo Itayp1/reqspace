@@ -1,8 +1,9 @@
 import type { RequestAuth, RequestBody } from '../store/requestStore';
+import { savedHash } from '../store/fileStore';
 
 /**
  * Builds the body the request create/update endpoints accept. Tabs carry
- * client-only state (tabId, isDirty, a form-data row's File object, ids that
+ * client-only state (tabId, isDirty, a file row's fileId, ids that
  * imports attached to header rows, ...) and the server schemas are strict, so
  * sending a tab as-is gets the save rejected.
  */
@@ -11,7 +12,17 @@ const RAW_LANGUAGES = new Set(['json', 'text', 'xml', 'html', 'javascript']);
 const BODY_MODES = new Set(['none', 'raw', 'urlencoded', 'form-data', 'binary', 'graphql']);
 const AUTH_TYPES = new Set(['none', 'basic', 'bearer', 'oauth2', 'apikey', 'ntlm', 'inherit']);
 
-export interface CleanItem { key: string; value: string; enabled?: boolean; type?: string; description?: string }
+export interface CleanItem { key: string; value: string; enabled?: boolean; type?: string; description?: string; sha256?: string; size?: number; contentType?: string }
+
+/** The saved-file fields of a file row / binary body. */
+function fileFields(i: any): { sha256?: string; size?: number; contentType?: string } {
+  const sha256 = savedHash(i);
+  return {
+    ...(sha256 ? { sha256 } : {}),
+    ...(typeof i.size === 'number' ? { size: i.size } : {}),
+    ...(typeof i.contentType === 'string' && i.contentType ? { contentType: i.contentType } : {}),
+  };
+}
 
 export function cleanItems(items: unknown): CleanItem[] {
   if (!Array.isArray(items)) return [];
@@ -22,6 +33,7 @@ export function cleanItems(items: unknown): CleanItem[] {
       if (typeof i.enabled === 'boolean') out.enabled = i.enabled;
       if (typeof i.type === 'string') out.type = i.type;
       if (typeof i.description === 'string' && i.description) out.description = i.description;
+      if (i.type === 'file') Object.assign(out, fileFields(i));
       return out;
     });
 }
@@ -33,6 +45,8 @@ export function cleanBody(body: Partial<RequestBody> | undefined | null): Record
   if (body.rawLanguage && RAW_LANGUAGES.has(body.rawLanguage)) out.rawLanguage = body.rawLanguage;
   if (body.formData) out.formData = cleanItems(body.formData);
   if (body.urlencoded) out.urlencoded = cleanItems(body.urlencoded);
+  // Kept while another body type is selected only until the request is saved in that type.
+  if (body.mode === 'binary' && body.binary) out.binary = { filename: body.binary.filename, ...fileFields(body.binary) };
   if (body.graphql) out.graphql = { query: String(body.graphql.query ?? ''), variables: String(body.graphql.variables ?? '') };
   return out;
 }

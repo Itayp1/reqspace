@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reqSpace: saved form-data files and binary body (prototype)</title>
+<style>
+/* reqSpace tokens (client/src/index.css), light theme */
+:root{
+  --color-primary:#ff6c37;--color-primary-strong:#c2410c;--color-background:#fff;--color-surface:#f9f9f9;--color-border:#e6e6e6;
+  --color-hover:#f0f0f0;--color-text:#212121;--color-text-muted:#636363;--color-get:#0a7d37;--color-post:#946200;
+  --color-success:#15803d;--color-success-subtle:#dcfce7;--color-warning:#b45309;--color-warning-subtle:#fef3c7;
+  --color-danger:#c8190f;--color-danger-subtle:#fee2e2;--color-info:#1d4ed8;--color-info-subtle:#dbeafe;
+  --shadow-raised:0 8px 24px rgb(0 0 0/.12),0 2px 6px rgb(0 0 0/.08);
+  --font-sans:"Inter Variable",Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --font-mono:"JetBrains Mono Variable",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#eef0f2;color:var(--color-text);font:14px/1.5 var(--font-sans)}
+main{max-width:1280px;margin:0 auto;padding:32px 24px 80px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:18px;margin:36px 0 8px;padding-top:16px;border-top:1px solid #d5d8dc}
+h3{font-size:14px;margin:18px 0 6px}
+p.lead,.note{color:var(--color-text-muted);max-width:900px;font-size:13px}
+.lbl{display:inline-block;font:600 11px var(--font-mono);background:#212121;color:#fff;border-radius:4px;padding:1px 6px;margin-right:6px}
+.row{display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start}
+nav a{color:var(--color-primary-strong);margin-right:14px;font-size:13px}
+/* frames */
+.pane{background:var(--color-background);border:1px solid var(--color-border);border-radius:8px;overflow:hidden;width:900px;max-width:100%}
+.phone{background:var(--color-background);border:1px solid var(--color-border);border-radius:16px;overflow:hidden;width:390px}
+.modes{display:flex;gap:16px;flex-wrap:wrap;padding:12px 16px 4px;font-size:13px}
+.modes label{display:flex;gap:4px;align-items:center}
+.modes input{accent-color:var(--color-primary)}
+.ic{width:14px;height:14px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* key-value table */
+.kv{margin:12px 16px 4px;border:1px solid var(--color-border);border-radius:6px;overflow:hidden;font-size:13px}
+.kv .h,.kv .r{display:grid;grid-template-columns:40px 190px 1fr 160px 40px}
+.phone .kv .h,.phone .kv .r{grid-template-columns:36px 1fr 36px}
+.kv .h{background:var(--color-surface);color:var(--color-text-muted);font-size:12px;font-weight:500;border-bottom:1px solid var(--color-border)}
+.kv .h>div,.kv .r>div{padding:8px;border-right:1px solid var(--color-border);min-width:0}
+.kv .h>div:last-child,.kv .r>div:last-child{border-right:0}
+.kv .r{border-bottom:1px solid var(--color-border)}.kv .r:last-child{border-bottom:0}
+.kv .r.drop{outline:2px dashed var(--color-primary);outline-offset:-2px;background:#fff7f3}
+.cb{display:flex;justify-content:center;align-items:flex-start;padding-top:12px!important}
+.cb input{width:16px;height:16px;accent-color:var(--color-primary)}
+.key{display:flex;gap:6px;align-items:flex-start}
+.key span.k{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-top:2px}
+.type{display:inline-flex;align-items:center;gap:2px;height:22px;padding:0 6px;border:1px solid var(--color-border);border-radius:4px;background:var(--color-surface);color:var(--color-text-muted);font-size:11px;white-space:nowrap}
+.muted{color:var(--color-text-muted)}
+.desc{color:var(--color-text-muted)}
+.del{display:flex;justify-content:center;padding-top:10px!important;color:var(--color-text-muted)}
+/* file cell */
+.btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:6px;border:1px solid var(--color-border);background:var(--color-surface);font-size:12px;font-weight:500;color:var(--color-text);white-space:nowrap}
+.btn.sm{height:26px;padding:0 8px}
+.btn.icon{width:28px;padding:0;justify-content:center;background:transparent;border-color:transparent;color:var(--color-text-muted)}
+.btn.pri{background:var(--color-primary-strong);color:#fff;border-color:transparent}
+.btn.link{border:0;background:none;color:var(--color-primary-strong);padding:0;height:auto}
+.file{display:flex;align-items:center;gap:8px;min-width:0}
+.fname{display:flex;min-width:0;flex:1;font-weight:500}
+.fname .stem{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}
+.fname .ext{flex-shrink:0}
+.size{color:var(--color-text-muted);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.st{display:flex;align-items:flex-start;gap:6px;font-size:12px;margin-top:4px;line-height:1.4}
+.st.ok{color:var(--color-success)}.st.warn{color:var(--color-warning)}.st.err{color:var(--color-danger)}
+.st.box{border-radius:4px;padding:4px 6px}
+.st.warn.box{background:var(--color-warning-subtle)}.st.err.box{background:var(--color-danger-subtle)}
+.bar{height:4px;border-radius:2px;background:var(--color-border);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--color-primary-strong)}
+.ghost .fname{color:var(--color-text-muted);text-decoration:line-through;text-decoration-color:#bbb}
+.foot{display:flex;justify-content:space-between;padding:6px 16px 14px;font-size:12px;color:var(--color-text-muted)}
+/* binary */
+.drop{margin:12px 16px 16px;border:2px dashed var(--color-border);border-radius:8px;padding:36px 16px;text-align:center;color:var(--color-text-muted);font-size:13px}
+.drop.over{border-color:var(--color-primary);background:#fff7f3;color:var(--color-primary-strong)}
+.card{margin:12px 16px 16px;border:1px solid var(--color-border);border-radius:8px;padding:14px 16px;display:flex;gap:14px;align-items:flex-start}
+.card .big{width:40px;height:40px;border-radius:8px;background:var(--color-surface);border:1px solid var(--color-border);display:flex;align-items:center;justify-content:center;color:var(--color-text-muted);flex-shrink:0}
+.ct{font:12px var(--font-mono);color:var(--color-text-muted);margin-top:4px}
+.menu{position:absolute;right:8px;top:36px;width:190px;background:#fff;border:1px solid var(--color-border);border-radius:8px;box-shadow:var(--shadow-raised);padding:4px;font-size:14px;z-index:2}
+.menu div{padding:10px 12px;border-radius:4px;display:flex;gap:10px;align-items:center}.menu div.d{color:var(--color-danger)}
+.toast{display:flex;gap:10px;align-items:flex-start;background:#fff;border:1px solid var(--color-border);border-left:3px solid var(--color-danger);border-radius:6px;box-shadow:var(--shadow-raised);padding:10px 12px;font-size:13px;max-width:420px}
+table.s{border-collapse:collapse;font-size:12px;background:#fff}
+table.s td,table.s th{border:1px solid var(--color-border);padding:5px 8px;text-align:left;vertical-align:top}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="clip" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+  <symbol id="cloudok" viewBox="0 0 24 24"><path d="M17.5 21H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/><path d="m9 15 2 2 4-4"/></symbol>
+  <symbol id="cloudoff" viewBox="0 0 24 24"><path d="m2 2 20 20"/><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/></symbol>
+  <symbol id="warn" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="dl" viewBox="0 0 24 24"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></symbol>
+  <symbol id="swap" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="more" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></symbol>
+  <symbol id="retry" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+</svg>
+<main>
+<h1>Files in form-data and the binary body</h1>
+<p class="lead">Files of 1 MB or less are saved with the request. Bigger files, a 6th file, or a full workspace still attach and send, with a plain note that they are not saved. New body type <b>binary</b>. Light theme, reqSpace tokens. Every string here is in <code>docs/plans/form-data-files-spec.md</code>.</p>
+<nav><a href="#fd">form-data states</a><a href="#ph">Phone</a><a href="#bin">binary</a><a href="#viewer">Viewer</a><a href="#send">Send with a missing file</a></nav>
+
+<h2 id="fd">form-data: one row per state (desktop)</h2>
+<p class="note">The Text / File switch is always visible (today it shows only on hover, so on a phone you cannot find it). Each state is a real row in the same table. Actions on a file: <b>Replace</b>, <b>Download</b> (saved files only), <b>Remove</b> (✕).</p>
+<div class="pane" id="desk"></div>
+
+<h3>Drag and drop (desktop only)</h3>
+<p class="note">Dragging a file over a File row outlines that row; dropping attaches it, like "Choose file". Dropping on a Text row or outside the table does nothing. On the phone there is no drag, so no drop hint is shown.</p>
+<div class="pane" id="deskdrop"></div>
+
+<h2 id="ph">form-data on a 390px phone</h2>
+<p class="note">Below 480px the table already hides Description. The file sits under the key, full width; actions move into a ⋮ menu with words (no icon-only buttons on touch). Touch targets 44px.</p>
+<div class="row">
+  <div class="phone" id="phone1"></div>
+  <div class="phone" id="phone2" style="position:relative"></div>
+</div>
+
+<h2 id="bin">Body type: binary</h2>
+<p class="note">One file is the whole body. Content-Type comes from the file unless the user set a Content-Type header; the card says which. Same 1 MB rule and the same notes as form-data.</p>
+<div class="row">
+  <div class="pane" style="width:620px">
+    <div class="modes" id="m1"></div>
+    <div class="drop"><svg class="ic" style="width:22px;height:22px"><use href="#up"/></svg><div style="margin:6px 0 10px;color:var(--color-text)">Drop a file here</div><span class="btn"><svg class="ic"><use href="#clip"/></svg>Choose file</span><div style="margin-top:10px;font-size:12px">Files up to 1 MB are saved with the request. Bigger files are sent, but not saved.</div></div>
+  </div>
+  <div class="pane" style="width:620px">
+    <div class="modes" id="m2"></div>
+    <div class="drop over"><svg class="ic" style="width:22px;height:22px"><use href="#up"/></svg><div style="margin-top:6px;font-weight:600">Drop to attach the file</div></div>
+  </div>
+  <div class="pane" style="width:620px">
+    <div class="modes" id="m3"></div>
+    <div class="card"><div class="big"><svg class="ic" style="width:20px;height:20px"><use href="#file"/></svg></div>
+      <div style="flex:1;min-width:0">
+        <div class="fname"><span class="stem" dir="auto">חשבונית מס קבלה ללקוח אברהם כהן אוקטובר 2026 סופי</span><span class="ext">.pdf</span></div>
+        <div class="size">412 KB</div>
+        <div class="st ok"><svg class="ic"><use href="#cloudok"/></svg>Saved with the request</div>
+        <div class="ct">Content-Type: application/pdf · from the file</div>
+      </div>
+      <div style="display:flex;gap:6px"><span class="btn sm"><svg class="ic"><use href="#swap"/></svg>Replace</span><span class="btn sm"><svg class="ic"><use href="#dl"/></svg>Download</span><span class="btn sm icon" title="Remove file"><svg class="ic"><use href="#x"/></svg></span></div>
+    </div>
+  </div>
+  <div class="pane" style="width:620px">
+    <div class="modes" id="m4"></div>
+    <div class="card"><div class="big"><svg class="ic" style="width:20px;height:20px"><use href="#file"/></svg></div>
+      <div style="flex:1;min-width:0">
+        <div class="fname"><span class="stem">firmware-update-v4.12.0-release-candidate-signed</span><span class="ext">.bin</span></div>
+        <div class="size">18.6 MB</div>
+        <div class="st warn box"><svg class="ic"><use href="#cloudoff"/></svg>Not saved: the file is over 1 MB. It is sent only from this tab, until you close it.</div>
+        <div class="ct">Content-Type: application/vnd.custom+octet · set in Headers</div>
+      </div>
+      <div style="display:flex;gap:6px"><span class="btn sm"><svg class="ic"><use href="#swap"/></svg>Replace</span><span class="btn sm icon" title="Remove file"><svg class="ic"><use href="#x"/></svg></span></div>
+    </div>
+  </div>
+  <div class="phone" style="width:390px">
+    <div class="modes" id="m5" style="gap:12px"></div>
+    <div class="card" style="flex-wrap:wrap"><div class="big"><svg class="ic" style="width:20px;height:20px"><use href="#file"/></svg></div>
+      <div style="flex:1;min-width:0">
+        <div class="fname"><span class="stem">photo_2026-12-10_21-14-55</span><span class="ext">.jpg</span></div>
+        <div class="size">286 KB</div>
+        <div class="st ok"><svg class="ic"><use href="#cloudok"/></svg>Saved with the request</div>
+        <div class="ct">Content-Type: image/jpeg · from the file</div>
+      </div>
+      <div style="display:flex;gap:8px;width:100%"><span class="btn" style="flex:1;justify-content:center;height:40px">Replace</span><span class="btn" style="flex:1;justify-content:center;height:40px">Download</span><span class="btn" style="height:40px">Remove</span></div>
+    </div>
+    <p class="note" style="padding:0 16px">Phone: the drop zone is replaced by one large "Choose file" button (no "Drop a file here").</p>
+  </div>
+</div>
+
+<h2 id="viewer">Viewer (read-only)</h2>
+<p class="note">No Choose / Replace / Remove, no drop. Saved files can be downloaded. Files the editor did not save show only their name and "Not saved with the request".</p>
+<div class="pane" id="viewerpane"></div>
+
+<h2 id="send">Send with a missing file</h2>
+<p class="note">Today a row whose file is gone after a reload is skipped silently (only a Console warning), so the server gets a request without the file. New: Send stops and says which row; the row is already marked in red.</p>
+<div class="row">
+  <div class="toast"><svg class="ic" style="color:var(--color-danger);margin-top:2px"><use href="#warn"/></svg><div><b>Not sent</b><br>The file for "avatar" was not saved. Choose it again, or turn the row off.</div></div>
+</div>
+</main>
+
+<script>
+// Static prototype: rows are built from data so every state uses the same markup.
+const I = (id, s='') => `<svg class="ic" ${s}><use href="#${id}"/></svg>`;
+const name = (stem, ext, rtl) => `<span class="fname"><span class="stem" dir="auto"${rtl?'':''}>${stem}</span><span class="ext">${ext}</span></span>`;
+const acts = (dl, viewer) => viewer
+  ? (dl ? `<span class="btn sm icon" title="Download">${I('dl')}</span>` : '')
+  : `<span class="btn sm icon" title="Replace file">${I('swap')}</span>${dl ? `<span class="btn sm icon" title="Download">${I('dl')}</span>` : ''}<span class="btn sm icon" title="Remove file">${I('x')}</span>`;
+const S = {
+  empty: (o) => `<span class="btn">${I('clip')}Choose file</span>${o.phone ? '' : ' <span class="muted" style="font-size:12px;margin-left:6px">or drop it here</span>'}`,
+  uploading: (o) => `<div class="file">${I('file')}${name(o.stem,o.ext)}<span class="size">${o.size}</span>${o.phone?'':`<span class="btn sm icon" title="Remove file">${I('x')}</span>`}</div>
+     <div class="bar"><i style="width:45%"></i></div><div class="st muted">Saving with the request… 45%</div>`,
+  saved: (o) => `<div class="file">${I('file')}${name(o.stem,o.ext)}<span class="size">${o.size}</span>${o.phone?'':acts(true,o.viewer)}</div>
+     <div class="st ok">${I('cloudok')}Saved with the request</div>`,
+  big: (o) => `<div class="file">${I('file')}${name(o.stem,o.ext)}<span class="size">${o.size}</span>${o.phone?'':acts(false,o.viewer)}</div>
+     <div class="st warn box">${I('cloudoff')}<span>Not saved: the file is over 1 MB. It is sent only from this tab, until you close it.</span></div>`,
+  many: (o) => `<div class="file">${I('file')}${name(o.stem,o.ext)}<span class="size">${o.size}</span>${o.phone?'':acts(false,o.viewer)}</div>
+     <div class="st warn box">${I('cloudoff')}<span>Not saved: a request saves up to 5 files. It is sent only from this tab, until you close it.</span></div>`,
+  quota: (o) => `<div class="file">${I('file')}${name(o.stem,o.ext)}<span class="size">${o.size}</span>${o.phone?'':acts(false,o.viewer)}</div>
+     <div class="st warn box">${I('cloudoff')}<span>Not saved: the workspace file storage is full (100 MB). It is sent only from this tab, until you close it.</span></div>`,
+  failed: (o) => `<div class="file">${I('file')}${name(o.stem,o.ext)}<span class="size">${o.size}</span>${o.phone?'':acts(false,o.viewer)}</div>
+     <div class="st err box">${I('warn')}<span>Not saved: the upload failed. It is sent only from this tab. <span class="btn link">Retry</span></span></div>`,
+  missing: (o) => `<div class="file ghost">${I('file')}${name(o.stem,o.ext)}<span class="size">${o.size}</span></div>
+     <div class="st err box">${I('warn')}<span>This file was not saved. Choose it again to send it.</span></div>
+     <div style="margin-top:6px"><span class="btn sm">${I('clip')}Choose again</span></div>`,
+  vmissing: (o) => `<div class="file ghost">${I('file')}${name(o.stem,o.ext)}<span class="size">${o.size}</span></div><div class="st muted">Not saved with the request</div>`,
+};
+const rows = [
+  {k:'note', type:'Text', text:'שלום, מצורף המסמך', d:'free text'},
+  {k:'attachment', st:'empty', d:'state: empty'},
+  {k:'invoice', st:'uploading', stem:'invoice-2026-12', ext:'.pdf', size:'640 KB', d:'state: uploading'},
+  {k:'contract', st:'saved', stem:'הסכם התקשרות עם ספק שירותי ענן לשנת 2027 גרסה סופית חתומה', ext:'.pdf', size:'812 KB', d:'saved, long Hebrew name'},
+  {k:'avatar_image_upload_field_name', st:'saved', stem:'profile', ext:'.png', size:'96 KB', d:'saved, long key'},
+  {k:'video', st:'big', stem:'screen-recording-of-the-checkout-bug-on-android-chrome', ext:'.mp4', size:'14.2 MB', d:'over 1 MB'},
+  {k:'extra', st:'many', stem:'logs', ext:'.zip', size:'220 KB', d:'6th file'},
+  {k:'scan', st:'quota', stem:'scan-0042', ext:'.tiff', size:'740 KB', d:'quota full'},
+  {k:'report', st:'failed', stem:'monthly-report', ext:'.xlsx', size:'512 KB', d:'upload failed'},
+  {k:'avatar', st:'missing', stem:'IMG_20261210_101544', ext:'.jpg', size:'3.1 MB', d:'after reload, was not saved', bad:true},
+];
+const keyCell = (r, viewer) => `<div class="key"><span class="k" title="${r.k}">${r.k}</span>${viewer?'':`<span class="type">${r.type||'File'}${I('down','style="width:10px;height:10px"')}</span>`}</div>`;
+function table(list, {phone=false, viewer=false, dropRow=-1}={}) {
+  const head = phone ? `<div class="h"><div></div><div>Key / Value</div><div></div></div>`
+                     : `<div class="h"><div></div><div>Key</div><div>Value</div><div>Description</div><div></div></div>`;
+  const body = list.map((r,i) => {
+    const st = viewer && r.st && r.st!=='saved' ? 'vmissing' : r.st;
+    const val = r.st ? S[st]({...r, phone, viewer}) : `<span dir="auto">${r.text}</span>`;
+    const bad = r.bad && !viewer ? ' style="background:#fffafa"' : '';
+    const more = phone && r.st && r.st!=='empty' && r.st!=='missing' && !viewer ? `<span class="btn sm icon" style="width:36px;height:36px">${I('more')}</span>` : '';
+    const del = viewer ? '' : (phone ? more || `<span style="color:var(--color-text-muted)">${I('trash')}</span>` : I('trash'));
+    if (phone) return `<div class="r${i===dropRow?' drop':''}"${bad}><div class="cb">${viewer?'':'<input type="checkbox" checked>'}</div><div>${keyCell(r, viewer)}<div style="margin-top:8px">${val}</div></div><div class="del">${del}</div></div>`;
+    return `<div class="r${i===dropRow?' drop':''}"${bad}><div class="cb">${viewer?'':'<input type="checkbox" checked>'}</div><div>${keyCell(r, viewer)}</div><div>${val}</div><div class="desc">${r.d||''}</div><div class="del">${viewer?'':I('trash')}</div></div>`;
+  }).join('');
+  return `<div class="kv">${head}${body}</div>`;
+}
+const modes = (on, phone) => ['none','form-data','x-www-form-urlencoded','raw','binary','GraphQL'].map(m=>`<label><input type="radio" ${m===on?'checked':''}>${m}</label>`).join('');
+const foot = `<div class="foot"><span>2 of 5 files saved with this request · up to 1 MB each</span><span>Workspace files: 37 MB of 100 MB</span></div>`;
+document.getElementById('desk').innerHTML = `<div class="modes">${modes('form-data')}</div>` + table(rows) + foot;
+document.getElementById('deskdrop').innerHTML = `<div class="modes">${modes('form-data')}</div>` + table([rows[0], rows[1], {...rows[1], k:'second_file'}], {dropRow:2}) +
+  `<div class="foot"><span>0 of 5 files saved with this request · up to 1 MB each</span></div>`;
+const ph = [rows[1], rows[2], rows[3], rows[5], rows[9]];
+document.getElementById('phone1').innerHTML = `<div class="modes" style="gap:10px">${modes('form-data')}</div>` + table(ph, {phone:true}) +
+  `<div class="foot" style="flex-direction:column;gap:2px"><span>1 of 5 files saved · up to 1 MB each</span></div>`;
+document.getElementById('phone2').innerHTML = `<div class="modes" style="gap:10px">${modes('form-data')}</div>` + table([rows[3], rows[6]], {phone:true}) +
+  `<div class="menu" style="top:178px"><div>${I('swap')}Replace file</div><div>${I('dl')}Download</div><div class="d">${I('x')}Remove file</div><div style="border-top:1px solid var(--color-border);border-radius:0">${I('trash')}Delete row</div></div>` +
+  `<p class="note" style="padding:190px 16px 16px">⋮ on a file row opens Replace file / Download / Remove file / Delete row. Rows without a file keep today's trash icon.</p>`;
+['m1','m2','m3','m4'].forEach(id => document.getElementById(id).innerHTML = modes('binary'));
+document.getElementById('m5').innerHTML = modes('binary');
+document.getElementById('viewerpane').innerHTML = `<div class="modes">${modes('form-data')}</div>` + table([rows[0], rows[3], rows[5], rows[9]], {viewer:true});
+</script>
+</body>
+</html>
