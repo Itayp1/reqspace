@@ -1,12 +1,13 @@
-import { binaryBody, filePart } from '../../utils/fileBody';
+import { prepareRequest, scriptChain, scriptRequest } from '../../utils/prepareRequest';
+import { appRequestContext } from '../../utils/appRequestContext';
+import { useCookieStore } from '../../store/cookieStore';
 import { bodyWithoutFiles } from '../../utils/historySnapshot';
 import React, { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useEscape } from '../../hooks/useEscape';
 import { X, Play, CheckCircle, XCircle, Loader2 } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
-import { resolveAllVariables, variableLookup } from '../../utils/variables';
-import { applyRequestAuth, folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
+import { variableLookup } from '../../utils/variables';
 import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
 import { sendRequest, EXTENSION_NOT_INSTALLED_ERROR } from '../../transport';
@@ -18,13 +19,6 @@ import { useSettingsStore } from '../../store/settingsStore';
 import { notifyHistoryUpdated } from '../../utils/historySync';
 import { findMissingVariables, type MissingVariable } from '../../utils/missingVariables';
 import { MissingVariablesModal } from './MissingVariablesModal';
-
-// pm.request for the runner's scripts: the saved request (variables unresolved).
-const runnerRequest = (req: any) => ({
-  url: req.url || '', method: req.method || 'GET', id: req._id, name: req.name, bodyDef: req.body, auth: req.auth,
-  headers: (req.headers || []).reduce((acc: Record<string, string>, h: any) => { if (h.key && h.enabled) acc[h.key] = h.value; return acc; }, {}),
-  body: req.body?.mode === 'raw' ? (req.body.raw ?? '') : undefined,
-});
 
 interface CollectionRunnerModalProps {
   collectionId: string;
@@ -239,108 +233,40 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         try {
           let nextReqName: string | null | undefined = undefined;
 
-          // Collection, then folders from the outermost in, then the request —
-          // the same chain Send runs. Only the request's own scripts used to
-          // run here, so a collection-level script (an auth token, say) was
-          // silently skipped by the runner.
-          const chainRootFirst = [...folderChainClosestFirst(req.folderId, folders)].reverse();
-          const preScripts: string[] = [];
-          if (collection?.preRequestScript) preScripts.push(collection.preRequestScript);
-          for (const f of chainRootFirst) if (f.preRequestScript) preScripts.push(f.preRequestScript);
-          if (req.preRequestScript) preScripts.push(req.preRequestScript);
+          // The same preparation as Send: script chain, variables, params, auth, body, cookies, proxy and settings.
+          const scripts = scriptChain(req, collection, folders);
+          const orig = scriptRequest(req);
           let mods: ReturnType<typeof diffRequestMods> = {};
           let preRes: Awaited<ReturnType<typeof runPreRequestScript>>;
-          if (preScripts.length > 0) {
-            const orig = runnerRequest(req);
-            preRes = await runPreRequestScript(preScripts.join('\n\n'), collectionId, iterationData, localVariables, orig, abortController.signal);
+          if (scripts.preRequest) {
+            preRes = await runPreRequestScript(scripts.preRequest, collectionId, iterationData, localVariables, orig, abortController.signal);
             if (preRes && preRes.nextRequest !== undefined) nextReqName = preRes.nextRequest;
             mods = diffRequestMods(orig, preRes?.requestMods);
           }
-          const reqMethod = mods.method || req.method || 'GET';
+          const { payload } = await prepareRequest(req, appRequestContext(collectionId, { collection, folders, mods, scriptHeaders: preRes }, { iterationData, localVariables }));
+          const { method: reqMethod, url: sentUrl, headers: sentHeaders = {}, body: requestBody } = payload;
 
-          const resolvedUrl = resolveAllVariables(mods.url ?? (req.url || ''), collectionId, iterationData, localVariables, { url: true });
-          const reqHeaders = req.headers?.reduce((acc: any, h: any) => {
-            if (h.key && h.enabled) acc[h.key] = resolveAllVariables(h.value, collectionId, iterationData, localVariables);
-            return acc;
-          }, {}) || {};
+          const res = await sendRequest({ ...payload, signal: abortController.signal });
+          useCookieStore.getState().storeSetCookies(sentUrl, (res.headers as any)?.['set-cookie'] ?? (res.headers as any)?.['Set-Cookie']);
 
-          // pm.request / req.headers changes from the pre-request scripts, same as Send.
-          const dropHeader = (k: string) => { const ex = Object.keys(reqHeaders).find((hk) => hk.toLowerCase() === k.toLowerCase()); if (ex) delete reqHeaders[ex]; };
-          Object.entries(mods.headers || {}).forEach(([k, v]) => { dropHeader(k); reqHeaders[k] = resolveAllVariables(String(v), collectionId, iterationData, localVariables); });
-          mods.removedHeaders?.forEach(dropHeader);
-          Object.entries(preRes?.headerWrites || {}).forEach(([k, v]) => { dropHeader(k); reqHeaders[k] = v; });
-          preRes?.removedHeaders?.forEach(dropHeader);
-
-          let requestBody: any = undefined;
-          if (req.body?.mode === 'raw') {
-            requestBody = resolveAllVariables(mods.body ?? (req.body.raw || ''), collectionId, iterationData, localVariables);
-          } else if (req.body?.mode === 'urlencoded') {
-            const params = new URLSearchParams();
-            req.body.urlencoded?.filter((i: any) => i.enabled && i.key).forEach((item: any) => {
-              params.append(item.key, resolveAllVariables(item.value, collectionId, iterationData, localVariables));
-            });
-            requestBody = params.toString();
-            reqHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
-          } else if (req.body?.mode === 'form-data') {
-            // A file that was not saved with the request fails this request instead of being left out.
-            const items = [];
-            for (const i of req.body.formData || []) {
-              if (!i.enabled || !i.key) continue;
-              items.push(i.type === 'file' ? await filePart(i.key, i) : { type: 'text', key: i.key, value: resolveAllVariables(i.value, collectionId, iterationData, localVariables) });
-            }
-            requestBody = { _isFormData: true, items };
-          } else if (req.body?.mode === 'binary') {
-            requestBody = await binaryBody(req.body, reqHeaders);
-          } else if (req.body?.mode === 'graphql') {
-            const query = resolveAllVariables(req.body.graphql?.query || '', collectionId, iterationData, localVariables);
-            const varsStr = resolveAllVariables(req.body.graphql?.variables || '{}', collectionId, iterationData, localVariables);
-            let variables: unknown = varsStr;
-            try { variables = JSON.parse(varsStr); } catch { /* sent as text, as Send does */ }
-            requestBody = JSON.stringify({ query, variables });
-            reqHeaders['Content-Type'] = 'application/json';
-          }
-
-          const appliedAuth = applyRequestAuth({
-            auth: resolveInheritedAuth(req.auth, folderChainClosestFirst(req.folderId, folders), collection),
-            headers: reqHeaders,
-            url: resolvedUrl,
-            resolve: (value) => resolveAllVariables(value, collectionId, iterationData, localVariables),
-          });
-
-            const res = await sendRequest({
-              method: reqMethod,
-              url: appliedAuth.url,
-              headers: appliedAuth.headers,
-              body: requestBody,
-              followRedirects: true,
-              verifySsl: true,
-              timeout: 30000,
-              signal: abortController.signal,
-            });
-          
           const duration = Date.now() - startTime;
           const statusCode = res.status;
           const responseBody = res.body || '';
           recordRunnerHistory(
-            { method: reqMethod, url: appliedAuth.url, headers: appliedAuth.headers, body: bodyWithoutFiles(requestBody) },
+            { method: reqMethod, url: sentUrl, headers: sentHeaders, body: bodyWithoutFiles(requestBody) },
             { responseBody: (res.size || 0) > 512 * 1024 ? `[Response body not saved to history: ${((res.size || 0) / (1024 * 1024)).toFixed(1)} MB, over the 512 KB limit]` : responseBody, responseStatus: statusCode, responseStatusText: res.statusText || '', responseHeaders: res.headers || {}, responseTime: duration, responseSize: res.size || 0 },
           );
 
           let testPassed = statusCode >= 200 && statusCode < 400;
-          const testScripts: string[] = [];
-          if (collection?.testScript) testScripts.push(collection.testScript);
-          for (const f of chainRootFirst) if (f.testScript) testScripts.push(f.testScript);
-          if (req.testScript) testScripts.push(req.testScript);
-          
-          if (testScripts.length > 0) {
-            const scriptReturn = await runTestScript(testScripts.join('\n\n'), {
+          if (scripts.test) {
+            const scriptReturn = await runTestScript(scripts.test, {
               status: statusCode,
               statusText: res.statusText,
               headers: res.headers || {},
               body: responseBody,
               time: duration,
             }, collectionId, iterationData, localVariables, {
-              ...runnerRequest(req), url: appliedAuth.url, method: reqMethod, headers: appliedAuth.headers,
+              ...orig, url: sentUrl, method: reqMethod, headers: sentHeaders,
               body: typeof requestBody === 'string' ? requestBody : undefined,
             }, abortController.signal);
             // Stopped during the script: the row stays without a status, as for a stop mid-request.

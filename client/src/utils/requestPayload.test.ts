@@ -1,6 +1,7 @@
 import { sha256Js } from './sha256';
 import { describe, it, expect, vi } from 'vitest';
 import { cleanSettings, cleanBody } from './requestPayload';
+import { prepareRequest, type PrepareContext } from './prepareRequest';
 import api from '../api/axios';
 import { useAuthStore } from '../store/authStore';
 import { attachFile, savedHash, hasFile, useFileStore } from '../store/fileStore';
@@ -980,5 +981,40 @@ describe('sha256 without crypto.subtle (plain-HTTP origins)', () => {
       const real = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), (b) => b.toString(16).padStart(2, '0')).join('');
       expect(sha256Js(data), String(n)).toBe(real);
     }
+  });
+});
+
+describe('prepareRequest (RUNNER-PREP): one preparation for Send, runner and load test', () => {
+  const ctx = (over: Partial<PrepareContext> = {}): PrepareContext => ({
+    resolve: (t) => t.replace('{{h}}', 'api.test'),
+    folders: [{ _id: 'f', auth: { type: 'bearer', bearer: { token: 'T' } } as any }],
+    settings: { followRedirects: false, verifySsl: true, timeout: 5, sendCookies: true },
+    cookiesForUrl: () => 'a=1',
+    filePart: async () => ({}),
+    binaryBody: async () => undefined,
+    ...over,
+  });
+
+  it('adds params, cookies, inherited auth, JSON Content-Type, strips comments and applies the settings', async () => {
+    const { payload } = await prepareRequest({
+      method: 'POST', url: 'http://{{h}}/p', folderId: 'f', auth: { type: 'inherit' } as any,
+      params: [{ key: 'q', value: 'x y', enabled: true }],
+      headers: [{ key: 'X', value: '1', enabled: true }, { key: 'x', value: '2', enabled: true }],
+      body: { mode: 'raw', raw: '{"u":"{{h}}" /* c */}' } as any,
+      settings: { timeout: 9 } as any,
+    }, ctx());
+    expect(payload).toMatchObject({
+      url: 'http://api.test/p?q=x%20y', body: '{"u":"api.test" }', followRedirects: false, verifySsl: true, timeout: 9,
+      headers: { X: '1, 2', Cookie: 'a=1', Authorization: 'Bearer T', 'Content-Type': 'application/json' },
+    });
+  });
+
+  it('lets a pre-request script change headers and the body, and sends no cookie when the setting is off', async () => {
+    const { payload } = await prepareRequest(
+      { url: 'http://h/', headers: [{ key: 'Content-Type', value: 'text/plain', enabled: true }], body: { mode: 'raw', raw: 'a' } as any },
+      ctx({ settings: {}, mods: { body: '{{h}}', headers: { 'content-type': 'text/x' } } }),
+    );
+    expect(payload.body).toBe('api.test');
+    expect(payload.headers).toEqual({ 'content-type': 'text/x' });
   });
 });

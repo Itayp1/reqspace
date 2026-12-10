@@ -79,6 +79,24 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await expect(run).toBeEnabled();
     });
 
+    test('[RUNNER-PREP] the runner sends params and a JSON Content-Type, as Send does', async ({ page }) => {
+      const u = await newUser('prep');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [{
+        name: 'A', method: 'POST', url: 'http://runner-test.local/a',
+        params: [{ key: 'q', value: 'x y', enabled: true }],
+        body: { mode: 'raw', raw: '{"a":1 // note\n}' },
+      }]);
+      const sent: { url: string; type?: string; body: string | null }[] = [];
+      await page.route('http://runner-test.local/**', async (r) => {
+        if (r.request().method() !== 'OPTIONS') sent.push({ url: r.request().url(), type: r.request().headers()['content-type'], body: r.request().postData() });
+        await r.fulfill({ status: 200, body: 'ok', headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' } });
+      });
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-run-btn').click();
+      await expect.poll(() => sent.length).toBe(1);
+      expect(sent[0]).toEqual({ url: 'http://runner-test.local/a?q=x%20y', type: 'application/json', body: '{"a":1 \n}' });
+    });
+
     test('[J1.9] runner can run a subset of requests (checkboxes)', async ({ page }) => {
       const u = await newUser('j19');
       await mkCollection(u.ctx, u.wsId, 'RunCol', [

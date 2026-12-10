@@ -1,15 +1,13 @@
 import { useEscape } from '../../hooks/useEscape';
-import { binaryBody, filePart, missingFileKey, FileMissingError } from '../../utils/fileBody';
+import { missingFileKey, FileMissingError } from '../../utils/fileBody';
+import { prepareRequest } from '../../utils/prepareRequest';
+import { appRequestContext } from '../../utils/appRequestContext';
 import React, { useState } from 'react';
 import { X, Play, StopCircle, Activity } from 'lucide-react';
 import { useRequestStore, type ActiveRequest } from '../../store/requestStore';
 import { ModalOverlay } from '../common/ModalOverlay';
-import { useSettingsStore, getLocalProxyConfig } from '../../store/settingsStore';
 import { sendRequest } from '../../transport';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
-import { resolveAllVariables } from '../../utils/variables';
-import { applyRequestAuth, resolveInheritedAuth, folderChainClosestFirst } from '../../utils/requestAuth';
-import { stripJsonComments } from '../../utils/jsonComments';
 
 export const MAX_ITERATIONS = 10000;
 export const MAX_CONCURRENCY = 100;
@@ -39,55 +37,11 @@ interface Props {
   onClose: () => void;
 }
 
-async function buildIterationRequest(req: ActiveRequest) {
+function buildIterationRequest(req: ActiveRequest) {
   const { collections, foldersByCollection } = useCollectionStore.getState();
-  const allFolders = Object.values(foldersByCollection).filter((v): v is Folder[] => Array.isArray(v)).flat();
-  const colId = req.collectionId;
-  const collection = collections.find(c => c._id === colId);
-  const resolve = (v: string) => resolveAllVariables(v, colId);
-
-  let headers: Record<string, string> = {};
-  for (const h of req.headers || []) {
-    if (!h.enabled || !h.key) continue;
-    const existing = Object.keys(headers).find(k => k.toLowerCase() === h.key.toLowerCase());
-    const value = resolve(h.value);
-    if (existing) headers[existing] = `${headers[existing]}, ${value}`;
-    else headers[h.key] = value;
-  }
-
-  const auth = resolveInheritedAuth(req.auth, folderChainClosestFirst(req.folderId, allFolders), collection);
-  const applied = applyRequestAuth({ auth, headers, url: resolveAllVariables(req.url, colId, undefined, undefined, { url: true }), resolve });
-  headers = applied.headers;
-  const url = applied.url;
-
-  const mode = req.body?.mode;
-  let body: any = undefined;
-  if (mode === 'raw') {
-    const raw = req.body?.raw || '';
-    body = resolve((req.body?.rawLanguage ?? 'json') === 'json' ? stripJsonComments(raw) : raw);
-  } else if (mode === 'urlencoded') {
-    const params = new URLSearchParams();
-    (req.body?.urlencoded || []).filter(i => i.enabled && i.key).forEach(i => params.append(i.key, resolve(i.value)));
-    body = params.toString();
-    headers['Content-Type'] = 'application/x-www-form-urlencoded';
-  } else if (mode === 'graphql') {
-    const query = resolve(req.body?.graphql?.query || '');
-    const varsStr = resolve(req.body?.graphql?.variables || '{}');
-    let variables: unknown = varsStr;
-    try { variables = JSON.parse(varsStr); } catch { /* sent as a string */ }
-    body = JSON.stringify({ query, variables });
-    headers['Content-Type'] = 'application/json';
-  } else if (mode === 'form-data') {
-    const items = [];
-    for (const i of req.body?.formData || []) {
-      if (!i.enabled || !i.key) continue;
-      items.push(i.type === 'file' ? await filePart(i.key, i) : { type: 'text', key: i.key, value: resolve(i.value) });
-    }
-    body = { _isFormData: true, items };
-  } else if (mode === 'binary') {
-    body = await binaryBody(req.body, headers);
-  }
-  return { method: req.method, url, headers, body };
+  const folders = Object.values(foldersByCollection).filter((v): v is Folder[] => Array.isArray(v)).flat();
+  const collection = collections.find(c => c._id === req.collectionId);
+  return prepareRequest(req, appRequestContext(req.collectionId, { collection, folders }));
 }
 
 export function LoadTestModal({ onClose }: Props) {
@@ -143,16 +97,9 @@ export function LoadTestModal({ onClose }: Props) {
         
         const start = Date.now();
         try {
-          const settings = useSettingsStore.getState().settings;
-          // Built per iteration so {{$guid}}/{{$timestamp}} get a fresh value each time.
-          const built = await buildIterationRequest(activeRequest);
-          const res = await sendRequest({
-            ...built,
-            followRedirects: settings.followRedirects,
-            verifySsl: settings.verifySsl,
-            timeout: settings.timeout,
-            localProxy: getLocalProxyConfig(),
-          });
+          // Built per iteration so {{$guid}}/{{$timestamp}} get a fresh value each time. No scripts run here.
+          const { payload } = await buildIterationRequest(activeRequest);
+          const res = await sendRequest({ ...payload, signal: abortControllerRef.current?.signal });
           // An HTTP error status is a failed request, not a success.
           if (res.status >= 400 || res.status === 0) failed++;
           else success++;

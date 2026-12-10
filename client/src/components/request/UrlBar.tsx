@@ -13,7 +13,7 @@ import { useCollectionStore, type Folder } from '../../store/collectionStore';
 import { revealState } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
-import { useSettingsStore, getLocalProxyConfig, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
+import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
 import { Save, Play, Code2, Cookie, Activity, ChevronDown, MoreHorizontal, FileCheck2, Star } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
 import api from '../../api/axios';
@@ -25,14 +25,15 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { CookieManagerModal } from '../common/CookieManagerModal';
 import type { KeyValueItem } from '../../store/requestStore';
 
-import { binaryBody, filePart, missingFileKey } from '../../utils/fileBody';
+import { missingFileKey } from '../../utils/fileBody';
 import { bodyWithoutFiles } from '../../utils/historySnapshot';
 import { waitForUploads } from '../../store/fileStore';
-import { parseUrlParams } from '../../utils/urlParams';
-import { resolveAllVariables, variableLookup } from '../../utils/variables';
-import { applyRequestAuth, folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
+import { buildUrlWithParams, parseUrlParams } from '../../utils/urlParams';
+import { prepareRequest, scriptChain, scriptRequest } from '../../utils/prepareRequest';
+import { appRequestContext } from '../../utils/appRequestContext';
+import { variableLookup } from '../../utils/variables';
+import { folderChainClosestFirst } from '../../utils/requestAuth';
 import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
-import { stripJsonComments } from '../../utils/jsonComments';
 import { toRequestPayload } from '../../utils/requestPayload';
 import { useToastStore } from '../../store/toastStore';
 import { notifyHistoryUpdated } from '../../utils/historySync';
@@ -67,20 +68,6 @@ const SHOWN_TRANSPORT_WARNINGS = new Set<string>();
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
 
 // ── URL ↔ Params Sync ─────────────────────────────────────────────────────────
-
-function buildUrlWithParams(baseUrl: string, params: KeyValueItem[]): string {
-  const hashIdx = baseUrl.indexOf('#');
-  const hash = hashIdx === -1 ? '' : baseUrl.slice(hashIdx);
-  baseUrl = hashIdx === -1 ? baseUrl : baseUrl.slice(0, hashIdx);
-  const enabledParams = params.filter(p => p.enabled && p.key.trim());
-  if (enabledParams.length === 0) {
-    return baseUrl.split('?')[0] + hash;
-  }
-  const queryString = enabledParams
-    .map(p => `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value)}`)
-    .join('&');
-  return `${baseUrl.split('?')[0]}?${queryString}${hash}`;
-}
 
 // Headers the network layer adds itself; surfaced in the Console for debugging.
 function withAutoHeaders(headers: Record<string, string>, body: unknown): Record<string, string> {
@@ -305,195 +292,26 @@ export function UrlBar() {
       const colId = activeRequest.collectionId;
       const collection = collections.find(c => c._id === colId);
 
-      const preScripts: string[] = [];
-      const testScripts: string[] = [];
-
-      if (collection) {
-        if (collection.preRequestScript) preScripts.push(collection.preRequestScript);
-        if (collection.testScript) testScripts.push(collection.testScript);
-      }
-
-      const requestFolders = [];
-      let currFolderId = activeRequest.folderId;
-      while (currFolderId) {
-        const f = allFolders.find(f => f._id === currFolderId);
-        if (f) {
-          requestFolders.unshift(f);
-          currFolderId = f.parentFolderId;
-        } else {
-          break;
-        }
-      }
-
-      for (const f of requestFolders) {
-        if (f.preRequestScript) preScripts.push(f.preRequestScript);
-        if (f.testScript) testScripts.push(f.testScript);
-      }
-
-      if (activeRequest.preRequestScript) preScripts.push(activeRequest.preRequestScript);
-      if (activeRequest.testScript) testScripts.push(activeRequest.testScript);
+      const scripts = scriptChain(activeRequest, collection, allFolders);
 
       // Local variables map spanning pre-request and test scripts
       const localVariables = new Map<string, string>();
 
       // 1. Run combined Pre-request script
-      const rawBodyMode = activeRequest.body?.mode;
-      const origRequest = {
-        url: activeRequest.url,
-        method: activeRequest.method,
-        headers: (activeRequest.headers || []).reduce((acc: Record<string, string>, h: any) => {
-          if (h.key && h.enabled) acc[h.key] = h.value;
-          return acc;
-        }, {}),
-        body: rawBodyMode === 'raw' ? ((activeRequest.body as any)?.raw ?? '') : undefined,
-        id: activeRequest._id, name: activeRequest.name, bodyDef: activeRequest.body, auth: activeRequest.auth,
-      };
-      const preResult = await runPreRequestScript(preScripts.join('\n\n'), colId, undefined, localVariables, origRequest, abortController.signal);
+      const origRequest = scriptRequest(activeRequest);
+      const preResult = await runPreRequestScript(scripts.preRequest, colId, undefined, localVariables, origRequest, abortController.signal);
 
-      // 2. Resolve all variables in URL, headers, and body
+      // 2. Variables, params, auth, body and settings, the same way the runner and load tester do it.
       // pm.request changes made by the pre-request script (F1.2)
       const mods = diffRequestMods(origRequest, preResult?.requestMods);
-      const urlTemplate = mods.url ?? activeRequest.url;
-      let resolvedUrl = resolveAllVariables(urlTemplate, colId, undefined, localVariables, { url: true });
-      // Saved params the URL does not carry (no "?") would otherwise never be sent.
-      if (!urlTemplate.includes('?')) {
-        resolvedUrl = buildUrlWithParams(resolvedUrl, (activeRequest.params || []).map((p) => ({
-          ...p,
-          key: resolveAllVariables(p.key, colId, undefined, localVariables),
-          value: resolveAllVariables(p.value, colId, undefined, localVariables),
-        })));
-      }
-      let finalUrl = resolvedUrl;
-      sentUrl = resolvedUrl;
-      const reqMethod = mods?.method || activeRequest.method;
-      const bodyMode = activeRequest.body?.mode;
-      let requestBody: any = (activeRequest.body as any)?.[bodyMode as any] || '';
-      if (bodyMode === 'raw' && (activeRequest.body?.rawLanguage ?? 'json') === 'json' && typeof requestBody === 'string') {
-        requestBody = stripJsonComments(requestBody);
-      }
-      // Raw bodies carry {{vars}} too; urlencoded/form-data/graphql resolve per field below.
-      if (bodyMode === 'raw' && typeof requestBody === 'string') {
-        requestBody = resolveAllVariables(requestBody, colId, undefined, localVariables);
-      }
-
-      // Rows with the same header name (any case) are folded into one
-      // comma-separated value (RFC 7230 s3.2.2) instead of the last one winning.
-      let reqHeaders: Record<string, string> = (activeRequest.headers || []).reduce((acc: Record<string, string>, h: any) => {
-        if (!h.key || !h.enabled) return acc;
-        const value = resolveAllVariables(h.value, colId, undefined, localVariables);
-        const existing = Object.keys(acc).find((k) => k.toLowerCase() === h.key.toLowerCase());
-        if (existing) acc[existing] = `${acc[existing]}, ${value}`;
-        else acc[h.key] = value;
-        return acc;
-      }, {});
-
-      const sendCookies = useSettingsStore.getState().settings.sendCookies === true;
-      const cookieVal = sendCookies ? useCookieStore.getState().getCookiesHeaderForUrl(resolvedUrl) : '';
-      if (cookieVal && !reqHeaders['Cookie'] && !reqHeaders['cookie']) {
-        reqHeaders['Cookie'] = cookieVal;
-      }
-
-      // Auth and body are independent. They used to share one else-if chain,
-      // so a Bearer/Basic/API-key/OAuth request never encoded form-data,
-      // urlencoded, or GraphQL.
-      const auth = resolveInheritedAuth(activeRequest.auth, [...requestFolders].reverse(), collection);
-      const appliedAuth = applyRequestAuth({
-        auth,
-        headers: reqHeaders,
-        url: finalUrl,
-        resolve: (value) => resolveAllVariables(value, colId, undefined, localVariables),
-      });
-      reqHeaders = appliedAuth.headers;
-      finalUrl = appliedAuth.url;
-
-      // The body mode decides the Content-Type; drop a differently-cased manual one so it cannot be sent twice.
-      if (bodyMode === 'graphql' || bodyMode === 'urlencoded') {
-        Object.keys(reqHeaders).filter((k) => k.toLowerCase() === 'content-type').forEach((k) => delete reqHeaders[k]);
-      }
-      if (bodyMode === 'graphql') {
-        const query = resolveAllVariables(activeRequest.body?.graphql?.query || '', colId, undefined, localVariables);
-        const varsStr = resolveAllVariables(activeRequest.body?.graphql?.variables || '{}', colId, undefined, localVariables);
-        try {
-          const variables = JSON.parse(varsStr);
-          requestBody = JSON.stringify({ query, variables });
-        } catch {
-          requestBody = JSON.stringify({ query, variables: varsStr });
-        }
-        reqHeaders['Content-Type'] = 'application/json';
-      } else if (bodyMode === 'urlencoded') {
-        const params = new URLSearchParams();
-        activeRequest.body?.urlencoded?.filter(i => i.enabled && i.key).forEach(i => {
-          params.append(i.key, resolveAllVariables(i.value, colId, undefined, localVariables));
-        });
-        requestBody = params.toString();
-        reqHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
-      } else if (bodyMode === 'form-data') {
-        const formDataPayload = [];
-        for (const item of (activeRequest.body?.formData || [])) {
-          if (!item.enabled || !item.key) continue;
-          if (item.type === 'file') {
-            formDataPayload.push(await filePart(item.key, item));
-          } else {
-            formDataPayload.push({ type: 'text', key: item.key, value: resolveAllVariables(item.value, colId, undefined, localVariables) });
-          }
-        }
-        // The transport sets multipart/form-data with its own boundary; a manual Content-Type would break it.
-        Object.keys(reqHeaders).filter((k) => k.toLowerCase() === 'content-type').forEach((k) => delete reqHeaders[k]);
-        // No rows: send no body rather than a boundary-only multipart payload.
-        requestBody = formDataPayload.length ? { _isFormData: true, items: formDataPayload } : undefined;
-      } else if (bodyMode === 'binary') {
-        requestBody = await binaryBody(activeRequest.body, reqHeaders);
-      }
-
-      // A raw body with no stored language is shown as JSON, so send it as JSON too.
-      // Without this fetch() labels the string text/plain. A Content-Type the user set wins.
-      if (bodyMode === 'raw' && (activeRequest.body?.rawLanguage ?? 'json') === 'json' && !Object.keys(reqHeaders).some((k) => k.toLowerCase() === 'content-type')) {
-        reqHeaders['Content-Type'] = 'application/json';
-      }
-
-      if (mods?.headers) {
-        Object.entries(mods.headers).forEach(([k, v]) => {
-          const ex = Object.keys(reqHeaders).find((hk) => hk.toLowerCase() === k.toLowerCase());
-          if (ex) delete reqHeaders[ex];
-          reqHeaders[k] = resolveAllVariables(String(v), colId, undefined, localVariables);
-        });
-      }
-      mods.removedHeaders?.forEach((k) => {
-        const ex = Object.keys(reqHeaders).find((hk) => hk.toLowerCase() === k.toLowerCase());
-        if (ex) delete reqHeaders[ex];
-      });
-      if (mods?.body !== undefined && typeof requestBody === 'string' && bodyMode === 'raw') requestBody = mods.body;
-      if (preResult?.headerWrites) {
-        Object.entries(preResult.headerWrites).forEach(([k, v]) => {
-          reqHeaders[k] = v;
-        });
-      }
-      if (preResult?.removedHeaders) {
-        preResult.removedHeaders.forEach((k) => {
-          const keyToRemove = Object.keys(reqHeaders).find((hk) => hk.toLowerCase() === k.toLowerCase());
-          if (keyToRemove) delete reqHeaders[keyToRemove];
-        });
-      }
-
-      if (activeRequest.settings?.encodeUrl === true) {
-        try { finalUrl = new URL(finalUrl).href; } catch { /* not an absolute URL: send as typed */ }
-      }
+      const { payload, baseUrl } = await prepareRequest(activeRequest, appRequestContext(colId, { collection, folders: allFolders, mods, scriptHeaders: preResult }, { localVariables }));
+      sentUrl = baseUrl;
+      const { method: reqMethod, url: finalUrl, headers: reqHeaders, body: requestBody } = payload as typeof payload & { headers: Record<string, string> };
 
       // name/rawUrl: restoring or saving from History must give back the {{variable}} form, not the resolved URL.
       sentSnapshot = { method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody };
       const { sendRequest, getTransport, BrowserTransport, ExtensionTransport, getBrowserTransportWarnings } = await import('../../transport');
-      const reqPayload = {
-        method: reqMethod,
-        url: finalUrl,
-        headers: reqHeaders,
-        body: requestBody,
-        // Per-request settings (Settings tab) override the global ones.
-        followRedirects: activeRequest.settings?.followRedirects ?? useSettingsStore.getState().settings.followRedirects,
-        verifySsl: activeRequest.settings?.verifySsl ?? useSettingsStore.getState().settings.verifySsl,
-        timeout: activeRequest.settings?.timeout ?? useSettingsStore.getState().settings.timeout ?? 0,
-        localProxy: getLocalProxyConfig(),
-        signal: abortController.signal,
-      };
+      const reqPayload = { ...payload, signal: abortController.signal };
       
       // A plain browser fetch() silently ignores forbidden headers, SSL
       // verification being off and proxy settings - say so instead.
@@ -537,7 +355,7 @@ export function UrlBar() {
 
 
       // 3. Run combined Test script
-      const scriptReturn = await runTestScript(testScripts.join('\n\n'), {
+      const scriptReturn = await runTestScript(scripts.test, {
         status: res.status,
         statusText: res.statusText,
         headers: res.headers || {},
