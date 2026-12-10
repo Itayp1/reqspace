@@ -58,6 +58,13 @@ function historyJson(i: SqlHistory) {
   return { ...rest, requestSnapshot: JSON.parse(requestData), responseSnapshot: JSON.parse(responseData), _id: i.id };
 }
 
+/** A list row: only what the lists show. Headers, bodies and the response come from GET /history/:id on a click. */
+function historyRow(i: SqlHistory) {
+  const { requestData, ...rest } = i.toJSON();
+  const { method, url, rawUrl, name, requestId } = JSON.parse(requestData);
+  return { ...rest, requestSnapshot: { method, url, rawUrl, name, requestId }, responseSnapshot: { status: i.statusCode }, _id: i.id };
+}
+
 router.get('/workspaces/:workspaceId/history', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
   const { method, status, page = '1', limit = '50' } = req.query as Record<string, string>;
   const where: any = {
@@ -72,13 +79,14 @@ router.get('/workspaces/:workspaceId/history', requireWorkspaceRole('viewer'), a
   const limitNum = Math.min(200, Math.max(1, Math.floor(Number(limit)) || 50));
 
   const items = await SqlHistory.findAll({
+    attributes: { exclude: ['responseData'] },
     where,
     order: [['createdAt', 'DESC']],
     offset: (pageNum - 1) * limitNum,
     limit: limitNum,
   });
   const total = await SqlHistory.count({ where });
-  return res.json({ items: items.map(historyJson), total });
+  return res.json({ items: items.map(historyRow), total });
 });
 
 // ── GET /api/history/:id ────────────────────────────────────────────────────

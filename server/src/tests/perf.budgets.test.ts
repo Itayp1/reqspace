@@ -283,4 +283,21 @@ describe('TEST-6 Perf Budgets', () => {
     expect(res.status).toBe(200);
     expect(queryCount).toBeLessThanOrEqual(5);
   });
+
+  it('lists history as metadata only; the bodies come with the single entry', async () => {
+    const row = await SqlHistory.create({
+      userId: (await SqlUser.findOne({ where: { email: 'user0@example.com' } }))!.id, workspaceId, method: 'POST', url: 'https://h.test/x', statusCode: 201,
+      requestData: JSON.stringify({ method: 'POST', url: 'https://h.test/x', requestId: 'r1', headers: { a: 'secret-header' }, body: 'req-body' }),
+      responseData: JSON.stringify({ status: 201, body: 'resp-body' }),
+    });
+    const cookie = `token=${token}`;
+    const list = await request(server).get(`/api/workspaces/${workspaceId}/history`).set('Cookie', cookie);
+    const item = list.body.items.find((i: any) => i._id === row.id);
+    expect(item.requestSnapshot).toEqual({ method: 'POST', url: 'https://h.test/x', requestId: 'r1' });
+    expect(item.responseSnapshot).toEqual({ status: 201 });
+    expect(list.text).not.toMatch(/secret-header|req-body|resp-body/);
+    const full = await request(server).get(`/api/history/${row.id}`).set('Cookie', cookie);
+    expect(full.body.responseSnapshot.body).toBe('resp-body');
+    expect(full.body.requestSnapshot.body).toBe('req-body');
+  });
 });
