@@ -1,4 +1,6 @@
 import express, { Router, Response, NextFunction } from 'express';
+import { z } from 'zod';
+import { validate } from '../middleware/validate';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { requireWorkspaceRole } from '../middleware/rbac';
 import { FileRepository, FileQuotaError, SHA256_RE, MAX_FILES_PER_REQUEST, maxFileBytes, workspaceFileQuota, sha256Of } from '../repositories/FileRepository';
@@ -34,7 +36,7 @@ router.get('/workspaces/:workspaceId/files', authenticate, requireWorkspaceRole(
 });
 
 // The body is the file itself; its type travels in X-File-Type (a JSON file must not be read by the JSON parser).
-router.put('/workspaces/:workspaceId/files/:sha256', authenticate, requireWorkspaceRole('editor'), uploadSlot, rawFile, async (req: AuthRequest, res: Response) => {
+router.put('/workspaces/:workspaceId/files/:sha256', authenticate, requireWorkspaceRole('editor'), uploadSlot, rawFile, validate(z.any()), async (req: AuthRequest, res: Response) => {
   const { workspaceId, sha256 } = req.params;
   if (!Buffer.isBuffer(req.body)) return res.status(415).json({ message: 'Send the file as application/octet-stream' });
   if (!SHA256_RE.test(sha256) || sha256Of(req.body) !== sha256) return res.status(400).json({ message: 'The content does not match its sha256' });
