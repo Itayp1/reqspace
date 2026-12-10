@@ -12,8 +12,10 @@ const router = Router();
 const MAX_CONCURRENT_UPLOADS = 2;
 let uploading = 0;
 const waiting: Array<() => void> = [];
-function uploadSlot(_req: AuthRequest, res: Response, next: NextFunction) {
+function uploadSlot(req: AuthRequest, res: Response, next: NextFunction) {
   const start = () => {
+    // A client that left while queued fires no 'close' any more: hand the turn on, or the slot is lost.
+    if (req.socket.destroyed) return waiting.shift()?.();
     uploading++;
     res.once('close', () => { uploading--; waiting.shift()?.(); });
     next();

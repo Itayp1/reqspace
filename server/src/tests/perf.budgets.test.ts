@@ -8,6 +8,8 @@ import { sign } from 'jsonwebtoken';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { v4 as uuidv4 } from 'uuid';
 import bcrypt from 'bcryptjs';
+import http from 'http';
+import { createHash, randomBytes } from 'crypto';
 
 const server = loopbackServer(app);
 
@@ -273,6 +275,31 @@ describe('TEST-6 Perf Budgets', () => {
     const imported = await request(server).post(`/api/admin/import/${target.body._id}?mode=append`).set('Cookie', `token=${token}`).send(dump.body);
     expect(imported.status).toBe(200);
     expect((await request(server).get(`/api/workspaces/${target.body._id}/files/${sha}`).set('Cookie', `token=${token}`)).status).toBe(200);
+  });
+
+  it('uploads abandoned while waiting for a slot do not block later uploads (FILE-SLOT)', async () => {
+    const { port } = server.address() as import('net').AddressInfo;
+    const pathOf = (b: Buffer) => `/api/workspaces/${workspaceId}/files/${createHash('sha256').update(b).digest('hex')}`;
+    /** Starts an upload and sends only its first bytes. */
+    const begin = (b: Buffer) => {
+      const q = http.request({ host: '127.0.0.1', port, path: pathOf(b), method: 'PUT', headers: { cookie: `token=${token}`, 'Content-Type': 'application/octet-stream', 'Content-Length': b.length } });
+      q.on('error', () => {});
+      const status = new Promise<number>((resolve) => q.on('response', (r) => { r.resume(); resolve(r.statusCode!); }));
+      q.write(b.subarray(0, 10));
+      return { q, status, end: () => q.end(b.subarray(10)) };
+    };
+    const pause = () => new Promise((r) => setTimeout(r, 500));
+    const running = [begin(randomBytes(1000)), begin(randomBytes(1000))]; // both upload slots are taken
+    await pause();
+    const queued = [begin(randomBytes(1000)), begin(randomBytes(1000))];
+    await pause();
+    queued.forEach((u) => u.q.destroy()); // e.g. a reload while the file waits its turn
+    await pause();
+    running.forEach((u) => u.end());
+    expect(await Promise.all(running.map((u) => u.status))).toEqual([200, 200]);
+    const after = Buffer.from('after the abandoned uploads');
+    const res = await request(server).put(pathOf(after)).set('Cookie', `token=${token}`).set('Content-Type', 'application/octet-stream').send(after).timeout(3000);
+    expect(res.status).toBe(200);
   });
 
   it('lists history within budget', async () => {

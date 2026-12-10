@@ -1,4 +1,6 @@
-import { test, expect } from '../fixtures';
+import http from 'http';
+import { createHash, randomBytes } from 'crypto';
+import { test, expect, API_URL, registerApi } from '../fixtures';
 import { registerUser } from '../helpers';
 
 test.describe('Concurrency & Tabs', () => {
@@ -50,4 +52,33 @@ test.describe('Concurrency & Tabs', () => {
     const responseViewer = page.getByTestId('response-body-viewer');
     await expect(responseViewer).toContainText('Delayed Response');
   });
+});
+
+test('[FILE-SLOT] uploads abandoned while waiting for a slot do not block later uploads', async ({ request }) => {
+  const reg = await registerApi(request, { name: 'Slots', email: `slots-${Date.now()}@test.io`, password: 'slots-pass-123' });
+  expect(reg.ok()).toBeTruthy();
+  const cookie = (await request.storageState()).cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+  const ws = (await (await request.get(`${API_URL}/api/workspaces`)).json())[0]._id;
+  const urlOf = (b: Buffer) => `${API_URL}/api/workspaces/${ws}/files/${createHash('sha256').update(b).digest('hex')}`;
+  /** Starts an upload and sends only its first bytes. */
+  const begin = (b: Buffer) => {
+    const q = http.request(urlOf(b), { method: 'PUT', headers: { cookie, 'Content-Type': 'application/octet-stream', 'Content-Length': b.length } });
+    q.on('error', () => {});
+    const status = new Promise<number>((resolve) => q.on('response', (r) => { r.resume(); resolve(r.statusCode!); }));
+    q.write(b.subarray(0, 10));
+    return { q, status, end: () => q.end(b.subarray(10)) };
+  };
+  const pause = () => new Promise((r) => setTimeout(r, 500));
+  const running = [begin(randomBytes(1000)), begin(randomBytes(1000))]; // both upload slots are taken
+  await pause();
+  const queued = [begin(randomBytes(1000)), begin(randomBytes(1000))];
+  await pause();
+  queued.forEach((u) => u.q.destroy()); // e.g. a reload while the file waits its turn
+  await pause();
+  running.forEach((u) => u.end());
+  expect(await Promise.all(running.map((u) => u.status))).toEqual([200, 200]);
+
+  const after = Buffer.from('after the abandoned uploads');
+  const res = await request.put(urlOf(after), { data: after, headers: { 'Content-Type': 'application/octet-stream' }, timeout: 10_000 });
+  expect(res.status()).toBe(200);
 });
