@@ -324,8 +324,7 @@ function RefreshedBanner({ tabId }: { tabId?: string }) {
     const fresh = { name: r.name, method: r.method, url: r.url, params: r.params ?? [], headers: r.headers ?? [], auth: r.auth, body: r.body, settings: r.settings ?? {},
       preRequestScript: r.preRequestScript ?? '', testScript: r.testScript ?? '', description: r.description, updatedAt: r.updatedAt, isConflicted: false, isDirty: false };
     const rs = useRequestStore.getState();
-    rs.updateTab(tabId, fresh);
-    if (rs.activeRequest?.tabId === tabId) rs.updateActiveRequest(fresh);
+    rs.takeServerVersion(tabId, fresh);
     useRefreshBanner.getState().drop(tabId);
   };
   const keep = () => {

@@ -283,6 +283,28 @@ test.describe('Tree operations', () => {
     await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
   });
 
+  // SAVE-FALSE-CONFLICT-2: the save took the local text as "last saved" before the server answered, so after a
+  // rejected save, typing and deleting a character showed the tab clean although the server never got the edit.
+  test('after a rejected save, the tab stays dirty against what the server really has', async ({ page }) => {
+    await createCollectionUi(page, 'Rej Col');
+    await addViaMenu(page, 'Rej Col', 'new-request', 'Rejected');
+    await treeNode(page, 'Rejected').click();
+    const url = page.getByTestId('request-url-input');
+    await url.fill('https://rejected.example.test');
+    await page.route('**/api/requests/*', (route) => route.request().method() === 'PUT'
+      ? route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Simulated rejection' }) })
+      : route.continue());
+    await page.getByTestId('request-save-btn').click();
+    await expectToast(page, 'error', 'Save failed: Simulated rejection');
+    await page.unroute('**/api/requests/*');
+    await url.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('x');
+    await page.keyboard.press('Backspace');
+    await expect(url).toHaveValue('https://rejected.example.test');
+    await expect(page.getByTestId('dirty-indicator')).toHaveCount(1);
+  });
+
   test('re-opening a request from the tree keeps the tab\'s unsaved edits', async ({ page }) => {
     await createCollectionUi(page, 'Edit Col');
     await addViaMenu(page, 'Edit Col', 'new-request', 'First');

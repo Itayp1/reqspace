@@ -68,8 +68,7 @@ export function SocketSync() {
           if (!cur || cur.isDirty || !r?.updatedAt) return;
           if (cur.updatedAt && new Date(r.updatedAt).getTime() <= new Date(cur.updatedAt).getTime()) return;
           const fresh = freshFields(r);
-          rs.updateTab(cur.tabId!, fresh);
-          if (rs.activeRequest?.tabId === cur.tabId) rs.updateActiveRequest(fresh);
+          rs.takeServerVersion(cur.tabId!, fresh);
         }).catch(() => {});
       }
     });
@@ -227,10 +226,7 @@ export function SocketSync() {
            if (remoteTime > localTime && !tab.isDirty) {
               // No local edits: take the remote version silently (no conflict, no dialog).
               const fresh = freshFields(updatedRequest);
-              requestStore.updateTab(updatedRequest._id, fresh);
-              if (requestStore.activeRequest && requestStore.activeRequest._id === updatedRequest._id) {
-                 requestStore.updateActiveRequest(fresh);
-              }
+              requestStore.takeServerVersion(updatedRequest._id, fresh);
            } else if (remoteTime > localTime && updatedRequest._wsdlRefresh) {
               // A WSDL refresh changed it under unsaved edits: a banner offers the new version; the body stays as it is.
               const mine = !!updatedRequest._wsdlRefresh.byUserId && updatedRequest._wsdlRefresh.byUserId === useAuthStore.getState().user?.id;

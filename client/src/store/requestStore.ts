@@ -145,7 +145,14 @@ interface RequestStore {
   setActiveResponse: (res: ResponseData | null) => void;
   setResponseForTab: (tabId: string, res: ResponseData | null) => void;
   setIsLoading: (loading: boolean) => void;
-  markSaved: () => void;
+  /** Marks the active tab clean. `pending`: a save is in flight, so the last-saved reference waits for confirmSaved. */
+  markSaved: (pending?: boolean) => void;
+  /** The server stored `saved`: it becomes the tab's last-saved reference; `updates` (updatedAt, ...) are applied. */
+  confirmSaved: (tabId: string, saved: ActiveRequest, updates: Partial<ActiveRequest>) => void;
+  /** The tab took a version from the server: undo must not step back to text from before it. */
+  clearHistory: (tabId: string) => void;
+  /** Applies a server version to a clean tab (or one whose edits are dropped); clears undo if the text changed. */
+  takeServerVersion: (tabId: string, fresh: Partial<ActiveRequest>) => void;
   
   closeTab: (tabId: string) => void;
   selectTab: (tabId: string) => void;
@@ -354,8 +361,13 @@ export const useRequestStore = create<RequestStore>()(
       updateActiveRequest: (updates) => set((state) => {
         if (!state.activeRequest || !state.activeTabId) return state;
         
+        // Sync metadata (conflict flag, server timestamp) is not a user edit —
+        // a socket echo of our own save used to re-mark the tab dirty.
+        // Comments are saved to the server the moment they are posted, so they
+        // are not unsaved changes either (and no undo step).
+        const isMetaOnly = Object.keys(updates).every(k => k === 'isConflicted' || k === 'updatedAt' || k === 'isDirty' || k === 'comments');
         const hist = historyMap[state.activeTabId];
-        if (hist) {
+        if (hist && !isMetaOnly) {
           const now = Date.now();
           if (now - hist.lastPush > 500) {
             hist.undo.push({ ...state.activeRequest });
@@ -365,11 +377,6 @@ export const useRequestStore = create<RequestStore>()(
           hist.lastPush = now;
         }
 
-        // Sync metadata (conflict flag, server timestamp) is not a user edit —
-        // a socket echo of our own save used to re-mark the tab dirty.
-        // Comments are saved to the server the moment they are posted, so they
-        // are not unsaved changes either.
-        const isMetaOnly = Object.keys(updates).every(k => k === 'isConflicted' || k === 'updatedAt' || k === 'isDirty' || k === 'comments');
         const merged = { ...state.activeRequest, ...updates };
         const base = savedMap[state.activeTabId];
         const isDirtyValue = updates.isDirty !== undefined ? updates.isDirty : (isMetaOnly ? !!state.activeRequest.isDirty : base === undefined || fingerprint(merged) !== base);
@@ -399,14 +406,37 @@ export const useRequestStore = create<RequestStore>()(
 
       setIsLoading: (isLoading) => set({ isLoading }),
 
-      markSaved: () => set((state) => {
-        if (state.activeTabId && state.activeRequest) savedMap[state.activeTabId] = fingerprint(state.activeRequest);
+      markSaved: (pending) => set((state) => {
+        if (!pending && state.activeTabId && state.activeRequest) savedMap[state.activeTabId] = fingerprint(state.activeRequest);
         const nextTabs = state.tabs.map(t => t.tabId === state.activeTabId ? { ...t, isDirty: false } : t);
         return {
           tabs: nextTabs,
           activeRequest: state.activeRequest ? { ...state.activeRequest, isDirty: false } : null,
         };
       }),
+
+      confirmSaved: (tabId, saved, updates) => set((state) => {
+        savedMap[tabId] = fingerprint(saved);
+        const fix = (t: ActiveRequest): ActiveRequest => ({ ...t, ...updates, isDirty: fingerprint(t) !== savedMap[tabId] });
+        return {
+          tabs: state.tabs.map(t => (t.tabId === tabId ? fix(t) : t)),
+          activeRequest: state.activeRequest?.tabId === tabId ? fix(state.activeRequest) : state.activeRequest,
+        };
+      }),
+
+      clearHistory: (tabId) => {
+        if (historyMap[tabId]) historyMap[tabId] = { undo: [], redo: [], lastPush: Date.now() };
+      },
+
+      takeServerVersion: (tabId, fresh) => {
+        const st = get();
+        const before = st.activeTabId === tabId ? st.activeRequest : st.tabs.find(t => t.tabId === tabId);
+        st.updateTab(tabId, fresh);
+        if (st.activeTabId === tabId) st.updateActiveRequest(fresh);
+        // A different version: undo must not bring back text from before it. The echo of our own save is
+        // the text we already have, so its undo steps stay.
+        if (!before || fingerprint({ ...before, ...fresh }) !== fingerprint(before)) get().clearHistory(tabId);
+      },
 
       closeTab: (tabId) => {
         const { tabs, activeTabId, responsesByTab } = get();

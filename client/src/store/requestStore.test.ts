@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useRequestStore } from './requestStore';
 import { switchUserScope } from './userScope';
 
@@ -111,6 +111,25 @@ describe('requestStore save metadata', () => {
     const tab = useRequestStore.getState().tabs.find(t => t.tabId === req.tabId)!;
     expect(tab.isDirty).toBe(false);
     expect(tab.updatedAt).toBe(1767225600000);
+  });
+
+  // SAVE-FALSE-CONFLICT-2: a save's metadata write (updatedAt / isDirty) added an empty undo step.
+  it('a metadata-only update adds no undo step', () => {
+    let now = 1_000_000;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const s = () => useRequestStore.getState();
+      s().newTab();
+      now += 1000; s().updateActiveRequest({ url: 'https://a.example' });
+      now += 1000; s().updateActiveRequest({ updatedAt: 1767225600000, isConflicted: false, isDirty: false });
+      now += 1000; s().updateActiveRequest({ url: 'https://ab.example' });
+      s().undo();
+      expect(s().activeRequest?.url).toBe('https://a.example');
+      s().undo();
+      expect(s().activeRequest?.url).toBe('');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 });

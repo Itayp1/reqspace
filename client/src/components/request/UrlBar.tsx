@@ -20,7 +20,7 @@ import { LoadTestModal } from './LoadTestModal';
 import { CodeGenModal } from './CodeGenModal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { CookieManagerModal } from '../common/CookieManagerModal';
-import type { KeyValueItem, ActiveRequest } from '../../store/requestStore';
+import type { KeyValueItem } from '../../store/requestStore';
 
 import { fileToBase64 } from '../../utils/fileToBase64';
 import { parseUrlParams } from '../../utils/urlParams';
@@ -644,12 +644,6 @@ export function UrlBar() {
   // say so, or the user walks away believing the change is stored.
   // Applies to the tab that was saved, which is not necessarily the active one
   // by the time the server answers.
-  const applyToTab = (tabId: string | undefined, updates: Partial<ActiveRequest>) => {
-    if (!tabId) return;
-    const st = useRequestStore.getState();
-    st.updateTab(tabId, updates);
-    if (st.activeTabId === tabId) st.updateActiveRequest(updates);
-  };
   const markTabDirty = (tabId?: string) => {
     if (!tabId) return;
     const st = useRequestStore.getState();
@@ -695,8 +689,12 @@ export function UrlBar() {
           if (activeRequest._id) db.requests.update(activeRequest._id, { ...activeRequest });
         });
 
-        // Instant UI update
-        markSaved();
+        // Instant UI update; the last-saved reference moves only once the server has the save.
+        markSaved(true);
+        const savedSnapshot = activeRequest;
+        const confirmSaved = (updatedAt: any) => {
+          if (savingTabId) useRequestStore.getState().confirmSaved(savingTabId, savedSnapshot, { updatedAt, isConflicted: false });
+        };
 
         // The server's update schema is `.strict()` and only accepts these
         // request fields — sending the whole tab object (tabId, isDirty,
@@ -722,7 +720,9 @@ export function UrlBar() {
               setConfirmConfig((c: any) => ({ ...c, isOpen: false }));
               try {
                 const res = await api.put(`/requests/${activeRequest._id}`, updatePayload);
-                applyToTab(savingTabId, { updatedAt: res.data.updatedAt, isConflicted: false, isDirty: false });
+                confirmSaved(res.data.updatedAt);
+                // Undo must not step back past the version this overwrote.
+                if (savingTabId) useRequestStore.getState().clearHistory(savingTabId);
                 import('../../db').then(({ db }) => {
                   if (activeRequest._id) db.requests.update(activeRequest._id, { updatedAt: res.data.updatedAt });
                 });
@@ -739,7 +739,7 @@ export function UrlBar() {
         }
         
         const res = await api.put(`/requests/${activeRequest._id}`, updatePayload);
-        applyToTab(savingTabId, { updatedAt: res.data.updatedAt, isConflicted: false, isDirty: false });
+        confirmSaved(res.data.updatedAt);
         if (!isAutoSave) useToastStore.getState().addToast('success', 'Request saved');
         import('../../db').then(({ db }) => {
           if (activeRequest._id) db.requests.update(activeRequest._id, { updatedAt: res.data.updatedAt });

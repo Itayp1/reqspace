@@ -656,6 +656,42 @@ test('[D8.3] user B with a clean open tab gets user A saved change silently (no 
   await expect(pageB.getByTestId('conflict-indicator')).toHaveCount(0);
   await ctxB.close();
 });
+
+// SAVE-FALSE-CONFLICT-2: after a clean tab silently took another window's save, Ctrl+Z brought back the
+// tab's own older text, and the next Ctrl+S overwrote the other window's change with no conflict prompt.
+test('undo cannot step back past a version taken from another window', async ({ page, browser }) => {
+  const email = await registerUser(page, 'undoremote');
+  await createCollectionUi(page, 'UrCol');
+  await addViaMenu(page, 'UrCol', 'new-request', 'UrReq');
+  await treeNode(page, 'UrReq').click();
+  const url = page.getByTestId('request-url-input');
+  const put = page.waitForResponse(r => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'PUT');
+  await page.waitForTimeout(600); // past the undo-coalescing window: this edit is an undo step
+  await url.fill('{{host}}/mine');
+  await page.keyboard.press('Control+s');
+  await put;
+  await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+
+  // Window 2 of the same user saves the request.
+  const ctx2 = await browser.newContext();
+  const page2 = await ctx2.newPage();
+  await loginUi(page2, email);
+  await expect(page2.getByTestId('node-UrCol')).toBeVisible();
+  if (!(await page2.getByTestId('node-UrReq').isVisible())) await page2.getByTestId('node-UrCol').click();
+  await treeNode(page2, 'UrReq').click();
+  await expect(page2.getByTestId('request-url-input')).toHaveValue('{{host}}/mine');
+  await page2.getByTestId('request-url-input').fill('{{host}}/teammate');
+  await page2.getByTestId('request-save-btn').click();
+  await expect(page2.getByTestId('dirty-indicator')).toHaveCount(0);
+
+  // Window 1 had no edits, so it took the new version silently.
+  await expect(url).toHaveValue('{{host}}/teammate', { timeout: 15000 });
+  await page.waitForTimeout(600);
+  await url.click();
+  await page.keyboard.press('Control+z');
+  await expect(url).toHaveValue('{{host}}/teammate');
+  await ctx2.close();
+});
 });
 
 test.describe("request-comments", () => {
