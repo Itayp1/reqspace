@@ -623,7 +623,8 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         const soapAction = (sop && attr(sop, 'soapAction')) || '';
         const style = ((sop && attr(sop, 'style')) || attr(soapBinding, 'style') || 'document') as 'document' | 'rpc';
         const bin = kid(bop, NS.wsdl, 'input');
-        const sbody = bin && kid(bin, sns, 'body');
+        // SOAP with Attachments puts soap:body (and soap:header) inside mime:multipartRelated/mime:part.
+        const sbody = bin && (kid(bin, sns, 'body') ?? allDescendants(bin, sns, 'body')[0]);
         const { use, namespace, parts: partsAttr } = sbody ? bodyNs(sbody) : { use: 'literal', namespace: '', parts: '' };
         const ptOp = pt && kids(pt, NS.wsdl, 'operation').find((o) => attr(o, 'name') === opName);
         const inMsgEl = ptOp && kid(ptOp, NS.wsdl, 'input');
@@ -632,7 +633,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         if (partsAttr) { const want = partsAttr.split(/\s+/); parts = parts.filter((p) => want.includes(attr(p, 'name'))); }
         else if (bin) {
           // Without parts=, the body is every part not bound to a soap:header of this same message.
-          const inHeader = [...kids(bin, NS.soap11, 'header'), ...kids(bin, NS.soap12, 'header')]
+          const inHeader = [...allDescendants(bin, NS.soap11, 'header'), ...allDescendants(bin, NS.soap12, 'header')]
             .filter((h) => lookup(messages, h, attr(h, 'message')) === msg).map((h) => attr(h, 'part'));
           parts = parts.filter((p) => !inHeader.includes(attr(p, 'name')));
         }

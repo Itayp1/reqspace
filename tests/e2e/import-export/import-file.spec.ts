@@ -1247,6 +1247,17 @@ ${body}
         expect((await lint(set, body.replace(/\?<!--[^>]*-->/, 'B'))).join()).toMatch(/not an element of the set/);
       });
 
+      test('m4 SwA: soap:body inside mime:multipartRelated/mime:part is found (namespace, parts=)', async () => {
+        const w = dwsdl({ style: 'rpc', parts: '<wsdl:part name="id" type="xs:int"/><wsdl:part name="file" type="xs:base64Binary"/>' })
+          .replace('<wsdl:input><soap:body use="literal"/></wsdl:input>', '<wsdl:input><mime:multipartRelated xmlns:mime="http://schemas.xmlsoap.org/wsdl/mime/"><mime:part><soap:body parts="id" use="literal" namespace="urn:swa"/></mime:part><mime:part><mime:content part="file" type="application/octet-stream"/></mime:part></mime:multipartRelated></wsdl:input>');
+        const { set, reqs } = await imported(w);
+        expect(Object.values(set.operations)[0]).toMatchObject({ inputElement: { ns: 'urn:swa', local: 'Submit' } });
+        const body = payloadOf(reqs[0].body.raw);
+        expect(body).toMatch(/<ns1:Submit xmlns:ns1="urn:swa">\s*<id>/);
+        expect(body).not.toContain('<file>');
+        expect(await lint(set, body.replace(/\?<!--[^>]*-->/, '1'))).toEqual([]);
+      });
+
       test('M3 XSD 1.1 constructs are named in an import warning', async () => {
         const cases: [string, string][] = [
           ['xs:assert', '<xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/></xs:sequence><xs:assert test="a gt 0"/></xs:complexType></xs:element>'],
