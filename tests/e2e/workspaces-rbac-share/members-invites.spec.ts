@@ -1,6 +1,8 @@
-import { test, expect, API_URL, request as playwrightRequest, registerApi } from '../fixtures';
-import { pickOption, registerUser, createCollectionUi, openNodeMenu, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed, openNewWorkspace } from '../helpers';
+import { test, expect, API_URL, request as playwrightRequest, registerApi, request as pwRequest } from '../fixtures';
+import { pickOption, registerUser, createCollectionUi, openNodeMenu, apiAs, apiAsAdmin, activeWorkspaceId, selectWorkspace, expectWorkspaceListed, openNewWorkspace, loginUi } from '../helpers';
 import { makeUser, makeWorkspace, members, openSettingsTab, PASSWORD, newCtx, createLink } from './invite-helpers';
+import fs from 'fs';
+import path from 'path';
 test.describe('email validation, owner role, revoke', () => {
   // 4xx answers (409 last owner, 400) are the point of several tests; the browser reports 401/403 as failed API calls.
   test.use({ allowFpErrors: [/server-auth|status code 40[13]/] });
@@ -490,3 +492,583 @@ test.describe('Leaving a workspace', () => {
     });
   });
 }
+
+test.describe("invite-links", () => {
+// 4xx answers (410 gone, 404 unknown, 403) are the point of several tests; the browser reports 401/403 as failed API calls.
+test.use({ allowFpErrors: [/server-auth|status code 40[13]/] });
+
+test.describe('invite links API', () => {
+  test('create returns the token once; accept adds the member with the link role', async () => {
+    const owner = await makeUser('lnk_owner');
+    const joiner = await makeUser('lnk_joiner');
+    const ws = await makeWorkspace(owner.ctx, 'Link Target WS');
+    const { link, token } = await createLink(owner.ctx, ws, { role: 'editor' });
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const ms = new Date(link.expiresAt).getTime() - Date.now();
+    expect(ms).toBeGreaterThan(55 * 60_000);
+    expect(ms).toBeLessThanOrEqual(60 * 60_000 + 5000);
+
+    const list = await (await owner.ctx.get(`/api/workspaces/${ws}/invite-links`)).json();
+    expect(list).toHaveLength(1);
+    expect(JSON.stringify(list)).not.toContain(token);
+
+    const info = await (await joiner.ctx.get(`/api/invite-links/${token}`)).json();
+    expect(info).toMatchObject({ workspaceId: ws, workspaceName: 'Link Target WS', role: 'editor', invitedByName: 'lnk_owner user', alreadyMember: false });
+
+    const acc = await joiner.ctx.post(`/api/invite-links/${token}/accept`);
+    expect(acc.status()).toBe(200);
+    expect((await members(owner.ctx, ws)).find(m => m.userId._id === joiner.id)?.role).toBe('editor');
+
+    // Already a member: 200, role unchanged, multi-use count not spent.
+    const again = await joiner.ctx.post(`/api/invite-links/${token}/accept`);
+    expect(again.status()).toBe(200);
+    expect(await again.json()).toMatchObject({ alreadyMember: true, role: 'editor' });
+    expect((await (await joiner.ctx.get(`/api/invite-links/${token}`)).json()).alreadyMember).toBe(true);
+    expect((await (await owner.ctx.get(`/api/workspaces/${ws}/invite-links`)).json())[0].useCount).toBe(1);
+  });
+
+  test('an owner link makes an owner', async () => {
+    const owner = await makeUser('lnk_o2');
+    const joiner = await makeUser('lnk_j2');
+    const ws = await makeWorkspace(owner.ctx);
+    const { token } = await createLink(owner.ctx, ws, { role: 'owner' });
+    expect((await joiner.ctx.post(`/api/invite-links/${token}/accept`)).ok()).toBeTruthy();
+    expect((await members(owner.ctx, ws)).find(m => m.userId._id === joiner.id)?.role).toBe('owner');
+  });
+
+  test('single-use: the second accept is 410, also when two accept at once', async () => {
+    const owner = await makeUser('su_owner');
+    const a = await makeUser('su_a');
+    const b = await makeUser('su_b');
+    const c = await makeUser('su_c');
+    const ws = await makeWorkspace(owner.ctx);
+
+    const one = await createLink(owner.ctx, ws, { singleUse: true });
+    expect((await a.ctx.post(`/api/invite-links/${one.token}/accept`)).status()).toBe(200);
+    const second = await b.ctx.post(`/api/invite-links/${one.token}/accept`);
+    expect(second.status()).toBe(410);
+    expect((await second.json()).message).toMatch(/already used/i);
+    expect((await b.ctx.get(`/api/invite-links/${one.token}`)).status()).toBe(410);
+    expect(await (await owner.ctx.get(`/api/workspaces/${ws}/invite-links`)).json()).toHaveLength(0);
+
+    const race = await createLink(owner.ctx, ws, { singleUse: true });
+    const results = await Promise.all([b, c].map(u => u.ctx.post(`/api/invite-links/${race.token}/accept`)));
+    expect(results.map(r => r.status()).sort()).toEqual([200, 410]);
+    expect((await members(owner.ctx, ws)).length).toBe(3); // owner, a, and exactly one of b / c
+  });
+
+  test('expired link answers 410 (expiry forced in the SQLite file)', async () => {
+    const dbPath = process.env.REQSPACE_E2E_DB_PATH;
+    test.skip(!dbPath || !fs.existsSync(dbPath) || (process.env.DB_TYPE || 'sqlite') !== 'sqlite', 'needs the e2e SQLite file');
+    const owner = await makeUser('exp_owner');
+    const joiner = await makeUser('exp_joiner');
+    const ws = await makeWorkspace(owner.ctx);
+    const { link, token } = await createLink(owner.ctx, ws, { expiresIn: '1d' });
+    expect(new Date(link.expiresAt).getTime() - Date.now()).toBeGreaterThan(23 * 3600_000);
+
+    const Database = require(path.join(__dirname, '..', '..', '..', 'server', 'node_modules', 'better-sqlite3'));
+    const db = new Database(dbPath!);
+    try { db.prepare('UPDATE workspace_invite_links SET expiresAt = ? WHERE id = ?').run('2000-01-01 00:00:00.000 +00:00', link.id); }
+    finally { db.close(); }
+
+    const info = await joiner.ctx.get(`/api/invite-links/${token}`);
+    expect(info.status()).toBe(410);
+    expect((await info.json()).message).toMatch(/expired/i);
+    expect((await joiner.ctx.post(`/api/invite-links/${token}/accept`)).status()).toBe(410);
+    expect(await (await owner.ctx.get(`/api/workspaces/${ws}/invite-links`)).json()).toHaveLength(0);
+  });
+
+  test('revoked link answers 410; unknown token 404; revoking twice 404', async () => {
+    const owner = await makeUser('rv_owner');
+    const joiner = await makeUser('rv_joiner');
+    const ws = await makeWorkspace(owner.ctx);
+    const { link, token } = await createLink(owner.ctx, ws);
+    expect((await owner.ctx.delete(`/api/workspaces/${ws}/invite-links/${link.id}`)).ok()).toBeTruthy();
+    const res = await joiner.ctx.post(`/api/invite-links/${token}/accept`);
+    expect(res.status()).toBe(410);
+    expect((await res.json()).message).toMatch(/revoked/i);
+    expect((await owner.ctx.delete(`/api/workspaces/${ws}/invite-links/${link.id}`)).status()).toBe(404);
+    expect((await joiner.ctx.get('/api/invite-links/' + 'x'.repeat(43))).status()).toBe(404);
+    expect((await joiner.ctx.get('/api/invite-links/short')).status()).toBe(404);
+  });
+
+  test('only owners manage links; input is validated; anonymous is 401', async () => {
+    const owner = await makeUser('perm_owner');
+    const editor = await makeUser('perm_editor');
+    const ws = await makeWorkspace(owner.ctx);
+    await owner.ctx.post(`/api/workspaces/${ws}/members`, { data: { email: editor.email, role: 'editor' } });
+    await editor.ctx.get('/api/workspaces');
+    const { link } = await createLink(owner.ctx, ws);
+
+    const body = { role: 'viewer', singleUse: true, expiresIn: '1h' };
+    expect((await editor.ctx.post(`/api/workspaces/${ws}/invite-links`, { data: body })).status()).toBe(403);
+    expect((await editor.ctx.get(`/api/workspaces/${ws}/invite-links`)).status()).toBe(403);
+    expect((await editor.ctx.delete(`/api/workspaces/${ws}/invite-links/${link.id}`)).status()).toBe(403);
+
+    for (const bad of [{ ...body, role: 'admin' }, { ...body, expiresIn: '7d' }, { ...body, singleUse: 'yes' }, { role: 'viewer' }, { ...body, extra: 1 }]) {
+      expect((await owner.ctx.post(`/api/workspaces/${ws}/invite-links`, { data: bad })).status()).toBe(400);
+    }
+    // A link of another workspace cannot be revoked through this one.
+    const otherWs = await makeWorkspace(owner.ctx);
+    expect((await owner.ctx.delete(`/api/workspaces/${otherWs}/invite-links/${link.id}`)).status()).toBe(404);
+
+    const anon = await newCtx();
+    expect((await anon.get('/api/invite-links/' + 'a'.repeat(43))).status()).toBe(401);
+  });
+});
+
+test.describe('invite links UI', () => {
+  test('owner creates a link in the tab; a signed-out user logs in, joins, and a used one-time link shows the message', async ({ page, browser }) => {
+    await registerUser(page, 'ui_lnk_owner');
+    const wsId = await activeWorkspaceId(page);
+    await openSettingsTab(page, 'workspace-links-tab');
+    await expect(page.getByTestId('invite-links-empty')).toBeVisible();
+    await pickOption(page, 'invite-link-role', { value: 'editor' });
+    await page.getByTestId('invite-link-create-btn').click();
+    const url = await page.getByTestId('invite-link-url').inputValue();
+    expect(url).toMatch(/\/invite\/[A-Za-z0-9_-]{43}$/);
+    await expect(page.getByTestId('invite-link-copy-btn')).toBeFocused();
+    await page.getByTestId('invite-link-dismiss-btn').click();
+    await expect(page.getByTestId('invite-link-result')).toBeHidden();
+    const row = page.getByTestId('invite-link-row');
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText('Editor');
+    await expect(row).toContainText('One-time');
+    await expect(row).toContainText('0 / 1');
+
+    // Second user, signed out: the invite URL goes to login and comes back.
+    const joiner = await makeUser('ui_lnk_joiner');
+    const ctx2 = await browser.newContext();
+    const page2 = await ctx2.newPage();
+    await page2.goto(url);
+    await expect(page2).toHaveURL(/\/login$/);
+    await page2.getByTestId('login-email').fill(joiner.email);
+    await page2.getByTestId('login-password').fill(PASSWORD);
+    await page2.getByTestId('login-submit').click();
+    await expect(page2).toHaveURL(/\/invite\//);
+    await expect(page2.getByTestId('invite-title')).toHaveText(/ui_lnk_owner|Test User/);
+    await expect(page2.getByTestId('invite-title')).toContainText('as Editor');
+    await page2.getByTestId('invite-join-btn').click();
+    await expect(page2).toHaveURL(/\/$/);
+    await expect(page2.getByTestId('workspace-select')).toHaveAttribute('data-value', wsId);
+
+    // The one-time link is spent.
+    const third = await makeUser('ui_lnk_third');
+    const ctx3 = await browser.newContext();
+    const page3 = await ctx3.newPage();
+    await loginUi(page3, third.email);
+    await page3.goto(url);
+    await expect(page3.getByTestId('invite-error')).toContainText('This invite was already used');
+
+    // Owner revokes from the list (the spent one is gone already; make a new one and revoke it).
+    await page.getByTestId('invite-link-create-btn').click();
+    await page.getByTestId('invite-link-dismiss-btn').click();
+    await page.getByTestId('invite-link-revoke-btn').click();
+    await page.getByTestId('confirm-btn').click();
+    await expect(page.getByTestId('invite-links-empty')).toBeVisible();
+    await ctx2.close();
+    await ctx3.close();
+  });
+
+  test('[UI-S4] role, uses and valid-for controls share one look; at 390px active links are cards with no clipping', async ({ page }) => {
+    await registerUser(page, 'ui_lnk_s4');
+    await openSettingsTab(page, 'workspace-links-tab');
+    const boxes = [];
+    for (const id of ['invite-link-role', 'invite-link-use', 'invite-link-expiry']) {
+      const el = page.getByTestId(id);
+      boxes.push(await el.evaluate((e) => { const r = e.getBoundingClientRect(); const c = getComputedStyle(e); return { top: Math.round(r.top), h: Math.round(r.height), bg: c.backgroundColor, bc: c.borderTopColor }; }));
+    }
+    expect(new Set(boxes.map(b => b.top)).size).toBe(1);
+    expect(new Set(boxes.map(b => b.h)).size).toBe(1);
+    expect(new Set(boxes.map(b => b.bg)).size).toBe(1);
+    expect(new Set(boxes.map(b => b.bc)).size).toBe(1);
+    await pickOption(page, 'invite-link-use', 'Multi-use');
+    await page.getByTestId('invite-link-create-btn').click();
+    await page.getByTestId('invite-link-dismiss-btn').click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId('invite-links-cards')).toBeVisible();
+    await expect(page.getByTestId('invite-links-table')).toHaveCount(0);
+    await expect(page.getByTestId('invite-link-revoke-btn')).toBeInViewport({ ratio: 1 });
+    expect((await page.getByTestId('invite-link-revoke-btn').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    const dlg = page.getByRole('dialog', { name: 'Workspace settings' });
+    const sw = await dlg.evaluate(el => [el.scrollWidth, el.clientWidth]);
+    expect(sw[0]).toBeLessThanOrEqual(sw[1]);
+  });
+
+  test('error states on the invite page: unknown, revoked', async ({ page }) => {
+    const owner = await makeUser('pg_owner');
+    const ws = await makeWorkspace(owner.ctx);
+    const { link, token } = await createLink(owner.ctx, ws);
+    await owner.ctx.delete(`/api/workspaces/${ws}/invite-links/${link.id}`);
+    await registerUser(page, 'pg_visitor');
+    await page.goto('/invite/' + 'z'.repeat(43));
+    await expect(page.getByTestId('invite-error')).toContainText('Invite not found');
+    await page.goto('/invite/' + token);
+    await expect(page.getByTestId('invite-error')).toContainText('This invite was revoked');
+    await page.getByTestId('invite-home-btn').click();
+    await expect(page).toHaveURL(/\/$/);
+  });
+});
+});
+
+test.describe("workspace-switcher", () => {
+/** The sidebar workspace switcher is a searchable combobox, not a native select. */
+test('workspace picker filters by typing and switches workspace on pick', async ({ page }) => {
+  const email = await registerUser(page, 'wspick');
+  const ts = Date.now();
+  const api = await apiAs(email);
+  const alpha = (await (await api.post('/api/workspaces', { data: { name: `Alpha ${ts}` } })).json())._id;
+  const beta = (await (await api.post('/api/workspaces', { data: { name: `Beta ${ts}` } })).json())._id;
+  await page.reload();
+
+  const trigger = page.getByTestId('workspace-select');
+  await expect(trigger).toHaveAttribute('role', 'combobox');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  const options = page.getByRole('listbox', { name: 'Workspaces' }).getByRole('option');
+  // Other specs leave public workspaces visible to everyone, so only our own are asserted.
+  await expect(options.filter({ hasText: String(ts) })).toHaveCount(2);
+
+  await page.getByTestId('workspace-search').fill(`beta ${ts}`);
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toHaveText(`Beta ${ts}`);
+
+  await page.getByTestId('workspace-search').press('Enter');
+  await expect(trigger).toHaveText(`Beta ${ts}`);
+  expect(await activeWorkspaceId(page)).toBe(beta);
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+
+  // Mouse pick + Escape + click-outside close.
+  await trigger.click();
+  await page.getByTestId(`workspace-option-${alpha}`).click();
+  await expect(trigger).toHaveText(`Alpha ${ts}`);
+  await trigger.click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await trigger.click();
+  await page.mouse.click(600, 400);
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+
+  await expect(page.getByTestId('workspace-settings-btn')).toHaveAccessibleName('Workspace settings');
+});
+
+test('[UI-S1] switching workspace hides the previous workspace\'s tabs and restores them on return', async ({ page }) => {
+  const email = await registerUser(page, 'wstabs');
+  const api = await apiAs(email);
+  const other = (await (await api.post('/api/workspaces', { data: { name: `Other ${Date.now()}` } })).json())._id;
+  await page.reload();
+  const home = await activeWorkspaceId(page);
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('new-tab-btn').click();
+  const tabs = page.locator('[data-testid^="tab-"]').filter({ has: page.getByTestId('close-tab-btn') });
+  await expect(tabs).toHaveCount(2);
+
+  await page.getByTestId('workspace-select').click();
+  await page.getByTestId(`workspace-option-${other}`).click();
+  await expect.poll(() => activeWorkspaceId(page)).toBe(other);
+  await expect(tabs).toHaveCount(0);
+  await expect(page.getByText('Environment not found')).toHaveCount(0);
+  // [UI-P2] the parked set survives a reload
+  await page.reload();
+  await expect.poll(() => activeWorkspaceId(page)).toBe(other);
+  await expect(tabs).toHaveCount(0);
+
+  await page.getByTestId('workspace-select').click();
+  await page.getByTestId(`workspace-option-${home}`).click();
+  await expect(tabs).toHaveCount(2);
+});
+
+test('[UI-F03][UI-S7] sidebar header: logo + switcher on top, no brand word, "New workspace…" lives in the switcher menu', async ({ page }) => {
+  await registerUser(page, 'f03hdr');
+  const nav = page.getByRole('navigation', { name: 'Application sidebar' });
+  await expect(nav.getByText('reqSpace', { exact: true })).toHaveCount(0);
+  await expect(nav.getByText('Reqspace', { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('new-workspace-btn')).toHaveCount(0);
+  const logo = (await nav.getByRole('link', { name: 'reqSpace home' }).boundingBox())!;
+  const sel = (await page.getByTestId('workspace-select').boundingBox())!;
+  expect(Math.abs(logo.y + logo.height / 2 - (sel.y + sel.height / 2))).toBeLessThan(8);
+  await page.getByTestId('workspace-select').click();
+  await expect(page.getByTestId('workspace-new-btn')).toContainText('New workspace');
+  await page.getByTestId('workspace-new-btn').click();
+  await expect(page.getByTestId('prompt-input')).toBeVisible();
+});
+
+test.describe('invite links UI', () => {
+  // same allowance the invite-link specs carry; this test provokes no 4xx on purpose
+  test.use({ allowFpErrors: [/server-auth|status code 40[13]/] });
+
+  test('"Join with Invite Link" in the workspace picker accepts a pasted link', async ({ page }) => {
+    const owner = await makeUser('pick_owner');
+    const ws = await makeWorkspace(owner.ctx, 'Picker Target');
+    const { token } = await createLink(owner.ctx, ws, { role: 'viewer', singleUse: true });
+    await registerUser(page, 'pick_joiner');
+
+    await page.getByTestId('workspace-select').click();
+    await page.getByTestId('workspace-join-link-btn').click();
+    await page.getByTestId('join-link-submit-btn').click();
+    await expect(page.getByTestId('join-link-error')).toHaveText('Paste an invite link or code.');
+    await page.getByTestId('join-link-input').fill('hello world');
+    await page.getByTestId('join-link-submit-btn').click();
+    await expect(page.getByTestId('join-link-error')).toContainText('does not look like an invite link');
+
+    await page.getByTestId('join-link-input').fill(`  http://localhost/invite/${token}?x=1  `);
+    await page.getByTestId('join-link-submit-btn').click();
+    await expect(page.getByTestId('invite-title')).toContainText('as Viewer');
+    await page.getByTestId('invite-join-btn').click();
+    await expect(page.getByTestId('workspace-select')).toHaveAttribute('data-value', ws);
+  });
+});
+});
+
+test.describe("workspace-lifecycle", () => {
+test.describe('Workspace Management', () => {
+  // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
+  // page.reload() aborts in-flight requests; Electron reports "AbortError: The connection was closed"
+  test.use({ allowFpErrors: [/server-auth|status code 40[013]|AbortError/] });
+
+  const timestamp = Date.now();
+  test('should register, login, create, edit, switch and delete a workspace', async ({ page }) => {
+    // 1. Register and Login
+    await registerUser(page, 'wsuser', 'WS User');
+
+    // 2. Create a new Workspace
+    const newWorkspaceName = `Test Workspace ${timestamp}`;
+    const editedWorkspaceName = `${newWorkspaceName} Edited`;
+
+    await openNewWorkspace(page);
+    await page.getByTestId('prompt-input').fill(newWorkspaceName);
+    await page.getByTestId('prompt-submit').click();
+    
+    await expectWorkspaceListed(page, newWorkspaceName);
+
+    // 3. Switch to it
+    const workspaceId = await activeWorkspaceId(page);
+    await selectWorkspace(page, workspaceId);
+
+    // 4. Edit the workspace
+    await page.click('[data-testid="workspace-settings-btn"]');
+    await page.fill('[data-testid="workspace-name-input"]', editedWorkspaceName);
+    const saved = page.waitForResponse(
+      (r) => r.request().method() === 'PUT' && /\/workspaces\/[^/]+$/.test(r.url()) && r.ok(),
+    );
+    await page.click('[data-testid="workspace-save-btn"]');
+    await saved;
+    await page.click('[data-testid="close-workspace-modal"]');
+    
+    await expectWorkspaceListed(page, editedWorkspaceName);
+
+    // Cookie session authenticates; there is no Bearer token in localStorage.
+    const status = await page.evaluate(async (id) => {
+      const r = await fetch(`/api/workspaces/${id}`, { method: 'DELETE' });
+      return r.status;
+    }, workspaceId);
+    expect(status).toBe(200);
+    await page.reload();
+    await expect(page.locator('[data-testid="workspace-select"]')).not.toContainText(editedWorkspaceName);
+  });
+});
+
+test.describe('Workspace duplicate', () => {
+  // the 403 for a non-owner is provoked on purpose
+  test.use({ allowFpErrors: [/server-auth|status code 403/] });
+
+  const ip = () => `${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}.2.2`;
+
+  async function user(name: string) {
+    const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
+    const email = `${name}${Date.now()}${Math.floor(Math.random() * 1000)}@example.com`;
+    expect((await registerApi(ctx, { name, email, password: 'password123' })).ok()).toBeTruthy();
+    expect((await ctx.post('/api/auth/login', { data: { email, password: 'password123' } })).ok()).toBeTruthy();
+    return { ctx, email };
+  }
+
+  test('duplicating a workspace copies content and members; opt-outs are honoured', async () => {
+    const owner = await user('dupowner');
+    const editor = await user('dupeditor');
+    const ws = await (await owner.ctx.post('/api/workspaces', { data: { name: 'Src' } })).json();
+    await owner.ctx.post(`/api/workspaces/${ws._id}/members`, { data: { email: editor.email, role: 'editor' } });
+    await editor.ctx.get('/api/workspaces'); // a pending invite becomes a membership on the invitee's next request
+    const col = await (await owner.ctx.post(`/api/workspaces/${ws._id}/collections`, { data: { name: 'Col' } })).json();
+    const folder = await (await owner.ctx.post(`/api/collections/${col._id}/folders`, { data: { name: 'Fol' } })).json();
+    await owner.ctx.post(`/api/collections/${col._id}/requests`, { data: { name: 'Req', method: 'GET', url: 'http://x', folderId: folder._id } });
+    await owner.ctx.post(`/api/workspaces/${ws._id}/environments`, { data: { name: 'Env', variables: [{ key: 'tok', value: 's3cret', type: 'secret', enabled: true }] } });
+
+    // Everything on by default.
+    const full = await owner.ctx.post(`/api/workspaces/${ws._id}/duplicate`, { data: { name: 'Copy' } });
+    expect(full.status()).toBe(201);
+    const copy = await full.json();
+    expect(copy.members.map((m: any) => m.role).sort()).toEqual(['editor', 'owner']);
+    const cols = await (await owner.ctx.get(`/api/workspaces/${copy._id}/collections`)).json();
+    expect(cols.map((c: any) => c.name)).toEqual(['Col']);
+    const envs = await (await owner.ctx.get(`/api/workspaces/${copy._id}/environments`)).json();
+    expect(envs[0].variables[0].value).toBe('s3cret');
+    // The editor can see the copy.
+    expect((await editor.ctx.get(`/api/workspaces/${copy._id}`)).ok()).toBeTruthy();
+
+    // Opt out of members and secret values.
+    const lean = await (await owner.ctx.post(`/api/workspaces/${ws._id}/duplicate`, { data: { name: 'Lean', includeMembers: false, includeSecretValues: false } })).json();
+    expect(lean.members).toHaveLength(1);
+    const leanEnvs = await (await owner.ctx.get(`/api/workspaces/${lean._id}/environments`)).json();
+    expect(leanEnvs[0].variables[0].value).toBe('');
+
+    // Only owners may duplicate.
+    expect((await editor.ctx.post(`/api/workspaces/${ws._id}/duplicate`, { data: { name: 'Nope' } })).status()).toBe(403);
+  });
+});
+
+test.describe('Workspace API rules', () => {
+  // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
+  test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
+
+  test('[B1.5] a personal workspace cannot be deleted', async () => {
+    const { ctx } = await makeUser('b15');
+    const list = await (await ctx.get('/api/workspaces')).json();
+    const arr: any[] = Array.isArray(list) ? list : list.workspaces;
+    const personal = arr.find((w) => w.isPersonal);
+    expect(personal, 'registration creates a personal workspace').toBeTruthy();
+    const res = await ctx.delete(`/api/workspaces/${personal.id ?? personal._id}`);
+    expect([400, 403, 409]).toContain(res.status());
+  });
+
+  test('[B2.2] a public workspace is listed for users who are not members', async () => {
+    const owner = await makeUser('b22o');
+    const res = await owner.ctx.post('/api/workspaces', { data: { name: `pub_${Date.now()}`, isPublic: true } });
+    const ws = await res.json();
+    const id = ws.id ?? ws._id;
+    const other = await makeUser('b22x');
+    const list = await (await other.ctx.get('/api/workspaces')).json();
+    const arr: any[] = Array.isArray(list) ? list : list.workspaces;
+    expect(arr.some((w) => (w.id ?? w._id) === id)).toBe(true);
+  });
+  test('[SEC-IDOR2] a non-member of a public workspace does not see member emails', async () => {
+    const owner = await makeUser('i2o');
+    const ws = await (await owner.ctx.post('/api/workspaces', { data: { name: `pub_${Date.now()}`, isPublic: true } })).json();
+    const id = ws.id ?? ws._id;
+    const outsider = await makeUser('i2x');
+    const asOutsider = await (await outsider.ctx.get(`/api/workspaces/${id}`)).json();
+    expect(JSON.stringify(asOutsider.members)).not.toContain(owner.email);
+    const asOwner = await (await owner.ctx.get(`/api/workspaces/${id}`)).json();
+    expect(JSON.stringify(asOwner.members)).toContain(owner.email);
+  });
+});
+});
+
+test.describe("workspace-activity", () => {
+test('the Activity tab lists audit entries for what the workspace did', async ({ page }) => {
+  const email = await registerUser(page, 'activity', 'Group User');
+  const wsId = await activeWorkspaceId(page);
+  const api = await apiAs(email);
+  const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Group Collection' } })).json();
+  const made = await api.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'Group Request', method: 'GET', url: 'https://group.example.com/thing' } });
+  expect(made.ok()).toBeTruthy();
+  const madeBody = await made.json();
+  const reqId = madeBody.id ?? madeBody._id;
+  expect((await api.put(`/api/requests/${reqId}`, { data: { name: 'Group Request Edited' } })).ok()).toBeTruthy();
+  await api.dispose();
+  await page.reload();
+  await expect(page.getByTestId('workspace-select')).toBeVisible();
+
+  await page.getByTestId('workspace-settings-btn').click();
+  await expect(page.getByTestId('workspace-general-tab')).toBeVisible();
+
+  await page.getByTestId('workspace-activity-tab').click();
+  await expect(page.getByRole('heading', { name: 'Workspace Activity' })).toBeVisible();
+
+  // A request was created in this workspace, so the audit log can't be empty. GET /workspaces/:id/activity
+  // filters by targetId = workspace id, so an entry only shows up if the write recorded the workspace.
+  const entries = page.getByTestId('activity-log-entry');
+  const created = entries.filter({ hasText: 'request.create' });
+  await expect(created.first()).toBeVisible();
+  await expect(created.first()).toContainText('Group User');
+  await expect(created.first()).toContainText('Group Request');
+  await expect(page.getByText('No recent activity found.')).toBeHidden();
+
+  // An edit is recorded too (SCALE-4c), shown as words rather than the raw action code.
+  const renamed = entries.filter({ hasText: 'renamed request' });
+  await expect(renamed.first()).toBeVisible();
+  await expect(renamed.first()).toContainText('Group Request Edited');
+  await expect(renamed.first()).toContainText('Group User');
+
+  // The tab switch is reversible and doesn't lose the General tab's fields.
+  await page.getByTestId('workspace-general-tab').click();
+  await expect(page.getByTestId('workspace-name-input')).toBeVisible();
+});
+
+test.describe('Workspace activity API', () => {
+  // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
+  test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
+
+  test('[B5.5] a role change is recorded in the workspace activity log', async () => {
+    const owner = await makeUser('b55o');
+    const member = await makeUser('b55m');
+    const wsId = await makeWorkspace(owner.ctx);
+    await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: member.email, role: 'viewer' } });
+    await member.ctx.get('/api/workspaces'); // a pending invite becomes a membership on the invitee's next request
+    await owner.ctx.put(`/api/workspaces/${wsId}/members/${member.id}`, { data: { role: 'editor' } });
+    const log: any[] = await (await owner.ctx.get(`/api/workspaces/${wsId}/activity`)).json();
+    expect(log.some((l) => /role/i.test(l.action))).toBe(true);
+  });
+
+  test('[B7.1] the workspace activity log records collection / request / folder changes', async () => {
+    const { ctx } = await makeUser('b71');
+    const wsId = await makeWorkspace(ctx);
+    const col = await (await ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
+    const colId = col.id ?? col._id;
+    await ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'F' } });
+    await ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'R', method: 'GET', url: 'http://x' } });
+    const log: any[] = await (await ctx.get(`/api/workspaces/${wsId}/activity`)).json();
+    const actions = log.map((l) => String(l.action));
+    expect(actions.some((a) => /collection/i.test(a)), actions.join(',')).toBe(true);
+    expect(actions.some((a) => /folder/i.test(a)), actions.join(',')).toBe(true);
+    expect(actions.some((a) => /request/i.test(a)), actions.join(',')).toBe(true);
+  });
+
+  test('[B7.2] the activity endpoint pages past 50 entries', async () => {
+    const { ctx } = await makeUser('b72');
+    const wsId = await makeWorkspace(ctx);
+    for (let i = 0; i < 3; i++) await ctx.put(`/api/workspaces/${wsId}`, { data: { name: `rename_${Date.now()}_${i}` } });
+    const first: any[] = await (await ctx.get(`/api/workspaces/${wsId}/activity?limit=1`)).json();
+    const second: any[] = await (await ctx.get(`/api/workspaces/${wsId}/activity?limit=1&skip=1`)).json();
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(1);
+    expect(second[0]._id ?? second[0].id).not.toBe(first[0]._id ?? first[0].id);
+  });
+
+  test('[SEC-M4] a viewer sees no IP addresses in the activity log, the owner still does', async () => {
+    const owner = await makeUser('secm4o');
+    const viewer = await makeUser('secm4v');
+    const wsId = await makeWorkspace(owner.ctx);
+    await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } });
+    await viewer.ctx.get('/api/workspaces'); // the pending invite becomes a membership
+    await owner.ctx.put(`/api/workspaces/${wsId}/members/${viewer.id}`, { data: { role: 'editor' } });
+
+    const viewerLog: any[] = await (await viewer.ctx.get(`/api/workspaces/${wsId}/activity`)).json();
+    expect(viewerLog.length).toBeGreaterThan(0);
+    expect(viewerLog.some((l) => 'ip' in l)).toBe(false);
+
+    const ownerLog: any[] = await (await owner.ctx.get(`/api/workspaces/${wsId}/activity`)).json();
+    expect(ownerLog.some((l) => l.ip)).toBe(true);
+  });
+
+  test('[SEC13] a viewer sees no member emails in the activity log, the owner still does', async () => {
+    const owner = await makeUser('sec13o');
+    const viewer = await makeUser('sec13v');
+    const wsId = await makeWorkspace(owner.ctx);
+    await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } });
+    await viewer.ctx.get('/api/workspaces'); // the pending invite becomes a membership
+    await owner.ctx.put(`/api/workspaces/${wsId}/members/${viewer.id}`, { data: { role: 'editor' } });
+
+    const viewerRes = await viewer.ctx.get(`/api/workspaces/${wsId}/activity`);
+    expect(viewerRes.ok()).toBeTruthy();
+    const viewerText = await viewerRes.text();
+    const viewerLog: any[] = JSON.parse(viewerText);
+    expect(viewerLog.some((l) => l.userId?.name)).toBe(true); // names are still shown
+    expect(viewerText).not.toContain(owner.email);
+    expect(viewerText).not.toContain(viewer.email);
+
+    const ownerText = await (await owner.ctx.get(`/api/workspaces/${wsId}/activity`)).text();
+    expect(ownerText).toContain(owner.email);
+  });
+});
+});
