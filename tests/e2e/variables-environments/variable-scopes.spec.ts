@@ -602,13 +602,17 @@ test.describe('Variable resolution on send', () => {
     // The innermost names live in other scopes: the global environment and the user's profile.
     expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [{ key: 'mockhost', initialValue: 'mock.test', currentValue: 'mock.test', enabled: true, type: 'default' }] } })).ok()).toBeTruthy();
     expect((await page.request.put('/api/user-profile-variables', { data: { variables: [{ key: 'seg', value: 'endpoint', enabled: true, type: 'default' }] } })).ok()).toBeTruthy();
-    // Globals load after the page; wait for them so the send does not race the load.
-    const globalsLoaded = page.waitForResponse((r) => r.url().includes('/global-environment') && r.request().method() === 'GET');
     await page.reload();
-    await globalsLoaded;
     await page.getByTestId('node-Col').click();
     await page.getByTestId('node-Req').click();
     await pickOption(page, 'env-select', 'EnvA');
+    // Globals and profile variables load after the page. Sending before they arrive opens Missing Variables, so wait
+    // until the URL's {{Urlpop}} resolves through all three scopes (the hover shows the fully resolved value).
+    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    const box = (await page.locator('[data-var="Urlpop"]').first().boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.getByTestId('variable-hover-resolved')).toHaveText('https://mock.test/endpoint');
+    await page.mouse.move(5, 5);
     await page.getByTestId('request-send-btn').click();
     await expect(page.getByTestId('response-status')).toBeVisible();
     await expect.poll(() => seen.at(-1)?.url ?? 'nothing reached mock.test').toMatch(/^https:\/\/mock\.test\/endpoint\?id=g-[0-9a-f-]{36}$/);
