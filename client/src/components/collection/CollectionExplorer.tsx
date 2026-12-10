@@ -22,8 +22,14 @@ import { ForkModal } from './ForkModal';
 import { useContextMenu } from '../common/ContextMenuProvider';
 import { runValidation } from '../../validation/run';
 import {
-  ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Pin, Settings
+  ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Pin, Settings, Camera
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
+import { useSnapshotStore, snapshotsOf, type SnapshotSummary } from '../../store/snapshotStore';
+import { useSampleStore } from '../../store/sampleStore';
+import { SnapshotDialog } from '../response/SnapshotDialog';
+import { openSnapshot, restoreSnapshot, duplicateSnapshotAsRequest } from '../response/SnapshotView';
+import { SoapOperationPicker, useCollectionSchemas } from './SoapOperationPicker';
 
 // The hover "+" on folder rows is hidden on touch, so there the ⋮ menu offers "New Request".
 const isTouch = () => !!window.matchMedia?.('(pointer: coarse)').matches;
@@ -187,6 +193,7 @@ const InlineCreateRow = ({
 // server would answer 403 "Requires editor role").
 const EDITOR_ONLY_ACTIONS = new Set([
   'New Folder', 'Rename', 'Edit settings', 'Duplicate', 'Move to…', 'Delete',
+  'New SOAP request…', 'Restore', 'Duplicate as request',
 ]);
 
 // Mounting thousands of rows in one commit froze the UI for 1-2 s (opening a big collection, clearing the filter).
@@ -213,11 +220,14 @@ const useProgressive = <T,>(items: T[], first = 100, step = 100): T[] => {
 // Folders on the way to a match stay visible and are forced open.
 const FilterContext = createContext<Set<string> | null>(null);
 
-const useCanEdit = () => {
+export const useCanEdit = () => {
   const activeWorkspace = useAuthStore(s => s.activeWorkspace);
   const isSuperAdmin = useAuthStore(s => s.user?.isSuperAdmin);
   return !activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || !!isSuperAdmin;
 };
+
+const openSoapPicker = (collectionId: string, folderId: string | null) =>
+  window.dispatchEvent(new CustomEvent('open-soap-picker', { detail: { collectionId, folderId } }));
 
 /** Opens Workspace settings on Members: sharing is per workspace, not per folder. */
 const openMembers = () => window.dispatchEvent(new CustomEvent('open-workspace-members'));
@@ -329,6 +339,24 @@ const RequestNodeImpl = ({
     await runValidation('menu');
   };
 
+  const snaps = useSnapshotStore(useShallow((s) => snapshotsOf(s.byId, request._id)));
+  const [snapsOpen, setSnapsOpen] = useState(false);
+  const [editSnap, setEditSnap] = useState<SnapshotSummary | null>(null);
+  const [deleteSnap, setDeleteSnap] = useState<SnapshotSummary | null>(null);
+  const schemaLink = (request as any).settings?.schema as { id: string; operation: string } | undefined;
+  const sampleFromTree = async () => {
+    await handleClick();
+    const tabId = useRequestStore.getState().activeRequest?.tabId;
+    if (tabId && schemaLink) await useSampleStore.getState().show(tabId, schemaLink);
+  };
+  const snapMenu = (s: SnapshotSummary) => forRole(canEdit, [
+    { label: 'Open', testId: 'snapshot-menu-open', onClick: () => openSnapshot({ ...s, method: request.method }) },
+    { label: 'Restore', testId: 'snapshot-menu-restore', onClick: () => { void restoreSnapshot(s._id); } },
+    { label: 'Duplicate as request', testId: 'snapshot-menu-duplicate', onClick: () => { void duplicateSnapshotAsRequest(s._id); } },
+    { label: 'Rename', testId: 'snapshot-menu-rename', separator: true, onClick: () => setEditSnap(s) },
+    { label: 'Delete', testId: 'snapshot-menu-delete', danger: true, onClick: () => setDeleteSnap(s) },
+  ]);
+
   const menuOptions = () => forRole(canEdit, [
     { label: 'Rename', onClick: () => setIsRenaming(true) },
     { label: 'Duplicate', onClick: () => onDuplicate(request._id) },
@@ -337,11 +365,15 @@ const RequestNodeImpl = ({
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'request', id: request._id, name: request.name } });
       window.dispatchEvent(event);
     }},
-    ...((request as any).settings?.schema ? [{ label: 'Validate against WSDL', testId: 'context-menu-validate', separator: true, onClick: () => { void validateFromTree(); } }] : []),
+    ...((request as any).settings?.schema ? [
+      { label: 'Validate against WSDL', testId: 'context-menu-validate', separator: true, onClick: () => { void validateFromTree(); } },
+      { label: 'Show a sample response', testId: 'context-menu-sample-response', onClick: () => { void sampleFromTree(); } },
+    ] : []),
     { label: 'Delete', onClick: () => onDelete(request._id, request.name), danger: true, separator: true },
   ]);
 
   return (
+    <>
     <div
       data-testid="node-container"
       draggable={canEdit && !isRenaming}
@@ -390,13 +422,55 @@ const RequestNodeImpl = ({
       ) : (
         <span data-testid={`node-${request.name}`} title={request.name} className="flex-1 min-w-0 truncate text-sm leading-5">{request.name}</span>
       )}
+      {!isRenaming && snaps.length > 0 && (
+        <button type="button" data-testid="snapshot-toggle" aria-expanded={snapsOpen} aria-label={`${snaps.length} saved response${snaps.length === 1 ? '' : 's'}`}
+          title="Saved responses" onClick={(e) => { e.stopPropagation(); setSnapsOpen((o) => !o); }}
+          className="self-center shrink-0 inline-flex items-center gap-0.5 px-1 rounded text-2xs text-text-muted hover:bg-border">
+          <Camera className="w-3 h-3" aria-hidden="true" /><span data-testid="snapshot-count" className="tabular-nums">{snaps.length}</span>
+          <ChevronRight className={`w-3 h-3 transition-transform ${snapsOpen ? 'rotate-90' : ''}`} aria-hidden="true" />
+        </button>
+      )}
       {!isRenaming && (
         <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0 self-center">
           <ActionMenu options={menuOptions} />
         </div>
       )}
     </div>
+    {snapsOpen && snaps.length > 0 && (
+      <ul role="group" aria-label={`Saved responses of ${request.name}`} className="ml-8 border-l border-border pl-1">
+        {snaps.map((s) => (
+          <li key={s._id} data-testid="snapshot-node" title={s.description || undefined}
+            onClick={(e) => { e.stopPropagation(); openSnapshot({ ...s, method: request.method }); }}
+            onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: snapMenu(s) }); }}
+            className="group flex items-center gap-2 px-2 py-1 rounded cursor-pointer hover:bg-hover text-text-muted text-xs">
+            <span className={`font-mono text-2xs font-semibold w-8 text-right shrink-0 ${s.isSample ? 'text-text-muted' : s.status >= 400 || s.status === 0 ? 'text-danger' : 'text-success'}`}>{s.isSample ? 'SMP' : s.status}</span>
+            <span className="flex-1 min-w-0 truncate text-text">{s.name}</span>
+            <span className="shrink-0 tabular-nums">{relativeTime(s.createdAt)}</span>
+            <span className="opacity-60 group-hover:opacity-100 shrink-0"><ActionMenu options={() => snapMenu(s)} /></span>
+          </li>
+        ))}
+      </ul>
+    )}
+    {editSnap && <SnapshotDialog edit={editSnap} onClose={() => setEditSnap(null)} />}
+    {deleteSnap && (
+      <ConfirmModal title="Delete snapshot" message={`Delete "${deleteSnap.name}"? This cannot be undone.`}
+        onCancel={() => setDeleteSnap(null)}
+        onConfirm={async () => {
+          const s = deleteSnap; setDeleteSnap(null);
+          try { await api.delete(`/snapshots/${s._id}`); useSnapshotStore.getState().remove(s._id); }
+          catch (e: any) { useToastStore.getState().addToast('error', e?.response?.data?.message || 'The snapshot could not be deleted'); }
+        }} />
+    )}
+    </>
   );
+};
+
+const relativeTime = (iso: string) => {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return 'now';
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
 };
 
 // The tree can hold thousands of rows. The callback props are re-created on every
@@ -486,9 +560,11 @@ const FolderNodeImpl = ({
     }
   };
 
+  const hasSchemas = useCollectionSchemas((st) => (st.byCollection[collectionId]?.length ?? 0) > 0);
   const menuOptions = forRole(canEdit, [
     ...(isTouch() ? [{ label: 'New Request', onClick: () => { setIsOpen(true); setCreating('request'); } }] : []),
     { label: 'New Folder', onClick: () => { setIsOpen(true); setCreating('folder'); } },
+    ...(hasSchemas ? [{ label: 'New SOAP request…', testId: 'context-menu-new-soap-request', onClick: () => openSoapPicker(collectionId, folder._id) }] : []),
     { label: 'Rename', onClick: () => setIsRenaming(true), separator: true },
     { label: 'Edit settings', onClick: () => {
       const event = new CustomEvent('edit-group', { detail: { type: 'folder', id: folder._id, name: folder.name } });
@@ -739,9 +815,13 @@ const CollectionNodeImpl = ({
     useSettingsStore.getState().updateSettings({ pinnedCollections: { ...pinnedMap, [activeWorkspace._id]: ids } });
   };
 
+  const hasSchemas = useCollectionSchemas((st) => (st.byCollection[collection._id]?.length ?? 0) > 0);
+  // The stored WSDLs decide whether "New SOAP request…" is offered; read once the collection is opened.
+  useEffect(() => { if (isOpen && canEdit) void useCollectionSchemas.getState().load(collection._id); }, [isOpen, canEdit, collection._id]);
   const menuOptions = forRole(canEdit, [
     ...(isTouch() ? [{ label: 'New Request', onClick: () => { if (!isOpen) onToggle(); setCreating('request'); } }] : []),
     { label: 'New Folder', onClick: () => { if (!isOpen) onToggle(); setCreating('folder'); } },
+    ...(hasSchemas ? [{ label: 'New SOAP request…', testId: 'context-menu-new-soap-request', onClick: () => openSoapPicker(collection._id, null) }] : []),
     { label: 'Rename', onClick: () => setIsRenaming(true), separator: true },
     { label: isPinned ? 'Unpin' : 'Pin to top', onClick: togglePin },
     { label: 'Edit settings', onClick: () => {
@@ -991,6 +1071,7 @@ export const CollectionExplorer: React.FC = () => {
     collectionName: '',
     type: 'collection',
   });
+  const [soapPicker, setSoapPicker] = useState<{ collectionId: string; folderId: string | null } | null>(null);
   const [copyToWorkspaceConfig, setCopyToWorkspaceConfig] = useState<{ isOpen: boolean; type: 'collection' | 'request'; sourceId: string; sourceName: string }>({
     isOpen: false,
     type: 'collection',
@@ -1082,8 +1163,11 @@ export const CollectionExplorer: React.FC = () => {
     window.addEventListener('view-documentation', handleViewDocumentation);
     window.addEventListener('share-collection', handleShareCollection);
     window.addEventListener('fork-collection', handleForkCollection);
+    const handleSoapPicker = (e: Event) => setSoapPicker((e as CustomEvent).detail);
+    window.addEventListener('open-soap-picker', handleSoapPicker);
 
     return () => {
+      window.removeEventListener('open-soap-picker', handleSoapPicker);
       window.removeEventListener('delete-folder', handleDeleteFolder);
       window.removeEventListener('delete-request', handleDeleteRequest);
       window.removeEventListener('move-request', handleMoveRequest);
@@ -1332,6 +1416,10 @@ export const CollectionExplorer: React.FC = () => {
           name={variablesConfig.collectionName}
           onClose={() => setVariablesConfig({ ...variablesConfig, isOpen: false })}
         />
+      )}
+
+      {soapPicker && (
+        <SoapOperationPicker collectionId={soapPicker.collectionId} folderId={soapPicker.folderId} onClose={() => setSoapPicker(null)} />
       )}
 
       {copyToWorkspaceConfig.isOpen && (
