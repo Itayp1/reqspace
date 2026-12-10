@@ -88,7 +88,7 @@ function dayLabel(iso: string): string {
 export default function HistorySidebar() {
   const { settings, updateSettings } = useSettingsStore();
   const { activeWorkspace } = useAuthStore();
-  const { setActiveRequest } = useRequestStore();
+  const setActiveRequest = useRequestStore(s => s.setActiveRequest);
   const [history, setHistory] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);

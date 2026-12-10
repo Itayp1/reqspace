@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useRequestStore, suggestTabsToClose, type ActiveRequest } from './requestStore';
 import { useSettingsStore } from './settingsStore';
-import { switchUserScope } from './userScope';
+import { switchUserScope, flushDeferredWrites } from './userScope';
 import { getClientSession, isOwnVersion } from '../utils/clientSession';
 
 switchUserScope('u-test');
@@ -22,7 +22,7 @@ describe('requestStore', () => {
       });
     }
 
-    // Force partialize/persist
+    flushDeferredWrites();
     const persistedStr = localStorage.getItem('request-storage:u-test');
     expect(persistedStr).toBeDefined();
     if (persistedStr) {
@@ -34,9 +34,25 @@ describe('requestStore', () => {
     }
   });
 
+  it('writes the tabs once per pause, and pagehide writes the last edit', () => {
+    useRequestStore.getState().newTab();
+    flushDeferredWrites();
+    const write = vi.spyOn(Storage.prototype, 'setItem');
+    try {
+      for (const url of ['h', 'ht', 'htt', 'http']) useRequestStore.getState().updateActiveRequest({ url });
+      expect(write.mock.calls.filter(([k]) => k === 'request-storage:u-test')).toHaveLength(0);
+      window.dispatchEvent(new Event('pagehide'));
+      expect(write.mock.calls.filter(([k]) => k === 'request-storage:u-test')).toHaveLength(1);
+      expect(JSON.parse(localStorage.getItem('request-storage:u-test')!).state.tabs[0].url).toBe('http');
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   it('keeps open tabs per user and never shows them to another user', () => {
     useRequestStore.getState().newTab();
     expect(useRequestStore.getState().tabs).toHaveLength(1);
+    flushDeferredWrites();
     expect(localStorage.getItem('request-storage:u-test')).toBeTruthy();
 
     switchUserScope('u-other');
@@ -44,6 +60,7 @@ describe('requestStore', () => {
 
     useRequestStore.getState().newTab();
     useRequestStore.getState().newTab();
+    flushDeferredWrites();
     expect(JSON.parse(localStorage.getItem('request-storage:u-other')!).state.tabs).toHaveLength(2);
 
     switchUserScope('u-test');

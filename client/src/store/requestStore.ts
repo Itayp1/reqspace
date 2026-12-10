@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { toRequestPayload } from '../utils/requestPayload';
-import { persist, createJSONStorage } from 'zustand/middleware';
-import { onUserScopeChange, scopedKey, userScopedStorage } from './userScope';
+import { persist } from 'zustand/middleware';
+import { onUserScopeChange, scopedKey, deferredUserStorage } from './userScope';
 import { useAuthStore } from './authStore';
 import type { OversizedResponse } from '../transport/types';
 import { getMaxOpenTabs } from './settingsStore';
@@ -736,7 +736,7 @@ export const useRequestStore = create<RequestStore>()(
     }),
     {
       name: 'request-storage',
-      storage: createJSONStorage(() => userScopedStorage),
+      storage: deferredUserStorage,
       version: 1,
       // Wipes secrets already sitting in existing users' browsers from before
       // this fix, not just new writes going forward.
