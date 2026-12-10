@@ -252,7 +252,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           let preRes: Awaited<ReturnType<typeof runPreRequestScript>>;
           if (preScripts.length > 0) {
             const orig = runnerRequest(req);
-            preRes = await runPreRequestScript(preScripts.join('\n\n'), collectionId, iterationData, localVariables, orig);
+            preRes = await runPreRequestScript(preScripts.join('\n\n'), collectionId, iterationData, localVariables, orig, abortController.signal);
             if (preRes && preRes.nextRequest !== undefined) nextReqName = preRes.nextRequest;
             mods = diffRequestMods(orig, preRes?.requestMods);
           }
@@ -342,7 +342,12 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             }, collectionId, iterationData, localVariables, {
               ...runnerRequest(req), url: appliedAuth.url, method: reqMethod, headers: appliedAuth.headers,
               body: typeof requestBody === 'string' ? requestBody : undefined,
-            });
+            }, abortController.signal);
+            // Stopped during the script: the row stays without a status, as for a stop mid-request.
+            if (stopRequestedRef.current) {
+              setIsRunning(false);
+              return;
+            }
             
             if (scriptReturn?.nextRequest !== undefined) {
               nextReqName = scriptReturn.nextRequest;

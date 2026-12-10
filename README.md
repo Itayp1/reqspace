@@ -77,7 +77,7 @@ Dynamic variables (written `{{$name}}`): `$guid` and `$randomUUID` (a UUID), `$t
 
 ### Scripts
 
-Pre-request and test scripts run in a Web Worker. The `pm` object has: `pm.environment`, `pm.globals`, `pm.collectionVariables`, `pm.variables` and `pm.iterationData` for variables; `pm.request` (editable in a pre-request script) and `pm.response` (`code`, headers, cookies, `to`); `pm.test` (with `.skip`) and `pm.expect` (chai); `pm.sendRequest`, `pm.visualizer.set` and `pm.require`. Outside `pm`: `reqSpace.setNextRequest` and `console.log`, `console.warn`, `console.error`. `require` supports lodash, uuid, crypto-js, chai and ajv. Chaining a login token: in the login request's test script call `pm.environment.set("token", pm.response.json().token)`, then use `{{token}}` in later requests.
+Pre-request and test scripts run in a Web Worker. The `pm` object has: `pm.environment`, `pm.globals`, `pm.collectionVariables`, `pm.variables` and `pm.iterationData` for variables; `pm.request` (editable in a pre-request script) and `pm.response` (`code`, headers, cookies, `to`); `pm.test` (with `.skip`) and `pm.expect` (chai); `pm.sendRequest`, `pm.visualizer.set` and `pm.require`. Outside `pm`: `reqSpace.setNextRequest` and `console.log`, `console.warn`, `console.error`. `require` supports lodash, uuid, crypto-js, chai and ajv. A script that runs for more than 10 seconds is stopped (waiting for a `pm.sendRequest` response does not count), and **Cancel** stops it at once. Chaining a login token: in the login request's test script call `pm.environment.set("token", pm.response.json().token)`, then use `{{token}}` in later requests.
 
 ### How requests are sent
 

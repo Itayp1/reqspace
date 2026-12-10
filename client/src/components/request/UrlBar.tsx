@@ -348,7 +348,7 @@ export function UrlBar() {
         body: rawBodyMode === 'raw' ? ((activeRequest.body as any)?.raw ?? '') : undefined,
         id: activeRequest._id, name: activeRequest.name, bodyDef: activeRequest.body, auth: activeRequest.auth,
       };
-      const preResult = await runPreRequestScript(preScripts.join('\n\n'), colId, undefined, localVariables, origRequest);
+      const preResult = await runPreRequestScript(preScripts.join('\n\n'), colId, undefined, localVariables, origRequest, abortController.signal);
 
       // 2. Resolve all variables in URL, headers, and body
       // pm.request changes made by the pre-request script (F1.2)
@@ -545,7 +545,7 @@ export function UrlBar() {
       }, colId, undefined, localVariables, {
         ...origRequest, url: reqPayload.url, method: reqPayload.method, headers: reqPayload.headers,
         body: typeof requestBody === 'string' ? requestBody : undefined,
-      });
+      }, abortController.signal);
 
       const testResults = [
         ...(preResult?.testResults || []),

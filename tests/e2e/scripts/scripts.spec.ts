@@ -686,3 +686,18 @@ test('[BUG-8] scripts see the same variable values as {{var}}', async ({ page })
   expect([h['x-pm-blank'], h['x-pm-both'], h['x-pm-prof']]).toEqual(['init', 'from-col', 'from-profile']);
   expect([h['x-pm-off'], h['x-env-blank'], h['x-env-off']]).toEqual(['undefined', 'init', 'false']);
 });
+
+test('[BUG-10] an endless pre-request script can be canceled, and otherwise times out', async ({ page }) => {
+  test.setTimeout(60_000);
+  const seen = await mockServer(page);
+  await scene(page, { preRequestScript: 'while (true) {}' });
+  await page.getByTestId('request-send-btn').click();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByTestId('response-status')).toContainText('Canceled');
+  expect(seen).toHaveLength(0);
+
+  // Left alone, the script is terminated and the request goes out.
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20_000 });
+  expect(seen).toHaveLength(1);
+});

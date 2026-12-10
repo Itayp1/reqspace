@@ -1,16 +1,19 @@
 import { describe, it, expect, vi } from 'vitest';
 import { runPreRequestScript, runTestScript } from './scripts';
 
+const { terminate } = vi.hoisted(() => ({ terminate: vi.fn() }));
+
 vi.mock('../sandbox/worker?worker', () => {
   return {
     default: class SandboxWorker {
       onmessage: any;
-      postMessage(_msg: any) {
-        if (this.onmessage) {
+      postMessage(msg: any) {
+        // A script stuck in a loop never answers.
+        if (msg.script !== 'while(true){}' && this.onmessage) {
           this.onmessage({ data: { type: 'result', testResults: [{ name: 'test', passed: true }] } } as any);
         }
       }
-      terminate() {}
+      terminate() { terminate(); }
     }
   };
 });
@@ -66,5 +69,26 @@ describe('diffRequestMods', () => {
   it('reports headers the script removed (case-insensitive)', () => {
     expect(diffRequestMods(orig, { headers: {} })).toEqual({ removedHeaders: ['A'] });
     expect(diffRequestMods(orig, { headers: { a: '1' } })).toEqual({ headers: { a: '1' } });
+  });
+});
+
+describe('[BUG-10] a script that never ends', () => {
+  it('is terminated after the timeout and reported as failed', async () => {
+    vi.useFakeTimers();
+    terminate.mockClear();
+    const run = runPreRequestScript('while(true){}');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(terminate).toHaveBeenCalled();
+    expect((await run)?.testResults).toEqual([{ name: 'Script Execution', passed: false, error: 'Script timed out after 10 seconds' }]);
+    vi.useRealTimers();
+  });
+
+  it('is terminated at once by Cancel', async () => {
+    terminate.mockClear();
+    const cancel = new AbortController();
+    const run = runTestScript('while(true){}', undefined, undefined, undefined, undefined, undefined, cancel.signal);
+    cancel.abort();
+    expect(terminate).toHaveBeenCalled();
+    expect((await run)?.testResults).toEqual([{ name: 'Script Execution', passed: false, error: 'Canceled' }]);
   });
 });
