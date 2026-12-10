@@ -4,7 +4,7 @@ import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
 import { exportCollection, exportEnvironment } from '../../utils/exportFiles';
 
-const DOCS_URL = 'https://reqspace-docs.aidigitalservices.org';
+const DOCS_URL = 'https://reqspace-docs.aidigitalservices.org/command-line-runner';
 // The Docker image of this very version ships the command (README, "Command-line runner").
 const COMMAND = `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work itayp/reqspace:${__APP_VERSION__} reqspace run collection.json -e environment.json --reporter junit --out results.xml`;
 
