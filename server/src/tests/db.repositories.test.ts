@@ -1167,6 +1167,24 @@ describe('AccessTokenRepository (SQL)', () => {
     expect(reloaded!.revokedReason).toBe('password_changed');
     expect(await AccessTokenRepository.countActive(owner)).toBe(0);
   });
+
+  it('[TOKEN-SKILL] a never-expiring token (null days) stays active; rotate makes a new token with the same name and revokes the old one', async () => {
+    const u = uuidv4();
+    const old = await AccessTokenRepository.create(u, 'ci agent', null);
+    expect(new Date(old.row.expiresAt).getUTCFullYear()).toBe(9999);
+    expect((await AccessTokenRepository.listActive(u)).map(t => t.id)).toEqual([old.row.id]);
+
+    expect(await AccessTokenRepository.rotate(uuidv4(), old.row.id, 1)).toBeNull();
+    const next = (await AccessTokenRepository.rotate(u, old.row.id, 1))!;
+    expect(next.row.name).toBe('ci agent');
+    expect(next.token).not.toBe(old.token);
+    expect(new Date(next.row.expiresAt).getTime() - Date.now()).toBeLessThanOrEqual(86_400_000);
+    const reloaded = await AccessTokenRepository.findByToken(old.token);
+    expect(reloaded!.revokedReason).toBe('rotated');
+    expect((await AccessTokenRepository.listActive(u)).map(t => t.id)).toEqual([next.row.id]);
+    // a revoked token cannot be rotated again
+    expect(await AccessTokenRepository.rotate(u, old.row.id, 7)).toBeNull();
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

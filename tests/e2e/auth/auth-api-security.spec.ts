@@ -443,6 +443,94 @@ test.describe('Access tokens (agents)', () => {
     expect((await u.ctx.post('/api/auth/access-tokens', { data: { name: 'x', expiresInDays: 7, currentPassword: 'password123' } })).status()).toBe(201);
   });
 
+  test('[TOKEN-SKILL] expiry can be never or 1 day; the list shows a never-expiring token with expiresAt null', async () => {
+    const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
+    const u = await makeUser('toknever');
+    for (const expiresInDays of [null, 'never']) {
+      const res = await u.ctx.post('/api/auth/access-tokens', { data: { name: `n-${expiresInDays}`, expiresInDays, currentPassword: 'password123' } });
+      expect(res.status()).toBe(201);
+      expect((await res.json()).expiresAt).toBeNull();
+    }
+    const day = await mint(u.ctx, 'day', 1);
+    expect(new Date(day.expiresAt).getTime() - Date.now()).toBeLessThanOrEqual(86_400_000);
+    const list = (await (await u.ctx.get('/api/auth/access-tokens')).json()).tokens;
+    expect(list.map((t: any) => t.expiresAt === null)).toEqual([true, true, false]);
+    const neverToken = (await (await u.ctx.post('/api/auth/access-tokens', { data: { name: 'x', expiresInDays: null, currentPassword: 'password123' } })).json()).token;
+    expect((await (await bearer(neverToken)).get('/api/auth/me')).status()).toBe(200);
+    expect((await u.ctx.post('/api/auth/access-tokens', { data: { name: 'x', expiresInDays: 2, currentPassword: 'password123' } })).status()).toBe(400);
+  });
+
+  test('[TOKEN-SKILL] rotate needs re-auth, keeps the name, revokes the old token at once and keeps its duration by default', async () => {
+    const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
+    const u = await makeUser('tokrot');
+    const other = await makeUser('tokrot2');
+    const created = await u.ctx.post('/api/auth/access-tokens', { data: { name: 'ci', expiresInDays: null, currentPassword: 'password123' } });
+    const old = await created.json();
+    const oldAgent = await bearer(old.token);
+
+    for (const data of [{}, { currentPassword: 'wrong-password' }]) {
+      const res = await u.ctx.post(`/api/auth/access-tokens/${old.id}/rotate`, { data });
+      expect(res.status()).toBe(403);
+      expect((await res.json()).code).toBe('REAUTH_REQUIRED');
+    }
+    // a token cannot rotate tokens, and nobody else can rotate yours
+    expect((await oldAgent.post(`/api/auth/access-tokens/${old.id}/rotate`, { data: { currentPassword: 'password123' } })).status()).toBe(403);
+    expect((await other.ctx.post(`/api/auth/access-tokens/${old.id}/rotate`, { data: { currentPassword: 'password123' } })).status()).toBe(404);
+    expect((await oldAgent.get('/api/auth/me')).status()).toBe(200);
+
+    const rot = await u.ctx.post(`/api/auth/access-tokens/${old.id}/rotate`, { data: { currentPassword: 'password123' } });
+    expect(rot.status()).toBe(201);
+    const next = await rot.json();
+    expect(next).toMatchObject({ name: 'ci', expiresAt: null });
+    expect(next.token).toMatch(/^rqs_/);
+    expect(next.token).not.toBe(old.token);
+    const gone = await oldAgent.get('/api/auth/me');
+    expect(gone.status()).toBe(401);
+    expect((await gone.json()).code).toBe('TOKEN_REVOKED');
+    expect((await (await bearer(next.token)).get('/api/auth/me')).status()).toBe(200);
+    const list = (await (await u.ctx.get('/api/auth/access-tokens')).json()).tokens;
+    expect(list.map((t: any) => t.id)).toEqual([next.id]);
+    expect(JSON.stringify(list)).not.toContain(next.token);
+
+    // a new duration can be chosen; the revoked one cannot be rotated again
+    const again = await u.ctx.post(`/api/auth/access-tokens/${next.id}/rotate`, { data: { currentPassword: 'password123', expiresInDays: 7 } });
+    expect(again.status()).toBe(201);
+    expect(new Date((await again.json()).expiresAt).getTime() - Date.now()).toBeGreaterThan(6 * 86_400_000);
+    expect((await u.ctx.post(`/api/auth/access-tokens/${next.id}/rotate`, { data: { currentPassword: 'password123' } })).status()).toBe(404);
+  });
+
+  test('[TOKEN-SKILL] the agent skill downloads as reqspace/SKILL.md + .env.example with this server\'s URL and no secret', async () => {
+    const zlib = await import('node:zlib');
+    const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
+    const u = await makeUser('tokskill');
+    const anon = await pwRequest.newContext({ baseURL: API_URL });
+    expect((await anon.get('/api/auth/agent-skill.zip')).status()).toBe(401);
+    const t = await mint(u.ctx);
+    const res = await u.ctx.get('/api/auth/agent-skill.zip');
+    expect(res.status()).toBe(200);
+    expect(res.headers()['content-type']).toContain('application/zip');
+    expect(res.headers()['content-disposition']).toContain('reqspace-skill.zip');
+    const buf = await res.body();
+    const files: Record<string, string> = {};
+    for (let o = 0; buf.readUInt32LE(o) === 0x04034b50;) {
+      const size = buf.readUInt32LE(o + 18), nameLen = buf.readUInt16LE(o + 26), extra = buf.readUInt16LE(o + 28);
+      const name = buf.subarray(o + 30, o + 30 + nameLen).toString();
+      const data = buf.subarray(o + 30 + nameLen + extra, o + 30 + nameLen + extra + size);
+      files[name] = (buf.readUInt16LE(o + 8) === 8 ? zlib.inflateRawSync(data) : data).toString();
+      o += 30 + nameLen + extra + size;
+    }
+    expect(Object.keys(files).sort()).toEqual(['reqspace/.env.example', 'reqspace/SKILL.md']);
+    const skill = files['reqspace/SKILL.md'];
+    expect(skill).toMatch(/^---\nname: reqspace\ndescription: .+\n---/);
+    const origin = new URL(API_URL).origin;
+    expect(skill).toContain(`${origin}/api/docs/`);
+    expect(skill).toContain('REQSPACE_TOKEN');
+    expect(files['reqspace/.env.example']).toContain(`REQSPACE_URL=${origin}`);
+    expect(files['reqspace/.env.example']).toMatch(/^REQSPACE_TOKEN=$/m);
+    expect(JSON.stringify(files)).not.toContain(t.token);
+    expect(JSON.stringify(files)).not.toMatch(/rqs_[A-Za-z0-9_-]{10}/);
+  });
+
   test('[SEC-TOKEN-LIMIT] parallel creates cannot go past 20 active tokens', async () => {
     const { makeUser } = await import('../workspaces-rbac-share/invite-helpers');
     const u = await makeUser('toklimit');
