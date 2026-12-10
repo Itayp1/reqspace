@@ -741,7 +741,8 @@ test('[HISTORY-FILE-413] a send with a 5 MB form-data file is still recorded, wi
     const ws = (Array.isArray(wsList) ? wsList : wsList.workspaces)[0];
     const items = (await (await page.request.get(`/api/workspaces/${ws.id ?? ws._id}/history`)).json()).items;
     expect(items).toHaveLength(1);
-    expect(items[0].requestSnapshot.body.items[0]).toEqual({ type: 'file', key: 'doc', filename: 'big.bin', size: 5 * 1024 * 1024 });
+    const entry = await (await page.request.get(`/api/history/${items[0]._id}`)).json();
+    expect(entry.requestSnapshot.body.items[0]).toEqual({ type: 'file', key: 'doc', filename: 'big.bin', size: 5 * 1024 * 1024 });
   } finally {
     srv.close();
   }

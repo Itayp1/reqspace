@@ -479,7 +479,7 @@ test.describe('form-data in the desktop and extension transports', () => {
       tabs: { query: async () => [] },
       declarativeNetRequest: { getSessionRules: async () => [], updateSessionRules: async () => {} },
     };
-    const ctx: any = vm.createContext({ chrome: chromeStub, URL, Headers, FormData, Blob, fetch, AbortController, TextDecoder, atob, console });
+    const ctx: any = vm.createContext({ chrome: chromeStub, URL, Headers, FormData, Blob, fetch, AbortController, TextDecoder, atob, console, setTimeout, clearTimeout });
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'extension', 'background.js'), 'utf8'), ctx);
     const s = await echo();
     try {
