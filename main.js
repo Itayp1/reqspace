@@ -26,11 +26,30 @@ let serverProcess;
 const OFFLINE_SECRET = require('crypto').randomBytes(32).toString('hex');
 // The embedded server's origin in local mode, else nothing.
 const localServerOrigin = () => ((readConfig() || {}).mode === 'local' ? appOrigin() : undefined);
+// Offline mode: the system browser would get 403 on the API description, so the docs get their own window,
+// with no preload (no desktop bridge) and no way to leave the docs page.
+let docsWindow = null;
+function openApiDocs() {
+  if (docsWindow) return docsWindow.focus();
+  const url = `${appOrigin()}/api/docs/`;
+  docsWindow = new BrowserWindow({ width: 1100, height: 800, title: 'reqSpace API docs', autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
+  docsWindow.webContents.setWindowOpenHandler((d) => { openExternally(d.url); return { action: 'deny' }; });
+  const stay = (event, to) => { if (to.split('#')[0] !== url) event.preventDefault(); };
+  docsWindow.webContents.on('will-navigate', stay);
+  docsWindow.webContents.on('will-redirect', stay);
+  docsWindow.on('closed', () => { docsWindow = null; });
+  docsWindow.loadURL(url);
+}
 function attachOfflineSecret(session) {
   session.webRequest.onBeforeSendHeaders({ urls: ['http://localhost:3005/*'] }, (details, callback) => {
     const wc = mainWindow && mainWindow.webContents;
     // Not for sub-frames: a previewed response must not act as the signed-in user.
     if (wc && details.webContentsId === wc.id && (!details.frame || details.frame === wc.mainFrame) && localServerOrigin()) {
+      details.requestHeaders['X-Reqspace-Offline'] = OFFLINE_SECRET;
+    }
+    // The API docs window reads the API description and nothing else: "Try it out" there stays refused.
+    if (docsWindow && details.webContentsId === docsWindow.webContents.id && details.method === 'GET'
+      && new URL(details.url).pathname === '/api/openapi.json' && localServerOrigin()) {
       details.requestHeaders['X-Reqspace-Offline'] = OFFLINE_SECRET;
     }
     callback({ requestHeaders: details.requestHeaders });
@@ -260,7 +279,8 @@ function createWindow() {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    openExternally(url);
+    if (localServerOrigin() && url === `${appOrigin()}/api/docs/`) openApiDocs();
+    else openExternally(url);
     return { action: 'deny' };
   });
   const lockNavigation = (event, url) => {
@@ -298,7 +318,7 @@ function createWindow() {
     });
   }
 
-  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.on('closed', () => { mainWindow = null; docsWindow?.close(); });
   // A reload / navigation / renderer crash skips React's unmount cleanup, so close the live
   // connections here; a Kafka consumer left running would auto-commit messages the page never shows.
   mainWindow.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) void require('./electron/connections').closeAll(); });

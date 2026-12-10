@@ -222,6 +222,34 @@ test.describe('Electron desktop app', () => {
     }
   });
 
+  test('[API-DOCS-OFFLINE] in offline mode the API docs open in their own window, which may read only the API description', async () => {
+    const seen: Record<string, unknown> = {};
+    const server = createServer((req, res) => {
+      seen[req.url!] = req.headers['x-reqspace-offline'];
+      res.setHeader('content-type', 'text/html');
+      res.end('<h1>stub</h1>');
+    });
+    const free = await new Promise<boolean>((r) => { server.once('error', () => r(false)); server.listen(3005, () => r(true)); });
+    test.skip(!free, 'port 3005 is in use');
+    fs.writeFileSync(`${userData}/reqspace/config.json`, JSON.stringify({ mode: 'local', offline: true }));
+    const app = await launchDesktopApp(userData);
+    try {
+      const page = await app.firstWindow();
+      await expect(page.getByRole('heading', { name: 'stub' })).toBeVisible();
+      const opened = await recordExternalOpens(app);
+      const [docs] = await Promise.all([app.waitForEvent('window'), page.evaluate(() => { window.open('/api/docs/', '_blank'); })]);
+      await expect(docs.getByRole('heading', { name: 'stub' })).toBeVisible();
+      await docs.evaluate(() => Promise.all([fetch('/api/openapi.json'), fetch('/api/workspaces')]).then(() => {}));
+      expect(seen['/api/openapi.json']).toMatch(/^[0-9a-f]{64}$/);
+      expect(seen['/api/workspaces']).toBeUndefined();
+      expect(await docs.evaluate(() => typeof (window as any).electron)).toBe('undefined');
+      expect(await opened()).toEqual([]);
+    } finally {
+      await app.close();
+      server.close();
+    }
+  });
+
   test('[MTLS] a request from the app carries the stored client certificate, which the page never reads', async () => {
     const CERT_PEM = "-----BEGIN CERTIFICATE-----\r\nMIIBhzCCAS2gAwIBAgIUSC01PKBBLEzZ4okJFaSgUTfq454wCgYIKoZIzj0EAwIw\r\nGDEWMBQGA1UEAwwNcmVxc3BhY2UtdGVzdDAgFw0yNjEwMTYwOTM4NTBaGA8yMTI2\r\nMDkyMjA5Mzg1MFowGDEWMBQGA1UEAwwNcmVxc3BhY2UtdGVzdDBZMBMGByqGSM49\r\nAgEGCCqGSM49AwEHA0IABKTR0pLsVVpt/H4g2XcyGnYR4CKehPYxaTxALWy32T15\r\nQN2AGDqLgMknFCgGu1Z6Hvp5YQtlz6ZUYow90cP910CjUzBRMB0GA1UdDgQWBBRa\r\nFZjWtRBOs5BKsYxKZZZQhFcYsTAfBgNVHSMEGDAWgBRaFZjWtRBOs5BKsYxKZZZQ\r\nhFcYsTAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQC8VVrIpLt0\r\nG1bGJQSqK8SoqGJqrjYyLhhqX+8/drKmqQIgETNqoXOhtRdIH8ec/vv9o4hIC5bg\r\nzPI4mEPRkPc4dw8=\r\n-----END CERTIFICATE-----";
     const KEY_PEM = "-----BEGIN PRIVATE KEY-----\r\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgnrQB7AqhdPqXamWJ\r\nv+LJM+oqmHIRWaB7Iylu9LrMLkChRANCAASk0dKS7FVabfx+INl3Mhp2EeAinoT2\r\nMWk8QC1st9k9eUDdgBg6i4DJJxQoBrtWeh76eWELZc+mVGKMPdHD/ddA\r\n-----END PRIVATE KEY-----";
