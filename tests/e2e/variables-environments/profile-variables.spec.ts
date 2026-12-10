@@ -183,3 +183,40 @@ test.describe('viewer', () => {
     await viewer.dispose();
   });
 });
+
+/**
+ * [PV-EDIT-DURING-SAVE] A value typed while a Save is still in flight used to be overwritten when the save's answer
+ * arrived (the editor replaced its rows with the server's list), so the edit was lost without a word.
+ */
+test('[PV-EDIT-DURING-SAVE] an edit typed while a save is in flight is kept and can be saved', async ({ page }) => {
+  const email = await registerUser(page, 'pvinflight');
+  const api = await apiAs(email);
+  const serverVars = async () => ((await (await api.get('/api/user-profile-variables')).json()).variables as any[]).map((v) => [v.key, v.value]);
+  // Hold the first save's answer until the edit below is typed.
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  let puts = 0;
+  await page.route('**/api/user-profile-variables', async (route) => {
+    if (route.request().method() !== 'PUT' || ++puts > 1) return route.fallback();
+    const res = await route.fetch();
+    await held;
+    await route.fulfill({ response: res });
+  });
+
+  await page.getByTestId('tab-environments').click();
+  await page.getByTestId('env-profile-variables-btn').click();
+  const editor = page.getByTestId('profile-variables-editor');
+  await editor.getByRole('button', { name: 'Add Variable' }).click();
+  await editor.getByPlaceholder('New variable').last().fill('vphone');
+  await editor.getByPlaceholder('Value').last().fill('111');
+  await editor.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(serverVars).toEqual([['vphone', '111']]); // stored; the answer is not delivered yet
+
+  await editor.getByPlaceholder('Value').first().fill('222');
+  release();
+  await expect(page.getByTestId('toast-success')).toContainText('Profile variables saved');
+  await expect(editor.getByPlaceholder('Value').first()).toHaveValue('222');
+  await editor.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(serverVars).toEqual([['vphone', '222']]);
+  await api.dispose();
+});
