@@ -1,9 +1,10 @@
-import { expandAdminSections, test, expect, API_URL } from '../fixtures';
-import { apiAsAdmin, loginAdminUi, expectToast } from '../helpers';
+import { expandAdminSections, test, expect, API_URL, registerApi } from '../fixtures';
+import { apiAsAdmin, loginAdminUi, expectToast, registerUser, apiAs, startNewRequest, expectWorkspaceListed, openNewWorkspace } from '../helpers';
 import net, { type AddressInfo } from 'net';
 import fs from 'fs';
 import path from 'path';
 import http from 'http';
+import { request as pwRequest, type APIRequestContext } from '@playwright/test';
 async function openAdminTab(page: import('@playwright/test').Page, tab: string) {
   await loginAdminUi(page);
   await page.getByTestId('admin-dashboard-link').click();
@@ -449,3 +450,358 @@ test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
     });
   });
 }
+
+test.describe("admin-server-environment", () => {
+const JWT = 'playwright-test-jwt-secret-0123456789abcdef'; // playwright.config.ts webServer env
+
+/** ENV: Admin > Server shows what the server runs with; secrets are masked by the server, unset items read "Not configured". */
+test.describe('Admin server environment', () => {
+  test('[ENV-1] admin sees the server environment with secrets masked', async ({ page }) => {
+    await loginAdminUi(page);
+    await page.goto('/admin');
+    await page.getByTestId('admin-tab-server').click();
+    await expect(page.getByTestId('server-env-panel')).toBeVisible();
+
+    const health = await (await page.request.get('/api/health')).json();
+    if (health.dbType) await expect(page.getByTestId('server-card-db')).toContainText(String(health.dbType));
+    await expect(page.getByTestId('server-card-redis')).toContainText('Not configured');
+
+    const jwt = page.getByTestId('server-env-row-JWT_SECRET');
+    await expect(jwt).toHaveAttribute('data-status', 'set');
+    await expect(jwt).toHaveAttribute('data-sensitive', 'true');
+    await expect(page.getByTestId('server-env-value-JWT_SECRET')).toHaveText('••••••••');
+    await expect(page.getByTestId('server-env-copy-JWT_SECRET')).toHaveCount(0);
+
+    await expect(page.getByTestId('server-env-row-REDIS_URL')).toContainText('Not configured');
+    await expect(page.getByTestId('server-env-value-NODE_ENV')).toHaveText('test');
+
+    const html = await page.content();
+    expect(html).not.toContain(JWT);
+
+    await page.getByTestId('server-env-search').fill('REDIS');
+    await expect(page.getByTestId('server-env-row-REDIS_URL')).toBeVisible();
+    await expect(page.getByTestId('server-env-row-JWT_SECRET')).toHaveCount(0);
+  });
+
+  test('[ENV-2] every variable the API lists has a row', async ({ page }) => {
+    const admin = await apiAsAdmin();
+    const body = await (await admin.get('/api/admin/environment')).json();
+    expect(body.env.length).toBeGreaterThan(5);
+    await loginAdminUi(page);
+    await page.goto('/admin');
+    await page.getByTestId('admin-tab-server').click();
+    for (const v of body.env) await expect(page.getByTestId(`server-env-row-${v.name}`)).toBeVisible();
+  });
+
+  test('[SEC-ENC2] the admin encrypts leftover plaintext secrets from the Server tab, with a result shown', async ({ page }) => {
+    const dbPath = process.env.REQSPACE_E2E_DB_PATH;
+    test.skip(!dbPath || !fs.existsSync(dbPath) || (process.env.DB_TYPE || 'sqlite') !== 'sqlite', 'needs the e2e SQLite file');
+    const email = await registerUser(page, 'encleft');
+    const user = await apiAs(email);
+    const ws = await (await user.post('/api/workspaces', { data: { name: `enc_${Date.now()}` } })).json();
+    const wsId = ws.id ?? ws._id;
+    const env = await (await user.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Old', variables: [] } })).json();
+    const envId = env.id ?? env._id;
+
+    // What an older version left behind: a secret variable stored as plaintext.
+    const Database = require(path.join(__dirname, '..', '..', '..', 'server', 'node_modules', 'better-sqlite3'));
+    const rawVars = JSON.stringify([{ key: 'k', value: 'LEFTOVER-ENC2', type: 'secret', enabled: true }]);
+    const db = new Database(dbPath!);
+    try { db.prepare('UPDATE environments SET variables = ? WHERE id = ?').run(rawVars, envId); } finally { db.close(); }
+
+    await page.goto('about:blank');
+    await page.context().clearCookies();
+    await loginAdminUi(page);
+    await page.goto('/admin');
+    await page.getByTestId('admin-tab-server').click();
+    await expect(page.getByTestId('secrets-panel')).toBeVisible();
+    await expect(page.getByTestId('secrets-count-plaintext')).not.toHaveText('0');
+
+    await page.getByTestId('secrets-run').click();
+    await expect(page.getByTestId('secrets-result')).toContainText(/Done\. \d+ values? encrypted/);
+    await expect(page.getByTestId('secrets-count-plaintext')).toHaveText('0');
+    await expect(page.getByTestId('secrets-run')).toBeDisabled();
+
+    const check = new Database(dbPath!, { readonly: true });
+    let stored: string;
+    try { stored = check.prepare('SELECT variables FROM environments WHERE id = ?').get(envId).variables; } finally { check.close(); }
+    expect(stored).not.toContain('LEFTOVER-ENC2');
+    expect(stored).toContain('v1.gcm.');
+    // The owner still reads the value.
+    expect(await (await user.get(`/api/workspaces/${wsId}/environments`)).text()).toContain('LEFTOVER-ENC2');
+  });
+
+  test.describe('access', () => {
+    test.use({ allowFpErrors: [/server-auth|status code 40[13]|responded 40[13]/] });
+    test('[ENV-3] only super admins can read it, and the raw body carries no secret', async ({ page, request }) => {
+      expect((await request.get('/api/admin/environment')).status()).toBe(401);
+      expect((await request.get('/api/admin/secrets/status')).status()).toBe(401);
+      const email = await registerUser(page, 'envuser');
+      expect((await (await apiAs(email)).get('/api/admin/environment')).status()).toBe(403);
+      const plain = await apiAs(email);
+      expect((await plain.get('/api/admin/secrets/status')).status()).toBe(403);
+      expect((await plain.post('/api/admin/secrets/reseal', { data: {} })).status()).toBe(403);
+      const text = await (await (await apiAsAdmin()).get('/api/admin/environment')).text();
+      expect(text).not.toContain(JWT);
+    });
+  });
+});
+});
+
+test.describe("system-backup", () => {
+const pw = (s: string) => Buffer.from(s).toString('base64');
+
+test.describe('Full system backup (admin)', () => {
+  test.use({ allowFpErrors: [/system\/export responded 401/] });
+  test('an encrypted export can be checked and merged back; a wrong password is refused', async () => {
+    const admin = await apiAsAdmin();
+    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } });
+    expect(exp.status()).toBe(200);
+    expect(exp.headers()['content-disposition']).toContain('.rqsx');
+    const file = await exp.body();
+    expect(file.toString()).not.toContain('passwordHash');
+
+    const send = (path: string, password: string) => admin.post(path, { data: file, headers: { 'content-type': 'application/octet-stream', 'x-transfer-password': pw(password) } });
+
+    const wrong = await send('/api/admin/system/import/preview?mode=merge', 'not-the-password');
+    expect(wrong.status()).toBe(422);
+
+    const prev = await send('/api/admin/system/import/preview?mode=merge', 'backup-pass-1');
+    expect(prev.status()).toBe(200);
+    expect((await prev.json()).counts.users).toBeGreaterThan(0);
+
+    const merged = await send('/api/admin/system/import?mode=merge&onConflict=keep', 'backup-pass-1');
+    expect(merged.status(), await merged.text()).toBe(200);
+    expect((await merged.json()).skipped.users).toBeGreaterThan(0);
+  });
+
+  test('a backup whose authentication tag was shortened is refused', async () => {
+    const admin = await apiAsAdmin();
+    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } });
+    expect(exp.status()).toBe(200);
+    const envelope = JSON.parse((await exp.body()).toString());
+    envelope.tag = Buffer.from(envelope.tag, 'base64').subarray(0, 4).toString('base64');
+    const res = await admin.post('/api/admin/system/import/preview?mode=merge', {
+      data: Buffer.from(JSON.stringify(envelope)),
+      headers: { 'content-type': 'application/octet-stream', 'x-transfer-password': pw('backup-pass-1') },
+    });
+    expect(res.status()).toBe(422);
+  });
+
+  test('export needs a password of at least 8 characters and an admin', async ({ request }) => {
+    const admin = await apiAsAdmin();
+    expect((await admin.post('/api/admin/system/export', { data: { password: 'short' } })).status()).toBe(400);
+    expect((await request.post('/api/admin/system/export', { data: { password: 'long-enough-pw' } })).status()).toBeGreaterThanOrEqual(401);
+  });
+
+  // A second admin account is made, exported, then given a different password (as on a target that already has it).
+  async function backupWithChangedAdmin() {
+    const admin = await apiAsAdmin();
+    const email = `bk-admin-${Date.now()}@example.com`;
+    const created = await admin.post('/api/admin/users', { data: { name: 'Backup Admin', email, password: 'backup-old-pw-1', isSuperAdmin: true } });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } });
+    const file = await exp.body();
+    const mine = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.1.1' } });
+    expect((await mine.post('/api/auth/login', { data: { email, password: 'backup-old-pw-1' } })).ok()).toBeTruthy();
+    expect((await mine.post('/api/auth/change-password', { data: { currentPassword: 'backup-old-pw-1', newPassword: 'target-pw-22' } })).ok()).toBeTruthy();
+    const send = (query: string) => admin.post(`/api/admin/system/import?mode=merge${query}`, { data: file, headers: { 'content-type': 'application/octet-stream', 'x-transfer-password': pw('backup-pass-1') } });
+    const login = async (password: string) => (await (await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.2.2' } })).post('/api/auth/login', { data: { email, password } })).status();
+    return { admin, email, file, send, login, old: mine, mine }; // `mine` holds the session that must die on overwrite
+  }
+
+  test('merge import needs a choice; keep leaves the target password, overwrite brings the backup password and ends old sessions', async () => {
+    const { admin, email, file, send, login, old } = await backupWithChangedAdmin();
+    const prev = await admin.post('/api/admin/system/import/preview?mode=merge', { data: file, headers: { 'content-type': 'application/octet-stream', 'x-transfer-password': pw('backup-pass-1') } });
+    const body = await prev.json();
+    expect(body.accountConflicts).toContainEqual({ email, existingIsSuperAdmin: true, backupIsSuperAdmin: true });
+    expect(body.itemConflicts.workspaces).toBeGreaterThan(0);
+
+    expect((await send('')).status()).toBe(400); // conflicts and no choice
+
+    expect((await send('&onConflict=keep')).status()).toBe(200);
+    expect(await login('backup-old-pw-1')).toBe(401);
+    expect(await login('target-pw-22')).toBe(200);
+
+    expect((await old.get('/api/auth/me')).status()).toBe(200);
+    expect((await send('&onConflict=overwrite')).status()).toBe(200);
+    expect(await login('backup-old-pw-1')).toBe(200);
+    expect(await login('target-pw-22')).toBe(401);
+    expect((await old.get('/api/auth/me')).status()).toBe(401);
+  });
+
+  test('the Import button stays disabled until keep or overwrite is chosen', async ({ page }) => {
+    const { file } = await backupWithChangedAdmin();
+    await loginAdminUi(page);
+    await page.getByTestId('admin-dashboard-link').click();
+    await page.getByTestId('admin-tab-settings').click();
+    await expandAdminSections(page);
+    await page.getByTestId('system-import-file').setInputFiles({ name: 'b.rqsx', mimeType: 'application/octet-stream', buffer: file });
+    await page.getByTestId('system-import-password').fill('backup-pass-1');
+    await page.getByTestId('system-import-preview-btn').click();
+    await expect(page.getByTestId('system-import-conflicts')).toBeVisible();
+    await expect(page.getByTestId('system-import-btn')).toBeDisabled();
+    await page.getByTestId('system-import-on-conflict-keep').check();
+    await expect(page.getByTestId('system-import-btn')).toBeEnabled();
+    await page.getByTestId('system-import-on-conflict-overwrite').check();
+    await page.getByTestId('system-import-btn').click();
+    await expect(page.getByRole('alertdialog')).toContainText('Overwrite');
+    await page.getByTestId('confirm-cancel-btn').click();
+  });
+});
+});
+
+test.describe("admin-data-import-export", () => {
+test.describe('Import / Export', () => {
+  test('should export workspace data and import it successfully', async ({ page }) => {
+    const ts = Date.now();
+    // The Admin dashboard link only renders for a superadmin — a freshly
+    // registered user can't reach it, so log in as the seeded admin instead.
+    await page.goto('/login');
+    await page.getByTestId('login-email').fill('admin');
+    await page.getByTestId('login-password').fill('admin123456');
+    await page.getByTestId('login-submit').click();
+    await expect(page).toHaveURL(/.*\/$/);
+
+    // A dedicated workspace keeps the export scoped to exactly what this
+    // test creates — the admin account accumulates workspaces/collections
+    // across the whole suite, so collections[0] wouldn't otherwise be safe
+    // to assume is this test's own collection.
+    await openNewWorkspace(page);
+    await page.getByTestId('prompt-input').fill(`Import Export WS ${ts}`);
+    await page.getByTestId('prompt-submit').click();
+    await expectWorkspaceListed(page, `Import Export WS ${ts}`);
+
+    // Create a new collection to export (custom in-app modal, not a native dialog)
+    const newBtn = page.getByTestId('new-collection-empty-btn');
+    if (await newBtn.isVisible().catch(() => false)) {
+      await newBtn.click();
+    } else {
+      await page.getByTestId('new-collection-btn').click();
+    }
+    await page.getByTestId('prompt-input').fill('Export Collection ' + ts);
+    await page.getByTestId('prompt-input').press('Enter');
+    const colNode = page.locator('[data-testid="node-container"]', { has: page.getByTestId(`node-Export Collection ${ts}`) });
+    await expect(colNode).toBeVisible();
+
+    // Create a request in it
+    await colNode.hover();
+    await startNewRequest(page, colNode);
+    await page.getByTestId('prompt-input').fill('Export Request');
+    await page.getByTestId('prompt-input').press('Enter');
+
+    // Open it and set its URL, then save
+    await page.getByTestId('node-Export Request').click();
+    await page.getByTestId('request-url-input').fill('https://example.com');
+    await page.getByTestId('request-save-btn').click();
+
+    // Navigate to Admin Page
+    const adminLink = page.getByTestId('admin-dashboard-link');
+    await adminLink.waitFor({ state: 'visible' });
+    await adminLink.click();
+
+    // Go to Settings tab in Admin Dashboard
+    const settingsTab = page.getByTestId('admin-tab-settings');
+    await settingsTab.waitFor({ state: 'visible' });
+    await settingsTab.click();
+    await expandAdminSections(page);
+
+    // Export Data: the screen says it covers the active workspace only
+    await expect(page.getByText('Exports the active workspace only')).toBeVisible();
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByTestId('export-data-btn').click();
+    const download = await downloadPromise;
+    const path = await download.path();
+    expect(path).toBeTruthy();
+
+    const fs = require('fs');
+    const dumpData = JSON.parse(fs.readFileSync(path, 'utf8'));
+    expect(dumpData.collections).toBeDefined();
+    expect(dumpData.collections.length).toBeGreaterThan(0);
+    expect(dumpData.collections[0].name).toBe('Export Collection ' + ts);
+    expect(dumpData.requests.length).toBeGreaterThan(0);
+
+    // Modify dump data to import
+    dumpData.collections[0].name = 'Imported Collection ' + ts;
+    const importPath = path + '_import.json';
+    fs.writeFileSync(importPath, JSON.stringify(dumpData));
+
+    // Import Data. The confirmation is a custom in-app modal (ConfirmModal),
+    // not a native dialog — it opens only after the file's been read, and
+    // the POST only fires once the user confirms it.
+    await page.getByTestId('import-data-input').setInputFiles(importPath);
+    await expect(page.locator('#confirm-modal-description')).toContainText('This will import the dumped collections and environments');
+
+    // The workspace already has data, so the server asks for an explicit
+    // choice: add alongside (append) or replace (overwrite).
+    const importResponse = page.waitForResponse(resp =>
+      resp.url().includes('/api/admin/import/') && resp.url().includes('mode=append') && resp.request().method() === 'POST'
+    );
+    await page.getByTestId('confirm-btn').click();
+    await expect(page.locator('#confirm-modal-description')).toContainText('already has');
+    await page.getByTestId('confirm-btn').click();
+    const response = await importResponse;
+    expect(response.status()).toBe(200);
+    
+    // Wait for toast
+    await expect(page.locator('text=Import successful! Reloading…')).toBeVisible();
+    
+    // Give it a moment to reload
+    await page.waitForTimeout(2000);
+    
+    // Go back to workspace to verify
+    await page.goto('/');
+    await page.waitForSelector('[data-testid="workspace-select"]');
+    
+    // Check if imported collection exists
+    await expect(page.locator(`text=Imported Collection ${ts}`)).toBeVisible();
+  });
+});
+
+test.describe('Admin dump import / export (API)', () => {
+  // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
+  test.use({ allowFpErrors: [/server-auth|status code 40[013]|Error parsing data file/] });
+
+  let seq = 0;
+  const uniq = (p: string) => `${p}_${Date.now()}_${seq++}_${Math.floor(Math.random() * 1e5)}`;
+  const ip = () => `10.${150 + (seq % 50)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
+  const idOf = (o: any) => (o.id ?? o._id) as string;
+
+  async function anon(): Promise<APIRequestContext> {
+    return pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
+  }
+  async function newUser(prefix: string) {
+    const email = `${uniq(prefix)}@example.com`;
+    const ctx = await anon();
+    const res = await registerApi(ctx, { name: 'QA User', email, password: 'password123' });
+    expect(res.status(), 'register').toBe(201);
+    const wsList = await (await ctx.get('/api/workspaces')).json();
+    const ws = wsList.find((w: any) => w.isPersonal) ?? wsList[0];
+    return { ctx, email, wsId: idOf(ws) };
+  }
+  async function mkCollection(ctx: APIRequestContext, wsId: string, name: string) {
+    const col = await (await ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name } })).json();
+    return { colId: idOf(col) };
+  }
+
+  test('[L5.3] importing a workspace dump into a non-empty workspace needs an explicit mode', async () => {
+    const admin = await apiAsAdmin();
+    const u = await newUser('l53');
+    await mkCollection(u.ctx, u.wsId, 'Existing');
+    const dump = await (await admin.get(`/api/admin/export/${u.wsId}`)).json();
+    const res = await admin.post(`/api/admin/import/${u.wsId}`, { data: dump });
+    expect(res.status()).toBe(409);
+    const cols = await (await u.ctx.get(`/api/workspaces/${u.wsId}/collections`)).json();
+    expect(cols.length).toBe(1);
+  });
+
+  test('[L5.5] workspace dump does not contain secret variable values in plaintext by default', async () => {
+    const admin = await apiAsAdmin();
+    const u = await newUser('l55');
+    const env = await u.ctx.post(`/api/workspaces/${u.wsId}/environments`, { data: { name: 'E', variables: [{ key: 'tok', value: 'S3CR3T-VALUE', isSecret: true, enabled: true }] } });
+    expect(env.ok(), await env.text()).toBeTruthy();
+    const text = await (await admin.get(`/api/admin/export/${u.wsId}`)).text();
+    expect(text).not.toContain('S3CR3T-VALUE');
+  });
+});
+});
