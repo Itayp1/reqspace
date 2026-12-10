@@ -75,7 +75,7 @@ export function ValidationPanel({ tabId, currentBody, kind = 'request', onRerun,
   if (!r) return null;
   if (r.notChecked) {
     return shell(<>
-      <Head ctx={ctx} Icon={Info} cls="text-info" title={r.issues[0]?.code === 'not-xml' ? 'Not checked · the response is not XML' : 'Not checked'} meta={wsdlMeta} onClose={close} />
+      <Head ctx={ctx} Icon={Info} cls="text-info" title={r.issues[0]?.code === 'not-xml' ? 'Not checked · the response is not XML' : r.issues[0]?.code === 'not-in-wsdl' ? 'Not checked · operation not in WSDL' : 'Not checked'} meta={wsdlMeta} onClose={close} />
       <p className="px-3 py-2 text-[13px]">{r.issues[0]?.message}</p>
     </>);
   }

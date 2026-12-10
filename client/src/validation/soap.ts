@@ -5,7 +5,7 @@ export const SOAP11_NS = 'http://schemas.xmlsoap.org/soap/envelope/';
 export const SOAP12_NS = 'http://www.w3.org/2003/05/soap-envelope';
 
 export type Severity = 'error' | 'warning' | 'info';
-export type IssueCode = 'not-well-formed' | 'envelope' | 'operation-mismatch' | 'xsd' | 'header' | 'unresolved-variable' | 'encoded-binding' | 'schema-missing' | 'schema-unusable' | 'not-validatable' | 'fault' | 'undeclared-fault' | 'not-xml' | 'one-way';
+export type IssueCode = 'not-well-formed' | 'envelope' | 'operation-mismatch' | 'xsd' | 'header' | 'unresolved-variable' | 'encoded-binding' | 'schema-missing' | 'schema-unusable' | 'not-validatable' | 'fault' | 'undeclared-fault' | 'not-xml' | 'one-way' | 'not-in-wsdl';
 
 export interface ValidationIssue {
   severity: Severity;

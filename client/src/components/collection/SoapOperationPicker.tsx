@@ -9,16 +9,33 @@ import { useCollectionStore, type Folder, type ApiRequest } from '../../store/co
 import { useRequestStore } from '../../store/requestStore';
 import { useToastStore } from '../../store/toastStore';
 
-/** The WSDLs stored with each collection (id + name), loaded when a collection is expanded. */
-export const useCollectionSchemas = create<{ byCollection: Record<string, { id: string; name: string }[]>; load: (collectionId: string) => Promise<void> }>((set) => ({
+export interface StoredSchema { id: string; name: string; sourceUrl?: string | null; sourceKind?: string | null; refreshedAt?: string | null; refreshedBy?: string | null; operationCount?: number }
+
+/**
+ * The WSDLs stored with each collection, loaded when a collection is expanded, and the operation keys of each
+ * (a linked request whose operation is not among them is "Not in WSDL").
+ */
+export const useCollectionSchemas = create<{ byCollection: Record<string, StoredSchema[]>; opKeys: Record<string, string[]>; load: (collectionId: string) => Promise<void> }>((set) => ({
   byCollection: {},
+  opKeys: {},
   load: async (collectionId) => {
     try {
       const res = await api.get(`/collections/${collectionId}/schemas`);
-      set((s) => ({ byCollection: { ...s.byCollection, [collectionId]: (res.data as any[]).map((x) => ({ id: x.id ?? x._id, name: x.name })) } }));
+      const list: StoredSchema[] = (res.data as any[]).map((x) => ({ id: x.id ?? x._id, name: x.name, sourceUrl: x.sourceUrl ?? null, sourceKind: x.sourceKind ?? null, refreshedAt: x.refreshedAt ?? null, refreshedBy: x.refreshedBy ?? null, operationCount: x.operationCount }));
+      set((s) => ({ byCollection: { ...s.byCollection, [collectionId]: list } }));
+      const keys = await Promise.all(list.map((x) => api.get(`/schemas/${x.id}/operations`).then((r) => {
+        const out: string[] = [];
+        for (const sv of r.data?.services ?? []) for (const p of sv.ports ?? []) for (const o of p.operations ?? []) out.push(o.key);
+        return [x.id, out] as const;
+      }).catch(() => null)));
+      set((s) => ({ opKeys: { ...s.opKeys, ...Object.fromEntries(keys.filter((k): k is readonly [string, string[]] => !!k)) } }));
     } catch { /* no menu item then */ }
   },
 }));
+
+/** A linked request whose operation the stored WSDL no longer has (null: not known yet). */
+export const notInWsdl = (keys: string[] | undefined, operation: string): boolean | null =>
+  !keys ? null : !keys.some((k) => k === operation || k.endsWith(`/${operation}`));
 
 interface Op { key: string; name: string; soapAction: string; style: 'document' | 'rpc'; use?: 'literal' | 'encoded'; input: { ns: string; local: string } | null; output: { ns: string; local: string } | null; oneWay: boolean; faults: string[] }
 interface Ops { id: string; name: string; services: { name: string; ports: { name: string; soapVersion: string; address: string; operations: Op[] }[] }[] }

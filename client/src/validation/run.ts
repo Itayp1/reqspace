@@ -53,6 +53,10 @@ export async function runValidation(source: 'button' | 'menu' | 'shortcut' = 'bu
     clearMarkers();
     set(tabId, { running: false, status: 'nolink', result, open: true });
     toast('error', 'The linked WSDL is no longer in this collection');
+  } else if (result.notChecked) {
+    clearMarkers();
+    set(tabId, { running: false, status: 'ready', result, open: true, error: undefined });
+    toast('info', 'Not checked: the operation is not in the WSDL');
   } else {
     // Markers belong to the editor that is showing this tab.
     if (editorTab() === tabId || !editorTab()) applyMarkers(result.issues);
@@ -120,7 +124,7 @@ export async function runResponseValidation(input: ResponseRunInput, opts: { sil
   useValidationStore.getState().set(input.key, { running: false, status, result, open, error: undefined });
   // The viewer puts the markers on when it shows the view the lines refer to.
   if (opts.silent) return;
-  if (result.notChecked) toast('info', 'Not checked: the response is not XML');
+  if (result.notChecked) toast('info', result.issues[0]?.code === 'not-in-wsdl' ? 'Not checked: the operation is not in the WSDL' : 'Not checked: the response is not XML');
   else if (result.schemaMissing) toast('error', 'The linked WSDL is no longer in this collection');
   else if (errors) toast('error', `Response not valid: ${plural(errors, 'error')}${warnings ? `, ${plural(warnings, 'warning')}` : ''}`);
   else if (encoded) toast('info', 'Envelope OK. The response payload was not checked');

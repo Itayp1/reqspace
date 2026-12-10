@@ -617,7 +617,13 @@ router.post('/schemas/:id/refresh/preview', validate(schemas.refreshPreviewSchem
   const stored = await upgradedSchema(found);
   const { wsdl, files, main, sourceUrl, sourceKind } = req.body;
   if (!wsdl && !files?.length) return res.status(400).json({ message: 'A WSDL document is required' });
-  const bundle = files?.length ? files : [{ id: 'f0', name: 'service.wsdl', content: wsdl }];
+  let bundle = files?.length ? files : [{ id: 'f0', name: 'service.wsdl', content: wsdl }];
+  // A pasted / uploaded copy of a single document takes the stored main file's name, so the same WSDL is "up to date".
+  if (bundle.length === 1 && !bundle[0].url) {
+    let storedMain: { name?: string } | undefined;
+    try { storedMain = JSON.parse(stored.files || '[]')[0]; } catch { /* no stored files */ }
+    if (storedMain?.name) bundle = [{ ...bundle[0], name: storedMain.name }];
+  }
   let plan;
   try {
     plan = await buildWsdlImport(bundle, main ?? bundle[0].id, { name: stored.name, sourceUrl });

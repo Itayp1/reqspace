@@ -42,6 +42,7 @@ export const chipOf = (t: TabValidation | undefined): { tone: 'success' | 'dange
   if (t.status === 'encoded') return { tone: 'info', text: 'Not checked' };
   const r = t.result;
   if (!r) return null;
+  if (r.notChecked) return { tone: 'neutral', text: 'Not checked' };
   const e = r.issues.filter((i) => i.severity === 'error').length;
   const w = r.issues.filter((i) => i.severity === 'warning').length;
   if (e) return { tone: 'danger', text: `${e} error${e === 1 ? '' : 's'}` };

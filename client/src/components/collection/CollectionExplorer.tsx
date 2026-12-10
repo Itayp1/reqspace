@@ -29,7 +29,8 @@ import { useSnapshotStore, snapshotsOf, type SnapshotSummary } from '../../store
 import { useSampleStore } from '../../store/sampleStore';
 import { SnapshotDialog } from '../response/SnapshotDialog';
 import { openSnapshot, restoreSnapshot, duplicateSnapshotAsRequest } from '../response/SnapshotView';
-import { SoapOperationPicker, useCollectionSchemas } from './SoapOperationPicker';
+import { SoapOperationPicker, useCollectionSchemas, notInWsdl } from './SoapOperationPicker';
+import { useWsdlRefresh } from './WsdlRefreshDialog';
 
 // The hover "+" on folder rows is hidden on touch, so there the ⋮ menu offers "New Request".
 const isTouch = () => !!window.matchMedia?.('(pointer: coarse)').matches;
@@ -344,6 +345,7 @@ const RequestNodeImpl = ({
   const [editSnap, setEditSnap] = useState<SnapshotSummary | null>(null);
   const [deleteSnap, setDeleteSnap] = useState<SnapshotSummary | null>(null);
   const schemaLink = (request as any).settings?.schema as { id: string; operation: string } | undefined;
+  const gone = useCollectionSchemas((st) => (schemaLink ? notInWsdl(st.opKeys[schemaLink.id], schemaLink.operation) : null));
   const sampleFromTree = async () => {
     await handleClick();
     const tabId = useRequestStore.getState().activeRequest?.tabId;
@@ -421,6 +423,11 @@ const RequestNodeImpl = ({
         />
       ) : (
         <span data-testid={`node-${request.name}`} title={request.name} className="flex-1 min-w-0 truncate text-sm leading-5">{request.name}</span>
+      )}
+      {!isRenaming && gone && (
+        <span data-testid="request-not-in-wsdl" role="img" aria-label="Not in WSDL" title={`Not in WSDL: the WSDL no longer has ${schemaLink!.operation}`} className="self-center shrink-0 mr-1 text-warning">
+          <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+        </span>
       )}
       {!isRenaming && snaps.length > 0 && (
         <button type="button" data-testid="snapshot-toggle" aria-expanded={snapsOpen} aria-label={`${snaps.length} saved response${snaps.length === 1 ? '' : 's'}`}
@@ -565,7 +572,10 @@ const FolderNodeImpl = ({
   const menuOptions = forRole(canEdit, [
     ...(isTouch() ? [{ label: 'New Request', onClick: () => { setIsOpen(true); setCreating('request'); } }] : []),
     { label: 'New Folder', onClick: () => { setIsOpen(true); setCreating('folder'); } },
-    ...(hasSchemas ? [{ label: 'New SOAP request…', testId: 'context-menu-new-soap-request', onClick: () => openSoapPicker(collectionId, folder._id) }] : []),
+    ...(hasSchemas ? [
+      { label: 'New SOAP request…', testId: 'context-menu-new-soap-request', onClick: () => openSoapPicker(collectionId, folder._id) },
+      { label: 'Refresh WSDL…', testId: 'context-menu-refresh-wsdl', onClick: () => useWsdlRefresh.getState().open(collectionId) },
+    ] : []),
     { label: 'Rename', onClick: () => setIsRenaming(true), separator: true },
     { label: 'Edit settings', onClick: () => {
       const event = new CustomEvent('edit-group', { detail: { type: 'folder', id: folder._id, name: folder.name } });
@@ -837,11 +847,14 @@ const CollectionNodeImpl = ({
   // The tree says which collections have a stored WSDL (hasSchemas); the list read on expand wins once loaded.
   const hasSchemas = useCollectionSchemas((st) => (st.byCollection[collection._id] ? st.byCollection[collection._id].length > 0 : !!(collection as any).hasSchemas));
   // The stored WSDLs decide whether "New SOAP request…" is offered; read once the collection is opened.
-  useEffect(() => { if (isOpen && canEdit) void useCollectionSchemas.getState().load(collection._id); }, [isOpen, canEdit, collection._id]);
+  useEffect(() => { if (isOpen) void useCollectionSchemas.getState().load(collection._id); }, [isOpen, collection._id]);
   const menuOptions = forRole(canEdit, [
     ...(isTouch() ? [{ label: 'New Request', onClick: () => { if (!isOpen) onToggle(); setCreating('request'); } }] : []),
     { label: 'New Folder', onClick: () => { if (!isOpen) onToggle(); setCreating('folder'); } },
-    ...(hasSchemas ? [{ label: 'New SOAP request…', testId: 'context-menu-new-soap-request', onClick: () => openSoapPicker(collection._id, null) }] : []),
+    ...(hasSchemas ? [
+      { label: 'New SOAP request…', testId: 'context-menu-new-soap-request', onClick: () => openSoapPicker(collection._id, null) },
+      { label: 'Refresh WSDL…', testId: 'context-menu-refresh-wsdl', onClick: () => useWsdlRefresh.getState().open(collection._id) },
+    ] : []),
     { label: 'Rename', onClick: () => setIsRenaming(true), separator: true },
     { label: isPinned ? 'Unpin' : 'Pin to top', onClick: togglePin },
     { label: 'Edit settings', onClick: () => {
@@ -1092,7 +1105,7 @@ export const CollectionExplorer: React.FC = () => {
     collectionId: '',
     collectionName: '',
   });
-  const [variablesConfig, setVariablesConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; type: 'collection' | 'folder' }>({
+  const [variablesConfig, setVariablesConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; type: 'collection' | 'folder'; tab?: 'wsdl' }>({
     isOpen: false,
     collectionId: '',
     collectionName: '',
@@ -1161,7 +1174,7 @@ export const CollectionExplorer: React.FC = () => {
     };
     const handleEditVariables = (e: Event) => {
       const ev = e as CustomEvent;
-      setVariablesConfig({ isOpen: true, collectionId: ev.detail.id, collectionName: ev.detail.name, type: ev.detail.type });
+      setVariablesConfig({ isOpen: true, collectionId: ev.detail.id, collectionName: ev.detail.name, type: ev.detail.type, tab: ev.detail.tab });
     };
     const handleCopyToWorkspace = (e: Event) => {
       const ev = e as CustomEvent;
@@ -1441,6 +1454,7 @@ export const CollectionExplorer: React.FC = () => {
           type={variablesConfig.type}
           id={variablesConfig.collectionId}
           name={variablesConfig.collectionName}
+          initialTab={variablesConfig.tab}
           onClose={() => setVariablesConfig({ ...variablesConfig, isOpen: false })}
         />
       )}

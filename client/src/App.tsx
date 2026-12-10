@@ -18,6 +18,7 @@ import InvitePage from './pages/InvitePage';
 import { rememberReturnTo } from './utils/returnTo';
 import { ToastContainer } from './components/common/ToastContainer';
 import { ExtensionDownloadModal } from './components/common/ExtensionDownloadModal';
+import { WsdlRefreshHost } from './components/collection/WsdlRefreshDialog';
 import { installUnauthorizedSessionListener } from './utils/unauthorizedSession';
 import { hasSessionFlag } from './utils/sessionFlag';
 
@@ -221,6 +222,7 @@ function App() {
       <ForcePasswordChangeModal />
       <ExtensionDownloadModal />
       <SocketSync />
+      <WsdlRefreshHost />
       <ContextMenuProvider>
         <BrowserRouter>
           <Routes>

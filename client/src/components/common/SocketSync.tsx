@@ -7,6 +7,8 @@ import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
 import { useSnapshotStore } from '../../store/snapshotStore';
 import api from '../../api/axios';
+import { useCollectionSchemas } from '../collection/SoapOperationPicker';
+import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
 
 export function SocketSync() {
   // Effects key on the id: a rename or role change builds a new workspace object and must not reconnect.
@@ -106,6 +108,13 @@ export function SocketSync() {
     socket.on('request:created', (data) => useCollectionStore.getState().applyRequestUpserted(data));
     socket.on('request:deleted', (id) => { useCollectionStore.getState().applyRequestDeleted(id); useSnapshotStore.getState().removeForRequest(id); });
     socket.on('snapshot:created', (s) => useSnapshotStore.getState().upsert(s));
+    // A WSDL was refreshed (or its source URL set): new operation keys ("Not in WSDL"), and a toast for the other members.
+    socket.on('schema:updated', (p: any) => {
+      if (p?.collectionId) void useCollectionSchemas.getState().load(p.collectionId);
+      const r = p?.refresh;
+      if (!r || r.same || r.byUserId === useAuthStore.getState().user?.id) return;
+      useToastStore.getState().addToast('info', `${r.by || 'Someone'} refreshed the ${p.name} WSDL · ${r.updated ?? 0} request${r.updated === 1 ? '' : 's'} updated`);
+    });
     socket.on('snapshot:updated', (s) => useSnapshotStore.getState().upsert(s));
     socket.on('snapshot:deleted', (p: { id: string }) => useSnapshotStore.getState().remove(p.id));
     // Comments are saved on their own (not an edit), so only the comment list of an open tab is replaced.
@@ -222,6 +231,9 @@ export function SocketSync() {
               if (requestStore.activeRequest && requestStore.activeRequest._id === updatedRequest._id) {
                  requestStore.updateActiveRequest(fresh);
               }
+           } else if (remoteTime > localTime && updatedRequest._wsdlRefresh) {
+              // A WSDL refresh changed it under unsaved edits: a banner offers the new version; the body stays as it is.
+              useRefreshBanner.getState().put(updatedRequest._id, { by: updatedRequest._wsdlRefresh.by || 'Someone', request: updatedRequest });
            } else if (remoteTime > localTime) {
               // Local edits exist and the server has a newer version: a real conflict.
               // We need to update the tab's state

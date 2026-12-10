@@ -21,6 +21,8 @@ export interface ValidationResult {
   payloadChecked: boolean;
   /** The linked WSDL is gone (404) or no longer has this operation. */
   schemaMissing?: boolean;
+  /** Nothing was checked: the response is not XML, or the operation is not in the (refreshed) WSDL any more. */
+  notChecked?: boolean;
   fatal?: boolean;
 }
 
@@ -82,8 +84,9 @@ export async function validateResponse(input: { body: string; status: number; co
   }
   const set = await getValidationSet(input.schema.id);
   const op = set && findOperation(set, input.schema.operation);
+  if (set && !op) return done([{ severity: 'info', code: 'not-in-wsdl', message: `Operation ${operation} is not in the WSDL any more (removed when the WSDL was refreshed). Link the request to another operation or delete it.` }], { notChecked: true });
   if (!set || !op) {
-    return done([{ severity: 'error', code: 'schema-missing', message: set ? `Operation ${operation} is not in the stored WSDL any more` : 'The WSDL this request was imported from is no longer stored with the collection' }], { schemaMissing: true, fatal: true });
+    return done([{ severity: 'error', code: 'schema-missing', message: 'The WSDL this request was imported from is no longer stored with the collection' }], { schemaMissing: true, fatal: true });
   }
   if (!('outputElement' in op) && !op.oneWay) {
     return done([{ severity: 'info', code: 'not-validatable', message: 'This WSDL was stored before responses could be checked; import it again to validate responses.' }], { notChecked: true });
@@ -158,8 +161,9 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
 
   const set = await getValidationSet(input.schema.id);
   const op = set ? findOperation(set, input.schema.operation) ?? set.operations[`${schemaName}#${operation}`] : undefined;
+  if (set && !op) return done([{ severity: 'info', code: 'not-in-wsdl', message: `Operation ${operation} is not in the WSDL any more (removed when the WSDL was refreshed). Link the request to another operation or delete it.` }], { notChecked: true });
   if (!set || !op) {
-    return done([{ severity: 'error', code: 'schema-missing', message: set ? `Operation ${operation} is not in the stored WSDL any more` : 'The WSDL this request was imported from is no longer stored with the collection' }], { schemaMissing: true, fatal: true });
+    return done([{ severity: 'error', code: 'schema-missing', message: 'The WSDL this request was imported from is no longer stored with the collection' }], { schemaMissing: true, fatal: true });
   }
 
   const soap = checkSoap(text, op, input.headers);

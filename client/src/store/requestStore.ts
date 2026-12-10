@@ -71,7 +71,7 @@ export interface RequestSettings {
   /** Saved connection tab (WS / Socket.IO / SSE): reopening restores the connection editor. */
   connection?: ConnectionSettings;
   /** Link to the imported WSDL (api_schemas row) and the operation inside it; set by the WSDL import. */
-  schema?: { id: string; operation: string };
+  schema?: { id: string; operation: string; generated?: { hash: string; at: string } };
   /** Validate the response against the WSDL after every send; unset = the global setting. */
   validateResponse?: boolean;
 }

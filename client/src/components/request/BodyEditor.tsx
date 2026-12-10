@@ -1,5 +1,6 @@
 import { useId, useEffect, useState } from 'react';
 import { useRequestStore } from '../../store/requestStore';
+import { useCollectionStore } from '../../store/collectionStore';
 import type { RequestBody } from '../../store/requestStore';
 import { KeyValueEditor } from './KeyValueEditor';
 import Editor from '../common/LazyEditor';
@@ -13,7 +14,10 @@ import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { ValidationPanel } from './ValidationPanel';
 import { useValidationStore, chipOf } from '../../validation/store';
 import { runValidation } from '../../validation/run';
-import { getValidationSet } from '../../validation';
+import { getValidationSet, findOperation } from '../../validation';
+import { useWsdlRefresh } from '../collection/WsdlRefreshDialog';
+import { useCollectionSchemas, notInWsdl } from '../collection/SoapOperationPicker';
+import { useAuthStore } from '../../store/authStore';
 import { registerBodyEditor, setEditorTab, applyMarkers, clearMarkers } from '../../validation/editorBridge';
 
 const CONTENT_TYPE_MAP: Record<string, string> = {
@@ -53,11 +57,21 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
   // Underlines belong to the text they were computed for: gone on the first edit, back when switching to a tab with a fresh result.
   // The WSDL has several services: the link names the service too (port names are unique per service only).
   const [severalServices, setSeveralServices] = useState(false);
+  const [missingOp, setMissingOp] = useState(false);
+  // The operation keys change with a refresh (the store reloads on schema:updated): the set is read again then.
+  const liveKeys = useCollectionSchemas((s) => (linked?.id ? s.opKeys[linked.id] : undefined));
   useEffect(() => {
     let live = true;
-    if (linked?.id) getValidationSet(linked.id).then((set) => { if (live) setSeveralServices(new Set(Object.keys(set?.operations ?? {}).filter((k) => k.includes('/')).map((k) => k.split('/')[0])).size > 1); }).catch(() => {});
+    if (linked?.id) getValidationSet(linked.id).then((set) => {
+      if (!live) return;
+      setSeveralServices(new Set(Object.keys(set?.operations ?? {}).filter((k) => k.includes('/')).map((k) => k.split('/')[0])).size > 1);
+      setMissingOp(!!set && !findOperation(set, linked.operation));
+    }).catch(() => {});
     return () => { live = false; };
-  }, [linked?.id]);
+  }, [linked?.id, linked?.operation, liveKeys]);
+  const opGone = (linked ? notInWsdl(liveKeys, linked.operation) : null) ?? missingOp;
+  const [linkMenu, setLinkMenu] = useState(false);
+  const canEdit = useAuthStore((s) => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
   useEffect(() => {
     setEditorTab(tabId);
     if (vTab?.result && !stale && vTab.status !== 'loadfail') applyMarkers(vTab.result.issues); else clearMarkers();
@@ -175,8 +189,27 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
                       <ChipIcon size={12} aria-hidden="true" />{chip.text}
                     </button>
                   )}
-                  <span data-testid="body-schema-link" title={`Linked when imported from a WSDL: ${linked.operation}`} className="ml-auto inline-flex items-center gap-1.5 text-xs text-text-muted">
-                    <FileCode size={14} aria-hidden="true" />WSDL <span className="font-mono text-text">{schemaLinkLabel(linked.operation, severalServices)}</span>
+                  <span className="ml-auto relative inline-flex">
+                    <button type="button" data-testid="body-schema-link" aria-haspopup="menu" aria-expanded={linkMenu} onClick={() => setLinkMenu((o) => !o)}
+                      title={opGone ? `Not in the WSDL any more: ${linked.operation}` : `Linked when imported from a WSDL: ${linked.operation}`}
+                      className={`inline-flex items-center gap-1.5 text-xs rounded px-1 hover:bg-hover ${opGone ? 'text-warning' : 'text-text-muted'}`}>
+                      {opGone ? <TriangleAlert size={14} aria-hidden="true" /> : <FileCode size={14} aria-hidden="true" />}WSDL <span className="font-mono text-text">{schemaLinkLabel(linked.operation, severalServices)}</span>
+                      {opGone && <span data-testid="body-schema-not-in-wsdl">· not in WSDL</span>}
+                    </button>
+                    {linkMenu && (
+                      <div role="menu" className="absolute right-0 top-full mt-1 z-20 min-w-48 rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm" onMouseLeave={() => setLinkMenu(false)}>
+                        <button type="button" role="menuitem" data-testid="body-schema-open-source" className="w-full text-left px-3 py-1.5 hover:bg-hover"
+                          onClick={() => { setLinkMenu(false); window.dispatchEvent(new CustomEvent('edit-group', { detail: { type: 'collection', id: activeRequest?.collectionId, name: useCollectionStore.getState().collections.find((c) => c._id === activeRequest?.collectionId)?.name ?? '', tab: 'wsdl' } })); }}>
+                          WSDL source…
+                        </button>
+                        {canEdit && (
+                          <button type="button" role="menuitem" data-testid="body-schema-refresh" className="w-full text-left px-3 py-1.5 hover:bg-hover"
+                            onClick={() => { setLinkMenu(false); if (activeRequest?.collectionId) useWsdlRefresh.getState().open(activeRequest.collectionId, linked.id); }}>
+                            Refresh WSDL…
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </span>
                 </>
               );
