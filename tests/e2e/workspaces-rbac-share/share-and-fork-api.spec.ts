@@ -531,6 +531,105 @@ test.describe('Share links and forks (API + share page)', () => {
       expect(await forkRequestsText(forker.ctx, forkColId)).not.toContain(token);
     });
   });
+
+  // FORK-DETACH: when the fork's source goes away (workspace or collection deleted) or its owner loses
+  // read access, the fork is not deleted: it is detached and becomes a regular collection, with an audit entry.
+  test.describe('FORK-DETACH: a fork whose source is gone or unreadable becomes a regular collection', () => {
+    test.use({ allowFpErrors: [/status code 40[34]/] });
+
+    /** Owner's shared workspace with a collection (folder + request + saved response) and an environment; forker forks it with the environment. */
+    async function forkedSetup(prefix: string, opts: { role?: 'viewer' | 'editor'; isPublic?: boolean } = {}) {
+      const owner = await makeUser(`${prefix}o`);
+      const forker = await makeUser(`${prefix}f`);
+      const sharedWs = await makeWorkspace(owner.ctx, uniq(`${prefix} shared`));
+      if (opts.isPublic) expect((await owner.ctx.put(`/api/workspaces/${sharedWs}`, { data: { isPublic: true } })).ok()).toBeTruthy();
+      else {
+        const inv = await owner.ctx.post(`/api/workspaces/${sharedWs}/members`, { data: { email: forker.email, role: opts.role ?? 'editor' } });
+        expect(inv.ok(), await inv.text()).toBeTruthy();
+      }
+      const colId = idOf(await (await owner.ctx.post(`/api/workspaces/${sharedWs}/collections`, { data: { name: uniq('src') } })).json());
+      const folder = await (await owner.ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'Kept Folder' } })).json();
+      const req = await owner.ctx.post(`/api/collections/${colId}/requests`, { data: { method: 'GET', name: 'Kept Request', url: 'http://x.test/kept', folderId: idOf(folder) } });
+      expect(req.ok(), await req.text()).toBeTruthy();
+      const snap = await owner.ctx.post(`/api/requests/${idOf(await req.json())}/snapshots`, {
+        data: { name: 'Kept Snapshot', includeSecrets: false, request: { method: 'GET', url: 'http://x.test/kept', headers: [] }, response: { status: 200, statusText: 'OK', headers: {}, body: 'ok', responseTime: 1, size: 2 } },
+      });
+      expect(snap.status(), await snap.text()).toBe(201);
+      const env = await owner.ctx.post(`/api/workspaces/${sharedWs}/environments`, { data: { name: 'Kept Env', variables: [] } });
+      expect(env.ok(), await env.text()).toBeTruthy();
+
+      const forkerWs = await personalWs(forker.ctx);
+      const fork = await forker.ctx.post(`/api/collections/${colId}/fork`, { data: { targetWorkspaceId: forkerWs, name: uniq('fork'), copyEnvironmentId: idOf(await env.json()) } });
+      expect(fork.status(), await fork.text()).toBe(201);
+      const forkColId = idOf((await fork.json()).fork.collection);
+      expect((await (await forker.ctx.get(`/api/collections/${forkColId}/fork-status`)).json()).isFork).toBe(true);
+      return { owner, forker, sharedWs, colId, forkerWs, forkColId };
+    }
+
+    /** The fork kept everything and is a regular collection now, with a detach audit entry for the given reason. */
+    async function expectDetached(s: Awaited<ReturnType<typeof forkedSetup>>, reason: string) {
+      const { forker, forkerWs, forkColId } = s;
+      const status = await forker.ctx.get(`/api/collections/${forkColId}/fork-status`);
+      expect(status.status()).toBe(200);
+      expect(await status.json()).toMatchObject({ isFork: false, sourceCollectionId: null, lastSyncError: null });
+
+      const cols = await (await forker.ctx.get(`/api/workspaces/${forkerWs}/collections`)).json();
+      expect(cols.map(idOf)).toContain(forkColId);
+      const folders = await (await forker.ctx.get(`/api/collections/${forkColId}/folders`)).json();
+      expect(folders.map((f: any) => f.name)).toEqual(['Kept Folder']);
+      const reqs = await (await forker.ctx.get(`/api/collections/${forkColId}/requests`)).json();
+      expect(reqs.map((r: any) => r.name)).toEqual(['Kept Request']);
+      const snaps = await (await forker.ctx.get(`/api/workspaces/${forkerWs}/snapshots`)).json();
+      expect(snaps.filter((x: any) => x.requestId === idOf(reqs[0])).map((x: any) => x.name)).toEqual(['Kept Snapshot']);
+      const envs = await (await forker.ctx.get(`/api/workspaces/${forkerWs}/environments`)).json();
+      expect(envs.map((e: any) => e.name)).toContain('Kept Env (Fork)');
+
+      await expect.poll(async () => {
+        const acts = await (await forker.ctx.get(`/api/workspaces/${forkerWs}/activity`)).json();
+        return acts.filter((a: any) => a.action === 'collection.fork_detach' && a.details?.collectionId === forkColId).map((a: any) => a.details.reason);
+      }).toEqual([reason]);
+    }
+
+    test('the source workspace is deleted', async () => {
+      const s = await forkedSetup('fdws');
+      expect((await s.owner.ctx.delete(`/api/workspaces/${s.sharedWs}`)).ok()).toBeTruthy();
+      await expectDetached(s, 'source-deleted');
+    });
+
+    test('the source collection is deleted', async () => {
+      const s = await forkedSetup('fdcol');
+      expect((await s.owner.ctx.delete(`/api/collections/${s.colId}`)).ok()).toBeTruthy();
+      await expectDetached(s, 'source-deleted');
+    });
+
+    test('the fork owner is removed from the source workspace', async () => {
+      const s = await forkedSetup('fdrm');
+      expect((await s.owner.ctx.delete(`/api/workspaces/${s.sharedWs}/members/${s.forker.id}`)).ok()).toBeTruthy();
+      await expectDetached(s, 'access-lost');
+    });
+
+    test('the fork owner leaves the source workspace', async () => {
+      const s = await forkedSetup('fdleave');
+      expect((await s.forker.ctx.delete(`/api/workspaces/${s.sharedWs}/members/${s.forker.id}`)).ok()).toBeTruthy();
+      await expectDetached(s, 'access-lost');
+    });
+
+    test('a public source workspace the fork owner is not a member of is made private', async () => {
+      const s = await forkedSetup('fdpriv', { isPublic: true });
+      expect((await s.owner.ctx.put(`/api/workspaces/${s.sharedWs}`, { data: { isPublic: false } })).ok()).toBeTruthy();
+      await expectDetached(s, 'access-lost');
+    });
+
+    test('a role change that keeps read access keeps the fork linked; a manual detach is audited', async () => {
+      const s = await forkedSetup('fdrole');
+      expect((await s.owner.ctx.put(`/api/workspaces/${s.sharedWs}/members/${s.forker.id}`, { data: { role: 'viewer' } })).ok()).toBeTruthy();
+      expect((await (await s.forker.ctx.get(`/api/collections/${s.forkColId}/fork-status`)).json()).isFork).toBe(true);
+      expect((await s.forker.ctx.delete(`/api/collections/${s.forkColId}/fork`)).ok()).toBeTruthy();
+      await expectDetached(s, 'manual');
+      // Idempotent: a second detach finds nothing to detach and adds no audit entry.
+      expect((await s.forker.ctx.delete(`/api/collections/${s.forkColId}/fork`)).status()).toBe(404);
+    });
+  });
 }
 
 // ── SEC06 (moved from sec-sec06.spec.ts) ──

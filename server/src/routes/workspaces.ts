@@ -14,6 +14,7 @@ import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
 import { CascadeRepository } from '../repositories/CascadeRepository';
+import { announceForksDetached, detachForksWithoutSourceAccess } from './forks';
 import { AuditLogRepository, logAudit } from '../repositories/AuditLogRepository';
 import { isValidId } from '../utils/ids';
 import { noteRouteError } from '../utils/errorReporter';
@@ -126,7 +127,10 @@ router.put('/:id', validate(schemas.updateWorkspaceSchema), requireWorkspaceRole
   if (!workspace) return res.status(404).json({ message: 'Workspace not found' });
   // Public visibility changes who may access the workspace — drop cached roles.
   if (patch.isPublic !== undefined) invalidateCache({ cache: 'role', op: 'suffix', key: `:${req.params.id}` });
-  if (patch.isPublic === false) await dropNonMemberSockets(req.params.id, workspace.members.map(m => String(m.userId)));
+  if (patch.isPublic === false) {
+    await dropNonMemberSockets(req.params.id, workspace.members.map(m => String(m.userId)));
+    await detachForksWithoutSourceAccess(req.params.id);
+  }
   logAudit(String(req.user!._id), 'workspace.update', {
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip, details: patch,
   });
@@ -232,8 +236,10 @@ router.delete('/:id', requireWorkspaceRole('owner'), async (req: AuthRequest, re
   // globals, local variables, history, share links. Only the collections used
   // to be removed, which orphaned the rest.
   const memberIdsBefore = workspace.members.map(m => String(m.userId));
-  await CascadeRepository.deleteWorkspaceTree(req.params.id);
+  // Forks of its collections in other workspaces are kept and detached (FORK-DETACH).
+  const detachedForks = await CascadeRepository.deleteWorkspaceTree(req.params.id);
   invalidateCache({ cache: 'role', op: 'suffix', key: `:${req.params.id}` });
+  await announceForksDetached(detachedForks, 'source-deleted');
   logAudit(String(req.user!._id), 'workspace.delete', {
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip, details: { name: workspace.name },
   });
@@ -414,6 +420,8 @@ router.delete(
       details: { targetUserId: req.params.userId, role: member.role },
     });
     revokeWorkspaceAccess(req.params.userId, req.params.id);
+    // Their forks of this workspace's collections stay, detached, unless they can still read it (public).
+    await detachForksWithoutSourceAccess(req.params.id);
 
     return res.json({ message: 'Member removed' });
   }

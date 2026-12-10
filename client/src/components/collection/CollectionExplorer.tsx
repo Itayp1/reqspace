@@ -22,7 +22,7 @@ import { ForkModal } from './ForkModal';
 import { useContextMenu } from '../common/ContextMenuProvider';
 import { runValidation } from '../../validation/run';
 import {
-  ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Pin, Settings, Camera
+  ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Pin, Settings, Camera, GitFork
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useSnapshotStore, snapshotsOf, type SnapshotSummary } from '../../store/snapshotStore';
@@ -193,7 +193,7 @@ const InlineCreateRow = ({
 // server would answer 403 "Requires editor role").
 const EDITOR_ONLY_ACTIONS = new Set([
   'New Folder', 'Rename', 'Edit settings', 'Duplicate', 'Move to…', 'Delete',
-  'New SOAP request…', 'Restore', 'Duplicate as request',
+  'New SOAP request…', 'Restore', 'Duplicate as request', 'Detach from source',
 ]);
 
 // Mounting thousands of rows in one commit froze the UI for 1-2 s (opening a big collection, clearing the filter).
@@ -728,6 +728,7 @@ const CollectionNodeImpl = ({
   const [creating, setCreating] = useState<'request' | 'folder' | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [forkSyncError, setForkSyncError] = useState<string | null>(null);
+  const [isFork, setIsFork] = useState(false);
   const { showContextMenu } = useContextMenu();
   const { activeWorkspace } = useAuthStore();
   const canEdit = useCanEdit();
@@ -768,10 +769,27 @@ const CollectionNodeImpl = ({
   useEffect(() => {
     let cancelled = false;
     limitForkStatus(() => cancelled ? Promise.resolve(null) : api.get(`/collections/${collection._id}/fork-status`))
-      .then(res => { if (!cancelled && res) setForkSyncError(res.data?.lastSyncError ?? null); })
+      .then(res => { if (!cancelled && res) { setForkSyncError(res.data?.lastSyncError ?? null); setIsFork(!!res.data?.isFork); } })
       .catch(() => {});
-    return () => { cancelled = true; };
+    // The server detached this fork (source gone, access lost, or detached in another tab): it is a regular collection now.
+    const onDetached = (e: Event) => {
+      if ((e as CustomEvent).detail?.collectionId !== collection._id) return;
+      setIsFork(false);
+      setForkSyncError(null);
+    };
+    window.addEventListener('fork-detached', onDetached);
+    return () => { cancelled = true; window.removeEventListener('fork-detached', onDetached); };
   }, [collection._id]);
+
+  const detachFromSource = async () => {
+    try {
+      await api.delete(`/collections/${collection._id}/fork`);
+      window.dispatchEvent(new CustomEvent('fork-detached', { detail: { collectionId: collection._id } }));
+      useToastStore.getState().addToast('success', `"${collection.name}" is now a regular collection`);
+    } catch {
+      useToastStore.getState().addToast('error', 'Could not detach the fork from its source');
+    }
+  };
 
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -843,6 +861,8 @@ const CollectionNodeImpl = ({
       const event = new CustomEvent('fork-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }}] : []),
+    // Stops auto-sync for good: the fork keeps everything and becomes a regular collection.
+    ...(isFork ? [{ label: 'Detach from source', onClick: () => { void detachFromSource(); } }] : []),
     { label: 'Run collection', separator: true, onClick: () => {
       const event = new CustomEvent('run-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
@@ -895,6 +915,11 @@ const CollectionNodeImpl = ({
           />
         ) : (
           <span data-testid={`node-${collection.name}`} title={collection.name} className="flex-1 min-w-0 truncate text-sm font-medium text-text">{collection.name}</span>
+        )}
+        {!isRenaming && isFork && (
+          <span title="Fork: syncs automatically from its source" className="shrink-0 mx-1 inline-flex">
+            <GitFork size={12} className="text-text-muted" aria-label="Fork" data-testid={`fork-badge-${collection.name}`} />
+          </span>
         )}
         {!isRenaming && forkSyncError && (
           <span title={`Fork sync is failing: ${forkSyncError}`} className="shrink-0 mx-1 inline-flex">

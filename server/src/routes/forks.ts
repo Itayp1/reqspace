@@ -38,9 +38,10 @@ import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { UserRepository } from '../repositories/UserRepository';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { maskSecretVariables } from './environments';
-import { SqlCollectionFork, SqlForkItemHash, SqlEnvironment } from '../db/sql-models';
+import { SqlCollectionFork, SqlForkItemHash, SqlEnvironment, SqlCollection } from '../db/sql-models';
 import { SnapshotRepository } from '../repositories/SnapshotRepository';
-import { emitToWorkspace } from '../socketUtils';
+import { emitToWorkspace, emitToUser } from '../socketUtils';
+import type { DetachedFork } from '../repositories/CascadeRepository';
 import { logAudit } from '../repositories/AuditLogRepository';
 import { createHash } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
@@ -363,6 +364,67 @@ async function forkOwnerCanReadSource(forkedWorkspaceId: string, sourceWorkspace
   return (await getUserWorkspaceRole(String(owner._id), sourceWorkspaceId)) !== null;
 }
 
+// ── Detach (FORK-DETACH) ────────────────────────────────────────────────────
+// A fork whose source is deleted, or whose owner can no longer read the source,
+// is never deleted: its link is removed and it becomes a regular collection.
+
+export type ForkDetachReason = 'source-deleted' | 'access-lost' | 'manual';
+type ForkRef = Pick<DetachedFork, 'id' | 'sourceCollectionId' | 'forkedCollectionId' | 'forkedByUserId'>;
+
+/**
+ * Audit entry (in the fork's workspace) and a live notice to the fork's owner, for forks whose link
+ * is already gone. The automatic cases are recorded under the fork owner, so no one else's identity
+ * reaches their activity log; a manual detach is recorded under whoever did it.
+ */
+export async function announceForksDetached(forks: ForkRef[], reason: ForkDetachReason, actorId?: string): Promise<void> {
+  for (const f of forks) {
+    try {
+      const col = await CollectionRepository.findById(f.forkedCollectionId);
+      if (!col) continue;
+      const ws = await WorkspaceRepository.findById(col.workspaceId);
+      const ownerId = String(ws?.ownerId ?? f.forkedByUserId);
+      logAudit(reason === 'manual' && actorId ? actorId : ownerId, 'collection.fork_detach', {
+        targetType: 'Workspace', targetId: String(col.workspaceId),
+        details: { collectionId: col._id, name: col.name, sourceCollectionId: f.sourceCollectionId, reason },
+      }).catch(() => {});
+      emitToUser(ownerId, 'collection:fork-detached', { collectionId: col._id, workspaceId: col.workspaceId, name: col.name, reason });
+    } catch (err) {
+      recordHandledError('fork-detach', err, { route: `fork-detach:${f.id}` });
+    }
+  }
+}
+
+/** Removes the link of each fork and announces the ones this call removed (idempotent: a fork already detached is skipped). */
+async function detachForks(forks: ForkRef[], reason: ForkDetachReason, actorId?: string): Promise<void> {
+  const done: ForkRef[] = [];
+  for (const f of forks) {
+    await SqlForkItemHash.destroy({ where: { forkId: f.id } });
+    if ((await SqlCollectionFork.destroy({ where: { id: f.id } })) > 0) done.push(f);
+  }
+  await announceForksDetached(done, reason, actorId);
+}
+
+/**
+ * Detaches every fork of a collection in this workspace whose owner can no longer read it.
+ * Called after a member is removed (or leaves) and after a public workspace is made private.
+ */
+export async function detachForksWithoutSourceAccess(sourceWorkspaceId: string): Promise<void> {
+  try {
+    const cols = await SqlCollection.findAll({ where: { workspaceId: sourceWorkspaceId }, attributes: ['id'], raw: true }) as unknown as Array<{ id: string }>;
+    if (!cols.length) return;
+    const forks = await SqlCollectionFork.findAll({ where: { sourceCollectionId: { [Op.in]: cols.map(c => c.id) } }, raw: true }) as unknown as ForkRef[];
+    const lost: ForkRef[] = [];
+    for (const f of forks) {
+      const forkedCol = await CollectionRepository.findById(f.forkedCollectionId);
+      if (forkedCol && !(await forkOwnerCanReadSource(forkedCol.workspaceId, sourceWorkspaceId))) lost.push(f);
+    }
+    await detachForks(lost, 'access-lost');
+  } catch (err) {
+    // The sync and fork-status safety nets still detach these later.
+    recordHandledError('fork-detach', err, { route: `fork-detach:${sourceWorkspaceId}` });
+  }
+}
+
 async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void> {
   const forks = await SqlCollectionFork.findAll({ where: { sourceCollectionId } });
   if (forks.length === 0) return;
@@ -373,7 +435,8 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
   let sourceCol, sourceFolders, sourceRequests;
   try {
     sourceCol = await CollectionRepository.findById(sourceCollectionId);
-    if (!sourceCol) return;
+    // Source gone but its fork rows left (the cascade normally removes them): detach.
+    if (!sourceCol) { await detachForks(forks, 'source-deleted'); return; }
     sourceFolders = await FolderRepository.findByCollection(sourceCollectionId);
     sourceRequests = await RequestRepository.findByCollection(sourceCollectionId);
   } catch (err) {
@@ -400,8 +463,11 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
       const forkedCol = await CollectionRepository.findById(forkedColId);
       if (!forkedCol) continue;
       // The fork owner lost access to the source (e.g. was removed from it):
-      // stop syncing so new source content, secrets included, does not reach them.
-      if (!(await forkOwnerCanReadSource(forkedCol.workspaceId, sourceCol.workspaceId))) continue;
+      // detach, so new source content, secrets included, never reaches them.
+      if (!(await forkOwnerCanReadSource(forkedCol.workspaceId, sourceCol.workspaceId))) {
+        await detachForks([forkRow], 'access-lost');
+        continue;
+      }
 
       const forkedFolders = await FolderRepository.findByCollection(forkedColId);
       const forkedRequests = await RequestRepository.findByCollection(forkedColId);
@@ -633,10 +699,18 @@ router.get('/collections/:id/fork-status', async (req: AuthRequest, res: Respons
     const role = await getUserWorkspaceRole(String(req.user!._id), col.workspaceId);
     if (!role) return res.status(403).json({ message: 'No access to this collection' });
   }
-  const [asFork, asSource] = await Promise.all([
+  let [asFork, asSource] = await Promise.all([
     SqlCollectionFork.findOne({ where: { forkedCollectionId: collectionId } }),
     SqlCollectionFork.findAll({ where: { sourceCollectionId: collectionId } }),
   ]);
+  // Safety net: a source that is gone, or no longer readable by the fork's owner, detaches the fork here.
+  if (asFork) {
+    const src = await CollectionRepository.findById(asFork.sourceCollectionId);
+    if (!src || !(await forkOwnerCanReadSource(col.workspaceId, src.workspaceId))) {
+      await detachForks([asFork], src ? 'access-lost' : 'source-deleted');
+      asFork = null;
+    }
+  }
   return res.json({
     isFork: !!asFork,
     sourceCollectionId: asFork?.sourceCollectionId ?? null,
@@ -666,8 +740,7 @@ router.delete('/collections/:id/fork', async (req: AuthRequest, res: Response) =
     }
   }
 
-  await SqlForkItemHash.destroy({ where: { forkId: forkRow.id } });
-  await SqlCollectionFork.destroy({ where: { id: forkRow.id } });
+  await detachForks([forkRow], 'manual', String(req.user!._id));
   return res.json({ message: 'Fork detached' });
 });
 

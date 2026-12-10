@@ -11,6 +11,7 @@ import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
 import { syncForksOfCollection } from '../routes/forks';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
+import { applyCacheInvalidation } from '../utils/cache';
 
 const server = loopbackServer(app);
 
@@ -265,6 +266,37 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     await syncForksOfCollection(col._id);
     const stillOld = await CollectionRepository.findById(forkedColId);
     expect(stillOld!.variables).toEqual([{ key: 'v1', value: '1' }]);
+  });
+
+  // FORK-DETACH safety net: access lost by a path that does no detach itself (here a raw membership delete)
+  // is caught on the next sync and on the next fork-status read; the fork stays, unlinked.
+  it('lazily detaches a fork whose owner can no longer read the source, on sync and on fork-status', async () => {
+    const forker = await SqlUser.create({ name: 'Lazy Forker', email: `lazy${Date.now()}@example.com`, passwordHash: 'hash' });
+    const forkerWs = await SqlWorkspace.create({ name: 'Lazy Personal', ownerId: forker.id, isPersonal: true });
+    await writeWorkspaceMembers(forkerWs.id, [{ userId: forker.id, role: 'owner' }]);
+    await writeWorkspaceMembers(wsA.id, [{ userId: user.id, role: 'owner' }, { userId: forker.id, role: 'viewer' }]);
+    const forkerToken = sign({ sub: forker.id }, getJwtSecret() as string, { expiresIn: '1h' });
+    const fork = async () => {
+      const { col } = await makeSourceCollection();
+      const res = await request(server).post(`/api/collections/${col._id}/fork`).set('Cookie', `token=${forkerToken}`).send({ targetWorkspaceId: forkerWs.id });
+      expect(res.status).toBe(201);
+      return { sourceId: col._id as string, forkedColId: res.body.fork.collection._id as string };
+    };
+    const viaSync = await fork();
+    const viaStatus = await fork();
+
+    await writeWorkspaceMembers(wsA.id, [{ userId: user.id, role: 'owner' }]);
+    applyCacheInvalidation({ cache: 'role', op: 'delete', key: `${forker.id}:${wsA.id}` });
+
+    await syncForksOfCollection(viaSync.sourceId);
+    expect(await SqlCollectionFork.findOne({ where: { forkedCollectionId: viaSync.forkedColId } })).toBeNull();
+    expect(await FolderRepository.findByCollection(viaSync.forkedColId)).toHaveLength(2);
+
+    const status = await request(server).get(`/api/collections/${viaStatus.forkedColId}/fork-status`).set('Cookie', `token=${forkerToken}`);
+    expect(status.status).toBe(200);
+    expect(status.body.isFork).toBe(false);
+    expect(await SqlCollectionFork.findOne({ where: { forkedCollectionId: viaStatus.forkedColId } })).toBeNull();
+    expect(await RequestRepository.findByCollection(viaStatus.forkedColId)).toHaveLength(1);
   });
 
   it('surfaces a sync failure on lastSyncError without blocking a sibling fork of the same source', async () => {

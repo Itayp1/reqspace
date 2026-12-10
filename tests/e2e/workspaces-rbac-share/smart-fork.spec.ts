@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '../fixtures';
-import { selectWorkspace, expectWorkspaceListed, registerUser, openNewWorkspace } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser, openNewWorkspace, apiAs, openNodeMenu, expectToast, treeNode } from '../helpers';
+import { makeUser, makeWorkspace } from './invite-helpers';
 
 test.describe('Smart Fork (collection fork + auto-sync)', () => {
   test('fork from a shared workspace into the personal workspace, switch workspaces, and see an unmodified item update live via socket', async ({ browser }) => {
@@ -205,5 +206,51 @@ test.describe('Smart Fork (collection fork + auto-sync)', () => {
     await expect(owner.getByTestId('env-node-Fork Env (Fork)')).toBeVisible();
 
     await ownerCtx.close();
+  });
+
+  // FORK-DETACH: the fork's source workspace is deleted while the fork owner has the fork open; the fork
+  // stays, loses its fork marker and menu action, and the owner gets a one-time notice. Then a manual detach.
+  test('a fork whose source workspace is deleted becomes a regular collection, with a notice; editors can detach a fork by hand', async ({ page }) => {
+    const t = Date.now();
+    const owner = await makeUser('fdui_o');
+    const sharedWs = await makeWorkspace(owner.ctx, `FD Shared ${t}`);
+    const email = await registerUser(page, 'fdui_f', `FD Forker ${t}`);
+    const forker = await apiAs(email);
+    expect((await owner.ctx.post(`/api/workspaces/${sharedWs}/members`, { data: { email, role: 'editor' } })).ok()).toBeTruthy();
+    const col = await (await owner.ctx.post(`/api/workspaces/${sharedWs}/collections`, { data: { name: `FD Src ${t}` } })).json();
+    const colId = col._id ?? col.id;
+    expect((await owner.ctx.post(`/api/collections/${colId}/requests`, { data: { method: 'GET', name: 'FD Req', url: 'http://x.test/fd' } })).ok()).toBeTruthy();
+    const personal = (await (await forker.get('/api/workspaces')).json()).find((w: any) => w.isPersonal);
+    const forkA = `FD Fork A ${t}`, forkB = `FD Fork B ${t}`;
+    for (const name of [forkA, forkB]) {
+      const res = await forker.post(`/api/collections/${colId}/fork`, { data: { targetWorkspaceId: personal._id ?? personal.id, name } });
+      expect(res.status(), await res.text()).toBe(201);
+    }
+
+    await page.reload();
+    await expect(page.getByTestId(`node-${forkA}`)).toBeVisible();
+    await expect(page.getByTestId(`fork-badge-${forkA}`)).toBeVisible();
+
+    // Manual detach of fork B from its menu.
+    await openNodeMenu(page, forkB);
+    await page.getByTestId('action-menu-detach-from-source').click();
+    await expectToast(page, 'success', /now a regular collection/);
+    await expect(page.getByTestId(`fork-badge-${forkB}`)).toBeHidden();
+
+    // The source workspace goes away: fork A stays, with its request, and the owner is told once.
+    expect((await owner.ctx.delete(`/api/workspaces/${sharedWs}`)).ok()).toBeTruthy();
+    await expectToast(page, 'info', /source of .* is no longer available/i);
+    await expect(page.getByTestId(`fork-badge-${forkA}`)).toBeHidden();
+    await treeNode(page, forkA).click();
+    await expect(page.getByTestId('node-FD Req').first()).toBeVisible();
+    await openNodeMenu(page, forkA);
+    await expect(page.getByTestId('action-menu-detach-from-source')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    // After a reload nothing points at the gone source: no fork marker on either collection.
+    await page.reload();
+    await expect(page.getByTestId(`node-${forkA}`)).toBeVisible();
+    await expect(page.getByTestId(`node-${forkB}`)).toBeVisible();
+    await expect(page.getByTestId(/^fork-badge-/)).toHaveCount(0);
   });
 });

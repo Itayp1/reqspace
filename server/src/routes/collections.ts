@@ -259,8 +259,10 @@ router.put('/collections/:id', validate(schemas.updateCollectionSchema), checkPe
 
 router.delete('/collections/:id', checkPermission('collection', 'editor'), async (req: AuthRequest, res: Response) => {
   // Folders, requests, share links and fork bookkeeping go with it.
-  await CascadeRepository.deleteCollectionTree(req.params.id);
+  const detachedForks = await CascadeRepository.deleteCollectionTree(req.params.id);
   workspaceIdCache.delete(`collection:${req.params.id}`);
+  // Its forks are kept as regular collections (FORK-DETACH); tell their owners.
+  if (detachedForks.length) await (await import('./forks')).announceForksDetached(detachedForks, 'source-deleted');
   logAudit(String(req.user!._id), 'collection.delete', { targetType: 'Workspace', targetId: String((req as any).resolvedWorkspaceId), details: { collectionId: req.params.id } });
   emitToWorkspace((req as any).resolvedWorkspaceId, 'collection:deleted', req.params.id);
   return res.json({ message: 'Collection deleted' });

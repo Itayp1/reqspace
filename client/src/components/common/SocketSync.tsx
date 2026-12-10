@@ -92,6 +92,14 @@ export function SocketSync() {
       // pick up a background sync until the user collapses and reopens it.
       if (data?.collectionId) useCollectionStore.getState().refreshCollectionChildren(data.collectionId);
     });
+    // A fork of ours lost its source (deleted, or our access to it is gone): the server kept the collection
+    // and made it a regular one. Tell the user once; a detach they did by hand already has its own toast.
+    socket.on('collection:fork-detached', (p: { collectionId: string; name?: string; reason?: string }) => {
+      window.dispatchEvent(new CustomEvent('fork-detached', { detail: { collectionId: p.collectionId } }));
+      if (p.reason !== 'manual') {
+        useToastStore.getState().addToast('info', `The source of fork "${p.name ?? ''}" is no longer available; it is now a regular collection`);
+      }
+    });
     socket.on('folder:created', (data) => useCollectionStore.getState().applyFolderUpserted(data));
     socket.on('folder:updated', (data) => useCollectionStore.getState().applyFolderUpserted(data));
     socket.on('folder:deleted', (id) => useCollectionStore.getState().applyFolderDeleted(id));
