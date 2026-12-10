@@ -42,7 +42,7 @@ export interface PlannedRequest {
 }
 export interface PlannedPort { name: string; requests: PlannedRequest[] }
 export interface PlannedService { name: string; ports: PlannedPort[] }
-export interface ImportWarning { code: 'encoded-binding' | 'http-binding'; message: string }
+export interface ImportWarning { code: 'encoded-binding' | 'http-binding' | 'xsd11'; message: string }
 
 export interface ValidationSet {
   root: string;
@@ -104,6 +104,32 @@ function resolveQName(el: El, qname: string): { ns: string; local: string } {
 
 function allDescendants(el: El, ns: string, local: string): El[] {
   return Array.from(el.getElementsByTagNameNS(ns, local) as ArrayLike<El>);
+}
+
+/** XSD 1.1 constructs in a schema document (libxml validates XSD 1.0 only), named for the import warning. */
+function xsd11Constructs(root: El): string[] {
+  const found = new Set<string>();
+  for (const local of ['assert', 'assertion', 'alternative', 'openContent', 'defaultOpenContent', 'override']) {
+    if (allDescendants(root, NS.xsd, local).length) found.add(`xs:${local}`);
+  }
+  for (const all of allDescendants(root, NS.xsd, 'all')) {
+    if (kids(all, NS.xsd).some((c) => { const m = attr(c, 'maxOccurs'); return m === 'unbounded' || Number(m) > 1; })) found.add('xs:all with maxOccurs > 1');
+  }
+  const walk = (el: El) => {
+    for (let i = 0; i < el.attributes.length; i++) {
+      const a = el.attributes.item(i);
+      if (a.namespaceURI === 'http://www.w3.org/2007/XMLSchema-versioning') found.add(`vc:${a.localName}`);
+      else if (!a.namespaceURI && ['type', 'base', 'itemType', 'memberTypes'].includes(a.localName)) {
+        for (const q of a.value.trim().split(/\s+/)) {
+          const r = resolveQName(el, q);
+          if (r.ns === NS.xsd && (r.local === 'dateTimeStamp' || r.local === 'anyAtomicType' || r.local === 'yearMonthDuration' || r.local === 'dayTimeDuration')) found.add(`xs:${r.local}`);
+        }
+      }
+    }
+    for (const c of kids(el)) walk(c);
+  };
+  walk(root);
+  return Array.from(found);
 }
 
 // ───────────────────────── bundle graph ─────────────────────────
@@ -499,6 +525,10 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
 
   // ── services → ports → operations ──
   const warnings: ImportWarning[] = [];
+  for (const fx of fixups) {
+    const found = xsd11Constructs(fx.doc.documentElement);
+    if (found.length) warnings.push({ code: 'xsd11', message: `${fx.from.name}${fx.name.startsWith('inline-') ? ' (inline schema)' : ''} uses XSD 1.1 (${found.join(', ')}), which the validator does not support (XSD 1.0 only). The requests were imported; Validate may report their payload as not checked.` });
+  }
   const operations: ValidationSet['operations'] = {};
   const plannedServices: PlannedService[] = [];
   const encodedByBinding = new Map<string, number>();

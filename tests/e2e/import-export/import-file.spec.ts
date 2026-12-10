@@ -1179,6 +1179,25 @@ ${body}
         expect(await lint(asB, '<t:Get xmlns:t="urn:t"><b>2026-12-10</b></t:Get>')).toEqual([]);
         expect((await lint(asB, '<t:Get xmlns:t="urn:t"><a>1</a></t:Get>')).join()).toMatch(/not expected/);
       });
+
+      test('M3 XSD 1.1 constructs are named in an import warning', async () => {
+        const cases: [string, string][] = [
+          ['xs:assert', '<xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/></xs:sequence><xs:assert test="a gt 0"/></xs:complexType></xs:element>'],
+          ['xs:openContent', '<xs:element name="Req"><xs:complexType><xs:openContent><xs:any processContents="lax"/></xs:openContent><xs:sequence><xs:element name="a" type="xs:int"/></xs:sequence></xs:complexType></xs:element>'],
+          ['xs:alternative', '<xs:element name="Req" type="xs:anyType"><xs:alternative test="@k" type="xs:string"/></xs:element>'],
+          ['xs:dateTimeStamp', '<xs:element name="Req" type="xs:dateTimeStamp"/>'],
+          ['xs:all with maxOccurs > 1', '<xs:element name="Req"><xs:complexType><xs:all><xs:element name="a" type="xs:int" maxOccurs="3"/></xs:all></xs:complexType></xs:element>'],
+          ['vc:minVersion', '<xs:element name="Req" type="xs:int" xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning" vc:minVersion="1.1"/>'],
+        ];
+        for (const [construct, decl] of cases) {
+          const { warnings } = await imported(docWsdl(`<xs:schema targetNamespace="urn:t" elementFormDefault="qualified">${decl}</xs:schema>`));
+          const w = warnings.find((x) => x.code === 'xsd11');
+          expect(w?.message, construct).toContain(construct);
+          expect(w?.message, construct).toContain('XSD 1.1');
+        }
+        const plain = await imported(docWsdl('<xs:schema targetNamespace="urn:t" elementFormDefault="qualified"><xs:element name="Req" type="xs:int"/></xs:schema>'));
+        expect(plain.warnings.filter((x) => x.code === 'xsd11')).toEqual([]);
+      });
     });
   });
 

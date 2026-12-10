@@ -358,6 +358,21 @@ test.describe('WSDL validate', () => {
     await expectToast(page, 'info', /uses SOAP encoding/);
   });
 
+  // WSDL-M3: a schema set libxml cannot compile (here XSD 1.1 xs:assert) said "Not valid" with the compiler message
+  // as a payload error. The request was never checked: say "payload not checked", as for SOAP encoding.
+  test('a schema that cannot be compiled (XSD 1.1 assert) is "payload not checked", not an error', async ({ page }) => {
+    const xsd11 = WSDL.replace('</xs:schema></wsdl:types>', '<xs:element name="Pair"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/><xs:element name="b" type="xs:int"/></xs:sequence><xs:assert test="a le b"/></xs:complexType></xs:element></xs:schema></wsdl:types>');
+    await open(page, VALID, 'GetQuote', [], [{ id: 'f0', name: 'q.wsdl', content: xsd11 }]);
+    await page.getByTestId('body-validate-btn').click();
+    await expect(page.getByTestId('validation-summary')).toContainText('Envelope OK · payload not checked', { timeout: 30000 });
+    await expect(page.getByTestId('body-validation-chip')).toContainText('Not checked');
+    const first = issues(page).first();
+    await expect(first).toHaveAttribute('data-code', 'schema-unusable');
+    await expect(first).toHaveAttribute('data-severity', 'warning');
+    await expect(first).toContainText('could not be compiled');
+    await expect(page.getByTestId('validation-panel')).toContainText('schema of this WSDL cannot be used');
+  });
+
   test('a body that is not well-formed stops at the XML check with its line', async ({ page }) => {
     await open(page, body(`      <q:symbol>ACME</q:symbl>\n${QTY}`));
     await page.getByTestId('body-validate-btn').click();

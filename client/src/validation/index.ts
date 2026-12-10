@@ -94,6 +94,11 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
 
   const { runXsd } = await import('./xsdWorker');
   const run = await runXsd({ root: op.root ?? set.root, files: set.files }, 'payload.xml', buildXsdDocument(text, soap.payload, soap.els));
+  if (run.schemaError) {
+    // Not the request's fault: the stored schema set itself does not compile (XSD 1.1, a broken or missing import).
+    issues.push({ severity: 'warning', code: 'schema-unusable', message: `The schema could not be compiled, so the payload was not checked: ${run.schemaError.replace(/^[^:]*:\d+: (?:element \w+: )?Schemas parser error : /, '')}` });
+    return done(issues);
+  }
   if (!run.valid) issues.push(...parseLibxmlErrors(run.errors, soap.els));
   return done(issues, { payloadChecked: true });
 }

@@ -12,7 +12,8 @@ const MESSAGE_KEY = 'xmllint-wasm';
 const INITIAL_PAGES = 256;
 const MAX_PAGES = 1024;
 
-export interface XsdRun { valid: boolean; errors: { rawMessage: string }[]; stderr: string }
+/** `schemaError`: the schema set did not compile, so nothing was validated (the first compiler message). */
+export interface XsdRun { valid: boolean; errors: { rawMessage: string }[]; stderr: string; schemaError?: string }
 
 /** One worker per run (the library's wasm module keeps its output between runs); terminated afterwards. */
 export async function runXsd(schema: { root: string; files: Record<string, string> }, xmlName: string, xml: string): Promise<XsdRun> {
@@ -35,7 +36,7 @@ export async function runXsd(schema: { root: string; files: Record<string, strin
         // xmllint exit codes: 0 valid, 3 and 4 = validation errors; anything else is a failure to run or to compile the schema.
         if (d.exitCode === 0) resolve({ valid: true, errors: [], stderr: d.stderr });
         else if (d.exitCode === 3 || d.exitCode === 4) resolve({ valid: false, errors: lines(d.stderr), stderr: d.stderr });
-        else if (/Schemas parser error|failed to compile|Failed to parse the XML resource/i.test(d.stderr)) resolve({ valid: false, errors: [{ rawMessage: `The imported schema could not be compiled: ${String(d.stderr).trim().split('\n')[0]}` }], stderr: d.stderr });
+        else if (/Schemas parser error|failed to compile|Failed to parse the XML resource/i.test(d.stderr)) resolve({ valid: false, errors: [], stderr: d.stderr, schemaError: String(d.stderr).trim().split('\n')[0] });
         else reject(new ValidatorUnavailable('load', `The XML validator stopped (${String(d.stderr || d.exitCode).trim().split('\n')[0]})`));
       });
     };
