@@ -1,7 +1,7 @@
 import { loopbackServer } from './setupEnv';
 import request from 'supertest';
 import { app, _setDbStatusForTest } from '../index';
-import { SqlUser, SqlWorkspace, SqlEnvironment, SqlCollectionFork, initSqlModels } from '../db/sql-models';
+import { SqlUser, SqlWorkspace, SqlEnvironment, SqlCollectionFork, SqlSharedLink, initSqlModels } from '../db/sql-models';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { getSequelize, initSequelize } from '../db/sequelize';
 import { getJwtSecret } from '../utils/secrets';
@@ -341,5 +341,25 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
       await new Promise(r => setTimeout(r, 25));
     }
     expect(updated!.testScript).toBe('pm.test("via route")');
+  });
+});
+
+describe('share link access code', () => {
+  it('tries at most 3 codes however many arrive at once, then locks the link', async () => {
+    const owner = await SqlUser.create({ name: 'Sharer', email: 'sharer@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'Shared WS', ownerId: owner.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'Shared', createdBy: owner.id });
+    const cookie = `token=${sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { code: 'right-code-1' } });
+    expect(created.status).toBe(200);
+    const unlock = (code: string) => request(server).post(`/api/share/${created.body.shortId}/unlock`).send({ code });
+
+    const burst = await Promise.all(Array.from({ length: 20 }, () => unlock('wrong-code-1')));
+    const link = await SqlSharedLink.findOne({ where: { shortId: created.body.shortId } });
+    expect(Number(link!.codeAttempts)).toBe(3);
+    expect(link!.lockedAt).toBeTruthy();
+    expect(burst.filter(r => r.status === 200)).toHaveLength(0);
+    expect((await unlock('right-code-1')).status).toBe(423);
   });
 });
