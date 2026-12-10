@@ -117,14 +117,15 @@ chrome.declarativeNetRequest.getSessionRules()
   .then((rules) => chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: rules.map((r) => r.id) }))
   .catch(() => {});
 
-// fetch() hides Set-Cookie (forbidden response header). Capture it with webRequest
-// (extraHeaders) for requests the extension itself issues, keyed by request URL.
-const cookieCollectors = new Map(); // url -> string[]
+// fetch() hides Set-Cookie (forbidden response header), and everything about a redirect it did not follow.
+// Capture both with webRequest (extraHeaders) for requests the extension itself issues, keyed by request URL.
+const cookieCollectors = new Map(); // url -> string[] (with .head, the last response seen)
 try {
   chrome.webRequest.onHeadersReceived.addListener((details) => {
     if (details.tabId !== -1) return;
     const list = cookieCollectors.get(details.url);
     if (!list) return;
+    list.head = details;
     for (const h of details.responseHeaders || []) {
       if (h.name.toLowerCase() === 'set-cookie' && h.value) list.push(h.value);
     }
@@ -213,7 +214,7 @@ async function handleRequest(payload, origin, requestId, port) {
     return { error: `Origin ${origin} is not in the extension allowlist. Please add it in the extension options.` };
   }
 
-  const { method, url, headers, body, localProxy } = payload;
+  const { method, url, headers, body, localProxy, timeout, followRedirects } = payload;
   
   const forbiddenKeys = ['origin', 'referer', 'cookie', 'host', 'user-agent'];
   const requestHeaders = [];
@@ -243,6 +244,8 @@ async function handleRequest(payload, origin, requestId, port) {
 
   let proxyAcquired = false;
   let ruleId = null;
+  let timer;
+  let timedOut = false;
   if (requestHeaders.length > 0) {
     ruleId = nextRuleId++;
     await chrome.declarativeNetRequest.updateSessionRules({
@@ -274,6 +277,7 @@ async function handleRequest(payload, origin, requestId, port) {
       credentials: 'omit', // 0.7.4
       signal: controller.signal
     };
+    if (followRedirects === false) init.redirect = 'manual';
     if (body && method !== 'GET' && method !== 'HEAD') {
       if (body._isFormData) {
         const form = new FormData();
@@ -292,12 +296,27 @@ async function handleRequest(payload, origin, requestId, port) {
     
     proxyAcquired = await acquireProxy(localProxy);
     const startTime = Date.now();
+    // Until the response headers arrive; a body that keeps coming is not cut off.
+    if (timeout > 0) timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeout);
     const res = await fetch(url, init);
+    clearTimeout(timer);
     const time = Date.now() - startTime;
     
     const responseHeaders = {};
     for (const [key, value] of res.headers.entries()) {
       responseHeaders[key] = value;
+    }
+    let { status, statusText } = res;
+    // A redirect that was not followed is opaque to fetch(); its status and headers come from webRequest (no body).
+    if (res.type === 'opaqueredirect') {
+      if (!cookies.head) await new Promise((r) => setTimeout(r, 100));
+      if (!cookies.head) return { error: 'The server answered with a redirect, but the extension could not read it.' };
+      status = cookies.head.statusCode;
+      statusText = String(cookies.head.statusLine || '').replace(/^\S+\s+\d+\s*/, '');
+      for (const h of cookies.head.responseHeaders || []) {
+        const name = h.name.toLowerCase();
+        if (name !== 'set-cookie') responseHeaders[name] = h.value;
+      }
     }
     
     const isBase64 = isBinaryType(res.headers.get('content-type'));
@@ -306,7 +325,7 @@ async function handleRequest(payload, origin, requestId, port) {
       port.postMessage({
         type: 'HEAD',
         response: {
-          status: res.status, statusText: res.statusText, headers: responseHeaders, isBase64, time, stream: true,
+          status, statusText, headers: responseHeaders, isBase64, time, stream: true,
           size: Number(res.headers.get('content-length')) || 0,
         },
       });
@@ -318,8 +337,8 @@ async function handleRequest(payload, origin, requestId, port) {
     const responseBody = isBase64 ? toBase64(buf) : new TextDecoder('utf-8').decode(buf);
     if (cookies.length) responseHeaders['set-cookie'] = cookies;
     return {
-      status: res.status,
-      statusText: res.statusText,
+      status,
+      statusText,
       headers: responseHeaders,
       body: responseBody,
       isBase64,
@@ -327,8 +346,10 @@ async function handleRequest(payload, origin, requestId, port) {
       time
     };
   } catch (e) {
+    if (timedOut) return { error: `Request timed out after ${timeout} ms`, canceled: false };
     return { error: e.name === 'AbortError' ? 'Request was canceled by user.' : e.message, canceled: e.name === 'AbortError' };
   } finally {
+    clearTimeout(timer);
     if (requestId) inflight.delete(requestId);
     cookieCollectors.delete(normalizedUrl);
     if (proxyAcquired) await releaseProxy();

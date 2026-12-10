@@ -39,7 +39,7 @@ import { notifyHistoryUpdated } from '../../utils/historySync';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { findMissingVariables, type MissingVariable } from '../../utils/missingVariables';
 import { MissingVariablesModal } from '../collection/MissingVariablesModal';
-import { isExtensionInstalled } from '../../transport/extension';
+import { isExtensionInstalled, getExtensionTransportWarnings } from '../../transport/extension';
 import { useExtensionStore } from '../../store/extensionStore';
 
 function ViewerForkModal({ onClose, onCopy }: { onClose: () => void, onCopy: () => void }) {
@@ -149,7 +149,7 @@ function describeNetworkError(url: string, corsBlocked = false): string {
     out.push('', 'Mixed content: if this app is opened over HTTPS, the browser blocks requests to plain HTTP URLs like this one (it reports this as a generic network failure). Use an HTTPS URL, or send the request with the Desktop App or Browser Extension.');
   }
   if (isHttps) {
-    out.push('', 'SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in the request Settings (or Global Settings) to skip certificate validation - the web browser itself cannot honor it, so send the request with the Desktop App or Browser Extension.');
+    out.push('', 'SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in the request Settings (or Global Settings) to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the Desktop App.');
   }
   out.push('', 'Other likely causes: the server blocks cross-origin (CORS) requests, a wrong URL or DNS failure, no network, or an ad blocker. Install the browser extension to send requests to servers that block CORS.');
   return out.join('\n');
@@ -481,7 +481,7 @@ export function UrlBar() {
 
       // name/rawUrl: restoring or saving from History must give back the {{variable}} form, not the resolved URL.
       sentSnapshot = { method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody };
-      const { sendRequest, getTransport, BrowserTransport, getBrowserTransportWarnings } = await import('../../transport');
+      const { sendRequest, getTransport, BrowserTransport, ExtensionTransport, getBrowserTransportWarnings } = await import('../../transport');
       const reqPayload = {
         method: reqMethod,
         url: finalUrl,
@@ -497,8 +497,9 @@ export function UrlBar() {
       
       // A plain browser fetch() silently ignores forbidden headers, SSL
       // verification being off and proxy settings - say so instead.
-      if (getTransport() instanceof BrowserTransport) {
-        const warnings = getBrowserTransportWarnings(reqPayload);
+      const transport = getTransport();
+      if (transport instanceof BrowserTransport || transport instanceof ExtensionTransport) {
+        const warnings = transport instanceof BrowserTransport ? getBrowserTransportWarnings(reqPayload) : getExtensionTransportWarnings(reqPayload);
         // "Verify SSL is off" is logged once until the Console is cleared; other warnings on every send.
         warnings.forEach((message) => {
           const dup = message.startsWith('"Verify SSL" is off') && useConsoleStore.getState().logs.some(l => l.type === 'warn' && l.message === message);

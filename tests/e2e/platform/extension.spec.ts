@@ -236,6 +236,36 @@ test('a 6 MB response through the real extension is downloaded automatically', a
 });
 
 
+test('[EXT-SETTINGS] the real extension honours the timeout and "Follow redirects: off"', async ({ page }) => {
+  test.setTimeout(120_000);
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/slow') return; // never answers
+    if (req.url === '/moved') { res.writeHead(302, { location: '/there' }); return res.end(); }
+    res.end('followed');
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(srv.address() as any).port}`;
+  const send = (payload: object) => page.evaluate((p) => new Promise<any>((resolve) => {
+    const id = Math.random().toString(36).slice(2);
+    const listener = (e: MessageEvent) => {
+      if (e.data?.id !== id || e.data.source !== 'reqspace-extension' || e.data.type !== 'REQSPACE_RESPONSE') return;
+      window.removeEventListener('message', listener);
+      resolve(e.data.response);
+    };
+    window.addEventListener('message', listener);
+    window.postMessage({ source: 'reqspace-client', type: 'REQSPACE_SEND', id, payload: { method: 'GET', headers: {}, ...p } }, '*');
+  }), payload);
+  try {
+    await page.goto('/');
+    await page.waitForTimeout(500); // the content script announces itself
+    expect(await send({ url: `${base}/moved`, followRedirects: false })).toMatchObject({ status: 302, headers: { location: '/there' } });
+    expect((await send({ url: `${base}/slow`, timeout: 500 })).error).toBe('Request timed out after 500 ms');
+  } finally {
+    srv.closeAllConnections();
+    srv.close();
+  }
+});
+
 /** Answers with the size and sha256 of what arrived (a form-data file part: of the part). */
 async function hashServer() {
   const srv = http.createServer(async (req, res) => {

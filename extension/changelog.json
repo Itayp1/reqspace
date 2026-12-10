@@ -1,5 +1,11 @@
 [
   {
+    "version": "1.5.0",
+    "changes": [
+      "The request timeout and \"Follow redirects: off\" are now honoured. A redirect that is not followed has its status and headers, but no body."
+    ]
+  },
+  {
     "version": "1.4.0",
     "changes": [
       "Large files (200 MB and more) can be sent as a form-data field or as the whole body; they are passed to the extension in chunks.",

@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { describe, it, expect } from 'vitest';
-import { BrowserTransport } from './browser';
+import { describe, it, expect, vi } from 'vitest';
+import { BrowserTransport, getBrowserTransportWarnings } from './browser';
 // @ts-expect-error CommonJS module shared with the Electron main process
 import httpRequest from '../../../electron/httpRequest.js';
 
@@ -252,5 +252,50 @@ describe('desktop client certificates (MTLS)', () => {
     load.forget();
     fail = true;
     expect(await load('user2')).toEqual([]);
+  });
+});
+
+describe('extension: request settings (EXT-SETTINGS)', () => {
+  // The real service worker file, with the Chrome APIs it touches stubbed.
+  async function worker(fetchImpl: (url: string, init: any, headersReceived: (d: any) => void) => Promise<Response>) {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../../../extension/background.js', import.meta.url), 'utf-8');
+    let received: (d: any) => void = () => {};
+    const on = { addListener: () => {} };
+    const chrome = {
+      storage: { local: { get: async () => ({ originAllowlist: ['http://app'] }) }, session: { get: async () => ({}), set: async () => {} }, onChanged: on },
+      runtime: { onInstalled: on, onStartup: on, onMessage: on },
+      scripting: { unregisterContentScripts: async () => {}, registerContentScripts: async () => {} },
+      tabs: { query: async () => [] },
+      declarativeNetRequest: { getSessionRules: async () => [], updateSessionRules: async () => {} },
+      webRequest: { onHeadersReceived: { addListener: (fn: (d: any) => void) => { received = fn; } } },
+    };
+    const handle = new Function('chrome', 'fetch', `${src}\nreturn handleRequest;`)(chrome, (url: string, init: any) => fetchImpl(url, init, received));
+    return (payload: object) => handle({ method: 'GET', url: 'http://t/x', headers: {}, ...payload }, 'http://app');
+  }
+
+  it('gives up after the timeout, and says so', async () => {
+    const send = await worker((_u, init) => new Promise((_r, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))));
+    expect(await send({ timeout: 20 })).toEqual({ error: 'Request timed out after 20 ms', canceled: false });
+  });
+
+  it('with follow redirects off returns the redirect itself', async () => {
+    const send = await worker(async (url, init, headersReceived) => {
+      if (init.redirect !== 'manual') return new Response('followed');
+      headersReceived({ tabId: -1, url, statusCode: 302, statusLine: 'HTTP/1.1 302 Found', responseHeaders: [{ name: 'Location', value: '/next' }] });
+      return { type: 'opaqueredirect', status: 0, statusText: '', headers: new Headers(), arrayBuffer: async () => new ArrayBuffer(0) } as unknown as Response;
+    });
+    expect(await send({ followRedirects: false })).toMatchObject({ status: 302, statusText: 'Found', headers: { location: '/next' } });
+    expect(await send({ followRedirects: true })).toMatchObject({ status: 200, body: 'followed' });
+  });
+
+  it('warns about what the extension cannot do', async () => {
+    vi.stubGlobal('window', { addEventListener: () => {}, postMessage: () => {} });
+    const { getExtensionTransportWarnings } = await import('./extension');
+    expect(getExtensionTransportWarnings({ verifySsl: false }, '1.5.0')).toEqual([expect.stringMatching(/^"Verify SSL" is off.*Desktop App\.$/)]);
+    expect(getExtensionTransportWarnings({ followRedirects: false }, '1.4.0')).toEqual([expect.stringContaining('1.5.0')]);
+    expect(getExtensionTransportWarnings({ followRedirects: false, timeout: 5 }, '1.5.0')).toEqual([]);
+    expect(getBrowserTransportWarnings({ headers: {}, verifySsl: false })[0]).not.toContain('Extension');
+    vi.unstubAllGlobals();
   });
 });

@@ -4,6 +4,9 @@ import { MAX_RESPONSE_BYTES, bufferedBody } from './browser';
 /** The first extension version that takes file bodies (sent to it in chunks). */
 export const EXTENSION_FILES_VERSION = '1.4.0';
 
+/** The first extension version that honours the timeout and "Follow redirects: off". */
+const EXTENSION_SETTINGS_VERSION = '1.5.0';
+
 const olderThan = (version: string, min: string) => version.localeCompare(min, undefined, { numeric: true }) < 0;
 const sendsFiles = (body: any) => !!body?._isBinary || !!body?._isFormData && body.items.some((i: any) => i.type === 'file');
 
@@ -188,6 +191,18 @@ export function isExtensionInstalled(): boolean {
   return extensionVersion !== null;
 }
 
+/** What this request asks for that the extension cannot do; the Console and a toast say so. */
+export function getExtensionTransportWarnings(req: Pick<TransportRequest, 'verifySsl' | 'followRedirects' | 'timeout'>, version = extensionVersion): string[] {
+  const warnings: string[] = [];
+  if (req.verifySsl === false) {
+    warnings.push('"Verify SSL" is off, but a browser extension cannot skip certificate checks, so self-signed/invalid certificates will still fail. Use the Desktop App.');
+  }
+  if (version && olderThan(version, EXTENSION_SETTINGS_VERSION) && (req.followRedirects === false || (req.timeout ?? 0) > 0)) {
+    warnings.push(`The reqSpace extension ${version} ignores the timeout and "Follow redirects: off". Update it to ${EXTENSION_SETTINGS_VERSION} or newer, then reload this page.`);
+  }
+  return warnings;
+}
+
 export class ExtensionTransport implements Transport {
   async send(req: TransportRequest): Promise<TransportResponse> {
     if (!isExtensionInstalled()) {
@@ -225,6 +240,8 @@ export class ExtensionTransport implements Transport {
           url: req.url,
           headers: req.headers,
           body: req.body,
+          timeout: req.timeout,
+          followRedirects: req.followRedirects,
           // Per-user client-side proxy setting; the extension applies it via chrome.proxy.
           localProxy: req.localProxy
         }
