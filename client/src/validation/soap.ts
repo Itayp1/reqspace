@@ -219,7 +219,18 @@ export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[]):
       else if ((r = /'([^']*)' is not a valid value of the (?:atomic|list|union) type '([^']+)'/.exec(rest))) { issue.found = r[1]; issue.expected = r[2]; }
       else if ((r = /The attribute '([^']+)' is not allowed/.exec(rest))) { issue.found = `@${r[1]}`; }
       else if ((r = /The attribute '([^']+)' is required but missing/.exec(rest))) { issue.expected = `@${r[1]}`; }
-      else if ((r = new RegExp(`${FACET.source} The value '([^']*)' (.*?)\\.?$`, 's').exec(rest))) { issue.found = r[2]; issue.expected = `${r[1]}: ${r[3]}`; }
+      else if ((r = new RegExp(`${FACET.source} The value has a length of '(\\d+)'; this [\\w ]+? the allowed (?:maximum |minimum )?length of '(\\d+)'`).exec(rest))) {
+        issue.found = `length ${r[2]}`;
+        issue.expected = `${r[1] === 'maxLength' ? 'at most' : r[1] === 'minLength' ? 'at least' : 'exactly'} ${r[3]} characters`;
+      } else if ((r = new RegExp(`${FACET.source} The value '([^']*)' (.*?)\\.?$`, 's').exec(rest))) {
+        issue.found = r[2];
+        const limit = /'([^']*)'\)?$/.exec(r[3])?.[1] ?? '';
+        const words: Record<string, string> = {
+          pattern: `a value matching the pattern ${limit}`, minInclusive: `≥ ${limit}`, maxInclusive: `≤ ${limit}`, minExclusive: `> ${limit}`, maxExclusive: `< ${limit}`,
+          totalDigits: `at most ${limit} digits`, fractionDigits: `at most ${limit} fraction digit(s)`,
+        };
+        issue.expected = words[r[1]] && limit ? words[r[1]] : `${r[1]}: ${r[3]}`;
+      }
     }
     if (els && elemQ) {
       const local = elemQ.replace(/^\{[^}]*\}/, '');

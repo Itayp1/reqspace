@@ -237,6 +237,20 @@ describe('WSDL validate: pure helpers', () => {
     expect(out[3].line).toBeUndefined();
   });
 
+  it('words facet violations as a plain expected / found (m12)', () => {
+    const m = (f: string) => parseLibxmlErrors([{ rawMessage: `p.xml:3: element e: Schemas validity error : Element 'e': ${f}` }])[0];
+    expect(m("[facet 'pattern'] The value 'ab' is not accepted by the pattern '[0-9]+'.")).toMatchObject({ found: 'ab', expected: 'a value matching the pattern [0-9]+' });
+    expect(m("[facet 'maxLength'] The value has a length of '3'; this exceeds the allowed maximum length of '2'.")).toMatchObject({ found: 'length 3', expected: 'at most 2 characters' });
+    expect(m("[facet 'minLength'] The value has a length of '1'; this underruns the allowed minimum length of '3'.")).toMatchObject({ found: 'length 1', expected: 'at least 3 characters' });
+    expect(m("[facet 'length'] The value has a length of '3'; this differs from the allowed length of '2'.")).toMatchObject({ found: 'length 3', expected: 'exactly 2 characters' });
+    expect(m("[facet 'minInclusive'] The value '0' is less than the minimum value allowed ('1').")).toMatchObject({ found: '0', expected: '≥ 1' });
+    expect(m("[facet 'maxInclusive'] The value '9' is greater than the maximum value allowed ('5').")).toMatchObject({ found: '9', expected: '≤ 5' });
+    expect(m("[facet 'minExclusive'] The value '1' must be greater than '1'.")).toMatchObject({ found: '1', expected: '> 1' });
+    expect(m("[facet 'maxExclusive'] The value '5' must be less than '5'.")).toMatchObject({ found: '5', expected: '< 5' });
+    expect(m("[facet 'totalDigits'] The value '123' has more digits than are allowed ('2').")).toMatchObject({ found: '123', expected: 'at most 2 digits' });
+    expect(m("[facet 'fractionDigits'] The value '1.23' has more fractional digits than are allowed ('1').")).toMatchObject({ found: '1.23', expected: 'at most 1 fraction digit(s)' });
+  });
+
   it('reads line and column out of browser XML parser errors', () => {
     expect(parseXmlParserError('error on line 6 at column 23: Opening and ending tag mismatch: symbol line 6 and symbl')).toMatchObject({ line: 6, column: 23 });
     expect(parseXmlParserError('Line Number 4, Column 9: mismatched tag')).toMatchObject({ line: 4, column: 9 });
