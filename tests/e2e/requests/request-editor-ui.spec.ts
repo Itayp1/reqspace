@@ -296,10 +296,10 @@ test.describe('WSDL validate', () => {
   const QTY = '      <q:qty>5</q:qty>';
 
   const cases: { name: string; raw: string; line: RegExp; expected?: string; found?: string }[] = [
-    { name: 'a missing required element', raw: body(SYM), line: /Ln \d/, expected: '{urn:q}qty' },
+    { name: 'a missing required element', raw: body(SYM), line: /Ln \d/, expected: 'is missing a required child (expected: q:qty)' },
     { name: 'a wrong enum value', raw: body(`${SYM}\n${QTY}\n      <q:exchange>LSE</q:exchange>`), line: /Ln 6,/, found: 'LSE' },
-    { name: 'a wrong element order', raw: body(`${QTY}\n${SYM}`), line: /Ln 4,/, expected: '{urn:q}symbol', found: '{urn:q}qty' },
-    { name: 'an unqualified child (wrong namespace)', raw: body('      <symbol>ACME</symbol>\n' + QTY), line: /Ln 4,/, expected: '{urn:q}symbol', found: 'Found symbol' },
+    { name: 'a wrong element order', raw: body(`${QTY}\n${SYM}`), line: /Ln 4,/, expected: 'Expected q:symbol', found: 'Element q:qty is not expected here' },
+    { name: 'an unqualified child (wrong namespace)', raw: body('      <symbol>ACME</symbol>\n' + QTY), line: /Ln 4,/, expected: 'Expected q:symbol', found: 'Found symbol' },
   ];
   for (const c of cases) {
     test(`${c.name} gives an xsd issue with line and expected/found`, async ({ page }) => {
@@ -499,9 +499,9 @@ test.describe('WSDL validate', () => {
 
     const deepCases: { name: string; children: string; line: RegExp; expected?: string; found?: string }[] = [
       { name: 'an enum value from c.xsd (3 files down)', children: '      <b:id>1</b:id>\n      <b:status>OPEN</b:status>', line: /Ln 5,/, found: 'OPEN' },
-      { name: 'a maxLength facet from sub/d.xsd', children: '      <b:id>1</b:id>\n      <b:status>NEW</b:status>\n      <b:note>much too long</b:note>', line: /Ln 6,/, found: "length of '13'; this exceeds the allowed maximum length of '5'" },
-      { name: 'the order of b.xsd\'s sequence', children: '      <b:status>NEW</b:status>\n      <b:id>1</b:id>', line: /Ln 4,/, found: '{urn:b}status', expected: '{urn:b}id' },
-      { name: 'a child in a.xsd\'s namespace instead of b.xsd\'s', children: '      <a:id>1</a:id>\n      <b:status>NEW</b:status>', line: /Ln 4,/, found: '{urn:a}id', expected: '{urn:b}id' },
+      { name: 'a maxLength facet from sub/d.xsd', children: '      <b:id>1</b:id>\n      <b:status>NEW</b:status>\n      <b:note>much too long</b:note>', line: /Ln 6,/, found: 'The value of b:note has 13 characters (allowed: at most 5 characters)' },
+      { name: 'the order of b.xsd\'s sequence', children: '      <b:status>NEW</b:status>\n      <b:id>1</b:id>', line: /Ln 4,/, found: 'Element b:status is not expected here', expected: 'Expected b:id' },
+      { name: 'a child in a.xsd\'s namespace instead of b.xsd\'s', children: '      <a:id>1</a:id>\n      <b:status>NEW</b:status>', line: /Ln 4,/, found: 'Element a:id is not expected here', expected: 'Expected b:id' },
     ];
     for (const c of deepCases) {
       test(`${c.name} is reported on its editor line`, async ({ page }) => {

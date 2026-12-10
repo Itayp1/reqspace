@@ -416,11 +416,27 @@ describe('WSDL validate: pure helpers', () => {
       "file_0.xml:7: element a: Schemas validity error : Element '{urn:quote}a': 'x' is not a valid value of the atomic type 'xs:int'.",
       'weird output without a location',
     ].map((rawMessage) => ({ rawMessage })));
-    expect(out[0]).toMatchObject({ severity: 'error', code: 'xsd', line: 5, found: '{urn:quote}qty', expected: '{urn:quote}symbol' });
-    expect(out[1]).toMatchObject({ line: 6, found: 'Z', expected: "{'A', 'B'}" });
+    // No element scan: no prefix in scope, so the local name (UX P2-7).
+    expect(out[0]).toMatchObject({ severity: 'error', code: 'xsd', line: 5, found: 'qty', expected: 'symbol' });
+    expect(out[1]).toMatchObject({ line: 6, found: 'Z', expected: 'A, B' });
     expect(out[2]).toMatchObject({ line: 7, found: 'x', expected: 'xs:int' });
     expect(out[3]).toMatchObject({ code: 'xsd', message: 'weird output without a location' });
     expect(out[3].line).toBeUndefined();
+  });
+
+  it('UX P2-7: messages are plain words with the prefixed name, not raw libxml text with {ns}local', () => {
+    const xml = '<q:GetQuote xmlns:q="urn:quote">\n<q:currency>GBP</q:currency>\n<q:qty>1</q:qty>\n<q:n>x</q:n>\n</q:GetQuote>';
+    const out = parseLibxmlErrors([
+      "p.xml:2: element currency: Schemas validity error : Element '{urn:quote}currency': [facet 'enumeration'] The value 'GBP' is not an element of the set {'USD', 'EUR'}.",
+      "p.xml:3: element qty: Schemas validity error : Element '{urn:quote}qty': This element is not expected. Expected is one of ( {urn:quote}symbol, {urn:quote}asOf ).",
+      "p.xml:4: element n: Schemas validity error : Element '{urn:quote}n': 'x' is not a valid value of the atomic type 'xs:int'.",
+      "p.xml:5: element GetQuote: Schemas validity error : Element '{urn:quote}GetQuote': Missing child element(s). Expected is ( {urn:quote}symbol ).",
+    ].map((rawMessage) => ({ rawMessage })), scanElements(xml), xml);
+    expect(out[0]).toMatchObject({ message: "Value 'GBP' is not allowed for q:currency (allowed: USD, EUR)", found: 'GBP', expected: 'USD, EUR' });
+    expect(out[1]).toMatchObject({ message: 'Element q:qty is not expected here (expected one of: q:symbol, q:asOf)', found: 'q:qty', expected: 'q:symbol, q:asOf' });
+    expect(out[2]).toMatchObject({ message: "'x' is not a valid xs:int for q:n", found: 'x', expected: 'xs:int' });
+    expect(out[3]).toMatchObject({ message: 'q:GetQuote is missing a required child (expected: q:symbol)', expected: 'q:symbol' });
+    for (const i of out) expect(i.message).not.toContain('{urn:quote}');
   });
 
   it('words facet violations as a plain expected / found (m12)', () => {

@@ -411,33 +411,51 @@ const XOP_NS = 'http://www.w3.org/2004/08/xop/include';
 export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[], xml?: string): ValidationIssue[] {
   const out: ValidationIssue[] = [];
   const used = new Set<number>();
+  // UX P2-7: {ns}local as the document writes it (q:currency); the local name when no prefix is in scope.
+  const prefixOf = new Map<string, string>();
+  for (const x of els ?? []) for (const [p, uri] of Object.entries(x.scope ?? {})) if (p !== 'xml' && (!prefixOf.has(uri) || (!prefixOf.get(uri) && p))) prefixOf.set(uri, p);
+  const qn = (t: string) => t.replace(/\{([^}]*)\}([^\s,()']+)/g, (_m, ns: string, local: string) => { const p = prefixOf.get(ns); return p ? `${p}:${local}` : local; });
   for (const { rawMessage } of errors) {
     const m = /^[^:]*:(\d+): (?:element [^:]*: )?Schemas (?:validity|parser) error : (.*)$/s.exec(rawMessage.trim());
     if (!m) { if (rawMessage.trim()) out.push({ severity: 'error', code: 'xsd', message: rawMessage.trim() }); continue; }
     const issue: ValidationIssue = { severity: 'error', code: 'xsd', message: m[2].trim(), line: Number(m[1]) };
     const e = /^Element '([^']+)'(?:, attribute '([^']+)')?: (.*)$/s.exec(m[2]);
     let elemQ = '';
+    let say: ((name: string) => string) | null = null;
     if (e) {
       elemQ = e[1];
       const rest = e[3];
       let r: RegExpExecArray | null;
-      if ((r = /This element is not expected\.(?: Expected is(?: one of)? \( (.*?) \))?/.exec(rest))) { issue.found = elemQ; if (r[1]) issue.expected = r[1]; }
-      else if ((r = /Missing child element\(s\)\. Expected is(?: one of)? \( (.*?) \)/.exec(rest))) { issue.expected = r[1]; }
-      else if ((r = /The value '([^']*)' is not an element of the set (\{.*\})/.exec(rest))) { issue.found = r[1]; issue.expected = r[2]; }
+      if ((r = /This element is not expected\.(?: Expected is( one of)? \( (.*?) \))?/.exec(rest))) {
+        issue.found = qn(elemQ); if (r[2]) issue.expected = qn(r[2]);
+        const many = !!r[1];
+        say = (n) => `Element ${n} is not expected here${issue.expected ? ` (expected${many ? ' one of' : ''}: ${issue.expected})` : ''}`;
+      }
+      else if ((r = /Missing child element\(s\)\. Expected is( one of)? \( (.*?) \)/.exec(rest))) {
+        issue.expected = qn(r[2]);
+        const many = !!r[1];
+        say = (n) => `${n} is missing a required child (expected${many ? ' one of' : ''}: ${issue.expected})`;
+      }
+      else if ((r = /The value '([^']*)' is not an element of the set \{(.*)\}/.exec(rest))) {
+        issue.found = r[1]; issue.expected = r[2].replace(/'([^']*)'/g, '$1');
+        say = (n) => `Value '${issue.found}' is not allowed for ${n} (allowed: ${issue.expected})`;
+      }
       else if ((r = /'([^']*)' is not a valid value of the (?:atomic|list|union) type '([^']+)'/.exec(rest))) {
-        issue.found = r[1]; issue.expected = r[2];
+        issue.found = r[1]; issue.expected = qn(r[2]);
+        say = (n) => `'${issue.found}' is not a valid ${issue.expected} for ${n}`;
         const re = DATE_LIKE[r[2].replace(/^[^:]*:/, '')];
         if (re && r[1] !== r[1].trim() && re.test(r[1].trim())) {
           issue.severity = 'warning';
           issue.message = `'${r[1].trim()}' is a valid ${r[2]} but has whitespace around it: the XML Schema rules allow that, the validator (libxml) does not, and some services may not either`;
         }
       }
-      else if ((r = /The attribute '([^']+)' is not allowed/.exec(rest))) { issue.found = `@${r[1]}`; }
-      else if ((r = /The attribute '([^']+)' is required but missing/.exec(rest))) { issue.expected = `@${r[1]}`; }
+      else if ((r = /The attribute '([^']+)' is not allowed/.exec(rest))) { issue.found = `@${qn(r[1])}`; const a = qn(r[1]); say = (n) => `Attribute ${a} is not allowed on ${n}`; }
+      else if ((r = /The attribute '([^']+)' is required but missing/.exec(rest))) { issue.expected = `@${qn(r[1])}`; const a = qn(r[1]); say = (n) => `Attribute ${a} is required on ${n}`; }
       // an attribute's value is quoted ("The value 'abc' has a length of"), an element's is not
       else if ((r = new RegExp(`${FACET.source} The value (?:'([^']*)' )?has a length of '(\\d+)'; this [\\w ]+? the allowed (?:maximum |minimum )?length of '(\\d+)'`).exec(rest))) {
         issue.found = `length ${r[3]}${r[2] !== undefined ? ` (${r[2]})` : ''}`;
         issue.expected = `${r[1] === 'maxLength' ? 'at most' : r[1] === 'minLength' ? 'at least' : 'exactly'} ${r[4]} characters`;
+        say = (n) => `The value of ${n} has ${r![3]} characters (allowed: ${issue.expected})`;
       } else if ((r = new RegExp(`${FACET.source} The value '([^']*)' (.*?)\\.?$`, 's').exec(rest))) {
         issue.found = r[2];
         const limit = /'([^']*)'\)?$/.exec(r[3])?.[1] ?? '';
@@ -446,6 +464,7 @@ export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[], 
           totalDigits: `at most ${limit} digits`, fractionDigits: `at most ${limit} fraction digit(s)`,
         };
         issue.expected = words[r[1]] && limit ? words[r[1]] : `${r[1]}: ${r[3]}`;
+        if (words[r[1]] && limit) say = (n) => `Value '${issue.found}' is not allowed for ${n} (expected ${issue.expected})`;
       }
     }
     if (els && elemQ) {
@@ -467,6 +486,10 @@ export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[], 
         }
       }
     }
+    // Plain words, named as the document writes it; the whitespace / MTOM notes above keep their own wording.
+    const owned = e && issue.severity === 'error' && issue.message === m[2].trim();
+    if (say && owned) issue.message = say(issue.token ?? qn(elemQ));
+    else if (owned) issue.message = `${issue.token ?? qn(elemQ)}${e![2] ? ` (attribute ${qn(e![2])})` : ''}: ${qn(e![3]).trim()}`;
     out.push(issue);
   }
   return out;
