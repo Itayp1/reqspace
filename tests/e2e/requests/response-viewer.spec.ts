@@ -217,6 +217,43 @@ test('[I2.4] JSON Path filter supports recursive ($..id) and wildcard ($.a.b[*])
   await expect(viewer).not.toContainText('Invalid JSON path');
 });
 
+test('[XPATH-FILTER] a SOAP response is filtered by XPath with namespaces', async ({ page }) => {
+  const soap = '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><GetItemsResponse xmlns="http://example.com/shop"><Item><Name>PEN_VALUE</Name></Item><Item><Name>INK_VALUE</Name></Item></GetItemsResponse></soap:Body></soap:Envelope>';
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+  await page.route('https://mock.test/**', (route) => (route.request().method() === 'OPTIONS'
+    ? route.fulfill({ status: 204, headers: cors })
+    : route.fulfill({ status: 200, contentType: 'text/xml', body: soap, headers: cors })));
+  await seedRequest(page, 'xpathf', 'https://mock.test/soap');
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200');
+
+  const viewer = page.getByTestId('response-body-viewer');
+  const filter = page.getByLabel('Filter XML by XPath');
+  await filter.fill('//ns:Item[2]/ns:Name');
+  await expect(viewer).toContainText('INK_VALUE');
+  await expect(viewer).not.toContainText('PEN_VALUE');
+  await expect(page.getByTestId('xpath-matches')).toHaveText('1 match');
+
+  await filter.fill('//Name');
+  await expect(viewer).toContainText('No match for XPath');
+  await expect(page.getByTestId('xpath-message')).toContainText('uses namespaces');
+
+  await filter.fill('//ns:Name[');
+  await expect(page.getByTestId('xpath-message')).toContainText('Invalid XPath');
+  await expect(viewer).toContainText('PEN_VALUE');
+
+  // An unknown prefix is an invalid expression in a real browser.
+  await filter.fill('//zz:Name');
+  await expect(page.getByTestId('xpath-message')).toContainText('Invalid XPath');
+
+  await page.getByRole('button', { name: 'XPath help' }).click();
+  await expect(page.getByTestId('xpath-help')).toContainText('http://example.com/shop');
+  await page.getByTestId('xpath-help').getByRole('button', { name: 'count(//soap:Item)' }).click();
+  await expect(page.getByTestId('xpath-help')).toBeHidden();
+  await page.getByRole('button', { name: 'Clear filter' }).click();
+  await expect(viewer).toContainText('INK_VALUE');
+});
+
 /**
  * I2.1 (finding 25): the response Headers tab must show every header, including repeated ones
  * (several Set-Cookie), one row per value.

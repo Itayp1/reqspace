@@ -1,5 +1,7 @@
 import { Tabs } from '../ui/Tabs';
 import { queryJsonPath, isMultiPath } from '../../utils/jsonPath';
+import { filterXml, parseXmlDocument } from '../../utils/xmlPath';
+import { XPathFilter } from './XPathFilter';
 import { useMonacoTheme } from '../../utils/useMonacoTheme';
 import React, { useState, useMemo, useEffect, useReducer } from 'react';
 import { formatShortcut } from '../../utils/shortcuts';
@@ -97,6 +99,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   const [bodyMode, setBodyMode] = useState<BodyMode>('pretty');
   const [format, setFormat] = useState<FormatType>('Auto');
   const [jsonFilter, setJsonFilter] = useState('');
+  // Its own value: a JSON path is never run on XML, and the other way around.
+  const [xmlFilter, setXmlFilter] = useState('');
   const [headerFilter, setHeaderFilter] = useState('');
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
@@ -242,6 +246,13 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     handleDownload();
   }, [activeResponse, isLargeResponse, oversized]);
 
+  const canFilterXml = !!isXml && !isJson && !isHtml && !isLargeResponse && (format === 'Auto' || format === 'XML');
+  const xmlQuery = canFilterXml && bodyMode === 'pretty' ? xmlFilter.trim() : '';
+  const xmlDocument = useMemo(() => (xmlQuery && body ? parseXmlDocument(body) : null), [!!xmlQuery, body]);
+  const xmlResult = useMemo(() => (xmlDocument && xmlQuery ? filterXml(xmlDocument, xmlQuery) : null), [xmlDocument, xmlQuery]);
+  const xmlNotWellFormed = !!xmlQuery && !!body && !xmlDocument;
+  const xmlNoMatchHint = xmlResult?.kind === 'ok' && xmlResult.matches === 0 && Object.keys(xmlDocument!.namespaces).length > 0;
+
   const displayBody = useMemo(() => {
     if (!body) return '';
     if (bodyMode === 'raw') return body;
@@ -268,7 +279,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     }
 
     if (isXml && (format === 'Auto' || format === 'XML')) {
-      return formatXml(body);
+      // An invalid expression or an unparseable body keeps the whole response on screen.
+      return xmlResult?.kind === 'ok' ? xmlResult.text : formatXml(body);
     }
     
     if (isHtml && (format === 'Auto' || format === 'HTML')) {
@@ -277,7 +289,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     }
 
     return body;
-  }, [body, bodyMode, isJson, isXml, jsonFilter, format, isLargeResponse]);
+  }, [body, bodyMode, isJson, isXml, jsonFilter, xmlResult, format, isLargeResponse]);
 
   const canValidate = !!link && !!activeResponse && !networkError && !oversized && !isLargeResponse;
   const validate = (source: 'button' | 'shortcut' | 'silent' = 'button') => {
@@ -317,7 +329,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
     if (!editorMounted) return;
     responseEditor.setTab(vKey);
     const r = validation?.result;
-    if (r && !validation.running && activeTab === 'body' && bodyMode === (validation.view ?? 'raw')) responseEditor.apply(r.issues);
+    if (r && !validation.running && activeTab === 'body' && bodyMode === (validation.view ?? 'raw') && xmlResult?.kind !== 'ok') responseEditor.apply(r.issues);
     else responseEditor.clear();
   }, [editorMounted, validation, bodyMode, displayBody, activeTab, vKey]);
 
@@ -493,7 +505,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
       )}
 
       {activeTab === 'body' && !isLargeResponse && !networkError && (
-        <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border p-1.5 text-xs">
+        <div className="@container flex flex-wrap items-center justify-between gap-1.5 border-b border-border p-1.5 text-xs">
           <div className="flex space-x-1">
             {(['pretty', 'raw', 'preview'] as BodyMode[]).map((mode) => (
               <button
@@ -511,7 +523,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className={`flex flex-wrap items-center gap-2 min-w-0 ${canFilterXml ? '@max-[560px]:w-full' : ''}`}>
             <div className="relative group flex items-center bg-surface rounded">
               <select
                 aria-label="Response format"
@@ -570,7 +582,25 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                 />
               </div>
             )}
+
+            {canFilterXml && (
+              <>
+                {xmlResult?.kind === 'ok' && !!xmlResult.matches && (
+                  <span data-testid="xpath-matches" className="px-1.5 py-0.5 rounded bg-surface border border-border text-2xs text-text-muted tabular-nums whitespace-nowrap">
+                    {xmlResult.matches === 1 ? '1 match' : `${xmlResult.matches} matches`}
+                  </span>
+                )}
+                <XPathFilter value={xmlFilter} onChange={setXmlFilter} namespaces={() => (body ? parseXmlDocument(body)?.namespaces : undefined) ?? {}} />
+              </>
+            )}
           </div>
+          {(xmlResult?.kind === 'invalid' || xmlNotWellFormed || xmlNoMatchHint) && (
+            <p data-testid="xpath-message" aria-live="polite" className={`basis-full ${xmlNoMatchHint ? 'text-text-muted' : 'text-danger'}`}>
+              {xmlNotWellFormed ? 'This response is not well-formed XML, so it cannot be filtered.'
+                : xmlResult?.kind === 'invalid' ? 'Invalid XPath. Check brackets, quotes and namespace prefixes.'
+                : "This response uses namespaces. Use a prefix from the ? list, or //*[local-name()='Name']."}
+            </p>
+          )}
         </div>
       )}
 

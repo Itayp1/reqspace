@@ -6,6 +6,7 @@ import Ajv from 'ajv';
 import * as uuidLib from 'uuid';
 import { buildRequest, buildResponse, requestMods } from './pmApi';
 import { expandVariables, SCOPE_ORDER } from '../utils/dynamicVars';
+import { xml2Json, xpath } from '../utils/xml';
 
 // Untrusted scripts (imported collections) run here, same-origin with the app: take away every way to reach the
 // network, on the global and on its prototypes, so a script cannot call /api with the user's cookie or exfiltrate data.
@@ -202,6 +203,9 @@ self.onmessage = async (e) => {
         error: (...args: any[]) => consoleLines.push({ level: 'error', args: args.map(safeString) }),
       },
       require: requireModule,
+      // Postman's xml2Json, and XPath 1.0 over the same XML (namespaces: see utils/xml.ts).
+      xml2Json,
+      xpath,
     };
 
     const keys = Object.keys(sandboxScope);

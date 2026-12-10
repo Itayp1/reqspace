@@ -15,6 +15,8 @@ const SNIPPETS = [
   { label: 'Check Status Code is 200', code: 'pm.test("Status code is 200", function () {\n    pm.expect(pm.response.status).to.equal(200);\n});' },
   { label: 'Response body contains string', code: 'pm.test("Body matches string", function () {\n    pm.expect(pm.response.text()).to.include("string_you_want_to_search");\n});' },
   { label: 'JSON value check', code: 'pm.test("Your test name", function () {\n    var jsonData = pm.response.json();\n    pm.expect(jsonData.value).to.eql(100);\n});' },
+  { label: 'XML to JSON', code: 'const xmlJson = xml2Json(pm.response.text());\nconsole.log(xmlJson);' },
+  { label: 'XPath value check', code: '// Prefixes are the response\'s own; a default namespace is ns, ns2, ...\npm.test("Your test name", function () {\n    pm.expect(xpath(pm.response.text(), "//*[local-name()=\'Name\']")[0]).to.eql("value");\n});' },
   { label: 'Response time is less than 200ms', code: 'pm.test("Response time is less than 200ms", function () {\n    pm.expect(pm.response.responseTime).to.be.below(200);\n});' },
   { label: 'Set request header (pre-request)', code: '// pm.request.headers is a plain object: use assignment. headers.add() is not supported.\npm.request.headers["X-Header"] = "value";' },
   { label: 'Send a request', code: 'pm.sendRequest("https://reqspace-echo.com/get", function (err, response) {\n    console.log(response.json());\n});' },

@@ -70,6 +70,23 @@ test.describe('Script Execution', () => {
     await expect(page.getByTestId('env-var-current-0')).toHaveValue('123');
   });
 
+  test('[XML-HELPERS] a test script reads a SOAP response with xml2Json and xpath', async ({ page }) => {
+    await page.route('https://httpbin.org/xml', (route) => route.fulfill({ status: 200, contentType: 'text/xml', headers: { 'access-control-allow-origin': '*' }, body: '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><R xmlns="urn:x"><Name>Pen</Name></R></s:Body></s:Envelope>' }));
+    await page.goto('/');
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('request-url-input').fill('https://httpbin.org/xml');
+    await page.getByTestId('req-tab-tests').click();
+    await page.getByTestId('monaco-editor-container').locator('.monaco-editor').first().click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.evaluate((text) => navigator.clipboard.writeText(text), "pm.test('xml2Json', () => pm.expect(xml2Json(pm.response.text())['s:Envelope']['s:Body'].R.Name).to.eql('Pen'));\npm.test('xpath', () => pm.expect(xpath(pm.response.text(), '//ns:Name')).to.eql(['Pen']));");
+    await page.keyboard.press('ControlOrMeta+V');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 10000 });
+    await page.getByTestId('response-tab-tests').click();
+    await expect(page.getByText('xpath', { exact: true })).toBeVisible();
+    await expect(page.getByText('FAIL', { exact: true })).toHaveCount(0);
+  });
+
   test('Failing assertions display correctly', async ({ page }) => {
     // 1. Create a request
     await page.goto('/');
