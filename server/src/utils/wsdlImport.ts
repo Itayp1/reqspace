@@ -111,6 +111,8 @@ export function blankDoctype(content: string, name: string): string {
   let j = i + 9, depth = 0, q = '';
   for (; j < content.length; j++) {
     const c = content[j];
+    // comments and PIs in the internal subset may hold quotes, ] and >
+    if (!q && (content.startsWith('<!--', j) || content.startsWith('<?', j))) { const e = content.indexOf(content[j + 1] === '?' ? '?>' : '-->', j + 2); j = e < 0 ? content.length : e + (content[j + 1] === '?' ? 1 : 2); continue; }
     if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '[') depth++; else if (c === ']') depth--; else if (c === '>' && depth <= 0) break;
   }
   const rest = content.slice(j + 1);

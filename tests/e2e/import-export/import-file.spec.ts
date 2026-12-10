@@ -1488,6 +1488,13 @@ ${body}
         const { set } = await imported(at(B, [['main.wsdl', docWsdl(inline)]]));
         expect(await lint(set, `<t:Req xmlns:t="urn:t"><ds:KeyName xmlns:ds="${DSN}">AA==</ds:KeyName></t:Req>`)).toEqual([]);
       });
+
+      test('N5 comments and PIs inside a DOCTYPE internal subset (quotes, ], >) are skipped by the DOCTYPE scanner', async () => {
+        const xs = `<?xml version="1.0"?>\n<!DOCTYPE schema [\n<!-- it's ]> -->\n<?pi "]>" ?>\n<!ENTITY % p ''>\n]>\n<xs:schema xmlns:xs="${XSN}" targetNamespace="urn:ds" elementFormDefault="qualified"><xs:element name="Req" type="xs:int"/></xs:schema>`;
+        const main = docWsdl(IMPORT_A('ds.xsd').replace('urn:a', 'urn:ds'), '<wsdl:part name="p" xmlns:d="urn:ds" element="d:Req"/>');
+        const { set } = await imported(at(B, [['main.wsdl', main], ['ds.xsd', xs]]));
+        expect(await lint(set, '<d:Req xmlns:d="urn:ds">1</d:Req>')).toEqual([]);
+      });
     });
   });
 

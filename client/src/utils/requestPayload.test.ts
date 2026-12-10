@@ -352,6 +352,13 @@ describe('WSDL validate: pure helpers', () => {
     expect(blankPrologDoctype('<e/>')).toBeNull();
   });
 
+  it('N5: comments and PIs inside the internal subset (with quotes, ] and >) do not end the DOCTYPE early or late', () => {
+    const t = `<?xml version="1.0"?>\n<!DOCTYPE r [\n<!-- it's ]> -->\n<?pi "]>" ?>\n<!ELEMENT r ANY>\n]>\n<r a="1"/>`;
+    const out = blankPrologDoctype(t)!;
+    expect(out.split('\n')).toHaveLength(7);
+    expect(out.replace(/\s+/g, ' ')).toBe('<?xml version="1.0"?> <r a="1"/>');
+  });
+
   it('maps xmllint exits: schema compile failure, payload parser error, anything else (m10)', () => {
     expect(classifyXmllintExit(1, "payload.xml:4: parser error : Opening and ending tag mismatch: a line 4 and b\n")).toEqual({ parseError: { line: 4, message: 'Opening and ending tag mismatch: a line 4 and b' } });
     expect(classifyXmllintExit(5, "root.xsd:1: element import: Schemas parser error : bad\nWXS schema root.xsd failed to compile\n")).toEqual({ schemaError: 'root.xsd:1: element import: Schemas parser error : bad' });

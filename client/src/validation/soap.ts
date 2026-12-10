@@ -494,6 +494,8 @@ export function blankPrologDoctype(text: string): string | null {
   let j = i + 9, depth = 0, q = '';
   for (; j < text.length; j++) {
     const c = text[j];
+    // comments and PIs in the internal subset may hold quotes, ] and >
+    if (!q && (text.startsWith('<!--', j) || text.startsWith('<?', j))) { const e = text.indexOf(text[j + 1] === '?' ? '?>' : '-->', j + 2); j = e < 0 ? text.length : e + (text[j + 1] === '?' ? 1 : 2); continue; }
     if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '[') depth++; else if (c === ']') depth--; else if (c === '>' && depth <= 0) break;
   }
   return text.slice(0, i) + text.slice(i, j + 1).replace(/[^\n]/g, ' ') + text.slice(j + 1);
