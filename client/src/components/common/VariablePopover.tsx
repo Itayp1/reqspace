@@ -5,7 +5,7 @@ import { resolveWithSource, type VarScope } from '../../utils/variables';
 import { saveVariable } from '../../utils/saveVariable';
 import { apiErrorMessage } from '../../utils/apiError';
 
-const LABEL: Record<VarScope, string> = { profile: 'Profile', environment: 'Environment', global: 'Global' };
+const LABEL: Record<VarScope, string> = { profile: 'Profile', collection: 'Collection', environment: 'Environment', global: 'Global' };
 
 /** Right-click popover for a {{variable}}: where its value comes from, the values it overrides, and an editor for the winning scope. */
 export function VariablePopover({ name, canWrite, onClose }: { name: string; canWrite: boolean; onClose: () => void }) {
@@ -13,7 +13,8 @@ export function VariablePopover({ name, canWrite, onClose }: { name: string; can
   const hits = resolveWithSource(name);
   const [winner, ...shadowed] = hits;
   // Profile is per-user, so it is the only scope a viewer may change.
-  const writable = (s: VarScope) => s === 'profile' || (canWrite && (s !== 'environment' || !!activeEnvironmentId));
+  // Collection variables are edited in the collection's settings, not here.
+  const writable = (s: VarScope) => s === 'profile' || (canWrite && s !== 'collection' && (s !== 'environment' || !!activeEnvironmentId));
   const createScope: VarScope = writable('environment') ? 'environment' : 'profile';
   const target = winner?.scope ?? createScope;
   const [scope, setScope] = useState<VarScope>(target);
@@ -60,7 +61,7 @@ export function VariablePopover({ name, canWrite, onClose }: { name: string; can
         onChange={e => setValue(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter' && canEdit) { e.preventDefault(); save(); } }}
         className="w-full p-1 border border-border rounded bg-surface font-mono" />
-      {!canEdit && <div className="text-text-muted">View-only access: you can't change this scope.</div>}
+      {!canEdit && <div className="text-text-muted">{scope === 'collection' ? "Edit it in the collection's Variables tab." : "View-only access: you can't change this scope."}</div>}
       {shadowed.length > 0 && (
         <div data-testid="variable-popover-shadowed" className="text-text-muted">
           {shadowed.map(h => (

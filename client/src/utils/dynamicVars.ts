@@ -20,11 +20,11 @@ export function expandVariables(
     const value = lookup(name);
     if (value === undefined) return m;
     if (chain.includes(name)) {
-      opts.onWarn?.(`Variable cycle: ${[...chain, name].join(' → ')}. {{${name}}} was left unresolved.`);
+      opts.onWarn?.(`Variable cycle: ${[...chain, name].join(' → ')}, left unresolved`);
       return m;
     }
     if (chain.length >= MAX_VARIABLE_DEPTH) {
-      opts.onWarn?.(`Variables nested more than ${MAX_VARIABLE_DEPTH} levels deep (${chain.join(' → ')}). {{${name}}} was left unresolved.`);
+      opts.onWarn?.(`Variables nested more than ${MAX_VARIABLE_DEPTH} levels deep: ${chain[0]} → … → ${name}, left unresolved`);
       return m;
     }
     return walk(String(value), [...chain, name]);

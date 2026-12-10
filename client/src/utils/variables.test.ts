@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { resolveDynamicVars, resolveAllVariables, variableLookup } from './variables';
+import { resolveDynamicVars, resolveAllVariables, variableLookup, resolveWithSource } from './variables';
 import { useConsoleStore } from '../store/consoleStore';
 
 vi.mock('../store/environmentStore', () => {
@@ -70,6 +70,13 @@ describe('variables', () => {
     expect(warns()).toContain('a → b → a');
     expect(resolveAllVariables('{{deep0}}')).toMatch(/\{\{deep\d+\}\}/);
     expect(warns()).toContain('nested more than 10 levels');
+  });
+
+  it('[NESTED-VARS-UX] resolveWithSource includes the collection scope, in the same precedence as sending', () => {
+    // profile > collection > environment > global
+    expect(resolveWithSource('gateway', 'col1').map((h) => `${h.scope}:${h.value}`)).toEqual(['collection:col-gw.test', 'global:gw.test']);
+    expect(resolveWithSource('colKey', 'col1')[0]).toMatchObject({ scope: 'collection', value: 'colVal', secret: false });
+    expect(resolveWithSource('who', 'col1').map((h) => h.scope)).toEqual(['profile']);
   });
 
   it('[NESTED-VARS] keep() leaves a nested secret written as {{name}}; variableLookup gives the winning value', () => {

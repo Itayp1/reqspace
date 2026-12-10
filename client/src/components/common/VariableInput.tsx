@@ -1,4 +1,5 @@
 import React, { useState, useRef, useLayoutEffect, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useAuthStore } from '../../store/authStore';
 import { VariablePopover } from './VariablePopover';
@@ -50,10 +51,14 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   const syncScrollSoon = () => requestAnimationFrame(syncScroll);
 
   const activeEnv = environments.find(e => e._id === activeEnvironmentId);
+  const activeCollectionId = useRequestStore(s => s.activeRequest?.collectionId);
+  const activeCollection = useCollectionStore(s => s.collections.find(c => c._id === activeCollectionId));
   const allVars = [
     ...(globalEnvironment?.variables || []),
     ...(activeEnv?.variables || []),
     ...userProfileVariables.map(v => ({ ...v, currentValue: String(v.value ?? v.currentValue ?? '') })),
+    // The active request's collection variables resolve on Send, so they are not "undefined" here either.
+    ...((activeCollection as any)?.variables ?? []).map((v: any) => ({ ...v, currentValue: String(v.value ?? '') })),
   ].filter(v => v.enabled);
 
   // Right-click on a {{variable}} opens its source/edit popover; elsewhere the Insert-variable menu opens.
@@ -74,29 +79,52 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
   const handleMouseMove = (e: React.MouseEvent<any>) => {
     let name: string | null = null;
+    let at: DOMRect | null = null;
     overlayRef.current?.querySelectorAll<HTMLElement>('[data-var]').forEach((el) => {
       for (const r of Array.from(el.getClientRects())) {
-        if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) name = el.dataset.var!;
+        if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) { name = el.dataset.var!; at = r; }
       }
     });
     if (name === hoverName.current) return;
     hideHover();
     if (!name) return;
     hoverName.current = name;
-    hoverTimer.current = window.setTimeout(() => setHoverVar(name), 300);
+    hoverTimer.current = window.setTimeout(() => { setHoverAt(at); setHoverVar(name); }, 300);
   };
-  const hoverHits = hoverVar && !hoverVar.startsWith('$') ? resolveWithSource(hoverVar) : [];
-  // A value that holds {{variables}} (nested) also shows what it resolves to; secrets inside it stay {{name}}.
-  const hoverResolved = hoverHits[0] && !hoverHits[0].secret && /\{\{[^{}]+\}\}/.test(hoverHits[0].value)
-    ? (() => {
-      const colId = useRequestStore.getState().activeRequest?.collectionId;
-      const colVars: any[] = (useCollectionStore.getState().collections.find(c => c._id === colId) as any)?.variables ?? [];
-      const secret = (n: string) => colVars.some(v => v.key === n && (v.type === 'secret' || v.isSecret)) || !!resolveWithSource(n)[0]?.secret;
-      return resolveAllVariables(hoverHits[0].value, colId, undefined, undefined, { keep: secret, onWarn: () => {} });
-    })()
-    : null;
+  const hoverColId = activeCollectionId;
+  const hoverHits = hoverVar && !hoverVar.startsWith('$') ? resolveWithSource(hoverVar, hoverColId) : [];
+  // The fully resolved value (nested {{variables}}, secrets inside it stay {{name}}), shown only when it differs
+  // from the raw value, plus warnings: a cycle or too-deep nesting, and nested names no scope defines.
+  let hoverResolved: string | null = null;
+  const hoverWarnings: string[] = [];
+  if (hoverVar && hoverHits[0] && !hoverHits[0].secret) {
+    const isSecret = (n: string) => !!resolveWithSource(n, hoverColId)[0]?.secret;
+    const token = `{{${hoverVar}}}`;
+    const r = resolveAllVariables(token, hoverColId, undefined, undefined, { keep: isSecret, onWarn: (m) => hoverWarnings.push(m) });
+    if (r !== hoverHits[0].value && r !== token) hoverResolved = r;
+    for (const m of r.matchAll(/\{\{([^{}]+)\}\}/g)) {
+      const n = m[1].trim();
+      if (!n.startsWith('$') && resolveWithSource(n, hoverColId).length === 0) hoverWarnings.push(`${n} is not defined in any scope`);
+    }
+  }
+  const hoverWarningList = Array.from(new Set(hoverWarnings));
+  // The tooltip is portalled to <body> with position: fixed, placed from the token's box: below it, or above it when
+  // there is no room below, and always kept inside the viewport (a pane's overflow or a later sibling cannot hide it).
+  const [hoverAt, setHoverAt] = useState<DOMRect | null>(null);
+  const tipRef = useRef<HTMLDivElement>(null);
+  const [tipPos, setTipPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = tipRef.current;
+    if (!el || !hoverAt) { setTipPos(null); return; }
+    const m = 8, w = el.offsetWidth, h = el.offsetHeight;
+    let top = hoverAt.bottom + 4;
+    if (top + h > window.innerHeight - m && hoverAt.top - 4 - h >= m) top = hoverAt.top - 4 - h;
+    top = Math.max(m, Math.min(top, window.innerHeight - m - h));
+    const left = Math.max(m, Math.min(hoverAt.left, window.innerWidth - m - w));
+    setTipPos({ left, top });
+  }, [hoverVar, hoverAt]);
   const hoverEnvName = activeEnv?.name || 'environment';
-  const scopeLabel = (s: VarScope) => (s === 'environment' ? `Environment ${hoverEnvName}` : s === 'profile' ? 'Profile' : 'Global');
+  const scopeLabel = (s: VarScope) => (s === 'environment' ? `Environment ${hoverEnvName}` : s === 'profile' ? 'Profile' : s === 'collection' ? 'Collection' : 'Global');
 
   // Parse text to highlight {{var}}
   const renderHighlighted = () => {
@@ -287,8 +315,9 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
 
       {popoverVar && <VariablePopover name={popoverVar} canWrite={canWrite} onClose={() => setPopoverVar(null)} />}
 
-      {hoverVar && !popoverVar && !menu && (
-        <div role="tooltip" data-testid="variable-hover" className="absolute left-0 top-full mt-1 z-50 pointer-events-none bg-background text-text border border-border rounded-lg shadow-2xl px-3 py-2 text-xs max-w-sm flex flex-col gap-1">
+      {hoverVar && !popoverVar && !menu && createPortal(
+        <div ref={tipRef} role="tooltip" data-testid="variable-hover" style={{ position: 'fixed', left: tipPos?.left ?? 0, top: tipPos?.top ?? 0, visibility: tipPos ? 'visible' : 'hidden' }}
+          className="z-[9999] pointer-events-none bg-background text-text border border-border rounded-lg shadow-2xl px-3 py-2 text-xs max-w-sm flex flex-col gap-1">
           <div className="font-mono font-semibold break-all">{hoverVar}</div>
           {hoverVar.startsWith('$') ? (
             <div data-testid="variable-hover-source" className="text-text-muted">Dynamic value</div>
@@ -300,13 +329,15 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
               {hoverResolved !== null && (
                 <div className="font-mono break-all line-clamp-3"><span className="text-text-muted">Resolves to </span><span data-testid="variable-hover-resolved">{hoverResolved}</span></div>
               )}
+              {hoverWarningList.map((w) => <div key={w} data-testid="variable-hover-warning" className="text-warning break-all">{w}</div>)}
               <div data-testid="variable-hover-source" className="text-text-muted">
                 Source: <b>{scopeLabel(hoverHits[0].scope)}</b>
                 {hoverHits.length > 1 && ` · overrides ${hoverHits.slice(1).map(h => scopeLabel(h.scope)).join(', ')}`}
               </div>
             </>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
 
       {activeVarVal !== null && activeVarName !== null && !popoverVar && (

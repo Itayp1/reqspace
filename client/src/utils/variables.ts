@@ -1,6 +1,8 @@
 ﻿import { useEnvironmentStore } from '../store/environmentStore';
 import { useCollectionStore } from '../store/collectionStore';
+import { useRequestStore } from '../store/requestStore';
 import { useConsoleStore } from '../store/consoleStore';
+import { useToastStore } from '../store/toastStore';
 import { resolveDynamicVars, expandVariables } from './dynamicVars';
 export { resolveDynamicVars, expandVariables };
 
@@ -48,11 +50,14 @@ export function suggestVariableNames(query: string, current: string[], currentLa
   return match.sort((a, b) => rank(a) - rank(b)).slice(0, 40); // Array.sort is stable
 }
 
-export type VarScope = 'profile' | 'environment' | 'global';
+export type VarScope = 'profile' | 'collection' | 'environment' | 'global';
 export interface VarHit { scope: VarScope; value: string; secret: boolean }
 
-/** Every scope that defines `name`, highest precedence first (profile > environment > global). The first hit wins. */
-export function resolveWithSource(name: string): VarHit[] {
+/**
+ * Every scope that defines `name`, highest precedence first (profile > collection > environment > global, as on Send).
+ * The first hit wins. The collection is the active request's unless one is given.
+ */
+export function resolveWithSource(name: string, collectionId: string | undefined = useRequestStore.getState().activeRequest?.collectionId): VarHit[] {
   const { environments, activeEnvironmentId, globalEnvironment, userProfileVariables } = useEnvironmentStore.getState();
   const activeEnv = environments.find(e => e._id === activeEnvironmentId);
   const last = (vars?: any[]) => vars?.filter(v => v.enabled && v.key === name).pop();
@@ -60,6 +65,8 @@ export function resolveWithSource(name: string): VarHit[] {
   const add = (scope: VarScope, v: any, value: string) => v && hits.push({ scope, value, secret: v.type === 'secret' || !!v.isSecret });
   const p = last(userProfileVariables);
   add('profile', p, String(p?.value !== undefined ? p.value : (p?.currentValue || '')));
+  const c = collectionId ? last((useCollectionStore.getState().collections.find(x => x._id === collectionId) as any)?.variables) : undefined;
+  add('collection', c, c?.value || '');
   const e = last(activeEnv?.variables);
   add('environment', e, e?.currentValue || e?.initialValue || '');
   const g = last(globalEnvironment?.variables);
@@ -127,10 +134,11 @@ export function variableLookup(collectionId?: string): (name: string) => string 
 
 /**
  * A cycle or a too-deep chain of nested variables is the user's data, not an app fault: it goes to the app's
- * Console as a warning (console.warn would be reported as an app error).
+ * Console and a warning toast (identical toasts are merged), never console.warn (that is reported as an app error).
  */
 function warnVariable(message: string) {
   useConsoleStore.getState().addLog({ type: 'warn', message });
+  useToastStore.getState().addToast('warning', message);
 }
 
 export interface ResolveOptions {
