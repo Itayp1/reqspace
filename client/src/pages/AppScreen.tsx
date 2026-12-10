@@ -6,6 +6,7 @@ import { ResponseViewer } from '../components/response/ResponseViewer';
 import { EnvironmentTabEditor } from '../components/environment/EnvironmentTabEditor';
 import ProfileVariablesEditor from '../components/environment/ProfileVariablesEditor';
 import { useRequestStore } from '../store/requestStore';
+import { useSampleStore } from '../store/sampleStore';
 import { matchesShortcut } from '../utils/shortcuts';
 import { SnapshotRequestPane, SnapshotResponsePane } from '../components/response/SnapshotView';
 
@@ -47,6 +48,13 @@ export default function AppScreen() {
   }, [activeResponse, activeTabId]);
   const showReq = !isMobile || mobileView === 'request';
   const showRes = !isMobile || mobileView === 'response';
+
+  // Nothing to show yet: on desktop the response pane is one line and the request gets the height.
+  const sending = useRequestStore(st => !!st.sendingTabs[st.activeTabId ?? '']);
+  const hasSample = useSampleStore(st => !!(activeTabId && st.byTab[activeTabId]?.sample));
+  const [savedOpenFor, setSavedOpenFor] = useState<string | null>(null);
+  useEffect(() => { setSavedOpenFor(null); }, [activeTabId]);
+  const emptyPane = !isMobile && !!activeRequest && !snapshotId && !activeResponse && !sending && !hasSample && savedOpenFor !== activeTabId;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -142,11 +150,11 @@ export default function AppScreen() {
               const max = root.clientHeight - root.firstElementChild!.getBoundingClientRect().height - 10 - 300;
               setResponseH(Math.max(120, Math.min(max, h + (e.key === 'ArrowUp' ? 20 : -20))));
             }}
-            className={`h-2.5 shrink-0 cursor-row-resize select-none touch-none max-md:hidden bg-surface border-y border-border flex items-center justify-center hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${activeRequest ? '' : 'hidden'}`}>
+            className={`h-2.5 shrink-0 cursor-row-resize select-none touch-none max-md:hidden bg-surface border-y border-border flex items-center justify-center hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${activeRequest && !emptyPane ? '' : 'hidden'}`}>
             <div className="w-10 h-1 bg-text-muted/40 rounded-full" />
           </div>
-          <div data-testid="response-pane" style={responseH == null || isMobile ? undefined : { flex: `0 0 ${responseH}px` }} className={`flex-[1_1_0%] flex min-h-[120px] bg-background ${activeRequest ? '' : 'hidden'} ${showRes ? '' : 'hidden'}`}>
-            {snapshotId ? <SnapshotResponsePane key={snapshotId} snapshotId={snapshotId} /> : <ResponseViewer />}
+          <div data-testid="response-pane" style={emptyPane ? { flex: '0 0 auto' } : responseH == null || isMobile ? undefined : { flex: `0 0 ${responseH}px` }} className={`flex-[1_1_0%] flex ${emptyPane ? 'min-h-10' : 'min-h-[120px]'} bg-background ${activeRequest ? '' : 'hidden'} ${showRes ? '' : 'hidden'}`}>
+            {snapshotId ? <SnapshotResponsePane key={snapshotId} snapshotId={snapshotId} /> : <ResponseViewer collapsed={emptyPane} onExpandSaved={() => setSavedOpenFor(activeTabId)} />}
           </div>
         </>
       )}

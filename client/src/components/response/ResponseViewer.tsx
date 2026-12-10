@@ -72,8 +72,9 @@ function NetworkErrorPanel({ body, canRetry }: { body: string; canRetry: boolean
 /**
  * The response pane. With `snapshot`, it shows a saved response read-only (no save, no sample);
  * `schema` is then the WSDL link of the request the snapshot belongs to.
+ * `collapsed` (desktop, nothing to show yet) draws one line; `onExpandSaved` asks for the room the saved list needs.
  */
-export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: ResponseData; schema?: { id: string; operation: string } } }> = ({ snapshot }) => {
+export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: ResponseData; schema?: { id: string; operation: string } }; collapsed?: boolean; onExpandSaved?: () => void }> = ({ snapshot, collapsed, onExpandSaved }) => {
   const store = useRequestStore();
   const isLoading = snapshot ? false : !!store.sendingTabs[store.activeTabId ?? ''];
   const activeRequest = snapshot ? null : store.activeRequest;
@@ -354,6 +355,28 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
 
   if (!activeResponse) {
     const sendKeys = formatShortcut(useSettingsStore.getState().settings.shortcuts?.send || 'ctrl+enter');
+    if (collapsed) {
+      const barButton = 'inline-flex items-center gap-1.5 px-2 h-7 rounded text-xs whitespace-nowrap hover:bg-hover disabled:opacity-50';
+      return (
+        <div data-testid="response-empty-bar" className="flex-1 min-w-0 min-h-10 flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1 border-t border-l border-border bg-background text-sm">
+          <span className="font-semibold text-text">Response</span>
+          <span className="text-text-muted text-xs">Hit Send to get a response · <kbd className="font-mono">{sendKeys}</kbd></span>
+          <span className="ml-auto flex flex-wrap items-center gap-2">
+            {savedFor && savedCount > 0 && (
+              <button type="button" data-testid="response-tab-saved" onClick={() => { setActiveTab('saved'); onExpandSaved?.(); }} className={`${barButton} text-text-muted hover:text-text`}>
+                Saved responses <span className="tabular-nums">(<span data-testid="saved-responses-count">{savedCount}</span>)</span>
+              </button>
+            )}
+            {link && !linkGone && (
+              <button type="button" data-testid="response-sample-btn" title="Built from the WSDL; nothing is sent" disabled={sampleState?.loading}
+                onClick={() => void useSampleStore.getState().show(tabId, link)} className={`${barButton} border border-dashed border-border`}>
+                <FlaskConical size={14} aria-hidden="true" />{sampleState?.loading ? 'Building sample…' : 'Show a sample response'}
+              </button>
+            )}
+          </span>
+        </div>
+      );
+    }
     const empty = (
       <div className="flex-1 flex flex-col items-center justify-center gap-1 bg-background h-full">
         {activeRequest && (

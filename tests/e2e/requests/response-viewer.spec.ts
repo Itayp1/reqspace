@@ -475,10 +475,31 @@ test.describe('extension streaming transport', () => {
   });
 });
 
+/** The splitter and the pane height exist only once there is a response. */
+async function sendOk(page: Page) {
+  await page.route('https://mock.test/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}', headers: { 'access-control-allow-origin': '*' } }));
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toBeVisible();
+}
+
+// UI-EMPTY-PANE: with no response the pane took half of the height to say "Hit Send".
+test('UI-EMPTY-PANE: with no response the pane is a 40px line without a splitter', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await scene(page);
+  const pane = page.getByTestId('response-pane');
+  await expect(page.getByTestId('response-empty-bar')).toContainText('Hit Send to get a response');
+  expect((await pane.boundingBox())!.height).toBeLessThanOrEqual(41);
+  await expect(page.getByTestId('response-splitter')).toBeHidden();
+  await sendOk(page);
+  expect((await pane.boundingBox())!.height).toBeGreaterThan(300);
+  await expect(page.getByTestId('response-splitter')).toBeVisible();
+});
+
 // QA-55 / QA-78: dragging the request/response splitter resizes the panes and selects no text.
 test('QA-55: dragging the splitter up makes the response pane taller', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 }); // the split starts at 50/50, so it needs room to grow
   await scene(page);
+  await sendOk(page);
   const pane = page.getByTestId('response-pane');
   const before = (await pane.boundingBox())!.height;
   const box = (await page.getByTestId('response-splitter').boundingBox())!;
@@ -503,6 +524,7 @@ test('UI-HEBREW-EDITOR: the response editor lists the Hebrew font first', async 
 test('[UI-F11] the response gets half the height, keeps a dragged height after reload, double-click resets', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await scene(page);
+  await sendOk(page);
   const pane = page.getByTestId('response-pane');
   const initial = (await pane.boundingBox())!.height;
   expect(initial).toBeGreaterThanOrEqual(380);
@@ -515,6 +537,7 @@ test('[UI-F11] the response gets half the height, keeps a dragged height after r
   const dragged = (await pane.boundingBox())!.height;
   expect(dragged).toBeGreaterThan(initial + 40);
   await page.reload();
+  await sendOk(page); // an empty pane is one line; the stored height comes back with a response
   await expect.poll(async () => Math.abs(((await pane.boundingBox())?.height ?? 0) - dragged)).toBeLessThanOrEqual(1);
   await page.getByTestId('response-splitter').dblclick();
   await expect.poll(async () => Math.abs(((await pane.boundingBox())?.height ?? 0) - initial)).toBeLessThanOrEqual(2);
