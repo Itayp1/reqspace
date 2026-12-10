@@ -251,6 +251,9 @@ test.describe('URL, headers and body of a sent request', () => {
     await fileRow(page, '/formbig');
     await page.locator('input[type=file]').first().setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(1024 * 1024 + 5, 'b') });
     await expect(page.getByTestId('kv-file-state-0')).toHaveText('Not saved: the file is over 1 MB. It is sent only from this tab, until you close it.');
+    // UI-FILE-LAYOUT: at 1280x800 that line fits on one line (one line of text-xs plus padding and border).
+    await page.setViewportSize({ width: 1280, height: 800 });
+    expect((await page.getByTestId('kv-file-state-0').boundingBox())!.height).toBeLessThan(32);
     await send(page);
     await expect(page.getByTestId('response-status')).toContainText('200');
     expect(hitsOn('/formbig')[0]?.body.length ?? 0).toBeGreaterThan(1024 * 1024);

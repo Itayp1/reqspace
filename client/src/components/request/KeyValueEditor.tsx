@@ -103,6 +103,8 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
   };
 
   const cell = 'border-r border-border';
+  // With files, Value gets most of a wide table, so a file's "Not saved" line stays on one line.
+  const columns = `grid-cols-[2.5rem_1fr_1fr_1fr_2.5rem] @max-[480px]:grid-cols-[2.5rem_1fr_1fr_2.5rem] ${allowFiles ? '@min-[800px]:grid-cols-[2.5rem_1fr_4fr_1fr_2.5rem]' : ''}`;
   const field = 'w-full p-2 bg-transparent text-text placeholder:text-text-muted focus-visible:bg-surface focus-visible:-outline-offset-2';
 
   return (
@@ -131,7 +133,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
         </div>
       ) : (
         <div className="flex flex-col min-h-0 max-h-full border border-border rounded-md overflow-hidden">
-          <div className="grid grid-cols-[2.5rem_1fr_1fr_1fr_2.5rem] @max-[480px]:grid-cols-[2.5rem_1fr_1fr_2.5rem] border-b border-border bg-surface text-text-muted text-xs font-medium shrink-0">
+          <div className={`grid ${columns} border-b border-border bg-surface text-text-muted text-xs font-medium shrink-0`}>
             <div className={`${cell} p-2`}></div>
             <div className={`${cell} p-2`}>Key</div>
             <div className={`${cell} p-2`}>Value</div>
@@ -145,7 +147,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
               const rowName = item.key || `row ${i + 1}`;
 
               return (
-                <div key={i} className={`grid grid-cols-[2.5rem_1fr_1fr_1fr_2.5rem] @max-[480px]:grid-cols-[2.5rem_1fr_1fr_2.5rem] border-b border-border last:border-b-0 group text-text ${!isLast && !item.enabled ? 'opacity-50' : ''}`}>
+                <div key={i} className={`grid ${columns} border-b border-border last:border-b-0 group text-text ${!isLast && !item.enabled ? 'opacity-50' : ''}`}>
                   <div className={`${cell} p-2 flex justify-center items-center`}>
                     {!isLast && (
                       <input
