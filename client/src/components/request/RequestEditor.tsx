@@ -205,6 +205,22 @@ export function RequestEditor() {
                 }
               }}
             />
+            {!!activeRequest.settings?.pathVariables?.length && (
+              <div className="mt-4 flex flex-col gap-2" data-testid="path-variables">
+                <p className="text-sm text-text-muted">Path variables: values for the <code>:name</code> parts of the URL.</p>
+                {activeRequest.settings.pathVariables.map((v, i) => (
+                  <label key={v.key} className="flex items-center gap-3 text-sm text-text">
+                    <span className="w-56 truncate font-mono">:{v.key}</span>
+                    <input
+                      data-testid={`path-variable-${v.key}`}
+                      value={v.value}
+                      onChange={(e) => updateActiveRequest({ settings: { ...activeRequest.settings, pathVariables: activeRequest.settings!.pathVariables!.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) } })}
+                      className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

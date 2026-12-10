@@ -23,6 +23,7 @@ export interface ParsedRequest {
   preRequestScript: string;
   testScript: string;
   description: string;
+  settings: Record<string, any>;
   /** Postman examples (item.response[]), restored as saved responses (snapshots). */
   examples: ParsedExample[];
 }
@@ -241,6 +242,47 @@ function parseExamples(list: unknown): ParsedExample[] {
   });
 }
 
+/**
+ * Request settings travel as Postman's own protocolProfileBehavior and url.variable, and what Postman has
+ * no field for (timeout, response validation, a saved connection) in `_reqspace`. A WSDL link is not exported:
+ * the imported WSDL it points at does not travel with the file.
+ */
+function parseSettings(node: any, url: any): Record<string, any> {
+  const out: Record<string, any> = {};
+  const b = node.protocolProfileBehavior;
+  if (typeof b?.followRedirects === 'boolean') out.followRedirects = b.followRedirects;
+  if (typeof b?.strictSSL === 'boolean') out.verifySsl = b.strictSSL;
+  if (typeof b?.disableUrlEncoding === 'boolean') out.encodeUrl = !b.disableUrlEncoding;
+  const own = node._reqspace?.settings;
+  if (Number.isInteger(own?.timeout) && own.timeout >= 0 && own.timeout <= 3600000) out.timeout = own.timeout;
+  if (typeof own?.validateResponse === 'boolean') out.validateResponse = own.validateResponse;
+  if (own?.connection && typeof own.connection === 'object' && !Array.isArray(own.connection)) out.connection = own.connection;
+  const vars = (Array.isArray(url?.variable) ? url.variable : [])
+    .map((v: any) => ({ key: str(v?.key ?? v?.id), value: str(v?.value) }))
+    .filter((v: { key: string }) => v.key)
+    .slice(0, 100);
+  if (vars.length) out.pathVariables = vars;
+  return out;
+}
+
+function settingsOut(node: any, settings: any, includeSecrets: boolean) {
+  const s = settings ?? {};
+  const behavior: Record<string, boolean> = {};
+  if (typeof s.followRedirects === 'boolean') behavior.followRedirects = s.followRedirects;
+  if (typeof s.verifySsl === 'boolean') behavior.strictSSL = s.verifySsl;
+  if (typeof s.encodeUrl === 'boolean') behavior.disableUrlEncoding = !s.encodeUrl;
+  if (Object.keys(behavior).length) node.protocolProfileBehavior = behavior;
+  const own: Record<string, unknown> = {};
+  if (typeof s.timeout === 'number') own.timeout = s.timeout;
+  if (typeof s.validateResponse === 'boolean') own.validateResponse = s.validateResponse;
+  if (s.connection) {
+    const { secrets, sioAuth, ...connection } = s.connection;
+    own.connection = includeSecrets ? s.connection : connection;
+  }
+  if (Object.keys(own).length) node._reqspace = { settings: own };
+  if (s.pathVariables?.length) node.request.url.variable = s.pathVariables.map((v: any) => ({ key: v.key, value: v.value }));
+}
+
 function parseItems(items: unknown, counter: { n: number }): Array<ParsedFolder | ParsedRequest> {
   if (!Array.isArray(items)) return [];
   const out: Array<ParsedFolder | ParsedRequest> = [];
@@ -279,6 +321,7 @@ function parseItems(items: unknown, counter: { n: number }): Array<ParsedFolder 
       preRequestScript: scriptOf(node.event, 'prerequest'),
       testScript: scriptOf(node.event, 'test'),
       description: description(r.description ?? node.description),
+      settings: parseSettings(node, r.url),
       examples: parseExamples(node.response),
     });
   }
@@ -351,7 +394,7 @@ function kvItemsOut(list: any[] | undefined) {
 function bodyOut(body: any) {
   if (!body || !body.mode || body.mode === 'none') return undefined;
   switch (body.mode) {
-    case 'raw': return { mode: 'raw', raw: body.raw ?? '', options: { raw: { language: body.rawLanguage || 'text' } } };
+    case 'raw': return { mode: 'raw', raw: body.raw ?? '', options: { raw: { language: body.rawLanguage || 'json' } } };
     case 'urlencoded': return { mode: 'urlencoded', urlencoded: kvItemsOut(body.urlencoded) };
     case 'form-data': return {
       mode: 'formdata',
@@ -442,6 +485,7 @@ export function toPostmanCollection(
       if (body) request.body = body;
       if (r.description) request.description = r.description;
       const node: any = { name: r.name, request };
+      settingsOut(node, r.settings, opts.includeSecrets);
       const ev = eventsOut(r.preRequestScript, r.testScript);
       if (ev) node.event = ev;
       // Saved responses become Postman examples.

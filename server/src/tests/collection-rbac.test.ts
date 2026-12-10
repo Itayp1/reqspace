@@ -109,6 +109,29 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     expect(await SqlRequestSnapshot.count({ where: { requestId: r.id } })).toBe(50);
   });
 
+  it('EXPORT-SETTINGS export then import keeps request settings, connection config, raw language and path variables', async () => {
+    const as = (r: request.Test) => r.set('Cookie', `token=${token}`);
+    const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Round trip', createdBy: editorUser.id, roles: '[]' });
+    const settings = {
+      followRedirects: false, verifySsl: false, encodeUrl: false, timeout: 1234, validateResponse: true,
+      connection: { kafkaTopic: 't', secrets: { wsToken: 'S3CRET' } },
+      pathVariables: [{ key: 'id', value: '42' }],
+    };
+    const made = await as(request(server).post(`/api/collections/${col.id}/requests`)).send({ name: 'r', method: 'GET', url: 'http://x.test/u/:id', settings, body: { mode: 'raw', raw: '{}' } });
+    expect(made.status).toBe(201);
+
+    const file = (await as(request(server).get(`/api/collections/${col.id}/export?includeSecrets=true`))).body;
+    expect(file.item[0].protocolProfileBehavior).toEqual({ followRedirects: false, strictSSL: false, disableUrlEncoding: true });
+    expect(file.item[0].request.url.variable).toEqual([{ key: 'id', value: '42' }]);
+    const imported = await as(request(server).post('/api/collections/import')).send({ workspaceId: workspace.id, collection: file });
+    const [back] = (await as(request(server).get(`/api/collections/${imported.body.collectionId}/requests`))).body;
+    expect(back.settings).toEqual(settings);
+    expect(back.body.rawLanguage).toBe('json');
+
+    const stripped = (await as(request(server).get(`/api/collections/${col.id}/export`))).body;
+    expect(JSON.stringify(stripped)).not.toContain('S3CRET');
+  });
+
   // SCALE-4c: edits inside collections land in the audit log, under the workspace, without bodies or secrets.
   describe('audit log of collection changes', () => {
     const auditFor = async (action: string, id: string) => {

@@ -1018,3 +1018,15 @@ describe('prepareRequest (RUNNER-PREP): one preparation for Send, runner and loa
     expect(payload.headers).toEqual({ 'content-type': 'text/x' });
   });
 });
+
+describe('path variables (EXPORT-SETTINGS)', () => {
+  it('are saved with the request and fill the :name segments of the path only', async () => {
+    const settings = { pathVariables: [{ key: 'id', value: '42' }, { key: 'empty', value: '' }] };
+    expect(cleanSettings({ settings })).toEqual(settings);
+    const { payload } = await prepareRequest(
+      { url: 'http://h:80/u/:id/:empty?x=:id', settings },
+      { resolve: (t) => t, folders: [], settings: {}, filePart: async () => ({}), binaryBody: async () => undefined },
+    );
+    expect(payload.url).toBe('http://h:80/u/42/:empty?x=:id');
+  });
+});

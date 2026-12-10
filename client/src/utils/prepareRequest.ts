@@ -60,12 +60,22 @@ function dropHeader(headers: Record<string, string>, name: string) {
   while ((key = headerKey(headers, name)) !== undefined) delete headers[key];
 }
 
+/** Puts the request's own values into the `:name` segments of the path; host, port and query are left alone. */
+function withPathVariables(url: string, vars: { key: string; value: string }[] | undefined): string {
+  if (!vars?.length) return url;
+  const [, origin, path, rest] = /^((?:[a-z][a-z0-9+.-]*:\/\/)?[^/?#]*)([^?#]*)([\s\S]*)$/i.exec(url)!;
+  return origin + path.replace(/\/:([a-zA-Z0-9_]+)/g, (m, name) => {
+    const value = vars.find((v) => v.key === name)?.value;
+    return value ? `/${value}` : m;
+  }) + rest;
+}
+
 export async function prepareRequest(request: PreparableRequest, ctx: PrepareContext): Promise<{ payload: Omit<TransportRequest, 'signal'>; baseUrl: string }> {
   const { resolve, mods = {} } = ctx;
   const method = mods.method || request.method || 'GET';
 
   const urlTemplate = mods.url ?? request.url ?? '';
-  let baseUrl = resolve(urlTemplate, { url: true });
+  let baseUrl = resolve(withPathVariables(urlTemplate, request.settings?.pathVariables), { url: true });
   // Saved params the URL does not carry (no "?") would otherwise never be sent.
   if (!urlTemplate.includes('?')) {
     baseUrl = buildUrlWithParams(baseUrl, (request.params || []).map((p) => ({ ...p, key: resolve(p.key), value: resolve(p.value) })));

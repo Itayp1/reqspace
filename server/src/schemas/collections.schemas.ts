@@ -97,7 +97,9 @@ export const requestSettingsSchema = z.object({
   // `generated`: hash of what the import / New SOAP request / Refresh generated (Refresh WSDL detects edits with it).
   schema: z.object({ id: z.string().max(36), operation: z.string().max(512), generated: z.object({ hash: z.string().max(64), at: z.string().max(40) }).strict().optional() }).strict().optional(),
   // Validate the response against the WSDL after every send (unset = the global setting).
-  validateResponse: z.boolean().optional()
+  validateResponse: z.boolean().optional(),
+  // Values for the `:name` segments of the URL path (Postman's url.variable).
+  pathVariables: z.array(z.object({ key: z.string(), value: z.string() }).strict()).max(100).optional()
 }).strict();
 
 const requestFieldsSchema = z.object({

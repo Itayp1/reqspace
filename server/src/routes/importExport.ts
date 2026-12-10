@@ -113,6 +113,7 @@ router.post('/collections/import',
             preRequestScript: node.preRequestScript,
             testScript: node.testScript,
             description: node.description,
+            settings: node.settings,
             createdBy: userId,
             order: requestOrder++,
           });

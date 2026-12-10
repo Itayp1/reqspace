@@ -88,6 +88,8 @@ export interface RequestSettings {
   schema?: { id: string; operation: string; generated?: { hash: string; at: string } };
   /** Validate the response against the WSDL after every send; unset = the global setting. */
   validateResponse?: boolean;
+  /** Values for the `:name` segments of the URL path; an empty one falls back to the variable of that name. */
+  pathVariables?: { key: string; value: string }[];
 }
 
 export interface ConnectionSettings {

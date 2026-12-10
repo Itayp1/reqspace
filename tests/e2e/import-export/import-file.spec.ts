@@ -118,6 +118,28 @@ test.describe('Import', () => {
     await expect(page.getByTestId('node-Imported Pets (2)')).toBeVisible(); // duplicate collection names are de-duplicated
   });
 
+  test('[EXPORT-SETTINGS] imported request settings and path variables are shown on the request', async ({ page }) => {
+    await registerUser(page, 'import_settings');
+    await openImport(page);
+    const file = {
+      info: { name: 'Settings Pets', schema: POSTMAN.info.schema },
+      item: [{
+        name: 'Get Pet',
+        protocolProfileBehavior: { followRedirects: false },
+        request: { method: 'GET', url: { raw: 'https://pets.example.test/pets/:id', variable: [{ key: 'id', value: '7' }] } },
+      }],
+    };
+    await page.getByTestId('import-file-input').setInputFiles({
+      name: 'settings.postman_collection.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)),
+    });
+    await page.getByTestId('import-submit').click();
+    await expect(page.getByTestId('node-Get Pet')).toBeVisible();
+    await treeNode(page, 'Get Pet').click();
+    await expect(page.getByTestId('path-variable-id')).toHaveValue('7');
+    await page.getByTestId('req-tab-settings').click();
+    await expect(page.getByTestId('req-setting-followRedirects')).toHaveValue('false');
+  });
+
   test('a pasted OpenAPI spec becomes a collection with a folder per tag', async ({ page }) => {
     await registerUser(page, 'import_openapi');
     await openImport(page);
