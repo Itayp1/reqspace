@@ -206,6 +206,36 @@ test('"New SOAP request…" is offered on a WSDL collection that was never expan
   await expect(page.getByTestId('context-menu-new-soap-request')).toHaveCount(0);
 });
 
+/** UX P1-4: on a phone the picker rows keep the operation name readable; the checkbox is a 24px target. */
+test('the SOAP operation picker shows full operation names at 375px', async ({ page }) => {
+  await registerUser(page, 'soapphone');
+  const op = 'GetCustomerAccountStatementHistory';
+  const wsdl = `<?xml version="1.0"?><wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:q" targetNamespace="urn:q" name="PSvc">
+  <wsdl:types><xs:schema targetNamespace="urn:q" elementFormDefault="qualified"><xs:element name="${op}Request"><xs:complexType><xs:sequence><xs:element name="n" type="xs:int"/></xs:sequence></xs:complexType></xs:element><xs:element name="${op}Response" type="xs:string"/></xs:schema></wsdl:types>
+  <wsdl:message name="In"><wsdl:part name="parameters" element="q:${op}Request"/></wsdl:message><wsdl:message name="Out"><wsdl:part name="parameters" element="q:${op}Response"/></wsdl:message>
+  <wsdl:portType name="PT"><wsdl:operation name="${op}"><wsdl:input message="q:In"/><wsdl:output message="q:Out"/></wsdl:operation></wsdl:portType>
+  <wsdl:binding name="B" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/><wsdl:operation name="${op}"><soap:operation soapAction="http://example.test/very/long/action/${op}"/><wsdl:input><soap:body use="literal"/></wsdl:input><wsdl:output><soap:body use="literal"/></wsdl:output></wsdl:operation></wsdl:binding>
+  <wsdl:service name="S"><wsdl:port name="B" binding="q:B"><soap:address location="http://example.test/q"/></wsdl:port></wsdl:service></wsdl:definitions>`;
+  const wsList = await (await page.request.get('/api/workspaces')).json();
+  const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+  expect((await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files: [{ id: 'f0', name: 's.wsdl', content: wsdl }] } })).ok()).toBeTruthy();
+  await page.reload();
+  await page.getByTestId('node-PSvc').click({ button: 'right' });
+  await page.getByTestId('context-menu-new-soap-request').click();
+  await page.setViewportSize({ width: 375, height: 812 });
+  const row = page.getByTestId('soap-op-picker').getByTestId('soap-op-row');
+  await expect(row).toHaveCount(1);
+  const name = row.getByTestId('soap-op-row-name');
+  await expect(name).toHaveText(op);
+  expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'name not cut').toBe(true);
+  const box = await row.locator('input[type=checkbox]').boundingBox();
+  expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(24);
+  expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'row does not overflow').toBe(true);
+  // Tapping the meta line toggles the row.
+  await row.locator('[id^="om-"]').click();
+  await expect(row.locator('input[type=checkbox]')).toBeChecked();
+});
+
 /** WSDL-REFRESH: "Refresh WSDL…" sits after "New SOAP request…" on a WSDL collection and its service/port folders. */
 test('"Refresh WSDL…" is in the menu of a WSDL collection and its folders, after "New SOAP request…"', async ({ page }) => {
   await registerUser(page, 'wsdlrefreshmenu');

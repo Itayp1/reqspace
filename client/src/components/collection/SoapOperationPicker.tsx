@@ -234,20 +234,21 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
                   const mid = `om-${o.key}`.replace(/[^\w-]/g, '_');
                   return (
                     <label key={o.key} data-testid="soap-op-row" data-op={o.key} onDoubleClick={() => void createRequests([o.key])}
-                      className={`grid grid-cols-[auto_1fr_auto] gap-x-2 items-center px-2 py-1.5 rounded cursor-pointer text-sm ${sel.includes(o.key) ? 'bg-primary/10' : 'hover:bg-hover'}`}>
-                      <input type="checkbox" data-key={o.key} checked={sel.includes(o.key)} onChange={(e) => toggle(o.key, e.target.checked)} aria-describedby={mid} />
-                      <span className="font-medium truncate">{o.name}</span>
-                      <span className="flex gap-1 text-2xs">
+                      className={`grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 items-center px-2 py-1.5 rounded cursor-pointer text-sm ${sel.includes(o.key) ? 'bg-primary/10' : 'hover:bg-hover'}`}>
+                      {/* A 24px target: the box itself plus the label around it (tapping the meta line toggles too). */}
+                      <input type="checkbox" data-key={o.key} checked={sel.includes(o.key)} onChange={(e) => toggle(o.key, e.target.checked)} aria-describedby={mid} className="size-6 sm:size-4 m-0" />
+                      <span data-testid="soap-op-row-name" className="font-medium break-words min-w-0">{o.name}</span>
+                      <span className="flex flex-wrap justify-end gap-1 text-2xs">
                         {o.use === 'encoded' ? <span className="px-1 rounded bg-warning-subtle text-warning" title="SOAP encoding: the body cannot be validated">rpc · encoded</span>
                           : o.style === 'rpc' ? <span className="px-1 rounded bg-hover text-text-muted">rpc</span> : null}
                         {o.oneWay && <span className="px-1 rounded bg-hover text-text-muted" title="No output message">one-way</span>}
                         {ex > 0 && <span className="px-1 rounded border border-border text-text-muted" title="Requests for this operation already there">{ex} in folder</span>}
                       </span>
-                      <span id={mid} className="col-start-2 col-span-2 flex flex-wrap gap-x-3 text-xs text-text-muted">
-                        {o.input && <span>in <span className="font-mono">{qn(o.input)}</span></span>}
-                        {o.output && <span>out <span className="font-mono">{qn(o.output)}</span></span>}
-                        {o.faults.length > 0 && <span>faults <span className="font-mono">{o.faults.join(', ')}</span></span>}
-                        <span>{g.port.soapVersion === '1.2' ? 'action' : 'SOAPAction'} <span className="font-mono">"{o.soapAction}"</span></span>
+                      <span id={mid} className="col-span-full sm:col-start-2 sm:col-span-2 flex flex-wrap gap-x-3 text-xs text-text-muted min-w-0">
+                        {o.input && <span className="min-w-0">in <span className="font-mono break-all">{qn(o.input)}</span></span>}
+                        {o.output && <span className="min-w-0">out <span className="font-mono break-all">{qn(o.output)}</span></span>}
+                        {o.faults.length > 0 && <span className="min-w-0">faults <span className="font-mono break-all">{o.faults.join(', ')}</span></span>}
+                        <span className="min-w-0">{g.port.soapVersion === '1.2' ? 'action' : 'SOAPAction'} <span className="font-mono break-all">"{o.soapAction}"</span></span>
                       </span>
                     </label>
                   );
