@@ -1,7 +1,7 @@
 import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/collections.schemas';
 import { Router, Response, NextFunction } from 'express';
-import { authenticate, AuthRequest } from '../middleware/auth';
+import { authenticate, AuthRequest, originOf } from '../middleware/auth';
 import { requireWorkspaceRole, getUserWorkspaceRole } from '../middleware/rbac';
 import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
 import { SnapshotRepository, MAX_SNAPSHOTS_PER_REQUEST } from '../repositories/SnapshotRepository';
@@ -13,7 +13,7 @@ import { SqlRequest, SqlRequestSnapshot } from '../db/sql-models';
 import type { PlannedRequest, QName, ValidationSet } from '../utils/wsdlImport';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
-import { RequestRepository } from '../repositories/RequestRepository';
+import { RequestRepository, StaleVersionError } from '../repositories/RequestRepository';
 import { UserRepository } from '../repositories/UserRepository';
 import { logAudit } from '../repositories/AuditLogRepository';
 export type UserRole = 'viewer' | 'editor' | 'owner';
@@ -407,7 +407,7 @@ router.post('/collections/:collectionId/requests', validate(schemas.createReques
   // The saved responses of the source come along only when the caller can read it.
   const snapshotSource = copySnapshotsFrom ? await readableRole(req, 'request', copySnapshotsFrom) : null;
   if (copySnapshotsFrom && !snapshotSource) return res.status(404).json({ message: 'Source request not found' });
-  const request = await RequestRepository.create({ name: name || 'New Request', method, url, params, headers, auth, body, settings, preRequestScript, testScript, description, folderId: folderId ?? null, collectionId: req.params.collectionId, order: order ?? defaultOrder, createdBy: String(req.user!._id) });
+  const request = await RequestRepository.create({ name: name || 'New Request', method, url, params, headers, auth, body, settings, preRequestScript, testScript, description, folderId: folderId ?? null, collectionId: req.params.collectionId, order: order ?? defaultOrder, createdBy: String(req.user!._id), ...createdByOrigin(req) });
   if (snapshotSource) {
     const wsId = String((req as any).resolvedWorkspaceId);
     // Like a fork: a viewer of the source gets the secrets masked.
@@ -542,7 +542,7 @@ router.post('/schemas/:id/requests', validate(schemas.createSoapRequestsSchema),
       body: { mode: 'raw', raw: op.r.body, rawLanguage: 'xml' } as any,
       settings: { schema: { id: schema.id, operation: op.key, generated: generatedMark(plannedAsRequest(op.r)) } } as any,
       createdBy: String(req.user!._id), params: [], auth: { type: 'none' } as any, preRequestScript: '', testScript: '',
-      order: await RequestRepository.countInCollection(collectionId, folderId), comments: [], description: '',
+      order: await RequestRepository.countInCollection(collectionId, folderId), comments: [], description: '', ...createdByOrigin(req),
     });
     created.push(request);
   }
@@ -698,6 +698,7 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
   const plan = preview.plan;
   const collectionId = stored.collectionId;
   const userId = String(req.user!._id);
+  const origin = originOf(req);
   const wsId = (req as any).resolvedWorkspaceId;
   const oldSet = parseSet(stored.validation);
   const oldPlanned = plannedByKey(await planFor(stored).catch(() => null));
@@ -755,7 +756,10 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
       if (req.body.requests) {
         const sent = new Map<string, string | null>(req.body.requests.map((r: { id: string; updatedAt: string | null }) => [r.id, r.updatedAt]));
         const version = (id: string) => { const d = byId.get(id)?.updatedAt; return d ? new Date(d).getTime() : null; };
-        const drift = reviewed.length !== sent.size || reviewed.some((r) => !sent.has(r.id) || version(r.id) !== (sent.get(r.id) ? new Date(sent.get(r.id)!).getTime() : null));
+        // CONFLICT-SESSION: a change made by this same user + client session is not drift.
+        const own = (id: string) => { const c = byId.get(id); return !!origin.session && c?.updatedBy === origin.userId && c?.updatedBySession === origin.session; };
+        const drift = [...sent.keys()].some((id) => !reviewed.some((r) => r.id === id) && !own(id))
+          || reviewed.some((r) => !own(r.id) && (!sent.has(r.id) || version(r.id) !== (sent.get(r.id) ? new Date(sent.get(r.id)!).getTime() : null)));
         if (drift) throw new RequestsChanged();
       }
       const folderNamed = async (name: string, parent: string | null) => {
@@ -779,7 +783,7 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
           }
           else if (opts.removed === 'obsolete') {
             const obsolete = await folderNamed('Obsolete', null);
-            if (cur.folderId !== obsolete) out.updated.push(await RequestRepository.update(cur._id, { folderId: obsolete, order: nextOrder(obsolete) }, { transaction: t }));
+            if (cur.folderId !== obsolete) out.updated.push(await RequestRepository.update(cur._id, { folderId: obsolete, order: nextOrder(obsolete) }, { silent: true, transaction: t }));
           }
           continue; // mark: "Not in WSDL" is computed from the stored set
         }
@@ -810,7 +814,7 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
             out.updated.push(await RequestRepository.update(cur._id, {
               method: 'POST', url, headers, body: { ...(cur.body ?? {}), mode: 'raw', raw: body, rawLanguage: 'xml' },
               settings: settings({ generated: generatedMark(plannedAsRequest(np, url)) }),
-            }, { transaction: t }));
+            }, { transaction: t, origin, baseVersion: cur.version ?? 0 }));
             summary.updated++;
             continue;
           }
@@ -824,7 +828,7 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
         const keyMoved = !!r.newKey && r.newKey !== link.operation;
         if (moved || keyMoved) {
           const patch = moved && !r.edited ? { generated: generatedMark({ method: cur.method, url, headers: cur.headers, body: cur.body }) } : {};
-          out.updated.push(await RequestRepository.update(cur._id, { url, settings: settings(patch) }, { transaction: t }));
+          out.updated.push(await RequestRepository.update(cur._id, { url, settings: settings(patch) }, { transaction: t, origin, baseVersion: cur.version ?? 0 }));
         }
       }
       if (opts.createNew) {
@@ -845,7 +849,7 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
     });
   } catch (e) {
     if (e instanceof RefreshConflict) return stale();
-    if (e instanceof RequestsChanged) return res.status(409).json({ code: 'REQUESTS_CHANGED', message: 'Requests of this WSDL changed since this review (edited, added or deleted by someone). Check for changes again.' });
+    if (e instanceof RequestsChanged || e instanceof StaleVersionError) return res.status(409).json({ code: 'REQUESTS_CHANGED', message: 'Requests of this WSDL changed since this review (edited, added or deleted by someone). Check for changes again.' });
     throw e;
   }
   dropPreview(previewId);
@@ -879,6 +883,9 @@ router.get('/snapshots/:id', checkPermission('collection', 'viewer', snapshotCol
 });
 
 // The same guard as PATCH / DELETE: the collection role (a collection can narrow a workspace editor to viewer).
+/** A row this user + client session creates counts as its own version (CONFLICT-SESSION). */
+function createdByOrigin(req: AuthRequest) { const o = originOf(req); return { updatedBy: o.userId, updatedBySession: o.session }; }
+
 const requestCollection = async (req: AuthRequest) => (await RequestRepository.findById(req.params.id))?.collectionId;
 class SnapshotLimit extends Error {}
 
@@ -924,7 +931,7 @@ router.delete('/snapshots/:id', checkPermission('collection', 'editor', snapshot
 });
 
 router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermission('request', 'editor'), async (req: AuthRequest, res: Response) => {
-  const { name, method, url, params, headers, auth, body, settings, preRequestScript, testScript, description, folderId, order, collectionId } = req.body;
+  const { name, method, url, params, headers, auth, body, settings, preRequestScript, testScript, description, folderId, order, collectionId, baseVersion } = req.body;
   const patch: any = {};
   for (const [k, v] of Object.entries({ name, method, url, params, headers, auth, body, settings, preRequestScript, testScript, description, folderId, order })) { if (v !== undefined) patch[k] = v; }
 
@@ -946,8 +953,15 @@ router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermissi
   }
 
   const locationOnly = Object.keys(patch).every(k => k === 'collectionId' || k === 'folderId' || k === 'order');
-  if (!locationOnly) patch.updatedBy = String(req.user!._id);
-  const request = await RequestRepository.update(req.params.id, patch, { silent: locationOnly });
+  let request;
+  try {
+    request = await RequestRepository.update(req.params.id, patch, { silent: locationOnly, origin: originOf(req), baseVersion });
+  } catch (e) {
+    if (!(e instanceof StaleVersionError)) throw e;
+    // Another user or another client session saved a newer version: the client shows the conflict dialog from `current`.
+    const updater = e.current.updatedBy ? await UserRepository.findById(e.current.updatedBy) : null;
+    return res.status(409).json({ code: 'STALE', message: 'A newer version of this request was saved elsewhere.', current: { ...e.current, updatedByName: updater?.name } });
+  }
   if (!request) return res.status(404).json({ message: 'Request not found' });
   {
     const wsId = (req as any).resolvedWorkspaceId;

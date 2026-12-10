@@ -99,6 +99,8 @@ export class SqlRequest extends Model {
   declare comments: string; // JSON
   declare createdBy: string;
   declare updatedBy: string | null;
+  declare updatedBySession: string | null;
+  declare version: number;
   declare createdAt: Date;
   declare updatedAt: Date;
 }
@@ -112,6 +114,9 @@ export class SqlEnvironment extends Model {
   declare name: string;
   declare variables: string; // JSON
   declare createdBy: string;
+  declare updatedBy: string | null;
+  declare updatedBySession: string | null;
+  declare version: number;
   declare createdAt: Date;
   declare updatedAt: Date;
 }
@@ -120,6 +125,9 @@ export class SqlGlobalEnvironment extends Model {
   declare id: string;
   declare workspaceId: string;
   declare variables: string; // JSON
+  declare updatedBy: string | null;
+  declare updatedBySession: string | null;
+  declare version: number;
   declare updatedAt: Date;
 }
 
@@ -456,6 +464,9 @@ export function initSqlModels() {
     comments: { type: DataTypes.TEXT, defaultValue: '[]' },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
     updatedBy: { type: DataTypes.STRING(36), allowNull: true },
+    // CONFLICT-SESSION (migration 035): the client session of the last content write, and the compare-and-set token.
+    updatedBySession: { type: DataTypes.STRING(64), allowNull: true },
+    version: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   }, {
     sequelize: sq, tableName: 'requests', timestamps: true,
     // A 20M-row requests table is unusable without these; the listing queries
@@ -473,12 +484,18 @@ export function initSqlModels() {
     name: { type: DataTypes.STRING(255), allowNull: false },
     variables: { type: DataTypes.TEXT, defaultValue: '[]', ...secretJsonAttribute('variables', 'variables') },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
+    updatedBy: { type: DataTypes.STRING(36), allowNull: true },
+    updatedBySession: { type: DataTypes.STRING(64), allowNull: true },
+    version: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   }, { sequelize: sq, tableName: 'environments', timestamps: true, indexes: [{ fields: ['workspaceId'] }] });
 
   SqlGlobalEnvironment.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
     workspaceId: { type: DataTypes.STRING(36), allowNull: false, unique: true },
     variables: { type: DataTypes.TEXT, defaultValue: '[]', ...secretJsonAttribute('variables', 'variables') },
+    updatedBy: { type: DataTypes.STRING(36), allowNull: true },
+    updatedBySession: { type: DataTypes.STRING(64), allowNull: true },
+    version: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   }, { sequelize: sq, tableName: 'global_environments', timestamps: false, updatedAt: 'updatedAt', createdAt: false });
 
   SqlHistory.init({

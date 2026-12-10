@@ -33,7 +33,7 @@ import { UserRepository } from '../repositories/UserRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
-import { RequestRepository } from '../repositories/RequestRepository';
+import { RequestRepository, StaleVersionError } from '../repositories/RequestRepository';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { HistoryRepository } from '../repositories/HistoryRepository';
 import { AuditLogRepository } from '../repositories/AuditLogRepository';
@@ -704,10 +704,66 @@ describe('RequestRepository (SQL)', () => {
 
   it('updates request body', async () => {
     const body = { mode: 'raw', raw: '{"name":"Alice"}', rawLanguage: 'json' };
-    const r = await RequestRepository.update(reqId, { body, method: 'POST' });
+    const r = await RequestRepository.update(reqId, { body, method: 'POST' }, { origin: null });
     expect(r!.method).toBe('POST');
     expect(r!.body.mode).toBe('raw');
     expect(r!.body.rawLanguage).toBe('json');
+  });
+
+  // CONFLICT-SESSION: every content write stamps its origin (user + client session) and bumps `version`; a save that
+  // names a base version is a compare-and-set that only an own-session newer version may skip.
+  describe('origin stamp and version compare-and-set', () => {
+    const me = { userId: uuidv4(), session: 'sess-mine-0123456789ab' };
+    const mine2 = { userId: me.userId, session: 'sess-other-device-0123' };
+    const mate = { userId: uuidv4(), session: 'sess-mate-0123456789ab' };
+    const casCol = uuidv4();
+    const fresh = async () => (await RequestRepository.create({ collectionId: casCol, name: 'CAS', createdBy: userId, url: 'u0' })).id;
+
+    it('stamps updatedBy / updatedBySession and bumps version; origin null clears them; silent leaves all as they are', async () => {
+      const id = await fresh();
+      expect((await RequestRepository.findById(id))!.version).toBe(0);
+      let r = await RequestRepository.update(id, { url: 'u1' }, { origin: me });
+      expect(r).toMatchObject({ url: 'u1', version: 1, updatedBy: me.userId, updatedBySession: me.session });
+      r = await RequestRepository.update(id, { order: 3 }, { silent: true });
+      expect(r).toMatchObject({ order: 3, version: 1, updatedBy: me.userId, updatedBySession: me.session });
+      r = await RequestRepository.update(id, { url: 'u2' }, { origin: null });
+      expect(r).toMatchObject({ url: 'u2', version: 2, updatedBy: null, updatedBySession: null });
+      // findJsonByCollections carries the same fields
+      const listed = JSON.parse(await RequestRepository.findJsonByCollections([casCol])).find((x: any) => x._id === id);
+      expect(listed).toMatchObject({ version: 2, updatedBy: null, updatedBySession: null });
+    });
+
+    it('a stale base version from another user or another session of mine is refused with the current row; nothing changes', async () => {
+      const id = await fresh();
+      await RequestRepository.update(id, { url: 'mate' }, { origin: mate, baseVersion: 0 });
+      await expect(RequestRepository.update(id, { url: 'mine' }, { origin: me, baseVersion: 0 })).rejects.toMatchObject({ current: { url: 'mate', version: 1 } });
+      await RequestRepository.update(id, { url: 'device2' }, { origin: mine2, baseVersion: 1 });
+      await expect(RequestRepository.update(id, { url: 'mine' }, { origin: me, baseVersion: 1 })).rejects.toBeInstanceOf(StaleVersionError);
+      expect((await RequestRepository.findById(id))!.url).toBe('device2');
+    });
+
+    it('a newer version saved by the same session passes; a row with no session (old client / system) is foreign', async () => {
+      const id = await fresh();
+      await RequestRepository.update(id, { url: 'a' }, { origin: me, baseVersion: 0 });
+      await RequestRepository.update(id, { url: 'b' }, { origin: me, baseVersion: 0 }); // own session: last write wins
+      expect((await RequestRepository.findById(id))).toMatchObject({ url: 'b', version: 2 });
+      await RequestRepository.update(id, { url: 'old-client' }, { origin: { userId: me.userId, session: null }, baseVersion: 2 });
+      await expect(RequestRepository.update(id, { url: 'c' }, { origin: me, baseVersion: 2 })).rejects.toBeInstanceOf(StaleVersionError);
+    });
+
+    it('two saves in the same second are still told apart by version', async () => {
+      const id = await fresh();
+      const at = new Date('2026-01-01T00:00:00Z');
+      jest.useFakeTimers({ now: at, doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask'] });
+      try {
+        await RequestRepository.update(id, { url: 'mate' }, { origin: mate, baseVersion: 0 });
+        await expect(RequestRepository.update(id, { url: 'mine' }, { origin: me, baseVersion: 0 })).rejects.toBeInstanceOf(StaleVersionError);
+      } finally { jest.useRealTimers(); }
+    });
+
+    it('a missing row is null, not a conflict', async () => {
+      expect(await RequestRepository.update(uuidv4(), { url: 'x' }, { origin: me, baseVersion: 0 })).toBeNull();
+    });
   });
 
   it('finds requests by collection', async () => {
@@ -1503,5 +1559,33 @@ describe('WSDL refresh matching', () => {
     const onlyB = await imp(W({ ops: [['Get', 'B']] }));
     const b = run(o, onlyB, reqs);
     expect(b.r.map((x) => [x.id, x.status, inputOf(onlyB, x.newKey)])).toEqual([['rA', 'removed', null], ['rB', 'same', 'B']]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CONFLICT-SESSION: migration 035 (version + origin columns)
+// ─────────────────────────────────────────────────────────────────────────────
+describe('migration 035 client session', () => {
+  it('adds version / updatedBy / updatedBySession to tables that lack them, is idempotent, and down() keeps SQLite tables intact', async () => {
+    const db = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
+    const qi = db.getQueryInterface();
+    const { DataTypes } = require('sequelize');
+    const id = { type: DataTypes.STRING(36), primaryKey: true };
+    await qi.createTable('requests', { id, name: DataTypes.STRING, updatedBy: DataTypes.STRING(36) });
+    await qi.addIndex('requests', ['name'], { name: 'idx_requests_name_probe' });
+    await qi.createTable('environments', { id, name: DataTypes.STRING });
+    await qi.createTable('global_environments', { id, workspaceId: DataTypes.STRING(36) });
+    await qi.bulkInsert('requests', [{ id: 'r1', name: 'old' }]);
+    const mig = require('../db/migrations/035-client-session');
+    await mig.up({ context: qi });
+    await mig.up({ context: qi });
+    for (const t of ['requests', 'environments', 'global_environments']) {
+      expect(Object.keys(await qi.describeTable(t))).toEqual(expect.arrayContaining(['version', 'updatedBy', 'updatedBySession']));
+    }
+    const [rows] = await db.query("SELECT version FROM requests WHERE id = 'r1'");
+    expect((rows as any[])[0].version).toBe(0);
+    await mig.down({ context: qi });
+    expect(((await qi.showIndex('requests')) as any[]).map((i) => i.name)).toContain('idx_requests_name_probe');
+    await db.close();
   });
 });

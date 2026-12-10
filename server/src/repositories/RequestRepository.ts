@@ -1,5 +1,6 @@
 import type { Transaction } from 'sequelize';
 import { SqlRequest, SqlRequestSnapshot } from '../db/sql-models';
+import { getSequelize } from '../db/sequelize';
 import { v4 as uuidv4 } from 'uuid';
 import { openRowSecrets } from '../utils/fieldSecrets';
 import { escapeLike, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
@@ -23,7 +24,9 @@ export interface IRequestRecord {
   comments: any[];
   createdBy: string;
   updatedBy?: string | null;
+  updatedBySession?: string | null;
   updatedByName?: string;
+  version?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -46,9 +49,19 @@ function sqlToRecord(r: SqlRequest): IRequestRecord {
     comments: typeof r.comments === 'string' ? JSON.parse(r.comments) : (r.comments || []),
     createdBy: r.createdBy,
     updatedBy: r.updatedBy ?? null,
+    updatedBySession: r.updatedBySession ?? null,
+    version: r.version ?? 0,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };
+}
+
+/** Who wrote a version: the authenticated user and the client session (browser profile / Electron app); null = system. */
+export type Origin = { userId: string; session: string | null };
+type UpdateOpts = { transaction?: Transaction } & ({ silent: true } | { silent?: boolean; origin: Origin | null; baseVersion?: number });
+/** A save named a base version, the stored one is newer and was not written by the same user + session. */
+export class StaleVersionError extends Error {
+  constructor(public current: IRequestRecord) { super('STALE'); }
 }
 
 export const RequestRepository = {
@@ -111,6 +124,7 @@ export const RequestRepository = {
         + ',"params":' + json(r.params, []) + ',"headers":' + json(r.headers, []) + ',"auth":' + json(r.auth, { type: 'none' }) + ',"body":' + json(r.body, { mode: 'none' }) + ',"settings":' + json(r.settings, {})
         + ',"preRequestScript":' + str(r.preRequestScript) + ',"testScript":' + str(r.testScript) + ',"description":' + str(r.description) + ',"order":' + str(r.order)
         + ',"comments":' + json(r.comments, []) + ',"createdBy":' + str(r.createdBy) + ',"updatedBy":' + str(r.updatedBy ?? null)
+        + ',"updatedBySession":' + str(r.updatedBySession ?? null) + ',"version":' + str(r.version ?? 0)
         + ',"createdAt":' + iso(r.createdAt) + ',"updatedAt":' + iso(r.updatedAt) + '}';
     });
     return '[' + parts.join(',') + ']';
@@ -135,7 +149,7 @@ export const RequestRepository = {
 
   // `silent` leaves updatedAt alone: a pure move isn't a content change, and bumping it
   // makes the owner's own open tab look conflicted with the server.
-  async update(id: string, data: Partial<IRequestRecord>, opts?: { silent?: boolean; transaction?: Transaction }): Promise<IRequestRecord | null> {
+  async update(id: string, data: Partial<IRequestRecord>, opts: UpdateOpts): Promise<IRequestRecord | null> {
     const transaction = opts?.transaction;
     const patch: any = { ...data };
     if (data.params !== undefined) patch.params = JSON.stringify(data.params);
@@ -144,7 +158,27 @@ export const RequestRepository = {
     if (data.body !== undefined) patch.body = JSON.stringify(data.body);
     if (data.settings !== undefined) patch.settings = JSON.stringify(data.settings);
     if (data.comments !== undefined) patch.comments = JSON.stringify(data.comments);
-    await SqlRequest.update(patch, { where: { id }, silent: opts?.silent, transaction });
+    delete patch.version; delete patch.updatedBy; delete patch.updatedBySession;
+    const where: any = { id };
+    if (!opts?.silent && opts && 'origin' in opts) {
+      // A content write: stamp who wrote it and bump the version, in the same UPDATE.
+      const origin = opts.origin;
+      patch.updatedBy = origin?.userId ?? null;
+      patch.updatedBySession = origin?.session ?? null;
+      patch.version = getSequelize().literal('version + 1');
+      if (opts.baseVersion !== undefined) {
+        // Compare-and-set: the version the client edited, or a newer one written by this same user + session.
+        // A NULL session (old client, system write) never matches, so it stays foreign.
+        const { Op } = await import('sequelize');
+        where[Op.or] = [{ version: opts.baseVersion }, ...(origin?.session ? [{ updatedBy: origin.userId, updatedBySession: origin.session }] : [])];
+      }
+    }
+    const [count] = await SqlRequest.update(patch, { where, silent: opts?.silent, transaction });
+    if (!count) {
+      const current = await this.findById(id, transaction);
+      if (current && opts && !opts.silent && 'baseVersion' in opts && opts.baseVersion !== undefined) throw new StaleVersionError(current);
+      return current;
+    }
     // Snapshots follow their request to another collection.
     if (data.collectionId !== undefined) await SqlRequestSnapshot.update({ collectionId: data.collectionId }, { where: { requestId: id }, transaction });
     return this.findById(id, transaction);
