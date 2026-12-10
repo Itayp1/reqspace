@@ -992,10 +992,10 @@ const TreeFilterInput = ({ onChange }: { onChange: (debounced: string) => void }
         aria-label="Filter requests"
         value={value}
         onChange={e => setValue(e.target.value)}
-        className="flex-1 bg-transparent text-xs text-text placeholder-text-muted outline-none py-1 max-sm:py-2.5 pointer-coarse:py-2.5"
+        className="flex-1 min-w-0 w-0 bg-transparent text-xs text-text placeholder-text-muted outline-none py-1 max-sm:py-2.5 pointer-coarse:py-2.5"
       />
       {value && (
-        <button onClick={() => setValue('')} aria-label="Clear filter" className="text-text-muted hover:text-text pointer-coarse:p-2">
+        <button onClick={() => setValue('')} aria-label="Clear filter" className="shrink-0 text-text-muted hover:text-text pointer-coarse:p-2">
           <X size={12} aria-hidden="true" />
         </button>
       )}

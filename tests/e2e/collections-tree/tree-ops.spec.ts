@@ -107,6 +107,12 @@ test.describe('Tree operations', () => {
     await expect(page.getByTestId('node-Filter Two')).toHaveCount(0);
     await page.getByPlaceholder('Filter requests...').fill('no-such-thing');
     await expect(page.getByText('No results for "no-such-thing"')).toBeVisible();
+    // UI-FILTER-OVERFLOW: the input shrinks, so the clear button never leaves the filter row.
+    const input = page.getByPlaceholder('Filter requests...');
+    await expect(input).toHaveCSS('min-width', '0px');
+    const row = (await input.locator('xpath=..').boundingBox())!;
+    const clear = (await page.getByRole('button', { name: 'Clear filter' }).boundingBox())!;
+    expect(clear.x + clear.width).toBeLessThanOrEqual(row.x + row.width + 0.5);
   });
 
   test('a folder dragged onto another folder moves there and stays after a reload', async ({ page }) => {
