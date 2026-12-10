@@ -1,6 +1,6 @@
 {
   "name": "reqspace",
-  "version": "1.10.32",
+  "version": "1.11.0",
   "description": "reqSpace Desktop App",
   "main": "main.js",
   "scripts": {
