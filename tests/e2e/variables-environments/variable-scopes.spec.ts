@@ -328,13 +328,32 @@ test('right-click on a variable shows its source scope and edits it in that scop
   await page.keyboard.type('Q');
   await expect(popInput).toHaveValue('env-hostQ');
   await expect(url).toHaveValue('{{host}}');
+  // [VAR-POPOVER-KEYS] Tab stays inside the dialog: input → Close → Save → input.
+  const closeBtn = pop.getByRole('button', { name: 'Close' });
+  await page.keyboard.press('Tab');
+  await expect(closeBtn).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('variable-popover-save')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(popInput).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByTestId('variable-popover-save')).toBeFocused();
+  // Escape, Close and Save give focus back to the field that opened the popover.
   await page.keyboard.press('Escape');
   await expect(pop).toHaveCount(0);
+  await expect(url).toBeFocused();
+  await url.click({ button: 'right', position: { x: 20, y: 10 } });
+  await expect(popInput).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter'); // Close
+  await expect(pop).toHaveCount(0);
+  await expect(url).toBeFocused();
   await url.click({ button: 'right', position: { x: 20, y: 10 } });
   await expect(popInput).toBeFocused();
   await page.getByTestId('variable-popover-input').fill('edited-host');
   await page.getByTestId('variable-popover-save').click();
   await expect(pop).toHaveCount(0); // closes once the save has answered
+  await expect(url).toBeFocused();
 
   const saved = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
   const staging = saved.find((e: any) => e._id === env._id);

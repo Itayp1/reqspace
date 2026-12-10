@@ -48,6 +48,19 @@ export function VariablePopover({ name, canWrite, anchor, onClose }: { name: str
   const [value, setValue] = useState(winner?.value ?? '');
   const [busy, setBusy] = useState(false);
   const { ref, style } = useFloating(anchor, [name]);
+  // The field that opened the popover (read before autoFocus moves focus): Escape, Close and Save give focus back to it.
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  const close = () => { onClose(); opener?.focus(); };
+  // The popover sits at the end of <body>, so Tab is kept inside it (input → … → Close → Save → input).
+  const trapTab = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab' || !ref.current) return;
+    const items = Array.from(ref.current.querySelectorAll<HTMLElement>('input, select, button:not(:disabled)'));
+    if (!items.length) return;
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    const next = e.shiftKey ? (i <= 0 ? items.length - 1 : i - 1) : (i === -1 || i === items.length - 1 ? 0 : i + 1);
+    e.preventDefault();
+    items[next].focus();
+  };
 
   useEffect(() => {
     const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
@@ -60,7 +73,7 @@ export function VariablePopover({ name, canWrite, anchor, onClose }: { name: str
     try {
       await saveVariable(scope, name, value);
       useToastStore.getState().addToast('success', `${name} saved in ${LABEL[scope]}`);
-      onClose();
+      close();
     } catch (e) {
       useToastStore.getState().addToast('error', apiErrorMessage(e, `Couldn't save ${name}`));
       setBusy(false);
@@ -70,7 +83,7 @@ export function VariablePopover({ name, canWrite, anchor, onClose }: { name: str
   const canEdit = writable(scope);
   return createPortal(
     <div ref={ref} data-testid="variable-popover" role="dialog" aria-label={`Variable ${name}`} style={style}
-      onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } }}
+      onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } else trapTab(e); }}
       className="z-[9999] w-72 bg-background text-text border border-border rounded-lg shadow-2xl p-3 text-xs flex flex-col gap-2">
       <div className="font-mono font-semibold break-all">{name}</div>
       <div data-testid="variable-popover-source" className="text-text-muted">
@@ -97,7 +110,7 @@ export function VariablePopover({ name, canWrite, anchor, onClose }: { name: str
         </div>
       )}
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={onClose} className="px-2 py-1 rounded hover:bg-hover">Close</button>
+        <button type="button" onClick={close} className="px-2 py-1 rounded hover:bg-hover">Close</button>
         <button type="button" data-testid="variable-popover-save" onClick={save} disabled={busy || !canEdit}
           className="px-2 py-1 rounded bg-primary-strong text-white disabled:opacity-60">Save</button>
       </div>
