@@ -3,7 +3,7 @@ import { ModalOverlay } from '../common/ModalOverlay';
 import { useEscape } from '../../hooks/useEscape';
 import { X, Play, CheckCircle, XCircle, Loader2 } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
-import { resolveAllVariables } from '../../utils/variables';
+import { resolveAllVariables, variableLookup } from '../../utils/variables';
 import { applyRequestAuth, folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
 import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
@@ -184,7 +184,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       { label: 'Collection', fields: pick(collection, 'auth', 'preRequestScript', 'testScript') },
       ...folders.map(f => ({ label: `Folder ${f.name}`, fields: pick(f, 'auth', 'preRequestScript', 'testScript') })),
       ...runnable.map(r => ({ label: r.name, fields: pick(r, 'url', 'params', 'headers', 'auth', 'body', 'preRequestScript', 'testScript') })),
-    ], keys);
+    ], keys, variableLookup(collectionId));
     if (found.length) setMissing(found); else startRun();
   };
 

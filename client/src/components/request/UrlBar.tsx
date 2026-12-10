@@ -6,6 +6,8 @@ import { saveShortcutClaimed } from '../../hooks/useSaveShortcut';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
+import { useConflictBanner, savedByLabel, serverFields } from '../../store/conflictStore';
+import { confirmDiscardEdits } from '../../utils/dialog';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
 import { revealState } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
@@ -20,11 +22,11 @@ import { LoadTestModal } from './LoadTestModal';
 import { CodeGenModal } from './CodeGenModal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { CookieManagerModal } from '../common/CookieManagerModal';
-import type { KeyValueItem, ActiveRequest } from '../../store/requestStore';
+import type { KeyValueItem } from '../../store/requestStore';
 
 import { fileToBase64 } from '../../utils/fileToBase64';
 import { parseUrlParams } from '../../utils/urlParams';
-import { resolveAllVariables } from '../../utils/variables';
+import { resolveAllVariables, variableLookup } from '../../utils/variables';
 import { applyRequestAuth, folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
 import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
 import { stripJsonComments } from '../../utils/jsonComments';
@@ -176,7 +178,7 @@ export function UrlBar() {
     document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
   }, [isMoreMenuOpen]);
-  const [confirmConfig, setConfirmConfig] = useState<{ isOpen: boolean; title: string; message: string; confirmLabel: string; details?: React.ReactNode; onConfirm: () => void; onCancel: () => void }>({ isOpen: false, title: '', message: '', confirmLabel: '', onConfirm: () => {}, onCancel: () => {} });
+  const [confirmConfig, setConfirmConfig] = useState<{ isOpen: boolean; title: string; message: string; confirmLabel: string; details?: React.ReactNode; extraAction?: { label: string; onClick: () => void }; onConfirm: () => void; onCancel: () => void }>({ isOpen: false, title: '', message: '', confirmLabel: '', onConfirm: () => {}, onCancel: () => {} });
   const [isLoadTestModalOpen, setIsLoadTestModalOpen] = useState(false);
   const [isCodeGenOpen, setIsCodeGenOpen] = useState(false);
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
@@ -252,6 +254,7 @@ export function UrlBar() {
     const found = findMissingVariables(
       [...scripts, { label: r.name || 'Request', fields: { url: r.url, params: r.params, headers: r.headers, auth: r.auth, body: r.body, preRequestScript: r.preRequestScript, testScript: r.testScript } }],
       keys,
+      variableLookup(activeRequest.collectionId),
     ).filter(m => !IGNORED_MISSING.has(m.name));
     if (found.length) setMissing(found); else doSend();
   };
@@ -643,12 +646,6 @@ export function UrlBar() {
   // say so, or the user walks away believing the change is stored.
   // Applies to the tab that was saved, which is not necessarily the active one
   // by the time the server answers.
-  const applyToTab = (tabId: string | undefined, updates: Partial<ActiveRequest>) => {
-    if (!tabId) return;
-    const st = useRequestStore.getState();
-    st.updateTab(tabId, updates);
-    if (st.activeTabId === tabId) st.updateActiveRequest(updates);
-  };
   const markTabDirty = (tabId?: string) => {
     if (!tabId) return;
     const st = useRequestStore.getState();
@@ -694,8 +691,17 @@ export function UrlBar() {
           if (activeRequest._id) db.requests.update(activeRequest._id, { ...activeRequest });
         });
 
-        // Instant UI update
-        markSaved();
+        // Instant UI update; the last-saved reference moves only once the server has the save.
+        markSaved(true);
+        const savedSnapshot = activeRequest;
+        const confirmSaved = (r: any) => {
+          if (savingTabId) useRequestStore.getState().confirmSaved(savingTabId, savedSnapshot, {
+            updatedAt: r.updatedAt, version: r.version, updatedBy: r.updatedBy ?? null, updatedBySession: r.updatedBySession ?? null, isConflicted: false,
+          });
+          import('../../db').then(({ db }) => {
+            if (activeRequest._id) db.requests.update(activeRequest._id, { updatedAt: r.updatedAt, version: r.version });
+          });
+        };
 
         // The server's update schema is `.strict()` and only accepts these
         // request fields — sending the whole tab object (tabId, isDirty,
@@ -705,44 +711,57 @@ export function UrlBar() {
           ...toRequestPayload(activeRequest),
           folderId: activeRequest.folderId ?? null,
         };
+        // CONFLICT-SESSION: the server saves only if the stored version is the one this tab edited, or a newer one this
+        // same client session wrote; otherwise it answers 409 STALE with the current version (no GET before the save).
+        const put = (baseVersion?: number) =>
+          api.put(`/requests/${activeRequest._id}`, typeof baseVersion === 'number' ? { ...updatePayload, baseVersion } : updatePayload);
 
-        // 2. Background server sync
-        const { data: remoteReq } = await api.get(`/requests/${activeRequest._id}`);
-        if (remoteReq.updatedAt && activeRequest.updatedAt && new Date(remoteReq.updatedAt).getTime() > new Date(activeRequest.updatedAt).getTime()) {
-          if (isAutoSave) return; // Silent abort for auto-save conflict
+        let res;
+        try {
+          res = await put(activeRequest.version);
+        } catch (err: any) {
+          const remoteReq = err?.response?.status === 409 && err.response.data?.code === 'STALE' ? err.response.data.current : null;
+          if (!remoteReq) throw err;
+          if (isAutoSave) { markTabDirty(savingTabId); return; } // Silent abort for auto-save conflict
+          const who = savedByLabel(remoteReq, useAuthStore.getState().user?.id);
+          // Cancel: the tab stays marked and its banner offers the server version later.
+          const keepConflict = () => {
+            updateActiveRequest({ isConflicted: true, isDirty: true }); // revert isDirty so user can decide
+            if (savingTabId) useConflictBanner.getState().put(savingTabId, { by: who, server: remoteReq });
+          };
 
           setConfirmConfig({
             isOpen: true,
             title: 'Conflict Detected',
             details: conflictDiff(remoteReq, updatePayload),
-            message: `A newer version of this request exists on the server${remoteReq.updatedByName ? `, updated by ${remoteReq.updatedByName}` : ''} (last saved ${new Date(remoteReq.updatedAt).toLocaleString()}). Do you want to overwrite it?`,
+            message: `A newer version of this request exists on the server, updated by ${who} (last saved ${new Date(remoteReq.updatedAt).toLocaleString()}). Do you want to overwrite it?`,
             confirmLabel: 'Overwrite',
+            // CONFLICT-UX: or take the server version, after a confirm that the unsaved edits are discarded.
+            extraAction: { label: 'Load server version', onClick: async () => {
+              setConfirmConfig((c: any) => ({ ...c, isOpen: false }));
+              if (!(await confirmDiscardEdits())) { keepConflict(); return; }
+              if (savingTabId) useRequestStore.getState().takeServerVersion(savingTabId, serverFields(remoteReq));
+              if (savingTabId) useConflictBanner.getState().drop(savingTabId);
+            } },
             onConfirm: async () => {
               setConfirmConfig((c: any) => ({ ...c, isOpen: false }));
               try {
-                const res = await api.put(`/requests/${activeRequest._id}`, updatePayload);
-                applyToTab(savingTabId, { updatedAt: res.data.updatedAt, isConflicted: false, isDirty: false });
-                import('../../db').then(({ db }) => {
-                  if (activeRequest._id) db.requests.update(activeRequest._id, { updatedAt: res.data.updatedAt });
-                });
-              } catch (err) {
-                reportSaveFailure(err, savingTabId);
+                confirmSaved((await put(remoteReq.version)).data);
+                // Undo must not step back past the version this overwrote.
+                if (savingTabId) useRequestStore.getState().clearHistory(savingTabId);
+              } catch (e) {
+                reportSaveFailure(e, savingTabId);
               }
             },
             onCancel: () => {
               setConfirmConfig((c: any) => ({ ...c, isOpen: false }));
-              updateActiveRequest({ isConflicted: true, isDirty: true }); // revert isDirty so user can decide
+              keepConflict();
             }
           });
           return;
         }
-        
-        const res = await api.put(`/requests/${activeRequest._id}`, updatePayload);
-        applyToTab(savingTabId, { updatedAt: res.data.updatedAt, isConflicted: false, isDirty: false });
+        confirmSaved(res.data);
         if (!isAutoSave) useToastStore.getState().addToast('success', 'Request saved');
-        import('../../db').then(({ db }) => {
-          if (activeRequest._id) db.requests.update(activeRequest._id, { updatedAt: res.data.updatedAt });
-        });
       } catch (err) {
         if (!isAutoSave) reportSaveFailure(err, savingTabId);
         else markTabDirty(savingTabId);
@@ -1079,6 +1098,7 @@ export function UrlBar() {
           title={confirmConfig.title}
           message={confirmConfig.message}
           confirmLabel={confirmConfig.confirmLabel}
+          extraAction={confirmConfig.extraAction}
           onConfirm={confirmConfig.onConfirm}
           onCancel={confirmConfig.onCancel}
         >

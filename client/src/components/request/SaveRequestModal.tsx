@@ -155,6 +155,9 @@ export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
         preRequestScript: activeRequest.preRequestScript,
         testScript: activeRequest.testScript,
         updatedAt: savedRequest.updatedAt,
+        version: savedRequest.version,
+        updatedBy: savedRequest.updatedBy ?? null,
+        updatedBySession: savedRequest.updatedBySession ?? null,
       });
       
       applyRequestUpserted(savedRequest);

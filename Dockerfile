@@ -41,6 +41,8 @@ ENV PORT=3005
 COPY --from=builder /app/server/package.json ./server/package.json
 COPY --from=builder /app/server/node_modules ./server/node_modules
 COPY --from=builder /app/server/dist ./server/dist
+# The agent skill template served by /api/auth/agent-skill.zip
+COPY --from=builder /app/server/assets ./server/assets
 COPY --from=builder /app/client/dist ./client/dist
 COPY --from=builder /app/reqspace-transport.zip ./reqspace-transport.zip
 # Source folder: the .crx is rebuilt per request with the downloading site's origin as its default allowed origin.

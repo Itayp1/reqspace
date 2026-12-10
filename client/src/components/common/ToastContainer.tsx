@@ -25,6 +25,7 @@ export const ToastContainer: React.FC = () => {
           className={`flex items-center justify-between gap-3 min-w-[min(300px,100%)] max-w-md p-3 rounded-lg shadow-lg bg-surface text-text border border-border border-l-4 ${
             toast.type === 'error' ? 'border-l-red-600' :
             toast.type === 'success' ? 'border-l-green-600' :
+            toast.type === 'warning' ? 'border-l-amber-500' :
             'border-l-blue-600'
           }`}
         >

@@ -68,6 +68,8 @@ export const updateSettingsSchema = z.object({
   sendCookies: z.boolean().optional(),
   // Validate responses of WSDL-linked requests after every send (a request can override it).
   validateResponses: z.boolean().optional(),
+  // Most request tabs open at once; opening one more asks which to close (TABS-LIMIT).
+  maxOpenTabs: z.number().int().min(5).max(50).optional(),
   shortcuts: z.record(z.string(), z.string().max(64)).optional(),
   // Sidebar collection order per workspace id.
   collectionSort: z.record(z.string().max(36), z.enum(['manual', 'created', 'updated', 'name'])).optional(),
@@ -82,8 +84,18 @@ export const addCertificateSchema = z.object({
   passphrase: z.string().optional()
 }).strict();
 
+// null or 'never' = a token that does not expire (90 is kept for API clients; the UI offers never/1/7/30)
+const tokenDays = z.union([z.literal(1), z.literal(7), z.literal(30), z.literal(90), z.null(), z.literal('never')])
+  .transform(v => (v === 'never' ? null : v));
+
 export const createAccessTokenSchema = z.object({
   name: z.string().trim().min(1).max(100),
-  expiresInDays: z.union([z.literal(7), z.literal(30), z.literal(90)]),
+  expiresInDays: tokenDays,
+  currentPassword: z.string().max(200).optional(),
+});
+
+/** Omitting expiresInDays keeps the old token's duration. */
+export const rotateAccessTokenSchema = z.object({
+  expiresInDays: tokenDays.optional(),
   currentPassword: z.string().max(200).optional(),
 });

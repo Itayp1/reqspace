@@ -1,16 +1,17 @@
-import { useId, useEffect, useState } from 'react';
+import { useId, useEffect, useRef, useState } from 'react';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import type { RequestBody } from '../../store/requestStore';
 import { KeyValueEditor } from './KeyValueEditor';
 import Editor from '../common/LazyEditor';
-import { Wand2, FileCheck2, FileCode, Loader2, CircleCheck, CircleX, TriangleAlert, Info } from 'lucide-react';
+import { Wand2, FileCheck2, FileCode, Loader2, CircleCheck, CircleX, TriangleAlert, Info, Braces } from 'lucide-react';
+import { objectToJson, detectState, conversionSummary, bodyIndent, type DetectState } from '../../utils/objectToJson';
 import { useMonacoTheme } from '../../utils/useMonacoTheme';
 import { stripJsonComments } from '../../utils/jsonComments';
 import { useToastStore } from '../../store/toastStore';
 import { setupVariableCompletion } from '../../utils/monacoVariables';
 import { useSettingsStore } from '../../store/settingsStore';
-import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
+import { formatShortcut, matchesShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { ValidationPanel } from './ValidationPanel';
 import { useValidationStore, chipOf } from '../../validation/store';
 import { runValidation } from '../../validation/run';
@@ -72,9 +73,84 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
   }, [tabId, stale, vTab?.result, mounted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const controlled = onChange !== undefined;
+  const body: RequestBody = (controlled ? value : activeRequest?.body) || { mode: 'none' };
+
+  // Convert object to JSON (OBJ-TO-JSON, docs/plans/object-to-json-spec.md): the button shows only while
+  // detection finds a JS object literal in a raw JSON body; the shortcut and the editor menu work at any time.
+  const rawJson = body.mode === 'raw' && (body.rawLanguage === 'json' || !body.rawLanguage);
+  const edRef = useRef<any>(null);
+  const monRef = useRef<any>(null);
+  const rawJsonKey = useRef<any>(null);
+  const [o2j, setO2j] = useState<DetectState>('empty');
+  const o2jBinding = useSettingsStore((s) => s.settings.shortcuts?.objectToJson) || DEFAULT_SHORTCUTS.objectToJson;
+  const detectKey = `${tabId}|${body.mode}|${body.rawLanguage ?? ''}|${rawJson}`;
+  const lastDetectKey = useRef('');
+  useEffect(() => {
+    const run = () => setO2j(rawJson ? detectState(body.raw || '') : 'empty');
+    // A tab, body type or format change is checked at once; typing 300 ms after the last change.
+    if (lastDetectKey.current !== detectKey) { lastDetectKey.current = detectKey; run(); return; }
+    const t = setTimeout(run, 300);
+    return () => clearTimeout(t);
+  }, [body.raw, detectKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { rawJsonKey.current?.set(rawJson); }, [rawJson, mounted]);
+
+  const convertToJson = (source: 'button' | 'shortcut' | 'menu') => {
+    const ed = edRef.current, mon = monRef.current, model = ed?.getModel?.();
+    if (!ed || !mon || !model || !rawJson || ed.getOption(mon.editor.EditorOption.readOnly)) return;
+    const text: string = model.getValue();
+    if (!text.trim()) return;
+    const r = objectToJson(text, bodyIndent(text));
+    const toast = useToastStore.getState().addToast;
+    if (!r.ok) {
+      // The body is untouched and the button stays; the marker goes with the next edit.
+      const { line, col, msg } = r.error;
+      const word = model.getWordAtPosition({ lineNumber: line, column: col });
+      mon.editor.setModelMarkers(model, 'objectToJson', [{
+        severity: mon.MarkerSeverity.Error, message: msg, source: 'Convert object to JSON',
+        startLineNumber: line, startColumn: col, endLineNumber: line, endColumn: word && word.startColumn === col ? word.endColumn : col + 1,
+      }]);
+      ed.revealLineInCenter(line);
+      ed.setPosition({ lineNumber: line, column: col });
+      ed.focus();
+      toast('error', `Cannot convert to JSON - line ${line}, column ${col}: ${msg}`);
+      return;
+    }
+    if (!r.nonJson && !r.stats.comments) {
+      if (source !== 'button') toast('info', 'The body is already valid JSON - nothing to convert');
+      return;
+    }
+    // LF line endings like Beautify (a CRLF model would turn the inserted \n into \r\n).
+    model.setEOL(mon.editor.EndOfLineSequence.LF);
+    // One undo step (setValue or a store-only update would clear the undo stack).
+    ed.pushUndoStop();
+    ed.executeEdits('objectToJson', [{ range: model.getFullModelRange(), text: r.text }]);
+    ed.pushUndoStop();
+    ed.setPosition({ lineNumber: 1, column: 1 });
+    ed.setScrollTop(0);
+    ed.focus();
+    setO2j('json'); // the button goes in the same frame as the new text
+    const undo = { label: 'Undo', run: () => { ed.focus(); ed.trigger('objectToJson', 'undo', null); } };
+    const check = [r.stats.undef && `${r.stats.undef} undefined removed`, r.stats.nan && `${r.stats.nan} NaN/Infinity changed to null`].filter(Boolean);
+    if (check.length) toast('warning', `Converted to JSON. Check: ${check.join(', ')}`, undo);
+    else toast('success', `Converted to JSON - ${conversionSummary(r.stats) || 'formatted'}`, undo);
+  };
+  const convertRef = useRef(convertToJson);
+  convertRef.current = convertToJson;
+  useEffect(() => {
+    if (!rawJson) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!matchesShortcut(e, useSettingsStore.getState().settings.shortcuts?.objectToJson || DEFAULT_SHORTCUTS.objectToJson)) return;
+      e.preventDefault();
+      convertRef.current('shortcut');
+    };
+    window.addEventListener('keydown', onKey, { capture: true });
+    return () => window.removeEventListener('keydown', onKey, { capture: true });
+  }, [rawJson]);
+  const editorReadOnly = !!edRef.current && !!monRef.current && !!edRef.current.getOption(monRef.current.editor.EditorOption.readOnly);
+  const showO2j = rawJson && !editorReadOnly && (o2j === 'object' || o2j === 'objectErr');
+
   if (!controlled && !activeRequest) return null;
 
-  const body: RequestBody = (controlled ? value : activeRequest?.body) || { mode: 'none' };
   const headers = controlled ? [] : (activeRequest?.headers ?? []);
   // A controlled body has no store request to change: only the body goes through `onChange`.
   const updateActiveRequest = (partial: { body?: RequestBody; headers?: typeof headers }) => {
@@ -219,6 +295,27 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
                 Beautify
               </button>
             )}
+
+            {/* Last item of the row: appearing or going moves nothing else. */}
+            {showO2j && (
+              <button
+                type="button"
+                data-testid="body-object-to-json-btn"
+                onClick={() => convertToJson('button')}
+                aria-label="Convert object to JSON"
+                aria-description="JavaScript object detected"
+                aria-keyshortcuts={formatShortcut(o2jBinding, false)}
+                title={o2j === 'objectErr'
+                  ? `This looks like a JavaScript object. Convert object to JSON (${formatShortcut(o2jBinding)}) - some parts need fixing first`
+                  : `This body is a JavaScript object, not JSON. Convert object to JSON (${formatShortcut(o2jBinding)})`}
+                className="o2j-appear flex items-center gap-1 px-2 py-1 text-sm font-medium rounded border border-primary-strong bg-primary/10 text-primary-strong dark:text-primary dark:border-primary hover:bg-primary/20 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                <Braces size={12} aria-hidden="true" />
+                <span className="hidden sm:inline">Convert object to JSON</span>
+                <span className="sm:hidden">To JSON</span>
+                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-current" />
+              </button>
+            )}
           </>
         )}
       </div>
@@ -264,7 +361,14 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
               placeholder="Enter request body"
               value={body.raw || ''}
               onChange={(value) => updateActiveRequest({ body: { ...body, raw: value || '' } })}
-              onMount={(ed: any, monaco: any) => { registerBodyEditor(ed, monaco); setEditorTab(tabId); setMounted((n) => n + 1); setupVariableCompletion(ed, monaco); }}
+              onMount={(ed: any, monaco: any) => {
+                registerBodyEditor(ed, monaco); setEditorTab(tabId); setMounted((n) => n + 1); setupVariableCompletion(ed, monaco);
+                edRef.current = ed; monRef.current = monaco;
+                rawJsonKey.current = ed.createContextKey('reqspaceRawJson', rawJson);
+                // Right-click menu and F1 palette entry; always there in raw JSON, whatever the detection says.
+                ed.addAction({ id: 'reqspace.objectToJson', label: 'Convert object to JSON', contextMenuGroupId: '1_modification', precondition: 'reqspaceRawJson && !editorReadonly', run: () => convertRef.current('menu') });
+                ed.onDidChangeModelContent(() => { const m = ed.getModel(); if (m) monaco.editor.setModelMarkers(m, 'objectToJson', []); });
+              }}
               options={{
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,

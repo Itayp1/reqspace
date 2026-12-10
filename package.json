@@ -1,6 +1,6 @@
 {
   "name": "reqspace",
-  "version": "1.11.1",
+  "version": "1.11.29",
   "description": "reqSpace Desktop App",
   "main": "main.js",
   "scripts": {
@@ -39,6 +39,10 @@
       {
         "from": "server/dist",
         "to": "server/dist"
+      },
+      {
+        "from": "server/assets",
+        "to": "server/assets"
       },
       {
         "from": "server/package.json",

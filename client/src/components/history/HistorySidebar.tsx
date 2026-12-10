@@ -47,9 +47,11 @@ export const requestFromHistory = (item: any) => ({
 
 /** Opens a history entry in the active tab, with its saved response shown (sending again replaces it). */
 export const replayHistoryItem = (item: any) => {
-  useRequestStore.getState().setActiveRequest(requestFromHistory(item));
-  const s = useRequestStore.getState();
-  if (item.responseSnapshot?.status !== undefined) s.setResponseForTab(s.activeTabId!, { ...item.responseSnapshot, fromHistory: true });
+  // At the tab limit the response is shown once the limit dialog opened the tab.
+  useRequestStore.getState().setActiveRequest(requestFromHistory(item), { onOpen: () => {
+    const s = useRequestStore.getState();
+    if (item.responseSnapshot?.status !== undefined) s.setResponseForTab(s.activeTabId!, { ...item.responseSnapshot, fromHistory: true });
+  } });
 };
 
 export function splitUrl(url: unknown): { path: string; host: string } {
@@ -146,8 +148,7 @@ export default function HistorySidebar() {
 
   const handleSaveFromHistory = (item: any, e: React.MouseEvent) => {
     e.stopPropagation();
-    setActiveRequest(requestFromHistory(item));
-    setShowSaveModal(true);
+    setActiveRequest(requestFromHistory(item), { onOpen: () => setShowSaveModal(true) });
   };
 
   const handleDelete = async (id: string, e: React.MouseEvent) => {

@@ -67,13 +67,8 @@ useAuthStore.subscribe((st) => {
 export function resolveNonSecret(text: string, collectionId?: string): string {
   const col = collectionId ? (useCollectionStore.getState().collections.find((c) => c._id === collectionId) as any) : null;
   const colSecret = new Set<string>((col?.variables ?? []).filter((v: any) => v.type === 'secret' || v.isSecret).map((v: any) => v.key));
-  const kept: string[] = [];
-  const masked = (text || '').replace(/\{\{([^{}]+)\}\}/g, (m, name: string) => {
-    const n = name.trim();
-    if (colSecret.has(n) || resolveWithSource(n)[0]?.secret) { kept.push(m); return `\u0000${kept.length - 1}\u0000`; }
-    return m;
-  });
-  return resolveAllVariables(masked, collectionId).replace(/\u0000(\d+)\u0000/g, (_m, i) => kept[Number(i)]);
+  // keep applies at every nesting level, so a secret inside another variable's value stays {{name}} too.
+  return resolveAllVariables(text || '', collectionId, undefined, undefined, { keep: (n) => colSecret.has(n) || !!resolveWithSource(n, collectionId)[0]?.secret });
 }
 
 const byteLength = (s: string) => new Blob([s]).size;

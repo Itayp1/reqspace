@@ -149,9 +149,11 @@ export function SoapOperationPicker({ collectionId, folderId, onClose }: { colle
       onClose();
       if (created.length === 1) {
         const r = created[0];
-        useRequestStore.getState().setActiveRequest({ ...r, tabType: 'request', params: r.params || [], headers: r.headers || [], auth: r.auth || { type: 'none' }, body: r.body || { mode: 'none' } });
         // The sample body is what to fill in: open on Body.
-        setTimeout(() => window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' })), 0);
+        useRequestStore.getState().setActiveRequest({ ...r, tabType: 'request', params: r.params || [], headers: r.headers || [], auth: r.auth || { type: 'none' }, body: r.body || { mode: 'none' } }, {
+          createdNote: `Request "${r.name}" created - not opened (tab limit)`,
+          onOpen: () => setTimeout(() => window.dispatchEvent(new CustomEvent('select-request-tab', { detail: 'Body' })), 0),
+        });
       } else {
         const { revealState } = await import('./CollectionExplorer');
         // Open each target folder and the folders above it.

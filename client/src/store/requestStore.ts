@@ -4,6 +4,8 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { onUserScopeChange, scopedKey, userScopedStorage } from './userScope';
 import { useAuthStore } from './authStore';
 import type { OversizedResponse } from '../transport/types';
+import { getMaxOpenTabs } from './settingsStore';
+import { useToastStore } from './toastStore';
 export interface KeyValueItem {
   key: string;
   value: string;
@@ -55,6 +57,10 @@ export interface ActiveRequest {
   comments?: any[];
   isConflicted?: boolean;
   updatedAt?: number;
+  /** CONFLICT-SESSION: the server version this tab is based on, and who wrote it (user + client session). */
+  version?: number;
+  updatedBy?: string | null;
+  updatedBySession?: string | null;
   isDirty?: boolean;
   // Connection tabs only (WS / Socket.IO / SSE): settings that must survive a refresh.
   connection?: ConnectionSettings;
@@ -127,6 +133,18 @@ export interface ResponseData {
   oversized?: OversizedResponse;
 }
 
+/** TABS-LIMIT: what a full tab bar holds back until the limit dialog closes tabs (or is cancelled). */
+export type TabLimitPending =
+  | { kind: 'open'; req: ActiveRequest; createdNote?: string; onOpen?: () => void }
+  | { kind: 'duplicate'; sourceTabId: string };
+
+export interface OpenTabOptions {
+  /** The item already exists on the server: Cancel in the limit dialog shows this toast. */
+  createdNote?: string;
+  /** Runs once the tab is open: right away, or after the limit dialog's Confirm. */
+  onOpen?: () => void;
+}
+
 interface RequestStore {
   tabs: ActiveRequest[];
   activeTabId: string | null;
@@ -139,13 +157,27 @@ interface RequestStore {
   responsesByTab: Record<string, ResponseData | null>;
   isLoading: boolean;
 
-  setActiveRequest: (req: ActiveRequest | null) => void;
+  /** Opens (or selects) a tab. Returns false when the tab limit held it back for the limit dialog. */
+  setActiveRequest: (req: ActiveRequest | null, opts?: OpenTabOptions) => boolean;
+  /** Set while the limit dialog is open. */
+  tabLimit: { pending: TabLimitPending } | null;
+  /** Limit dialog result: null = Cancel; otherwise close these tabs, then open the pending item. */
+  resolveTabLimit: (closeTabIds: string[] | null) => void;
+  /** Moves a tab to this position (0-based, clamped). */
+  moveTab: (tabId: string, toIndex: number) => void;
   updateActiveRequest: (updates: Partial<ActiveRequest>) => void;
   updateTab: (tabId: string, updates: Partial<ActiveRequest>) => void;
   setActiveResponse: (res: ResponseData | null) => void;
   setResponseForTab: (tabId: string, res: ResponseData | null) => void;
   setIsLoading: (loading: boolean) => void;
-  markSaved: () => void;
+  /** Marks the active tab clean. `pending`: a save is in flight, so the last-saved reference waits for confirmSaved. */
+  markSaved: (pending?: boolean) => void;
+  /** The server stored `saved`: it becomes the tab's last-saved reference; `updates` (updatedAt, ...) are applied. */
+  confirmSaved: (tabId: string, saved: ActiveRequest, updates: Partial<ActiveRequest>) => void;
+  /** The tab took a version from the server: undo must not step back to text from before it. */
+  clearHistory: (tabId: string) => void;
+  /** Applies a server version to a clean tab (or one whose edits are dropped); clears undo if the text changed. */
+  takeServerVersion: (tabId: string, fresh: Partial<ActiveRequest>) => void;
   
   closeTab: (tabId: string) => void;
   selectTab: (tabId: string) => void;
@@ -176,7 +208,60 @@ const fingerprint = (r: ActiveRequest) => {
   return JSON.stringify(p);
 };
 
+/** Server sync metadata: not a user edit (no dirty dot, no undo step). */
+const META_KEYS = new Set(['isConflicted', 'updatedAt', 'version', 'updatedBy', 'updatedBySession', 'isDirty', 'comments']);
+
 const historyMap: Record<string, { undo: ActiveRequest[], redo: ActiveRequest[], lastPush: number }> = {};
+
+// TABS-LIMIT: when each tab was last opened or selected (not persisted: after a reload every tab counts as
+// used at load time, in bar order).
+const usedAt: Record<string, number> = {};
+const loadedAt = Date.now();
+let lastStamp = 0;
+const touch = (tabId: string) => { lastStamp = Math.max(Date.now(), lastStamp + 1); usedAt[tabId] = lastStamp; };
+export const tabLastUsedAt = (tabId?: string): number => (tabId && usedAt[tabId]) || loadedAt;
+/** Connection tabs whose connection is open right now: never suggested for closing. */
+export const liveConnectionTabs = new Set<string>();
+// The limit dialog's Confirm opens the pending item past the gate.
+let bypassGate = false;
+const newTabId = () => Math.random().toString(36).substring(2, 9);
+
+/** The tabs the limit dialog pre-ticks: `need` clean, non-active, not connected tabs, least recently used first. */
+export function suggestTabsToClose(tabs: Array<ActiveRequest & { lastUsedAt?: number }>, need: number, activeId: string | null, connected: Set<string> = liveConnectionTabs): string[] {
+  if (need <= 0) return [];
+  return tabs
+    .filter(t => t.tabId && !t.isDirty && !t.isConflicted && t.tabId !== activeId && !connected.has(t.tabId))
+    .map((t, i) => ({ t, i }))
+    .sort((a, b) => (a.t.lastUsedAt ?? 0) - (b.t.lastUsedAt ?? 0) || a.i - b.i)
+    .slice(0, need)
+    .map(x => x.t.tabId!);
+}
+
+/** An unsaved copy of `source` (no _id / collection / folder: Save asks where to put it). */
+function copyOf(source: ActiveRequest): ActiveRequest {
+  return {
+    ...JSON.parse(JSON.stringify(source)),
+    tabId: newTabId(),
+    _id: undefined,
+    collectionId: undefined,
+    folderId: undefined,
+    copyFromCollectionId: source.collectionId,
+    copyFromFolderId: source.folderId,
+    comments: undefined,
+    isConflicted: undefined,
+    updatedAt: undefined,
+    name: `${source.name} (Copy)`,
+    isDirty: true,
+  };
+}
+
+// Undo/redo bring back the edited content only. The server version (updatedAt), conflict flag and
+// comments stay current: an undo step from before a save carried the pre-save updatedAt, so the next
+// save saw the user's own save as "a newer version on the server" (SAVE-FALSE-CONFLICT).
+const withCurrentSync = (snap: ActiveRequest, cur: ActiveRequest, saved?: string): ActiveRequest => {
+  const r = { ...snap, updatedAt: cur.updatedAt, version: cur.version, updatedBy: cur.updatedBy, updatedBySession: cur.updatedBySession, isConflicted: cur.isConflicted, comments: cur.comments };
+  return { ...r, isDirty: saved === undefined || fingerprint(r) !== saved };
+};
 
 // SEC-4: never let credentials sit in localStorage. Auth secrets (bearer
 // token, basic password, apikey value, oauth2 secrets) and
@@ -257,31 +342,80 @@ export const useRequestStore = create<RequestStore>()(
       responsesByTab: {},
       isLoading: false,
 
-            reorderTabs: (draggedId, targetId, pos) => set((state) => {
+      tabLimit: null,
+
+      moveTab: (tabId, toIndex) => set((state) => {
+        const from = state.tabs.findIndex(t => t.tabId === tabId);
+        if (from === -1) return state;
+        const to = Math.max(0, Math.min(state.tabs.length - 1, Math.trunc(toIndex)));
+        if (to === from) return state;
         const tabs = [...state.tabs];
-        const draggedIdx = tabs.findIndex(t => t.tabId === draggedId);
-        if (draggedIdx === -1) return state;
-        const [draggedTab] = tabs.splice(draggedIdx, 1);
-        
-        const targetIdx = tabs.findIndex(t => t.tabId === targetId);
-        if (targetIdx === -1) {
-          tabs.push(draggedTab);
-          return { tabs };
-        }
-        
-        const insertIdx = pos === 'before' ? targetIdx : targetIdx + 1;
-        tabs.splice(insertIdx, 0, draggedTab);
+        const [moved] = tabs.splice(from, 1);
+        tabs.splice(to, 0, moved);
         return { tabs };
       }),
+
+      reorderTabs: (draggedId, targetId, pos) => {
+        const rest = get().tabs.filter(t => t.tabId !== draggedId);
+        if (rest.length === get().tabs.length) return;
+        const targetIdx = rest.findIndex(t => t.tabId === targetId);
+        get().moveTab(draggedId, targetIdx === -1 ? rest.length : pos === 'before' ? targetIdx : targetIdx + 1);
+      },
+
+      resolveTabLimit: (closeTabIds) => {
+        const limit = get().tabLimit;
+        if (!limit) return;
+        set({ tabLimit: null });
+        const { pending } = limit;
+        const toast = useToastStore.getState().addToast;
+        if (!closeTabIds) {
+          if (pending.kind === 'open' && pending.createdNote) toast('info', pending.createdNote);
+          return;
+        }
+        const st = get();
+        // The duplicate's source may be among the closed tabs: copy it first (the copy then goes at the end).
+        const source = pending.kind === 'duplicate'
+          ? (pending.sourceTabId === st.activeTabId && st.activeRequest ? st.activeRequest : st.tabs.find(t => t.tabId === pending.sourceTabId))
+          : undefined;
+        const close = new Set(closeTabIds);
+        const responsesByTab = { ...st.responsesByTab };
+        for (const id of close) { delete responsesByTab[id]; delete usedAt[id]; }
+        const activeGone = !!st.activeTabId && close.has(st.activeTabId);
+        set({
+          tabs: st.tabs.filter(t => !t.tabId || !close.has(t.tabId)),
+          responsesByTab,
+          ...(activeGone ? { activeTabId: null, activeRequest: null, activeResponse: null } : {}),
+        });
+        bypassGate = true;
+        let name = '';
+        try {
+          if (pending.kind === 'open') {
+            get().setActiveRequest(pending.req, { onOpen: pending.onOpen });
+            name = pending.req.name;
+          } else if (source) {
+            const copy = copyOf(source);
+            historyMap[copy.tabId!] = { undo: [], redo: [], lastPush: Date.now() };
+            touch(copy.tabId!);
+            const tabs = get().tabs;
+            const index = tabs.findIndex(t => t.tabId === pending.sourceTabId);
+            set({ tabs: index === -1 ? [...tabs, copy] : [...tabs.slice(0, index + 1), copy, ...tabs.slice(index + 1)], activeTabId: copy.tabId!, activeRequest: copy, activeResponse: null });
+            name = copy.name;
+          }
+        } finally {
+          bypassGate = false;
+        }
+        const n = close.size;
+        toast('success', `Closed ${n} tab${n === 1 ? '' : 's'} and opened "${name}"`);
+      },
 
       undo: () => set((state) => {
         if (!state.activeTabId || !state.activeRequest) return state;
         const hist = historyMap[state.activeTabId];
         if (!hist || hist.undo.length === 0) return state;
 
-        const prev = hist.undo.pop()!;
+        const prev = withCurrentSync(hist.undo.pop()!, state.activeRequest, savedMap[state.activeTabId]);
         hist.redo.push(state.activeRequest);
-        
+
         const nextTabs = state.tabs.map(t => t.tabId === state.activeTabId ? prev : t);
         return { activeRequest: prev, tabs: nextTabs };
       }),
@@ -291,20 +425,20 @@ export const useRequestStore = create<RequestStore>()(
         const hist = historyMap[state.activeTabId];
         if (!hist || hist.redo.length === 0) return state;
 
-        const next = hist.redo.pop()!;
+        const next = withCurrentSync(hist.redo.pop()!, state.activeRequest, savedMap[state.activeTabId]);
         hist.undo.push(state.activeRequest);
-        
+
         const nextTabs = state.tabs.map(t => t.tabId === state.activeTabId ? next : t);
         return { activeRequest: next, tabs: nextTabs };
       }),
 
-      setActiveRequest: (activeRequest) => {
+      setActiveRequest: (activeRequest, opts) => {
         if (!activeRequest) {
           set({ activeRequest: null, activeResponse: null });
-          return;
+          return true;
         }
 
-        const tabId = activeRequest.tabId || activeRequest._id || Math.random().toString(36).substring(2, 9);
+        const tabId = activeRequest.tabId || activeRequest._id || newTabId();
         const reqWithTabId = { ...activeRequest, tabId, isDirty: false };
         // A saved connection comes back from the server as a plain request that
         // carries its connection settings; reopen it as a connection tab.
@@ -313,12 +447,17 @@ export const useRequestStore = create<RequestStore>()(
           reqWithTabId.connection = reqWithTabId.settings.connection;
         }
 
+        const { tabs } = get();
+        const existingIndex = tabs.findIndex(t => (t._id && t._id === reqWithTabId._id) || t.tabId === tabId);
+        // TABS-LIMIT: the one gate for every path that adds a tab (re-selecting an open one never counts).
+        if (existingIndex < 0 && !bypassGate && tabs.length >= getMaxOpenTabs()) {
+          set({ tabLimit: { pending: { kind: 'open', req: activeRequest, createdNote: opts?.createdNote, onOpen: opts?.onOpen } } });
+          return false;
+        }
+
         if (!historyMap[tabId]) {
           historyMap[tabId] = { undo: [], redo: [], lastPush: Date.now() };
         }
-
-        const { tabs } = get();
-        const existingIndex = tabs.findIndex(t => (t._id && t._id === reqWithTabId._id) || t.tabId === tabId);
 
         let nextTabs: ActiveRequest[];
         if (existingIndex >= 0) {
@@ -328,6 +467,7 @@ export const useRequestStore = create<RequestStore>()(
           nextTabs = [...tabs, reqWithTabId];
         }
         if (!reqWithTabId.isDirty) savedMap[tabId] = fingerprint(reqWithTabId);
+        touch(tabId);
 
         set({
           tabs: nextTabs,
@@ -335,6 +475,8 @@ export const useRequestStore = create<RequestStore>()(
           activeRequest: reqWithTabId,
           activeResponse: get().responsesByTab[tabId] || null,
         });
+        opts?.onOpen?.();
+        return true;
       },
 
       updateTab: (tabId, updates) => set((state) => {
@@ -346,8 +488,16 @@ export const useRequestStore = create<RequestStore>()(
       updateActiveRequest: (updates) => set((state) => {
         if (!state.activeRequest || !state.activeTabId) return state;
         
+        // Sync metadata (conflict flag, server timestamp) is not a user edit —
+        // a socket echo of our own save used to re-mark the tab dirty.
+        // Comments are saved to the server the moment they are posted, so they
+        // are not unsaved changes either (and no undo step).
+        const isMetaOnly = Object.keys(updates).every(k => META_KEYS.has(k));
+        // Nor does an update that sets the values the tab already has (UNDO-DEAD-STEP).
+        const cur = state.activeRequest as any;
+        const unchanged = Object.keys(updates).every(k => JSON.stringify((updates as any)[k]) === JSON.stringify(cur[k]));
         const hist = historyMap[state.activeTabId];
-        if (hist) {
+        if (hist && !isMetaOnly && !unchanged) {
           const now = Date.now();
           if (now - hist.lastPush > 500) {
             hist.undo.push({ ...state.activeRequest });
@@ -357,11 +507,6 @@ export const useRequestStore = create<RequestStore>()(
           hist.lastPush = now;
         }
 
-        // Sync metadata (conflict flag, server timestamp) is not a user edit —
-        // a socket echo of our own save used to re-mark the tab dirty.
-        // Comments are saved to the server the moment they are posted, so they
-        // are not unsaved changes either.
-        const isMetaOnly = Object.keys(updates).every(k => k === 'isConflicted' || k === 'updatedAt' || k === 'isDirty' || k === 'comments');
         const merged = { ...state.activeRequest, ...updates };
         const base = savedMap[state.activeTabId];
         const isDirtyValue = updates.isDirty !== undefined ? updates.isDirty : (isMetaOnly ? !!state.activeRequest.isDirty : base === undefined || fingerprint(merged) !== base);
@@ -391,14 +536,44 @@ export const useRequestStore = create<RequestStore>()(
 
       setIsLoading: (isLoading) => set({ isLoading }),
 
-      markSaved: () => set((state) => {
-        if (state.activeTabId && state.activeRequest) savedMap[state.activeTabId] = fingerprint(state.activeRequest);
+      markSaved: (pending) => set((state) => {
+        if (!pending && state.activeTabId && state.activeRequest) savedMap[state.activeTabId] = fingerprint(state.activeRequest);
         const nextTabs = state.tabs.map(t => t.tabId === state.activeTabId ? { ...t, isDirty: false } : t);
         return {
           tabs: nextTabs,
           activeRequest: state.activeRequest ? { ...state.activeRequest, isDirty: false } : null,
         };
       }),
+
+      confirmSaved: (tabId, saved, updates) => set((state) => {
+        savedMap[tabId] = fingerprint(saved);
+        const fix = (t: ActiveRequest): ActiveRequest => ({ ...t, ...updates, isDirty: fingerprint(t) !== savedMap[tabId] });
+        return {
+          tabs: state.tabs.map(t => (t.tabId === tabId ? fix(t) : t)),
+          activeRequest: state.activeRequest?.tabId === tabId ? fix(state.activeRequest) : state.activeRequest,
+        };
+      }),
+
+      clearHistory: (tabId) => {
+        if (historyMap[tabId]) historyMap[tabId] = { undo: [], redo: [], lastPush: Date.now() };
+      },
+
+      takeServerVersion: (tabId, fresh) => {
+        const st = get();
+        const before = st.activeTabId === tabId ? st.activeRequest : st.tabs.find(t => t.tabId === tabId);
+        // The echo of our own save is the text we already have: take only the server metadata, so it adds
+        // no undo step and keeps the existing ones.
+        if (before && fingerprint({ ...before, ...fresh }) === fingerprint(before)) {
+          const meta: Partial<ActiveRequest> = { updatedAt: fresh.updatedAt, version: fresh.version, updatedBy: fresh.updatedBy, updatedBySession: fresh.updatedBySession, isConflicted: fresh.isConflicted, isDirty: fresh.isDirty };
+          st.updateTab(tabId, meta);
+          if (st.activeTabId === tabId) st.updateActiveRequest(meta);
+          return;
+        }
+        st.updateTab(tabId, fresh);
+        if (st.activeTabId === tabId) st.updateActiveRequest(fresh);
+        // A different version: undo must not bring back text from before it.
+        get().clearHistory(tabId);
+      },
 
       closeTab: (tabId) => {
         const { tabs, activeTabId, responsesByTab } = get();
@@ -425,6 +600,7 @@ export const useRequestStore = create<RequestStore>()(
         const { tabs, responsesByTab } = get();
         const target = tabs.find(t => t.tabId === tabId);
         if (target) {
+          touch(tabId);
           set({
             activeTabId: tabId,
             activeRequest: target,
@@ -453,25 +629,17 @@ export const useRequestStore = create<RequestStore>()(
         const { tabs, activeTabId, activeRequest } = get();
         const index = tabs.findIndex(t => t.tabId === tabId);
         if (index < 0 || tabs[index].tabType === 'environment') return;
+        if (!bypassGate && tabs.length >= getMaxOpenTabs()) {
+          set({ tabLimit: { pending: { kind: 'duplicate', sourceTabId: tabId } } });
+          return;
+        }
         const source = tabId === activeTabId && activeRequest ? activeRequest : tabs[index];
-        const copyTabId = Math.random().toString(36).substring(2, 9);
         // No _id / collection / folder: the copy is a new, unsaved request, so Save goes through the
         // "where to save" dialog instead of overwriting the original.
-        const copy: ActiveRequest = {
-          ...JSON.parse(JSON.stringify(source)),
-          tabId: copyTabId,
-          _id: undefined,
-          collectionId: undefined,
-          folderId: undefined,
-          copyFromCollectionId: source.collectionId,
-          copyFromFolderId: source.folderId,
-          comments: undefined,
-          isConflicted: undefined,
-          updatedAt: undefined,
-          name: `${source.name} (Copy)`,
-          isDirty: true,
-        };
+        const copy = copyOf(source);
+        const copyTabId = copy.tabId!;
         historyMap[copyTabId] = { undo: [], redo: [], lastPush: Date.now() };
+        touch(copyTabId);
         const nextTabs = [...tabs.slice(0, index + 1), copy, ...tabs.slice(index + 1)];
         set({ tabs: nextTabs, activeTabId: copyTabId, activeRequest: copy, activeResponse: null });
       },

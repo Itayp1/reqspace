@@ -1,6 +1,8 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { useRequestStore } from './requestStore';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { useRequestStore, suggestTabsToClose, type ActiveRequest } from './requestStore';
+import { useSettingsStore } from './settingsStore';
 import { switchUserScope } from './userScope';
+import { getClientSession, isOwnVersion } from '../utils/clientSession';
 
 switchUserScope('u-test');
 
@@ -112,5 +114,158 @@ describe('requestStore save metadata', () => {
     expect(tab.isDirty).toBe(false);
     expect(tab.updatedAt).toBe(1767225600000);
   });
+
+  // SAVE-FALSE-CONFLICT-2: a save's metadata write (updatedAt / isDirty) added an empty undo step.
+  it('a metadata-only update adds no undo step', () => {
+    let now = 1_000_000;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const s = () => useRequestStore.getState();
+      s().newTab();
+      now += 1000; s().updateActiveRequest({ url: 'https://a.example' });
+      now += 1000; s().updateActiveRequest({ updatedAt: 1767225600000, isConflicted: false, isDirty: false });
+      now += 1000; s().updateActiveRequest({ url: 'https://ab.example' });
+      s().undo();
+      expect(s().activeRequest?.url).toBe('https://a.example');
+      s().undo();
+      expect(s().activeRequest?.url).toBe('');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  // UNDO-DEAD-STEP: the socket echo of our own save (same text) added an undo step equal to the current text.
+  it('the echo of our own save and an unchanged update add no undo step', () => {
+    let now = 1_000_000;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const s = () => useRequestStore.getState();
+      s().newTab();
+      const tabId = s().activeTabId!;
+      now += 1000; s().updateActiveRequest({ url: '/a' });
+      now += 1000; s().updateActiveRequest({ url: '/a/b' });
+      s().markSaved(true);
+      now += 1000; s().takeServerVersion(tabId, { url: '/a/b', updatedAt: 1767225600000, isConflicted: false, isDirty: false });
+      now += 1000; s().updateActiveRequest({ url: '/a/b' });
+      now += 1000; s().updateActiveRequest({ url: '/a/b/c' });
+      s().undo();
+      expect(s().activeRequest?.url).toBe('/a/b');
+      s().undo();
+      expect(s().activeRequest?.url).toBe('/a');
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
+});
+
+// TABS-LIMIT: move tabs, and one gate (limit, default 20) on every path that opens a new tab.
+describe('requestStore tab order and limit', () => {
+  const s = () => useRequestStore.getState();
+  const ids = () => s().tabs.map(t => t.name);
+  const open = (name: string, extra: Partial<ActiveRequest> = {}) =>
+    s().setActiveRequest({ _id: `id-${name}`, name, method: 'GET', url: '', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, ...extra });
+  beforeEach(() => {
+    localStorage.clear();
+    useRequestStore.setState({ tabs: [], activeTabId: null, activeRequest: null, activeResponse: null, responsesByTab: {}, tabLimit: null });
+    useSettingsStore.setState((st) => ({ settings: { ...st.settings, maxOpenTabs: 5 } }));
+  });
+
+  it('moveTab moves to a position, clamps, and ignores unknown ids and no-op moves', () => {
+    ['a', 'b', 'c', 'd'].forEach(n => open(n));
+    const id = (n: string) => s().tabs.find(t => t.name === n)!.tabId!;
+    s().moveTab(id('a'), 2);
+    expect(ids()).toEqual(['b', 'c', 'a', 'd']);
+    s().moveTab(id('a'), 99);
+    expect(ids()).toEqual(['b', 'c', 'd', 'a']);
+    s().moveTab(id('a'), -5);
+    expect(ids()).toEqual(['a', 'b', 'c', 'd']);
+    const before = s().tabs;
+    s().moveTab(id('a'), 0);
+    s().moveTab('nope', 1);
+    expect(s().tabs).toBe(before);
+  });
+
+  it('reorderTabs still works through moveTab', () => {
+    ['a', 'b', 'c'].forEach(n => open(n));
+    const id = (n: string) => s().tabs.find(t => t.name === n)!.tabId!;
+    s().reorderTabs(id('c'), id('a'), 'before');
+    expect(ids()).toEqual(['c', 'a', 'b']);
+    s().reorderTabs(id('c'), id('b'), 'after');
+    expect(ids()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('at the limit a new tab is held for the dialog; an open one is just selected', () => {
+    ['a', 'b', 'c', 'd', 'e'].forEach(n => open(n));
+    const active = s().activeTabId;
+    expect(open('f')).toBe(false);
+    expect(s().tabs).toHaveLength(5);
+    expect(s().activeTabId).toBe(active);
+    expect(s().tabLimit?.pending).toMatchObject({ kind: 'open', req: { name: 'f' } });
+    useRequestStore.setState({ tabLimit: null });
+    expect(open('b')).toBe(true);
+    expect(s().tabLimit).toBeNull();
+    expect(s().activeRequest?.name).toBe('b');
+    s().newTab();
+    expect(s().tabLimit?.pending.kind).toBe('open');
+  });
+
+  it('duplicateTab at the limit is gated', () => {
+    ['a', 'b', 'c', 'd', 'e'].forEach(n => open(n));
+    s().duplicateTab(s().tabs[0].tabId!);
+    expect(s().tabs).toHaveLength(5);
+    expect(s().tabLimit?.pending).toEqual({ kind: 'duplicate', sourceTabId: s().tabs[0].tabId });
+  });
+
+  it('resolving the dialog closes the chosen tabs, then opens the pending item; Cancel opens nothing', () => {
+    ['a', 'b', 'c', 'd', 'e'].forEach(n => open(n));
+    const onOpen = vi.fn();
+    s().setActiveRequest({ _id: 'id-f', name: 'f', method: 'GET', url: '', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } }, { onOpen });
+    s().resolveTabLimit(null);
+    expect(s().tabLimit).toBeNull();
+    expect(ids()).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(onOpen).not.toHaveBeenCalled();
+
+    s().setActiveRequest({ _id: 'id-f', name: 'f', method: 'GET', url: '', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } }, { onOpen });
+    s().resolveTabLimit([s().tabs[1].tabId!, s().tabs[2].tabId!]);
+    expect(ids()).toEqual(['a', 'd', 'e', 'f']);
+    expect(s().activeRequest?.name).toBe('f');
+    expect(onOpen).toHaveBeenCalledTimes(1);
+
+    // A duplicate whose source was closed in the dialog goes at the end.
+    open('g');
+    s().duplicateTab(s().tabs[0].tabId!);
+    s().resolveTabLimit([s().tabs[0].tabId!]);
+    expect(ids()).toEqual(['d', 'e', 'f', 'g', 'a (Copy)']);
+  });
+
+  it('suggestTabsToClose skips dirty, conflicted, active and connected tabs, least recently used first', () => {
+    const t = (tabId: string, lastUsedAt: number, extra: Partial<ActiveRequest> = {}) =>
+      ({ tabId, name: tabId, method: 'GET', url: '', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, lastUsedAt, ...extra }) as ActiveRequest & { lastUsedAt: number };
+    const tabs = [t('a', 50), t('b', 10, { isDirty: true }), t('c', 20, { isConflicted: true }), t('d', 5), t('e', 30), t('f', 1, { tabType: 'connection' }), t('g', 40)];
+    expect(suggestTabsToClose(tabs, 2, 'd', new Set(['f']))).toEqual(['e', 'g']);
+    expect(suggestTabsToClose(tabs, 3, 'a', new Set())).toEqual(['f', 'd', 'e']);
+    expect(suggestTabsToClose(tabs.filter(x => x.isDirty), 1, 'a')).toEqual([]);
+  });
+});
+
+// CONFLICT-SESSION: a version is "own" only when this user wrote it from this client session (browser profile / app).
+describe('client session ownership', () => {
+  it('one stable id per profile, 22-64 base64url characters', () => {
+    localStorage.removeItem('reqspace-client-session');
+    const id = getClientSession();
+    expect(id).toMatch(/^[A-Za-z0-9_-]{22,64}$/);
+    expect(getClientSession()).toBe(id);
+    expect(localStorage.getItem('reqspace-client-session')).toBe(id);
+  });
+
+  it('own = same user and same session; another user, another session or no session is foreign', () => {
+    const me = 'user-1';
+    const s = getClientSession();
+    expect(isOwnVersion({ updatedBy: me, updatedBySession: s }, me)).toBe(true);
+    expect(isOwnVersion({ updatedBy: 'user-2', updatedBySession: s }, me)).toBe(false);
+    expect(isOwnVersion({ updatedBy: me, updatedBySession: 'another-device-session-01' }, me)).toBe(false);
+    expect(isOwnVersion({ updatedBy: me, updatedBySession: null }, me)).toBe(false);
+    expect(isOwnVersion({ updatedBy: null, updatedBySession: null }, null)).toBe(false);
+  });
 });

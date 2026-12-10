@@ -5,7 +5,7 @@ import CryptoJS from 'crypto-js';
 import Ajv from 'ajv';
 import * as uuidLib from 'uuid';
 import { buildRequest, buildResponse, requestMods } from './pmApi';
-import { resolveDynamicVars } from '../utils/dynamicVars';
+import { expandVariables } from '../utils/dynamicVars';
 
 // Untrusted scripts (imported collections) run here, same-origin with the app: take away every way to reach the
 // network, on the global and on its prototypes, so a script cannot call /api with the user's cookie or exfiltrate data.
@@ -98,7 +98,8 @@ self.onmessage = async (e) => {
     const has = (s: Record<string, any>, k: string) => Object.prototype.hasOwnProperty.call(s, k);
     const replaceDeep = (v: any, lookup: (k: string) => { found: boolean; value?: any }): any => {
       if (typeof v === 'string') {
-        return resolveDynamicVars(v).replace(/\{\{([^}$]+)\}\}/g, (m, k) => { const r = lookup(k.trim()); return r.found ? String(r.value) : m; });
+        // Nested {{vars}} inside a value resolve too (same lookup, cycle-safe).
+        return expandVariables(v, (k) => { const r = lookup(k); return r.found ? String(r.value) : undefined; });
       }
       if (Array.isArray(v)) return v.map((x) => replaceDeep(x, lookup));
       if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, replaceDeep(x, lookup)]));

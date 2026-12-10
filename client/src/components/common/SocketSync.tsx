@@ -7,8 +7,16 @@ import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
 import { useSnapshotStore } from '../../store/snapshotStore';
 import api from '../../api/axios';
+import { isOwnVersion } from '../../utils/clientSession';
+import { useConflictBanner, savedByLabel } from '../../store/conflictStore';
 import { useCollectionSchemas } from '../collection/SoapOperationPicker';
 import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
+
+/** Whether the server version `r` is newer than the one the tab is based on: by version, else (older tabs) by time. */
+function isNewer(r: { version?: number; updatedAt?: any }, tab: { version?: number; updatedAt?: any }): boolean {
+  if (typeof r.version === 'number' && typeof tab.version === 'number') return r.version > tab.version;
+  return !!r.updatedAt && !!tab.updatedAt && new Date(r.updatedAt).getTime() > new Date(tab.updatedAt).getTime();
+}
 
 export function SocketSync() {
   // Effects key on the id: a rename or role change builds a new workspace object and must not reconnect.
@@ -45,6 +53,9 @@ export function SocketSync() {
       testScript: r.testScript ?? '',
       description: r.description,
       updatedAt: r.updatedAt,
+      version: r.version,
+      updatedBy: r.updatedBy ?? null,
+      updatedBySession: r.updatedBySession ?? null,
       isConflicted: false,
       isDirty: false,
     });
@@ -66,10 +77,9 @@ export function SocketSync() {
           const cur = rs.tabs.find((t) => t.tabId === tab.tabId);
           const r = res.data;
           if (!cur || cur.isDirty || !r?.updatedAt) return;
-          if (cur.updatedAt && new Date(r.updatedAt).getTime() <= new Date(cur.updatedAt).getTime()) return;
+          if ((cur.version !== undefined || cur.updatedAt) && !isNewer(r, cur)) return;
           const fresh = freshFields(r);
-          rs.updateTab(cur.tabId!, fresh);
-          if (rs.activeRequest?.tabId === cur.tabId) rs.updateActiveRequest(fresh);
+          rs.takeServerVersion(cur.tabId!, fresh);
         }).catch(() => {});
       }
     });
@@ -192,24 +202,20 @@ export function SocketSync() {
 
     socket.on('environment:updated', (updatedEnv: any) => {
       applyEnvironmentEvent(updatedEnv);
+      // Environment tabs are keyed by environmentId ('global' for Globals), not by the env's _id. A clean tab simply
+      // shows the new version (the editor rebases on it); unsaved edits stay, and another user's or session's save
+      // marks the tab (CONFLICT-SESSION: this same session's own save never does).
       const requestStore = useRequestStore.getState();
-      const tabExists = requestStore.tabs.some(t => t.tabId === updatedEnv._id);
-      if (tabExists) {
-         const tab = requestStore.tabs.find(t => t.tabId === updatedEnv._id);
-         if (tab && updatedEnv.updatedAt && tab.updatedAt) {
-           const remoteTime = new Date(updatedEnv.updatedAt).getTime();
-           const localTime = new Date(tab.updatedAt).getTime();
-           if (remoteTime > localTime) {
-              requestStore.updateTab(updatedEnv._id, { isConflicted: true });
-              if (requestStore.activeRequest && requestStore.activeRequest._id === updatedEnv._id) {
-                 requestStore.updateActiveRequest({ isConflicted: true });
-              }
-           }
-         }
+      const envKey = updatedEnv.isGlobal ? 'global' : updatedEnv._id;
+      const tab = requestStore.tabs.find(t => t.tabType === 'environment' && t.environmentId === envKey);
+      const me = useAuthStore.getState().user?.id;
+      if (tab?.isDirty && !isOwnVersion(updatedEnv, me)) {
+        requestStore.updateTab(tab.tabId!, { isConflicted: true });
+        useConflictBanner.getState().put(tab.tabId!, { by: savedByLabel(updatedEnv, me), server: updatedEnv });
+        if (requestStore.activeRequest?.tabId === tab.tabId) requestStore.updateActiveRequest({ isConflicted: true });
       }
     });
 
-    
     // For request update, we handle live conflict checking
     socket.on('request:updated', (updatedRequest: any) => {
       // First update the collection store to reflect the new name/method in the sidebar
@@ -221,30 +227,29 @@ export function SocketSync() {
       const tabExists = requestStore.tabs.some(t => t.tabId === updatedRequest._id);
       if (tabExists) {
          const tab = requestStore.tabs.find(t => t.tabId === updatedRequest._id);
-         if (tab && updatedRequest.updatedAt && tab.updatedAt) {
-           const remoteTime = new Date(updatedRequest.updatedAt).getTime();
-           const localTime = new Date(tab.updatedAt).getTime();
-           if (remoteTime > localTime && !tab.isDirty) {
+         // CONFLICT-SESSION: a version this same client session wrote (another window or tab of it) is never a conflict.
+         const me = useAuthStore.getState().user?.id;
+         const own = isOwnVersion(updatedRequest, me);
+         if (tab && isNewer(updatedRequest, tab)) {
+           if (!tab.isDirty) {
               // No local edits: take the remote version silently (no conflict, no dialog).
-              const fresh = freshFields(updatedRequest);
-              requestStore.updateTab(updatedRequest._id, fresh);
-              if (requestStore.activeRequest && requestStore.activeRequest._id === updatedRequest._id) {
-                 requestStore.updateActiveRequest(fresh);
-              }
-           } else if (remoteTime > localTime && updatedRequest._wsdlRefresh) {
+              requestStore.takeServerVersion(updatedRequest._id, freshFields(updatedRequest));
+              useConflictBanner.getState().drop(updatedRequest._id);
+           } else if (updatedRequest._wsdlRefresh) {
               // A WSDL refresh changed it under unsaved edits: a banner offers the new version; the body stays as it is.
-              const mine = !!updatedRequest._wsdlRefresh.byUserId && updatedRequest._wsdlRefresh.byUserId === useAuthStore.getState().user?.id;
-              useRefreshBanner.getState().put(updatedRequest._id, { by: mine ? 'You' : updatedRequest._wsdlRefresh.by || 'Someone', request: updatedRequest });
-           } else if (remoteTime > localTime) {
-              // Local edits exist and the server has a newer version: a real conflict.
-              // We need to update the tab's state
+              const by = own ? 'You'
+                : updatedRequest._wsdlRefresh.byUserId && updatedRequest._wsdlRefresh.byUserId === me ? 'You (in another browser or the desktop app)'
+                : updatedRequest._wsdlRefresh.by || 'Someone';
+              useRefreshBanner.getState().put(updatedRequest._id, { by, request: updatedRequest });
+           } else if (!own) {
+              // Local edits exist and another user or session saved a newer version: a real conflict.
               requestStore.updateTab(updatedRequest._id, { isConflicted: true });
-              
-              // If it's the active request, update it too
+              useConflictBanner.getState().put(updatedRequest._id, { by: savedByLabel(updatedRequest, me), server: updatedRequest });
               if (requestStore.activeRequest && requestStore.activeRequest._id === updatedRequest._id) {
                  requestStore.updateActiveRequest({ isConflicted: true });
               }
            }
+           // Own newer version under local edits: nothing to do; the next save goes through (last write wins).
          }
       }
     });

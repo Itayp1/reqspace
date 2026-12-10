@@ -1,4 +1,4 @@
-export type ShortcutName = 'search' | 'save' | 'send' | 'validate' | 'validateResponse' | 'saveSnapshot';
+export type ShortcutName = 'search' | 'save' | 'send' | 'validate' | 'validateResponse' | 'saveSnapshot' | 'objectToJson' | 'moveTabLeft' | 'moveTabRight';
 
 export const DEFAULT_SHORTCUTS: Record<ShortcutName, string> = {
   search: 'ctrl+k',
@@ -8,13 +8,18 @@ export const DEFAULT_SHORTCUTS: Record<ShortcutName, string> = {
   // Free in the browser and in the desktop app's menus (Edit/View/Window roles use Ctrl/Cmd combos only).
   validateResponse: 'alt+shift+r',
   saveSnapshot: 'alt+shift+s',
+  // Body editor, raw JSON only (Convert object to JSON). macOS ⌥⇧J gives a composed key: matched by e.code.
+  objectToJson: 'alt+shift+j',
+  // Move the focused (else the active) request tab. Not Ctrl+Shift+PgUp/PgDn: the browser moves its own tab with those.
+  moveTabLeft: 'alt+shift+pageup',
+  moveTabRight: 'alt+shift+pagedown',
 };
 
 /** Combos the browser handles itself before the page ever sees them (P3.7). */
 const RESERVED = new Set([
   'ctrl+t', 'ctrl+w', 'ctrl+n', 'ctrl+shift+t', 'ctrl+shift+n', 'ctrl+shift+w',
   'ctrl+tab', 'ctrl+shift+tab', 'ctrl+l', 'ctrl+r', 'ctrl+f4', 'alt+f4', 'alt+left', 'alt+right',
-  'f5', 'f11', 'f12',
+  'f5', 'f11', 'f12', 'ctrl+shift+pageup', 'ctrl+shift+pagedown',
 ]);
 
 const MODS = ['ctrl', 'meta', 'cmd', 'alt', 'shift'];
@@ -57,7 +62,8 @@ export function formatShortcut(binding: string, mac: boolean = isMacPlatform()):
   const key = parts.pop() ?? '';
   const MAC: Record<string, string> = { ctrl: '⌘', meta: '⌘', cmd: '⌘', shift: '⇧', alt: '⌥' };
   const WIN: Record<string, string> = { ctrl: 'Ctrl', meta: 'Ctrl', cmd: 'Ctrl', shift: 'Shift', alt: 'Alt' };
-  const k = key === 'enter' ? (mac ? '↵' : 'Enter') : key.length === 1 ? key.toUpperCase() : key.charAt(0).toUpperCase() + key.slice(1);
+  const NAMED: Record<string, string> = { pageup: 'PgUp', pagedown: 'PgDn' };
+  const k = key === 'enter' ? (mac ? '↵' : 'Enter') : NAMED[key] ? NAMED[key] : key.length === 1 ? key.toUpperCase() : key.charAt(0).toUpperCase() + key.slice(1);
   const mods = parts.map((m) => (mac ? MAC : WIN)[m] ?? m);
   if (mac) return [...mods.filter((m) => m !== '⌘'), ...mods.filter((m) => m === '⌘')].join('') + k;
   return [...mods, k].join('+');
@@ -66,8 +72,10 @@ export function formatShortcut(binding: string, mac: boolean = isMacPlatform()):
 export function matchesShortcut(e: KeyboardEvent, raw: string): boolean {
   const p = parseShortcut(raw);
   if (!p) return false;
-  // With Alt (Option on macOS) e.key is the composed character (Alt+Shift+R gives ‰): a letter or digit also matches by e.code.
+  // With Alt (Option on macOS) e.key is the composed character (Alt+Shift+R gives ‰), and with a non-Latin
+  // layout it is that script's letter (Hebrew Ctrl+S gives ד): a letter or digit then also matches by e.code.
   const code = /^Key([A-Z])$|^Digit(\d)$/.exec(e.code ?? '');
-  const byCode = !!code && p.alt && (code[1] ?? code[2]).toLowerCase() === p.key;
+  const nonAscii = /[^\x00-\x7f]/.test(e.key ?? '');
+  const byCode = !!code && (p.alt || nonAscii) && (code[1] ?? code[2]).toLowerCase() === p.key;
   return !!(e.ctrlKey || e.metaKey) === p.ctrl && !!e.altKey === p.alt && !!e.shiftKey === p.shift && ((e.key ?? '').toLowerCase() === p.key || byCode);
 }

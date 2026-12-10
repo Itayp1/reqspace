@@ -7,7 +7,8 @@ export const createEnvironmentSchema = z.object({
 
 export const updateEnvironmentSchema = z.object({
   name: z.string().min(1).optional(),
-  variables: z.any().optional()
+  variables: z.any().optional(),
+  baseVersion: z.number().int().min(0).optional()
 }).strict();
 
 export const duplicateEnvironmentSchema = z.object({
@@ -15,5 +16,6 @@ export const duplicateEnvironmentSchema = z.object({
 }).strict();
 
 export const updateGlobalEnvironmentSchema = z.object({
-  variables: z.any()
+  variables: z.any(),
+  baseVersion: z.number().int().min(0).optional()
 }).strict();

@@ -3,20 +3,20 @@ import { Op, Transaction } from 'sequelize';
 import { SqlAccessToken } from '../db/sql-models';
 
 export const ACCESS_TOKEN_PREFIX = 'rqs_';
-export const ACCESS_TOKEN_DAYS = [7, 30, 90] as const;
+/** "Never" is stored as this far-future date (expiresAt stays NOT NULL on every database). */
+export const NEVER_EXPIRES = new Date('9999-12-31T00:00:00.000Z');
+export const neverExpires = (d: Date | string) => new Date(d).getTime() >= NEVER_EXPIRES.getTime();
+const expiryFor = (days: number | null) => (days === null ? NEVER_EXPIRES : new Date(Date.now() + days * 86_400_000));
 export const MAX_ACTIVE_TOKENS_PER_USER = 20;
 const LAST_USED_INTERVAL_MS = 60_000;
 
 export const hashAccessToken = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
 
 export const AccessTokenRepository = {
-  /** The token value is returned once; only its sha256 is stored. */
-  async create(userId: string, name: string, days: number) {
+  /** The token value is returned once; only its sha256 is stored. `days` null = never expires. */
+  async create(userId: string, name: string, days: number | null, transaction?: Transaction) {
     const token = ACCESS_TOKEN_PREFIX + crypto.randomBytes(32).toString('base64url');
-    const row = await SqlAccessToken.create({
-      userId, name, tokenHash: hashAccessToken(token),
-      expiresAt: new Date(Date.now() + days * 86_400_000),
-    });
+    const row = await SqlAccessToken.create({ userId, name, tokenHash: hashAccessToken(token), expiresAt: expiryFor(days) }, { transaction });
     return { token, row };
   },
 
@@ -52,6 +52,22 @@ export const AccessTokenRepository = {
     const now = new Date();
     row.lastUsedAt = now;
     await SqlAccessToken.update({ lastUsedAt: now }, { where: { id: row.id } });
+  },
+
+  /**
+   * Replaces the owner's active token `id` with a new one of the same name, in one transaction: the old one is
+   * revoked ('rotated') first, so two parallel rotations cannot both succeed. `days` undefined keeps the old duration.
+   */
+  async rotate(userId: string, id: string, days?: number | null) {
+    return SqlAccessToken.sequelize!.transaction(async (transaction) => {
+      const old = await SqlAccessToken.findOne({ where: { id, userId, revokedAt: null, expiresAt: { [Op.gt]: new Date() } }, transaction });
+      if (!old) return null;
+      const [n] = await SqlAccessToken.update({ revokedAt: new Date(), revokedReason: 'rotated' }, { where: { id, revokedAt: null }, transaction });
+      if (!n) return null;
+      const keep = neverExpires(old.expiresAt) ? null
+        : Math.max(1, Math.round((new Date(old.expiresAt).getTime() - new Date(old.createdAt).getTime()) / 86_400_000));
+      return AccessTokenRepository.create(userId, old.name, days === undefined ? keep : days, transaction);
+    });
   },
 
   deleteForUser(userId: string, transaction?: Transaction) {

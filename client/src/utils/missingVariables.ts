@@ -1,4 +1,4 @@
-import { resolveDynamicVars } from './dynamicVars';
+import { expandVariables, MAX_VARIABLE_DEPTH } from './dynamicVars';
 export interface MissingVariable { name: string; usedIn: string[]; /** Public share page only: the value already known (from the link or typed in this tab), and where it came from. */ value?: string; from?: 'link' | 'you' }
 
 interface Source { label: string; fields: Record<string, unknown> }
@@ -20,10 +20,24 @@ const sendable = (v: unknown) => (Array.isArray(v) ? v.filter((i) => i?.enabled 
 export function findMissingVariables(
   sources: Source[],
   definedKeys: Iterable<string>,
+  /** The winning value of a defined name: names inside it (nested variables, any depth) are checked too. */
+  valueOf?: (name: string) => string | undefined,
 ): MissingVariable[] {
   const defined = new Set(definedKeys);
   const found = new Map<string, Set<string>>();
   const scriptSet = new Set<string>();
+  const add = (name: string, where: string) => (found.get(name) ?? found.set(name, new Set()).get(name)!).add(where);
+  const follow = (name: string, where: string, chain: string[]) => {
+    const value = valueOf?.(name);
+    if (!value || chain.includes(name) || chain.length >= MAX_VARIABLE_DEPTH) return;
+    const via = [...chain, name];
+    for (const m of value.matchAll(/\{\{([^{}]+)\}\}/g)) {
+      const n = m[1].trim();
+      if (!n || n.startsWith('$')) continue;
+      add(n, `${where} (via ${via.join(' → ')})`);
+      follow(n, where, via);
+    }
+  };
 
   for (const { label, fields } of sources) {
     for (const [field, raw] of Object.entries(fields)) {
@@ -36,7 +50,8 @@ export function findMissingVariables(
         const name = m[1].trim();
         if (!name || name.startsWith('$')) continue;
         const where = `${label} › ${FIELD_LABELS[field] ?? field}`;
-        (found.get(name) ?? found.set(name, new Set()).get(name)!).add(where);
+        add(name, where);
+        follow(name, where, []);
       }
     }
   }
@@ -66,12 +81,7 @@ export function makeShareLookup(session: Record<string, string>, linkVars: { key
 
 /** Replaces `{{name}}` from the lookup, then dynamic `{{$x}}` names; anything still unknown stays as written. */
 export function substituteVars(text: string, lookup: VarLookup): string {
-  const filled = (text || '').replace(/\{\{([^{}]+)\}\}/g, (m, raw) => {
-    const name = String(raw).trim();
-    if (name.startsWith('$')) return m;
-    return lookup(name) ?? m;
-  });
-  return resolveDynamicVars(filled);
+  return expandVariables(text, lookup);
 }
 
 /** Splits a URL into plain text and `{{var}}` pieces so the page can draw the variables as chips. */

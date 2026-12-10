@@ -137,6 +137,23 @@ test.describe('Variable Scopes', () => {
   });
 });
 
+/**
+ * The element is on screen for real: inside the viewport (8px margin) and not painted over or clipped
+ * (the topmost element at its centre is inside it).
+ */
+async function expectOnTopInView(loc: import('@playwright/test').Locator) {
+  await expect(loc).toBeVisible();
+  const r = await loc.evaluate((el: HTMLElement) => {
+    const b = el.getBoundingClientRect();
+    const pe = el.style.pointerEvents;
+    el.style.pointerEvents = 'auto'; // a tooltip ignores the pointer; let elementFromPoint see it
+    const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    el.style.pointerEvents = pe;
+    return { onTop: !!hit && el.contains(hit), inside: b.left >= 0 && b.top >= 0 && b.right <= innerWidth - 8 && b.bottom <= innerHeight };
+  });
+  expect(r, 'visible on top and inside the viewport').toEqual({ onTop: true, inside: true });
+}
+
 test.describe("variable-popovers", () => {
 test.describe('variable hover tooltip', () => {
   test.use({ viewport: { width: 1800, height: 900 } });
@@ -191,6 +208,88 @@ test.describe('variable hover tooltip', () => {
     await page.mouse.move(5, 5);
     await expect(tip).toHaveCount(0);
   });
+
+  /** Hovers the first `{{name}}` token inside `scope` (the page by default). */
+  const hoverToken = async (page: Page, name: string, scope = page.locator('body')) => {
+    await page.mouse.move(5, 5);
+    const box = (await scope.locator(`[data-var="${name}"]`).first().boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  const expectTooltipOnTop = (page: Page) => expectOnTopInView(page.getByTestId('variable-hover'));
+
+  test('[NESTED-VARS] hovering a variable whose value holds variables shows the fully resolved value', async ({ page }) => {
+    await mockServer(page);
+    await scene(page, { url: '{{Urlpop}}/x', headers: [{ key: 'X-U', value: '{{Urlpop}}', enabled: true }] },
+      [envVar('Urlpop', 'https://{{gateway}}/endpoint'), envVar('gateway', '{{gwhost}}'), envVar('gwhost', 'gw.test')]);
+    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await hoverToken(page, 'Urlpop', page.getByTestId('request-url-input').locator('..'));
+    await expect(page.getByTestId('variable-hover-value')).toHaveText('https://{{gateway}}/endpoint');
+    await expect(page.getByTestId('variable-hover-resolved')).toHaveText('https://gw.test/endpoint');
+    await expectTooltipOnTop(page);
+
+    // The same tooltip in the Headers table is not cut off by the pane.
+    await page.getByTestId('req-tab-headers').click();
+    const headerValue = page.locator('[data-var="Urlpop"]').nth(1);
+    await expect(headerValue).toBeVisible();
+    await hoverToken(page, 'Urlpop', headerValue.locator('xpath=../..'));
+    await expect(page.getByTestId('variable-hover-resolved')).toHaveText('https://gw.test/endpoint');
+    await expectTooltipOnTop(page);
+  });
+
+  test('[VAR-POPOVER-CLIP] at a 375px window the tooltip and the popover keep inside the screen', async ({ page }) => {
+    await mockServer(page);
+    await scene(page, { url: '{{longv}}' }, [envVar('longv', 'https://a-very-long-host-name.example.test/' + 'segment/'.repeat(20))]);
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await hoverToken(page, 'longv');
+    await expect(page.getByTestId('variable-hover-value')).toContainText('a-very-long-host-name');
+    await expectTooltipOnTop(page);
+    await page.mouse.move(5, 5);
+    const box = (await page.locator('[data-var="longv"]').first().boundingBox())!;
+    await page.mouse.click(box.x + 10, box.y + box.height / 2, { button: 'right' });
+    await expectOnTopInView(page.getByTestId('variable-popover'));
+  });
+
+  test('[NESTED-VARS-UX] hover warns about a cycle and an undefined nested name; Send warns about the cycle in a toast', async ({ page }) => {
+    await mockServer(page);
+    await scene(page, { url: 'https://mock.test/{{ca}}/{{nm}}/{{plain}}' },
+      [envVar('ca', '{{cb}}'), envVar('cb', '{{ca}}'), envVar('nm', 'https://{{gateway}}/endpoint'), envVar('plain', 'abc')]);
+    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+
+    await hoverToken(page, 'ca');
+    await expect(page.getByTestId('variable-hover-warning')).toHaveText(/cycle: ca → cb → ca, left unresolved/i);
+    await expect(page.getByTestId('variable-hover-resolved')).toHaveCount(0);
+
+    await hoverToken(page, 'nm');
+    await expect(page.getByTestId('variable-hover-warning')).toHaveText('gateway is not defined in any scope');
+    // Nothing resolved, so no "Resolves to" line repeating the raw value.
+    await expect(page.getByTestId('variable-hover-resolved')).toHaveCount(0);
+
+    // A value without variables shows no "Resolves to" line that would only repeat it.
+    await hoverToken(page, 'plain');
+    await expect(page.getByTestId('variable-hover-value')).toHaveText('abc');
+    await expect(page.getByTestId('variable-hover-resolved')).toHaveCount(0);
+
+    await page.mouse.move(5, 5);
+    await page.getByTestId('request-send-btn').click();
+    await page.getByRole('button', { name: 'Run Anyway' }).click();
+    await expect(page.getByTestId('toast-warning').filter({ hasText: 'ca → cb → ca' })).toBeVisible();
+  });
+
+  test('[NESTED-VARS-UX] hovering a collection variable shows its value and the Collection source', async ({ page }) => {
+    await mockServer(page);
+    const { colId } = await scene(page, { url: 'https://mock.test/{{colv}}' }, [envVar('colv', 'from-env')]);
+    expect((await page.request.put(`/api/collections/${colId}`, { data: { variables: [{ key: 'colv', value: 'from-col', enabled: true }] } })).ok()).toBeTruthy();
+    await page.reload();
+    await page.getByTestId('node-Col').click();
+    await page.getByTestId('node-Req').click();
+    await pickOption(page, 'env-select', 'EnvA');
+    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await hoverToken(page, 'colv');
+    await expect(page.getByTestId('variable-hover-value')).toHaveText('from-col');
+    await expect(page.getByTestId('variable-hover-source')).toContainText('Source: Collection');
+    await expect(page.getByTestId('variable-hover-source')).toContainText('overrides Environment EnvA');
+  });
 });
 
 
@@ -218,8 +317,43 @@ test('right-click on a variable shows its source scope and edits it in that scop
   const pop = page.getByTestId('variable-popover');
   await expect(pop).toBeVisible();
   await expect(page.getByTestId('variable-popover-source')).toContainText('Environment');
+  // [VAR-POPOVER-CLIP] the whole popover is on top, not clipped by the URL bar: source, value and buttons show.
+  await expectOnTopInView(pop);
+  await expectOnTopInView(page.getByTestId('variable-popover-source'));
+  await expectOnTopInView(page.getByTestId('variable-popover-save'));
+  // [VAR-POPOVER-FOCUS] the popover's value field has focus: typing edits it, not the URL, and Escape closes it.
+  const popInput = page.getByTestId('variable-popover-input');
+  await expect(popInput).toBeFocused();
+  await page.keyboard.press('End');
+  await page.keyboard.type('Q');
+  await expect(popInput).toHaveValue('env-hostQ');
+  await expect(url).toHaveValue('{{host}}');
+  // [VAR-POPOVER-KEYS] Tab stays inside the dialog: input → Close → Save → input.
+  const closeBtn = pop.getByRole('button', { name: 'Close' });
+  await page.keyboard.press('Tab');
+  await expect(closeBtn).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('variable-popover-save')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(popInput).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByTestId('variable-popover-save')).toBeFocused();
+  // Escape, Close and Save give focus back to the field that opened the popover.
+  await page.keyboard.press('Escape');
+  await expect(pop).toHaveCount(0);
+  await expect(url).toBeFocused();
+  await url.click({ button: 'right', position: { x: 20, y: 10 } });
+  await expect(popInput).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter'); // Close
+  await expect(pop).toHaveCount(0);
+  await expect(url).toBeFocused();
+  await url.click({ button: 'right', position: { x: 20, y: 10 } });
+  await expect(popInput).toBeFocused();
   await page.getByTestId('variable-popover-input').fill('edited-host');
   await page.getByTestId('variable-popover-save').click();
+  await expect(pop).toHaveCount(0); // closes once the save has answered
+  await expect(url).toBeFocused();
 
   const saved = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
   const staging = saved.find((e: any) => e._id === env._id);
@@ -452,6 +586,52 @@ test.describe('Variable resolution on send', () => {
     expect(u).toMatch(/u=envguid-[0-9a-f-]{36}/);
   });
 
+  test('[NESTED-VARS] a variable whose value holds variables (3 levels, across scopes) resolves in URL, header, body and auth', async ({ page }) => {
+    const seen = await mockServer(page);
+    const { wsId } = await scene(page, {
+      method: 'POST',
+      url: '{{Urlpop}}?id={{withGuid}}',
+      headers: [{ key: 'X-H', value: '{{lvl1}}', enabled: true }],
+      body: { mode: 'raw', raw: 'b={{lvl1}}', rawLanguage: 'text' },
+      auth: { type: 'bearer', bearer: { token: '{{tokvar}}' } },
+    }, [
+      envVar('Urlpop', 'https://{{gateway}}/{{seg}}'), envVar('gateway', '{{mockhost}}'),
+      envVar('lvl1', '{{lvl2}}-1'), envVar('lvl2', '{{gateway}}-2'),
+      envVar('tokvar', 't-{{lvl2}}'), envVar('withGuid', 'g-{{$guid}}'),
+    ]);
+    // The innermost names live in other scopes: the global environment and the user's profile.
+    expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [{ key: 'mockhost', initialValue: 'mock.test', currentValue: 'mock.test', enabled: true, type: 'default' }] } })).ok()).toBeTruthy();
+    expect((await page.request.put('/api/user-profile-variables', { data: { variables: [{ key: 'seg', value: 'endpoint', enabled: true, type: 'default' }] } })).ok()).toBeTruthy();
+    await page.reload();
+    await page.getByTestId('node-Col').click();
+    await page.getByTestId('node-Req').click();
+    await pickOption(page, 'env-select', 'EnvA');
+    // Globals and profile variables load after the page. Sending before they arrive opens Missing Variables, so wait
+    // until the URL's {{Urlpop}} resolves through all three scopes (the hover shows the fully resolved value).
+    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    const box = (await page.locator('[data-var="Urlpop"]').first().boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.getByTestId('variable-hover-resolved')).toHaveText('https://mock.test/endpoint');
+    await page.mouse.move(5, 5);
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toBeVisible();
+    await expect.poll(() => seen.at(-1)?.url ?? 'nothing reached mock.test').toMatch(/^https:\/\/mock\.test\/endpoint\?id=g-[0-9a-f-]{36}$/);
+    const s = seen.at(-1)!;
+    expect(s.headers['x-h']).toBe('mock.test-2-1');
+    expect(s.body).toBe('b=mock.test-2-1');
+    expect(s.headers['authorization']).toBe('Bearer t-mock.test-2');
+  });
+
+  test('[NESTED-VARS] a variable cycle does not hang: the token stays and the console warns', async ({ page }) => {
+    const seen = await mockServer(page);
+    await scene(page, { url: 'https://mock.test/c/{{ca}}' }, [envVar('ca', '{{cb}}'), envVar('cb', '{{ca}}')]);
+    await page.getByTestId('console-toggle-btn').click();
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    expect(decodeURIComponent(seen.at(-1)!.url)).toBe('https://mock.test/c/{{ca}}');
+    await expect(page.getByTestId('console-log-warn').filter({ hasText: 'ca → cb → ca' }).first()).toBeVisible();
+  });
+
   test('dynamic variables resolve to fresh values when the request is sent', async ({ page }) => {
     await registerUser(page, 'shell_dyn');
     const seen: string[] = [];
@@ -667,6 +847,14 @@ test.describe('missing-variable modal UX', () => {
     await expect.poll(() => hits).toBe(2);
     await expect(page.getByTestId('missing-variables-modal')).toHaveCount(0);
   });
+});
+
+test('[NESTED-VARS] an undefined variable used only inside another variable\'s value asks for it on send', async ({ page }) => {
+  await mockServer(page);
+  await scene(page, { url: 'https://mock.test/{{Urlpop}}' }, [envVar('Urlpop', 'p/{{gwx}}/endpoint')]);
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('missing-variables-modal')).toBeVisible();
+  await expect(page.getByTestId('missing-var-gwx')).toBeVisible();
 });
 
 test('[I3.6] a URL with an unresolved {{variable}} is flagged in the console', async ({ page }) => {

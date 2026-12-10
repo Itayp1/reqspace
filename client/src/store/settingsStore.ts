@@ -26,7 +26,12 @@ export interface GlobalSettings {
     validate: string;
     validateResponse?: string;
     saveSnapshot?: string;
+    objectToJson?: string;
+    moveTabLeft?: string;
+    moveTabRight?: string;
   };
+  /** Most request tabs open at once (5-50); opening one more asks which to close. */
+  maxOpenTabs?: number;
   /** Validate responses of WSDL-linked requests after every send (a request can override it). Off by default. */
   validateResponses?: boolean;
   collectionSort?: Record<string, CollectionSort>; // per workspace id
@@ -63,6 +68,13 @@ export const getLocalProxyConfig = () => {
   };
 };
 
+export const DEFAULT_MAX_OPEN_TABS = 20;
+/** The tab limit in force: the user's setting, kept within 5-50 (the server enforces the same range). */
+export const getMaxOpenTabs = (): number => {
+  const n = Math.trunc(Number(useSettingsStore.getState().settings.maxOpenTabs ?? DEFAULT_MAX_OPEN_TABS));
+  return Number.isFinite(n) ? Math.min(Math.max(n, 5), 50) : DEFAULT_MAX_OPEN_TABS;
+};
+
 // Saves go out one at a time, each carrying the latest full settings, so a slow earlier PUT can't land last and overwrite a newer one.
 let saveChain: Promise<unknown> = Promise.resolve();
 
@@ -90,7 +102,11 @@ export const useSettingsStore = create<SettingsStore>()(
           validate: 'alt+shift+enter',
           validateResponse: 'alt+shift+r',
           saveSnapshot: 'alt+shift+s',
+          objectToJson: 'alt+shift+j',
+          moveTabLeft: 'alt+shift+pageup',
+          moveTabRight: 'alt+shift+pagedown',
         },
+        maxOpenTabs: DEFAULT_MAX_OPEN_TABS,
       },
       setSettings: (settings) => set((state) => ({ settings: { ...state.settings, ...settings } })),
       updateSettings: (newSettings) => set((state) => {

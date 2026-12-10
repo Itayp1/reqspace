@@ -4,6 +4,7 @@ import Sidebar from './Sidebar';
 import TopBar from './TopBar';
 import { ConsoleDrawer } from './ConsoleDrawer';
 import { ExtensionInstallPrompt } from '../common/ExtensionInstallPrompt';
+import { TabLimitDialog } from '../request/TabLimitDialog';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useRequestStore } from '../../store/requestStore';
 import { Terminal, ChevronsRight } from 'lucide-react';
@@ -97,6 +98,7 @@ export default function MainLayout() {
         <TopBar onMenu={() => setIsSidebarOpen(o => !o)} menuOpen={isSidebarOpen} />
         {/* Not on the admin pages: no requests are sent there (UX-031). */}
         {!onAdminPage && <ExtensionInstallPrompt />}
+        <TabLimitDialog />
         <div className="flex-1 overflow-hidden flex flex-col min-h-0">
           <div className="flex-1 overflow-y-auto min-h-0">
             <Outlet />

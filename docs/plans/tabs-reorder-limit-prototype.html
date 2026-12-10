@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reqSpace - Tab reorder and 20-tab limit (prototype)</title>
+<style>
+/* Tokens copied from client/src/index.css (light + html.dark) */
+:root{
+  --color-primary:#ff6c37;--color-primary-strong:#c2410c;--color-primary-strong-hover:#9a3412;
+  --color-background:#ffffff;--color-surface:#f9f9f9;--color-border:#e6e6e6;--color-hover:#f0f0f0;
+  --color-text:#212121;--color-text-muted:#636363;
+  --get:#007f31;--post:#946200;--put:#0b5cad;--delete:#b3261e;--patch:#6b3fa0;
+  --color-success:#15803d;--color-warning:#b45309;--color-warning-subtle:#fef3c7;
+  --color-danger:#c8190f;--color-danger-subtle:#fee2e2;--color-info-subtle:#dbeafe;
+  --color-surface-raised:#ffffff;--color-overlay:rgb(0 0 0 / .4);
+  --shadow-raised:0 8px 24px rgb(0 0 0 / .12),0 2px 6px rgb(0 0 0 / .08);
+  --font-sans:"Inter Variable",Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --font-mono:"JetBrains Mono Variable",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+html.dark{
+  --color-background:#121417;--color-surface:#1e2227;--color-border:#2d333b;--color-hover:#262b31;
+  --color-text:#e6edf3;--color-text-muted:#959ea8;
+  --get:#3fb950;--post:#ffb400;--put:#58a6ff;--delete:#f85149;--patch:#bc8cff;
+  --color-success:#3fb950;--color-warning:#d29922;--color-warning-subtle:rgb(210 153 34 / .15);
+  --color-danger:#f85149;--color-danger-subtle:rgb(248 81 73 / .15);--color-info-subtle:rgb(88 166 255 / .15);
+  --color-surface-raised:#1c2128;--color-overlay:rgb(0 0 0 / .6);
+  --shadow-raised:0 8px 24px rgb(0 0 0 / .5),0 0 0 1px rgb(255 255 255 / .06);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%}
+body{font-family:var(--font-sans);font-size:14px;color:var(--color-text);background:var(--color-background);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;padding:0}
+button[disabled]{cursor:not-allowed;opacity:.45}
+:focus{outline:none}:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px}
+.muted{color:var(--color-text-muted)}.mono{font-family:var(--font-mono)}
+svg.i{width:14px;height:14px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+svg.i12{width:12px;height:12px}
+kbd{font-family:var(--font-mono);font-size:11px;color:var(--color-text-muted)}
+
+/* Prototype chrome */
+.demo{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:7px 12px;background:#1f2937;color:#f3f4f6;font-size:12px}
+.demo b{color:#ffb38f}.demo select,.demo button,.demo input{background:#374151;color:#f3f4f6;border:1px solid #4b5563;border-radius:4px;padding:3px 8px;font-size:12px}
+.demo label{display:inline-flex;gap:5px;align-items:center}
+.app{display:grid;grid-template-columns:256px 1fr 330px;height:calc(100dvh - 38px)}
+.side{border-right:1px solid var(--color-border);background:var(--color-surface);padding:10px;overflow:auto;font-size:13px}
+.side h4{margin:10px 4px 6px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--color-text-muted)}
+.side button.path{display:flex;width:100%;gap:8px;align-items:center;padding:6px 8px;border-radius:6px;text-align:left}
+.side button.path:hover{background:var(--color-hover)}
+.side .m{font-size:10px;font-weight:700;width:34px}
+.main{display:flex;flex-direction:column;min-width:0}
+.notes{border-left:1px solid var(--color-border);background:var(--color-surface);overflow:auto;padding:14px 16px;font-size:13px;line-height:1.5}
+.notes h3{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--color-text-muted);margin:16px 0 6px}.notes h3:first-child{margin-top:0}
+.notes ul{margin:0;padding-left:18px}.notes code{font-family:var(--font-mono);font-size:12px;background:var(--color-hover);border-radius:4px;padding:0 4px}
+
+/* Tab bar (RequestTabBar.tsx, redesigned) */
+.tabbar{display:flex;align-items:center;height:36px;background:var(--color-surface);border-bottom:1px solid var(--color-border);padding:0 4px 0 0;gap:2px;user-select:none}
+.scrollwrap{position:relative;flex:1;min-width:0;height:100%;display:flex}
+.strip{display:flex;align-items:center;gap:4px;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0;padding:0 8px;height:100%;position:relative;scroll-behavior:smooth}
+.strip::-webkit-scrollbar{display:none}
+.strip.dragging{scroll-behavior:auto}
+.fade{position:absolute;top:0;bottom:0;width:24px;pointer-events:none;z-index:2}
+.fade.l{left:0;background:linear-gradient(90deg,var(--color-surface),transparent)}
+.fade.r{right:0;background:linear-gradient(270deg,var(--color-surface),transparent)}
+.arrow{width:24px;height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;color:var(--color-text-muted);flex-shrink:0}
+.arrow:hover:not([disabled]){background:var(--color-border);color:var(--color-text)}
+.tab{position:relative;display:flex;align-items:center;gap:8px;padding:4px 8px 4px 12px;font-size:12px;border-radius:4px 4px 0 0;border-top:2px solid transparent;color:var(--color-text-muted);max-width:180px;min-width:96px;flex-shrink:0;cursor:pointer;height:30px}
+.tab:hover{color:var(--color-text);background:rgb(255 255 255 / .6)}html.dark .tab:hover{background:rgb(0 0 0 / .2)}
+.tab.active{background:var(--color-background);border-top-color:var(--color-primary);color:var(--color-text);font-weight:500;box-shadow:0 1px 2px rgb(0 0 0 / .05)}
+.tab.dragsrc{opacity:.4}
+.tab.moved{animation:moved .6s ease-out}@keyframes moved{0%{background:var(--color-info-subtle)}100%{}}
+@media (prefers-reduced-motion:reduce){.tab.moved{animation:none}.strip{scroll-behavior:auto}}
+.tab .meth{font-size:10px;font-weight:700;flex-shrink:0}
+.tab .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.tab .dirty{width:6px;height:6px;border-radius:9999px;background:var(--color-primary-strong);flex-shrink:0}html.dark .tab .dirty{background:var(--color-primary)}
+.tab .x{opacity:.6;padding:2px;border-radius:4px;display:inline-flex}.tab:hover .x,.tab .x:focus-visible{opacity:1}.tab .x:hover{background:var(--color-border)}
+.dropline{position:absolute;top:3px;bottom:0;width:2px;background:var(--color-primary);border-radius:2px;pointer-events:none;z-index:3}
+.dropline::before{content:"";position:absolute;top:-3px;left:-3px;border:4px solid transparent;border-top-color:var(--color-primary)}
+.fixed{display:flex;align-items:center;gap:2px;flex-shrink:0;padding-left:4px;border-left:1px solid var(--color-border);height:24px}
+.tbtn{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 6px;border-radius:4px;color:var(--color-text-muted);font-size:12px}
+.tbtn:hover{background:var(--color-border);color:var(--color-text)}
+.count{font-variant-numeric:tabular-nums;font-size:11px;padding:0 5px;height:18px;border-radius:9999px;display:inline-flex;align-items:center;background:var(--color-hover)}
+.count.near{background:var(--color-warning-subtle);color:var(--color-warning);font-weight:600}
+.count.full{background:var(--color-danger-subtle);color:var(--color-danger);font-weight:600}
+
+/* Menus */
+.menu{position:fixed;z-index:50;background:var(--color-background);border:1px solid var(--color-border);border-radius:4px;box-shadow:var(--shadow-raised);padding:4px 0;min-width:220px;font-size:13px}
+.menu button{display:flex;width:100%;justify-content:space-between;gap:20px;padding:6px 12px;text-align:left}
+.menu button:hover:not([disabled]),.menu button:focus-visible{background:var(--color-surface)}
+.menu hr{border:0;border-top:1px solid var(--color-border);margin:4px 0}
+.tablist{position:fixed;z-index:50;width:340px;max-height:420px;display:flex;flex-direction:column;background:var(--color-surface-raised);border:1px solid var(--color-border);border-radius:6px;box-shadow:var(--shadow-raised);font-size:13px}
+.tablist .hd{padding:8px;border-bottom:1px solid var(--color-border);display:flex;flex-direction:column;gap:6px}
+.tablist input{height:30px;border:1px solid var(--color-border);border-radius:6px;padding:0 8px;background:var(--color-background);width:100%}
+.tablist ul{list-style:none;margin:0;padding:4px 0;overflow:auto}
+.tablist li{display:flex;align-items:center;gap:8px;padding:5px 10px;cursor:pointer}
+.tablist li:hover,.tablist li.kb{background:var(--color-hover)}
+.tablist li.on{font-weight:600}
+.tablist li .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Fake editor body */
+.editor{flex:1;padding:16px 20px;overflow:auto}
+.crumb{font-size:13px;color:var(--color-text-muted);margin-bottom:14px}
+.urlrow{display:flex;gap:8px}
+.urlrow .meth{border:1px solid var(--color-border);border-radius:6px;height:36px;display:flex;align-items:center;padding:0 12px;font-weight:700}
+.urlrow .u{flex:1;height:36px;border:1px solid var(--color-border);border-radius:6px;display:flex;align-items:center;padding:0 10px;font-family:var(--font-mono);font-size:13px}
+.urlrow .send{height:36px;padding:0 18px;border-radius:6px;background:var(--color-primary-strong);color:#fff;font-weight:600}
+.hint{margin-top:18px;font-size:12px;color:var(--color-text-muted);line-height:1.6}
+
+/* Dialog (ConfirmModal / ModalOverlay look) */
+.overlay{position:fixed;inset:0;background:var(--color-overlay);display:flex;align-items:center;justify-content:center;z-index:100}
+.dlg{width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 48px);display:flex;flex-direction:column;background:var(--color-surface-raised);border-radius:8px;box-shadow:var(--shadow-raised);border:1px solid var(--color-border)}
+.dlg header{padding:16px 20px 8px}.dlg h2{margin:0;font-size:17px}
+.dlg .lead{margin:6px 0 0;color:var(--color-text-muted);font-size:13px;line-height:1.5}
+.dlg .tools{display:flex;gap:10px;align-items:center;padding:8px 20px;font-size:12px;border-bottom:1px solid var(--color-border)}
+.dlg .tools button{color:var(--color-primary-strong);font-weight:500}html.dark .dlg .tools button{color:var(--color-primary)}
+.dlg ul{list-style:none;margin:0;padding:4px 8px;overflow:auto;flex:1;min-height:120px}
+.dlg li label{display:flex;align-items:center;gap:10px;padding:6px 12px;border-radius:6px;cursor:pointer;font-size:13px}
+.dlg li label:hover{background:var(--color-hover)}
+.dlg li .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dlg li .ago{font-size:11px;color:var(--color-text-muted);white-space:nowrap}
+.badge{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 6px;border-radius:6px;font-size:11px;font-weight:500;white-space:nowrap}
+.b-warn{background:var(--color-warning-subtle);color:var(--color-warning)}.b-neutral{background:var(--color-hover);color:var(--color-text-muted)}
+.dlg .warn{margin:0 20px 8px;padding:8px 10px;border-radius:6px;background:var(--color-danger-subtle);color:var(--color-danger);font-size:12px}
+.dlg footer{display:flex;gap:8px;align-items:center;padding:12px 20px;border-top:1px solid var(--color-border)}
+.dlg footer .link{font-size:12px;color:var(--color-text-muted);text-decoration:underline;margin-right:auto}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:6px;font-weight:500;height:32px;padding:0 14px;font-size:13px;white-space:nowrap}
+.btn-primary{background:var(--color-primary-strong);color:#fff}.btn-primary:hover:not([disabled]){background:var(--color-primary-strong-hover)}
+.btn-danger{background:var(--color-danger);color:#fff}
+.btn-secondary{border:1px solid var(--color-border);background:var(--color-background)}.btn-secondary:hover{background:var(--color-hover)}
+input[type=checkbox]{width:15px;height:15px;accent-color:var(--color-primary-strong);margin:0}
+
+.toasts{position:fixed;right:16px;bottom:16px;z-index:200;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+.toast{display:flex;align-items:center;gap:12px;min-width:300px;max-width:448px;padding:12px;border-radius:8px;background:var(--color-surface);border:1px solid var(--color-border);border-left-width:4px;box-shadow:0 10px 15px -3px rgb(0 0 0 / .15);font-size:14px}
+.toast.success{border-left-color:#16a34a}.toast.info{border-left-color:#2563eb}.toast.warning{border-left-color:#d97706}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (max-width:1100px){.app{grid-template-columns:200px 1fr}.notes{display:none}}
+</style>
+</head>
+<body>
+<div class="demo" role="region" aria-label="Prototype controls">
+  <b>Prototype</b>
+  <label>Start with <select id="d-seed"><option value="6">6 tabs</option><option value="17" selected>17 tabs</option><option value="20">20 tabs (at limit)</option><option value="28">28 tabs (over limit, after upgrade)</option></select></label>
+  <label>Limit (Settings) <input id="d-limit" type="number" min="5" max="50" value="20" style="width:58px"></label>
+  <label><input type="checkbox" id="d-dirty" checked> some tabs unsaved</label>
+  <label><input type="checkbox" id="d-dark"> Dark</label>
+  <span style="opacity:.75">Drag tabs (hold near an edge to scroll) · right-click a tab · Alt+Shift+PageUp/PageDown moves the active tab · open things from the left panel</span>
+</div>
+
+<div class="app">
+  <nav class="side" aria-label="Ways to open a tab">
+    <h4>Open a tab from...</h4>
+    <button class="path" data-via="new"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New tab (+)</button>
+    <button class="path" data-via="conn"><svg class="i" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>New connection</button>
+    <button class="path" data-via="tree"><span class="m" style="color:var(--get)">GET</span>Tree: Get user</button>
+    <button class="path" data-via="tree2"><span class="m" style="color:var(--post)">POST</span>Tree: Create order</button>
+    <button class="path" data-via="dup">Duplicate active tab</button>
+    <button class="path" data-via="env"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M4.2 4.2l2.8 2.8M17 17l2.8 2.8M1 12h4M19 12h4"/></svg>Environment: Staging</button>
+    <button class="path" data-via="search">Search result (Ctrl+K)</button>
+    <button class="path" data-via="curl">Import cURL</button>
+    <button class="path" data-via="share">Recent list (start screen)</button>
+    <button class="path" data-via="history">History: replay entry</button>
+    <button class="path" data-via="snapshot">Saved response (snapshot)</button>
+    <h4>Already open → just selects</h4>
+    <button class="path" data-via="reopen">Tree: a request that is open</button>
+  </nav>
+
+  <main class="main">
+    <div class="tabbar" id="tabbar">
+      <button class="arrow" id="arrL" aria-label="Scroll tabs left" title="Scroll tabs left" hidden><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
+      <div class="scrollwrap">
+        <div class="fade l" id="fadeL" hidden></div>
+        <div class="strip" id="strip" role="tablist" aria-label="Open tabs" aria-orientation="horizontal"></div>
+        <div class="fade r" id="fadeR" hidden></div>
+      </div>
+      <button class="arrow" id="arrR" aria-label="Scroll tabs right" title="Scroll tabs right" hidden><svg class="i" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+      <div class="fixed">
+        <button class="tbtn" id="listBtn" data-testid="tab-list-btn" aria-haspopup="dialog" aria-expanded="false" title="All open tabs">
+          <span class="count" id="count">0</span><svg class="i i12" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <button class="tbtn" id="plus" data-testid="new-tab-btn" aria-label="New request tab" title="New request tab"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button class="tbtn" id="connBtn" title="New connection tab"><svg class="i i12" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>Connection</button>
+      </div>
+    </div>
+    <div class="editor">
+      <div class="crumb" id="crumb"></div>
+      <div class="urlrow"><span class="meth" id="ed-m"></span><span class="u" id="ed-u"></span><button class="send">Send</button></div>
+      <div class="hint">
+        The + and Connection buttons and the tab list sit <b>outside</b> the scrolling strip. Today they scroll away with the tabs.<br>
+        Try: drag the first tab to the far right while holding it near the edge · drop it in the empty space after the last tab · focus a tab and use ←/→ Home/End, Enter, Delete · right-click for Move left/right/start/end · open an 21st tab from the left panel.
+      </div>
+    </div>
+  </main>
+
+  <aside class="notes" aria-label="Design notes">
+    <h3>Today (checked on origin/dev, browser + Electron)</h3>
+    <ul>
+      <li>Dragging works and the order persists after a reload, but nothing shows you can drag.</li>
+      <li>No auto-scroll while dragging: you can't drag to a tab that is off-screen.</li>
+      <li>You can't drop after the last tab or on the empty area.</li>
+      <li>Tabs can't be focused (<code>tabIndex -1</code>, no <code>role</code>), so there's no keyboard access.</li>
+      <li>No limit: 30+ tabs open, about 4.7 screens wide at 1280 px, with a hidden scrollbar and no arrows or list. The <b>+</b> button scrolls off-screen.</li>
+    </ul>
+    <h3>Reorder</h3>
+    <ul>
+      <li>Drag: grab cursor, the source dims, a drop line with a caret, auto-scroll within 48 px of either edge, and you can drop at the end.</li>
+      <li>Keys: <code>Alt+Shift+PageUp/PageDown</code> moves the active (or focused) tab. Rebindable. Ctrl+Shift+PgUp/PgDn is taken by Chrome and Firefox.</li>
+      <li>Context menu: Move left / right / to start / to end, disabled at the edges.</li>
+      <li>A screen reader announces "Moved X to position 3 of 12".</li>
+    </ul>
+    <h3>Overflow</h3>
+    <ul><li>Fade edges and ‹ › arrows appear only when the tabs overflow. The vertical wheel scrolls the strip. The tab list button shows the count (amber at limit−2, red at the limit), with a filter and a close button on every row.</li></ul>
+    <h3>Limit (default 20, user setting 5-50)</h3>
+    <ul>
+      <li>Every path that would open a <b>new</b> tab goes through one gate. Selecting a tab that is already open never counts.</li>
+      <li>At the limit a dialog opens with the least recently used tabs. The clean ones are pre-selected, just enough to free one slot. Unsaved tabs are never pre-selected; if you tick one, you get a red warning and a red button.</li>
+      <li>Cancel opens nothing. If the item was already created (import, new request), a toast says it was created but not opened. Share links open their own page, so the limit does not apply to them.</li>
+      <li>Over the limit (e.g. after an upgrade): nothing closes on load. The next open asks you to close enough tabs.</li>
+    </ul>
+  </aside>
+</div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="sr" id="live" aria-live="polite"></div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const strip = $('#strip'), live = $('#live');
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+const KB = { left: isMac ? '⌥⇧PgUp' : 'Alt+Shift+PgUp', right: isMac ? '⌥⇧PgDn' : 'Alt+Shift+PgDn' };
+const NAMES = [['GET','List users'],['POST','Create user'],['GET','Get user by id'],['PUT','Update user'],['DELETE','Delete user'],['PATCH','Rename project'],['GET','Health check'],['POST','Login'],['GET','Orders - page 2'],['POST','Upload avatar'],['GET','Search products'],['PUT','Replace cart'],['GET','Invoices 2026'],['POST','Webhook test'],['GET','Feature flags'],['DELETE','Purge cache'],['GET','Metrics'],['POST','Refresh token'],['GET','Profile'],['PATCH','Toggle flag'],['GET','Countries'],['POST','Send SMS'],['GET','Stock levels'],['PUT','Settings'],['GET','Audit log'],['POST','Checkout'],['GET','Ping'],['GET','Coupons']];
+let tabs = [], activeId = null, seq = 0, clock = 0;
+let limit = 20;
+const METH = (m) => ({ GET: 'var(--get)', POST: 'var(--post)', PUT: 'var(--put)', DELETE: 'var(--delete)', PATCH: 'var(--patch)' })[m] || 'var(--color-text-muted)';
+const mk = (o) => ({ id: 't' + (++seq), type: 'request', dirty: false, used: ++clock, key: null, ...o });
+
+function seed(n) {
+  tabs = []; clock = 0;
+  for (let k = 0; k < n; k++) { const [method, name] = NAMES[k % NAMES.length]; tabs.push(mk({ method, name, key: 'req:' + k })); }
+  if (n > 3) tabs.splice(3, 0, mk({ type: 'environment', name: 'Production', key: 'env:prod' })), tabs.pop();
+  if ($('#d-dirty').checked) [1, 4, 9, 12].forEach((k) => tabs[k] && (tabs[k].dirty = true));
+  // scramble recency so "least recently used" is not just bar order
+  tabs.forEach((t, k) => (t.used = (k * 7) % n));
+  clock = n; activeId = tabs.at(-1)?.id; tabs.at(-1) && (tabs.at(-1).used = ++clock);
+  render(true);
+}
+
+/* ---------------- rendering ---------------- */
+function tabEl(t, idx) {
+  const el = document.createElement('div');
+  el.className = 'tab' + (t.id === activeId ? ' active' : '');
+  el.dataset.id = t.id; el.draggable = true;
+  el.setAttribute('role', 'tab'); el.setAttribute('aria-selected', t.id === activeId);
+  el.tabIndex = t.id === activeId ? 0 : -1;
+  el.title = `${t.name}${t.dirty ? ' - unsaved changes' : ''}\nDrag to reorder · ${KB.left} / ${KB.right}`;
+  const icon = t.type === 'environment' ? '<svg class="i i12" viewBox="0 0 24 24" style="color:var(--color-primary)"><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg>'
+    : t.type === 'connection' ? '<span class="meth" style="color:var(--color-text-muted)">WS</span>'
+    : t.type === 'snapshot' ? '<span class="meth" style="color:var(--color-text-muted)">SNAP</span>'
+    : `<span class="meth" style="color:${METH(t.method)}">${t.method}</span>`;
+  el.innerHTML = `${icon}<span class="nm"></span>${t.dirty ? '<span class="dirty" role="img" aria-label="Unsaved changes"></span>' : ''}<button class="x" tabindex="-1" aria-label="Close tab" title="Close tab"><svg class="i i12" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>`;
+  el.querySelector('.nm').textContent = t.name;
+  el.setAttribute('aria-posinset', idx + 1); el.setAttribute('aria-setsize', tabs.length);
+  return el;
+}
+function render(scrollActive) {
+  strip.replaceChildren(...tabs.map(tabEl));
+  const n = tabs.length, c = $('#count');
+  c.textContent = n >= limit - 2 ? `${n}/${limit}` : n;
+  c.className = 'count' + (n >= limit ? ' full' : n >= limit - 2 ? ' near' : '');
+  $('#listBtn').title = `All open tabs (${n} of ${limit})`;
+  const a = tabs.find((t) => t.id === activeId);
+  $('#crumb').textContent = a ? (a.type === 'environment' ? 'Environment / ' + a.name : 'My collection / ' + a.name) : 'No tab open';
+  $('#ed-m').textContent = a?.method || (a?.type === 'environment' ? 'ENV' : '');
+  $('#ed-m').style.color = METH(a?.method);
+  $('#ed-u').textContent = a ? `{{baseUrl}}/${a.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : '';
+  if (scrollActive) strip.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  updateOverflow();
+}
+function updateOverflow() {
+  const over = strip.scrollWidth > strip.clientWidth + 1;
+  $('#arrL').hidden = $('#arrR').hidden = !over;
+  $('#fadeL').hidden = !over || strip.scrollLeft <= 0;
+  $('#fadeR').hidden = !over || strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1;
+  $('#arrL').disabled = strip.scrollLeft <= 0;
+  $('#arrR').disabled = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1;
+}
+strip.addEventListener('scroll', updateOverflow);
+new ResizeObserver(updateOverflow).observe(strip);
+$('#arrL').onclick = () => strip.scrollBy({ left: -strip.clientWidth * 0.8 });
+$('#arrR').onclick = () => strip.scrollBy({ left: strip.clientWidth * 0.8 });
+strip.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { strip.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+
+/* ---------------- selection / close ---------------- */
+function select(id, focus) {
+  activeId = id; const t = tabs.find((x) => x.id === id); if (t) t.used = ++clock;
+  render(true); if (focus) strip.querySelector(`[data-id="${id}"]`)?.focus();
+}
+async function closeTab(id) {
+  const t = tabs.find((x) => x.id === id);
+  if (t.dirty && !confirm('You have unsaved changes. Are you sure you want to close this tab without saving?')) return;
+  const i = tabs.indexOf(t); tabs.splice(i, 1);
+  if (activeId === id) activeId = (tabs[i] || tabs[i - 1])?.id ?? null;
+  render(true);
+}
+strip.addEventListener('click', (e) => {
+  const el = e.target.closest('.tab'); if (!el) return;
+  if (e.target.closest('.x')) return closeTab(el.dataset.id);
+  select(el.dataset.id);
+});
+strip.addEventListener('auxclick', (e) => { const el = e.target.closest('.tab'); if (el && e.button === 1) closeTab(el.dataset.id); });
+
+/* ---------------- reorder (shared by drag, keys, menu) ---------------- */
+function moveTo(id, toIndex, how) {
+  const from = tabs.findIndex((t) => t.id === id); if (from < 0) return;
+  const [t] = tabs.splice(from, 1);
+  const to = Math.max(0, Math.min(tabs.length, toIndex > from ? toIndex - 1 : toIndex));
+  tabs.splice(to, 0, t);
+  render(false);
+  const el = strip.querySelector(`[data-id="${id}"]`);
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (from !== to) { el.classList.add('moved'); live.textContent = `Moved ${t.name} to position ${to + 1} of ${tabs.length}`; }
+  if (how === 'key') el.focus();
+}
+const moveBy = (id, d) => { const i = tabs.findIndex((t) => t.id === id); moveTo(id, d < 0 ? i + d : i + d + 1, 'key'); };
+
+/* ---------------- drag with auto-scroll and end drop ---------------- */
+let drag = null; const line = document.createElement('div'); line.className = 'dropline';
+function insertionIndex(x) {
+  const els = [...strip.querySelectorAll('.tab')];
+  for (let k = 0; k < els.length; k++) { const r = els[k].getBoundingClientRect(); if (x < r.left + r.width / 2) return k; }
+  return els.length; // past the last tab (empty area): drop at the end
+}
+function showLine(idx) {
+  const els = [...strip.querySelectorAll('.tab')];
+  const sr = strip.getBoundingClientRect();
+  const x = idx < els.length ? els[idx].getBoundingClientRect().left - 3 : els.at(-1).getBoundingClientRect().right + 1;
+  line.style.left = x - sr.left + strip.scrollLeft + 'px';
+  if (!line.isConnected) strip.append(line);
+}
+strip.addEventListener('dragstart', (e) => {
+  const el = e.target.closest('.tab'); if (!el) return;
+  drag = { id: el.dataset.id, x: 0, raf: 0 };
+  e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', el.dataset.id);
+  requestAnimationFrame(() => el.classList.add('dragsrc'));
+  strip.classList.add('dragging');
+  const tick = () => { // auto-scroll: 48px edge zones, speed grows towards the edge
+    if (!drag) return;
+    const r = strip.getBoundingClientRect(), Z = 48;
+    if (drag.x && drag.x < r.left + Z) strip.scrollLeft -= Math.ceil((r.left + Z - drag.x) / 3);
+    else if (drag.x && drag.x > r.right - Z) strip.scrollLeft += Math.ceil((drag.x - (r.right - Z)) / 3);
+    if (drag.x) showLine(insertionIndex(drag.x));
+    drag.raf = requestAnimationFrame(tick);
+  };
+  drag.raf = requestAnimationFrame(tick);
+});
+$('#tabbar').addEventListener('dragover', (e) => { if (!drag) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; drag.x = Math.max(strip.getBoundingClientRect().left + 1, Math.min(e.clientX, strip.getBoundingClientRect().right - 1)); });
+$('#tabbar').addEventListener('drop', (e) => { if (!drag) return; e.preventDefault(); const id = drag.id, idx = insertionIndex(drag.x); endDrag(); moveTo(id, idx, 'drag'); });
+document.addEventListener('dragend', endDrag);
+function endDrag() { if (!drag) return; cancelAnimationFrame(drag.raf); drag = null; line.remove(); strip.classList.remove('dragging'); strip.querySelectorAll('.dragsrc').forEach((x) => x.classList.remove('dragsrc')); }
+
+/* ---------------- keyboard ---------------- */
+strip.addEventListener('keydown', (e) => {
+  const el = e.target.closest('.tab'); if (!el) return;
+  const els = [...strip.querySelectorAll('.tab')], i = els.indexOf(el);
+  const focusAt = (k) => { els.forEach((x) => (x.tabIndex = -1)); const t = els[(k + els.length) % els.length]; t.tabIndex = 0; t.focus(); t.scrollIntoView({ block: 'nearest', inline: 'nearest' }); };
+  if (e.key === 'ArrowRight') { e.preventDefault(); focusAt(i + 1); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); focusAt(i - 1); }
+  else if (e.key === 'Home') { e.preventDefault(); focusAt(0); }
+  else if (e.key === 'End') { e.preventDefault(); focusAt(els.length - 1); }
+  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(el.dataset.id, true); }
+  else if (e.key === 'Delete') { e.preventDefault(); closeTab(el.dataset.id); }
+  else if (e.key === 'F10' && e.shiftKey || e.key === 'ContextMenu') { e.preventDefault(); const r = el.getBoundingClientRect(); openMenu(el.dataset.id, r.left, r.bottom); }
+});
+window.addEventListener('keydown', (e) => { // global, rebindable: moveTabLeft / moveTabRight
+  if (!(e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === 'PageUp' || e.key === 'PageDown'))) return;
+  e.preventDefault();
+  const focused = document.activeElement?.closest?.('.tab')?.dataset.id;
+  const id = focused || activeId; if (!id) return;
+  moveBy(id, e.key === 'PageUp' ? -1 : 1);
+}, { capture: true });
+
+/* ---------------- context menu ---------------- */
+let menu = null;
+function closeMenus() { menu?.remove(); menu = null; listPop?.remove(); listPop = null; $('#listBtn').setAttribute('aria-expanded', 'false'); }
+function openMenu(id, x, y) {
+  closeMenus();
+  const t = tabs.find((q) => q.id === id), i = tabs.indexOf(t), last = tabs.length - 1;
+  menu = document.createElement('div'); menu.className = 'menu'; menu.setAttribute('role', 'menu');
+  const item = (label, fn, dis, kb = '') => `<button role="menuitem" data-a="${fn}" ${dis ? 'disabled' : ''}><span>${label}</span><kbd>${kb}</kbd></button>`;
+  menu.innerHTML = (t.type !== 'environment' ? item('Duplicate Tab', 'dup') : '') +
+    '<hr>' + item('Move Left', 'ml', i === 0, KB.left) + item('Move Right', 'mr', i === last, KB.right) +
+    item('Move to Start', 'ms', i === 0) + item('Move to End', 'me', i === last) + '<hr>' +
+    item('Close Tab', 'c') + item('Close Other Tabs', 'co', tabs.length < 2) + item('Close All to the Right', 'cr', i === last) + item('Close All to the Left', 'cl', i === 0);
+  document.body.append(menu);
+  menu.style.left = Math.min(x, innerWidth - 240) + 'px'; menu.style.top = Math.min(y, innerHeight - menu.offsetHeight - 8) + 'px';
+  menu.querySelector('button:not([disabled])').focus();
+  menu.onclick = (e) => {
+    const a = e.target.closest('button')?.dataset.a; if (!a) return; closeMenus();
+    ({ dup: () => open('dup'), ml: () => moveBy(id, -1), mr: () => moveBy(id, 1), ms: () => moveTo(id, 0, 'key'), me: () => moveTo(id, tabs.length, 'key'),
+       c: () => closeTab(id), co: () => bulk(tabs.filter((q) => q.id !== id)), cr: () => bulk(tabs.slice(i + 1)), cl: () => bulk(tabs.slice(0, i)) })[a]();
+  };
+  menu.onkeydown = (e) => {
+    const b = [...menu.querySelectorAll('button:not([disabled])')], k = b.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); b[(k + 1) % b.length].focus(); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); b[(k - 1 + b.length) % b.length].focus(); }
+  };
+}
+function bulk(list) {
+  const d = list.filter((t) => t.dirty).length;
+  if (d && !confirm(`${d} tab${d > 1 ? 's' : ''} you are closing ha${d > 1 ? 've' : 's'} unsaved changes. Close without saving?`)) return;
+  const ids = new Set(list.map((t) => t.id)); tabs = tabs.filter((t) => !ids.has(t.id));
+  if (ids.has(activeId)) activeId = tabs.at(-1)?.id ?? null; render(true);
+}
+strip.addEventListener('contextmenu', (e) => { const el = e.target.closest('.tab'); if (!el) return; e.preventDefault(); openMenu(el.dataset.id, e.clientX, e.clientY); });
+document.addEventListener('mousedown', (e) => { if (menu && !menu.contains(e.target)) closeMenus(); if (listPop && !listPop.contains(e.target) && !e.target.closest('#listBtn')) closeMenus(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (menu || listPop)) { closeMenus(); } });
+
+/* ---------------- tab list dropdown ---------------- */
+let listPop = null;
+$('#listBtn').onclick = () => {
+  if (listPop) return closeMenus();
+  closeMenus();
+  listPop = document.createElement('div'); listPop.className = 'tablist'; listPop.setAttribute('role', 'dialog'); listPop.setAttribute('aria-label', 'Open tabs');
+  listPop.innerHTML = `<div class="hd"><input type="search" placeholder="Filter ${tabs.length} open tabs" aria-label="Filter open tabs"><span class="muted" style="font-size:11px">${tabs.length} of ${limit} tabs open · limit in Settings › General</span></div><ul role="listbox"></ul>`;
+  document.body.append(listPop);
+  const r = $('#listBtn').getBoundingClientRect(); listPop.style.top = r.bottom + 4 + 'px'; listPop.style.left = Math.max(8, r.right - 340) + 'px';
+  const ul = listPop.querySelector('ul'), inp = listPop.querySelector('input');
+  const draw = () => {
+    const q = inp.value.toLowerCase();
+    ul.innerHTML = '';
+    tabs.filter((t) => t.name.toLowerCase().includes(q)).forEach((t) => {
+      const li = document.createElement('li'); li.setAttribute('role', 'option'); li.dataset.id = t.id; if (t.id === activeId) li.className = 'on';
+      li.innerHTML = `<span class="meth" style="font-size:10px;font-weight:700;width:38px;color:${METH(t.method)}">${t.type === 'environment' ? 'ENV' : t.method}</span><span class="nm"></span>${t.dirty ? '<span class="badge b-warn">Unsaved</span>' : ''}<button class="x" aria-label="Close ${t.name}" title="Close tab"><svg class="i i12" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>`;
+      li.querySelector('.nm').textContent = t.name; ul.append(li);
+    });
+  };
+  draw(); inp.focus(); inp.oninput = draw;
+  inp.onkeydown = (e) => { if (e.key === 'Enter') { const f = ul.querySelector('li'); if (f) { closeMenus(); select(f.dataset.id, true); } } };
+  ul.onclick = async (e) => { const li = e.target.closest('li'); if (!li) return; if (e.target.closest('.x')) { await closeTab(li.dataset.id); draw(); return; } closeMenus(); select(li.dataset.id, true); };
+  $('#listBtn').setAttribute('aria-expanded', 'true');
+};
+
+/* ---------------- opening + the limit gate ---------------- */
+const OPEN = {
+  new: () => mk({ method: 'GET', name: 'New Request', dirty: false }),
+  conn: () => mk({ type: 'connection', name: 'New Connection' }),
+  tree: () => mk({ method: 'GET', name: 'Get user', key: 'req:tree-get-user' }),
+  tree2: () => mk({ method: 'POST', name: 'Create order', key: 'req:tree-create-order' }),
+  dup: () => { const a = tabs.find((t) => t.id === activeId); return a && a.type !== 'environment' ? mk({ method: a.method, name: a.name + ' (Copy)', dirty: true, after: a.id }) : null; },
+  env: () => mk({ type: 'environment', name: 'Staging', key: 'env:staging' }),
+  search: () => mk({ method: 'PUT', name: 'Update invoice', key: 'req:search-inv' }),
+  curl: () => mk({ method: 'POST', name: 'Imported cURL', dirty: true }),
+  share: () => mk({ method: 'GET', name: 'Recent: Weather', key: 'req:recent' }),
+  history: () => mk({ method: 'GET', name: 'GET /status (history)' }),
+  snapshot: () => mk({ type: 'snapshot', name: 'Snapshot 14:02', key: 'snap:1' }),
+};
+function open(via) {
+  if (via === 'reopen') { const t = tabs[0]; if (t) select(t.id); return toast('info', `"${t.name}" was already open - selected it (no new tab)`); }
+  const t = OPEN[via](); if (!t) return;
+  const existing = t.key && tabs.find((x) => x.key === t.key);
+  if (existing) return select(existing.id);
+  if (tabs.length >= limit) return limitDialog(t, via);
+  add(t);
+}
+function add(t) {
+  if (t.after) { const i = tabs.findIndex((x) => x.id === t.after); tabs.splice(i + 1, 0, t); } else tabs.push(t);
+  delete t.after; activeId = t.id; t.used = ++clock; render(true);
+}
+document.querySelectorAll('[data-via]').forEach((b) => (b.onclick = () => open(b.dataset.via)));
+$('#plus').onclick = () => open('new'); $('#connBtn').onclick = () => open('conn');
+
+function ago(t) { const m = (clock - t.used) * 7; return m < 60 ? `${m || 1} min ago` : `${Math.round(m / 60)} h ago`; }
+function limitDialog(pending, via) {
+  const need = tabs.length - limit + 1; // > 1 when already over the limit
+  const order = [...tabs].sort((a, b) => a.used - b.used); // least recently used first
+  const pre = new Set(order.filter((t) => !t.dirty && t.id !== activeId).slice(0, need).map((t) => t.id));
+  const ov = document.createElement('div'); ov.className = 'overlay';
+  ov.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="lim-h" data-testid="tab-limit-dialog">
+    <header><h2 id="lim-h">Tab limit reached</h2>
+    <p class="lead">You have <b>${tabs.length}</b> tabs open and the limit is <b>${limit}</b>. Close ${need === 1 ? 'a tab' : `<b>${need}</b> tabs`} to open <b class="pn"></b>.
+    ${need > 1 ? '<br>You have more tabs open than the limit (it was lowered, or tabs were open before it existed).' : ''}</p></header>
+    <div class="tools"><span class="muted">Least recently used first</span><span style="margin-left:auto"></span><button type="button" data-k="sugg">Select suggested</button><button type="button" data-k="none">Clear</button></div>
+    <ul></ul>
+    <div class="warn" hidden></div>
+    <footer><a href="#" class="link" data-k="settings">Change the limit in Settings</a>
+      <button class="btn btn-secondary" data-k="cancel">Cancel</button>
+      <button class="btn btn-primary" data-k="ok" data-testid="tab-limit-confirm"></button></footer></div>`;
+  ov.querySelector('.pn').textContent = `“${pending.name}”`;
+  const ul = ov.querySelector('ul');
+  order.forEach((t) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<label><input type="checkbox" value="${t.id}" ${pre.has(t.id) ? 'checked' : ''}><span style="font-size:10px;font-weight:700;width:38px;color:${METH(t.method)}">${t.type === 'environment' ? 'ENV' : t.type === 'connection' ? 'WS' : t.type === 'snapshot' ? 'SNAP' : t.method}</span><span class="nm"></span>${t.dirty ? '<span class="badge b-warn">Unsaved</span>' : ''}${t.id === activeId ? '<span class="badge b-neutral">Current</span>' : ''}<span class="ago">${ago(t)}</span></label>`;
+    li.querySelector('.nm').textContent = t.name; ul.append(li);
+  });
+  const sync = () => {
+    const sel = [...ul.querySelectorAll('input:checked')].map((c) => tabs.find((t) => t.id === c.value));
+    const dirty = sel.filter((t) => t.dirty).length, ok = ov.querySelector('[data-k=ok]'), w = ov.querySelector('.warn');
+    ok.disabled = sel.length < need;
+    ok.textContent = sel.length < need ? `Select ${need - sel.length} more` : `Close ${sel.length} tab${sel.length > 1 ? 's' : ''} and open`;
+    ok.className = 'btn ' + (dirty ? 'btn-danger' : 'btn-primary');
+    w.hidden = !dirty; w.textContent = `${dirty} selected tab${dirty > 1 ? 's have' : ' has'} unsaved changes. They will be lost.`;
+  };
+  ul.onchange = sync; sync();
+  const done = (go) => {
+    ov.remove(); document.removeEventListener('keydown', esc, true);
+    if (!go) { if (via === 'curl') toast('info', 'Imported into the workspace - not opened (tab limit)'); return; }
+    const ids = new Set([...ul.querySelectorAll('input:checked')].map((c) => c.value));
+    const n = ids.size; tabs = tabs.filter((t) => !ids.has(t.id));
+    if (pending.after && ids.has(pending.after)) delete pending.after;
+    add(pending); toast('success', `Closed ${n} tab${n > 1 ? 's' : ''} and opened “${pending.name}”`);
+  };
+  const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } };
+  document.addEventListener('keydown', esc, true);
+  ov.onclick = (e) => {
+    const k = e.target.closest('[data-k]')?.dataset.k; if (!k) { if (e.target === ov) done(false); return; }
+    if (k === 'cancel') done(false); else if (k === 'ok') done(true);
+    else if (k === 'sugg') { ul.querySelectorAll('input').forEach((c) => (c.checked = pre.has(c.value))); sync(); }
+    else if (k === 'none') { ul.querySelectorAll('input').forEach((c) => (c.checked = false)); sync(); }
+    else if (k === 'settings') { e.preventDefault(); done(false); $('#d-limit').focus(); toast('info', 'Opens Settings › General › "Maximum open tabs"'); }
+  };
+  document.body.append(ov);
+  (ov.querySelector('[data-k=ok]:not([disabled])') || ov.querySelector('input')).focus();
+}
+
+function toast(kind, msg) {
+  const el = document.createElement('div'); el.className = 'toast ' + kind; el.setAttribute('role', 'status'); el.textContent = msg;
+  $('#toasts').append(el); setTimeout(() => el.remove(), 5000);
+}
+
+$('#d-seed').onchange = () => seed(+$('#d-seed').value);
+$('#d-dirty').onchange = () => seed(+$('#d-seed').value);
+$('#d-limit').onchange = () => { limit = Math.max(5, Math.min(50, +$('#d-limit').value || 20)); $('#d-limit').value = limit; render(false); };
+$('#d-dark').onchange = (e) => document.documentElement.classList.toggle('dark', e.target.checked);
+seed(17);
+</script>
+</body>
+</html>

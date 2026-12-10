@@ -20,6 +20,16 @@ export interface AuthRequest extends Request {
   params: Record<string, string>;
 }
 
+/**
+ * CONFLICT-SESSION: who wrote a version. The user comes from the auth middleware, never from the client; the client
+ * session (one id per browser profile / Electron app, header X-Client-Session) is only trusted together with it, so a
+ * forged id can at most hide the caller's own conflicts. Anything not 22-64 base64url characters counts as no session.
+ */
+export function originOf(req: AuthRequest): { userId: string; session: string | null } {
+  const raw = req.get('x-client-session');
+  return { userId: String(req.user!._id), session: raw && /^[A-Za-z0-9_-]{22,64}$/.test(raw) ? raw : null };
+}
+
 /** authTime (seconds) is when the user really signed in; a refresh passes the old one on (access tokens need a recent sign-in). */
 export function signToken(userId: string, ttlDays: number, tokenVersion = 0, authTime = Math.floor(Date.now() / 1000)): string {
   const secret = getJwtSecret();

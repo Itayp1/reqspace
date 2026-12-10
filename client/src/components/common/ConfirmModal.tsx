@@ -7,6 +7,8 @@ interface ConfirmModalProps {
   message: string;
   confirmLabel?: string;
   children?: React.ReactNode;
+  /** A third choice between Cancel and the confirm button (e.g. a conflict's "Load server version"). */
+  extraAction?: { label: string; onClick: () => void };
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -16,6 +18,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   message,
   confirmLabel = 'Delete',
   children,
+  extraAction,
   onConfirm,
   onCancel,
 }) => {
@@ -78,6 +81,15 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           >
             Cancel
           </button>
+          {extraAction && (
+            <button
+              data-testid="confirm-extra-btn"
+              onClick={extraAction.onClick}
+              className="px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border transition-colors max-md:min-h-11"
+            >
+              {extraAction.label}
+            </button>
+          )}
           <button
             data-testid="confirm-btn"
             onClick={confirmOnce}

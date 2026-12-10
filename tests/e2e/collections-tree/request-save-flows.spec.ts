@@ -208,6 +208,63 @@ test('renaming a dirty request keeps the orange dirty dot (no conflict dot)', as
   await expect(page.getByTestId('dirty-indicator')).toBeVisible();
 });
 
+// SAVE-FALSE-CONFLICT: Ctrl+Z after a save restored the tab's pre-save server version along with
+// the text, so the user's next save of their own request asked "A newer version exists on the server".
+test('undo after a save does not make the next save conflict with that save', async ({ page }) => {
+  await registerUser(page, 'undosave');
+  await createCollectionUi(page, 'UndoCol');
+  await addViaMenu(page, 'UndoCol', 'new-request', 'UndoReq');
+  await treeNode(page, 'UndoReq').click();
+  const url = page.getByTestId('request-url-input');
+  const save = async () => {
+    const put = page.waitForResponse(r => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'PUT');
+    await page.keyboard.press('Control+s');
+    expect((await put).status()).toBe(200);
+    await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+    return (await (await put).json())._id as string;
+  };
+  await url.fill('{{host}}/a');
+  const id = await save();
+  await page.waitForTimeout(600); // past the undo-coalescing window, so the next edit starts an undo step
+  await url.click();
+  await page.keyboard.type('/{{id}}');
+  await save();
+  await page.waitForTimeout(600);
+  await page.keyboard.press('Control+z'); // back to '{{host}}/a', a state from before the last save
+  await expect(url).toHaveValue('{{host}}/a');
+  await url.click();
+  await page.keyboard.type('/{{other}}');
+  await page.keyboard.press('Control+s');
+  // Saved straight away: no "newer version on the server" prompt about our own earlier save.
+  await expect.poll(async () => (await (await page.request.get(`/api/requests/${id}`)).json()).url).toBe('{{host}}/a/{{other}}');
+  await expect(page.getByText('Conflict Detected')).toHaveCount(0);
+  await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+});
+
+// HEBREW-UNDO: with a Hebrew layout Z gives e.key 'ז' and Y gives 'ט'; request undo/redo checked e.key only.
+test('HEBREW-UNDO: Ctrl+Z / Ctrl+Y undo and redo a request edit on a Hebrew keyboard layout', async ({ page }) => {
+  await registerUser(page, 'hebundo');
+  await createCollectionUi(page, 'HebCol');
+  await addViaMenu(page, 'HebCol', 'new-request', 'HebReq');
+  await treeNode(page, 'HebReq').click();
+  const url = page.getByTestId('request-url-input');
+  await url.fill('{{host}}/a');
+  await page.waitForTimeout(600); // past the undo-coalescing window
+  await url.click();
+  await page.keyboard.type('/b');
+  await expect(url).toHaveValue('{{host}}/a/b');
+  await page.waitForTimeout(600);
+  const press = (key: string, code: string) => page.evaluate(([key, code]) => {
+    const ev = new KeyboardEvent('keydown', { key, code, ctrlKey: true, bubbles: true, cancelable: true });
+    (document.activeElement ?? document.body).dispatchEvent(ev);
+    return ev.defaultPrevented;
+  }, [key, code]);
+  expect(await press('ז', 'KeyZ')).toBe(true);
+  await expect(url).toHaveValue('{{host}}/a');
+  expect(await press('ט', 'KeyY')).toBe(true);
+  await expect(url).toHaveValue('{{host}}/a/b');
+});
+
 // The unsaved-changes dot must reflect a real difference from the saved state, not "an edit happened".
 test('request tab: type then delete a header value leaves the tab clean', async ({ page }) => {
   await registerUser(page, 'dirtyreq');
@@ -248,6 +305,28 @@ test.describe('Tree operations', () => {
     await page.getByTestId('request-save-btn').click();
     expect((await put).status()).toBe(200);
     await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+  });
+
+  // SAVE-FALSE-CONFLICT-2: the save took the local text as "last saved" before the server answered, so after a
+  // rejected save, typing and deleting a character showed the tab clean although the server never got the edit.
+  test('after a rejected save, the tab stays dirty against what the server really has', async ({ page }) => {
+    await createCollectionUi(page, 'Rej Col');
+    await addViaMenu(page, 'Rej Col', 'new-request', 'Rejected');
+    await treeNode(page, 'Rejected').click();
+    const url = page.getByTestId('request-url-input');
+    await url.fill('https://rejected.example.test');
+    await page.route('**/api/requests/*', (route) => route.request().method() === 'PUT'
+      ? route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Simulated rejection' }) })
+      : route.continue());
+    await page.getByTestId('request-save-btn').click();
+    await expectToast(page, 'error', 'Save failed: Simulated rejection');
+    await page.unroute('**/api/requests/*');
+    await url.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('x');
+    await page.keyboard.press('Backspace');
+    await expect(url).toHaveValue('https://rejected.example.test');
+    await expect(page.getByTestId('dirty-indicator')).toHaveCount(1);
   });
 
   test('re-opening a request from the tree keeps the tab\'s unsaved edits', async ({ page }) => {

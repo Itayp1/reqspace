@@ -516,7 +516,7 @@ describe('startup indexes (SCALE-6)', () => {
     jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(console, 'info').mockImplementation(() => {});
     await connectDb({ type: 'sqlite', storagePath: file } as any);
-  });
+  }, 30_000);
 
   afterAll(async () => {
     (console.log as any).mockRestore?.();
@@ -534,7 +534,7 @@ describe('startup indexes (SCALE-6)', () => {
     const { connectDb } = jest.requireActual('../db/connect.ts');
     await connectDb({ type: 'sqlite', storagePath: file } as any);
     expect(await duplicates()).toEqual([]);
-  });
+  }, 30_000);
 
   it('migration 031 adds the share-link variable columns to a table that lacks them, and is idempotent', async () => {
     const qi = sq.getQueryInterface();

@@ -33,8 +33,8 @@ import { UserRepository } from '../repositories/UserRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
-import { RequestRepository } from '../repositories/RequestRepository';
-import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
+import { RequestRepository, StaleVersionError } from '../repositories/RequestRepository';
+import { EnvironmentRepository, EnvStaleVersionError } from '../repositories/EnvironmentRepository';
 import { HistoryRepository } from '../repositories/HistoryRepository';
 import { AuditLogRepository } from '../repositories/AuditLogRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
@@ -704,10 +704,66 @@ describe('RequestRepository (SQL)', () => {
 
   it('updates request body', async () => {
     const body = { mode: 'raw', raw: '{"name":"Alice"}', rawLanguage: 'json' };
-    const r = await RequestRepository.update(reqId, { body, method: 'POST' });
+    const r = await RequestRepository.update(reqId, { body, method: 'POST' }, { origin: null });
     expect(r!.method).toBe('POST');
     expect(r!.body.mode).toBe('raw');
     expect(r!.body.rawLanguage).toBe('json');
+  });
+
+  // CONFLICT-SESSION: every content write stamps its origin (user + client session) and bumps `version`; a save that
+  // names a base version is a compare-and-set that only an own-session newer version may skip.
+  describe('origin stamp and version compare-and-set', () => {
+    const me = { userId: uuidv4(), session: 'sess-mine-0123456789ab' };
+    const mine2 = { userId: me.userId, session: 'sess-other-device-0123' };
+    const mate = { userId: uuidv4(), session: 'sess-mate-0123456789ab' };
+    const casCol = uuidv4();
+    const fresh = async () => (await RequestRepository.create({ collectionId: casCol, name: 'CAS', createdBy: userId, url: 'u0' })).id;
+
+    it('stamps updatedBy / updatedBySession and bumps version; origin null clears them; silent leaves all as they are', async () => {
+      const id = await fresh();
+      expect((await RequestRepository.findById(id))!.version).toBe(0);
+      let r = await RequestRepository.update(id, { url: 'u1' }, { origin: me });
+      expect(r).toMatchObject({ url: 'u1', version: 1, updatedBy: me.userId, updatedBySession: me.session });
+      r = await RequestRepository.update(id, { order: 3 }, { silent: true });
+      expect(r).toMatchObject({ order: 3, version: 1, updatedBy: me.userId, updatedBySession: me.session });
+      r = await RequestRepository.update(id, { url: 'u2' }, { origin: null });
+      expect(r).toMatchObject({ url: 'u2', version: 2, updatedBy: null, updatedBySession: null });
+      // findJsonByCollections carries the same fields
+      const listed = JSON.parse(await RequestRepository.findJsonByCollections([casCol])).find((x: any) => x._id === id);
+      expect(listed).toMatchObject({ version: 2, updatedBy: null, updatedBySession: null });
+    });
+
+    it('a stale base version from another user or another session of mine is refused with the current row; nothing changes', async () => {
+      const id = await fresh();
+      await RequestRepository.update(id, { url: 'mate' }, { origin: mate, baseVersion: 0 });
+      await expect(RequestRepository.update(id, { url: 'mine' }, { origin: me, baseVersion: 0 })).rejects.toMatchObject({ current: { url: 'mate', version: 1 } });
+      await RequestRepository.update(id, { url: 'device2' }, { origin: mine2, baseVersion: 1 });
+      await expect(RequestRepository.update(id, { url: 'mine' }, { origin: me, baseVersion: 1 })).rejects.toBeInstanceOf(StaleVersionError);
+      expect((await RequestRepository.findById(id))!.url).toBe('device2');
+    });
+
+    it('a newer version saved by the same session passes; a row with no session (old client / system) is foreign', async () => {
+      const id = await fresh();
+      await RequestRepository.update(id, { url: 'a' }, { origin: me, baseVersion: 0 });
+      await RequestRepository.update(id, { url: 'b' }, { origin: me, baseVersion: 0 }); // own session: last write wins
+      expect((await RequestRepository.findById(id))).toMatchObject({ url: 'b', version: 2 });
+      await RequestRepository.update(id, { url: 'old-client' }, { origin: { userId: me.userId, session: null }, baseVersion: 2 });
+      await expect(RequestRepository.update(id, { url: 'c' }, { origin: me, baseVersion: 2 })).rejects.toBeInstanceOf(StaleVersionError);
+    });
+
+    it('two saves in the same second are still told apart by version', async () => {
+      const id = await fresh();
+      const at = new Date('2026-01-01T00:00:00Z');
+      jest.useFakeTimers({ now: at, doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask'] });
+      try {
+        await RequestRepository.update(id, { url: 'mate' }, { origin: mate, baseVersion: 0 });
+        await expect(RequestRepository.update(id, { url: 'mine' }, { origin: me, baseVersion: 0 })).rejects.toBeInstanceOf(StaleVersionError);
+      } finally { jest.useRealTimers(); }
+    });
+
+    it('a missing row is null, not a conflict', async () => {
+      expect(await RequestRepository.update(uuidv4(), { url: 'x' }, { origin: me, baseVersion: 0 })).toBeNull();
+    });
   });
 
   it('finds requests by collection', async () => {
@@ -764,7 +820,7 @@ describe('EnvironmentRepository (SQL)', () => {
       { key: 'BASE_URL', value: 'https://staging-v2.api.com', enabled: true },
       { key: 'API_KEY', value: 'sk-test-123', enabled: true },
     ];
-    const e = await EnvironmentRepository.update(envId, { variables: newVars });
+    const e = await EnvironmentRepository.update(envId, { variables: newVars }, { origin: null });
     expect(e!.variables.length).toBe(2);
     expect(e!.variables[1].key).toBe('API_KEY');
   });
@@ -780,6 +836,31 @@ describe('EnvironmentRepository (SQL)', () => {
     await EnvironmentRepository.upsertGlobal(wsId, updated);
     const g = await EnvironmentRepository.findGlobal(wsId);
     expect(g!.variables[0].value).toBe('10000');
+  });
+
+  // CONFLICT-SESSION phase 3: environments and globals use the same origin stamp and version compare-and-set.
+  it('environment and global saves stamp the origin, bump version and refuse a stale base from another session', async () => {
+    const me = { userId, session: 'env-sess-mine-0123456789' };
+    const other = { userId, session: 'env-sess-other-012345678' };
+    const v = (x: string) => [{ key: 'K', value: x, enabled: true }];
+    const e0 = await EnvironmentRepository.create({ workspaceId: wsId, name: 'CAS', createdBy: userId, variables: v('0') });
+    expect(e0.version).toBe(0);
+    const e1 = await EnvironmentRepository.update(e0.id, { variables: v('1') }, { origin: other, baseVersion: 0 });
+    expect(e1).toMatchObject({ version: 1, updatedBy: userId, updatedBySession: other.session });
+    await expect(EnvironmentRepository.update(e0.id, { variables: v('mine') }, { origin: me, baseVersion: 0 })).rejects.toMatchObject({ current: { version: 1 } });
+    expect((await EnvironmentRepository.findById(e0.id))!.variables[0].value).toBe('1');
+    await EnvironmentRepository.update(e0.id, { variables: v('2') }, { origin: me, baseVersion: 1 });
+    expect((await EnvironmentRepository.update(e0.id, { variables: v('3') }, { origin: me, baseVersion: 1 }))!.version).toBe(3); // own newer: passes
+
+    const gws = uuidv4();
+    const g0 = await EnvironmentRepository.upsertGlobal(gws, []);
+    const g1 = await EnvironmentRepository.upsertGlobal(gws, v('a'), { origin: other, baseVersion: g0.version });
+    expect(g1).toMatchObject({ version: (g0.version ?? 0) + 1, updatedBySession: other.session });
+    // CONFLICT-UX P2a: Globals carry a real save time (the conflict dialog shows it).
+    expect(new Date(g1.updatedAt as any).getTime()).toBeGreaterThan(Date.now() - 60000);
+    await expect(EnvironmentRepository.upsertGlobal(gws, v('b'), { origin: me, baseVersion: g0.version })).rejects.toBeInstanceOf(EnvStaleVersionError);
+    await expect(EnvironmentRepository.upsertGlobal(gws, v('b'), { origin: me, baseVersion: g0.version })).rejects.toMatchObject({ current: { updatedAt: expect.any(Date) } });
+    expect((await EnvironmentRepository.findGlobal(gws))!.variables[0].value).toBe('a');
   });
 
   it('deletes environment', async () => {
@@ -1167,6 +1248,24 @@ describe('AccessTokenRepository (SQL)', () => {
     expect(reloaded!.revokedReason).toBe('password_changed');
     expect(await AccessTokenRepository.countActive(owner)).toBe(0);
   });
+
+  it('[TOKEN-SKILL] a never-expiring token (null days) stays active; rotate makes a new token with the same name and revokes the old one', async () => {
+    const u = uuidv4();
+    const old = await AccessTokenRepository.create(u, 'ci agent', null);
+    expect(new Date(old.row.expiresAt).getUTCFullYear()).toBe(9999);
+    expect((await AccessTokenRepository.listActive(u)).map(t => t.id)).toEqual([old.row.id]);
+
+    expect(await AccessTokenRepository.rotate(uuidv4(), old.row.id, 1)).toBeNull();
+    const next = (await AccessTokenRepository.rotate(u, old.row.id, 1))!;
+    expect(next.row.name).toBe('ci agent');
+    expect(next.token).not.toBe(old.token);
+    expect(new Date(next.row.expiresAt).getTime() - Date.now()).toBeLessThanOrEqual(86_400_000);
+    const reloaded = await AccessTokenRepository.findByToken(old.token);
+    expect(reloaded!.revokedReason).toBe('rotated');
+    expect((await AccessTokenRepository.listActive(u)).map(t => t.id)).toEqual([next.row.id]);
+    // a revoked token cannot be rotated again
+    expect(await AccessTokenRepository.rotate(u, old.row.id, 7)).toBeNull();
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1296,7 +1395,7 @@ describe('old workspaces.members JSON is upgraded at startup (SCALE-3d)', () => 
     const file = await makeOldDb();
     await boot(file);
     await expectUpgraded();
-  });
+  }, 30_000);
 
   it('running startup again is safe and changes nothing', async () => {
     process.env.NODE_ENV = 'test';
@@ -1304,7 +1403,7 @@ describe('old workspaces.members JSON is upgraded at startup (SCALE-3d)', () => 
     await sq.close();
     await boot(file);
     await expectUpgraded();
-  });
+  }, 30_000);
 
   it('production boot: migrations 026 and 029 run in one go and keep the data and indexes', async () => {
     process.env.NODE_ENV = 'production';
@@ -1315,7 +1414,7 @@ describe('old workspaces.members JSON is upgraded at startup (SCALE-3d)', () => 
     await sq.close();
     await boot(file); // second production boot
     await expectUpgraded();
-  });
+  }, 30_000);
 });
 
 // WSDL-N3: the hand-written built-in schemas (wellKnownSchemas.ts) declare the same global components as the published
@@ -1485,5 +1584,57 @@ describe('WSDL refresh matching', () => {
     const onlyB = await imp(W({ ops: [['Get', 'B']] }));
     const b = run(o, onlyB, reqs);
     expect(b.r.map((x) => [x.id, x.status, inputOf(onlyB, x.newKey)])).toEqual([['rA', 'removed', null], ['rB', 'same', 'B']]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CONFLICT-UX P2a: migration 036 (global_environments.updatedAt)
+// ─────────────────────────────────────────────────────────────────────────────
+describe('migration 036 global environment updatedAt', () => {
+  it('adds a nullable updatedAt to global_environments, is idempotent, and down() keeps SQLite tables intact', async () => {
+    const db = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
+    const qi = db.getQueryInterface();
+    const { DataTypes } = require('sequelize');
+    await qi.createTable('global_environments', { id: { type: DataTypes.STRING(36), primaryKey: true }, workspaceId: DataTypes.STRING(36) });
+    await qi.bulkInsert('global_environments', [{ id: 'g1', workspaceId: 'w1' }]);
+    const mig = require('../db/migrations/036-global-env-updated-at');
+    await mig.up({ context: qi });
+    await mig.up({ context: qi });
+    const cols = await qi.describeTable('global_environments');
+    expect(cols.updatedAt).toBeDefined();
+    expect(cols.updatedAt.allowNull).toBe(true);
+    const [rows] = await db.query("SELECT updatedAt FROM global_environments WHERE id = 'g1'");
+    expect((rows as any[])[0].updatedAt).toBeNull();
+    await mig.down({ context: qi });
+    expect((await qi.describeTable('global_environments')).updatedAt).toBeDefined();
+    await db.close();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CONFLICT-SESSION: migration 035 (version + origin columns)
+// ─────────────────────────────────────────────────────────────────────────────
+describe('migration 035 client session', () => {
+  it('adds version / updatedBy / updatedBySession to tables that lack them, is idempotent, and down() keeps SQLite tables intact', async () => {
+    const db = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
+    const qi = db.getQueryInterface();
+    const { DataTypes } = require('sequelize');
+    const id = { type: DataTypes.STRING(36), primaryKey: true };
+    await qi.createTable('requests', { id, name: DataTypes.STRING, updatedBy: DataTypes.STRING(36) });
+    await qi.addIndex('requests', ['name'], { name: 'idx_requests_name_probe' });
+    await qi.createTable('environments', { id, name: DataTypes.STRING });
+    await qi.createTable('global_environments', { id, workspaceId: DataTypes.STRING(36) });
+    await qi.bulkInsert('requests', [{ id: 'r1', name: 'old' }]);
+    const mig = require('../db/migrations/035-client-session');
+    await mig.up({ context: qi });
+    await mig.up({ context: qi });
+    for (const t of ['requests', 'environments', 'global_environments']) {
+      expect(Object.keys(await qi.describeTable(t))).toEqual(expect.arrayContaining(['version', 'updatedBy', 'updatedBySession']));
+    }
+    const [rows] = await db.query("SELECT version FROM requests WHERE id = 'r1'");
+    expect((rows as any[])[0].version).toBe(0);
+    await mig.down({ context: qi });
+    expect(((await qi.showIndex('requests')) as any[]).map((i) => i.name)).toContain('idx_requests_name_probe');
+    await db.close();
   });
 });

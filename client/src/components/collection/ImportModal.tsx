@@ -438,13 +438,13 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
         useRequestStore.getState().setActiveRequest({
           ...res.data,
           _id: res.data._id || Date.now().toString(),
-        });
+        }, { createdNote: 'Imported cURL - not opened (tab limit). Close a tab and import it again.' });
       } else if (activeTab === 'raw') {
         const res = await api.post(`/requests/import/raw-http`, { workspaceId: activeWorkspace._id, raw: rawData });
         useRequestStore.getState().setActiveRequest({
           ...res.data,
           _id: res.data._id || Date.now().toString(),
-        });
+        }, { createdNote: 'Imported request - not opened (tab limit). Close a tab and import it again.' });
       } else if (activeTab === 'wsdl') {
         if (!wsdlUrl.trim() && !wsdlText.trim()) { setError('Please enter a WSDL URL or provide a WSDL document.'); setLoading(false); return; }
         // Everything is fetched from the user's own machine (not the server) so internal hosts work and the server is not a request relay.

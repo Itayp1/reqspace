@@ -299,7 +299,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await expect(page.getByTestId('token-error')).toHaveText('Name is required');
 
     await page.getByTestId('token-name-input').fill('my agent');
-    await page.getByTestId('token-days-select').selectOption('90');
+    await page.getByTestId('token-days-select').selectOption('7');
     // [SEC-TOKEN-REAUTH] the current password is required, and a wrong one is refused
     await page.getByTestId('token-password-input').fill('wrong-password');
     await page.getByTestId('token-create-btn').click();
@@ -332,6 +332,82 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await page.getByTestId('token-revoke-btn').click();
     await page.getByTestId('confirm-btn').click();
     await expect(page.getByTestId('tokens-empty')).toBeVisible();
+  });
+
+  test('[TOKEN-SKILL] download the skill, create a never-expiring token, download its .env, then regenerate it', async ({ page }) => {
+    await registerUser(page, 'tokskillui');
+    await page.getByTestId('settings-btn').click();
+    await page.getByTestId('settings-tab-tokens').click();
+    await expect(page.getByTestId('tokens-empty')).toBeVisible();
+    // reqspace.env gets the server's base URL (PUBLIC_URL here), the same one SKILL.md is filled in with
+    const origin = new URL(API_URL).origin;
+    const fileText = async (dl: Promise<import('@playwright/test').Download>) => {
+      const d = await dl;
+      return { name: d.suggestedFilename(), text: readFileSync((await d.path())!, 'utf8'), raw: readFileSync((await d.path())!) };
+    };
+
+    // The skill is available any time (no secret inside); the box says the secret is in reqspace.env
+    await expect(page.getByTestId('token-skill-box')).toHaveText(
+      "Download the skill (no secret inside) and unzip it into your agent's skills folder, e.g. .claude/skills/. "
+      + 'When you create a token, download its reqspace.env and put it in that reqspace folder. '
+      + 'reqspace.env holds your token: keep it private and out of git.');
+    const skillDl = page.waitForEvent('download');
+    await page.getByTestId('token-skill-download-btn').click();
+    const skill = await fileText(skillDl);
+    expect(skill.name).toBe('reqspace-skill.zip');
+    expect(skill.raw.subarray(0, 2).toString()).toBe('PK');
+
+    // Expiry: Never, 1 day, 7 days, 30 days (default); Never shows a warning
+    const select = page.getByTestId('token-days-select');
+    await expect(select).toHaveValue('30');
+    expect(await select.locator('option').evaluateAll(os => os.map(o => (o as HTMLOptionElement).value))).toEqual(['never', '1', '7', '30']);
+    await expect(page.getByTestId('token-never-warning')).toHaveCount(0);
+    await select.selectOption('never');
+    await expect(page.getByTestId('token-never-warning')).toBeVisible();
+
+    await page.getByTestId('token-name-input').fill('ci agent');
+    await page.getByTestId('token-password-input').fill('password123');
+    await page.getByTestId('token-create-btn').click();
+    const first = await page.getByTestId('token-value').inputValue();
+    await expect(page.getByTestId('token-reveal')).toContainText('same folder as the skill');
+    await expect(page.getByTestId('token-env-download-btn')).toHaveText('Download reqspace.env');
+    const envDl = page.waitForEvent('download');
+    await page.getByTestId('token-env-download-btn').click();
+    const env = await fileText(envDl);
+    // not ".env": browsers rename a download that starts with a dot; the skill reads either name
+    expect(env.name).toBe('reqspace.env');
+    expect(env.text).toContain(`REQSPACE_URL=${origin}\n`);
+    expect(env.text).toContain(`REQSPACE_TOKEN=${first}\n`);
+    await page.getByTestId('token-saved-btn').click();
+    await expect(page.getByTestId('token-row').locator('td').nth(2)).toHaveText('Never');
+    await expect(page.getByTestId('token-row').locator('td').nth(3)).toHaveText('Not used yet');
+
+    // Regenerate: confirm text, same re-auth, keeps "Never" by default, new value shown once, old one revoked
+    await page.getByTestId('token-rotate-btn').click();
+    const dlg = page.getByTestId('token-rotate-dialog');
+    await expect(dlg).toContainText('revokes the old one immediately');
+    await expect(dlg.getByTestId('token-rotate-days-select')).toHaveValue('never');
+    await dlg.getByTestId('token-rotate-password-input').fill('wrong-password');
+    await dlg.getByTestId('token-rotate-confirm-btn').click();
+    await expect(dlg.getByTestId('token-rotate-error')).toHaveText('Enter your current password');
+    await dlg.getByTestId('token-rotate-password-input').fill('password123');
+    await dlg.getByTestId('token-rotate-confirm-btn').click();
+    await expect(dlg).toHaveCount(0);
+    const second = await page.getByTestId('token-value').inputValue();
+    expect(second).toMatch(/^rqs_/);
+    expect(second).not.toBe(first);
+    const env2Dl = page.waitForEvent('download');
+    await page.getByTestId('token-env-download-btn').click();
+    const env2 = (await fileText(env2Dl)).text;
+    expect(env2).toContain(`REQSPACE_URL=${origin}\n`);
+    expect(env2).toContain(`REQSPACE_TOKEN=${second}\n`);
+    await page.getByTestId('token-saved-btn').click();
+    await expect(page.getByTestId('token-row')).toHaveCount(1);
+    await expect(page.getByTestId('token-row-name')).toHaveText('ci agent');
+    expect(await page.content()).not.toContain(second);
+    const me = (t: string) => pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { Authorization: `Bearer ${t}` } }).then(c => c.get('/api/auth/me')).then(r => r.status());
+    expect(await me(first)).toBe(401);
+    expect(await me(second)).toBe(200);
   });
 
   test('[UI-TOKENS-DESIGN] switching settings tabs does not move the tab bar; token dates have no seconds', async ({ page }) => {

@@ -1751,8 +1751,12 @@ ${body}
     const files = (text: string) => ({ main: 'f0', files: [{ id: 'f0', name: 'q.wsdl', url: SRC, content: text }] });
 
     /** Imports v1, adds "GetQuote (2)" and edits it (a value and a header); renames GetQuote and gives it a script (not edits). */
-    async function setup(prefix: string) {
-      const u = await newUser(prefix);
+    async function setup(prefix: string, shared = false) {
+      let u = await newUser(prefix);
+      if (shared) { // a team workspace, so a teammate can be added
+        const ws = await (await u.ctx.post('/api/workspaces', { data: { name: uniq('team') } })).json();
+        u = { ctx: u.ctx, wsId: ws.id ?? ws._id };
+      }
       const imp = await importBundle(u, { ...files(refreshWsdl()), sourceUrl: SRC });
       expect(imp.status(), await imp.text()).toBe(200);
       const { collectionId, schemaId } = await imp.json();
@@ -1933,27 +1937,40 @@ ${body}
       await u.ctx.dispose();
     });
 
-    test('RF-8 apply is 409 when a reviewed request changed or a linked request was added after the preview; nothing changes', async () => {
-      const { u, collectionId, schemaId, ids } = await setup('wsdl_refresh_rf8');
+    test('RF-8 apply is 409 when another user or session changed a reviewed request or added a linked one after the preview; nothing changes', async () => {
+      const { u, collectionId, schemaId, ids } = await setup('wsdl_refresh_rf8', true);
+      const mateEmail = `${uniq('rf8mate')}@example.com`;
+      const mate = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
+      expect((await registerApi(mate, { name: 'Mate', email: mateEmail, password: 'password123' })).status()).toBe(201);
+      expect((await u.ctx.post(`/api/workspaces/${u.wsId}/members`, { data: { email: mateEmail, role: 'editor' } })).ok()).toBeTruthy();
       const before = await schemaRow(u, collectionId);
       const reviewed = (p: any) => p.requests.map((r: any) => ({ id: r.id, updatedAt: r.updatedAt }));
       const p = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl(V2)) })).json();
       expect(p.requests.find((r: any) => r.id === ids.plain).updatedAt, 'the preview carries each request version').toBeTruthy();
       // A teammate edits a reviewed request between the preview and Apply.
-      expect((await u.ctx.put(`/api/requests/${ids.plain}`, { data: { description: 'teammate' } })).status()).toBe(200);
+      expect((await mate.put(`/api/requests/${ids.plain}`, { data: { description: 'teammate' } })).status()).toBe(200);
       const res = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256, requests: reviewed(p) } });
       expect(res.status(), await res.text()).toBe(409);
       expect((await res.json()).code).toBe('REQUESTS_CHANGED');
       expect((await schemaRow(u, collectionId)).sha256, 'nothing applied').toBe(before.sha256);
-      // A request of the WSDL added after the preview: also drift.
+      // A request of the WSDL added by a teammate after the preview: also drift.
       const p2 = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl(V2)) })).json();
-      expect((await u.ctx.post(`/api/schemas/${schemaId}/requests`, { data: { operations: ['S/P#Ping'], folderId: 'auto' } })).status()).toBe(201);
+      expect((await mate.post(`/api/schemas/${schemaId}/requests`, { data: { operations: ['S/P#Ping'], folderId: 'auto' } })).status()).toBe(201);
       const r2 = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p2.previewId, baseSha256: p2.baseSha256, requests: reviewed(p2) } });
       expect(r2.status()).toBe(409);
-      // No drift: applied.
+      // CONFLICT-SESSION: my edit from another client session (my Electron app, another device) is drift too.
+      const mine = { 'X-Client-Session': 'rf8-this-browser-0123456789' };
       const p3 = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl(V2)) })).json();
-      const r3 = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p3.previewId, baseSha256: p3.baseSha256, requests: reviewed(p3) } });
-      expect(r3.status(), await r3.text()).toBe(200);
+      expect((await u.ctx.put(`/api/requests/${ids.plain}`, { data: { description: 'other device' }, headers: { 'X-Client-Session': 'rf8-other-device-01234567' } })).status()).toBe(200);
+      const r3 = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p3.previewId, baseSha256: p3.baseSha256, requests: reviewed(p3) }, headers: mine });
+      expect(r3.status(), await r3.text()).toBe(409);
+      // ...but an edit and a new request from this same session after the preview are not: applied.
+      const p4 = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl(V2)) })).json();
+      expect((await u.ctx.put(`/api/requests/${ids.plain}`, { data: { description: 'mine' }, headers: mine })).status()).toBe(200);
+      expect((await u.ctx.post(`/api/schemas/${schemaId}/requests`, { data: { operations: ['S/P#Ping'], folderId: 'auto' }, headers: mine })).status()).toBe(201);
+      const r4 = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p4.previewId, baseSha256: p4.baseSha256, requests: reviewed(p4) }, headers: mine });
+      expect(r4.status(), await r4.text()).toBe(200);
+      await mate.dispose();
       await u.ctx.dispose();
     });
 

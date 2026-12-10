@@ -1,10 +1,8 @@
 name: Test
 
 on:
-  push:
-    branches: [master] # dev and feature branches are not tested automatically; run Test manually from the Actions tab
-  pull_request:
-    branches: [master]
+  # Owner decision 2026-12-10: tests run locally, never automatically in GitHub Actions.
+  # Run this workflow by hand from the Actions tab only if needed.
   workflow_dispatch:
   workflow_call:
 

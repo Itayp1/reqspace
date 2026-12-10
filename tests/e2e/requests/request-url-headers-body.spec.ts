@@ -3,7 +3,7 @@ import { type Page, request as pwRequest, type APIRequestContext } from '@playwr
 import http from 'http';
 import { type AddressInfo } from 'net';
 import { registerUser } from '../helpers';
-import { mockServer, scene } from '../scene';
+import { mockServer, scene, envVar } from '../scene';
 
 test.describe('URL, headers and body of a sent request', () => {
   interface Seen { method: string; url: string; headers: Record<string, string | string[] | undefined>; body: string }
@@ -228,6 +228,222 @@ test.describe('URL, headers and body of a sent request', () => {
     await expect(page.getByTestId('kv-file-missing-0')).toBeVisible();
     await send(page);
     await expect(page.getByTestId('response-status')).toContainText('200');
+  });
+
+  // OBJ-TO-JSON: docs/plans/object-to-json-spec.md section 7 (P1-P9).
+  test.describe('Convert object to JSON in the raw JSON body', () => {
+    const btn = (page: Page) => page.getByTestId('body-object-to-json-btn');
+    const beautify = (page: Page) => page.getByTitle('Beautify / Format JSON');
+
+    /** A saved POST request with this raw JSON body, Body tab open, editor ready. */
+    async function openBody(page: Page, raw: string, env?: Array<Record<string, unknown>>, url = 'https://mock.test/x') {
+      const s = await scene(page, { method: 'POST', url, body: { mode: 'raw', rawLanguage: 'json', raw } }, env);
+      await page.getByTestId('req-tab-body').click();
+      await page.locator('.monaco-editor').first().waitFor({ state: 'visible', timeout: 60000 });
+      return s;
+    }
+    /** The editor's text, line by line in screen order (all lines must be on screen). */
+    const editorText = (page: Page) => page.getByTestId('monaco-editor-container').first().locator('.view-lines').evaluate((el) =>
+      [...el.querySelectorAll<HTMLElement>('.view-line')].map((l) => ({ top: parseFloat(l.style.top), t: l.innerText }))
+        .sort((a, b) => a.top - b.top).map((x) => x.t.replace(/\u00a0/g, ' ')).join('\n'));
+    /** Replaces a short one-line body by typing (headless macOS does not run Cmd+A as select-all in Monaco). */
+    async function replaceBody(page: Page, text: string) {
+      const old = await editorText(page);
+      await page.getByTestId('monaco-editor-container').first().locator('.view-lines').click();
+      await page.keyboard.press('End');
+      for (let k = 0; k < old.length; k++) await page.keyboard.press('Backspace');
+      await expect.poll(() => editorText(page)).toBe('');
+      await page.keyboard.type(text, { delay: 30 });
+    }
+    /** Monaco binds undo to Cmd+Z only when the browser reports a Mac (headless Chromium on macOS does not; Electron does). */
+    const undoKey = async (page: Page) => (await page.evaluate(() => navigator.userAgent.includes('Macintosh')) ? 'Meta+KeyZ' : 'Control+KeyZ');
+    /** Screen point of line:column in the body editor (monospace: one character width per column). */
+    const charPoint = (page: Page, line: number, col: number) => page.getByTestId('monaco-editor-container').first().locator('.view-lines').evaluate((el, [ln, c]) => {
+      const lines = [...el.querySelectorAll<HTMLElement>('.view-line')].sort((a, b) => parseFloat(a.style.top) - parseFloat(b.style.top));
+      const row = lines[ln - 1], span = row.querySelector('span')!, box = row.getBoundingClientRect();
+      const cw = span.getBoundingClientRect().width / span.textContent!.length;
+      return { x: el.getBoundingClientRect().left + (c - 0.5) * cw, y: box.top + box.height / 2 };
+    }, [line, col]);
+    const focusInEditor = (page: Page) => page.evaluate(() => !!document.activeElement?.closest('.monaco-editor'));
+
+    test('[P1] hidden for JSON; appears after Beautify for a JS object without moving Beautify or the format select', async ({ page }) => {
+      await openBody(page, '{"a":1}');
+      await page.waitForTimeout(600);
+      await expect(btn(page)).toHaveCount(0);
+      // Edited JSON (the tab is dirty now, so nothing else on the page changes later): still no button.
+      await replaceBody(page, '{"b":2}');
+      await page.waitForTimeout(600);
+      await expect(btn(page)).toHaveCount(0);
+      const before = [await beautify(page).boundingBox(), await page.getByTestId('body-raw-language-select').boundingBox()];
+      await replaceBody(page, '{a:1}');
+      await expect(btn(page)).toBeVisible();
+      await expect(btn(page)).toHaveText(/Convert object to JSON/);
+      await expect(btn(page)).toHaveAttribute('aria-description', 'JavaScript object detected');
+      await expect(btn(page)).toHaveAttribute('title', /This body is a JavaScript object, not JSON\. Convert object to JSON \(/);
+      expect([await beautify(page).boundingBox(), await page.getByTestId('body-raw-language-select').boundingBox()]).toEqual(before);
+      // Last item of the row: right after Beautify.
+      expect(await beautify(page).evaluate((b) => b.nextElementSibling?.getAttribute('data-testid'))).toBe('body-object-to-json-btn');
+    });
+
+    test('[P2][P3] converts in place as one undo step; Ctrl/Cmd+Z and the toast Undo restore it and the button returns', async ({ page }) => {
+      // Short enough that every line is on screen (editorText reads the drawn lines).
+      const original = "{name:'itay', tags:['a',], geo:{lat:1,}}";
+      const converted = '{\n  "name": "itay",\n  "tags": [\n    "a"\n  ],\n  "geo": {\n    "lat": 1\n  }\n}';
+      await openBody(page, original);
+      await expect(btn(page)).toBeVisible();
+      await btn(page).click();
+      await expect.poll(() => editorText(page)).toBe(converted);
+      await expect(btn(page)).toHaveCount(0);
+      await expect(page.getByTestId('toast-success').filter({ hasText: 'Converted to JSON - 4 keys quoted, 2 strings re-quoted, 2 trailing commas removed' })).toBeVisible();
+      expect(await focusInEditor(page)).toBe(true);
+
+      await page.keyboard.press(await undoKey(page));
+      await expect.poll(() => editorText(page)).toBe(original);
+      await expect(btn(page)).toBeVisible();
+
+      await btn(page).click();
+      await expect.poll(() => editorText(page)).toBe(converted);
+      await page.getByTestId('toast-success').filter({ hasText: 'Converted to JSON' }).getByRole('button', { name: 'Undo' }).click();
+      await expect.poll(() => editorText(page)).toBe(original);
+      await expect(btn(page)).toBeVisible();
+    });
+
+    test('[P4] {{variables}} survive the conversion and are substituted on send', async ({ page }) => {
+      await openBody(page, "{id: {{id}}, user: {name: '{{name}}', roles: [{r: {{role}}}]}}",
+        [envVar('id', '7'), envVar('name', 'itay'), envVar('role', '3')], `${base()}/o2j`);
+      await btn(page).click();
+      await expect.poll(() => editorText(page)).toContain('"id": {{id}}');
+      const text = await editorText(page);
+      expect(text).toContain('"r": {{role}}');
+      expect(text).toContain('"name": "{{name}}"');
+      await send(page);
+      await expect.poll(() => hitsOn('/o2j').length).toBe(1);
+      expect(JSON.parse(hitsOn('/o2j')[0].body)).toEqual({ id: 7, user: { name: 'itay', roles: [{ r: 3 }] } });
+    });
+
+    test('[P5] JSON with a bare {{var}}: no button; Alt+Shift+J says it is already JSON and changes nothing', async ({ page }) => {
+      await openBody(page, '{"a": {{x}}}');
+      await page.waitForTimeout(600);
+      await expect(btn(page)).toHaveCount(0);
+      await page.getByTestId('monaco-editor-container').first().locator('.view-lines').click();
+      await page.keyboard.press('Alt+Shift+KeyJ');
+      await expect(page.getByTestId('toast-info').filter({ hasText: 'The body is already valid JSON - nothing to convert' })).toBeVisible();
+      expect(await editorText(page)).toBe('{"a": {{x}}}');
+      await expect(btn(page)).toHaveCount(0);
+    });
+
+    test('[P6] an unconvertible part: error toast with line and column, a marker there, the button stays; after the fix it converts', async ({ page }) => {
+      await openBody(page, '{\n  user: {\n    id: 7,\n    name: userName,\n  }\n}');
+      await expect(btn(page)).toBeVisible();
+      await expect(btn(page)).toHaveAttribute('title', /some parts need fixing first/);
+      await btn(page).click();
+      await expect(page.getByTestId('toast-error').filter({ hasText: 'Cannot convert to JSON - line 4, column 11: "userName" is a JavaScript variable - write a value or {{userName}}' })).toBeVisible();
+      expect(await editorText(page)).toBe('{\n  user: {\n    id: 7,\n    name: userName,\n  }\n}');
+      await expect(btn(page)).toBeVisible();
+      // The marker (owner objectToJson) sits at 4:11 on "userName": hovering there shows its message.
+      const at = await charPoint(page, 4, 11);
+      await page.mouse.move(at.x, at.y);
+      await expect(page.locator('.monaco-hover').filter({ hasText: 'is a JavaScript variable - write a value or {{userName}}' }).first()).toBeVisible({ timeout: 10000 });
+
+      // Fix it: double-click selects the word, typing replaces it.
+      await page.mouse.dblclick(at.x, at.y);
+      await page.keyboard.type("'x'");
+      await expect(btn(page)).toBeVisible();
+      await btn(page).click();
+      await expect.poll(() => editorText(page)).toBe('{\n  "user": {\n    "id": 7,\n    "name": "x"\n  }\n}');
+      await expect(btn(page)).toHaveCount(0);
+    });
+
+    test('[P7] never in XML, Text or JavaScript; back in JSON it appears', async ({ page }) => {
+      await openBody(page, '{a:1}');
+      await expect(btn(page)).toBeVisible();
+      for (const fmt of ['xml', 'text', 'javascript']) {
+        await page.getByTestId('body-raw-language-select').selectOption(fmt);
+        await page.waitForTimeout(400);
+        await expect(btn(page)).toHaveCount(0);
+      }
+      await page.getByTestId('body-raw-language-select').selectOption('json');
+      await expect(btn(page)).toBeVisible();
+    });
+
+    test('[P8] a body over 256 KB: no button; the editor menu entry and Alt+Shift+J still convert', async ({ page }) => {
+      const rows = Array.from({ length: 5000 }, (_, k) => `  { id: ${k}, name: 'user ${k}', tags: ['a', 'b'], city: 'Tel Aviv', zip: '${60000 + k}' },`);
+      const big = `[\n${rows.join('\n')}\n]`;
+      expect(big.length).toBeGreaterThan(256 * 1024);
+      await openBody(page, big);
+      await expect(page.locator('.view-lines')).toContainText("id: 0, name: 'user 0'");
+      await page.waitForTimeout(800);
+      await expect(btn(page)).toHaveCount(0);
+
+      await page.getByTestId('monaco-editor-container').first().click({ button: 'right', position: { x: 120, y: 30 } });
+      const item = page.locator('.monaco-menu .action-label', { hasText: 'Convert object to JSON' });
+      await item.hover();
+      await page.waitForTimeout(300); // Monaco's menu ignores a click that comes right after it opens
+      await item.click();
+      await expect(page.getByTestId('toast-success').filter({ hasText: 'Converted to JSON' })).toBeVisible();
+      await expect(page.locator('.view-lines')).toContainText('"id": 0', { timeout: 15000 });
+      await expect(btn(page)).toHaveCount(0);
+
+      await page.keyboard.press(await undoKey(page));
+      await expect(page.locator('.view-lines')).toContainText("id: 0, name: 'user 0'");
+      await page.keyboard.press('Alt+Shift+KeyJ');
+      await expect(page.locator('.view-lines')).toContainText('"id": 0', { timeout: 15000 });
+    });
+
+    test('[OBJ-TO-JSON-INDENT] a body typed in a new tab converts with 2 spaces, like a saved one', async ({ page }) => {
+      await newRequestPage(page);
+      await page.getByTestId('req-tab-body').click();
+      await page.getByTestId('body-mode-raw').click();
+      await page.locator('.monaco-editor').first().waitFor({ state: 'visible', timeout: 60000 });
+      await page.getByTestId('monaco-editor-container').first().locator('.view-lines').click();
+      await expect(page.locator('.monaco-editor.focused')).toBeVisible();
+      await page.keyboard.type('{a:{b:1}}', { delay: 30 });
+      await btn(page).click();
+      await expect.poll(() => editorText(page)).toBe('{\n  "a": {\n    "b": 1\n  }\n}');
+    });
+
+    test('[OBJ-TO-JSON-INDENT] the indent comes from the body text when converting, not from what the editor loaded first', async ({ page }) => {
+      await openBody(page, '{\n    "x": 1\n}'); // 4-space body: the editor model detects tab size 4
+      await replaceBody(page, '{a:{b:1}}');
+      await btn(page).click();
+      await expect.poll(() => editorText(page)).toBe('{\n  "a": {\n    "b": 1\n  }\n}');
+    });
+
+    test('[OBJ-TO-JSON-INDENT] a body that already uses 4 spaces keeps them', async ({ page }) => {
+      await openBody(page, '{\n    a: {b:1}\n}');
+      await btn(page).click();
+      await expect.poll(() => editorText(page)).toBe('{\n    "a": {\n        "b": 1\n    }\n}');
+    });
+
+    test('[OBJ-TO-JSON-INDENT] a CRLF body converts to LF line endings, like Beautify', async ({ page }) => {
+      await openBody(page, '{a:1,\r\n b:2}', undefined, `${base()}/crlf`);
+      await btn(page).click();
+      await expect.poll(() => editorText(page)).toBe('{\n  "a": 1,\n  "b": 2\n}');
+      await send(page);
+      await expect.poll(() => hitsOn('/crlf').length).toBe(1);
+      expect(hitsOn('/crlf')[0].body).toBe('{\n  "a": 1,\n  "b": 2\n}');
+    });
+
+    test('[P9] the public share page: typing a JS object shows the button and converts the draft body', async ({ page }) => {
+      const { colId } = await openBody(page, '');
+      const res = await page.request.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false } } });
+      expect(res.ok(), await res.text()).toBeTruthy();
+      const b = await res.json();
+      await page.goto(`/share/${b.shortId ?? b.url?.split('/').pop()}`);
+      const row = page.getByTestId('shared-request-row').filter({ hasText: 'Req' });
+      await row.getByTestId('shared-request-edit-toggle').click();
+      await row.getByTestId('shared-tab-body').click();
+      await row.locator('.monaco-editor').first().waitFor({ state: 'visible', timeout: 60000 });
+      await row.getByTestId('monaco-editor-container').locator('.view-lines').click();
+      await expect(row.locator('.monaco-editor.focused')).toBeVisible();
+      await page.keyboard.type('{a:1}', { delay: 30 });
+      await expect(row.locator('.view-lines')).toContainText('{a:1}');
+      await expect(row.getByTestId('body-object-to-json-btn')).toBeVisible();
+      await row.getByTestId('body-object-to-json-btn').click();
+      await expect(row.locator('.view-lines')).toContainText('"a": 1');
+      await expect(row.getByTestId('body-object-to-json-btn')).toHaveCount(0);
+      await expect(row.getByTestId('shared-tab-changed-body')).toBeVisible();
+    });
   });
 
 });

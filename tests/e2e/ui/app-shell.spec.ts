@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '../fixtures';
 import { registerUser, openNewWorkspace, treeNode, activeWorkspaceId } from '../helpers';
+import { mockServer } from '../scene';
 import fs from 'fs';
 import path from 'path';
 
@@ -383,6 +384,12 @@ test.describe('Tab Operations', () => {
     // Verify order changed
     await expect(tabs.nth(0)).toContainText('Request 2');
     await expect(tabs.nth(1)).toContainText('Request 1');
+
+    // TABS-LIMIT T13: the new order survives a reload.
+    await page.reload();
+    await expect(tabs).toHaveCount(2);
+    await expect(tabs.nth(0)).toContainText('Request 2');
+    await expect(tabs.nth(1)).toContainText('Request 1');
   });
 
   test('drag-reorder only and content persistence', async ({ page }) => {
@@ -497,13 +504,399 @@ test.describe('Tab close and context menu', () => {
   });
 });
 
+/**
+ * TABS-LIMIT (docs/plans/tabs-reorder-limit-spec.md): move tabs by drag, keys and menu; the strip
+ * overflows with arrows and a tab list; at most N open tabs (default 20) behind one gate and a dialog.
+ */
+test.describe('Tab reorder and limit', () => {
+  const strip = (page: Page) => page.getByRole('tablist', { name: 'Open tabs' });
+  const barTabs = (page: Page) => strip(page).getByRole('tab');
+  const dialog = (page: Page) => page.getByTestId('tab-limit-dialog');
+  const names = async (page: Page) => (await barTabs(page).allInnerTexts()).map(t => t.replace(/^(GET|POST|PUT|PATCH|DELETE|WS)\s*/, '').trim());
+
+  async function newTabs(page: Page, n: number) {
+    const start = await barTabs(page).count();
+    for (let i = 0; i < n; i++) await page.getByTestId('new-tab-btn').click();
+    await expect(barTabs(page)).toHaveCount(start + n);
+  }
+
+  /** A collection "TabCol" with the named requests, created through the API; the tree is shown. */
+  async function seedRequests(page: Page, prefix: string, reqNames: string[]) {
+    await registerUser(page, prefix);
+    const wsId = await activeWorkspaceId(page);
+    const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'TabCol' } })).json();
+    const colId = col.id ?? col._id;
+    const ids: Record<string, string> = {};
+    for (const name of reqNames) {
+      const r = await page.request.post(`/api/collections/${colId}/requests`, { data: { name, method: 'GET', url: `https://mock.test/${encodeURIComponent(name)}` } });
+      expect(r.ok()).toBeTruthy();
+      ids[name] = (await r.json())._id;
+    }
+    await page.reload();
+    await treeNode(page, 'TabCol').click();
+    await expect(treeNode(page, reqNames[0])).toBeVisible();
+    return { wsId, colId, ids };
+  }
+
+  async function openFromTree(page: Page, reqNames: string[]) {
+    for (const n of reqNames) {
+      await treeNode(page, n).click();
+      await expect(barTabs(page).filter({ hasText: n })).toHaveCount(1);
+    }
+  }
+
+  async function setTabLimit(page: Page, n: number) {
+    await page.getByTestId('settings-btn').click();
+    await page.getByTestId('max-open-tabs-input').fill(String(n));
+    await expect(page.getByTestId('max-open-tabs-input')).toHaveValue(String(n));
+  }
+  const closeSettings = (page: Page) => page.getByTestId('global-settings-close-btn').click();
+
+  /** Makes the tab at `index` dirty (selects it and edits its URL). */
+  async function dirty(page: Page, index: number) {
+    await barTabs(page).nth(index).click();
+    await page.getByTestId('request-url-input').fill(`https://dirty.example.test/${index}`);
+    await expect(barTabs(page).nth(index).locator('xpath=..').getByTestId('dirty-indicator')).toBeVisible();
+  }
+
+  test('T1 drag shows a single drop line and drops after the last tab on the empty area', async ({ page }) => {
+    await seedRequests(page, 'tabs_t1', ['One', 'Two', 'Three']);
+    await openFromTree(page, ['One', 'Two', 'Three']);
+    const first = barTabs(page).first().locator('xpath=..');
+    await expect(first).toHaveCSS('cursor', 'grab');
+    const box = (await strip(page).boundingBox())!;
+    const last = (await barTabs(page).last().boundingBox())!;
+    // Drop on the empty part of the bar, right of the last tab.
+    await first.dragTo(strip(page), { targetPosition: { x: Math.min(box.width - 4, last.x - box.x + last.width + 40), y: box.height / 2 } });
+    await expect.poll(() => names(page)).toEqual(['Two', 'Three', 'One']);
+  });
+
+  test('T2 dragging near the strip edge auto-scrolls', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await seedRequests(page, 'tabs_t2', ['First']);
+    await openFromTree(page, ['First']);
+    await newTabs(page, 14);
+    await strip(page).evaluate((el) => { el.scrollLeft = 0; });
+    const src = (await barTabs(page).first().boundingBox())!;
+    const sb = (await strip(page).boundingBox())!;
+    await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(src.x + src.width / 2 + 30, src.y + src.height / 2, { steps: 5 });
+    await page.mouse.move(sb.x + sb.width - 6, src.y + src.height / 2, { steps: 10 });
+    for (let i = 0; i < 10; i++) { await page.mouse.move(sb.x + sb.width - 6 - (i % 2), src.y + src.height / 2); await page.waitForTimeout(100); }
+    expect(await strip(page).evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    await page.mouse.up();
+    await expect.poll(async () => (await names(page)).indexOf('First')).toBeGreaterThan(8);
+  });
+
+  test('T3 keyboard: tablist roles, roving focus, Enter, Delete', async ({ page }) => {
+    await registerUser(page, 'tabs_t3');
+    await newTabs(page, 3);
+    await dirty(page, 1);
+    await barTabs(page).nth(0).click();
+    await expect(barTabs(page).nth(0)).toHaveAttribute('aria-selected', 'true');
+    // One Tab stop: only the active tab is focusable.
+    await expect(barTabs(page).nth(0)).toHaveAttribute('tabindex', '0');
+    await expect(barTabs(page).nth(1)).toHaveAttribute('tabindex', '-1');
+    await expect(barTabs(page).nth(2)).toHaveAttribute('tabindex', '-1');
+    await barTabs(page).nth(0).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(barTabs(page).nth(1)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(barTabs(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://dirty.example.test/1');
+    await page.keyboard.press('End');
+    await expect(barTabs(page).nth(2)).toBeFocused();
+    await page.keyboard.press('Home');
+    await expect(barTabs(page).nth(0)).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await expect(barTabs(page).nth(2)).toBeFocused();
+    // Delete on the dirty tab asks first.
+    await barTabs(page).nth(1).focus();
+    await page.keyboard.press('Delete');
+    await expect(page.getByRole('heading', { name: 'Unsaved Changes' })).toBeVisible();
+    await page.getByTestId('confirm-cancel-btn').click();
+    await expect(barTabs(page)).toHaveCount(3);
+    await barTabs(page).nth(2).focus();
+    await page.keyboard.press('Delete');
+    await expect(barTabs(page)).toHaveCount(2);
+  });
+
+  test('T4 Alt+Shift+PageUp/PageDown move the active tab and stop at the edges', async ({ page }) => {
+    await seedRequests(page, 'tabs_t4', ['A1', 'B2', 'C3']);
+    await openFromTree(page, ['A1', 'B2', 'C3']);
+    await page.getByTestId('request-url-input').click();
+    await page.keyboard.press('Alt+Shift+PageUp');
+    await expect.poll(() => names(page)).toEqual(['A1', 'C3', 'B2']);
+    await page.keyboard.press('Alt+Shift+PageUp');
+    await expect.poll(() => names(page)).toEqual(['C3', 'A1', 'B2']);
+    await expect(page.getByTestId('tabs-live')).toHaveText('Moved "C3" to position 1 of 3');
+    await page.keyboard.press('Alt+Shift+PageUp');
+    await expect.poll(() => names(page)).toEqual(['C3', 'A1', 'B2']);
+    await page.keyboard.press('Alt+Shift+PageDown');
+    await expect.poll(() => names(page)).toEqual(['A1', 'C3', 'B2']);
+    await page.reload();
+    await expect.poll(() => names(page)).toEqual(['A1', 'C3', 'B2']);
+  });
+
+  test('T5 context menu Move Left/Right/Start/End and their disabled state', async ({ page }) => {
+    await seedRequests(page, 'tabs_t5', ['A1', 'B2', 'C3']);
+    await openFromTree(page, ['A1', 'B2', 'C3']);
+    await barTabs(page).first().click({ button: 'right' });
+    await expect(page.getByTestId('tab-menu-move-left')).toBeDisabled();
+    await expect(page.getByTestId('tab-menu-move-start')).toBeDisabled();
+    await expect(page.getByTestId('tab-menu-move-right')).toBeEnabled();
+    await expect(page.getByTestId('tab-menu-close-left')).toBeDisabled();
+    await page.getByTestId('tab-menu-move-end').click();
+    await expect.poll(() => names(page)).toEqual(['B2', 'C3', 'A1']);
+    await barTabs(page).last().click({ button: 'right' });
+    await expect(page.getByTestId('tab-menu-move-right')).toBeDisabled();
+    await expect(page.getByTestId('tab-menu-move-end')).toBeDisabled();
+    await page.getByTestId('tab-menu-move-left').click();
+    await expect.poll(() => names(page)).toEqual(['B2', 'A1', 'C3']);
+    await barTabs(page).nth(1).click({ button: 'right' });
+    await page.getByTestId('tab-menu-move-start').click();
+    await expect.poll(() => names(page)).toEqual(['A1', 'B2', 'C3']);
+    await barTabs(page).first().click({ button: 'right' });
+    await page.getByTestId('tab-menu-move-right').click();
+    await expect.poll(() => names(page)).toEqual(['B2', 'A1', 'C3']);
+  });
+
+  test('T6 + and Connection stay visible when tabs overflow; arrows scroll', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await registerUser(page, 'tabs_t6');
+    await expect(page.getByTestId('tabs-scroll-right')).toBeHidden();
+    await setTabLimit(page, 30);
+    await closeSettings(page);
+    await newTabs(page, 25);
+    await expect(page.getByTestId('new-tab-btn')).toBeInViewport();
+    await expect(page.getByTestId('new-connection-btn')).toBeInViewport();
+    await expect(page.getByTestId('open-tabs-btn')).toBeInViewport();
+    await strip(page).evaluate((el) => { el.scrollLeft = 0; });
+    await expect(page.getByTestId('tabs-scroll-left')).toBeDisabled();
+    await expect(page.getByTestId('tabs-scroll-right')).toBeEnabled();
+    await page.getByTestId('tabs-scroll-right').click();
+    await expect.poll(() => strip(page).evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  });
+
+  test('T7 tab list filters, selects and shows the count', async ({ page }) => {
+    await seedRequests(page, 'tabs_t7', ['Get user']);
+    await newTabs(page, 18);
+    await openFromTree(page, ['Get user']);
+    await barTabs(page).first().click();
+    const btn = page.getByTestId('open-tabs-btn');
+    await expect(btn.getByTestId('open-tabs-count')).toHaveText('19/20');
+    await expect(btn.getByTestId('open-tabs-count')).toHaveClass(/text-warning/);
+    await btn.click();
+    await expect(page.getByTestId('open-tabs-row')).toHaveCount(19);
+    await expect(page.getByTestId('open-tabs-filter')).toBeFocused();
+    await page.getByTestId('open-tabs-filter').fill('Get');
+    await expect(page.getByTestId('open-tabs-row')).toHaveCount(1);
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('open-tabs-popover')).toBeHidden();
+    await expect(barTabs(page).filter({ hasText: 'Get user' })).toHaveAttribute('aria-selected', 'true');
+    // A row's x closes that tab.
+    await btn.click();
+    await page.getByTestId('open-tabs-row').first().getByTestId('open-tabs-close').click();
+    await expect(barTabs(page)).toHaveCount(18);
+    await expect(btn.getByTestId('open-tabs-count')).toHaveText('18/20');
+  });
+
+  test('T8 the 21st tab opens the limit dialog with clean LRU tabs preselected', async ({ page }) => {
+    await registerUser(page, 'tabs_t8');
+    await newTabs(page, 20);
+    await expect(page.getByTestId('open-tabs-count')).toHaveText('20/20');
+    await expect(page.getByTestId('open-tabs-count')).toHaveClass(/text-danger/);
+    await dirty(page, 1);
+    await dirty(page, 2);
+    await page.getByTestId('new-tab-btn').click();
+    await expect(dialog(page)).toBeVisible();
+    await expect(dialog(page)).toContainText('Tab limit reached');
+    const checked = dialog(page).locator('[data-testid="tab-limit-row"]:has(input:checked)');
+    await expect(checked).toHaveCount(1);
+    await expect(checked).not.toContainText('Unsaved');
+    await expect(checked).not.toContainText('Current');
+    const closedId = await checked.getAttribute('data-tab-id');
+    await expect(page.getByTestId('tab-limit-confirm')).toHaveText('Close 1 tab and open');
+    await page.getByTestId('tab-limit-confirm').click();
+    await expect(dialog(page)).toBeHidden();
+    await expect(barTabs(page)).toHaveCount(20);
+    await expect(barTabs(page).last()).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId(`tab-${closedId}`)).toHaveCount(0);
+    await expect(page.locator('[data-testid="dirty-indicator"]')).toHaveCount(2);
+  });
+
+  test('T9 limit dialog never closes a dirty tab unless ticked; ticking warns', async ({ page }) => {
+    await registerUser(page, 'tabs_t9');
+    await newTabs(page, 20);
+    await dirty(page, 3);
+    await page.getByTestId('new-connection-btn').click();
+    await expect(dialog(page)).toBeVisible();
+    const dirtyRow = dialog(page).getByTestId('tab-limit-row').filter({ hasText: 'Unsaved' });
+    await expect(dirtyRow.locator('input')).not.toBeChecked();
+    await expect(page.getByTestId('tab-limit-warning')).toBeHidden();
+    await expect(page.getByTestId('tab-limit-danger-icon')).toHaveCount(0);
+    await dirtyRow.locator('input').check();
+    await expect(page.getByTestId('tab-limit-warning')).toHaveText('1 selected tab has unsaved changes. They will be lost.');
+    // TABS-LIMIT-DANGER: a clearly darker red than the orange primary (#c2410c), plus a warning icon.
+    await expect(page.getByTestId('tab-limit-confirm')).toHaveClass(/bg-danger-strong/);
+    await expect(page.getByTestId('tab-limit-confirm')).toHaveCSS('background-color', 'rgb(153, 27, 27)');
+    await expect(page.getByTestId('tab-limit-confirm').getByTestId('tab-limit-danger-icon')).toBeVisible();
+    await page.getByTestId('tab-limit-cancel').click();
+    await expect(dialog(page)).toBeHidden();
+    await expect(barTabs(page)).toHaveCount(20);
+    await expect(page.locator('[data-testid="dirty-indicator"]')).toHaveCount(1);
+    await expect(barTabs(page).filter({ hasText: 'New Connection' })).toHaveCount(0);
+  });
+
+  test('T9b Select all ticks every tab, unsaved ones too, and is tri-state', async ({ page }) => {
+    await registerUser(page, 'tabs_t9b');
+    await newTabs(page, 20);
+    await dirty(page, 2);
+    await dirty(page, 5);
+    await page.getByTestId('new-tab-btn').click();
+    const all = page.getByTestId('tab-limit-select-all');
+    const boxes = dialog(page).getByTestId('tab-limit-row').locator('input');
+    // One suggested tab is ticked: some, not all -> indeterminate.
+    await expect(all).not.toBeChecked();
+    await expect(all).toHaveJSProperty('indeterminate', true);
+    await all.click();
+    await expect(all).toBeChecked();
+    await expect(all).toHaveJSProperty('indeterminate', false);
+    await expect(dialog(page).locator('[data-testid="tab-limit-row"] input:checked')).toHaveCount(20);
+    // Unsaved tabs are among them: the same red warning and button as ticking them by hand.
+    await expect(page.getByTestId('tab-limit-warning')).toHaveText('2 selected tabs have unsaved changes. They will be lost.');
+    await expect(page.getByTestId('tab-limit-confirm')).toHaveClass(/bg-danger-strong/);
+    await expect(page.getByTestId('tab-limit-danger-icon')).toBeVisible();
+    await expect(page.getByTestId('tab-limit-confirm')).toHaveText('Close 20 tabs and open');
+    // Clicking it again unticks everything: the button asks for more.
+    await all.click();
+    await expect(all).not.toBeChecked();
+    await expect(all).toHaveJSProperty('indeterminate', false);
+    await expect(dialog(page).locator('[data-testid="tab-limit-row"] input:checked')).toHaveCount(0);
+    await expect(page.getByTestId('tab-limit-confirm')).toBeDisabled();
+    await expect(page.getByTestId('tab-limit-confirm')).toHaveText('Select 1 more');
+    await expect(page.getByTestId('tab-limit-warning')).toBeHidden();
+    // Ticking one row by hand makes it indeterminate again.
+    await boxes.nth(4).check();
+    await expect(all).toHaveJSProperty('indeterminate', true);
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toBeHidden();
+    await expect(barTabs(page)).toHaveCount(20);
+  });
+
+  test('T9c TABS-LIMIT-DANGER on a 375x667 bottom sheet the list scrolls above a visible footer', async ({ page }) => {
+    await registerUser(page, 'tabs_t9c');
+    await newTabs(page, 20);
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.getByTestId('new-tab-btn').click();
+    await expect(dialog(page)).toBeVisible();
+    const list = page.getByTestId('tab-limit-list');
+    const confirm = page.getByTestId('tab-limit-confirm');
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId('tab-limit-cancel')).toBeInViewport({ ratio: 1 });
+    // The list is the part that scrolls, and its last row can be scrolled fully above the footer.
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight + 10)).toBe(true);
+    await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    const last = (await dialog(page).getByTestId('tab-limit-row').last().boundingBox())!;
+    const footer = (await confirm.locator('xpath=..').boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual(footer.y + 1);
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+  });
+
+  test('T10 every open path hits the gate; an open request is just selected', async ({ page }) => {
+    await mockServer(page);
+    const { wsId, ids } = await seedRequests(page, 'tabs_t10', ['Already open', 'Not open']);
+    const snap = await page.request.post(`/api/requests/${ids['Already open']}/snapshots`, { data: {
+      name: 'Snap one', includeSecrets: false,
+      request: { method: 'GET', url: 'https://mock.test/Already%20open', headers: [] },
+      response: { status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' }, body: '{"ok":true}', responseTime: 5, size: 11 },
+    } });
+    expect(snap.ok()).toBeTruthy();
+    expect((await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'GateEnv', variables: [] } })).ok()).toBeTruthy();
+    await page.reload();
+    await treeNode(page, 'TabCol').click();
+    await openFromTree(page, ['Already open']);
+    // A history entry to replay.
+    const saved = page.waitForResponse(r => /\/history$/.test(r.url()) && r.request().method() === 'POST');
+    await page.getByTestId('request-send-btn').click();
+    await saved;
+    await newTabs(page, 19);
+    const gate = async () => {
+      await expect(dialog(page)).toBeVisible();
+      await page.getByTestId('tab-limit-cancel').click();
+      await expect(dialog(page)).toBeHidden();
+      await expect(barTabs(page)).toHaveCount(20);
+    };
+    await treeNode(page, 'Not open').click();
+    await gate();
+    await page.keyboard.press('Control+k');
+    await page.getByPlaceholder('Search collections, folders, requests, or URLs…').fill('Not open');
+    await page.getByRole('option', { name: /Not open/ }).first().click();
+    await gate();
+    await barTabs(page).first().click({ button: 'right' });
+    await page.getByTestId('tab-menu-duplicate').click();
+    await gate();
+    await treeNode(page, 'Already open').getByTestId('snapshot-toggle').click();
+    await page.getByTestId('snapshot-node').first().click();
+    await gate();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-node-GateEnv').click();
+    await gate();
+    await page.getByTestId('tab-history').click();
+    await page.getByTestId('history-item').first().click();
+    await gate();
+    // Already open: selected, no dialog.
+    await page.getByTestId('tab-collections').click();
+    await treeNode(page, 'Already open').click();
+    await expect(barTabs(page).filter({ hasText: 'Already open' })).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog(page)).toBeHidden();
+    await expect(barTabs(page)).toHaveCount(20);
+  });
+
+  test('T11 import cURL at the limit: Cancel opens nothing and says so', async ({ page }) => {
+    await registerUser(page, 'tabs_t11');
+    await newTabs(page, 20);
+    await page.getByTestId('import-btn').click();
+    await page.getByTestId('import-tab-curl').click();
+    await page.getByTestId('import-curl-input').fill('curl -X PUT "https://curl.example.test/items/7"');
+    await page.getByTestId('import-submit').click();
+    await expect(dialog(page)).toBeVisible();
+    await page.getByTestId('tab-limit-cancel').click();
+    await expect(page.getByText(/not opened \(tab limit\)/)).toBeVisible();
+    await expect(barTabs(page)).toHaveCount(20);
+    await expect(barTabs(page).filter({ hasText: 'Imported cURL' })).toHaveCount(0);
+  });
+
+  test('T12 lowering the limit closes nothing; the next open asks for the excess', async ({ page }) => {
+    await registerUser(page, 'tabs_t12');
+    await newTabs(page, 12);
+    await setTabLimit(page, 10);
+    await expect(page.getByTestId('max-open-tabs-hint')).toHaveText('You have 12 tabs open. Nothing is closed now; the next tab you open will ask you to close 3.');
+    await closeSettings(page);
+    await expect(barTabs(page)).toHaveCount(12);
+    await expect(page.getByTestId('open-tabs-count')).toHaveText('12/10');
+    await page.getByTestId('new-tab-btn').click();
+    await expect(dialog(page)).toBeVisible();
+    await expect(dialog(page).locator('[data-testid="tab-limit-row"] input:checked')).toHaveCount(3);
+    await expect(page.getByTestId('tab-limit-confirm')).toHaveText('Close 3 tabs and open');
+    await page.getByTestId('tab-limit-confirm').click();
+    await expect(barTabs(page)).toHaveCount(10);
+    // The limit is stored for the user.
+    await page.reload();
+    await expect(page.getByTestId('open-tabs-count')).toHaveText('10/10');
+  });
+});
+
 /** UX (QA-68): the tab bar scrolls without a visible scrollbar; long tab names have a tooltip. */
 test('tab bar hides its scrollbar and tabs carry a title tooltip', async ({ page }) => {
   await registerUser(page, 'uxtabs');
   await page.getByTestId('new-tab-btn').click();
-  const bar = page.getByTestId('new-tab-btn').locator('xpath=ancestor::div[contains(@class,"scrollbar-hide")][1]');
+  const bar = page.getByRole('tablist', { name: 'Open tabs' });
   await expect(bar).toHaveCSS('scrollbar-width', 'none');
-  await expect(bar.locator('span.truncate').first()).toHaveAttribute('title', /.+/);
+  // TABS-LIMIT: the title has the full name and says the tab can be dragged.
+  await expect(page.getByTestId('close-tab-btn').locator('xpath=..')).toHaveAttribute('title', /New Request[\s\S]*Drag to reorder/);
 });
 
 test('request tab method label uses the theme method token', async ({ page }) => {

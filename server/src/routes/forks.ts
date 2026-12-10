@@ -33,7 +33,7 @@ import { validate } from '../middleware/validate';
 import { requireWorkspaceRole, getUserWorkspaceRole } from '../middleware/rbac';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
-import { RequestRepository } from '../repositories/RequestRepository';
+import { RequestRepository, StaleVersionError } from '../repositories/RequestRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { UserRepository } from '../repositories/UserRepository';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
@@ -599,8 +599,9 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
         } else if (hashEntry) {
           const currentForkedHash = hashRequest(forkedReq);
           if (currentForkedHash === hashEntry.baseHash && newSourceHash !== hashEntry.baseHash) {
-            // Unchanged in fork, changed in source → update
-            await RequestRepository.update(forkedReq._id, {
+            // Unchanged in fork, changed in source → update. A system write (no origin), and only if nobody saved the
+            // fork's copy since it was read (CONFLICT-SESSION compare-and-set); otherwise it is skipped like a fork edit.
+            const synced = await RequestRepository.update(forkedReq._id, {
               method: sr.method,
               url: sr.url,
               params: sr.params || [],
@@ -610,8 +611,8 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
               preRequestScript: sr.preRequestScript || '',
               testScript: sr.testScript || '',
               description: sr.description || '',
-            });
-            await SqlForkItemHash.update({ baseHash: newSourceHash }, { where: { id: hashEntry.id } });
+            }, { origin: null, baseVersion: forkedReq.version ?? 0 }).catch((e) => { if (e instanceof StaleVersionError) return null; throw e; });
+            if (synced) await SqlForkItemHash.update({ baseHash: newSourceHash }, { where: { id: hashEntry.id } });
           }
           // else: fork owner modified → skip
         }

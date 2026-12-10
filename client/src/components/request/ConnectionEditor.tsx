@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useRequestStore, type ConnectionSettings } from '../../store/requestStore';
+import { useRequestStore, liveConnectionTabs, type ConnectionSettings } from '../../store/requestStore';
 import { Play, Square, Trash2, Save } from 'lucide-react';
 import { SaveRequestModal } from './SaveRequestModal';
 import { toRequestPayload } from '../../utils/requestPayload';
@@ -151,6 +151,13 @@ export const ConnectionEditor: React.FC = () => {
   const setEventName = (v: string) => updateConn({ eventName: v });
   const [connected, setConnected] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
+  // TABS-LIMIT: the limit dialog never suggests closing a live connection.
+  const liveTabId = activeRequest?.tabId;
+  useEffect(() => {
+    if (!connected || !liveTabId) return;
+    liveConnectionTabs.add(liveTabId);
+    return () => { liveConnectionTabs.delete(liveTabId); };
+  }, [connected, liveTabId]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const socketIoRef = useRef<Socket | null>(null);
@@ -452,7 +459,7 @@ export const ConnectionEditor: React.FC = () => {
     if (!activeRequest._id || !activeRequest.collectionId) { setSaveOpen(true); return; }
     try {
       const res = await api.put(`/requests/${activeRequest._id}`, { ...toRequestPayload(activeRequest), folderId: activeRequest.folderId ?? null });
-      updateActiveRequest({ updatedAt: res.data.updatedAt });
+      updateActiveRequest({ updatedAt: res.data.updatedAt, version: res.data.version, updatedBy: res.data.updatedBy ?? null, updatedBySession: res.data.updatedBySession ?? null });
       useRequestStore.getState().markSaved();
       useToastStore.getState().addToast('success', 'Connection saved');
     } catch (err: any) {

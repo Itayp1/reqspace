@@ -324,6 +324,26 @@ test.describe('Admin settings that change the saved config', () => {
     await page.keyboard.press('Control+s');
     await expect(page.getByText('Config saved')).toBeVisible();
   });
+
+  // HEBREW-UNDO: on a Hebrew layout Z gives e.key 'ז' and S gives 'ד'; the admin shortcuts checked e.key only.
+  test('HEBREW-UNDO: Ctrl+Z and Ctrl+S work on a Hebrew keyboard layout', async ({ page }) => {
+    await openAdminTab(page, 'settings');
+    await page.getByTestId('admin-server-settings').getByRole('button').first().click();
+    const box = page.getByTestId('admin-server-capture-auth-failures');
+    const before = await box.isChecked();
+    await box.click();
+    await expect(box).toBeChecked({ checked: !before });
+    await page.getByTestId('admin-dashboard-title').click(); // focus off the checkbox
+    const press = (key: string, code: string) => page.evaluate(([key, code]) => {
+      const ev = new KeyboardEvent('keydown', { key, code, ctrlKey: true, bubbles: true, cancelable: true });
+      (document.activeElement ?? document.body).dispatchEvent(ev);
+      return ev.defaultPrevented;
+    }, [key, code]);
+    expect(await press('ז', 'KeyZ')).toBe(true);
+    await expect(box).toBeChecked({ checked: before });
+    expect(await press('ד', 'KeyS')).toBe(true);
+    await expect(page.getByText('Config saved')).toBeVisible();
+  });
 });
 
 test.describe('Admin settings (API validation)', () => {

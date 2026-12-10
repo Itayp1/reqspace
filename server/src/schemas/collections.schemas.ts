@@ -111,7 +111,9 @@ export const createRequestSchema = requestFieldsSchema.extend({
 
 export const updateRequestSchema = requestFieldsSchema.partial().extend({
   collectionId: z.string().optional(),
-  order: z.number().optional()
+  order: z.number().optional(),
+  // CONFLICT-SESSION: the version the client edited. Sent: a newer version from another user or session is a 409 STALE.
+  baseVersion: z.number().int().min(0).optional(),
 }).strict();
 
 export const addCommentSchema = z.object({

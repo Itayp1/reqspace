@@ -160,19 +160,29 @@ export default function ProfileVariablesEditor() {
   // fetch lands — or straight after a reload — used to leave the table empty.
   // Resync whenever the store's array identity changes: that happens on
   // fetch and after a save, and not while editing.
+  // Edits are counted so that a list arriving later (a save's answer, a refetch) never replaces rows the user
+  // changed after that list was asked for: `synced` is the edit count the rows last matched the server at.
+  const edits = useRef(0);
+  const synced = useRef(0);
   useEffect(() => {
+    if (edits.current !== synced.current) return; // unsaved edits: keep them
     setVars(userProfileVariables.map(v => ({ ...v, id: uuidv4() })));
     setDirty(false);
   }, [userProfileVariables]);
 
   const handleSave = async () => {
     setSaving(true);
+    const at = edits.current;
     try {
       const payload = vars.filter(v => v.key.trim() !== '').map(({ id, ...rest }) => rest);
       const res = await api.put('/user-profile-variables', { variables: payload });
+      // Typed while the save was in flight: keep those rows (still dirty) instead of the answer's list.
+      if (edits.current === at) {
+        synced.current = at;
+        setVars((res.data.variables || []).map((v: any) => ({ ...v, id: uuidv4() })));
+        setDirty(false);
+      }
       setUserProfileVariables(res.data.variables || []);
-      setVars((res.data.variables || []).map((v: any) => ({ ...v, id: uuidv4() })));
-      setDirty(false);
       useToastStore.getState().addToast('success', 'Profile variables saved');
     } catch (e: any) {
       useToastStore.getState().addToast('error', e?.response?.data?.message || 'Failed to save profile variables');
@@ -184,16 +194,19 @@ export default function ProfileVariablesEditor() {
   useSaveShortcut(() => { if (dirty && !saving) handleSave(); });
 
   const updateVar = (id: string, field: keyof EnvironmentVariable, val: any) => {
+    edits.current++;
     setDirty(true);
     setVars(prev => prev.map(v => v.id === id ? { ...v, [field]: val } : v));
   };
 
   const addVar = () => {
+    edits.current++;
     setDirty(true);
     setVars(prev => [...prev, { id: uuidv4(), key: '', value: '', enabled: true, type: 'default' }]);
   };
 
   const removeVar = (id: string) => {
+    edits.current++;
     setDirty(true);
     setVars(prev => prev.filter(v => v.id !== id));
   };

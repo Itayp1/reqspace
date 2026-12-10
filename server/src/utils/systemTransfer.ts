@@ -32,7 +32,7 @@ const TABLES: Array<[string, ModelStatic<Model>]> = [
 
 /** Columns that hold a user id, per table, so a merge can point them at an existing account. */
 const USER_REFS: Record<string, string[]> = {
-  workspaces: ['ownerId'], collections: ['createdBy'], requests: ['createdBy', 'updatedBy'], environments: ['createdBy'],
+  workspaces: ['ownerId'], collections: ['createdBy'], requests: ['createdBy', 'updatedBy'], environments: ['createdBy', 'updatedBy'], globalEnvironments: ['updatedBy'],
   localVariables: ['userId'], userProfileVariables: ['userId'], sharedLinks: ['createdBy'], collectionForks: ['forkedByUserId'], history: ['userId'],
 };
 

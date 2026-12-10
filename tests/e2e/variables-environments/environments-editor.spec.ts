@@ -15,6 +15,15 @@ test.describe('Environments Operations', () => {
   // A serial-mode retry re-runs the whole block from the first test, which
   // creates a second, identically-named workspace — select by id instead.
   let workspaceId = '';
+  // A single-test run (`playwright test <file>:<line>`) skips the setup test above: create the workspace here then.
+  async function openWorkspace(page: import('@playwright/test').Page) {
+    if (!workspaceId) {
+      const ws = await (await page.request.post('/api/workspaces', { data: { name: WORKSPACE_NAME } })).json();
+      workspaceId = ws.id ?? ws._id;
+      await page.reload();
+    }
+    await selectWorkspace(page, workspaceId);
+  }
 
   test.beforeEach(async ({ page }) => {
     // Each test gets a fresh browser context — there's no session left over
@@ -36,7 +45,7 @@ test.describe('Environments Operations', () => {
   });
 
   test('Create an environment, add a variable, select and verify', async ({ page }) => {
-    await selectWorkspace(page, workspaceId);
+    await openWorkspace(page);
 
     // Click on Environments tab
     await page.getByTestId('tab-environments').click();
@@ -72,7 +81,7 @@ test.describe('Environments Operations', () => {
   });
 
   test('secret masking, globals-vs-env precedence, export', async ({ page }) => {
-    await selectWorkspace(page, workspaceId);
+    await openWorkspace(page);
 
     await page.getByTestId('tab-environments').click();
 
@@ -355,8 +364,9 @@ test('QA-Q5: Initial and Current value headers explain the difference', async ({
   await page.getByTestId('prompt-input').fill('Tips');
   await page.getByTestId('prompt-submit').click();
   await page.getByTestId('add-env-var-btn').click();
-  await expect(page.getByTestId('env-initial-header')).toHaveAttribute('title', /shared with the workspace/);
-  await expect(page.getByTestId('env-current-header')).toHaveAttribute('title', /Only on this device/);
+  // ENV-WORDING: both values are saved with the workspace (owner decision); Current is not per-device.
+  await expect(page.getByTestId('env-initial-header')).toHaveAttribute('title', 'Saved with the workspace; used when Current is empty.');
+  await expect(page.getByTestId('env-current-header')).toHaveAttribute('title', 'Saved with the workspace and visible to its members (secret values: editors and owners only). Overrides Initial when set; leave empty to use Initial.');
   await expect(page.getByTestId('env-var-current-0')).toHaveAttribute('placeholder', '(uses initial)');
 });
 
@@ -584,4 +594,311 @@ test.describe('Environments API: duplicate names and secrets', () => {
     expect(await (await ctx.get(`/api/workspaces/${wsId}/collections`)).text()).toContain('BEARER-ENC1');
   });
 });
+});
+
+/** ENV-PERSIST-ALL: "Persist all" copies every current value into its initial value (Postman's Persist All). */
+test.describe('ENV-PERSIST-ALL: Persist all current values', () => {
+  const ev = (key: string, initialValue: string, currentValue: string, extra: Record<string, unknown> = {}) =>
+    ({ key, initialValue, currentValue, enabled: true, isSecret: false, ...extra });
+
+  async function seedEnv(page: import('@playwright/test').Page, variables: object[]) {
+    const wsList = await (await page.request.get('/api/workspaces')).json();
+    const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+    const res = await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Persist', variables } });
+    expect(res.ok()).toBeTruthy();
+    const env = await res.json();
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-node-Persist').click();
+    return { wsId, envId: env._id ?? env.id };
+  }
+
+  test('copies current into initial for every changed value, after confirm, and the saved values persist', async ({ page }) => {
+    await registerUser(page, 'persistall');
+    const { wsId, envId } = await seedEnv(page, [
+      ev('a', 'i1', 'c1'),
+      ev('same', 'v', 'v'),
+      ev('sec', 'oldsecret', 'newsecret', { isSecret: true, type: 'secret' }),
+      ev('off', 'x', 'y', { enabled: false }),
+      ev('usesInitial', 'keep', ''),
+    ]);
+    const btn = page.getByTestId('env-persist-all-btn');
+    await expect(btn).toHaveAttribute('title', 'Copy every current value into its initial value');
+    await expect(btn).toBeEnabled();
+
+    // Cancel changes nothing.
+    await btn.click();
+    await expect(page.locator('#confirm-modal-description')).toHaveText(
+      'Copy the current value into the initial value for 3 variables (a, sec, off; including 1 secret)? ' +
+      'The initial value is the fallback used when a current value is empty. Both values are saved to the workspace; ' +
+      'secret values stay hidden from viewers. Save the environment to keep the change.');
+    await page.getByTestId('confirm-cancel-btn').click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('i1');
+    await expect(page.getByTestId('env-save-btn')).toBeDisabled();
+
+    await btn.click();
+    await page.getByTestId('confirm-btn').click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('c1');
+    await expect(page.getByTestId('env-var-initial-2')).toHaveValue('newsecret');
+    await expect(page.getByTestId('env-var-initial-2')).toHaveAttribute('type', 'password');
+    await expect(page.getByTestId('env-var-initial-3')).toHaveValue('y');
+    await expect(page.getByTestId('env-var-initial-4')).toHaveValue('keep');
+    await expect(btn).toBeDisabled();
+    await page.getByTestId('env-save-btn').click();
+    await expectToast(page, 'success', 'Environment saved');
+
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-node-Persist').click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('c1');
+    await expect(page.getByTestId('env-var-initial-2')).toHaveAttribute('type', 'password');
+    await expect(page.getByTestId('env-persist-all-btn')).toBeDisabled();
+    const saved = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).find((e: any) => (e._id ?? e.id) === envId);
+    expect(saved.variables.map((v: any) => [v.key, v.initialValue, v.isSecret])).toEqual([
+      ['a', 'c1', false], ['same', 'v', false], ['sec', 'newsecret', true], ['off', 'y', false], ['usesInitial', 'keep', false],
+    ]);
+  });
+
+  test('is disabled when every current value already equals its initial value', async ({ page }) => {
+    await registerUser(page, 'persistsame');
+    await seedEnv(page, [ev('a', 'v', 'v'), ev('b', 'w', '')]);
+    await expect(page.getByTestId('env-persist-all-btn')).toBeDisabled();
+    await expect(page.getByTestId('env-persist-all-btn')).toHaveAttribute('title', 'Nothing to persist: every current value is empty or already equals its initial value.');
+  });
+
+  test('the confirm lists at most 5 names, then "+k more"', async ({ page }) => {
+    await registerUser(page, 'persistmany');
+    await seedEnv(page, ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7'].map(k => ev(k, 'i', 'c', k === 'v1' || k === 'v7' ? { isSecret: true, type: 'secret' } : {})));
+    await page.getByTestId('env-persist-all-btn').click();
+    await expect(page.locator('#confirm-modal-description')).toContainText('for 7 variables (v1, v2, v3, v4, v5, +2 more; including 2 secrets)? ');
+    await page.getByTestId('confirm-cancel-btn').click();
+  });
+
+  test('works in the Globals editor too', async ({ page }) => {
+    await registerUser(page, 'persistglob');
+    const wsList = await (await page.request.get('/api/workspaces')).json();
+    const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+    expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [ev('g', 'gi', 'gc')] } })).ok()).toBeTruthy();
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByText('Globals (Common)').click();
+    await page.getByTestId('env-persist-all-btn').click();
+    await page.getByTestId('confirm-btn').click();
+    await page.getByTestId('env-save-btn').click();
+    await expectToast(page, 'success', 'Environment saved');
+    const g = await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json();
+    expect(g.variables[0]).toEqual(expect.objectContaining({ key: 'g', initialValue: 'gc' }));
+  });
+
+  test('a viewer does not see the button', async ({ page }) => {
+    await registerUser(page, 'persistview');
+    await page.route(/\/api\/workspaces$/, async (route) => {
+      const res = await route.fetch();
+      const list = await res.json();
+      await route.fulfill({ response: res, json: list.map((w: any) => ({ ...w, myRole: 'viewer' })) });
+    });
+    await seedEnv(page, [ev('a', 'i1', 'c1')]);
+    await expect(page.getByTestId('env-view-only')).toBeVisible();
+    await expect(page.getByTestId('env-persist-all-btn')).toHaveCount(0);
+  });
+});
+
+/** ENV-CTRL-S: Ctrl+S (Cmd+S on macOS) in an environment tab saves it like its Save button, with no Save dialog. */
+test.describe('ENV-CTRL-S: the save shortcut in the environment editor', () => {
+  for (const combo of ['Control+s', 'Meta+s']) {
+    test(`${combo} saves the environment, with focus in a value input and elsewhere`, async ({ page }) => {
+      await registerUser(page, 'envctrls');
+      const wsList = await (await page.request.get('/api/workspaces')).json();
+      const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+      // A request tab open too: its own save shortcut must not take over.
+      await page.getByTestId('new-tab-btn').click();
+      await page.getByTestId('tab-environments').click();
+      await page.getByTestId('new-env-btn').click();
+      await page.getByTestId('prompt-input').fill('KeyEnv');
+      await page.getByTestId('prompt-input').press('Enter');
+      await expect(page.getByTestId('env-node-KeyEnv')).toBeVisible();
+      await page.getByTestId('add-env-var-btn').click();
+      await page.getByTestId('env-var-key-0').fill('k');
+      await page.getByTestId('env-var-initial-0').fill('v1');
+      await page.getByTestId('env-var-initial-0').press(combo);
+      await expectToast(page, 'success', 'Environment saved');
+      await expect(page.getByTestId('env-save-btn')).toBeDisabled();
+      await expect(page.getByTestId('save-req-name-input')).toHaveCount(0);
+
+      await page.getByTestId('env-var-initial-0').fill('v2');
+      await page.getByTestId('env-initial-header').click();
+      await page.keyboard.press(combo);
+      await expect(page.getByTestId('env-save-btn')).toBeDisabled();
+      await expect(page.getByTestId('save-req-name-input')).toHaveCount(0);
+      const envs = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
+      expect(envs.find((e: any) => e.name === 'KeyEnv').variables[0]).toEqual(expect.objectContaining({ key: 'k', initialValue: 'v2' }));
+    });
+  }
+
+  // The owner's report: with a Hebrew keyboard layout the S key gives e.key 'ד', the shortcut did not match,
+  // and the browser's own "Save page" dialog opened instead of saving.
+  test('with a non-Latin keyboard layout (Hebrew) Ctrl+S still saves and blocks the browser dialog', async ({ page }) => {
+    await registerUser(page, 'envctrlhe');
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('new-env-btn').click();
+    await page.getByTestId('prompt-input').fill('HebEnv');
+    await page.getByTestId('prompt-input').press('Enter');
+    await expect(page.getByTestId('env-node-HebEnv')).toBeVisible();
+    await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('env-var-key-0').fill('k');
+    await page.getByTestId('env-var-initial-0').fill('v1');
+    const prevented = await page.getByTestId('env-var-initial-0').evaluate((el) => {
+      const ev = new KeyboardEvent('keydown', { key: 'ד', code: 'KeyS', ctrlKey: true, bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    expect(prevented).toBe(true);
+    await expectToast(page, 'success', 'Environment saved');
+    await expect(page.getByTestId('env-save-btn')).toBeDisabled();
+  });
+});
+
+// CONFLICT-SESSION (phase 3): a save from another session (another user, the Electron app, another device) under
+// unsaved edits keeps those edits and marks the tab; saving then asks before overwriting. A save from this same
+// session (another window of this profile, a script, the variable popover) is not a conflict.
+test.describe('environment conflicts across client sessions', () => {
+  const ev = (key: string, initialValue: string) => ({ key, initialValue, currentValue: '', enabled: true, isSecret: false });
+  const session = async (page: import('@playwright/test').Page) =>
+    ({ 'X-Client-Session': (await page.evaluate(() => localStorage.getItem('reqspace-client-session'))) ?? 'none' });
+
+  async function openEnv(page: import('@playwright/test').Page, prefix: string) {
+    await registerUser(page, prefix);
+    const wsList = await (await page.request.get('/api/workspaces')).json();
+    const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+    const env = await (await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Shared', variables: [ev('host', 'one')] } })).json();
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-node-Shared').click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('one');
+    return { wsId, envId: (env._id ?? env.id) as string };
+  }
+  const stored = async (page: import('@playwright/test').Page, wsId: string) =>
+    (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).find((e: any) => e.name === 'Shared').variables[0].initialValue;
+
+  test('another session saves while my edits are unsaved: edits kept, tab marked, Save asks before overwriting', async ({ page }) => {
+    const { wsId, envId } = await openEnv(page, 'envsess');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    // The same user from another session (no X-Client-Session: e.g. another device).
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
+
+    await page.getByTestId('env-save-btn').click();
+    await expect(page.getByText('Conflict Detected')).toBeVisible();
+    // CONFLICT-UX P2c + P3: says it was this user from another session, and shows the variables that differ.
+    const msg = page.locator('#confirm-modal-description');
+    await expect(msg).toContainText('updated by you in another browser, the desktop app or another device');
+    await expect(msg).toContainText('last saved');
+    const diff = page.getByTestId('conflict-diff');
+    await expect(diff).toContainText('On server');
+    await expect(diff).toContainText('host');
+    await expect(diff).toContainText('theirs');
+    await expect(diff).toContainText('mine');
+    expect(await stored(page, wsId)).toBe('theirs');
+    await page.getByTestId('confirm-btn').click(); // Overwrite
+    await expect.poll(() => stored(page, wsId)).toBe('mine');
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+  });
+
+  test('this same session saves from another window: edits kept, no conflict, Save goes through', async ({ page }) => {
+    const { wsId, envId } = await openEnv(page, 'envsame');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'other-window')] }, headers: await session(page) })).ok()).toBeTruthy();
+    await page.waitForTimeout(1500); // the socket event has arrived
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+    await page.getByTestId('env-save-btn').click();
+    await expectToast(page, 'success', 'Environment saved');
+    expect(await stored(page, wsId)).toBe('mine');
+  });
+
+  test('a clean environment tab takes another session\'s save', async ({ page }) => {
+    const { envId } = await openEnv(page, 'envclean');
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('theirs', { timeout: 15000 });
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+  });
+
+  test('Globals: another session\'s save under my edits asks before overwriting', async ({ page }) => {
+    const { wsId } = await openEnv(page, 'globsess');
+    await page.getByText('Globals (Common)').click();
+    await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('env-var-key-0').fill('g');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [ev('g', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
+    await page.getByTestId('env-save-btn').click();
+    await expect(page.getByText('Conflict Detected')).toBeVisible();
+    // CONFLICT-UX P2a: Globals have a real save time.
+    const msg = page.locator('#confirm-modal-description');
+    await expect(msg).toContainText('last saved');
+    await expect(msg).not.toContainText('Invalid Date');
+  });
+
+  // CONFLICT-UX P2b: a conflicted environment tab can recover: banner and dialog offer the server version (after a
+  // confirm that local edits are discarded); getting the buffer back to the server version clears the mark.
+  test('after Cancel the banner loads the server version', async ({ page }) => {
+    const { envId } = await openEnv(page, 'envbanner');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    await page.getByTestId('env-save-btn').click();
+    await page.getByTestId('confirm-cancel-btn').click();
+    const banner = page.getByTestId('conflict-banner');
+    await expect(banner).toContainText('A newer version was saved by you in another browser, the desktop app or another device');
+    await banner.getByTestId('conflict-banner-load').click();
+    await expect(page.locator('#confirm-modal-description')).toContainText('unsaved edits');
+    await page.getByTestId('confirm-btn').click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('theirs');
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+    await expect(page.getByTestId('env-save-btn')).toBeDisabled();
+    await expect(banner).toHaveCount(0);
+  });
+
+  test('the conflict dialog loads the server version', async ({ page }) => {
+    const { envId } = await openEnv(page, 'envdlgload');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    await page.getByTestId('env-save-btn').click();
+    await expect(page.getByTestId('confirm-extra-btn')).toHaveText('Load server version');
+    await page.getByTestId('confirm-extra-btn').click();
+    await page.getByTestId('confirm-btn').click(); // discard my edits
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('theirs');
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+  });
+
+  // CONFLICT-RELOAD: an environment tab's unsaved edits live in the editor only and do not survive a reload, so after a
+  // reload the tab must show the server version, clean and not conflicted (not an empty table under a stale mark).
+  test('after a reload a conflicted environment tab shows the server version, clean', async ({ page }) => {
+    const { envId } = await openEnv(page, 'envreload');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    await page.reload();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('theirs');
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+    await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+    await expect(page.getByTestId('env-save-btn')).toBeDisabled();
+  });
+
+  test('typing the server value back clears the conflict mark', async ({ page, }) => {
+    const { wsId, envId } = await openEnv(page, 'envsameback');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    await page.getByTestId('env-var-initial-0').fill('theirs');
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+    // Based on the server version now: an edit saves without a conflict.
+    await page.getByTestId('env-var-initial-0').fill('next');
+    await page.getByTestId('env-save-btn').click();
+    await expectToast(page, 'success', 'Environment saved');
+    expect(await stored(page, wsId)).toBe('next');
+  });
 });

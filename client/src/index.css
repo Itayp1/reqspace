@@ -29,6 +29,8 @@
   --color-warning-subtle: #fef3c7;
   --color-danger: #c8190f;
   --color-danger-subtle: #fee2e2;
+  --color-danger-strong: #991b1b; /* destructive button fill: clearly darker than primary-strong orange; 8.3:1 under white */
+  --color-danger-strong-hover: #7f1d1d;
   --color-info: #1d4ed8;
   --color-info-subtle: #dbeafe;
 
@@ -71,6 +73,8 @@ html.dark {
   --color-warning-subtle: rgb(210 153 34 / 0.15);
   --color-danger: #f85149;
   --color-danger-subtle: rgb(248 81 73 / 0.15);
+  --color-danger-strong: #b62324;
+  --color-danger-strong-hover: #8e1519;
   --color-info: #58a6ff;
   --color-info-subtle: rgb(88 166 255 / 0.15);
   --color-surface-raised: #1c2128;
@@ -279,3 +283,9 @@ input.ui-switch[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
 .wsdl-validate-flash { background: color-mix(in srgb, var(--color-warning) 28%, transparent); animation: wsdl-validate-flash 1.2s ease-out forwards; }
 @keyframes wsdl-validate-flash { to { background: transparent; } }
 @media (prefers-reduced-motion: reduce) { .wsdl-validate-flash { animation: none; } }
+
+/* "Convert object to JSON": fades in, then two soft pulses, only when it appears (mount) */
+.o2j-appear { animation: o2j-in 0.15s ease-out, o2j-pulse 1.2s ease-out 0.15s 2; }
+@keyframes o2j-in { from { opacity: 0; transform: translateX(-4px); } to { opacity: 1; transform: none; } }
+@keyframes o2j-pulse { 0% { box-shadow: 0 0 0 0 rgb(255 108 55 / 0.45); } 100% { box-shadow: 0 0 0 7px rgb(255 108 55 / 0); } }
+@media (prefers-reduced-motion: reduce) { .o2j-appear { animation: none; } }

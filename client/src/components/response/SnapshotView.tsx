@@ -49,12 +49,13 @@ function keepMasked(snap: any, cur: any): any {
   return snap;
 }
 
-const openRequestTab = async (requestId: string): Promise<ActiveRequest> => {
+const openRequestTab = async (requestId: string): Promise<ActiveRequest | null> => {
   const rs = useRequestStore.getState();
   const tab = rs.tabs.find((t) => t._id === requestId && (t.tabType ?? 'request') === 'request');
   if (tab?.tabId) { rs.selectTab(tab.tabId); return useRequestStore.getState().activeRequest!; }
   const res = await api.get(`/requests/${requestId}`);
-  rs.setActiveRequest({ ...res.data, tabType: 'request', params: res.data.params || [], headers: res.data.headers || [], auth: res.data.auth || { type: 'none' }, body: res.data.body || { mode: 'none' } });
+  // At the tab limit nothing is restored: the limit dialog decides first.
+  if (!rs.setActiveRequest({ ...res.data, tabType: 'request', params: res.data.params || [], headers: res.data.headers || [], auth: res.data.auth || { type: 'none' }, body: res.data.body || { mode: 'none' } })) return null;
   return useRequestStore.getState().activeRequest!;
 };
 
@@ -64,6 +65,7 @@ export async function restoreSnapshot(id: string) {
   try {
     const rec: SnapshotRecord = (await api.get(`/snapshots/${id}`)).data;
     const cur = await openRequestTab(rec.requestId);
+    if (!cur) return;
     const q = rec.request;
     useRequestStore.getState().updateActiveRequest({
       method: q.method, url: q.url,

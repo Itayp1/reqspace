@@ -1,4 +1,37 @@
 // Pure (no stores) so the sandbox worker can import it for pm.*.replaceIn.
+
+export const MAX_VARIABLE_DEPTH = 10;
+
+/**
+ * Replaces each `{{name}}` with `lookup(name)`, then the `{{vars}}` inside that value, and so on (nested variables),
+ * so a nested name resolves with the same precedence as a top-level one. `{{$x}}` names get fresh dynamic values.
+ * A cycle (a → b → a) or a chain deeper than MAX_VARIABLE_DEPTH leaves the token as written and calls `onWarn`.
+ * `keep(name)` leaves a name as written (secrets that must stay `{{name}}`); unknown names stay as written too.
+ */
+export function expandVariables(
+  text: string,
+  lookup: (name: string) => string | undefined,
+  opts: { keep?: (name: string) => boolean; onWarn?: (message: string) => void } = {},
+): string {
+  const walk = (s: string, chain: string[]): string => s.replace(/\{\{([^{}]+)\}\}/g, (m, raw: string) => {
+    const name = raw.trim();
+    if (name.startsWith('$')) return resolveDynamicVars(m);
+    if (opts.keep?.(name)) return m;
+    const value = lookup(name);
+    if (value === undefined) return m;
+    if (chain.includes(name)) {
+      opts.onWarn?.(`Variable cycle: ${[...chain, name].join(' → ')}, left unresolved`);
+      return m;
+    }
+    if (chain.length >= MAX_VARIABLE_DEPTH) {
+      opts.onWarn?.(`Variables nested more than ${MAX_VARIABLE_DEPTH} levels deep: ${chain[0]} → … → ${name}, left unresolved`);
+      return m;
+    }
+    return walk(String(value), [...chain, name]);
+  });
+  return walk(text || '', []);
+}
+
 export function resolveDynamicVars(text: string): string {
   if (!text) return '';
   return text.replace(/\{\{(\$[^}]+)\}\}/g, (_, varName) => {

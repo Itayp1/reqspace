@@ -8,7 +8,9 @@ import crypto from 'crypto';
 import { UserRepository } from '../repositories/UserRepository';
 import { SystemConfigRepository, getServerSettings } from '../repositories/SystemConfigRepository';
 import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, createPersonalWorkspace, isOfflineMode, cookieSecure } from '../middleware/auth';
-import { AccessTokenRepository, MAX_ACTIVE_TOKENS_PER_USER } from '../repositories/AccessTokenRepository';
+import { AccessTokenRepository, MAX_ACTIVE_TOKENS_PER_USER, neverExpires } from '../repositories/AccessTokenRepository';
+import { zipFiles } from '../utils/zipDir';
+import { agentSkillTemplate } from '../utils/agentSkill';
 import { logAudit } from '../repositories/AuditLogRepository';
 import { rateLimit } from '../middleware/rateLimit';
 import { noteRouteError } from '../utils/errorReporter';
@@ -342,21 +344,41 @@ function cookieSessionOnly(req: AuthRequest, res: Response, next: () => void) {
 }
 const tokenCreateQueue = new Map<string, Promise<void>>();
 const REAUTH_WINDOW_SEC = 10 * 60;
-const tokenView = (t: any) => ({ id: t.id, name: t.name, createdAt: t.createdAt, expiresAt: t.expiresAt, lastUsedAt: t.lastUsedAt });
+// expiresAt null = never expires (stored as a far-future date)
+const tokenView = (t: any) => ({ id: t.id, name: t.name, createdAt: t.createdAt, expiresAt: neverExpires(t.expiresAt) ? null : t.expiresAt, lastUsedAt: t.lastUsedAt });
 
-router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
+/**
+ * A token outlives the session, so creating (or regenerating) one needs proof it is really the user: the current
+ * password, or for an account without one (SSO) a sign-in in the last REAUTH_WINDOW_SEC. Answers and returns false when not.
+ */
+async function tokenReauth(req: AuthRequest, res: Response, pwMessage = 'Enter your current password to create a token'): Promise<boolean> {
   const user = req.user!;
-  if (user.isSuperAdmin) return res.status(403).json({ message: 'Access tokens cannot be used by super admins', code: 'TOKEN_SUPERADMIN_FORBIDDEN' });
-  // A token outlives the session, so creating one needs proof it is really the user: the current password,
-  // or for an account without one (SSO) a sign-in in the last REAUTH_WINDOW_SEC.
+  if (user.isSuperAdmin) { res.status(403).json({ message: 'Access tokens cannot be used by super admins', code: 'TOKEN_SUPERADMIN_FORBIDDEN' }); return false; }
   if (user.passwordHash) {
     const pw = req.body.currentPassword;
     if (typeof pw !== 'string' || !pw || !(await bcrypt.compare(pw, user.passwordHash))) {
-      return res.status(403).json({ message: 'Enter your current password to create a token', code: 'REAUTH_REQUIRED' });
+      res.status(403).json({ message: pwMessage, code: 'REAUTH_REQUIRED' });
+      return false;
     }
   } else if (Math.floor(Date.now() / 1000) - (req.authTime ?? 0) > REAUTH_WINDOW_SEC) {
-    return res.status(403).json({ message: 'Sign out and sign in again, then create the token within 10 minutes', code: 'REAUTH_REQUIRED' });
+    res.status(403).json({ message: 'Sign out and sign in again, then create the token within 10 minutes', code: 'REAUTH_REQUIRED' });
+    return false;
   }
+  return true;
+}
+
+/**
+ * This server's base URL for agents: PUBLIC_URL when set, else the Host the request came to (never a URL from the
+ * query: a crafted link must not aim the agent elsewhere). SKILL.md and the client-made reqspace.env both use it.
+ */
+function serverBaseUrl(req: Request): string {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol).split(',')[0].trim() === 'https' ? 'https' : 'http';
+  return publicUrl() || `${proto}://${req.get('host')}`;
+}
+
+router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
+  const user = req.user!;
+  if (!(await tokenReauth(req, res))) return;
   // count and create one at a time per user, so parallel requests cannot pass the limit together
   const userId = String(user._id);
   const prev = tokenCreateQueue.get(userId) ?? Promise.resolve();
@@ -370,12 +392,33 @@ router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authent
   const { token, row } = created;
   await logAudit(user._id as any, 'auth.access_token.create', { ip: req.ip, details: { id: row.id, expiresInDays: req.body.expiresInDays } });
   // The only time the value is shown.
-  return res.status(201).json({ ...tokenView(row), token });
+  return res.status(201).json({ ...tokenView(row), token, baseUrl: serverBaseUrl(req) });
 });
 
 router.get('/access-tokens', authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
   const rows = await AccessTokenRepository.listActive(String(req.user!._id));
   return res.json({ tokens: rows.map(tokenView) });
+});
+
+// Regenerate: a new token with the same name; the old one is revoked in the same transaction. The new value is shown once.
+router.post('/access-tokens/:id/rotate', validate(schemas.rotateAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
+  const user = req.user!;
+  if (!(await tokenReauth(req, res, 'Enter your current password'))) return;
+  const rotated = await AccessTokenRepository.rotate(String(user._id), req.params.id, req.body.expiresInDays);
+  if (!rotated) return res.status(404).json({ message: 'Access token not found' });
+  const { token, row } = rotated;
+  await logAudit(user._id as any, 'auth.access_token.rotate', { ip: req.ip, details: { oldId: req.params.id, id: row.id, expiresInDays: req.body.expiresInDays } });
+  return res.status(201).json({ ...tokenView(row), token, baseUrl: serverBaseUrl(req) });
+});
+
+// The agent skill (reqspace/SKILL.md + .env.example) for this server. No secret inside: the token goes in a .env the user makes.
+router.get('/agent-skill.zip', authenticate, (req: AuthRequest, res: Response) => {
+  const origin = serverBaseUrl(req);
+  res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="reqspace-skill.zip"', 'Cache-Control': 'no-store' });
+  return res.send(zipFiles([
+    { name: 'reqspace/SKILL.md', data: Buffer.from(agentSkillTemplate().split('{{REQSPACE_URL}}').join(origin)) },
+    { name: 'reqspace/.env.example', data: Buffer.from(`# Copy to .env (or reqspace.env) in this folder and paste the token from Settings > Access tokens, or save the downloaded reqspace.env here. Keep it out of git.\nREQSPACE_URL=${origin}\nREQSPACE_TOKEN=\n`) },
+  ]));
 });
 
 router.delete('/access-tokens/:id', authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
@@ -519,6 +562,7 @@ const ALLOWED_SETTINGS_KEYS = [
   'followRedirects', 'verifySsl', 'sendNoCacheHeader', 'encodeUrl', 'timeout',
   'proxyEnabled', 'proxyUrl', 'noProxy', 'proxyAuthEnabled', 'proxyUsername', 'proxyPassword',
   'saveHistory', 'sendCookies', 'shortcuts', 'collectionSort', 'pinnedCollections', 'validateResponses',
+  'maxOpenTabs',
 ];
 
 router.put('/settings', validate(schemas.updateSettingsSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {

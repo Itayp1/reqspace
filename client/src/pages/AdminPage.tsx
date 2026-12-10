@@ -23,6 +23,7 @@ import { useScrollFade } from '../components/common/useScrollFade';
 import { useToastStore } from '../store/toastStore';
 import { ACTION_TEXT } from '../utils/auditActions';
 import { OAUTH_LABELS, OAUTH_PROVIDERS, redirectUrlFor } from '../utils/oauth';
+import { matchesShortcut } from '../utils/shortcuts';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 /** Horizontal scroll box with a right-edge fade while more columns are hidden (UX-207). */
@@ -234,12 +235,12 @@ export default function AdminPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (activeTab !== 'settings' || !(e.ctrlKey || e.metaKey) || e.altKey) return;
-      const k = (e.key ?? '').toLowerCase();
-      if (k === 's') { e.preventDefault(); saveConfig(); return; }
+      if (activeTab !== 'settings') return;
+      // matchesShortcut also matches by key code, so a non-Latin layout (Hebrew S gives 'ד') works.
+      if (matchesShortcut(e, 'ctrl+s')) { e.preventDefault(); saveConfig(); return; }
       // In a text field Ctrl+Z is the browser's own text undo.
       const t = e.target as HTMLElement;
-      if (k === 'z' && !e.shiftKey && !(t?.matches?.('textarea, input:not([type=checkbox]):not([type=radio])') || t?.isContentEditable)) {
+      if (matchesShortcut(e, 'ctrl+z') && !(t?.matches?.('textarea, input:not([type=checkbox]):not([type=radio])') || t?.isContentEditable)) {
         const prev = undoStack.current.pop();
         if (prev) { e.preventDefault(); setConfigRaw(prev); setUndoTick(n => n + 1); }
       }
