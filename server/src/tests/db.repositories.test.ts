@@ -43,6 +43,7 @@ import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
 import { CascadeRepository } from '../repositories/CascadeRepository';
 import { SnapshotRepository, SNAPSHOT_MASK, MAX_SNAPSHOT_BODY_BYTES, type SnapshotInput } from '../repositories/SnapshotRepository';
 import { buildWsdlImport, VALIDATION_FORMAT } from '../utils/wsdlImport';
+import { generatedHash, keepValues, keepHeaders } from '../utils/wsdlRefresh';
 
 beforeAll(async () => {
   sq = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
@@ -417,6 +418,17 @@ describe('ApiSchemaRepository (SQL)', () => {
     expect((list[0] as any).files).toBeUndefined();
     await ApiSchemaRepository.delete(s.id);
     expect(await ApiSchemaRepository.findById(s.id)).toBeNull();
+  });
+
+  it('WSDL-REFRESH: lists sourceKind / refreshedAt / refreshedBy and a refresh replaces the documents', async () => {
+    const col = await CollectionRepository.create({ workspaceId: wsId, name: 'WSDL refresh col', createdBy: userId });
+    const s = await ApiSchemaRepository.create({ collectionId: col.id, kind: 'wsdl', name: 'Quote', sourceUrl: null, sourceKind: 'file', files: '[]', validation: '{"root":"root.xsd"}', sha256: 'a'.repeat(64), sizeBytes: 2, createdBy: userId } as any);
+    expect((await ApiSchemaRepository.findByCollection(col.id))[0]).toMatchObject({ sourceKind: 'file', refreshedAt: null, refreshedBy: null });
+    const at = new Date();
+    await (ApiSchemaRepository as any).update(s.id, { files: '[{"id":"f0"}]', validation: '{"root":"r2.xsd"}', sha256: 'b'.repeat(64), sizeBytes: 9, refreshedAt: at, refreshedBy: userId, sourceUrl: 'https://x.test/q?wsdl', sourceKind: 'url' });
+    const row = (await ApiSchemaRepository.findById(s.id))!;
+    expect(row).toMatchObject({ validation: '{"root":"r2.xsd"}', sha256: 'b'.repeat(64), sizeBytes: 9, refreshedBy: userId, sourceUrl: 'https://x.test/q?wsdl', sourceKind: 'url' });
+    expect(new Date((row as any).refreshedAt).getTime()).toBe(at.getTime());
   });
 
   it('is removed with its collection and with its workspace', async () => {
@@ -1320,4 +1332,41 @@ describe('Built-in well-known WSDL schemas', () => {
     for (const s of WELL_KNOWN_SCHEMAS) expect(await compile(rootOf([s]))).toEqual([]);
     expect(await compile(rootOf(WELL_KNOWN_SCHEMAS))).toEqual([]);
   }, 60000);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WSDL-REFRESH helpers: edited detection, Keep existing values, Keep my headers
+// ─────────────────────────────────────────────────────────────────────────────
+describe('WSDL refresh helpers', () => {
+  const ENV = 'http://schemas.xmlsoap.org/soap/envelope/';
+  const sample = (inner: string, wrapper = 'GetQuote') => `<soapenv:Envelope xmlns:soapenv="${ENV}">\n  <soapenv:Header/>\n  <soapenv:Body>\n    <q:${wrapper} xmlns:q="urn:q">\n${inner}\n    </q:${wrapper}>\n  </soapenv:Body>\n</soapenv:Envelope>`;
+  const req = (raw: string, headers = [{ key: 'SOAPAction', value: '"a"', enabled: true }]) => ({ method: 'POST', url: 'http://x.test/q', headers, body: { mode: 'raw', raw } });
+
+  it('the generated hash ignores reformatting and disabled headers, not values, URL or enabled headers', () => {
+    const base = generatedHash(req(sample('      <q:symbol>?</q:symbol>')));
+    expect(generatedHash(req(sample('<q:symbol>?</q:symbol>').replace(/\n\s*/g, '\r\n')))).toBe(base);
+    expect(generatedHash(req(sample('      <q:symbol>?</q:symbol>'), [{ key: 'SOAPAction', value: '"a"', enabled: true }, { key: 'X-Off', value: '1', enabled: false }]))).toBe(base);
+    expect(generatedHash(req(sample('      <q:symbol>MSFT</q:symbol>')))).not.toBe(base);
+    expect(generatedHash({ ...req(sample('      <q:symbol>?</q:symbol>')), url: 'http://y.test/q' })).not.toBe(base);
+    expect(generatedHash(req(sample('      <q:symbol>?</q:symbol>'), [{ key: 'SOAPAction', value: '"b"', enabled: true }]))).not.toBe(base);
+  });
+
+  it('Keep existing values copies values into elements that still exist (a renamed wrapper too), drops the rest', () => {
+    const old = sample('      <q:symbol>MSFT</q:symbol>\n      <q:exchange>NASDAQ</q:exchange>\n      <q:note>?</q:note>');
+    const fresh = sample('      <q:symbol>?<!--string--></q:symbol>\n      <!--Optional:-->\n      <q:currency>?</q:currency>\n      <q:note>n/a</q:note>', 'GetQuoteRequest');
+    const out = keepValues(old, fresh);
+    expect(out).toContain('<q:symbol>MSFT</q:symbol>');
+    expect(out).not.toContain('NASDAQ');
+    expect(out).toContain('<q:currency>?</q:currency>');
+    expect(out).toContain('<q:note>n/a</q:note>'); // "?" is not a value
+    expect(out).toContain('<!--Optional:-->');
+    expect(out).toContain('q:GetQuoteRequest');
+    expect(keepValues('<not xml', fresh)).toBe(fresh);
+    expect(keepValues(`<!DOCTYPE x [<!ENTITY e "MSFT">]>${old}`, fresh)).toBe(fresh);
+  });
+
+  it('Keep my headers updates SOAPAction / Content-Type and keeps the others', () => {
+    const out = keepHeaders([{ key: 'soapaction', value: '"old"', enabled: false }, { key: 'X-Trace', value: '1', enabled: true }], [{ key: 'Content-Type', value: 'text/xml; charset=utf-8', enabled: true }, { key: 'SOAPAction', value: '"new"', enabled: true }]);
+    expect(out).toEqual([{ key: 'soapaction', value: '"new"', enabled: true }, { key: 'X-Trace', value: '1', enabled: true }, { key: 'Content-Type', value: 'text/xml; charset=utf-8', enabled: true }]);
+  });
 });

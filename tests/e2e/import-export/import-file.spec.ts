@@ -621,7 +621,7 @@ paths:
 
       const reqs = await requestsOf(u, collectionId);
       const r12 = reqs.find((r) => r.url === 'http://example.test/quote12')!;
-      expect(r12.settings.schema).toEqual({ id: list[0].id, operation: 'QuoteService/QuoteSoap12#GetQuote' });
+      expect(r12.settings.schema).toEqual({ id: list[0].id, operation: 'QuoteService/QuoteSoap12#GetQuote', generated: { hash: expect.stringMatching(/^[0-9a-f]{64}$/), at: expect.any(String) } });
 
       const vres = await u.ctx.get(`/api/schemas/${list[0].id}/validation`);
       expect(vres.status()).toBe(200);
@@ -1659,6 +1659,197 @@ ${body}
         await page.getByTestId('import-submit').click();
         await expect(page.getByTestId('import-wsdl-warning')).toContainText(/could not be compiled/, { timeout: 30_000 });
       });
+    });
+  });
+
+  // ── WSDL-REFRESH: fetch the WSDL again, review the diff, apply it in one step ──
+  test.describe('WSDL-REFRESH', () => {
+    const OLD_ADDR = 'http://legacy.example.test/q';
+    const NEW_ADDR = 'https://api.example.test/v2/q';
+    /** v1: GetQuote, GetLegacy, Ping at OLD_ADDR. v2 (all on): GetQuote changed, GetLegacy removed, Subscribe added, Ping unchanged. */
+    const refreshWsdl = (o: { address?: string; quoteAction?: string; legacy?: boolean; subscribe?: boolean; currency?: boolean } = {}) => {
+      const legacy = o.legacy ?? true;
+      const op = (name: string, action: string, msg: string) => ({
+        pt: `<wsdl:operation name="${name}"><wsdl:input message="q:${msg}"/></wsdl:operation>`,
+        b: `<wsdl:operation name="${name}"><soap:operation soapAction="${action}"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation>`,
+      });
+      const ops = [op('GetQuote', o.quoteAction ?? 'urn:GetQuote', 'QIn'), ...(legacy ? [op('GetLegacy', 'urn:GetLegacy', 'LIn')] : []), op('Ping', 'urn:Ping', 'PIn'), ...(o.subscribe ? [op('Subscribe', 'urn:Subscribe', 'SIn')] : [])];
+      return `<?xml version="1.0"?>
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:rq" targetNamespace="urn:rq" name="RefreshSvc">
+  <wsdl:types><xs:schema targetNamespace="urn:rq" elementFormDefault="qualified">
+    <xs:element name="GetQuote"><xs:complexType><xs:sequence><xs:element name="symbol" type="xs:string"/>${o.currency ? '<xs:element name="currency" type="xs:string" minOccurs="0"/>' : ''}</xs:sequence></xs:complexType></xs:element>
+    <xs:element name="Legacy"><xs:complexType><xs:sequence><xs:element name="id" type="xs:int"/></xs:sequence></xs:complexType></xs:element>
+    <xs:element name="Ping" type="xs:string"/>
+    <xs:element name="Subscribe"><xs:complexType><xs:sequence><xs:element name="topic" type="xs:string"/></xs:sequence></xs:complexType></xs:element>
+  </xs:schema></wsdl:types>
+  <wsdl:message name="QIn"><wsdl:part name="parameters" element="q:GetQuote"/></wsdl:message>
+  <wsdl:message name="LIn"><wsdl:part name="parameters" element="q:Legacy"/></wsdl:message>
+  <wsdl:message name="PIn"><wsdl:part name="parameters" element="q:Ping"/></wsdl:message>
+  <wsdl:message name="SIn"><wsdl:part name="parameters" element="q:Subscribe"/></wsdl:message>
+  <wsdl:portType name="PT">${ops.map((x) => x.pt).join('')}</wsdl:portType>
+  <wsdl:binding name="B" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>${ops.map((x) => x.b).join('')}</wsdl:binding>
+  <wsdl:service name="S"><wsdl:port name="P" binding="q:B"><soap:address location="${o.address ?? OLD_ADDR}"/></wsdl:port></wsdl:service>
+</wsdl:definitions>`;
+    };
+    const V2 = { address: NEW_ADDR, quoteAction: 'urn:v2/GetQuote', legacy: false, subscribe: true, currency: true };
+    const SRC = 'https://wsdl-refresh.example.test/svc/q.wsdl?wsdl';
+    const files = (text: string) => ({ main: 'f0', files: [{ id: 'f0', name: 'q.wsdl', url: SRC, content: text }] });
+
+    /** Imports v1, adds "GetQuote (2)" and edits it (a value and a header); renames GetQuote and gives it a script (not edits). */
+    async function setup(prefix: string) {
+      const u = await newUser(prefix);
+      const imp = await importBundle(u, { ...files(refreshWsdl()), sourceUrl: SRC });
+      expect(imp.status(), await imp.text()).toBe(200);
+      const { collectionId, schemaId } = await imp.json();
+      const add = await u.ctx.post(`/api/schemas/${schemaId}/requests`, { data: { operations: ['S/P#GetQuote'], folderId: 'auto' } });
+      expect(add.status(), await add.text()).toBe(201);
+      const reqs = await requestsOf(u, collectionId);
+      const byName = (n: string) => reqs.find((r) => r.name === n)!;
+      const edited = byName('GetQuote (2)');
+      expect(edited.settings.schema.generated?.hash, 'New SOAP request stores the generated hash').toMatch(/^[0-9a-f]{64}$/);
+      expect(byName('GetQuote').settings.schema.generated?.hash, 'Import stores the generated hash').toMatch(/^[0-9a-f]{64}$/);
+      const raw = edited.body.raw.replace(/(<(\w+):symbol>)[^<]*(<!--[^>]*-->)?/, '$1MSFT');
+      expect(raw).toContain('MSFT');
+      expect((await u.ctx.put(`/api/requests/${edited._id}`, { data: { body: { ...edited.body, raw }, headers: [...edited.headers, { key: 'X-Trace', value: '1', enabled: true }] } })).status()).toBe(200);
+      const plain = byName('GetQuote');
+      expect((await u.ctx.put(`/api/requests/${plain._id}`, { data: { name: 'GetQuote main', testScript: 'pm.test("x", () => {});' } })).status()).toBe(200);
+      // An older request without the stored hash: compared with the sample rebuilt from the stored files.
+      const ping = byName('Ping');
+      expect((await u.ctx.put(`/api/requests/${ping._id}`, { data: { settings: { schema: { id: ping.settings.schema.id, operation: ping.settings.schema.operation } } } })).status()).toBe(200);
+      return { u, collectionId, schemaId: schemaId as string, ids: { plain: plain._id, edited: edited._id, ping: ping._id, legacy: byName('GetLegacy')._id } };
+    }
+    const schemaRow = async (u: { ctx: APIRequestContext }, collectionId: string) => (await (await u.ctx.get(`/api/collections/${collectionId}/schemas`)).json())[0];
+
+    test('preview diffs by operation key: changed / added / removed / same, address change, edited requests (stored hash or rebuilt sample)', async () => {
+      const { u, collectionId, schemaId, ids } = await setup('wsdl_refresh_preview');
+      const before = await schemaRow(u, collectionId);
+      expect(before).toMatchObject({ sourceKind: 'url', refreshedAt: null });
+      const res = await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: { ...files(refreshWsdl(V2)), sourceUrl: SRC } });
+      expect(res.status(), await res.text()).toBe(200);
+      const p = await res.json();
+      expect(p.same).toBe(false);
+      expect(p.previewId).toBeTruthy();
+      expect(p.baseSha256).toBe(before.sha256);
+      expect(p.counts).toEqual({ changed: 1, added: 1, removed: 1, same: 1 });
+      const op = (name: string) => p.operations.find((o: any) => o.name === name);
+      expect(op('GetQuote')).toMatchObject({ key: 'S/P#GetQuote', status: 'changed' });
+      expect(op('GetQuote').changes.map((c: any) => c.kind)).toEqual(expect.arrayContaining(['soapAction', 'schema']));
+      expect(op('GetQuote').changes.find((c: any) => c.kind === 'soapAction')).toMatchObject({ from: 'urn:GetQuote', to: 'urn:v2/GetQuote' });
+      expect(op('Subscribe').status).toBe('added');
+      expect(op('GetLegacy').status).toBe('removed');
+      expect(op('Ping').status).toBe('same');
+      expect(p.ports).toEqual([expect.objectContaining({ service: 'S', port: 'P', oldAddress: OLD_ADDR, newAddress: NEW_ADDR, addressChanged: true })]);
+      const rq = (id: string) => p.requests.find((r: any) => r.id === id);
+      expect(rq(ids.plain), 'a rename and a script are not edits').toMatchObject({ status: 'changed', edited: false, urlIsOldAddress: true });
+      expect(rq(ids.edited)).toMatchObject({ status: 'changed', edited: true });
+      expect(rq(ids.edited).editedParts).toEqual(expect.arrayContaining(['body', 'headers']));
+      expect(rq(ids.ping), 'no stored hash: the rebuilt sample decides').toMatchObject({ status: 'same', edited: false });
+      expect(rq(ids.legacy)).toMatchObject({ status: 'removed' });
+      // Nothing changed yet.
+      expect((await schemaRow(u, collectionId)).sha256).toBe(before.sha256);
+      await u.ctx.dispose();
+    });
+
+    test('apply: unedited regenerated, edited overwritten keeping values and headers (snapshot first), removed deleted, added created, endpoints moved, schema replaced; a stale apply is 409', async () => {
+      const { u, collectionId, schemaId, ids } = await setup('wsdl_refresh_apply');
+      const before = await schemaRow(u, collectionId);
+      const p = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: { ...files(refreshWsdl(V2)), sourceUrl: SRC } })).json();
+      const res = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256 } });
+      expect(res.status(), await res.text()).toBe(200);
+      const out = await res.json();
+      expect(out.summary).toMatchObject({ updated: 2, created: 1, kept: 0, removed: 1, removedMode: 'delete', snapshots: 1 });
+      const reqs = await requestsOf(u, collectionId);
+      const byId = (id: string) => reqs.find((r) => r._id === id);
+      const plain = byId(ids.plain);
+      expect(plain.name).toBe('GetQuote main');
+      expect(plain.testScript).toContain('pm.test');
+      expect(plain.url).toBe(NEW_ADDR);
+      expect(plain.body.raw).toContain('currency');
+      expect(plain.headers.find((h: any) => h.key === 'SOAPAction').value).toBe('"urn:v2/GetQuote"');
+      const edited = byId(ids.edited);
+      expect(edited.body.raw).toMatch(/<(\w+):symbol>MSFT<\/\1:symbol>/);
+      expect(edited.body.raw).toContain('currency');
+      expect(edited.headers.find((h: any) => h.key === 'X-Trace')?.value).toBe('1');
+      expect(edited.headers.find((h: any) => h.key === 'SOAPAction').value).toBe('"urn:v2/GetQuote"');
+      expect(byId(ids.ping).url, 'endpoint still the old address: moved').toBe(NEW_ADDR);
+      expect(byId(ids.legacy), 'removed operation: deleted by default').toBeUndefined();
+      const sub = reqs.find((r) => r.name === 'Subscribe');
+      expect(sub?.settings.schema).toMatchObject({ id: schemaId, operation: 'S/P#Subscribe' });
+      expect(sub?.folderId).toBe(plain.folderId);
+      const snaps = (await (await u.ctx.get(`/api/workspaces/${u.wsId}/snapshots`)).json()) as any[];
+      expect(snaps.filter((s) => s.requestId === ids.edited).map((s) => s.name)).toEqual([expect.stringMatching(/^Before WSDL refresh · /)]);
+      const after = await schemaRow(u, collectionId);
+      expect(after.sha256).not.toBe(before.sha256);
+      expect(after.refreshedAt).toBeTruthy();
+      expect(after.refreshedBy).toBeTruthy();
+      const activity = JSON.stringify(await (await u.ctx.get(`/api/workspaces/${u.wsId}/activity`)).json());
+      expect(activity).toContain('schema.refresh');
+      // Applying the same preview again: the stored WSDL is no longer its base.
+      const again = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256 } });
+      expect(again.status()).toBe(409);
+      await u.ctx.dispose();
+    });
+
+    test('apply options: Create new / Keep mine, removed moved to Obsolete or marked, no new requests; an unknown preview is 409', async () => {
+      const { u, collectionId, schemaId, ids } = await setup('wsdl_refresh_opts');
+      const p = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl(V2)) })).json();
+      const editedBefore = (await requestsOf(u, collectionId)).find((r) => r._id === ids.edited);
+      const res = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: {
+        previewId: p.previewId, baseSha256: p.baseSha256, decisions: { [ids.edited]: 'new' },
+        options: { removed: 'obsolete', createNew: false, endpoints: false, backup: false },
+      } });
+      expect(res.status(), await res.text()).toBe(200);
+      const reqs = await requestsOf(u, collectionId);
+      const edited = reqs.find((r) => r._id === ids.edited);
+      expect(edited.body.raw, 'Create new leaves the request as it was').toBe(editedBefore.body.raw);
+      const copy = reqs.find((r) => r.name === 'GetQuote (2) (updated)');
+      expect(copy?.body.raw).toContain('currency');
+      expect(copy?.folderId).toBe(edited.folderId);
+      expect(reqs.find((r) => r.name === 'Subscribe'), 'createNew off').toBeUndefined();
+      expect(reqs.find((r) => r._id === ids.ping).url, 'endpoints off').toBe(OLD_ADDR);
+      const legacy = reqs.find((r) => r._id === ids.legacy);
+      const folders = (await (await u.ctx.get(`/api/collections/${collectionId}/folders`)).json()) as any[];
+      expect(folders.find((f) => f._id === legacy.folderId)?.name).toBe('Obsolete');
+      expect((await (await u.ctx.get(`/api/workspaces/${u.wsId}/snapshots`)).json()).length, 'backup off').toBe(0);
+
+      // Keep mine + mark: a second refresh back to v1 (GetQuote changed again, Subscribe has no request, GetLegacy added back).
+      const p2 = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl({ address: NEW_ADDR, legacy: false })) })).json();
+      const r2 = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p2.previewId, baseSha256: p2.baseSha256, decisions: { [ids.edited]: 'keep' }, options: { removed: 'mark', createNew: false } } });
+      expect(r2.status(), await r2.text()).toBe(200);
+      const reqs2 = await requestsOf(u, collectionId);
+      expect(reqs2.find((r) => r._id === ids.edited).body.raw, 'Keep mine').toBe(editedBefore.body.raw);
+      expect((await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: 'no-such-preview', baseSha256: p2.baseSha256 } })).status()).toBe(409);
+      await u.ctx.dispose();
+    });
+
+    test('errors change nothing (invalid XML, WSDL 2.0, missing import); the same WSDL only sets Last refreshed; PATCH sets a clean source URL', async () => {
+      const u = await newUser('wsdl_refresh_err');
+      const { collectionId, schemaId } = await (await importBundle(u, { main: 'f0', files: [{ id: 'f0', name: 'q.wsdl', content: refreshWsdl() }] })).json();
+      const before = await schemaRow(u, collectionId);
+      expect(before.sourceKind).toBe('file');
+      const bad = await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files('<wsdl:definitions') });
+      expect(bad.status()).toBe(400);
+      const w2 = await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files('<?xml version="1.0"?><description xmlns="http://www.w3.org/ns/wsdl" targetNamespace="urn:x"/>') });
+      expect(w2.status()).toBe(400);
+      expect((await w2.json()).message).toContain('WSDL 2.0');
+      const missing = await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: bundle(quoteWsdl(), false) });
+      expect(missing.status()).toBe(400);
+      expect((await missing.json()).missingImports).toEqual(['quote.xsd']);
+      const mid = await schemaRow(u, collectionId);
+      expect(mid).toMatchObject({ sha256: before.sha256, refreshedAt: null });
+
+      const same = await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl()) });
+      expect(same.status(), await same.text()).toBe(200);
+      expect(await same.json()).toMatchObject({ same: true });
+      const after = await schemaRow(u, collectionId);
+      expect(after.sha256).toBe(before.sha256);
+      expect(after.refreshedAt).toBeTruthy();
+
+      const patch = await u.ctx.patch(`/api/schemas/${schemaId}`, { data: { sourceUrl: 'https://user:pw@new.example.test/q.svc?wsdl&token=SECRET' } });
+      expect(patch.status(), await patch.text()).toBe(200);
+      expect(await schemaRow(u, collectionId)).toMatchObject({ sourceUrl: 'https://new.example.test/q.svc?wsdl', sourceKind: 'url' });
+      expect((await u.ctx.patch(`/api/schemas/${schemaId}`, { data: { sourceUrl: 'file:///etc/passwd' } })).status()).toBe(400);
+      await u.ctx.dispose();
     });
   });
 

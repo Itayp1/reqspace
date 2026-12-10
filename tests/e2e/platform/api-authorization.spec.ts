@@ -20,6 +20,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
   let schemaCollectionIdA: string;
   let schemaIdA: string;
   let schemaIdB: string;
+  let WSDL_A = '';
 
   let workspaceIdB: string;
   let collectionIdB: string;
@@ -137,6 +138,7 @@ test.describe('TEST-4: API Authorization Layer', () => {
       <portType name="PT"><operation name="ping"><input message="tns:In"/></operation></portType>
       <binding name="B" type="tns:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/><operation name="ping"><soap:operation soapAction="ping"/><input><soap:body use="literal"/></input></operation></binding>
       <service name="S"><port name="P" binding="tns:B"><soap:address location="http://example.test/a"/></port></service></definitions>`;
+    WSDL_A = WSDL;
     const importSchema = async (ctx: APIRequestContext, workspaceId: string) => {
       const r = await ctx.post('/api/import/wsdl', { data: { workspaceId, wsdl: WSDL } });
       if (!r.ok()) throw new Error(`WSDL import failed: ${await r.text()}`);
@@ -284,6 +286,32 @@ test.describe('TEST-4: API Authorization Layer', () => {
       body: () => undefined,
       expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
       massAssignment: { url: () => `/api/schemas/${schemaIdB}/sample?operation=P%23ping&message=fault`, body: () => undefined, expectedStatus: 403 }
+    },
+    {
+      name: 'Set the WSDL source URL (WSDL-REFRESH)',
+      method: 'PATCH',
+      url: () => `/api/schemas/${schemaIdA}`,
+      body: () => ({ sourceUrl: 'https://auth.example.test/a?wsdl' }),
+      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: { url: () => `/api/schemas/${schemaIdB}`, body: () => ({ sourceUrl: 'https://auth.example.test/b?wsdl' }), expectedStatus: 403 }
+    },
+    {
+      name: 'Preview a WSDL refresh (WSDL-REFRESH)',
+      method: 'POST',
+      url: () => `/api/schemas/${schemaIdA}/refresh/preview`,
+      // The same document: "already up to date" (200) once the role checks pass.
+      body: () => ({ wsdl: WSDL_A }),
+      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: { url: () => `/api/schemas/${schemaIdB}/refresh/preview`, body: () => ({ wsdl: WSDL_A }), expectedStatus: 403 }
+    },
+    {
+      name: 'Apply a WSDL refresh (WSDL-REFRESH)',
+      method: 'POST',
+      url: () => `/api/schemas/${schemaIdA}/refresh/apply`,
+      // No such preview: 409 once the role checks pass.
+      body: () => ({ previewId: 'none', baseSha256: 'none' }),
+      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 409, owner: 409, superadmin: 409 },
+      massAssignment: { url: () => `/api/schemas/${schemaIdB}/refresh/apply`, body: () => ({ previewId: 'none', baseSha256: 'none' }), expectedStatus: 403 }
     },
     {
       name: 'Save a response to a request (SNAPSHOTS)',
