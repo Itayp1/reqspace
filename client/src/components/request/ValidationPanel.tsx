@@ -20,7 +20,7 @@ function Head({ Icon, cls, title, meta, spin, onClose, ctx }: { Icon: typeof Cir
   const sc = formatShortcut(useSettingsStore((s) => s.settings.shortcuts?.[ctx.shortcut]) || DEFAULT_SHORTCUTS[ctx.shortcut]);
   return (
     <div className="flex items-center gap-2 pl-2.5 pr-1.5 py-1.5 border-b border-border bg-surface rounded-t-md">
-      <span data-testid="validation-summary" tabIndex={-1} className={`flex items-center gap-1.5 text-[13px] font-semibold outline-offset-2 ${cls}`}>
+      <span data-testid="validation-summary" role="status" tabIndex={-1} className={`flex items-center gap-1.5 text-[13px] font-semibold outline-offset-2 ${cls}`}>
         <Icon size={16} aria-hidden="true" className={spin ? 'animate-spin' : ''} /><span className="text-text">{title}</span>
       </span>
       {meta && <span className="text-xs text-text-muted truncate min-w-0">{meta}</span>}

@@ -616,6 +616,7 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await page.getByTestId('response-validate-btn').click();
     await expect(panel(page).getByTestId('validation-summary')).toContainText('Not valid', { timeout: 30000 });
     await expect(chip(page)).toContainText('2 errors');
+    await expect(page.locator('[data-testid^="toast-"]'), 'UX P2-8: no toast over the panel controls').toHaveCount(0);
     await expect(panel(page).getByTestId('validation-issue').first()).toHaveAttribute('data-code', 'xsd');
     await expect(panel(page)).toContainText('GBP');
     // UX P1-1: the markers show in the read-only response editor too.

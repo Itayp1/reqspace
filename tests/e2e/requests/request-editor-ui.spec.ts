@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { registerUser, treeNode, startNewRequest, createCollectionUi, expectToast } from '../helpers';
+import { registerUser, treeNode, startNewRequest, createCollectionUi } from '../helpers';
 import { mockServer, scene } from '../scene';
 
 // UX pass on the request editor screens (QA-08, QA-50, QA-57, script snippets, a11y names).
@@ -268,7 +268,7 @@ test.describe('WSDL validate', () => {
   }
   const issues = (page: import('@playwright/test').Page) => page.getByTestId('validation-issue');
 
-  test('Validate on a correct body reports valid, with a chip and a success toast @electron', async ({ page }) => {
+  test('Validate on a correct body reports valid, with a chip; UX P2-8 no toast covers the panel @electron', async ({ page }) => {
     await open(page, VALID);
     // one service: Port · Operation (the full key in the tooltip)
     await expect(page.getByTestId('body-schema-link')).toContainText('QuoteSoap · GetQuote');
@@ -277,7 +277,8 @@ test.describe('WSDL validate', () => {
     await page.getByTestId('body-validate-btn').click();
     await expect(page.getByTestId('validation-summary')).toContainText('Valid against QuoteSoap#GetQuote', { timeout: 30000 });
     await expect(page.getByTestId('body-validation-chip')).toContainText('Valid');
-    await expectToast(page, 'success', 'Valid against QuoteSoap#GetQuote');
+    // UX P2-8: the panel says it; a toast would cover its Re-run / Close.
+    await expect(page.locator('[data-testid^="toast-"]')).toHaveCount(0);
     await expect(issues(page)).toHaveCount(0);
   });
 
@@ -313,7 +314,7 @@ test.describe('WSDL validate', () => {
       if (c.expected) await expect(first).toContainText(c.expected);
       if (c.found) await expect(first).toContainText(c.found);
       await expect(page.getByTestId('body-validation-chip')).toContainText('error');
-      await expectToast(page, 'error', /Not valid against QuoteSoap#GetQuote: 1 error/);
+      await expect(page.locator('[data-testid^="toast-"]'), 'UX P2-8: no toast over the panel').toHaveCount(0);
     });
   }
 
@@ -379,7 +380,7 @@ test.describe('WSDL validate', () => {
     await page.getByTestId('body-validate-btn').click();
     await expect(page.getByTestId('validation-summary')).toContainText('Envelope OK · payload not checked', { timeout: 30000 });
     await expect(page.getByTestId('body-validation-chip')).toContainText('Not checked');
-    await expectToast(page, 'info', /uses SOAP encoding/);
+    await expect(page.getByTestId('validation-panel')).toContainText(/uses SOAP encoding/);
   });
 
   // WSDL-M3: a schema set libxml cannot compile (here XSD 1.1 xs:assert) said "Not valid" with the compiler message
