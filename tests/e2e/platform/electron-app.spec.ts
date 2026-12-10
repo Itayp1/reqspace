@@ -220,4 +220,37 @@ test.describe('Electron desktop app', () => {
       server.close();
     }
   });
+
+  test('[SEC-IPC] a foreign page in the window gets no IPC, and the app cannot be redirected to a foreign site', async () => {
+    const foreign = createServer((_req, res) => { res.setHeader('content-type', 'text/html'); res.end('<h1>foreign</h1>'); });
+    await new Promise<void>((r) => foreign.listen(0, '127.0.0.1', r));
+    const foreignUrl = `http://127.0.0.1:${(foreign.address() as AddressInfo).port}/`;
+    const own = createServer((req, res) => {
+      if (req.url === '/go') { res.writeHead(302, { location: foreignUrl }); return res.end(); }
+      res.setHeader('content-type', 'text/html');
+      res.end('<h1>app</h1>');
+    });
+    await new Promise<void>((r) => own.listen(0, '127.0.0.1', r));
+    fs.writeFileSync(`${userData}/reqspace/config.json`, JSON.stringify({ mode: 'remote', url: `http://127.0.0.1:${(own.address() as AddressInfo).port}` }));
+    const app = await launchDesktopApp(userData);
+    try {
+      const page = await app.firstWindow();
+      await expect(page.getByRole('heading', { name: 'app' })).toBeVisible();
+      const opened = await recordExternalOpens(app);
+      const ask = () => page.evaluate(() => (window as any).reqspaceSetup.defaultDbDir().then(() => 'answered', (e: Error) => e.message));
+      expect(await ask()).toBe('answered');
+
+      await page.evaluate(() => { setTimeout(() => { window.location.href = '/go'; }, 0); });
+      await expect.poll(opened).toEqual([foreignUrl]);
+      await expect(page.getByRole('heading', { name: 'app' })).toBeVisible();
+
+      // However the window got there (an identity provider, say), another origin is not the app.
+      await page.goto(foreignUrl);
+      expect(await ask()).toMatch(/untrusted sender/);
+    } finally {
+      await app.close();
+      own.close();
+      foreign.close();
+    }
+  });
 });
