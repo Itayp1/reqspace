@@ -300,6 +300,7 @@ describe('WSDL validate: pure helpers', () => {
     const bare = checkSoap(env('<q:x>1</q:x>'), { ...op, inputElement: { ns: '', local: 'order' }, bare: true }, []);
     expect(bare.issues.map((i) => [i.severity, i.code])).toEqual([['info', 'not-validatable']]);
     expect(bare.fatal).toBe(true);
+    expect(bare.issues[0].message).toMatch(/WSDL 1\.1 §3\.5.*WS-I.*R2204/);
   });
 
   it('N8: an operation the import marked unvalidatable reports why (info), after the envelope and element checks', () => {

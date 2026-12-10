@@ -196,7 +196,7 @@ export function checkSoap(xml: string, op: OperationInfo, headers: { key: string
   const payload: PayloadSlice = { index: inBody[0], start: p.start, startEnd: p.startEnd, end: p.end, startLine: p.line, local: p.local, ns: p.ns };
   const exp = op.inputElement;
   if (op.bare && exp && (exp.ns !== p.ns || exp.local !== p.local)) {
-    return notValidatable(`This operation's body part is given by a type, not an element; this body is not in the <${exp.local}> form the schema check uses, so the payload was not validated.`);
+    return notValidatable(`This operation's body part is given by a type (type=), not an element: by WSDL 1.1 §3.5 the type is then the content of the Body itself, a construct WS-I Basic Profile R2204 forbids, and no schema element describes it. This body is not in the <${exp.local}> form the schema check uses, so the payload was not validated.`);
   }
   if (op.unvalidatable && exp && exp.ns === p.ns && exp.local === p.local) return notValidatable(op.unvalidatable);
   if (exp && (exp.ns !== p.ns || exp.local !== p.local)) {
