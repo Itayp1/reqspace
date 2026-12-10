@@ -25,7 +25,7 @@ export interface PrepareContext {
   /** Any folders that include the request's chain. */
   folders: RequestFolder[];
   /** The global settings; the request's own settings override them. */
-  settings: { followRedirects?: boolean; verifySsl?: boolean; timeout?: number; sendCookies?: boolean };
+  settings: { followRedirects?: boolean; verifySsl?: boolean; timeout?: number; sendCookies?: boolean; encodeUrl?: boolean };
   cookiesForUrl?: (url: string) => string;
   localProxy?: TransportRequest['localProxy'];
   filePart: (key: string, row: any) => Promise<unknown>;
@@ -68,6 +68,19 @@ function withPathVariables(url: string, vars: { key: string; value: string }[] |
     const value = vars.find((v) => v.key === name)?.value;
     return value ? `/${value}` : m;
   }) + rest;
+}
+
+/**
+ * Percent-encodes what a URL cannot carry (spaces, quotes, non-ASCII, a lone %) after the host. Existing %XX,
+ * the delimiters and unresolved {{placeholders}} stay as typed, so an already encoded URL is not encoded twice.
+ */
+function encodeUrlText(url: string): string {
+  const [, origin, rest] = /^((?:[a-z][a-z0-9+.-]*:\/\/)?[^/?#]*)([\s\S]*)$/i.exec(url)!;
+  try {
+    return origin + rest.replace(/%(?![0-9a-f]{2})|[^a-z0-9\-._~:/?#[\]@!$&'()*+,;=%{}]+/gi, encodeURIComponent);
+  } catch {
+    return url; // a lone surrogate cannot be encoded: send as typed
+  }
 }
 
 export async function prepareRequest(request: PreparableRequest, ctx: PrepareContext): Promise<{ payload: Omit<TransportRequest, 'signal'>; baseUrl: string }> {
@@ -142,9 +155,8 @@ export async function prepareRequest(request: PreparableRequest, ctx: PrepareCon
   for (const [k, v] of Object.entries(ctx.scriptHeaders?.headerWrites || {})) { dropHeader(headers, k); headers[k] = v; }
   ctx.scriptHeaders?.removedHeaders?.forEach((k) => dropHeader(headers, k));
 
-  if (request.settings?.encodeUrl === true) {
-    try { url = new URL(url).href; } catch { /* not an absolute URL: send as typed */ }
-  }
+  // Off: sent as typed (the transport still encodes what HTTP itself cannot carry).
+  if (request.settings?.encodeUrl ?? ctx.settings.encodeUrl ?? true) url = encodeUrlText(url);
 
   return {
     baseUrl,

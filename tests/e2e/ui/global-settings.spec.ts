@@ -22,7 +22,7 @@ test.describe('Global Settings', () => {
   test('[UI-P1-6] boolean settings are switches and the dark dialog is lighter than the page', async ({ page }) => {
     await page.locator('html').evaluate(el => el.classList.add('dark'));
     await page.getByTestId('settings-btn').click();
-    for (const id of ['followRedirects', 'verifySsl', 'sendCookies', 'saveHistory']) {
+    for (const id of ['followRedirects', 'verifySsl', 'encodeUrl', 'sendCookies', 'saveHistory']) {
       await expect(page.locator(`#${id}`)).toHaveAttribute('role', 'switch');
     }
     const [page_bg, dialog_bg] = await Promise.all([

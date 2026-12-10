@@ -279,6 +279,19 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
 
               <div className="flex items-center justify-between gap-6">
                 <div>
+                  <label htmlFor="encodeUrl" className="text-sm font-medium block">Encode URL automatically</label>
+                  <p className="text-xs text-text-muted">Percent-encode spaces and other characters a URL cannot carry. Off sends the URL as typed, as far as the transport allows.</p>
+                </div>
+                <input
+                  type="checkbox" role="switch" className="ui-switch"
+                  id="encodeUrl"
+                  checked={settings.encodeUrl !== false}
+                  onChange={(e) => updateSettings({ encodeUrl: e.target.checked })}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-6">
+                <div>
                   <label htmlFor="sendCookies" className="text-sm font-medium block">Send cookies automatically</label>
                   <p className="text-xs text-text-muted">Attach matching cookies from the Cookie Jar to outgoing requests.</p>
                 </div>

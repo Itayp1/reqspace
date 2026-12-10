@@ -1030,3 +1030,19 @@ describe('path variables (EXPORT-SETTINGS)', () => {
     expect(payload.url).toBe('http://h:80/u/42/:empty?x=:id');
   });
 });
+
+describe('Encode URL (ENCODE-URL)', () => {
+  const send = async (url: string, global?: boolean, own?: boolean) => (await prepareRequest(
+    { url, settings: own === undefined ? undefined : { encodeUrl: own } },
+    { resolve: (t) => t, folders: [], settings: { encodeUrl: global }, filePart: async () => ({}), binaryBody: async () => undefined },
+  )).payload.url;
+
+  it('is on by default, keeps %XX and delimiters, and follows the global and per-request settings', async () => {
+    const raw = 'http://h.test:80/a b/%20/{{x}}?q=é&r=100%#f';
+    const encoded = 'http://h.test:80/a%20b/%20/{{x}}?q=%C3%A9&r=100%25#f';
+    expect(await send(raw)).toBe(encoded);
+    expect(await send(raw, false)).toBe(raw);
+    expect(await send(raw, false, true)).toBe(encoded);
+    expect(await send(raw, true, false)).toBe(raw);
+  });
+});
