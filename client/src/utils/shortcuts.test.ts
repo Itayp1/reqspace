@@ -28,6 +28,11 @@ describe('shortcuts', () => {
     expect(matchesShortcut(ev({ altKey: true, shiftKey: true, key: '‰', code: 'KeyR' }), 'alt+shift+s')).toBe(false);
     expect(matchesShortcut(ev({ ctrlKey: true, key: 'x', code: 'KeyR' }), 'ctrl+r')).toBe(false); // no Alt: the key decides
   });
+  it('ENV-CTRL-S: matches Ctrl+letter by key code on a non-Latin layout (Hebrew S key gives ד)', () => {
+    expect(matchesShortcut(ev({ ctrlKey: true, key: 'ד', code: 'KeyS' }), 'ctrl+s')).toBe(true);
+    expect(matchesShortcut(ev({ metaKey: true, key: 'ד', code: 'KeyS' }), 'ctrl+s')).toBe(true);
+    expect(matchesShortcut(ev({ ctrlKey: true, key: 'ק', code: 'KeyE' }), 'ctrl+s')).toBe(false);
+  });
   it('the response shortcuts are free by default', () => {
     expect(validateShortcut('alt+shift+r', 'validateResponse', {})).toBeNull();
     expect(validateShortcut('alt+shift+s', 'saveSnapshot', {})).toBeNull();

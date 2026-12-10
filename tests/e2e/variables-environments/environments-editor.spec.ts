@@ -680,3 +680,58 @@ test.describe('ENV-PERSIST-ALL: Persist all current values', () => {
     await expect(page.getByTestId('env-persist-all-btn')).toHaveCount(0);
   });
 });
+
+/** ENV-CTRL-S: Ctrl+S (Cmd+S on macOS) in an environment tab saves it like its Save button, with no Save dialog. */
+test.describe('ENV-CTRL-S: the save shortcut in the environment editor', () => {
+  for (const combo of ['Control+s', 'Meta+s']) {
+    test(`${combo} saves the environment, with focus in a value input and elsewhere`, async ({ page }) => {
+      await registerUser(page, 'envctrls');
+      const wsList = await (await page.request.get('/api/workspaces')).json();
+      const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+      // A request tab open too: its own save shortcut must not take over.
+      await page.getByTestId('new-tab-btn').click();
+      await page.getByTestId('tab-environments').click();
+      await page.getByTestId('new-env-btn').click();
+      await page.getByTestId('prompt-input').fill('KeyEnv');
+      await page.getByTestId('prompt-input').press('Enter');
+      await expect(page.getByTestId('env-node-KeyEnv')).toBeVisible();
+      await page.getByTestId('add-env-var-btn').click();
+      await page.getByTestId('env-var-key-0').fill('k');
+      await page.getByTestId('env-var-initial-0').fill('v1');
+      await page.getByTestId('env-var-initial-0').press(combo);
+      await expectToast(page, 'success', 'Environment saved');
+      await expect(page.getByTestId('env-save-btn')).toBeDisabled();
+      await expect(page.getByTestId('save-req-name-input')).toHaveCount(0);
+
+      await page.getByTestId('env-var-initial-0').fill('v2');
+      await page.getByTestId('env-initial-header').click();
+      await page.keyboard.press(combo);
+      await expect(page.getByTestId('env-save-btn')).toBeDisabled();
+      await expect(page.getByTestId('save-req-name-input')).toHaveCount(0);
+      const envs = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
+      expect(envs.find((e: any) => e.name === 'KeyEnv').variables[0]).toEqual(expect.objectContaining({ key: 'k', initialValue: 'v2' }));
+    });
+  }
+
+  // The owner's report: with a Hebrew keyboard layout the S key gives e.key 'ד', the shortcut did not match,
+  // and the browser's own "Save page" dialog opened instead of saving.
+  test('with a non-Latin keyboard layout (Hebrew) Ctrl+S still saves and blocks the browser dialog', async ({ page }) => {
+    await registerUser(page, 'envctrlhe');
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('new-env-btn').click();
+    await page.getByTestId('prompt-input').fill('HebEnv');
+    await page.getByTestId('prompt-input').press('Enter');
+    await expect(page.getByTestId('env-node-HebEnv')).toBeVisible();
+    await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('env-var-key-0').fill('k');
+    await page.getByTestId('env-var-initial-0').fill('v1');
+    const prevented = await page.getByTestId('env-var-initial-0').evaluate((el) => {
+      const ev = new KeyboardEvent('keydown', { key: 'ד', code: 'KeyS', ctrlKey: true, bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    expect(prevented).toBe(true);
+    await expectToast(page, 'success', 'Environment saved');
+    await expect(page.getByTestId('env-save-btn')).toBeDisabled();
+  });
+});

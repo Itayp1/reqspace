@@ -66,8 +66,10 @@ export function formatShortcut(binding: string, mac: boolean = isMacPlatform()):
 export function matchesShortcut(e: KeyboardEvent, raw: string): boolean {
   const p = parseShortcut(raw);
   if (!p) return false;
-  // With Alt (Option on macOS) e.key is the composed character (Alt+Shift+R gives ‰): a letter or digit also matches by e.code.
+  // With Alt (Option on macOS) e.key is the composed character (Alt+Shift+R gives ‰), and with a non-Latin
+  // layout it is that script's letter (Hebrew Ctrl+S gives ד): a letter or digit then also matches by e.code.
   const code = /^Key([A-Z])$|^Digit(\d)$/.exec(e.code ?? '');
-  const byCode = !!code && p.alt && (code[1] ?? code[2]).toLowerCase() === p.key;
+  const nonAscii = /[^\x00-\x7f]/.test(e.key ?? '');
+  const byCode = !!code && (p.alt || nonAscii) && (code[1] ?? code[2]).toLowerCase() === p.key;
   return !!(e.ctrlKey || e.metaKey) === p.ctrl && !!e.altKey === p.alt && !!e.shiftKey === p.shift && ((e.key ?? '').toLowerCase() === p.key || byCode);
 }
