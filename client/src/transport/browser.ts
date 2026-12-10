@@ -97,6 +97,13 @@ export function getBrowserTransportWarnings(req: Pick<TransportRequest, 'headers
   return warnings;
 }
 
+/** A BOM decides first (UTF-16 / UTF-8), then the Content-Type charset; unknown charsets and the rest are UTF-8. */
+export function decodeResponseText(b: Uint8Array, contentType: string): string {
+  const bom = b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : b[0] === 0xfe && b[1] === 0xff ? 'utf-16be' : b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 'utf-8' : '';
+  const charset = /charset\s*=\s*"?([\w.:-]+)/i.exec(contentType)?.[1] ?? '';
+  try { return new TextDecoder(bom || charset || 'utf-8').decode(b); } catch { return new TextDecoder('utf-8').decode(b); }
+}
+
 export class BrowserTransport implements Transport {
   async send(req: TransportRequest): Promise<TransportResponse> {
     const startTime = Date.now();
@@ -178,9 +185,7 @@ export class BrowserTransport implements Transport {
         }
         responseBody = btoa(binary);
       } else {
-        // UTF-16 text (BOM FF FE / FE FF) is decoded as such; everything else as UTF-8.
-        const b = arrayBuffer;
-        responseBody = new TextDecoder(b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : b[0] === 0xfe && b[1] === 0xff ? 'utf-16be' : 'utf-8').decode(arrayBuffer);
+        responseBody = decodeResponseText(arrayBuffer, contentType);
       }
 
       return {

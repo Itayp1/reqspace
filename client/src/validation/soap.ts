@@ -237,6 +237,7 @@ export interface ResponseOperationInfo {
   outputBodyParts?: number | null;
   outputUse?: 'literal' | 'encoded';
   outputBare?: boolean;
+  style?: 'document' | 'rpc';
   oneWay?: boolean;
   faults?: { name: string; element: QNameInfo | null }[];
 }
@@ -264,14 +265,20 @@ export function checkSoapResponse(xml: string, op: ResponseOperationInfo, status
   if (ct && op.soapVersion === '1.2' && !/application\/soap\+xml/i.test(ct)) issues.push({ severity: 'warning', code: 'header', where: 'Headers', message: 'Content-Type should be application/soap+xml for a SOAP 1.2 response', expected: 'application/soap+xml', found: ct });
   const out = op.outputElement ? qname(op.outputElement.ns, op.outputElement.local) : '';
   if (!xml.trim()) {
-    if (op.oneWay) issues.push({ severity: 'info', code: 'one-way', message: `${opName} is one-way: an empty response${status === 202 ? ' with 202 Accepted' : ` (HTTP ${status})`} is what the WSDL expects` });
+    if (op.oneWay && status >= 400) issues.push({ severity: 'warning', code: 'one-way', message: `${opName} is one-way, but the service answered HTTP ${status} with an empty body: the request probably failed`, found: String(status) });
+    else if (op.oneWay) issues.push({ severity: 'info', code: 'one-way', message: `${opName} is one-way: an empty response${status === 202 ? ' with 202 Accepted' : ` (HTTP ${status})`} is what the WSDL expects` });
     else if (op.outputElement) issues.push({ severity: 'error', code: 'envelope', message: `The response is empty, but the WSDL defines an output (${out})`, expected: out });
+    else if (op.outputBodyParts !== 0) issues.push({ severity: 'warning', code: 'envelope', message: `The response is empty; the output of ${opName} is not known, so it could not be checked` });
     return { issues, fatal: true, els: [] };
   }
   const env = checkEnvelope(xml, op);
   const { els, body } = env;
   issues.push(...env.issues);
-  if (env.fatal) return { issues, fatal: true, els };
+  // A VersionMismatch Fault: the service did not accept the envelope version of the request.
+  const versionMismatch = () => {
+    if (/[:>\s]VersionMismatch\s*</.test(xml)) issues.push({ severity: 'info', code: 'fault', message: `VersionMismatch: the service did not accept the SOAP ${op.soapVersion} envelope of the request. It may only speak SOAP ${op.soapVersion === '1.2' ? '1.1' : '1.2'}, or the Content-Type of the request did not match the envelope.` });
+  };
+  if (env.fatal) { versionMismatch(); return { issues, fatal: true, els }; }
   const envNs = op.soapVersion === '1.2' ? SOAP12_NS : SOAP11_NS;
   const at = (k: number) => ({ line: els[k].line, column: els[k].col, path: pathOf(els, k), token: els[k].name });
   const kids = (idx: number) => els.map((e, k) => (e.parent === idx ? k : -1)).filter((k) => k >= 0);
@@ -283,18 +290,42 @@ export function checkSoapResponse(xml: string, op: ResponseOperationInfo, status
     const fk = kids(f);
     const child = (ns: string, local: string) => fk.find((k) => els[k].ns === ns && els[k].local === local);
     const missing = (what: string) => issues.push({ severity: 'error', code: 'fault', message: `The SOAP ${op.soapVersion} Fault has no ${what}`, ...at(f), expected: what });
+    const textOf = (k: number) => (els[k].selfClose ? '' : xml.slice(els[k].startEnd, xml.lastIndexOf('<', els[k].end - 1)).trim());
+    const faultIssue = (severity: 'error' | 'warning', message: string, k: number) => issues.push({ severity, code: 'fault', message, ...at(k) });
+    // Children in the order the spec gives, each at most once.
+    const orderCheck = (ns: string, order: string[]) => {
+      const seen = fk.filter((k) => els[k].ns === ns && order.includes(els[k].local)).map((k) => els[k].local);
+      for (const n of order) if (seen.filter((x) => x === n).length > 1) faultIssue('error', `The Fault has more than one ${n}`, f);
+      const pos = seen.map((n) => order.indexOf(n));
+      if (pos.some((p, i) => i > 0 && p < pos[i - 1])) faultIssue('error', `The Fault children are out of order: ${order.join(', ')} is the order SOAP ${op.soapVersion} requires`, f);
+    };
     let detail: number | undefined;
+    let expectStatus = 500;
     if (op.soapVersion === '1.1') {
-      if (child('', 'faultcode') === undefined) missing('faultcode');
+      const fc = child('', 'faultcode');
+      if (fc === undefined) missing('faultcode');
+      else if (!textOf(fc).includes(':')) faultIssue('warning', `faultcode '${textOf(fc)}' has no namespace prefix: WS-I BP R1004 wants a qualified name such as soap:Server`, fc);
       if (child('', 'faultstring') === undefined) missing('faultstring');
+      orderCheck('', ['faultcode', 'faultstring', 'faultactor', 'detail']);
       detail = child('', 'detail');
     } else {
       const code = child(envNs, 'Code'), reason = child(envNs, 'Reason');
-      if (code === undefined || !kids(code).some((k) => els[k].ns === envNs && els[k].local === 'Value')) missing('Code/Value');
-      if (reason === undefined || !kids(reason).some((k) => els[k].ns === envNs && els[k].local === 'Text')) missing('Reason/Text');
+      const value = code === undefined ? undefined : kids(code).find((k) => els[k].ns === envNs && els[k].local === 'Value');
+      if (value === undefined) missing('Code/Value');
+      else {
+        const v = textOf(value).replace(/^[^:]*:/, '');
+        if (!['VersionMismatch', 'MustUnderstand', 'DataEncodingUnknown', 'Sender', 'Receiver'].includes(v)) faultIssue('error', `Code/Value '${textOf(value)}' is not a SOAP 1.2 fault code: it must be one of VersionMismatch, MustUnderstand, DataEncodingUnknown, Sender, Receiver (a Subcode can refine it)`, value);
+        if (v === 'Sender') expectStatus = 400;
+      }
+      const texts = reason === undefined ? [] : kids(reason).filter((k) => els[k].ns === envNs && els[k].local === 'Text');
+      if (!texts.length) missing('Reason/Text');
+      for (const k of texts) if (!els[k].attrs.some((a) => a.name === 'xml:lang')) faultIssue('error', 'Reason/Text needs an xml:lang attribute', k);
+      orderCheck(envNs, ['Code', 'Reason', 'Node', 'Role', 'Detail']);
       detail = child(envNs, 'Detail');
     }
-    if (status >= 200 && status < 300) issues.push({ severity: 'warning', code: 'fault', message: `A SOAP Fault came with HTTP ${status}: a server should answer a Fault with an error status (500)`, ...at(f), expected: '500', found: String(status) });
+    versionMismatch();
+    if (status >= 200 && status < 300) issues.push({ severity: 'warning', code: 'fault', message: `A SOAP Fault came with HTTP ${status}: a server should answer a Fault with an error status (${expectStatus})`, ...at(f), expected: String(expectStatus), found: String(status) });
+    else if (status !== expectStatus) issues.push({ severity: 'warning', code: 'fault', message: `A SOAP ${op.soapVersion} ${expectStatus === 400 ? 'Sender ' : ''}Fault should come with HTTP ${expectStatus}, not ${status}`, ...at(f), expected: String(expectStatus), found: String(status) });
     // Every child of detail: the declared fault elements are validated, the others are noted.
     const dk = detail === undefined ? [] : kids(detail);
     if (!dk.length) return { issues, fatal: true, els, fault: { name: null } };
@@ -310,6 +341,11 @@ export function checkSoapResponse(xml: string, op: ResponseOperationInfo, status
     return { issues, fatal: false, els, payload: slice(hits[0]), ...(hits.length > 1 ? { morePayloads: hits.slice(1).map(slice) } : {}), fault: { name: declaredOf(hits[0])!.name } };
   }
 
+  const faultAt = inBody.find((k) => els[k].ns === envNs && els[k].local === 'Fault');
+  if (faultAt !== undefined) {
+    issues.push({ severity: 'error', code: 'fault', message: 'A SOAP Fault must be the only element in the Body', ...at(faultAt) });
+    return { issues, fatal: true, els };
+  }
   if (status >= 500) issues.push({ severity: 'info', code: 'envelope', message: `HTTP ${status} without a SOAP Fault in the Body` });
   const notValidatable = (message: string) => { issues.push({ severity: 'info', code: 'not-validatable', message }); return { issues, fatal: true, els }; };
   if (op.oneWay) {
@@ -329,6 +365,13 @@ export function checkSoapResponse(xml: string, op: ResponseOperationInfo, status
   const p = inBody[0];
   const exp = op.outputElement;
   if (op.outputBare && exp && (exp.ns !== els[p].ns || exp.local !== els[p].local)) return notValidatable(`The output part of ${opName} is given by a type, not an element; this Body is not in the <${exp.local}> form the schema check uses, so the payload was not validated.`);
+  if (exp && op.style === 'rpc' && exp.ns === els[p].ns && exp.local !== els[p].local) {
+    // rpc: the wrapper is named after the operation + "Response" (WS-I BP R2729 for literal; encoded only by convention).
+    const literal = op.outputUse !== 'encoded';
+    issues.push({ severity: literal ? 'warning' : 'info', code: 'operation-mismatch', ...at(p), expected: out, found: els[p].local,
+      message: literal ? `The rpc response wrapper is ${els[p].local}; WS-I BP R2729 names it ${exp.local} (operation name + "Response")` : `The rpc response wrapper is ${els[p].local}, not ${exp.local}: SOAP encoding allows any name`, });
+    return { issues, fatal: false, els, payload: slice(p) };
+  }
   if (exp && (exp.ns !== els[p].ns || exp.local !== els[p].local)) {
     const found = els[p].ns ? qname(els[p].ns, els[p].local) : els[p].local;
     issues.push({ severity: 'error', code: 'operation-mismatch', ...at(p), message: `Expected ${out}, found ${els[p].ns ? found : `${els[p].local} with no namespace`}`, expected: out, found });

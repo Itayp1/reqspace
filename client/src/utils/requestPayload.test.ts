@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { cleanSettings } from './requestPayload';
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
+import { decodeResponseText } from '../transport/browser';
 import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml } from '../validation/soap';
 
 describe('cleanSettings', () => {
@@ -53,7 +54,7 @@ describe('SOAP response check (RESP-VALIDATE)', () => {
     expect(bad.issues.map((i) => i.code)).toEqual(['fault', 'fault']);
     expect(bad.issues[0].message).toMatch(/no faultcode/);
     expect(bad.issues[1].severity).toBe('warning');
-    const und = checkSoapResponse(env('<s:Fault><faultcode>a</faultcode><faultstring>x</faultstring><detail><q:Nope/></detail></s:Fault>'), op, 500, 'text/xml');
+    const und = checkSoapResponse(env('<s:Fault><faultcode>s:Server</faultcode><faultstring>x</faultstring><detail><q:Nope/></detail></s:Fault>'), op, 500, 'text/xml');
     expect(und.issues[0]).toEqual(expect.objectContaining({ code: 'undeclared-fault', severity: 'warning' }));
   });
   it('RV-2 every child of detail is looked at: a declared fault after another element is found, further declared ones are checked too', () => {
@@ -63,6 +64,45 @@ describe('SOAP response check (RESP-VALIDATE)', () => {
     expect(r.payload?.local).toBe('QuoteFault');
     expect(r.morePayloads?.map((p) => p.local)).toEqual(['OtherFault']);
     expect(r.issues).toEqual([expect.objectContaining({ severity: 'info', code: 'undeclared-fault' })]);
+  });
+  it('RV-3 an rpc response wrapper with another name is a WS-I R2729 warning (literal) or a note (encoded), not an error', () => {
+    const rpc = { ...op, style: 'rpc' as const, outputElement: { ns: 'urn:q', local: 'GetQuoteResponse' } };
+    const lit = checkSoapResponse(env('<q:GetQuoteResult/>'), rpc, 200, 'text/xml');
+    expect(lit.issues).toEqual([expect.objectContaining({ severity: 'warning', code: 'operation-mismatch', message: expect.stringContaining('R2729') })]);
+    const enc = checkSoapResponse(env('<q:GetQuoteResult/>'), { ...rpc, outputUse: 'encoded' as const }, 200, 'text/xml');
+    expect(enc.issues.map((i) => i.severity)).toEqual(['info']);
+  });
+  it('RV-4 Fault structure: 1.1 faultcode qualified, order, duplicates, HTTP 500; 1.2 xml:lang, Code values, order, Sender 400', () => {
+    const f11 = (inner: string, status = 500) => checkSoapResponse(env(`<s:Fault>${inner}</s:Fault>`), op, status, 'text/xml').issues;
+    expect(f11('<faultstring>x</faultstring><faultcode>s:Server</faultcode>').map((i) => i.message).join()).toMatch(/order/);
+    expect(f11('<faultcode>s:Server</faultcode><faultstring>x</faultstring><faultstring>y</faultstring>').map((i) => i.message).join()).toMatch(/more than one faultstring/);
+    expect(f11('<faultcode>Server</faultcode><faultstring>x</faultstring>')).toEqual([expect.objectContaining({ severity: 'warning', message: expect.stringContaining('R1004') })]);
+    expect(f11('<faultcode>s:Server</faultcode><faultstring>x</faultstring>', 400)).toEqual([expect.objectContaining({ severity: 'warning', found: '400' })]);
+    const op12 = { ...op, soapVersion: '1.2' as const };
+    const E12 = 'http://www.w3.org/2003/05/soap-envelope';
+    const f12 = (inner: string, status: number) => checkSoapResponse(env(`<s:Fault>${inner}</s:Fault>`, E12), op12, status, 'application/soap+xml').issues;
+    const ok12 = '<s:Code><s:Value>s:Sender</s:Value></s:Code><s:Reason><s:Text xml:lang="en">x</s:Text></s:Reason>';
+    expect(f12(ok12, 400)).toEqual([]);
+    expect(f12(ok12, 500)).toEqual([expect.objectContaining({ severity: 'warning', expected: '400', found: '500' })]);
+    expect(f12(ok12.replace(' xml:lang="en"', ''), 400).map((i) => i.message).join()).toMatch(/xml:lang/);
+    expect(f12(ok12.replace('s:Sender', 's:Client'), 500).map((i) => i.message).join()).toMatch(/Sender, Receiver/);
+    expect(f12('<s:Reason><s:Text xml:lang="en">x</s:Text></s:Reason><s:Code><s:Value>s:Receiver</s:Value></s:Code>', 500).map((i) => i.message).join()).toMatch(/order/);
+  });
+  it('RV-5 / RV-7 one-way with HTTP 500 is not expected; an unknown output warns; a VersionMismatch is explained; no "without a SOAP Fault" next to a Fault', () => {
+    const one = { ...op, oneWay: true, outputElement: null };
+    expect(checkSoapResponse('', one, 500, '').issues[0]).toEqual(expect.objectContaining({ severity: 'warning', code: 'one-way' }));
+    expect(checkSoapResponse('', { ...op, outputElement: undefined, outputBodyParts: null }, 200, '').issues[0]).toEqual(expect.objectContaining({ severity: 'warning' }));
+    expect(checkSoapResponse('', { ...op, outputElement: null, outputBodyParts: 0 }, 200, '').issues).toEqual([]);
+    const vm = checkSoapResponse(env('<s:Fault><faultcode>s:VersionMismatch</faultcode><faultstring>x</faultstring></s:Fault>'), { ...op, soapVersion: '1.2' as const }, 500, 'text/xml');
+    expect(vm.issues.map((i) => i.message).join()).toMatch(/VersionMismatch.*SOAP 1\.2/);
+    const two = checkSoapResponse(env('<s:Fault><faultcode>s:Server</faultcode><faultstring>x</faultstring></s:Fault><q:X/>'), op, 500, 'text/xml');
+    expect(two.issues.map((i) => i.message).join()).not.toMatch(/without a SOAP Fault/);
+  });
+  it('RV-8 the Content-Type charset decides how a response is decoded', () => {
+    const latin1 = new Uint8Array([0x3c, 0x61, 0x3e, 0xe9, 0x3c, 0x2f, 0x61, 0x3e]); // <a>é</a> in ISO-8859-1
+    expect(decodeResponseText(latin1, 'text/xml; charset=ISO-8859-1')).toBe('<a>é</a>');
+    expect(decodeResponseText(new TextEncoder().encode('<a>é</a>'), 'text/xml')).toBe('<a>é</a>');
+    expect(decodeResponseText(new TextEncoder().encode('<a>é</a>'), 'text/xml; charset=no-such')).toBe('<a>é</a>');
   });
   it('one-way: an empty response is a note; an empty body for an output is an error; 500 without Fault is a note', () => {
     expect(checkSoapResponse('', { ...op, oneWay: true, outputElement: null }, 202, '').issues[0]).toEqual(expect.objectContaining({ severity: 'info', code: 'one-way' }));

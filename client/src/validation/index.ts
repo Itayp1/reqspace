@@ -80,6 +80,9 @@ export async function validateResponse(input: { body: string; status: number; co
   const text0 = input.isBase64 ? '' : input.body ?? '';
   // A comment or a DOCTYPE before the root (no XML declaration) is still XML.
   const looksXml = /^\s*(<\?xml|<!--|<!DOCTYPE|<[A-Za-z_])/i.test(text0);
+  if (/multipart\/related/i.test(ct)) {
+    return done([{ severity: 'info', code: 'not-xml', message: 'The response is multipart/related (MTOM / SwA): its root part was not checked. Validation runs on plain XML responses only.' }], { notChecked: true });
+  }
   if (input.isBase64 || /html/i.test(ct) || (text0.trim() && !looksXml)) {
     return done([{ severity: 'info', code: 'not-xml', message: `The response is ${ct.split(';')[0] || 'not XML'}, not a SOAP envelope. Validation runs on XML responses only.` }], { notChecked: true });
   }
