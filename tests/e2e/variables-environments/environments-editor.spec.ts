@@ -355,8 +355,9 @@ test('QA-Q5: Initial and Current value headers explain the difference', async ({
   await page.getByTestId('prompt-input').fill('Tips');
   await page.getByTestId('prompt-submit').click();
   await page.getByTestId('add-env-var-btn').click();
-  await expect(page.getByTestId('env-initial-header')).toHaveAttribute('title', /shared with the workspace/);
-  await expect(page.getByTestId('env-current-header')).toHaveAttribute('title', /Only on this device/);
+  // ENV-WORDING: both values are saved with the workspace (owner decision); Current is not per-device.
+  await expect(page.getByTestId('env-initial-header')).toHaveAttribute('title', 'Saved with the workspace; used when Current is empty.');
+  await expect(page.getByTestId('env-current-header')).toHaveAttribute('title', 'Saved with the workspace and visible to its members (secret values: editors and owners only). Overrides Initial when set; leave empty to use Initial.');
   await expect(page.getByTestId('env-var-current-0')).toHaveAttribute('placeholder', '(uses initial)');
 });
 
@@ -618,7 +619,10 @@ test.describe('ENV-PERSIST-ALL: Persist all current values', () => {
 
     // Cancel changes nothing.
     await btn.click();
-    await expect(page.locator('#confirm-modal-description')).toContainText('3 initial values');
+    await expect(page.locator('#confirm-modal-description')).toHaveText(
+      'Copy the current value into the initial value for 3 variables (a, sec, off; including 1 secret)? ' +
+      'The initial value is the fallback used when a current value is empty. Both values are saved to the workspace; ' +
+      'secret values stay hidden from viewers. Save the environment to keep the change.');
     await page.getByTestId('confirm-cancel-btn').click();
     await expect(page.getByTestId('env-var-initial-0')).toHaveValue('i1');
     await expect(page.getByTestId('env-save-btn')).toBeDisabled();
@@ -650,6 +654,15 @@ test.describe('ENV-PERSIST-ALL: Persist all current values', () => {
     await registerUser(page, 'persistsame');
     await seedEnv(page, [ev('a', 'v', 'v'), ev('b', 'w', '')]);
     await expect(page.getByTestId('env-persist-all-btn')).toBeDisabled();
+    await expect(page.getByTestId('env-persist-all-btn')).toHaveAttribute('title', 'Nothing to persist: every current value is empty or already equals its initial value.');
+  });
+
+  test('the confirm lists at most 5 names, then "+k more"', async ({ page }) => {
+    await registerUser(page, 'persistmany');
+    await seedEnv(page, ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7'].map(k => ev(k, 'i', 'c')));
+    await page.getByTestId('env-persist-all-btn').click();
+    await expect(page.locator('#confirm-modal-description')).toContainText('for 7 variables (v1, v2, v3, v4, v5, +2 more)? ');
+    await page.getByTestId('confirm-cancel-btn').click();
   });
 
   test('works in the Globals editor too', async ({ page }) => {

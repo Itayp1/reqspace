@@ -77,12 +77,18 @@ export function EnvironmentTabEditor() {
   };
 
   // Persist all: every set current value becomes the initial value (an empty current value already uses the initial one).
-  const persistable = localVars.filter(v => v.currentValue && v.currentValue !== v.initialValue).length;
+  const toPersist = localVars.filter(v => v.currentValue && v.currentValue !== v.initialValue);
+  const persistable = toPersist.length;
   const handlePersistAll = async () => {
     const n = persistable;
     if (!n) return;
+    const names = toPersist.slice(0, 5).map(v => v.key || '(unnamed)');
+    if (n > 5) names.push(`+${n - 5} more`);
+    const secrets = toPersist.filter(v => v.isSecret).length;
     const ok = await customConfirm('Persist all current values',
-      `${n} initial value${n === 1 ? '' : 's'} will be replaced by the current value. Initial values are what your teammates, shared links and exports see once you save.`,
+      `Copy the current value into the initial value for ${n} variable${n === 1 ? '' : 's'} (${names.join(', ')}${secrets ? `; including ${secrets} secret` : ''})? ` +
+      'The initial value is the fallback used when a current value is empty. Both values are saved to the workspace; ' +
+      'secret values stay hidden from viewers. Save the environment to keep the change.',
       'Persist all');
     if (!ok) return;
     const newVars = localVars.map(v => (v.currentValue && v.currentValue !== v.initialValue ? { ...v, initialValue: v.currentValue } : v));
@@ -232,7 +238,7 @@ export function EnvironmentTabEditor() {
             data-testid="env-persist-all-btn"
             onClick={handlePersistAll}
             disabled={!persistable}
-            title="Copy every current value into its initial value"
+            title={persistable ? 'Copy every current value into its initial value' : 'Nothing to persist: every current value is empty or already equals its initial value.'}
             className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <ArrowLeftToLine className="w-4 h-4" aria-hidden="true" />
@@ -259,8 +265,8 @@ export function EnvironmentTabEditor() {
               <th className="p-2 w-8"><span className="sr-only">Enabled</span></th>
               <th className="p-2 border-l border-border">Variable</th>
               <th className="p-2 border-l border-border w-24" title="Secret values are hidden on screen and left out of public links by default">Masked</th>
-              <th data-testid="env-initial-header" title="Saved and shared with the workspace" className="p-2 border-l border-border">Initial value</th>
-              <th data-testid="env-current-header" title="Only on this device; overrides Initial when set. Leave empty to use Initial." className="p-2 border-l border-border">Current value</th>
+              <th data-testid="env-initial-header" title="Saved with the workspace; used when Current is empty." className="p-2 border-l border-border">Initial value</th>
+              <th data-testid="env-current-header" title="Saved with the workspace and visible to its members (secret values: editors and owners only). Overrides Initial when set; leave empty to use Initial." className="p-2 border-l border-border">Current value</th>
               <th className="p-2 w-16"></th>
             </tr>
           </thead>
