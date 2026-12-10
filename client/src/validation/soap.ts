@@ -419,21 +419,49 @@ export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[], 
   return out;
 }
 
+/** A substituted span: raw[rawStart, rawEnd) became resolved[start, end). */
+export interface Subst { rawStart: number; rawEnd: number; start: number; end: number }
+
+/** `raw` resolved one {{variable}} (and one literal stretch) at a time, recording where every changed span came from. */
+export function substituteWithMap(raw: string, resolve: (s: string) => string): { text: string; spans: Subst[] } {
+  let text = '';
+  const spans: Subst[] = [];
+  const push = (from: number, to: number) => {
+    const seg = raw.slice(from, to);
+    const r = seg ? resolve(seg) : '';
+    if (r !== seg) spans.push({ rawStart: from, rawEnd: to, start: text.length, end: text.length + r.length });
+    text += r;
+  };
+  let last = 0;
+  for (const m of raw.matchAll(/\{\{[^}]+\}\}/g)) { push(last, m.index!); push(m.index!, m.index! + m[0].length); last = m.index! + m[0].length; }
+  push(last, raw.length);
+  return { text, spans };
+}
+
 /**
- * Issues are found in the text after {{variable}} substitution; the editor shows the raw text. On a line the
- * substitution changed, the column is looked up again by its token in the raw line, or dropped (whole-line marker).
+ * Issues are found in the text after {{variable}} substitution; the editor shows the raw text. Positions map back by
+ * offset through the substituted spans; an issue inside a substituted value points at its {{variable}}.
  */
-export function remapToRaw(issues: ValidationIssue[], raw: string, resolved: string): ValidationIssue[] {
+export function remapToRaw(issues: ValidationIssue[], raw: string, resolved: string, spans: Subst[] = []): ValidationIssue[] {
   if (raw === resolved) return issues;
-  const r = raw.split('\n'), v = resolved.split('\n');
-  return issues.map((i) => {
-    if (!i.line || i.column === undefined || r[i.line - 1] === v[i.line - 1]) return i;
-    const line = r[i.line - 1] ?? '';
-    if (i.token) {
-      const at = i.code === 'unresolved-variable' ? line.indexOf(i.token) : line.search(new RegExp(`<${i.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s/>]`));
-      if (at >= 0) return { ...i, column: at + 1 };
+  const starts = (t: string) => { const s = [0]; for (let k = 0; k < t.length; k++) if (t.charCodeAt(k) === 10) s.push(k + 1); return s; };
+  const vs = starts(resolved), rs = starts(raw);
+  const pos = (o: number) => { let l = 0; while (l + 1 < rs.length && rs[l + 1] <= o) l++; return { line: l + 1, column: o - rs[l] + 1 }; };
+  const toRaw = (o: number): { o: number; span?: Subst } => {
+    let delta = 0;
+    for (const s of spans) {
+      if (o < s.start) break;
+      if (o < s.end) return { o: s.rawStart, span: s };
+      delta = s.rawEnd - s.end;
     }
-    return { ...i, column: undefined, token: undefined };
+    return { o: o + delta };
+  };
+  return issues.map((i) => {
+    if (!i.line || vs[i.line - 1] === undefined) return i;
+    const m = toRaw(vs[i.line - 1] + (i.column ?? 1) - 1);
+    const p = pos(m.o);
+    if (m.span) return { ...i, line: p.line, column: p.column, token: raw.slice(m.span.rawStart, m.span.rawEnd).split('\n')[0] };
+    return i.column === undefined ? { ...i, line: p.line } : { ...i, ...p };
   });
 }
 

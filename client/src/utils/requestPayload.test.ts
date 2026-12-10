@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { cleanSettings } from './requestPayload';
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
-import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, checkSoapResponse, prettyKeepsText, formatXml } from '../validation/soap';
+import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml } from '../validation/soap';
 
 describe('cleanSettings', () => {
   it('saves connection passwords and tokens with the request', () => {
@@ -385,15 +385,39 @@ describe('WSDL validate: pure helpers', () => {
     expect(out.map((i) => [i.line, i.column])).toEqual([[2, 1], [4, 14], [4, 22]]);
   });
 
-  it('m1: columns of lines changed by {{variable}} substitution are re-found in the raw text or dropped', () => {
+  it('m1: columns of lines changed by {{variable}} substitution map back to the raw text', () => {
     const raw = '<a>\n  <b>{{host}}</b><c>{{x}}</c>\n</a>';
-    const resolved = '<a>\n  <b>example.org</b><c>{{x}}</c>\n</a>';
+    const { text: resolved, spans } = substituteWithMap(raw, (t) => t.replace('{{host}}', 'example.org'));
+    expect(resolved).toBe('<a>\n  <b>example.org</b><c>{{x}}</c>\n</a>');
     const out = remapToRaw([
       { severity: 'error', code: 'xsd', message: 'm', line: 2, column: 21, token: 'c' },
       { severity: 'warning', code: 'unresolved-variable', message: 'v', line: 2, column: 24, token: '{{x}}' },
       { severity: 'error', code: 'xsd', message: 'n', line: 2, column: 3 },
-    ], raw, resolved);
-    expect(out.map((i) => [i.line, i.column])).toEqual([[2, 18], [2, 21], [2, undefined]]);
+    ], raw, resolved, spans);
+    expect(out.map((i) => [i.line, i.column])).toEqual([[2, 18], [2, 21], [2, 3]]);
+  });
+
+  it('N4: positions map back through {{variable}} substitution by offset (multi-line values, same-named siblings, inside a value)', () => {
+    const vars: Record<string, string> = { addr: 'l1\nl2\nl3', v: 'abcdef' };
+    const resolve = (s: string) => s.replace(/\{\{(\w+)\}\}/g, (m, k) => vars[k] ?? m);
+    const raw = '<a>\n  <b>{{addr}}</b>\n  <c>x</c><i>{{v}}</i><i>{{v}}</i>\n</a>';
+    const { text, spans } = substituteWithMap(raw, resolve);
+    expect(text).toBe(resolve(raw));
+    const lines = text.split('\n');
+    const at = (line: number, needle: string, nth = 0) => { let c = -1; for (let k = 0; k <= nth; k++) c = lines[line - 1].indexOf(needle, c + 1); return c + 1; };
+    const out = remapToRaw([
+      { severity: 'error', code: 'xsd', message: 'c', line: 5, column: at(5, '<c>'), token: 'c' },
+      { severity: 'error', code: 'xsd', message: 'second i', line: 5, column: at(5, '<i>', 1), token: 'i' },
+      { severity: 'error', code: 'xsd', message: 'inside addr', line: 3, column: 1 },
+      { severity: 'error', code: 'xsd', message: 'line only', line: 6 },
+    ], raw, text, spans);
+    const rawLines = raw.split('\n');
+    expect(out.map((i) => [i.line, i.column, i.token])).toEqual([
+      [3, rawLines[2].indexOf('<c>') + 1, 'c'],
+      [3, rawLines[2].lastIndexOf('<i>') + 1, 'i'],
+      [2, rawLines[1].indexOf('{{addr}}') + 1, '{{addr}}'],
+      [4, undefined, undefined],
+    ]);
   });
 
   it('reads line and column out of browser XML parser errors', () => {

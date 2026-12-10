@@ -7,7 +7,7 @@ import { validateRequest, validateResponse, type ValidationResult, type Response
 import { applyMarkers, clearMarkers, editorTab, responseEditor } from './editorBridge';
 import { useValidationStore } from './store';
 import { ValidatorUnavailable } from './xsdWorker';
-import { remapToRaw, formatXml, prettyKeepsText } from './soap';
+import { remapToRaw, substituteWithMap, formatXml, prettyKeepsText } from './soap';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
@@ -27,14 +27,15 @@ export async function runValidation(source: 'button' | 'menu' | 'shortcut' = 'bu
   const envState = useEnvironmentStore.getState();
   const envName = envState.environments.find((e) => e._id === envState.activeEnvironmentId)?.name;
   const col = req.collectionId as string | undefined;
-  const body = resolveAllVariables(raw, col);
+  // resolved one {{variable}} at a time, so every issue maps back to the raw text the editor shows
+  const { text: body, spans } = substituteWithMap(raw, (s) => resolveAllVariables(s, col));
   const headers = (req.headers || []).filter((h: any) => h.enabled && h.key).map((h: any) => ({ key: h.key, value: resolveAllVariables(h.value ?? '', col) }));
 
   store.set(tabId, { running: true, open: true, bodyAtRun: raw, ...(store.validatorReady ? {} : { status: 'loading' as const, result: undefined }) });
   let result: ValidationResult;
   try {
     result = await validateRequest({ body, headers, schema: link, envName });
-    result = { ...result, issues: remapToRaw(result.issues, raw, body) };
+    result = { ...result, issues: remapToRaw(result.issues, raw, body, spans) };
   } catch (e) {
     const kind = e instanceof ValidatorUnavailable ? e.kind : 'load';
     const message = e instanceof Error ? e.message : String(e);
