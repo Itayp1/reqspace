@@ -104,3 +104,33 @@ describe('loadWorkspace', () => {
     expect([...state.openCollectionIds]).toEqual(['c1']);
   });
 });
+
+describe('collectionStore.testCollectionVisible', () => {
+const workspaceId = 'ws-test-collection';
+const testCollection = { _id: 'col-1', name: 'Test Collection', order: 0 };
+
+describe('loadWorkspace collection visibility', () => {
+  beforeEach(() => {
+    apiGet.mockReset();
+    toArray.mockReset();
+    bulkPut.mockReset();
+    bulkPut.mockResolvedValue(undefined);
+    toArray.mockResolvedValue([]);
+    useCollectionStore.setState({
+      collections: [],
+      foldersByCollection: {},
+      requestsByFolder: {},
+      openCollectionIds: new Set(),
+    });
+  });
+
+  it('shows Test Collection when IndexedDB returns an empty list for the workspace', async () => {
+    apiGet.mockResolvedValue(tree([testCollection]));
+
+    await useCollectionStore.getState().loadWorkspace(workspaceId);
+
+    expect(apiGet).toHaveBeenCalledWith(`/workspaces/${workspaceId}/tree`, { params: { full: 1 } });
+    expect(useCollectionStore.getState().collections).toEqual([testCollection]);
+  });
+});
+});
