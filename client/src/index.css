@@ -29,6 +29,8 @@
   --color-warning-subtle: #fef3c7;
   --color-danger: #c8190f;
   --color-danger-subtle: #fee2e2;
+  --color-danger-strong: #991b1b; /* destructive button fill: clearly darker than primary-strong orange; 8.3:1 under white */
+  --color-danger-strong-hover: #7f1d1d;
   --color-info: #1d4ed8;
   --color-info-subtle: #dbeafe;
 
@@ -71,6 +73,8 @@ html.dark {
   --color-warning-subtle: rgb(210 153 34 / 0.15);
   --color-danger: #f85149;
   --color-danger-subtle: rgb(248 81 73 / 0.15);
+  --color-danger-strong: #b62324;
+  --color-danger-strong-hover: #8e1519;
   --color-info: #58a6ff;
   --color-info-subtle: rgb(88 166 255 / 0.15);
   --color-surface-raised: #1c2128;

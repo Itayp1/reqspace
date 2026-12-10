@@ -735,9 +735,13 @@ test.describe('Tab reorder and limit', () => {
     const dirtyRow = dialog(page).getByTestId('tab-limit-row').filter({ hasText: 'Unsaved' });
     await expect(dirtyRow.locator('input')).not.toBeChecked();
     await expect(page.getByTestId('tab-limit-warning')).toBeHidden();
+    await expect(page.getByTestId('tab-limit-danger-icon')).toHaveCount(0);
     await dirtyRow.locator('input').check();
     await expect(page.getByTestId('tab-limit-warning')).toHaveText('1 selected tab has unsaved changes. They will be lost.');
-    await expect(page.getByTestId('tab-limit-confirm')).toHaveClass(/bg-danger/);
+    // TABS-LIMIT-DANGER: a clearly darker red than the orange primary (#c2410c), plus a warning icon.
+    await expect(page.getByTestId('tab-limit-confirm')).toHaveClass(/bg-danger-strong/);
+    await expect(page.getByTestId('tab-limit-confirm')).toHaveCSS('background-color', 'rgb(153, 27, 27)');
+    await expect(page.getByTestId('tab-limit-confirm').getByTestId('tab-limit-danger-icon')).toBeVisible();
     await page.getByTestId('tab-limit-cancel').click();
     await expect(dialog(page)).toBeHidden();
     await expect(barTabs(page)).toHaveCount(20);
@@ -762,7 +766,8 @@ test.describe('Tab reorder and limit', () => {
     await expect(dialog(page).locator('[data-testid="tab-limit-row"] input:checked')).toHaveCount(20);
     // Unsaved tabs are among them: the same red warning and button as ticking them by hand.
     await expect(page.getByTestId('tab-limit-warning')).toHaveText('2 selected tabs have unsaved changes. They will be lost.');
-    await expect(page.getByTestId('tab-limit-confirm')).toHaveClass(/bg-danger/);
+    await expect(page.getByTestId('tab-limit-confirm')).toHaveClass(/bg-danger-strong/);
+    await expect(page.getByTestId('tab-limit-danger-icon')).toBeVisible();
     await expect(page.getByTestId('tab-limit-confirm')).toHaveText('Close 20 tabs and open');
     // Clicking it again unticks everything: the button asks for more.
     await all.click();
@@ -778,6 +783,26 @@ test.describe('Tab reorder and limit', () => {
     await page.keyboard.press('Escape');
     await expect(dialog(page)).toBeHidden();
     await expect(barTabs(page)).toHaveCount(20);
+  });
+
+  test('T9c TABS-LIMIT-DANGER on a 375x667 bottom sheet the list scrolls above a visible footer', async ({ page }) => {
+    await registerUser(page, 'tabs_t9c');
+    await newTabs(page, 20);
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.getByTestId('new-tab-btn').click();
+    await expect(dialog(page)).toBeVisible();
+    const list = page.getByTestId('tab-limit-list');
+    const confirm = page.getByTestId('tab-limit-confirm');
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId('tab-limit-cancel')).toBeInViewport({ ratio: 1 });
+    // The list is the part that scrolls, and its last row can be scrolled fully above the footer.
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight + 10)).toBe(true);
+    await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    const last = (await dialog(page).getByTestId('tab-limit-row').last().boundingBox())!;
+    const footer = (await confirm.locator('xpath=..').boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual(footer.y + 1);
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
   });
 
   test('T10 every open path hits the gate; an open request is just selected', async ({ page }) => {

@@ -6,6 +6,7 @@ import { DialogPanel } from '../ui/Dialog';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { useEscape } from '../../hooks/useEscape';
+import { AlertTriangle } from 'lucide-react';
 import { tabKindColor, tabKindLabel } from './RequestTabBar';
 
 const ago = (t: number) => {
@@ -99,7 +100,7 @@ function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
         onKeyDown={trap}
         className="max-w-[560px] max-h-[calc(100dvh-48px)]"
       >
-        <header className="px-5 pt-4 pb-2">
+        <header className="shrink-0 px-5 pt-4 pb-2">
           <h2 id="tab-limit-title" className="text-lg font-semibold">Tab limit reached</h2>
           <p className="mt-1.5 text-sm text-text-muted leading-relaxed">
             You have <b className="text-text">{total}</b> tabs open and the limit is <b className="text-text">{max}</b>.{' '}
@@ -107,7 +108,7 @@ function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
             {need > 1 && <><br />You have more tabs open than the limit (it was lowered, or the tabs were open before).</>}
           </p>
         </header>
-        <div className="flex items-center gap-3 px-5 py-2 text-xs border-b border-border">
+        <div className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2 text-xs border-b border-border">
           <label className="inline-flex items-center gap-2 cursor-pointer">
             <input ref={allRef} type="checkbox" data-testid="tab-limit-select-all" className="accent-primary-strong"
               checked={allTicked}
@@ -120,7 +121,7 @@ function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
           <button type="button" data-testid="tab-limit-suggested" className="font-medium text-primary-strong dark:text-primary hover:underline" onClick={() => setSelected(new Set(suggested))}>Select suggested</button>
           <button type="button" data-testid="tab-limit-clear" className="font-medium text-primary-strong dark:text-primary hover:underline" onClick={() => setSelected(new Set())}>Clear</button>
         </div>
-        <ul className="flex-1 min-h-[120px] overflow-auto px-2 py-1">
+        <ul data-testid="tab-limit-list" className="flex-1 min-h-[120px] overflow-auto px-2 py-1">
           {rows.map((t) => (
             <li key={t.tabId} data-testid="tab-limit-row" data-tab-id={t.tabId}>
               <label className="flex items-center gap-2.5 px-3 py-1.5 rounded-md cursor-pointer text-sm hover:bg-hover">
@@ -135,14 +136,16 @@ function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
           ))}
         </ul>
         {dirtyCount > 0 && (
-          <p role="alert" data-testid="tab-limit-warning" className="mx-5 mb-2 px-2.5 py-2 rounded-md bg-danger-subtle text-danger text-xs">
+          <p role="alert" data-testid="tab-limit-warning" className="shrink-0 mx-5 mb-2 px-2.5 py-2 rounded-md bg-danger-subtle text-danger text-xs">
             {dirtyCount === 1 ? '1 selected tab has unsaved changes.' : `${dirtyCount} selected tabs have unsaved changes.`} They will be lost.
           </p>
         )}
-        <footer className="flex items-center gap-2 px-5 py-3 border-t border-border">
+        <footer className="shrink-0 flex flex-wrap items-center justify-end gap-2 px-5 py-3 border-t border-border">
           <a href="#" data-testid="tab-limit-settings" onClick={openSettings} className="mr-auto text-xs text-text-muted underline hover:text-text">Change the limit in Settings</a>
           <Button variant="secondary" data-testid="tab-limit-cancel" onClick={cancel}>Cancel</Button>
-          <Button ref={confirmRef} variant={dirtyCount > 0 ? 'danger' : 'primary'} data-testid="tab-limit-confirm" disabled={!enough} onClick={confirm}>
+          <Button ref={confirmRef} variant="primary" data-testid="tab-limit-confirm" disabled={!enough} onClick={confirm}
+            className={dirtyCount > 0 ? 'bg-danger-strong! hover:bg-danger-strong-hover!' : ''}>
+            {dirtyCount > 0 && <AlertTriangle size={14} aria-hidden="true" data-testid="tab-limit-danger-icon" />}
             {enough ? `Close ${selected.size} tab${selected.size === 1 ? '' : 's'} and open` : `Select ${need - selected.size} more`}
           </Button>
         </footer>
