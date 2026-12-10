@@ -110,6 +110,16 @@ describe('WSDL bundle collection (pure parts)', () => {
     await expect(collectWsdlBundle({ url: 'https://h.test/big.wsdl', fetchText: async () => 'x'.repeat(4 * 1024 * 1024 + 1) })).rejects.toThrow(/4 MB/);
   });
 
+  it('matches Windows-style locations (..\\xsd\\a.xsd, C:\\wsdl\\b.xsd) to added files by name (m8)', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const main = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" ${X}><wsdl:types><xs:schema><xs:import schemaLocation="..\\xsd\\a.xsd"/><xs:import schemaLocation="C:\\wsdl\\b.xsd"/></xs:schema></wsdl:types></wsdl:definitions>`;
+    const extras = [{ name: 'a.xsd', content: `<xs:schema ${X}/>` }, { name: 'b.xsd', content: `<xs:schema ${X}/>` }];
+    expect(planWsdlBundle({ content: main }, extras).rows.map((r) => r.extra)).toEqual(['a.xsd', 'b.xsd']);
+    const out = await collectWsdlBundle({ text: main, extras });
+    expect(out.missing).toEqual([]);
+    expect(out.files.map((f) => f.name)).toEqual(['service.wsdl', 'a.xsd', 'b.xsd']);
+  });
+
   // WSDL-M5: one unreachable import (often a W3C/OASIS schema from an intranet) failed the whole URL import.
   it('skips well-known schema URLs (the server has copies) and keeps going past a failed import, which an added file can replace', async () => {
     const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';

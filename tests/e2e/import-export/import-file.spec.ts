@@ -1258,6 +1258,12 @@ ${body}
         expect(await lint(set, body.replace(/\?<!--[^>]*-->/, '1'))).toEqual([]);
       });
 
+      test('m8 upload: Windows-style schemaLocations (..\\xsd\\a.xsd, C:\\xsd\\b.xsd) resolve to the added files by name', async () => {
+        const files = at(null, [['main.wsdl', dwsdl({ types: IMPORT_A('..\\xsd\\a.xsd') })], ['a.xsd', A_XSD('C:\\xsd\\b.xsd')], ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD]]);
+        const { set } = await imported(files);
+        expect(await lint(set, ORDER('1', 'NEW'))).toEqual([]);
+      });
+
       test('M3 XSD 1.1 constructs are named in an import warning', async () => {
         const cases: [string, string][] = [
           ['xs:assert', '<xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/></xs:sequence><xs:assert test="a gt 0"/></xs:complexType></xs:element>'],

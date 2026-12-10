@@ -168,7 +168,8 @@ function xsd11Constructs(root: El): string[] {
 interface Parsed { file: BundleFile; doc: El; kind: 'wsdl' | 'xsd'; base: string }
 
 const baseOf = (f: BundleFile): string => f.url || `bundle:///${encodeURIComponent(f.name)}`;
-const basename = (s: string): string => decodeURIComponent((s.split(/[?#]/)[0].split('/').pop() || '').trim());
+// Windows-style locations (..\\xsd\\types.xsd, C:\\wsdl\\types.xsd) name their file after the last \\ too.
+const basename = (s: string): string => { const b = (s.split(/[?#]/)[0].split(/[\\/]/).pop() || '').trim(); try { return decodeURIComponent(b); } catch { return b; } };
 
 function stripFragment(u: string): string {
   try { const x = new URL(u); x.hash = ''; return x.href; } catch { return u; }

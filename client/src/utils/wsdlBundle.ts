@@ -49,7 +49,8 @@ const WELL_KNOWN_URLS = [
   'www.w3.org/tr/xmldsig-core/xmldsig-core-schema.xsd', 'www.w3.org/tr/xmldsig-core1/xmldsig-core-schema.xsd', 'www.w3.org/2000/09/xmldsig',
 ];
 export const isWellKnownSchemaUrl = (u: string) => WELL_KNOWN_URLS.includes(u.trim().replace(/^https?:\/\//i, '').replace(/[#/]+$/, '').toLowerCase());
-const basenameOf = (s: string) => { try { return decodeURIComponent((s.split(/[?#]/)[0].split('/').pop() || '').trim()); } catch { return s; } };
+// Windows-style locations (..\\xsd\\types.xsd, C:\\wsdl\\types.xsd) name their file after the last \\ too.
+const basenameOf = (s: string) => { const b = (s.split(/[?#]/)[0].split(/[\\/]/).pop() || '').trim(); try { return decodeURIComponent(b); } catch { return b; } };
 
 /**
  * What an uploaded / pasted WSDL still needs: every relative reference, followed through the files the user added
@@ -151,7 +152,8 @@ export async function collectWsdlBundle(input: CollectInput): Promise<{ files: B
         continue;
       }
       // No base URL (uploaded / pasted) or not http(s): only a file the user added can satisfy it.
-      const extra = !abs || !/^[a-z][a-z0-9+.-]*:/i.test(loc) ? extraByName.get(basenameOf(loc).toLowerCase()) : undefined;
+      // a one-letter "scheme" is a Windows drive (C:\\...): a path, not a URL
+      const extra = !abs || !/^[a-z][a-z0-9+.-]+:/i.test(loc) ? extraByName.get(basenameOf(loc).toLowerCase()) : undefined;
       if (extra) {
         if (addedExtras.has(extra.name)) continue;
         addedExtras.add(extra.name);
