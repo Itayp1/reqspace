@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { useToastStore } from '../store/toastStore';
 import { pathOnly, reportClientError } from '../utils/errorReporter';
+import { getClientSession } from '../utils/clientSession';
 
 const api = axios.create({
   baseURL: '/api',
@@ -11,10 +12,13 @@ const api = axios.create({
 // cleared and a late call (workspace tree, environments...) would answer 401 for no reason. The page is
 // navigating away, so such a call simply never settles.
 let signingOut = false;
+getClientSession(); // created on load, so every window of this profile uses the same id from the start
 export function beginSignOut() { signingOut = true; }
 
 api.interceptors.request.use((config) => {
   if (signingOut && !String(config.url).startsWith('/auth/')) config.adapter = () => new Promise(() => {});
+  // CONFLICT-SESSION: writes carry this browser profile's / app's session, stored with the version they create.
+  if (/^(post|put|patch|delete)$/i.test(config.method ?? '')) config.headers.set('X-Client-Session', getClientSession());
   return config;
 });
 

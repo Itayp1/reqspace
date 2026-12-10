@@ -452,7 +452,7 @@ export const ConnectionEditor: React.FC = () => {
     if (!activeRequest._id || !activeRequest.collectionId) { setSaveOpen(true); return; }
     try {
       const res = await api.put(`/requests/${activeRequest._id}`, { ...toRequestPayload(activeRequest), folderId: activeRequest.folderId ?? null });
-      updateActiveRequest({ updatedAt: res.data.updatedAt });
+      updateActiveRequest({ updatedAt: res.data.updatedAt, version: res.data.version, updatedBy: res.data.updatedBy ?? null, updatedBySession: res.data.updatedBySession ?? null });
       useRequestStore.getState().markSaved();
       useToastStore.getState().addToast('success', 'Connection saved');
     } catch (err: any) {

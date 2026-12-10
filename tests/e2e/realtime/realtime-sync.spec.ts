@@ -1,4 +1,5 @@
-import { test, expect, API_URL, type Page } from '../fixtures';
+import { test, expect, API_URL, registerApi, type Page } from '../fixtures';
+import { request as pwRequest } from '@playwright/test';
 import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi } from '../helpers';
 import { io } from 'socket.io-client';
 
@@ -578,51 +579,116 @@ test.describe('Conflict Resolution', () => {
 });
 
 
-// QA-26 / QA-39: the save-conflict dialog must say when the server copy was last saved.
-test('QA-26: conflict dialog shows when the newer version was saved', async ({ page }) => {
-  await registerUser(page, 'qa26');
-  await createCollectionUi(page, 'ConfCol');
-  await addViaMenu(page, 'ConfCol', 'new-request', 'ConfReq');
-  await page.reload();
-  await page.getByTestId('node-ConfCol').click();
-  const loaded = page.waitForResponse((r) => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'GET');
-  await page.getByTestId('node-ConfReq').click();
-  const id = (await (await loaded).json())._id;
-
-  await page.getByTestId('request-url-input').fill('https://example.test/local');
-  // Someone else saves a newer version.
-  const put = await page.request.put(`/api/requests/${id}`, { data: { url: 'https://example.test/remote' } });
-  expect(put.ok()).toBeTruthy();
-
-  await page.getByTestId('request-save-btn').click();
-  await expect(page.locator('#confirm-modal-description')).toContainText('last saved');
-});
-
-
-// QA-26 / QA-39: the conflict dialog must say who updated the request and when.
-test('[QA-26] conflict dialog names the last editor and time', async ({ page }) => {
-  await registerUser(page, 'qa26', 'Alice Editor');
-  const wsList = await (await page.request.get('/api/workspaces')).json();
-  const list = Array.isArray(wsList) ? wsList : wsList.workspaces;
-  const ws = list.find((w: any) => w.isPersonal) ?? list[0];
-  const col = await (await page.request.post(`/api/workspaces/${ws.id ?? ws._id}/collections`, { data: { name: 'Col26' } })).json();
+// Alice has a request of a team workspace open in her tab; Bob (an editor there) can save it from his own session.
+async function openTeamRequest(page: Page, prefix: string) {
+  await registerUser(page, `${prefix}a`, 'Alice Editor');
+  const bobEmail = `${prefix}b_${Date.now()}_${Math.floor(Math.random() * 1e5)}@example.com`;
+  expect((await registerApi(await pwRequest.newContext({ baseURL: API_URL }), { name: 'Bob Editor', email: bobEmail, password: 'password123' })).ok()).toBeTruthy();
+  const ws = await (await page.request.post('/api/workspaces', { data: { name: `Team ${prefix} ${Date.now()}` } })).json();
+  const wsId = ws.id ?? ws._id;
+  expect((await page.request.post(`/api/workspaces/${wsId}/members`, { data: { email: bobEmail, role: 'editor' } })).ok()).toBeTruthy();
+  const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Col26' } })).json();
   const created = await (await page.request.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'Req26', method: 'GET', url: 'https://mock.test/a' } })).json();
   await page.reload();
+  await selectWorkspace(page, wsId);
   await page.getByTestId('node-Col26').click();
   const loaded = page.waitForResponse(r => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'GET');
   await page.getByTestId('node-Req26').click();
   await loaded;
+  return { id: (created.id ?? created._id) as string, bob: await apiAs(bobEmail) };
+}
 
-  // Local edits first so the tab is dirty when the remote change arrives
+// QA-26 / QA-39: the conflict dialog must say who updated the request and when.
+test('[QA-26] conflict dialog names the other editor and when they saved', async ({ page }) => {
+  const { id, bob } = await openTeamRequest(page, 'qa26');
+  // Local edits first so the tab is dirty when the teammate's change arrives
   await page.getByTestId('request-url-input').fill('https://mock.test/local');
-
-  // A newer server version appears (saved elsewhere), then this tab saves with local edits.
-  await page.request.put(`/api/requests/${created.id ?? created._id}`, { data: { url: 'https://mock.test/elsewhere' } });
-  const got = await (await page.request.get(`/api/requests/${created.id ?? created._id}`)).json();
-  expect(got.updatedByName).toBe('Alice Editor');
+  expect((await bob.put(`/api/requests/${id}`, { data: { url: 'https://mock.test/elsewhere' } })).ok()).toBeTruthy();
+  await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
 
   await page.getByTestId('request-save-btn').click();
-  await expect(page.locator('#confirm-modal-description')).toContainText('updated by Alice Editor');
+  const msg = page.locator('#confirm-modal-description');
+  await expect(msg).toContainText('updated by Bob Editor');
+  await expect(msg).toContainText('last saved');
+  await expect(msg).not.toContainText('Alice Editor');
+});
+
+// CONFLICT-SESSION: the client session of this browser profile (one id in localStorage, sent as X-Client-Session).
+const sessionHeader = async (page: Page) => ({ 'X-Client-Session': (await page.evaluate(() => localStorage.getItem('reqspace-client-session'))) ?? 'none' });
+
+// CONFLICT-SESSION (owner decision): a newer version saved by this same browser profile / app (another window or tab
+// of it) is never a conflict: no conflict icon, no dialog, the save goes through (last write wins).
+test('a newer version saved from another window of the same session is not a conflict', async ({ page }) => {
+  const { id } = await openTeamRequest(page, 'ownwin');
+  await page.getByTestId('request-url-input').fill('https://mock.test/this-window');
+  // Another window of the same browser profile saves: same user, same client session.
+  expect((await page.request.put(`/api/requests/${id}`, { data: { url: 'https://mock.test/other-window' }, headers: await sessionHeader(page) })).ok()).toBeTruthy();
+  await page.waitForTimeout(1500); // the socket event has arrived
+  await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+
+  await page.getByTestId('request-save-btn').click();
+  await expect.poll(async () => (await (await page.request.get(`/api/requests/${id}`)).json()).url).toBe('https://mock.test/this-window');
+  await expect(page.getByText('Conflict Detected')).toHaveCount(0);
+  await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+});
+
+// ...but the same user in another session (the Electron app, another device or browser) still conflicts, live and on save.
+test('a newer version saved by the same user in another session is a conflict', async ({ page, browser }) => {
+  const email = await registerUser(page, 'othersess', 'Sam Two');
+  await createCollectionUi(page, 'OsCol');
+  await addViaMenu(page, 'OsCol', 'new-request', 'OsReq');
+  await treeNode(page, 'OsReq').click();
+  const ctx2 = await browser.newContext();
+  const page2 = await ctx2.newPage();
+  await loginUi(page2, email);
+  await expect(page2.getByTestId('node-OsCol')).toBeVisible();
+  if (!(await page2.getByTestId('node-OsReq').isVisible())) await page2.getByTestId('node-OsCol').click();
+  await treeNode(page2, 'OsReq').click();
+
+  await page.getByTestId('request-url-input').fill('https://mock.test/device-1');
+  await page2.getByTestId('request-url-input').fill('https://mock.test/device-2');
+  await page2.getByTestId('request-save-btn').click();
+  await expect(page2.getByTestId('dirty-indicator')).toHaveCount(0);
+
+  await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+  await page.getByTestId('request-save-btn').click();
+  await expect(page.getByText('Conflict Detected')).toBeVisible();
+  await ctx2.close();
+});
+
+// CONFLICT-SESSION: "Keep my edits" after a WSDL refresh this same session applied does not mark the tab conflicted.
+test('keeping my edits after my own WSDL refresh is not a conflict', async ({ page }) => {
+  await registerUser(page, 'ownrefresh');
+  const wsId = await activeWorkspaceId(page);
+  const wsdl = (action: string) => `<?xml version="1.0"?><wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:own" targetNamespace="urn:own" name="OwnSvc">
+  <wsdl:types><xs:schema targetNamespace="urn:own" elementFormDefault="qualified"><xs:element name="Get"><xs:complexType><xs:sequence><xs:element name="id" type="xs:string"/></xs:sequence></xs:complexType></xs:element></xs:schema></wsdl:types>
+  <wsdl:message name="In"><wsdl:part name="parameters" element="q:Get"/></wsdl:message>
+  <wsdl:portType name="PT"><wsdl:operation name="Get"><wsdl:input message="q:In"/></wsdl:operation></wsdl:portType>
+  <wsdl:binding name="B" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/><wsdl:operation name="Get"><soap:operation soapAction="${action}"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation></wsdl:binding>
+  <wsdl:service name="OS"><wsdl:port name="OP" binding="q:B"><soap:address location="http://own.example.test/q"/></wsdl:port></wsdl:service></wsdl:definitions>`;
+  const imp = await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files: [{ id: 'f0', name: 'o.wsdl', content: wsdl('urn:Get') }] } });
+  expect(imp.ok(), await imp.text()).toBeTruthy();
+  const { schemaId } = await imp.json();
+  await page.reload();
+  await treeNode(page, 'OwnSvc').click();
+  await treeNode(page, 'OS').click();
+  await treeNode(page, 'OP').click();
+  const loaded = page.waitForResponse((r) => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'GET');
+  await page.getByTestId('node-Get').click();
+  await loaded;
+  await page.getByTestId('request-url-input').fill('http://own.example.test/local-edit');
+
+  // This session refreshes the WSDL (as the Refresh WSDL dialog would, with this browser's session).
+  const headers = await sessionHeader(page);
+  const p = await (await page.request.post(`/api/schemas/${schemaId}/refresh/preview`, { data: { main: 'f0', files: [{ id: 'f0', name: 'o.wsdl', content: wsdl('urn:v2/Get') }] }, headers })).json();
+  const res = await page.request.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256 }, headers });
+  expect(res.status(), await res.text()).toBe(200);
+
+  await expect(page.getByTestId('request-refreshed-banner')).toContainText('You');
+  await page.getByTestId('request-refreshed-keep').click();
+  await expect(page.getByTestId('request-refreshed-banner')).toHaveCount(0);
+  await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://own.example.test/local-edit');
 });
 
 test('[D8.3] user B with a clean open tab gets user A saved change silently (no conflict)', async ({ page, browser }) => {

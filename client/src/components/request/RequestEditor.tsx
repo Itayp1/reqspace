@@ -9,6 +9,7 @@ import { useEnvironmentStore } from '../../store/environmentStore';
 import { replayHistoryItem, splitUrl, relTime } from '../history/HistorySidebar';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
+import { isOwnVersion } from '../../utils/clientSession';
 import { UrlBar } from './UrlBar';
 import { KeyValueEditor } from './KeyValueEditor';
 import { BodyEditor } from './BodyEditor';
@@ -322,16 +323,20 @@ function RefreshedBanner({ tabId }: { tabId?: string }) {
   const load = () => {
     const r = hit.request;
     const fresh = { name: r.name, method: r.method, url: r.url, params: r.params ?? [], headers: r.headers ?? [], auth: r.auth, body: r.body, settings: r.settings ?? {},
-      preRequestScript: r.preRequestScript ?? '', testScript: r.testScript ?? '', description: r.description, updatedAt: r.updatedAt, isConflicted: false, isDirty: false };
+      preRequestScript: r.preRequestScript ?? '', testScript: r.testScript ?? '', description: r.description, updatedAt: r.updatedAt,
+      version: r.version, updatedBy: r.updatedBy ?? null, updatedBySession: r.updatedBySession ?? null, isConflicted: false, isDirty: false };
     const rs = useRequestStore.getState();
     rs.takeServerVersion(tabId, fresh);
     useRefreshBanner.getState().drop(tabId);
   };
   const keep = () => {
-    // Saving later goes through the usual conflict check (the stored version is newer).
+    // Another user's or session's refresh: saving later goes through the usual conflict check (the stored version is
+    // newer). This session's own refresh is not a conflict (CONFLICT-SESSION): the next save simply replaces it.
     const rs = useRequestStore.getState();
-    rs.updateTab(tabId, { isConflicted: true });
-    if (rs.activeRequest?.tabId === tabId) rs.updateActiveRequest({ isConflicted: true });
+    if (!isOwnVersion(hit.request, useAuthStore.getState().user?.id)) {
+      rs.updateTab(tabId, { isConflicted: true });
+      if (rs.activeRequest?.tabId === tabId) rs.updateActiveRequest({ isConflicted: true });
+    }
     useRefreshBanner.getState().drop(tabId);
   };
   return (

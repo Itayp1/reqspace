@@ -55,6 +55,10 @@ export interface ActiveRequest {
   comments?: any[];
   isConflicted?: boolean;
   updatedAt?: number;
+  /** CONFLICT-SESSION: the server version this tab is based on, and who wrote it (user + client session). */
+  version?: number;
+  updatedBy?: string | null;
+  updatedBySession?: string | null;
   isDirty?: boolean;
   // Connection tabs only (WS / Socket.IO / SSE): settings that must survive a refresh.
   connection?: ConnectionSettings;
@@ -183,13 +187,16 @@ const fingerprint = (r: ActiveRequest) => {
   return JSON.stringify(p);
 };
 
+/** Server sync metadata: not a user edit (no dirty dot, no undo step). */
+const META_KEYS = new Set(['isConflicted', 'updatedAt', 'version', 'updatedBy', 'updatedBySession', 'isDirty', 'comments']);
+
 const historyMap: Record<string, { undo: ActiveRequest[], redo: ActiveRequest[], lastPush: number }> = {};
 
 // Undo/redo bring back the edited content only. The server version (updatedAt), conflict flag and
 // comments stay current: an undo step from before a save carried the pre-save updatedAt, so the next
 // save saw the user's own save as "a newer version on the server" (SAVE-FALSE-CONFLICT).
 const withCurrentSync = (snap: ActiveRequest, cur: ActiveRequest, saved?: string): ActiveRequest => {
-  const r = { ...snap, updatedAt: cur.updatedAt, isConflicted: cur.isConflicted, comments: cur.comments };
+  const r = { ...snap, updatedAt: cur.updatedAt, version: cur.version, updatedBy: cur.updatedBy, updatedBySession: cur.updatedBySession, isConflicted: cur.isConflicted, comments: cur.comments };
   return { ...r, isDirty: saved === undefined || fingerprint(r) !== saved };
 };
 
@@ -365,7 +372,7 @@ export const useRequestStore = create<RequestStore>()(
         // a socket echo of our own save used to re-mark the tab dirty.
         // Comments are saved to the server the moment they are posted, so they
         // are not unsaved changes either (and no undo step).
-        const isMetaOnly = Object.keys(updates).every(k => k === 'isConflicted' || k === 'updatedAt' || k === 'isDirty' || k === 'comments');
+        const isMetaOnly = Object.keys(updates).every(k => META_KEYS.has(k));
         // Nor does an update that sets the values the tab already has (UNDO-DEAD-STEP).
         const cur = state.activeRequest as any;
         const unchanged = Object.keys(updates).every(k => JSON.stringify((updates as any)[k]) === JSON.stringify(cur[k]));
@@ -437,7 +444,7 @@ export const useRequestStore = create<RequestStore>()(
         // The echo of our own save is the text we already have: take only the server metadata, so it adds
         // no undo step and keeps the existing ones.
         if (before && fingerprint({ ...before, ...fresh }) === fingerprint(before)) {
-          const meta: Partial<ActiveRequest> = { updatedAt: fresh.updatedAt, isConflicted: fresh.isConflicted, isDirty: fresh.isDirty };
+          const meta: Partial<ActiveRequest> = { updatedAt: fresh.updatedAt, version: fresh.version, updatedBy: fresh.updatedBy, updatedBySession: fresh.updatedBySession, isConflicted: fresh.isConflicted, isDirty: fresh.isDirty };
           st.updateTab(tabId, meta);
           if (st.activeTabId === tabId) st.updateActiveRequest(meta);
           return;

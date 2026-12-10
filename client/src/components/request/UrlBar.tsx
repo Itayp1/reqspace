@@ -692,8 +692,13 @@ export function UrlBar() {
         // Instant UI update; the last-saved reference moves only once the server has the save.
         markSaved(true);
         const savedSnapshot = activeRequest;
-        const confirmSaved = (updatedAt: any) => {
-          if (savingTabId) useRequestStore.getState().confirmSaved(savingTabId, savedSnapshot, { updatedAt, isConflicted: false });
+        const confirmSaved = (r: any) => {
+          if (savingTabId) useRequestStore.getState().confirmSaved(savingTabId, savedSnapshot, {
+            updatedAt: r.updatedAt, version: r.version, updatedBy: r.updatedBy ?? null, updatedBySession: r.updatedBySession ?? null, isConflicted: false,
+          });
+          import('../../db').then(({ db }) => {
+            if (activeRequest._id) db.requests.update(activeRequest._id, { updatedAt: r.updatedAt, version: r.version });
+          });
         };
 
         // The server's update schema is `.strict()` and only accepts these
@@ -704,11 +709,18 @@ export function UrlBar() {
           ...toRequestPayload(activeRequest),
           folderId: activeRequest.folderId ?? null,
         };
+        // CONFLICT-SESSION: the server saves only if the stored version is the one this tab edited, or a newer one this
+        // same client session wrote; otherwise it answers 409 STALE with the current version (no GET before the save).
+        const put = (baseVersion?: number) =>
+          api.put(`/requests/${activeRequest._id}`, typeof baseVersion === 'number' ? { ...updatePayload, baseVersion } : updatePayload);
 
-        // 2. Background server sync
-        const { data: remoteReq } = await api.get(`/requests/${activeRequest._id}`);
-        if (remoteReq.updatedAt && activeRequest.updatedAt && new Date(remoteReq.updatedAt).getTime() > new Date(activeRequest.updatedAt).getTime()) {
-          if (isAutoSave) return; // Silent abort for auto-save conflict
+        let res;
+        try {
+          res = await put(activeRequest.version);
+        } catch (err: any) {
+          const remoteReq = err?.response?.status === 409 && err.response.data?.code === 'STALE' ? err.response.data.current : null;
+          if (!remoteReq) throw err;
+          if (isAutoSave) { markTabDirty(savingTabId); return; } // Silent abort for auto-save conflict
 
           setConfirmConfig({
             isOpen: true,
@@ -719,15 +731,11 @@ export function UrlBar() {
             onConfirm: async () => {
               setConfirmConfig((c: any) => ({ ...c, isOpen: false }));
               try {
-                const res = await api.put(`/requests/${activeRequest._id}`, updatePayload);
-                confirmSaved(res.data.updatedAt);
+                confirmSaved((await put(remoteReq.version)).data);
                 // Undo must not step back past the version this overwrote.
                 if (savingTabId) useRequestStore.getState().clearHistory(savingTabId);
-                import('../../db').then(({ db }) => {
-                  if (activeRequest._id) db.requests.update(activeRequest._id, { updatedAt: res.data.updatedAt });
-                });
-              } catch (err) {
-                reportSaveFailure(err, savingTabId);
+              } catch (e) {
+                reportSaveFailure(e, savingTabId);
               }
             },
             onCancel: () => {
@@ -737,13 +745,8 @@ export function UrlBar() {
           });
           return;
         }
-        
-        const res = await api.put(`/requests/${activeRequest._id}`, updatePayload);
-        confirmSaved(res.data.updatedAt);
+        confirmSaved(res.data);
         if (!isAutoSave) useToastStore.getState().addToast('success', 'Request saved');
-        import('../../db').then(({ db }) => {
-          if (activeRequest._id) db.requests.update(activeRequest._id, { updatedAt: res.data.updatedAt });
-        });
       } catch (err) {
         if (!isAutoSave) reportSaveFailure(err, savingTabId);
         else markTabDirty(savingTabId);

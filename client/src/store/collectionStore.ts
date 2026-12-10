@@ -764,7 +764,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       // flagged the tab as conflicted (red dot). Adopt the server timestamp unless it already was.
       if (wasConflicted || !res.data?.updatedAt) return;
       const adopt = <T extends { _id?: string; tabType?: string }>(t: T): T =>
-        t._id === id && t.tabType !== 'environment' ? { ...t, updatedAt: res.data.updatedAt, isConflicted: false } : t;
+        t._id === id && t.tabType !== 'environment' ? { ...t, updatedAt: res.data.updatedAt, version: res.data.version, updatedBy: res.data.updatedBy ?? null, updatedBySession: res.data.updatedBySession ?? null, isConflicted: false } : t;
       useRequestStore.setState((s) => ({
         tabs: s.tabs.map(adopt),
         activeRequest: s.activeRequest ? adopt(s.activeRequest) : s.activeRequest,

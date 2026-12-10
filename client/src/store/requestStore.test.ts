@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useRequestStore } from './requestStore';
 import { switchUserScope } from './userScope';
+import { getClientSession, isOwnVersion } from '../utils/clientSession';
 
 switchUserScope('u-test');
 
@@ -155,4 +156,25 @@ describe('requestStore save metadata', () => {
     }
   });
 });
+});
+
+// CONFLICT-SESSION: a version is "own" only when this user wrote it from this client session (browser profile / app).
+describe('client session ownership', () => {
+  it('one stable id per profile, 22-64 base64url characters', () => {
+    localStorage.removeItem('reqspace-client-session');
+    const id = getClientSession();
+    expect(id).toMatch(/^[A-Za-z0-9_-]{22,64}$/);
+    expect(getClientSession()).toBe(id);
+    expect(localStorage.getItem('reqspace-client-session')).toBe(id);
+  });
+
+  it('own = same user and same session; another user, another session or no session is foreign', () => {
+    const me = 'user-1';
+    const s = getClientSession();
+    expect(isOwnVersion({ updatedBy: me, updatedBySession: s }, me)).toBe(true);
+    expect(isOwnVersion({ updatedBy: 'user-2', updatedBySession: s }, me)).toBe(false);
+    expect(isOwnVersion({ updatedBy: me, updatedBySession: 'another-device-session-01' }, me)).toBe(false);
+    expect(isOwnVersion({ updatedBy: me, updatedBySession: null }, me)).toBe(false);
+    expect(isOwnVersion({ updatedBy: null, updatedBySession: null }, null)).toBe(false);
+  });
 });
