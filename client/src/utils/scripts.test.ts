@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { runPreRequestScript, runTestScript } from './scripts';
+import { resolveAllVariables } from './variables';
 
 const { terminate } = vi.hoisted(() => ({ terminate: vi.fn() }));
 
@@ -10,7 +11,8 @@ vi.mock('../sandbox/worker?worker', () => {
       postMessage(msg: any) {
         // A script stuck in a loop never answers.
         if (msg.script !== 'while(true){}' && this.onmessage) {
-          this.onmessage({ data: { type: 'result', testResults: [{ name: 'test', passed: true }] } } as any);
+          const variableWrites = msg.script === 'collection-write' ? [{ scope: 'collection', action: 'set', key: 'k', value: 'v' }] : [];
+          this.onmessage({ data: { type: 'result', testResults: [{ name: 'test', passed: true }], variableWrites } } as any);
         }
       }
       terminate() { terminate(); }
@@ -47,6 +49,13 @@ describe('scripts', () => {
     const result = await runPreRequestScript('console.log(1)');
     expect(result).toBeDefined();
     expect(result?.testResults).toHaveLength(1);
+  });
+
+  it('[VAR-PRECEDENCE] pm.collectionVariables.set is a collection value for the run, not a local', async () => {
+    const locals = new Map<string, string>();
+    await runPreRequestScript('collection-write', undefined, undefined, locals);
+    expect(locals.has('k')).toBe(false);
+    expect(resolveAllVariables('{{k}}', undefined, undefined, locals)).toBe('v');
   });
 
   it('executes test script', async () => {

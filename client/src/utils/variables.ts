@@ -3,8 +3,8 @@ import { useCollectionStore } from '../store/collectionStore';
 import { useRequestStore } from '../store/requestStore';
 import { useConsoleStore } from '../store/consoleStore';
 import { useToastStore } from '../store/toastStore';
-import { resolveDynamicVars, expandVariables } from './dynamicVars';
-export { resolveDynamicVars, expandVariables };
+import { resolveDynamicVars, expandVariables, SCOPE_ORDER, type VarScope } from './dynamicVars';
+export { resolveDynamicVars, expandVariables, type VarScope };
 
 export const DYNAMIC_VARS = ['$guid', '$randomUUID', '$timestamp', '$isoTimestamp', '$randomInt', '$randomBoolean', '$randomFirstName', '$randomLastName', '$randomEmail', '$randomColor', '$randomWord'];
 
@@ -50,11 +50,10 @@ export function suggestVariableNames(query: string, current: string[], currentLa
   return match.sort((a, b) => rank(a) - rank(b)).slice(0, 40); // Array.sort is stable
 }
 
-export type VarScope = 'profile' | 'collection' | 'environment' | 'global';
 export interface VarHit { scope: VarScope; value: string; secret: boolean }
 
 /**
- * Every scope that defines `name`, highest precedence first (profile > collection > environment > global, as on Send).
+ * Every scope that defines `name`, highest precedence first (SCOPE_ORDER, as on Send).
  * The first hit wins. The collection is the active request's unless one is given.
  */
 export function resolveWithSource(name: string, collectionId: string | undefined = useRequestStore.getState().activeRequest?.collectionId): VarHit[] {
@@ -71,11 +70,20 @@ export function resolveWithSource(name: string, collectionId: string | undefined
   add('environment', e, e?.currentValue || e?.initialValue || '');
   const g = last(globalEnvironment?.variables);
   add('global', g, g?.currentValue || g?.initialValue || '');
-  return hits;
+  return hits.sort((x, y) => SCOPE_ORDER.indexOf(x.scope) - SCOPE_ORDER.indexOf(y.scope));
+}
+
+const runCollection = new WeakMap<Map<string, string>, Map<string, string>>();
+
+/** What pm.collectionVariables.set wrote in the run that owns these locals: it has the collection's rank and is never saved. */
+export function collectionWrites(localVariables: Map<string, string>): Map<string, string> {
+  let writes = runCollection.get(localVariables);
+  if (!writes) runCollection.set(localVariables, writes = new Map());
+  return writes;
 }
 
 /** The stored scopes as `{{var}}` and the scripts see them: enabled variables only, with the same value fallbacks. */
-export function storedScopes(collectionId?: string): Record<VarScope, Record<string, string>> {
+export function storedScopes(collectionId?: string, localVariables?: Map<string, string>): Record<VarScope, Record<string, string>> {
   const { environments, activeEnvironmentId, globalEnvironment, userProfileVariables } = useEnvironmentStore.getState();
   const activeEnv = environments.find(e => e._id === activeEnvironmentId);
   const col = collectionId ? useCollectionStore.getState().collections.find(c => c._id === collectionId) : undefined;
@@ -86,19 +94,17 @@ export function storedScopes(collectionId?: string): Record<VarScope, Record<str
   return {
     global: pick(globalEnvironment?.variables, current),
     environment: pick(activeEnv?.variables, current),
-    collection: pick(col?.variables, v => v.value || ''),
+    collection: { ...pick(col?.variables, v => v.value || ''), ...Object.fromEntries((localVariables && runCollection.get(localVariables)) || []) },
     profile: pick(userProfileVariables, v => String(v.value !== undefined ? v.value : (v.currentValue || ''))),
   };
 }
 
-/** Every variable's winning value: global < environment < collection < profile < iteration data < runtime locals. */
+/** Every variable's winning value: the stored scopes by SCOPE_ORDER, then iteration data, then runtime locals. */
 function buildVarMap(collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>): Map<string, string> {
-  // Collection variables override environment & global ones; profile variables are the user's own
-  // cross-workspace values, so they sit above collection/environment.
-  const { global, environment, collection, profile } = storedScopes(collectionId);
-  const envVars = new Map<string, string>(Object.entries({ ...global, ...environment, ...collection, ...profile }));
+  const scopes = storedScopes(collectionId, localVariables);
+  const envVars = new Map<string, string>([...SCOPE_ORDER].reverse().flatMap((s) => Object.entries(scopes[s])));
 
-  // Iteration data overrides every stored scope (collection, environment, profile)
+  // Iteration data overrides every stored scope
   if (iterationData) {
     for (const [key, value] of Object.entries(iterationData)) {
       envVars.set(key, String(value));

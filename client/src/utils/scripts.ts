@@ -1,6 +1,6 @@
 import SandboxWorker from '../sandbox/worker?worker';
 import { useEnvironmentStore } from '../store/environmentStore';
-import { storedScopes } from './variables';
+import { storedScopes, collectionWrites } from './variables';
 import { useConsoleStore } from '../store/consoleStore';
 import { sendRequest } from '../transport';
 
@@ -18,7 +18,7 @@ interface ScriptResult {
 }
 
 function serializeVariables(collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>) {
-  const { global, environment, collection, profile } = storedScopes(collectionId);
+  const { global, environment, collection, profile } = storedScopes(collectionId, localVariables);
   return { environment, globals: global, collection, profile, data: { ...(iterationData || {}) }, local: Object.fromEntries(localVariables || []) };
 }
 
@@ -154,12 +154,11 @@ async function executeInSandbox(phase: 'pre-request' | 'test', script: string, o
              }
            } else if (w.scope === 'data' && w.action === 'unset') {
              if (options.iterationData) delete options.iterationData[w.key];
-           } else if ((w.scope === 'local' || w.scope === 'collection') && w.action === 'set') {
-             options.localVariables?.set(w.key, String(w.value));
-           } else if ((w.scope === 'local' || w.scope === 'collection') && w.action === 'unset') {
-             options.localVariables?.delete(w.key);
-           } else if ((w.scope === 'local' || w.scope === 'collection') && w.action === 'clear') {
-             options.localVariables?.clear();
+           } else if ((w.scope === 'local' || w.scope === 'collection') && options.localVariables) {
+             const map = w.scope === 'local' ? options.localVariables : collectionWrites(options.localVariables);
+             if (w.action === 'set') map.set(w.key, String(w.value));
+             else if (w.action === 'unset') map.delete(w.key);
+             else if (w.action === 'clear') map.clear();
            }
         });
         

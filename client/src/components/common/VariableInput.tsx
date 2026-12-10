@@ -261,10 +261,10 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   const closeMatch = afterCursor.match(/^([^{}]*)\}\}/);
   if (openMatch && closeMatch && !showSuggestions) {
     const varName = openMatch[1] + closeMatch[1];
-    const foundVar = allVars.find(v => v.key === varName);
-    if (foundVar) {
+    const winner = resolveWithSource(varName, activeCollectionId)[0];
+    if (winner) {
       activeVarName = varName;
-      activeVarVal = foundVar.currentValue || foundVar.initialValue || '';
+      activeVarVal = winner.value;
     }
   }
 

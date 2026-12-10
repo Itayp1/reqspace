@@ -12,6 +12,7 @@ vi.mock('../store/environmentStore', () => {
           v('lvl1', '{{lvl2}}/one'), v('lvl2', '{{lvl3}}/two'), v('lvl3', 'three'),
           v('a', '{{b}}'), v('b', '{{a}}'),
           v('self', 'x{{self}}'),
+          v('shared', 'env-shared'),
           v('withGuid', 'id-{{$guid}}'), v('hasSecret', 'Bearer {{tok}}'),
           v('fromProfile', '{{who}}@{{gateway}}'),
           ...Array.from({ length: 12 }, (_, i) => v(`deep${i}`, i === 11 ? 'bottom' : `{{deep${i + 1}}}`)),
@@ -27,7 +28,7 @@ vi.mock('../store/environmentStore', () => {
 vi.mock('../store/collectionStore', () => ({
   useCollectionStore: {
     getState: vi.fn(() => ({
-      collections: [{ _id: 'col1', variables: [{ key: 'colKey', value: 'colVal', enabled: true }, { key: 'gateway', value: 'col-gw.test', enabled: true }] }]
+      collections: [{ _id: 'col1', variables: [{ key: 'colKey', value: 'colVal', enabled: true }, { key: 'gateway', value: 'col-gw.test', enabled: true }, { key: 'shared', value: 'col-shared', enabled: true }] }]
     }))
   }
 }));
@@ -73,10 +74,16 @@ describe('variables', () => {
   });
 
   it('[NESTED-VARS-UX] resolveWithSource includes the collection scope, in the same precedence as sending', () => {
-    // profile > collection > environment > global
+    // profile > environment > collection > global
     expect(resolveWithSource('gateway', 'col1').map((h) => `${h.scope}:${h.value}`)).toEqual(['collection:col-gw.test', 'global:gw.test']);
     expect(resolveWithSource('colKey', 'col1')[0]).toMatchObject({ scope: 'collection', value: 'colVal', secret: false });
     expect(resolveWithSource('who', 'col1').map((h) => h.scope)).toEqual(['profile']);
+  });
+
+  it('[VAR-PRECEDENCE] the environment beats the collection, which beats globals (Postman)', () => {
+    expect(resolveAllVariables('{{shared}}', 'col1')).toBe('env-shared');
+    expect(variableLookup('col1')('shared')).toBe('env-shared');
+    expect(resolveWithSource('shared', 'col1').map((h) => `${h.scope}:${h.value}`)).toEqual(['environment:env-shared', 'collection:col-shared']);
   });
 
   it('[NESTED-VARS] keep() leaves a nested secret written as {{name}}; variableLookup gives the winning value', () => {

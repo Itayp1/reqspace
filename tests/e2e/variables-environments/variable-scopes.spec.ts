@@ -10,7 +10,7 @@ import { mockServer, scene, envVar } from '../scene';
  *
  * environments.spec.ts already covers globals-vs-environment precedence, so
  * this file starts where that one stops and pins the rest of the chain:
- * globals < environment < collection < profile.
+ * globals < collection < environment < profile.
  */
 test.describe('Variable Scopes', () => {
   test.describe.configure({ mode: 'serial' });
@@ -276,19 +276,31 @@ test.describe('variable hover tooltip', () => {
     await expect(page.getByTestId('toast-warning').filter({ hasText: 'ca → cb → ca' })).toBeVisible();
   });
 
-  test('[NESTED-VARS-UX] hovering a collection variable shows its value and the Collection source', async ({ page }) => {
-    await mockServer(page);
-    const { colId } = await scene(page, { url: 'https://mock.test/{{colv}}' }, [envVar('colv', 'from-env')]);
-    expect((await page.request.put(`/api/collections/${colId}`, { data: { variables: [{ key: 'colv', value: 'from-col', enabled: true }] } })).ok()).toBeTruthy();
+  test('[VAR-PRECEDENCE] an environment variable wins over the collection one, in the tooltip, at the caret and on Send', async ({ page }) => {
+    const seen = await mockServer(page);
+    const { colId } = await scene(page, { url: 'https://mock.test/{{colv}}/{{only}}' }, [envVar('colv', 'from-env')]);
+    expect((await page.request.put(`/api/collections/${colId}`, { data: { variables: [{ key: 'colv', value: 'from-col', enabled: true }, { key: 'only', value: 'col-only', enabled: true }] } })).ok()).toBeTruthy();
     await page.reload();
     await page.getByTestId('node-Col').click();
     await page.getByTestId('node-Req').click();
     await pickOption(page, 'env-select', 'EnvA');
     await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
     await hoverToken(page, 'colv');
-    await expect(page.getByTestId('variable-hover-value')).toHaveText('from-col');
+    await expect(page.getByTestId('variable-hover-value')).toHaveText('from-env');
+    await expect(page.getByTestId('variable-hover-source')).toContainText('Source: Environment EnvA');
+    await expect(page.getByTestId('variable-hover-source')).toContainText('overrides Collection');
+    await hoverToken(page, 'only');
+    await expect(page.getByTestId('variable-hover-value')).toHaveText('col-only');
     await expect(page.getByTestId('variable-hover-source')).toContainText('Source: Collection');
-    await expect(page.getByTestId('variable-hover-source')).toContainText('overrides Environment EnvA');
+    // The caret inside the token shows the same winner.
+    await page.mouse.move(5, 5);
+    const url = page.getByTestId('request-url-input');
+    await url.click();
+    await url.evaluate((el: HTMLInputElement) => { const at = el.value.indexOf('colv') + 1; el.setSelectionRange(at, at); });
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByText('Value of colv').locator('..')).toContainText('from-env');
+    await page.getByTestId('request-send-btn').click();
+    await expect.poll(() => seen[0]?.url).toContain('mock.test/from-env/col-only');
   });
 });
 

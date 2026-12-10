@@ -682,8 +682,8 @@ test('[BUG-8] scripts see the same variable values as {{var}}', async ({ page })
   await page.getByTestId('request-send-btn').click();
   await expect.poll(() => seen.length).toBe(1);
   const h = seen[0].headers;
-  expect([h['x-tpl-blank'], h['x-tpl-both'], h['x-tpl-prof']]).toEqual(['init', 'from-col', 'from-profile']);
-  expect([h['x-pm-blank'], h['x-pm-both'], h['x-pm-prof']]).toEqual(['init', 'from-col', 'from-profile']);
+  expect([h['x-tpl-blank'], h['x-tpl-both'], h['x-tpl-prof']]).toEqual(['init', 'from-env', 'from-profile']);
+  expect([h['x-pm-blank'], h['x-pm-both'], h['x-pm-prof']]).toEqual(['init', 'from-env', 'from-profile']);
   expect([h['x-pm-off'], h['x-env-blank'], h['x-env-off']]).toEqual(['undefined', 'init', 'false']);
 });
 

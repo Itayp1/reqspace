@@ -73,3 +73,8 @@ export function resolveDynamicVars(text: string): string {
     }
   });
 }
+
+/** Stored variable scopes, strongest first: Postman's order, with the user's own profile values above the environment.
+ *  Above all of them: iteration data, then script locals (pm.variables.set). */
+export const SCOPE_ORDER = ['profile', 'environment', 'collection', 'global'] as const;
+export type VarScope = typeof SCOPE_ORDER[number];
