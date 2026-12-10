@@ -288,6 +288,26 @@ test.describe('History recording and storage', () => {
     await expect(page.getByTestId('collection-runner-export-btn')).toBeVisible();
     await page.waitForTimeout(500);
     expect(await historyCount(u.ctx, u.wsId)).toBe(before + 2);
+    // UI-HISTORY-NAME: a run records which request each row was.
+    const rows = (await (await u.ctx.get(`/api/workspaces/${u.wsId}/history`)).json()).items;
+    expect(rows.slice(0, 2).map((r: any) => r.requestSnapshot.name).sort()).toEqual(['A', 'B']);
+    expect(rows[0].requestSnapshot.requestId).toBeTruthy();
+  });
+
+  // UI-HISTORY-NAME: rows showed only the path, so requests to the same path could not be told apart.
+  test('[UI-HISTORY-NAME] a named request shows its name above the path and is found by name', async ({ page }) => {
+    const u = await newUser('uihn');
+    for (const [name, path] of [['בדיקת לקוח', 'named'], ['New Request', 'unnamed']]) {
+      await u.ctx.post(`/api/workspaces/${u.wsId}/history`, { data: hist(200, { requestSnapshot: { method: 'GET', url: `http://h.test/${path}`, name, headers: [], body: { mode: 'none' } } }) });
+    }
+    await loginUi(page, u.email);
+    await page.getByTestId('tab-history').click();
+    const named = page.getByTestId('history-item').filter({ hasText: '/named' });
+    await expect(named.getByTestId('history-name')).toHaveText('בדיקת לקוח');
+    await expect(named.getByTestId('history-name')).toHaveAttribute('dir', 'auto');
+    await expect(page.getByTestId('history-item').filter({ hasText: '/unnamed' }).getByTestId('history-name')).toHaveCount(0);
+    await page.getByLabel('Search history').fill('לקוח');
+    await expect(page.getByTestId('history-item')).toHaveCount(1);
   });
 
   test('[UI-P1-3] a request with no response shows a red ERR chip, 4xx amber, 2xx green', async ({ page }) => {

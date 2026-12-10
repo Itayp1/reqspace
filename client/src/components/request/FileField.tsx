@@ -244,7 +244,7 @@ export function BinaryBodyField({ body, headerType, onChange }: {
             {canEdit && <button type="button" title="Remove file" aria-label="Remove file" className={`${iconButton} ml-auto @max-[480px]:hidden`} onClick={() => onChange(undefined)}><X size={14} aria-hidden="true" /></button>}
           </div>
           <SaveLine state={state} fileRef={ref} canEdit={canEdit} testId="body-binary-state" onChoose={choose} />
-          <p data-testid="body-binary-type" className="text-text-muted break-all">{typeLine}</p>
+          <p data-testid="body-binary-type" className="text-text-muted break-words">{typeLine}</p>
           <div className="flex gap-2 @max-[480px]:flex-col">
             {canEdit && <button type="button" className={action} onClick={choose}>Replace</button>}
             {state === 'saved' && <button type="button" className={action} onClick={() => download(ref, ref.filename)}>Download</button>}

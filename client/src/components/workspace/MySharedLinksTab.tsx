@@ -70,7 +70,7 @@ function LinkActions({ l, prefix, onChanged, collectionName }: { l: ShareLinkInf
       {newCode && <span role="status" data-testid={`${prefix}-new-code-value`} className="basis-full w-0 min-w-full whitespace-normal text-xs">New code: <span className="font-mono font-semibold">{newCode}</span> (shown once). The old code no longer works.</span>}
       {unlocked && <span role="status" data-testid={`${prefix}-unlocked-note`} className="basis-full w-0 min-w-full whitespace-normal text-xs">Unlocked. The current code works again; 3 tries.</span>}
       {confirming && (
-        <ConfirmModal title={`Revoke “${l.label || l.collectionName || collectionName || 'this link'}”?`} message={`${l.label ? `The link “${l.label}” for ` : 'The link for '}“${l.collectionName || collectionName || 'this collection'}” (expires ${when(l.expiresAt)}, ending …${l.shortId.slice(-6)}) stops working at once for everyone who has it. Values stored with it are deleted. Forks people already made are not affected. This can't be undone.`} confirmLabel="Revoke link" onConfirm={revoke} onCancel={() => setConfirming(false)} />
+        <ConfirmModal title={`Revoke “${l.label || l.collectionName || collectionName || 'this link'}”?`} message={<>{l.label ? <>The link “<bdi className="font-semibold text-text">{l.label}</bdi>” for </> : 'The link for '}“<bdi className="font-semibold text-text">{l.collectionName || collectionName || 'this collection'}</bdi>” (expires {when(l.expiresAt)}, ending …{l.shortId.slice(-6)}) stops working at once for everyone who has it. Values stored with it are deleted. Forks people already made are not affected. This can't be undone.</>} confirmLabel="Revoke link" onConfirm={revoke} onCancel={() => setConfirming(false)} />
       )}
     </div>
   );

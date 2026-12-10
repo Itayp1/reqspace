@@ -368,7 +368,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
       {secretAsk !== null && (
         <ConfirmModal
           title="Share a secret value?"
-          message={`“${rows[secretAsk]?.key}” looks like a secret. Anyone who opens this link will see its value, until the link is revoked or expires. It is stored encrypted and deleted with the link.`}
+          message={<>“<bdi className="font-semibold text-text">{rows[secretAsk]?.key}</bdi>” looks like a secret. Anyone who opens this link will see its value, until the link is revoked or expires. It is stored encrypted and deleted with the link.</>}
           confirmLabel="Share this value"
           onConfirm={() => { patch(secretAsk, { include: true }); setSecretAsk(null); }}
           onCancel={() => setSecretAsk(null)}

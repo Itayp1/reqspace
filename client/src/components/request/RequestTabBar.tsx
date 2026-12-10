@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useRequestStore, type ActiveRequest } from '../../store/requestStore';
+import { useAuthStore } from '../../store/authStore';
+import { useSaveCloseStore } from '../../hooks/useSaveAndClose';
 import { useSettingsStore, getMaxOpenTabs } from '../../store/settingsStore';
 import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '../../utils/shortcuts';
 import { Plus, X, Settings, Plug, AlertTriangle, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
@@ -90,7 +92,8 @@ export const RequestTabBar: React.FC = () => {
   // On a narrow screen the active tab can sit outside the scrolled strip.
   useEffect(() => {
     if (activeTabId) tabEl(activeTabId)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [activeTabId]);
+    // The arrows appear after the tabs overflow and take width from the strip, so scroll again then.
+  }, [activeTabId, tabs.length, overflow.any]);
 
   // Arrows and fades only when the tabs overflow.
   const updateOverflow = useCallback(() => {
@@ -242,12 +245,25 @@ export const RequestTabBar: React.FC = () => {
     return tabs.map((t, i) => (pred(i, pivot) ? t.tabId : undefined)).filter((id): id is string => !!id);
   };
 
+  // A saved response has nothing to save. An environment's edits live in its editor, so only the shown one can save.
+  const canSaveTab = (tab: ActiveRequest) => {
+    const { activeWorkspace, user } = useAuthStore.getState();
+    if (activeWorkspace && !['editor', 'owner'].includes(activeWorkspace.myRole) && !user?.isSuperAdmin) return false;
+    if (tab.tabType === 'snapshot') return false;
+    if (tab.tabType === 'environment') return tab.tabId === activeTabId && tab.environmentId !== 'profile-variables';
+    return true;
+  };
+
   const closeOne = async (tab: ActiveRequest) => {
     if (tab.isDirty) {
-      const { customConfirm } = await import('../../utils/dialog');
-      if (!(await customConfirm('Unsaved Changes', 'You have unsaved changes. Are you sure you want to close this tab without saving?', 'Close anyway'))) {
-        return false;
+      const { unsavedChoice } = await import('../../utils/dialog');
+      const choice = await unsavedChoice(tab.name, canSaveTab(tab));
+      if (choice === 'save') {
+        // The tab's own editor runs the normal save and closes the tab only if it went through.
+        selectTab(tab.tabId!);
+        useSaveCloseStore.setState({ tabId: tab.tabId! });
       }
+      if (choice !== 'discard') return false;
     }
     closeTab(tab.tabId!);
     return true;
@@ -357,7 +373,7 @@ export const RequestTabBar: React.FC = () => {
                   openMenuFor(tab.tabId!, e.clientX, e.clientY);
                 }}
                 onClick={() => selectTab(tab.tabId!)}
-                className={`group relative flex items-center gap-2 pl-3 pr-1 py-1 text-xs rounded-t border-t-2 transition-colors max-w-[180px] min-w-24 shrink-0 has-[[role=tab]:focus-visible]:ring-2 has-[[role=tab]:focus-visible]:ring-primary ${
+                className={`scroll-mx-8 group relative flex items-center gap-2 pl-3 pr-1 py-1 text-xs rounded-t border-t-2 transition-colors max-w-[180px] min-w-24 shrink-0 has-[[role=tab]:focus-visible]:ring-2 has-[[role=tab]:focus-visible]:ring-primary ${
                   draggedTabId ? 'cursor-grabbing' : 'cursor-grab'
                 } ${draggedTabId === tab.tabId ? 'opacity-40' : ''} ${
                   isActive
@@ -381,7 +397,7 @@ export const RequestTabBar: React.FC = () => {
                       {tabKindLabel(tab)}
                     </span>
                   )}
-                  <span className="truncate flex-1 font-sans">{tab.name}</span>
+                  <span dir="auto" className="truncate flex-1 text-left font-sans">{tab.name}</span>
                   {tab.isConflicted && (
                     <AlertTriangle data-testid="conflict-indicator" aria-label="Conflicted with server version" className="w-3 h-3 text-warning shrink-0"><title>Conflicted with server version</title></AlertTriangle>
                   )}
@@ -550,7 +566,7 @@ function OpenTabsList({ limit, onClose, closeOne }: { limit: number; onClose: ()
             className={`flex items-center gap-2 px-2.5 py-1 cursor-pointer hover:bg-hover ${t.tabId === activeTabId ? 'font-semibold' : ''}`}
           >
             <span className={`text-2xs font-bold w-10 shrink-0 ${tabKindColor(t)}`}>{tabKindLabel(t)}</span>
-            <span className="flex-1 min-w-0 truncate">{t.name}</span>
+            <span dir="auto" className="flex-1 min-w-0 truncate text-left">{t.name}</span>
             {t.isDirty && <span className="shrink-0 inline-flex items-center rounded-md px-1.5 h-[18px] text-2xs font-medium bg-warning-subtle text-warning">Unsaved</span>}
             <button
               type="button"

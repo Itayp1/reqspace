@@ -1,7 +1,8 @@
 import { lazy, Suspense, useState } from 'react';
 import type { EditorProps } from '@monaco-editor/react';
 
-const MONO_FONT = "'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+// 'ReqSpace Hebrew' (index.css) covers the Hebrew range only; everything else comes from the fonts after it.
+const MONO_FONT = "'ReqSpace Hebrew', 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 const MonacoEditor = lazy(() => import('./monacoEditorImpl'));
 
 /** Drop-in for `@monaco-editor/react`'s Editor that code-splits Monaco out of the entry bundle. */

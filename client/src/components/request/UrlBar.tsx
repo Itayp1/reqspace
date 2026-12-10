@@ -18,6 +18,7 @@ import { Save, Play, Code2, Cookie, Activity, ChevronDown, MoreHorizontal, FileC
 import { VariableInput } from '../common/VariableInput';
 import api from '../../api/axios';
 import { IconButton } from '../ui/Button';
+import { useSaveAndClose, closeIfSaved } from '../../hooks/useSaveAndClose';
 import { SaveRequestModal } from './SaveRequestModal';
 import { LoadTestModal } from './LoadTestModal';
 import { CodeGenModal } from './CodeGenModal';
@@ -503,12 +504,16 @@ export function UrlBar() {
     }
   };
 
-  const handleSaveClick = async (isAutoSave = false) => {
-    if (!activeRequest) return;
+  // "Save and close" on a never-saved request: close its tab once the Save dialog saved it.
+  const closeAfterDialog = useRef<string | null>(null);
+
+  /** Resolves true only when the server has the changes. */
+  const handleSaveClick = async (isAutoSave = false): Promise<boolean> => {
+    if (!activeRequest) return false;
     const canSave = !activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || useAuthStore.getState().user?.isSuperAdmin;
     if (!canSave) {
       if (!isAutoSave) setIsViewerForkModalOpen(true);
-      return;
+      return false;
     }
 
     if (activeRequest.collectionId && activeRequest._id) {
@@ -551,7 +556,7 @@ export function UrlBar() {
         } catch (err: any) {
           const remoteReq = err?.response?.status === 409 && err.response.data?.code === 'STALE' ? err.response.data.current : null;
           if (!remoteReq) throw err;
-          if (isAutoSave) { markTabDirty(savingTabId); return; } // Silent abort for auto-save conflict
+          if (isAutoSave) { markTabDirty(savingTabId); return false; } // Silent abort for auto-save conflict
           const who = savedByLabel(remoteReq, useAuthStore.getState().user?.id);
           // Cancel: the tab stays marked and its banner offers the server version later.
           const keepConflict = () => {
@@ -587,10 +592,11 @@ export function UrlBar() {
               keepConflict();
             }
           });
-          return;
+          return false;
         }
         confirmSaved(res.data);
         if (!isAutoSave) useToastStore.getState().addToast('success', 'Request saved');
+        return true;
       } catch (err) {
         if (!isAutoSave) reportSaveFailure(err, savingTabId);
         else markTabDirty(savingTabId);
@@ -598,7 +604,13 @@ export function UrlBar() {
     } else if (!isAutoSave) {
       setIsSaveModalOpen(true);
     }
+    return false;
   };
+
+  useSaveAndClose(activeRequest?.tabId, () => {
+    if (!activeRequest?._id || !activeRequest.collectionId) closeAfterDialog.current = activeRequest?.tabId ?? null;
+    return handleSaveClick();
+  });
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -680,7 +692,7 @@ export function UrlBar() {
             <ol className="flex items-center gap-1.5 min-w-0 text-sm text-text-muted">
               {crumbs.map((c, i) => (
                 <li key={c.id} className="flex items-center gap-1.5 min-w-0">
-                  <button type="button" dir="auto" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-primary">{c.name}</button>
+                  <button type="button" dir="auto" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate text-left max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-primary">{c.name}</button>
                   <span aria-hidden="true">/</span>
                 </li>
               ))}
@@ -889,7 +901,10 @@ export function UrlBar() {
       </div>
 
       {isSaveModalOpen && (
-        <SaveRequestModal onClose={() => setIsSaveModalOpen(false)} />
+        <SaveRequestModal
+          onSaved={() => { if (closeAfterDialog.current) closeIfSaved(closeAfterDialog.current); }}
+          onClose={() => { closeAfterDialog.current = null; setIsSaveModalOpen(false); }}
+        />
       )}
       {missing && (
         <MissingVariablesModal

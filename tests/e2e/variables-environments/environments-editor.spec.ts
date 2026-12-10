@@ -902,3 +902,17 @@ test.describe('environment conflicts across client sessions', () => {
     expect(await stored(page, wsId)).toBe('next');
   });
 });
+
+// UI-ENV-TOOLBAR: Save came last, after the copy-to-workspace controls.
+test('UI-ENV-TOOLBAR: the environment toolbar reads Save, Persist all, Export, then Copy', async ({ page }) => {
+  await scene(page, {}, [envVar('a', '1')]);
+  // A second workspace, so "Copy to workspace" is offered.
+  expect((await page.request.post('/api/workspaces', { data: { name: 'Second' } })).ok()).toBeTruthy();
+  await page.reload();
+  await page.getByTestId('tab-environments').click();
+  await page.getByTestId('env-node-EnvA').click();
+  const ids = ['env-save-btn', 'env-persist-all-btn', 'env-export-btn', 'env-copy-target', 'env-copy-btn'];
+  await expect(page.getByTestId('env-save-btn')).toBeVisible();
+  const order = await page.locator(ids.map((i) => `[data-testid="${i}"]`).join(',')).evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+  expect(order).toEqual(ids);
+});
