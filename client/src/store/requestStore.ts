@@ -366,8 +366,11 @@ export const useRequestStore = create<RequestStore>()(
         // Comments are saved to the server the moment they are posted, so they
         // are not unsaved changes either (and no undo step).
         const isMetaOnly = Object.keys(updates).every(k => k === 'isConflicted' || k === 'updatedAt' || k === 'isDirty' || k === 'comments');
+        // Nor does an update that sets the values the tab already has (UNDO-DEAD-STEP).
+        const cur = state.activeRequest as any;
+        const unchanged = Object.keys(updates).every(k => JSON.stringify((updates as any)[k]) === JSON.stringify(cur[k]));
         const hist = historyMap[state.activeTabId];
-        if (hist && !isMetaOnly) {
+        if (hist && !isMetaOnly && !unchanged) {
           const now = Date.now();
           if (now - hist.lastPush > 500) {
             hist.undo.push({ ...state.activeRequest });
@@ -431,11 +434,18 @@ export const useRequestStore = create<RequestStore>()(
       takeServerVersion: (tabId, fresh) => {
         const st = get();
         const before = st.activeTabId === tabId ? st.activeRequest : st.tabs.find(t => t.tabId === tabId);
+        // The echo of our own save is the text we already have: take only the server metadata, so it adds
+        // no undo step and keeps the existing ones.
+        if (before && fingerprint({ ...before, ...fresh }) === fingerprint(before)) {
+          const meta: Partial<ActiveRequest> = { updatedAt: fresh.updatedAt, isConflicted: fresh.isConflicted, isDirty: fresh.isDirty };
+          st.updateTab(tabId, meta);
+          if (st.activeTabId === tabId) st.updateActiveRequest(meta);
+          return;
+        }
         st.updateTab(tabId, fresh);
         if (st.activeTabId === tabId) st.updateActiveRequest(fresh);
-        // A different version: undo must not bring back text from before it. The echo of our own save is
-        // the text we already have, so its undo steps stay.
-        if (!before || fingerprint({ ...before, ...fresh }) !== fingerprint(before)) get().clearHistory(tabId);
+        // A different version: undo must not bring back text from before it.
+        get().clearHistory(tabId);
       },
 
       closeTab: (tabId) => {

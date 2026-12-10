@@ -131,5 +131,28 @@ describe('requestStore save metadata', () => {
       spy.mockRestore();
     }
   });
+
+  // UNDO-DEAD-STEP: the socket echo of our own save (same text) added an undo step equal to the current text.
+  it('the echo of our own save and an unchanged update add no undo step', () => {
+    let now = 1_000_000;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const s = () => useRequestStore.getState();
+      s().newTab();
+      const tabId = s().activeTabId!;
+      now += 1000; s().updateActiveRequest({ url: '/a' });
+      now += 1000; s().updateActiveRequest({ url: '/a/b' });
+      s().markSaved(true);
+      now += 1000; s().takeServerVersion(tabId, { url: '/a/b', updatedAt: 1767225600000, isConflicted: false, isDirty: false });
+      now += 1000; s().updateActiveRequest({ url: '/a/b' });
+      now += 1000; s().updateActiveRequest({ url: '/a/b/c' });
+      s().undo();
+      expect(s().activeRequest?.url).toBe('/a/b');
+      s().undo();
+      expect(s().activeRequest?.url).toBe('/a');
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 });
