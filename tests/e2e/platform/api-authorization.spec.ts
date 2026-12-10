@@ -262,6 +262,45 @@ test.describe('TEST-4: API Authorization Layer', () => {
       }
     },
     {
+      name: 'List WSDL operations (SOAP-NEW-REQ)',
+      method: 'GET',
+      url: () => `/api/schemas/${schemaIdA}/operations`,
+      body: () => undefined,
+      expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: { url: () => `/api/schemas/${schemaIdB}/operations`, body: () => undefined, expectedStatus: 403 }
+    },
+    {
+      name: 'Create SOAP requests from a WSDL (SOAP-NEW-REQ)',
+      method: 'POST',
+      url: () => `/api/schemas/${schemaIdA}/requests`,
+      body: () => ({ operations: ['P#ping'] }),
+      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 201, owner: 201, superadmin: 201 },
+      massAssignment: { url: () => `/api/schemas/${schemaIdB}/requests`, body: () => ({ operations: ['P#ping'] }), expectedStatus: 403 }
+    },
+    {
+      name: 'Read a sample response (SOAP-SAMPLE)',
+      method: 'GET',
+      url: () => `/api/schemas/${schemaIdA}/sample?operation=P%23ping&message=fault`,
+      body: () => undefined,
+      expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: { url: () => `/api/schemas/${schemaIdB}/sample?operation=P%23ping&message=fault`, body: () => undefined, expectedStatus: 403 }
+    },
+    {
+      name: 'Save a response to a request (SNAPSHOTS)',
+      method: 'POST',
+      url: () => `/api/requests/${requestIdA}/snapshots`,
+      body: () => ({ name: 'snap', request: { method: 'GET', url: 'http://example.com' }, response: { status: 200, statusText: 'OK', headers: {}, body: 'ok', responseTime: 1, size: 2 } }),
+      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 201, owner: 201, superadmin: 201 },
+    },
+    {
+      name: 'List saved responses (SNAPSHOTS)',
+      method: 'GET',
+      url: () => `/api/workspaces/${workspaceIdA}/snapshots`,
+      body: () => undefined,
+      expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: { url: () => `/api/workspaces/${workspaceIdB}/snapshots`, body: () => undefined, expectedStatus: 403 }
+    },
+    {
       name: 'Create Environment',
       method: 'POST',
       url: () => `/api/workspaces/${workspaceIdA}/environments`,

@@ -119,3 +119,65 @@ test('"Validate against WSDL" is in the menu of a WSDL-imported request only, an
   await page.getByTestId('node-Plain').click({ button: 'right' });
   await expect(page.getByTestId('context-menu-validate')).toHaveCount(0);
 });
+
+/** SOAP-NEW-REQ: "New SOAP request…" on a collection (or folder) with a stored WSDL opens the operation picker. */
+test('"New SOAP request…" picks operations of the stored WSDL and creates linked requests @electron', async ({ page }) => {
+  await registerUser(page, 'soapnew');
+  const wsdl = `<?xml version="1.0"?><wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:q" targetNamespace="urn:q" name="Svc">
+  <wsdl:types><xs:schema targetNamespace="urn:q" elementFormDefault="qualified"><xs:element name="Ping"><xs:complexType><xs:sequence><xs:element name="n" type="xs:int"/></xs:sequence></xs:complexType></xs:element><xs:element name="Echo"><xs:complexType><xs:sequence><xs:element name="s" type="xs:string"/></xs:sequence></xs:complexType></xs:element><xs:element name="EchoResponse"><xs:complexType><xs:sequence><xs:element name="s" type="xs:string"/></xs:sequence></xs:complexType></xs:element></xs:schema></wsdl:types>
+  <wsdl:message name="In"><wsdl:part name="parameters" element="q:Ping"/></wsdl:message>
+  <wsdl:message name="EIn"><wsdl:part name="parameters" element="q:Echo"/></wsdl:message>
+  <wsdl:message name="EOut"><wsdl:part name="parameters" element="q:EchoResponse"/></wsdl:message>
+  <wsdl:portType name="PT"><wsdl:operation name="Ping"><wsdl:input message="q:In"/></wsdl:operation><wsdl:operation name="Echo"><wsdl:input message="q:EIn"/><wsdl:output message="q:EOut"/></wsdl:operation></wsdl:portType>
+  <wsdl:binding name="B" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/><wsdl:operation name="Ping"><soap:operation soapAction="urn:q#Ping"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation><wsdl:operation name="Echo"><soap:operation soapAction="urn:q#Echo"/><wsdl:input><soap:body use="literal"/></wsdl:input><wsdl:output><soap:body use="literal"/></wsdl:output></wsdl:operation></wsdl:binding>
+  <wsdl:service name="S"><wsdl:port name="B" binding="q:B"><soap:address location="http://example.test/q"/></wsdl:port></wsdl:service></wsdl:definitions>`;
+  const wsList = await (await page.request.get('/api/workspaces')).json();
+  const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+  const imp = await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files: [{ id: 'f0', name: 's.wsdl', content: wsdl }] } });
+  expect(imp.ok(), await imp.text()).toBeTruthy();
+  await seedCollection(page, 'Plain');
+  await page.reload();
+  await page.getByTestId('node-Svc').click();
+  await page.getByTestId('node-S').click();
+  await page.getByTestId('node-B').click();
+  await page.getByTestId('node-Svc').click({ button: 'right' });
+  await page.getByTestId('context-menu-new-soap-request').click();
+  const picker = page.getByTestId('soap-op-picker');
+  await expect(picker.getByTestId('soap-op-row')).toHaveCount(2);
+  await expect(picker.getByTestId('soap-op-version')).toHaveText('SOAP 1.1');
+  await expect(picker.getByTestId('soap-op-schema')).toHaveCount(0); // one WSDL: no picker for it
+  await expect(picker.locator('[data-op$="#Ping"]')).toContainText('one-way');
+  await expect(picker.locator('[data-op$="#Ping"]')).toContainText('1 in folder');
+  await expect(picker.locator('[data-op$="#Echo"]')).toContainText('out tns:EchoResponse');
+  await expect(picker.getByTestId('soap-op-target')).toHaveValue('auto');
+  await picker.getByTestId('soap-op-search').fill('zzz');
+  await expect(picker.getByTestId('soap-op-empty')).toBeVisible();
+  await picker.getByTestId('soap-op-search').fill('urn:q#Echo');
+  await expect(picker.getByTestId('soap-op-row')).toHaveCount(1);
+  await picker.getByTestId('soap-op-search').fill('');
+  await expect(picker.getByTestId('soap-op-create')).toBeDisabled();
+  await picker.locator('[data-op$="#Ping"] input').check();
+  await expect(picker.getByTestId('soap-op-name')).toHaveValue('Ping (2)');
+  await picker.getByTestId('soap-op-create').click();
+  await expect(picker).toHaveCount(0);
+  await expect(page.getByTestId('node-Ping (2)')).toBeVisible();
+  await expect(page.getByTestId('request-url-input')).toContainText('http://example.test/q');
+  // From a folder: it is the default target; several operations at once go there (keyboard: arrows + Space).
+  await page.getByTestId('node-B').click({ button: 'right' });
+  await page.getByTestId('context-menu-new-soap-request').click();
+  await expect(picker.getByTestId('soap-op-target').locator('option:checked')).toHaveText('S / B');
+  await expect(picker.getByTestId('soap-op-row')).toHaveCount(2);
+  await expect(picker.getByTestId('soap-op-search')).toBeFocused();
+  await picker.getByTestId('soap-op-search').press('ArrowDown');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Space');
+  await expect(picker.getByTestId('soap-op-create')).toHaveText('Create 2 requests');
+  await picker.getByTestId('soap-op-create').click();
+  await expect(page.getByTestId('toast-success').filter({ hasText: 'Created 2 requests' })).toBeVisible();
+  await expect(page.getByTestId('node-Ping (3)')).toBeVisible();
+  await expect(page.getByTestId('node-Echo (2)')).toBeVisible();
+  // A collection without a WSDL has no such item.
+  await page.getByTestId('node-Plain').click({ button: 'right' });
+  await expect(page.getByTestId('context-menu-new-soap-request')).toHaveCount(0);
+});
