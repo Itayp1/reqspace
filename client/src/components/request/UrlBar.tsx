@@ -1,4 +1,5 @@
 import type React from 'react';
+import { withoutFileContent } from '../../utils/historySnapshot';
 import { matchesShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { runValidation, afterResponse } from '../../validation/run';
 import { useSampleStore } from '../../store/sampleStore';
@@ -279,7 +280,7 @@ export function UrlBar() {
       historyRecorded = true;
       const workspaceId = useAuthStore.getState().activeWorkspace?._id;
       if (useSettingsStore.getState().settings.saveHistory === false || !workspaceId || !sentSnapshot) return;
-      api.post(`/workspaces/${workspaceId}/history`, { requestSnapshot: sentSnapshot, testResults: [], ...payload })
+      api.post(`/workspaces/${workspaceId}/history`, { requestSnapshot: withoutFileContent(sentSnapshot), testResults: [], ...payload })
         .then(() => notifyHistoryUpdated())
         .catch(err => console.error('Failed to save history', err));
     };

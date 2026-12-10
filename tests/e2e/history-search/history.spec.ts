@@ -695,3 +695,32 @@ test.describe('K — history', () => {
   });
 });
 });
+
+test('[HISTORY-FILE-413] a send with a 5 MB form-data file is still recorded, with the file name and size only', async ({ page }) => {
+  const srv = http.createServer((req, res) => {
+    const cors = { 'access-control-allow-origin': '*' };
+    req.resume();
+    req.on('end', () => { res.writeHead(200, cors); res.end('ok'); });
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    await seedRequest(page, 'hist413', `http://127.0.0.1:${(srv.address() as any).port}/up`);
+    await page.getByTestId('method-select').selectOption('POST');
+    await page.getByTestId('req-tab-body').click();
+    await page.getByTestId('body-mode-form-data').click();
+    await page.getByTestId('kv-key-0').fill('doc');
+    await page.getByTestId('kv-key-0').locator('xpath=..').locator('select').selectOption('file');
+    await page.locator('input[type=file]').first().setInputFiles({ name: 'big.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(5 * 1024 * 1024, 7) });
+    const saved = page.waitForResponse((r) => r.request().method() === 'POST' && /\/workspaces\/[^/]+\/history$/.test(r.url()));
+    await page.getByTestId('request-send-btn').click();
+    expect((await saved).status()).toBe(201);
+
+    const wsList = await (await page.request.get('/api/workspaces')).json();
+    const ws = (Array.isArray(wsList) ? wsList : wsList.workspaces)[0];
+    const items = (await (await page.request.get(`/api/workspaces/${ws.id ?? ws._id}/history`)).json()).items;
+    expect(items).toHaveLength(1);
+    expect(items[0].requestSnapshot.body.items[0]).toEqual({ type: 'file', key: 'doc', filename: 'big.bin', size: 5 * 1024 * 1024 });
+  } finally {
+    srv.close();
+  }
+});
