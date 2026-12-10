@@ -224,28 +224,29 @@ export function SocketSync() {
       // Check if it affects open tabs
       const requestStore = useRequestStore.getState();
       
-      const tabExists = requestStore.tabs.some(t => t.tabId === updatedRequest._id);
-      if (tabExists) {
-         const tab = requestStore.tabs.find(t => t.tabId === updatedRequest._id);
+      // By request id: a tab saved from "New Request" keeps the random tabId it was opened with.
+      const tab = requestStore.tabs.find(t => t._id === updatedRequest._id);
+      if (tab) {
+         const tabId = tab.tabId!;
          // CONFLICT-SESSION: a version this same client session wrote (another window or tab of it) is never a conflict.
          const me = useAuthStore.getState().user?.id;
          const own = isOwnVersion(updatedRequest, me);
-         if (tab && isNewer(updatedRequest, tab)) {
+         if (isNewer(updatedRequest, tab)) {
            if (!tab.isDirty) {
               // No local edits: take the remote version silently (no conflict, no dialog).
-              requestStore.takeServerVersion(updatedRequest._id, freshFields(updatedRequest));
-              useConflictBanner.getState().drop(updatedRequest._id);
+              requestStore.takeServerVersion(tabId, freshFields(updatedRequest));
+              useConflictBanner.getState().drop(tabId);
            } else if (updatedRequest._wsdlRefresh) {
               // A WSDL refresh changed it under unsaved edits: a banner offers the new version; the body stays as it is.
               const by = own ? 'You'
                 : updatedRequest._wsdlRefresh.byUserId && updatedRequest._wsdlRefresh.byUserId === me ? 'You (in another browser or the desktop app)'
                 : updatedRequest._wsdlRefresh.by || 'Someone';
-              useRefreshBanner.getState().put(updatedRequest._id, { by, request: updatedRequest });
+              useRefreshBanner.getState().put(tabId, { by, request: updatedRequest });
            } else if (!own) {
               // Local edits exist and another user or session saved a newer version: a real conflict.
-              requestStore.updateTab(updatedRequest._id, { isConflicted: true });
-              useConflictBanner.getState().put(updatedRequest._id, { by: savedByLabel(updatedRequest, me), server: updatedRequest });
-              if (requestStore.activeRequest && requestStore.activeRequest._id === updatedRequest._id) {
+              requestStore.updateTab(tabId, { isConflicted: true });
+              useConflictBanner.getState().put(tabId, { by: savedByLabel(updatedRequest, me), server: updatedRequest });
+              if (requestStore.activeRequest?.tabId === tabId) {
                  requestStore.updateActiveRequest({ isConflicted: true });
               }
            }

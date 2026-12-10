@@ -506,6 +506,24 @@ test('[BUG-1] global variables survive a socket reconnect', async ({ page }) => 
   await expect.poll(() => seen.map((r) => r.url)).toEqual(['https://mock.test/x?g=gv']);
 });
 
+// BUG-3: SocketSync looked for a tab by tabId === request id; a tab saved from "New Request" keeps its random tabId.
+test('[BUG-3] a tab saved from New Request receives live updates', async ({ page }) => {
+  await registerUser(page, 'bug3', 'Bug Three');
+  await createCollectionUi(page, 'B3Col');
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('request-url-input').fill('https://mock.test/mine');
+  await page.getByTestId('request-save-btn').click();
+  const created = page.waitForResponse((r) => /\/requests$/.test(r.url()) && r.request().method() === 'POST');
+  await page.getByTestId('save-req-name-input').fill('B3Req');
+  await page.getByTestId('save-req-submit-btn').click();
+  const saved = await (await created).json();
+  await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+
+  // Another session saves it (no client-session header).
+  expect((await page.request.put(`/api/requests/${saved._id}`, { data: { url: 'https://mock.test/theirs' }, headers: { origin: new URL(page.url()).origin } })).ok()).toBeTruthy();
+  await expect(page.getByTestId('request-url-input')).toHaveValue('https://mock.test/theirs');
+});
+
 test.describe("realtime-conflict", () => {
 test.describe('Conflict Resolution', () => {
   test('User B gets overwrite prompt when saving an outdated request', async ({ browser }) => {
