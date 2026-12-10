@@ -322,7 +322,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           const statusCode = res.status;
           const responseBody = res.body || '';
           recordRunnerHistory(
-            { method: reqMethod, url: appliedAuth.url, headers: appliedAuth.headers, body: bodyWithoutFiles(requestBody) },
+            { method: reqMethod, url: appliedAuth.url, name: req.name, requestId: req._id, headers: appliedAuth.headers, body: bodyWithoutFiles(requestBody) },
             { responseBody: (res.size || 0) > 512 * 1024 ? `[Response body not saved to history: ${((res.size || 0) / (1024 * 1024)).toFixed(1)} MB, over the 512 KB limit]` : responseBody, responseStatus: statusCode, responseStatusText: res.statusText || '', responseHeaders: res.headers || {}, responseTime: duration, responseSize: res.size || 0 },
           );
 
@@ -393,7 +393,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             return;
           }
           recordRunnerHistory(
-            { method: req.method || 'GET', url: req.url || '', headers: {}, body: undefined },
+            { method: req.method || 'GET', url: req.url || '', name: req.name, requestId: req._id, headers: {}, body: undefined },
             { responseBody: err.message || '', responseStatus: err.response?.status || 0, responseStatusText: 'Error', responseHeaders: {}, responseTime: Date.now() - startTime, responseSize: 0 },
           );
           setResults(prev => prev.map((item, idx) => {

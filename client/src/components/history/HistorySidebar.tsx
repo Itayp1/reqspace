@@ -191,12 +191,13 @@ export default function HistorySidebar() {
     }
   };
 
-  // Matches URL, method or response status code (e.g. "404").
+  // Matches URL, method, request name or response status code (e.g. "404").
   const filteredHistory = history.filter(item => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return String(item.requestSnapshot?.url ?? '').toLowerCase().includes(q)
       || String(item.requestSnapshot?.method ?? '').toLowerCase().includes(q)
+      || String(item.requestSnapshot?.name ?? '').toLowerCase().includes(q)
       || String(item.responseSnapshot?.status ?? item.statusCode ?? '').includes(q);
   });
 
@@ -279,6 +280,8 @@ export default function HistorySidebar() {
               const newDay = idx === 0 || dayLabel(filteredHistory[idx - 1].createdAt) !== day;
               const { path, host } = splitUrl(item.requestSnapshot.url);
               const status = item.responseSnapshot?.status;
+              // 'New Request' is the store's default for a tab that was never named.
+              const name = item.requestSnapshot.name !== 'New Request' ? item.requestSnapshot.name : '';
               return (
               <Fragment key={item._id}>
               {newDay && <div data-testid="history-day" className="px-3 py-1 text-2xs font-semibold uppercase tracking-wide text-text-muted bg-background border-b border-border sticky top-0">{day}</div>}
@@ -287,13 +290,16 @@ export default function HistorySidebar() {
                 className="relative px-3 py-2 border-b border-border hover:bg-background cursor-pointer group"
                 onClick={() => handleReplay(item)}
               >
-                {/* Line 1: method and path; line 2: status chip, host and relative time. */}
+                {/* Method and name (or path); the path of a named request; then status chip, host and relative time. */}
                 <div className="flex items-center gap-2 min-w-0" title={item.requestSnapshot.url}>
                   <span className={`text-2xs font-bold font-mono shrink-0 ${getMethodColor(item.requestSnapshot.method)}`}>
                     {item.requestSnapshot.method}
                   </span>
-                  <span className="font-mono text-xs text-text truncate">{path}</span>
+                  {name
+                    ? <span data-testid="history-name" dir="auto" className="min-w-0 truncate text-left text-xs text-text">{name}</span>
+                    : <span className="font-mono text-xs text-text truncate">{path}</span>}
                 </div>
+                {name && <div className="mt-0.5 font-mono text-2xs text-text-muted truncate">{path}</div>}
                 <div className="mt-0.5 flex items-center gap-2 min-w-0 text-2xs text-text-muted">
                   <span data-testid="history-status" className={`shrink-0 px-1.5 rounded font-medium ${!status || status >= 500 ? 'bg-danger-subtle text-danger' : status >= 400 ? 'bg-warning-subtle text-warning' : 'bg-background text-get'}`}>{status ? status : 'ERR'}</span>
                   <span className="truncate font-mono">{host}</span>
