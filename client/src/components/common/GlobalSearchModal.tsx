@@ -21,7 +21,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
   const [activeIndex, setActiveIndex] = useState(-1);
   const { collections, openCollectionIds, toggleCollectionOpen } = useCollectionStore();
   const { folders, requests } = useLoadedTree();
-  const { setActiveRequest } = useRequestStore();
+  const setActiveRequest = useRequestStore(s => s.setActiveRequest);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 

@@ -8,6 +8,7 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { customConfirm } from '../../utils/dialog';
 import { SaveRequestModal } from '../request/SaveRequestModal';
 import { useSettingsStore } from '../../store/settingsStore';
+import { useToastStore } from '../../store/toastStore';
 import { subscribeHistoryUpdated } from '../../utils/historySync';
 import { parseUrlParams } from '../../utils/urlParams';
 
@@ -49,8 +50,20 @@ export const requestFromHistory = (item: any) => ({
 });
 
 
+/** The whole entry of a list row (rows carry no headers or bodies); null when it is gone. */
+const loadHistoryEntry = async (row: any): Promise<any> => {
+  try {
+    return (await api.get(`/history/${row._id}`)).data;
+  } catch {
+    useToastStore.getState().addToast('error', 'Could not open this history entry');
+    return null;
+  }
+};
+
 /** Opens a history entry in the active tab, with its saved response shown (sending again replaces it). */
-export const replayHistoryItem = (item: any) => {
+export const replayHistoryItem = async (row: any) => {
+  const item = await loadHistoryEntry(row);
+  if (!item) return;
   // At the tab limit the response is shown once the limit dialog opened the tab.
   useRequestStore.getState().setActiveRequest(requestFromHistory(item), { onOpen: () => {
     const s = useRequestStore.getState();
@@ -88,7 +101,7 @@ function dayLabel(iso: string): string {
 export default function HistorySidebar() {
   const { settings, updateSettings } = useSettingsStore();
   const { activeWorkspace } = useAuthStore();
-  const { setActiveRequest } = useRequestStore();
+  const setActiveRequest = useRequestStore(s => s.setActiveRequest);
   const [history, setHistory] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
@@ -150,9 +163,10 @@ export default function HistorySidebar() {
 
   const handleReplay = (item: any) => replayHistoryItem(item);
 
-  const handleSaveFromHistory = (item: any, e: React.MouseEvent) => {
+  const handleSaveFromHistory = async (row: any, e: React.MouseEvent) => {
     e.stopPropagation();
-    setActiveRequest(requestFromHistory(item), { onOpen: () => setShowSaveModal(true) });
+    const item = await loadHistoryEntry(row);
+    if (item) setActiveRequest(requestFromHistory(item), { onOpen: () => setShowSaveModal(true) });
   };
 
   const handleDelete = async (id: string, e: React.MouseEvent) => {

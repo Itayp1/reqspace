@@ -552,6 +552,8 @@ app.use((req, res, next) => {
   if (/assets[\\/]worker-.*\.js$/.test(req.path)) res.append('Content-Security-Policy', "connect-src 'none'; worker-src 'none'");
   next();
 });
+// Everything under assets/ has the content hash in its name, so it never needs revalidating; index.html and the rest keep the default.
+app.use('/assets', express.static(path.join(clientDistPath, 'assets'), { immutable: true, maxAge: '1y' }));
 app.use(express.static(clientDistPath));
 app.get('*', (_req, res) => {
   res.sendFile(path.join(clientDistPath, 'index.html'));

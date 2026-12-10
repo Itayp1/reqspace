@@ -31,6 +31,9 @@ export interface CollectionItem {
 
 export interface Collection extends CollectionItem {
   variables: any[];
+  /** Sent by the tree: this collection is synced from a source, and why that last failed. */
+  isFork?: boolean;
+  forkSyncError?: string | null;
   workspaceId?: string;
   preRequestScript?: string;
   testScript?: string;
@@ -99,6 +102,7 @@ interface CollectionStore {
 
   // Socket reducers
   applyCollectionUpserted: (collection: Collection) => void;
+  applyForkDetached: (id: string) => void;
   applyCollectionDeleted: (id: string) => void;
   applyFolderUpserted: (folder: Folder) => void;
   applyFolderDeleted: (id: string) => void;
@@ -113,6 +117,13 @@ interface CollectionStore {
 // workspace that is current now.
 let workspaceLoadSeq = 0;
 let loadedWorkspaceId: string | null = null;
+let loadingWorkspaceId: string | null = null;
+// The last server tree put in the store. While the store still holds those very objects, a reload that
+// answers the same ETag has nothing to apply or to write to IndexedDB (every window focus reloads).
+let applied: { etag: string; state: Pick<CollectionStore, 'collections' | 'foldersByCollection' | 'requestsByFolder'> } | null = null;
+
+/** A tree request for this workspace is on the wire (the socket's first connect then has nothing to add). */
+export const isWorkspaceLoading = (workspaceId: string) => loadingWorkspaceId === workspaceId;
 
 const byOrder = (a: CollectionItem, b: CollectionItem) => (a.order || 0) - (b.order || 0);
 
@@ -270,6 +281,9 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       ? { collections: state.collections.map(col => col._id === c._id ? { ...col, ...c } : col) }
       : { collections: [...state.collections, c] };
   }),
+  applyForkDetached: (id) => set((state) => ({
+    collections: state.collections.map(c => (c._id === id ? { ...c, isFork: false, forkSyncError: null } : c)),
+  })),
   applyCollectionDeleted: (id) => set((state) => {
     const nextF = { ...state.foldersByCollection };
     delete nextF[id];
@@ -395,7 +409,9 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     // can leave the Dexie read pending, and awaiting it first would mean the
     // server tree never reaches the store.
     const fetchPromise = api.get(`/workspaces/${workspaceId}/tree`, { params: { full: 1 } });
-    fetchPromise.catch(() => {});
+    loadingWorkspaceId = workspaceId;
+    const settled = () => { if (seq === workspaceLoadSeq) loadingWorkspaceId = null; };
+    fetchPromise.then(settled, settled);
     let serverApplied = false;
     try {
       const { db } = await import('../db');
@@ -427,7 +443,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
             ? buildTree(localCols, localFolders, localReqs)
             : { foldersByCollection: {}, requestsByFolder: {} };
           set({ collections: localCols, ...cached });
-        } else {
+        } else if (!get().collections.length) {
           set({ collections: localCols });
         }
       }).catch(console.error);
@@ -435,10 +451,16 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       const res = await fetchPromise;
       if (seq !== workspaceLoadSeq) return;
       serverApplied = true;
+      const etag: string = res.headers?.etag ?? '';
+      const now = get();
+      if (etag && applied?.etag === etag && now.collections === applied.state.collections
+        && now.foldersByCollection === applied.state.foldersByCollection && now.requestsByFolder === applied.state.requestsByFolder) return;
       const collections: Collection[] = Array.isArray(res.data?.collections) ? res.data.collections : [];
       const folders: Folder[] = Array.isArray(res.data?.folders) ? res.data.folders : [];
       const requests: ApiRequest[] = Array.isArray(res.data?.requests) ? res.data.requests : [];
-      set({ collections, ...buildTree(collections, folders, requests) });
+      const tree = { collections, ...buildTree(collections, folders, requests) };
+      applied = { etag, state: tree };
+      set(tree);
       await syncOpenTabsLocation();
 
       // Detached: a stuck IndexedDB must not keep the server tree from reaching the UI. Started when the browser is

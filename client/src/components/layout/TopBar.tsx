@@ -59,7 +59,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
   const onAdmin = useLocation().pathname.startsWith('/admin'); // workspace tools mean nothing on the admin page
   const { activeWorkspace } = useAuthStore();
   const { environments, activeEnvironmentId, setActiveEnvironmentId, setEnvironments, setGlobalEnvironment, fetchUserProfileVariables, restoreActiveEnvironment } = useEnvironmentStore();
-  const { openEnvironmentTab } = useRequestStore();
+  const openEnvironmentTab = useRequestStore(s => s.openEnvironmentTab);
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'general' | 'shared'>('general');
