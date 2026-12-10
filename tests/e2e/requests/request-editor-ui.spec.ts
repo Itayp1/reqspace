@@ -313,6 +313,17 @@ test.describe('WSDL validate', () => {
     await expect(issues(page)).toHaveCount(1);
   });
 
+  // WSDL-M6: the mismatch stopped there; a body element the schema declares (another operation's) is checked as well.
+  test('a body element of another operation is a mismatch and is still checked against its own declaration', async ({ page }) => {
+    const withPair = WSDL.replace('</xs:schema></wsdl:types>', '<xs:element name="Pair"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/></xs:sequence></xs:complexType></xs:element></xs:schema></wsdl:types>');
+    await open(page, env('    <q:Pair>\n      <q:a>x</q:a>\n    </q:Pair>'), 'GetQuote', [], [{ id: 'f0', name: 'q.wsdl', content: withPair }]);
+    await page.getByTestId('body-validate-btn').click();
+    await expect(page.getByTestId('validation-summary')).toContainText('Not valid · 2 errors', { timeout: 30000 });
+    await expect(issues(page).nth(0)).toHaveAttribute('data-code', 'operation-mismatch');
+    await expect(issues(page).nth(1)).toHaveAttribute('data-code', 'xsd');
+    await expect(issues(page).nth(1)).toContainText('Ln 4');
+  });
+
   test('an error is underlined in the editor, and the underline goes with the first edit while the list dims', async ({ page }) => {
     await open(page, body(`${QTY}\n${SYM}`));
     await page.getByTestId('body-validate-btn').click();

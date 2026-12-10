@@ -99,6 +99,8 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
     issues.push({ severity: 'warning', code: 'schema-unusable', message: `The schema could not be compiled, so the payload was not checked: ${run.schemaError.replace(/^[^:]*:\d+: (?:element \w+: )?Schemas parser error : /, '')}` });
     return done(issues);
   }
-  if (!run.valid) issues.push(...parseLibxmlErrors(run.errors, soap.els));
+  // After an operation mismatch, an element the schema does not declare at all is that same error again.
+  const mismatch = issues.some((i) => i.code === 'operation-mismatch');
+  if (!run.valid) issues.push(...parseLibxmlErrors(run.errors, soap.els).filter((i) => !(mismatch && /No matching global declaration available for the validation root/.test(i.message))));
   return done(issues, { payloadChecked: true });
 }

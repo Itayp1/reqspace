@@ -149,7 +149,7 @@ export function checkSoap(xml: string, op: OperationInfo, headers: { key: string
       message: `Expected ${qname(exp.ns, exp.local)}, found ${p.ns ? found : `${p.local} with no namespace`}`,
       expected: qname(exp.ns, exp.local), found,
     });
-    return { issues, fatal: true, payload, els };
+    // Not fatal: the schema step still checks the element against its own declaration, if it has one.
   }
   // Header warnings: only a header that is present and wrong; a missing one is the sender's business.
   const h = (name: string) => headers.find((x) => x.key.trim().toLowerCase() === name)?.value;

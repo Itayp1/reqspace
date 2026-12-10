@@ -169,9 +169,10 @@ describe('WSDL validate: pure helpers', () => {
     expect(checkSoap(late, op, []).issues[0]).toMatchObject({ code: 'envelope' });
   });
 
-  it('reports the operation element mismatch with expected and found', () => {
+  it('reports the operation element mismatch with expected and found; the payload still goes to the schema step (WSDL-M6)', () => {
     const r = checkSoap(env('<GetQuote/>'), op, []);
-    expect(r.fatal).toBe(true);
+    expect(r.fatal).toBe(false);
+    expect(r.payload).toMatchObject({ local: 'GetQuote', ns: '' });
     expect(r.issues[0]).toMatchObject({ code: 'operation-mismatch', message: 'Expected {urn:quote}GetQuote, found GetQuote with no namespace', expected: '{urn:quote}GetQuote', found: 'GetQuote' });
   });
 
