@@ -206,6 +206,59 @@ test('a request and a folder moved by a teammate appear once, in their new place
 });
 
 
+/** WSDL-REFRESH: a teammate's refresh reaches the other members live; an open tab with unsaved edits is not overwritten. */
+test('a teammate refreshes the WSDL: toast, "Not in WSDL" badge, and a banner instead of overwriting unsaved edits', async ({ page, browser }) => {
+  const ts = Date.now();
+  const op = (name: string, action: string, msg: string) => ({ pt: `<wsdl:operation name="${name}"><wsdl:input message="q:${msg}"/></wsdl:operation>`, b: `<wsdl:operation name="${name}"><soap:operation soapAction="${action}"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation>` });
+  const wsdl = (v2: boolean) => {
+    const ops = [op('GetQuote', v2 ? 'urn:v2/GetQuote' : 'urn:GetQuote', 'QIn'), ...(v2 ? [] : [op('GetLegacy', 'urn:GetLegacy', 'LIn')])];
+    return `<?xml version="1.0"?><wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:rq" targetNamespace="urn:rq" name="LiveSvc">
+  <wsdl:types><xs:schema targetNamespace="urn:rq" elementFormDefault="qualified"><xs:element name="GetQuote"><xs:complexType><xs:sequence><xs:element name="symbol" type="xs:string"/>${v2 ? '<xs:element name="currency" type="xs:string" minOccurs="0"/>' : ''}</xs:sequence></xs:complexType></xs:element><xs:element name="Legacy" type="xs:string"/></xs:schema></wsdl:types>
+  <wsdl:message name="QIn"><wsdl:part name="parameters" element="q:GetQuote"/></wsdl:message><wsdl:message name="LIn"><wsdl:part name="parameters" element="q:Legacy"/></wsdl:message>
+  <wsdl:portType name="PT">${ops.map((x) => x.pt).join('')}</wsdl:portType>
+  <wsdl:binding name="B" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>${ops.map((x) => x.b).join('')}</wsdl:binding>
+  <wsdl:service name="LS"><wsdl:port name="LP" binding="q:B"><soap:address location="http://live.example.test/q"/></wsdl:port></wsdl:service></wsdl:definitions>`;
+  };
+  const emailB = await registerUser(page, 'refresh_observer', 'Observer');
+  const ctxA = await browser.newContext();
+  const pageA = await ctxA.newPage();
+  const emailA = await registerUser(pageA, 'refresh_actor', 'Dana Refresh');
+  await ctxA.close();
+  const a = await apiAs(emailA);
+  const ws = await (await a.post('/api/workspaces', { data: { name: `Refresh WS ${ts}` } })).json();
+  expect((await a.post(`/api/workspaces/${ws._id}/members`, { data: { email: emailB, role: 'editor' } })).status()).toBe(201);
+  const imp = await a.post('/api/import/wsdl', { data: { workspaceId: ws._id, main: 'f0', files: [{ id: 'f0', name: 'l.wsdl', content: wsdl(false) }] } });
+  expect(imp.ok(), await imp.text()).toBeTruthy();
+  const { schemaId } = await imp.json();
+
+  await page.reload();
+  await selectWorkspace(page, ws._id);
+  await treeNode(page, 'LiveSvc').click();
+  await treeNode(page, 'LS').click();
+  await treeNode(page, 'LP').click();
+  const loaded = page.waitForResponse((r) => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'GET');
+  await page.getByTestId('node-GetQuote').click();
+  await loaded;
+  await page.getByTestId('request-url-input').fill('http://live.example.test/local-edit');
+  await page.waitForLoadState('networkidle');
+
+  const p = await (await a.post(`/api/schemas/${schemaId}/refresh/preview`, { data: { main: 'f0', files: [{ id: 'f0', name: 'l.wsdl', content: wsdl(true) }] } })).json();
+  const res = await a.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256, options: { removed: 'mark' } } });
+  expect(res.status(), await res.text()).toBe(200);
+
+  await expect(page.getByTestId('toast-info').filter({ hasText: 'Dana Refresh refreshed the LiveSvc WSDL' })).toBeVisible({ timeout: 15000 });
+  await expect(treeNode(page, 'GetLegacy').getByTestId('request-not-in-wsdl')).toBeVisible();
+  const banner = page.getByTestId('request-refreshed-banner');
+  await expect(banner).toContainText('Dana Refresh');
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://live.example.test/local-edit');
+  await page.getByTestId('request-refreshed-reload').click();
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://live.example.test/q');
+  await page.getByTestId('req-tab-body').click();
+  await expect(page.locator('.monaco-editor').first()).toContainText('currency');
+  await a.dispose();
+});
+
 test.describe('Socket events coverage', () => {
   test('Cover all 13 event families via direct socket connection', async ({ request, baseURL }) => {
     // 1. Login as admin and get cookie

@@ -1851,6 +1851,129 @@ ${body}
       expect((await u.ctx.patch(`/api/schemas/${schemaId}`, { data: { sourceUrl: 'file:///etc/passwd' } })).status()).toBe(400);
       await u.ctx.dispose();
     });
+
+    /** The UI flows: v1 imported for a user signed in on `page`, with GetQuote (2) edited (a value). */
+    async function seedUi(page: Page, prefix: string, sourceUrl?: string) {
+      await registerUser(page, prefix);
+      const wsList = await (await page.request.get('/api/workspaces')).json();
+      const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+      const imp = await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, ...(sourceUrl ? { ...files(refreshWsdl()), sourceUrl } : { main: 'f0', files: [{ id: 'f0', name: 'q.wsdl', content: refreshWsdl() }] }) } });
+      expect(imp.ok(), await imp.text()).toBeTruthy();
+      const { collectionId, schemaId } = await imp.json();
+      const add = await page.request.post(`/api/schemas/${schemaId}/requests`, { data: { operations: ['S/P#GetQuote'], folderId: 'auto' } });
+      const edited = (await add.json()).requests[0];
+      const raw = edited.body.raw.replace(/(<(\w+):symbol>)[^<]*(<!--[^>]*-->)?/, '$1MSFT');
+      expect((await page.request.put(`/api/requests/${edited._id}`, { data: { body: { ...edited.body, raw } } })).ok()).toBeTruthy();
+      const reqs = (await (await page.request.get(`/api/collections/${collectionId}/requests`)).json()) as any[];
+      await page.reload();
+      await page.getByTestId('node-RefreshSvc').click();
+      await page.getByTestId('node-S').click();
+      await page.getByTestId('node-P').click();
+      return { collectionId, schemaId, edited: edited._id as string, plain: reqs.find((r) => r.name === 'GetQuote')._id as string };
+    }
+
+    test('UI: Refresh WSDL… from the collection menu fetches the source URL here, shows the diff and applies it', async ({ page }) => {
+      const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+      const hits: string[] = [];
+      await page.route('https://wsdl-refresh.example.test/**', (route) => {
+        if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+        hits.push(route.request().url());
+        return route.fulfill({ status: 200, contentType: 'text/xml', headers: cors, body: refreshWsdl(V2) });
+      });
+      const ids = await seedUi(page, 'wsdl_refresh_ui', SRC);
+      await page.getByTestId('node-RefreshSvc').click({ button: 'right' });
+      await page.getByTestId('context-menu-refresh-wsdl').click();
+      const dlg = page.getByTestId('wsdl-refresh-dialog');
+      await expect(dlg.getByTestId('wsdl-refresh-mode-url')).toBeChecked();
+      await expect(dlg.getByTestId('wsdl-refresh-url')).toHaveValue(SRC);
+      await expect(dlg.getByTestId('wsdl-refresh-schema'), 'one WSDL: no picker').toHaveCount(0);
+      await dlg.getByTestId('wsdl-refresh-check').click();
+      await expect(dlg.getByTestId('wsdl-refresh-filter-changed')).toContainText('1');
+      expect(hits.some((h) => h.startsWith('https://wsdl-refresh.example.test/svc/q.wsdl')), 'fetched from the browser').toBe(true);
+      await expect(dlg.getByTestId('wsdl-refresh-filter-added')).toContainText('1');
+      await expect(dlg.getByTestId('wsdl-refresh-filter-removed')).toContainText('1');
+      await expect(dlg.getByTestId('wsdl-refresh-filter-same')).toContainText('1');
+      const quote = dlg.locator('[data-testid="wsdl-refresh-op"][data-op="S/P#GetQuote"]');
+      await expect(quote).toHaveAttribute('data-status', 'changed');
+      await expect(quote).toContainText('urn:v2/GetQuote');
+      await expect(dlg.getByTestId('wsdl-refresh-address-change')).toContainText(NEW_ADDR);
+      await expect(dlg.locator(`[data-testid="wsdl-refresh-request"][data-request-id="${ids.plain}"]`).getByTestId('wsdl-refresh-auto')).toBeVisible();
+      const editedRow = dlg.locator(`[data-testid="wsdl-refresh-request"][data-request-id="${ids.edited}"]`);
+      await expect(editedRow.getByTestId('wsdl-refresh-decision-overwrite')).toHaveAttribute('aria-pressed', 'true');
+      await editedRow.getByTestId('wsdl-refresh-show-diff').click();
+      await expect(editedRow).toContainText('MSFT');
+      const opts = dlg.getByTestId('wsdl-refresh-options');
+      await expect(opts.getByTestId('wsdl-refresh-opt-removed')).toHaveValue('delete');
+      await expect(opts).toContainText('cannot be restored');
+      await expect(opts.getByTestId('wsdl-refresh-opt-keep-values')).toBeChecked();
+      await expect(opts.getByTestId('wsdl-refresh-opt-backup')).toBeChecked();
+      const line = dlg.getByTestId('wsdl-refresh-summary-line');
+      await expect(line).toContainText('2 updated');
+      await expect(line).toContainText('1 created');
+      await expect(line).toContainText('1 deleted');
+      await expect(line).toContainText('1 snapshot');
+      // Create new for the edited one: the line follows.
+      await editedRow.getByTestId('wsdl-refresh-decision-new').click();
+      await expect(line).toContainText('1 updated');
+      await expect(line).toContainText('2 created');
+      await editedRow.getByTestId('wsdl-refresh-decision-overwrite').click();
+      await dlg.getByTestId('wsdl-refresh-apply').click();
+      await expect(dlg.getByTestId('wsdl-refresh-result')).toContainText('2 requests updated');
+      await dlg.getByTestId('wsdl-refresh-done').click();
+      await expect(dlg).toHaveCount(0);
+      await expectToast(page, 'success', 'WSDL refreshed');
+      await expect(page.getByTestId('node-Subscribe')).toBeVisible();
+      await expect(page.getByTestId('node-GetLegacy')).toHaveCount(0);
+    });
+
+    test('UI: paste a WSDL from the WSDL tab of the collection; errors change nothing, the same WSDL is up to date; the Body link refreshes too @electron', async ({ page }) => {
+      const ids = await seedUi(page, 'wsdl_refresh_paste');
+      await page.getByTestId('node-RefreshSvc').click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Edit Settings' }).click();
+      await page.getByTestId('group-edit-wsdl-tab').click();
+      const card = page.getByTestId('collection-wsdl-sources').getByTestId('wsdl-source-card');
+      await expect(card).toHaveCount(1);
+      await expect(card.getByTestId('wsdl-source-url')).toContainText('no URL');
+      await expect(card.getByTestId('wsdl-source-refreshed')).toContainText('Never');
+      await card.getByTestId('wsdl-source-refresh').click();
+      const dlg = page.getByTestId('wsdl-refresh-dialog');
+      await dlg.getByTestId('wsdl-refresh-mode-paste').check();
+      await dlg.getByTestId('wsdl-refresh-paste').fill('<wsdl:definitions');
+      await dlg.getByTestId('wsdl-refresh-check').click();
+      await expect(dlg.getByTestId('wsdl-refresh-error')).toContainText('Nothing was changed');
+      await dlg.getByTestId('wsdl-refresh-paste').fill(refreshWsdl());
+      await dlg.getByTestId('wsdl-refresh-check').click();
+      await expect(dlg.getByTestId('wsdl-refresh-up-to-date')).toBeVisible();
+      await dlg.getByRole('button', { name: 'Close', exact: true }).last().click();
+      await expect(dlg).toHaveCount(0);
+      await expect(card.getByTestId('wsdl-source-refreshed')).not.toContainText('Never');
+      await page.getByRole('dialog', { name: /Edit collection/ }).getByRole('button', { name: 'Close' }).click();
+
+      // From the Body tab of the edited request.
+      await page.getByTestId('node-GetQuote (2)').click();
+      await page.getByTestId('req-tab-body').click();
+      await page.getByTestId('body-schema-link').click();
+      await expect(page.getByTestId('body-schema-open-source')).toBeVisible();
+      await page.getByTestId('body-schema-refresh').click();
+      await dlg.getByTestId('wsdl-refresh-mode-paste').check();
+      await dlg.getByTestId('wsdl-refresh-paste').fill(refreshWsdl(V2));
+      await dlg.getByTestId('wsdl-refresh-check').click();
+      await expect(dlg.locator(`[data-testid="wsdl-refresh-request"][data-request-id="${ids.edited}"]`).getByTestId('wsdl-refresh-decision')).toBeVisible();
+      await dlg.getByTestId('wsdl-refresh-opt-removed').selectOption('mark');
+      await expect(dlg.getByTestId('wsdl-refresh-summary-line')).toContainText('1 marked');
+      await dlg.getByTestId('wsdl-refresh-apply').click();
+      await dlg.getByTestId('wsdl-refresh-done').click();
+      // The open tab shows the overwritten body (values kept); the kept GetLegacy request is marked.
+      await expect(page.locator('.monaco-editor').first()).toContainText('currency');
+      await expect(page.locator('.monaco-editor').first()).toContainText('MSFT');
+      await expect(treeNode(page, 'GetLegacy').getByTestId('request-not-in-wsdl')).toBeVisible();
+      await page.getByTestId('node-GetLegacy').click();
+      await page.getByTestId('req-tab-body').click();
+      await expect(page.getByTestId('body-schema-not-in-wsdl')).toBeVisible();
+      await page.getByTestId('body-validate-btn').click();
+      await expect(page.getByTestId('body-validation-chip')).toHaveText('Not checked');
+      await expect(page.getByText('Not checked · operation not in WSDL')).toBeVisible();
+    });
   });
 
   test.describe('SEC10 - WSDL import does not follow external imports', () => {

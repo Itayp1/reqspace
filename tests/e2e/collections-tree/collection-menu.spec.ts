@@ -205,3 +205,35 @@ test('"New SOAP request…" is offered on a WSDL collection that was never expan
   await page.getByTestId('node-Plain').click({ button: 'right' });
   await expect(page.getByTestId('context-menu-new-soap-request')).toHaveCount(0);
 });
+
+/** WSDL-REFRESH: "Refresh WSDL…" sits after "New SOAP request…" on a WSDL collection and its service/port folders. */
+test('"Refresh WSDL…" is in the menu of a WSDL collection and its folders, after "New SOAP request…"', async ({ page }) => {
+  await registerUser(page, 'wsdlrefreshmenu');
+  const wsdl = `<?xml version="1.0"?><wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:q" targetNamespace="urn:q" name="RSvc">
+  <wsdl:types><xs:schema targetNamespace="urn:q" elementFormDefault="qualified"><xs:element name="Ping" type="xs:string"/></xs:schema></wsdl:types>
+  <wsdl:message name="In"><wsdl:part name="parameters" element="q:Ping"/></wsdl:message>
+  <wsdl:portType name="PT"><wsdl:operation name="Ping"><wsdl:input message="q:In"/></wsdl:operation></wsdl:portType>
+  <wsdl:binding name="B" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/><wsdl:operation name="Ping"><soap:operation soapAction="urn:q#Ping"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation></wsdl:binding>
+  <wsdl:service name="RS"><wsdl:port name="RP" binding="q:B"><soap:address location="http://example.test/q"/></wsdl:port></wsdl:service></wsdl:definitions>`;
+  const wsList = await (await page.request.get('/api/workspaces')).json();
+  const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+  expect((await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files: [{ id: 'f0', name: 'r.wsdl', content: wsdl }] } })).ok()).toBeTruthy();
+  await seedCollection(page, 'PlainR');
+  await page.getByTestId('node-RSvc').click();
+  await page.getByTestId('node-RS').click();
+  for (const node of ['RSvc', 'RS', 'RP']) {
+    await page.getByTestId(`node-${node}`).click({ button: 'right' });
+    const items = page.getByRole('menuitem');
+    await expect(page.getByTestId('context-menu-refresh-wsdl')).toBeVisible();
+    const labels = await items.allTextContents();
+    expect(labels.findIndex((l) => l.includes('Refresh WSDL')), node).toBe(labels.findIndex((l) => l.includes('New SOAP request')) + 1);
+    await page.keyboard.press('Escape');
+  }
+  await page.getByTestId('node-RSvc').click({ button: 'right' });
+  await page.getByTestId('context-menu-refresh-wsdl').click();
+  await expect(page.getByTestId('wsdl-refresh-dialog')).toBeVisible();
+  await page.getByTestId('wsdl-refresh-cancel').click();
+  await expect(page.getByTestId('wsdl-refresh-dialog')).toHaveCount(0);
+  await page.getByTestId('node-PlainR').click({ button: 'right' });
+  await expect(page.getByTestId('context-menu-refresh-wsdl')).toHaveCount(0);
+});
