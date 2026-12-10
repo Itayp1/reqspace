@@ -15,6 +15,15 @@ test.describe('Environments Operations', () => {
   // A serial-mode retry re-runs the whole block from the first test, which
   // creates a second, identically-named workspace — select by id instead.
   let workspaceId = '';
+  // A single-test run (`playwright test <file>:<line>`) skips the setup test above: create the workspace here then.
+  async function openWorkspace(page: import('@playwright/test').Page) {
+    if (!workspaceId) {
+      const ws = await (await page.request.post('/api/workspaces', { data: { name: WORKSPACE_NAME } })).json();
+      workspaceId = ws.id ?? ws._id;
+      await page.reload();
+    }
+    await selectWorkspace(page, workspaceId);
+  }
 
   test.beforeEach(async ({ page }) => {
     // Each test gets a fresh browser context — there's no session left over
@@ -36,7 +45,7 @@ test.describe('Environments Operations', () => {
   });
 
   test('Create an environment, add a variable, select and verify', async ({ page }) => {
-    await selectWorkspace(page, workspaceId);
+    await openWorkspace(page);
 
     // Click on Environments tab
     await page.getByTestId('tab-environments').click();
@@ -72,7 +81,7 @@ test.describe('Environments Operations', () => {
   });
 
   test('secret masking, globals-vs-env precedence, export', async ({ page }) => {
-    await selectWorkspace(page, workspaceId);
+    await openWorkspace(page);
 
     await page.getByTestId('tab-environments').click();
 
