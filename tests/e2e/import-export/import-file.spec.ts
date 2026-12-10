@@ -1198,6 +1198,28 @@ ${body}
         const plain = await imported(docWsdl('<xs:schema targetNamespace="urn:t" elementFormDefault="qualified"><xs:element name="Req" type="xs:int"/></xs:schema>'));
         expect(plain.warnings.filter((x) => x.code === 'xsd11')).toEqual([]);
       });
+
+      test('M3 well-known schemas imported by namespace only or by their absolute URL come from built-in copies', async () => {
+        const WSSE = 'http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd';
+        const DS = 'http://www.w3.org/2000/09/xmldsig#';
+        const ENC = 'http://schemas.xmlsoap.org/soap/encoding/';
+        const types = `<xs:schema targetNamespace="urn:t" elementFormDefault="qualified" xmlns:t="urn:t" xmlns:soapenc="${ENC}" xmlns:wsse="${WSSE}" xmlns:ds="${DS}" xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">
+  <xs:import namespace="${ENC}"/>
+  <xs:import namespace="http://www.w3.org/XML/1998/namespace"/>
+  <xs:import namespace="${WSSE}" schemaLocation="${WSSE}"/>
+  <xs:import namespace="${DS}" schemaLocation="http://www.w3.org/TR/2002/REC-xmldsig-core-20020212/xmldsig-core-schema.xsd"/>
+  <xs:import namespace="http://www.w3.org/2005/08/addressing" schemaLocation="https://www.w3.org/2006/03/addressing/ws-addr.xsd"/>
+  <xs:import namespace="http://www.w3.org/2005/05/xmlmime"/>
+  <xs:complexType name="ArrayOfString"><xs:complexContent><xs:restriction base="soapenc:Array"><xs:attribute ref="soapenc:arrayType" wsdl:arrayType="xs:string[]"/></xs:restriction></xs:complexContent></xs:complexType>
+  <xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/><xs:element ref="wsse:Security" minOccurs="0"/><xs:element ref="ds:Signature" minOccurs="0"/><xs:element name="names" type="t:ArrayOfString" minOccurs="0"/></xs:sequence><xs:attribute ref="xml:lang"/></xs:complexType></xs:element>
+</xs:schema>`;
+        for (const base of [B, null]) {
+          const files = at(base, [['main.wsdl', docWsdl(types)]]);
+          const { set } = await imported(files);
+          expect(await lint(set, `<t:Req xmlns:t="urn:t" xml:lang="en"><t:a>1</t:a><wsse:Security xmlns:wsse="${WSSE}"><wsse:UsernameToken><wsse:Username>u</wsse:Username></wsse:UsernameToken></wsse:Security></t:Req>`), String(base)).toEqual([]);
+          expect((await lint(set, `<t:Req xmlns:t="urn:t"><t:a>1</t:a><ds:Signature xmlns:ds="${DS}"><ds:SignatureValue>AA==</ds:SignatureValue></ds:Signature></t:Req>`)).join(), String(base)).toMatch(/SignatureValue': This element is not expected. Expected is \( \{http:\/\/www.w3.org\/2000\/09\/xmldsig#\}SignedInfo/);
+        }
+      });
     });
   });
 

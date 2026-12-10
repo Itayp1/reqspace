@@ -4,6 +4,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import * as soap from 'soap';
+import { WELL_KNOWN_SCHEMAS, wellKnownByNs, wellKnownByUrl } from './wellKnownSchemas';
 
 /**
  * WSDL 1.1 import. The client collects the WSDL and every file it imports (the server never fetches anything),
@@ -148,6 +149,7 @@ class Resolver {
   private byBase = new Map<string, string>();
   constructor(private files: BundleFile[]) {
     for (const f of files) {
+      if (f.id.startsWith('wk-')) continue; // built-ins are the fallback, never ahead of a file in the bundle
       if (f.url) this.byUrl.set(stripFragment(f.url), f.id);
       else this.byBase.set(f.name.toLowerCase(), f.id);
     }
@@ -159,7 +161,10 @@ class Resolver {
     const hit = this.byUrl.get(stripFragment(abs));
     if (hit) return hit;
     // Uploaded files carry no URL: match them by file name.
-    return this.byBase.get(basename(location).toLowerCase()) ?? null;
+    const byName = this.byBase.get(basename(location).toLowerCase());
+    if (byName) return byName;
+    // xml.xsd, soap encoding, WS-Security, xmldsig...: the built-in copy when the bundle does not have the file.
+    return wellKnownByUrl(abs)?.id ?? null;
   }
 }
 
@@ -378,24 +383,41 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   const main = files.find((f) => f.id === mainId) ?? files[0];
   if (!main) throw new WsdlImportError('No WSDL document was provided');
   for (const f of files) if (/<!DOCTYPE/i.test(f.content)) throw new WsdlImportError('DTDs are not allowed in WSDL/XSD');
+  files = [...files, ...WELL_KNOWN_SCHEMAS.map((w) => ({ id: w.id, name: w.name, url: w.urls[0], content: w.content }))];
 
   const resolver = new Resolver(files);
   const parsed = new Map<string, Parsed>();
   const order: string[] = [];
   const missing: string[] = [];
   const queue = [main.id];
-  while (queue.length) {
-    const id = queue.shift()!;
-    if (parsed.has(id)) continue;
-    const f = files.find((x) => x.id === id)!;
-    const p = classify(f);
-    parsed.set(id, p);
-    order.push(id);
-    for (const loc of refsOf(p)) {
-      const target = resolver.resolve(f, loc);
-      if (!target) { if (!missing.includes(loc)) missing.push(loc); continue; }
-      queue.push(target);
+  const walk = () => {
+    while (queue.length) {
+      const id = queue.shift()!;
+      if (parsed.has(id)) continue;
+      const f = files.find((x) => x.id === id)!;
+      const p = classify(f);
+      parsed.set(id, p);
+      order.push(id);
+      for (const loc of refsOf(p)) {
+        const target = resolver.resolve(f, loc);
+        if (!target) { if (!missing.includes(loc)) missing.push(loc); continue; }
+        queue.push(target);
+      }
     }
+  };
+  walk();
+  // A namespace-only xs:import of a well-known namespace no bundled schema provides: add the built-in copy.
+  const tnsOf = (p: Parsed) => (p.kind === 'xsd' ? [attr(p.doc.documentElement, 'targetNamespace')] : allDescendants(p.doc.documentElement, NS.xsd, 'schema').map((x) => attr(x, 'targetNamespace')));
+  for (let again = true; again;) {
+    again = false;
+    const have = new Set(Array.from(parsed.values()).flatMap(tnsOf));
+    for (const p of Array.from(parsed.values())) {
+      for (const el of allDescendants(p.doc.documentElement, NS.xsd, 'import')) {
+        const wk = !attr(el, 'schemaLocation') && wellKnownByNs(attr(el, 'namespace'));
+        if (wk && !have.has(wk.ns) && !parsed.has(wk.id)) { queue.push(wk.id); have.add(wk.ns); again = true; }
+      }
+    }
+    walk();
   }
   if (parsed.get(main.id)!.kind !== 'wsdl') throw new WsdlImportError('The main document is not a WSDL (its root element is <schema>)');
   if (missing.length) throw new WsdlImportError(`Import ${missing[0]} was not included in the upload`, missing);
@@ -742,7 +764,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   const fromUrl = (() => { const u = sanitizeSourceUrl(opts.sourceUrl); return u ? basename(u.split('?')[0]) : ''; })();
   const name = (opts.name?.trim()) || attr(mainDefs, 'name') || firstService || fromUrl || 'WSDL Service';
   const validationJson = JSON.stringify(validation);
-  const storedFiles = reachable.map((p) => ({ id: p.file.id, name: p.file.name, ...(p.file.url ? { url: p.file.url } : {}), content: p.file.content }));
+  const storedFiles = reachable.filter((p) => !p.file.id.startsWith('wk-')).map((p) => ({ id: p.file.id, name: p.file.name, ...(p.file.url ? { url: p.file.url } : {}), content: p.file.content }));
   return {
     name,
     sourceUrl: sanitizeSourceUrl(opts.sourceUrl),
