@@ -213,3 +213,28 @@ describe('credentials on redirect', () => {
     expect(same('https://api.example.com/', 'https://api.example.com:8443/')).toBe(false);
   });
 });
+
+describe('extension service worker start', () => {
+  const start = (levelOfControl: string) => {
+    const vm = require('vm');
+    const path = require('path');
+    const cleared: unknown[] = [];
+    const noop = { addListener() {} };
+    const chrome = {
+      runtime: { onMessage: noop, onInstalled: noop, onStartup: noop },
+      storage: { local: { get: async (d: unknown) => d }, onChanged: noop },
+      scripting: { unregisterContentScripts: async () => {}, registerContentScripts: async () => {} },
+      tabs: { query: async () => [] },
+      declarativeNetRequest: { getSessionRules: async () => [], updateSessionRules: async () => {} },
+      proxy: { settings: { get: async () => ({ levelOfControl }), set: async () => {}, clear: async (a: unknown) => { cleared.push(a); } } },
+    };
+    const file = path.resolve(__dirname, '../../../extension/background.js');
+    vm.runInNewContext(require('fs').readFileSync(file, 'utf8'), { chrome, console, URL });
+    return new Promise<unknown[]>((resolve) => setTimeout(() => resolve(cleared), 20));
+  };
+
+  it('clears a proxy a previous life left behind, and only its own', async () => {
+    expect(await start('controlled_by_this_extension')).toEqual([{ scope: 'regular' }]);
+    expect(await start('controllable_by_this_extension')).toEqual([]);
+  });
+});

@@ -137,7 +137,13 @@ try {
 // Note: while it is active, other browsing in this profile also goes through it.
 let proxyUsers = 0;
 let proxySaved = null; // setting captured before we overrode it
-let proxyChain = Promise.resolve();
+// A worker that was stopped mid-request never ran releaseProxy(), and its saved setting died with it: a proxy
+// this extension still controls at start is left over. Requests wait for this before setting their own.
+let proxyChain = chrome.proxy
+  ? chrome.proxy.settings.get({ incognito: false })
+    .then((s) => (s.levelOfControl === 'controlled_by_this_extension' ? chrome.proxy.settings.clear({ scope: 'regular' }) : undefined))
+    .catch(() => {})
+  : Promise.resolve();
 
 function buildProxyConfig(lp) {
   let u;
