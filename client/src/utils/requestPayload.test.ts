@@ -187,6 +187,13 @@ describe('WSDL validate: pure helpers', () => {
     expect(checkSoap(env(''), { ...op, bodyParts: 1 }, []).issues[0]).toMatchObject({ severity: 'error', code: 'envelope' });
   });
 
+  it('decodes entity and character references in namespace declarations (m3)', () => {
+    const x = '<soap:Envelope xmlns:soap="' + S11 + '"><soap:Body><q:GetQuote xmlns:q="urn:x?a=1&amp;b=&#34;2&#x22;"/></soap:Body></soap:Envelope>';
+    const r = checkSoap(x, { ...op, inputElement: { ns: 'urn:x?a=1&b="2"', local: 'GetQuote' } }, []);
+    expect(r.issues).toEqual([]);
+    expect(buildXsdDocument(x, r.payload!)).toContain('xmlns:q="urn:x?a=1&amp;b=&#34;2&#x22;"');
+  });
+
   it('warns about a SOAPAction or Content-Type that does not fit the port', () => {
     const r = checkSoap(good, op, [{ key: 'SOAPAction', value: '"urn:quote#Other"' }, { key: 'Content-Type', value: 'application/json' }]);
     expect(r.fatal).toBe(false);

@@ -1237,6 +1237,16 @@ ${body}
         }
       });
 
+      test('m3 namespace URIs with & and quotes are escaped in the sample body and the synthesized rpc schema', async () => {
+        const NSX = 'urn:x?a=1&amp;b="2"'.replace(/"/g, '&quot;');
+        const w = dwsdl({ style: 'rpc', bodyNs: NSX, types: `<xs:schema targetNamespace="${NSX}"><xs:simpleType name="Code"><xs:restriction base="xs:string"><xs:enumeration value="A"/></xs:restriction></xs:simpleType></xs:schema>`, parts: `<wsdl:part name="code" xmlns:k="${NSX}" type="k:Code"/>` });
+        const { reqs, set } = await imported(w);
+        const body = payloadOf(reqs[0].body.raw);
+        expect(body).toContain(`="${NSX}"`);
+        expect(await lint(set, body.replace(/\?<!--[^>]*-->/, 'A'))).toEqual([]);
+        expect((await lint(set, body.replace(/\?<!--[^>]*-->/, 'B'))).join()).toMatch(/not an element of the set/);
+      });
+
       test('M3 XSD 1.1 constructs are named in an import warning', async () => {
         const cases: [string, string][] = [
           ['xs:assert', '<xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/></xs:sequence><xs:assert test="a gt 0"/></xs:complexType></xs:element>'],

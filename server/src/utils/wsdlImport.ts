@@ -68,6 +68,8 @@ type El = any;
 
 // ───────────────────────── small DOM helpers ─────────────────────────
 
+const xmlAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
 const PREDEFINED_ENTITIES = new Set(['amp', 'lt', 'gt', 'quot', 'apos']);
 
 /**
@@ -682,7 +684,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
             payload = sb.renderTyped(partInfo[0].name, partInfo[0].typeQ ?? null, partInfo[0].typeAttr, ind);
           }
           // Declare every namespace the payload used on its first start tag so the body is well-formed on its own.
-          const decls = sb.usedNamespaces().map(([p, n]) => ` xmlns:${p}="${n}"`).join('');
+          const decls = sb.usedNamespaces().map(([p, n]) => ` xmlns:${p}="${xmlAttr(n)}"`).join('');
           payload = payload.replace(/^(\s*<[^\s>/]+)/, `$1${decls}`);
           return `<soapenv:Envelope xmlns:soapenv="${envNs}">\n  <soapenv:Header/>\n  <soapenv:Body>${payload ? '\n' + payload : ''}\n  </soapenv:Body>\n</soapenv:Envelope>`;
         };
@@ -724,10 +726,10 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
       ? `<xs:element name="${r.local}" type="${typeRef(r.bare)}"/>`
       : `<xs:element name="${r.local}"><xs:complexType><xs:sequence>${lines.join('')}</xs:sequence></xs:complexType></xs:element>`;
     const nsList = Array.from(nss);
-    const decl = nsList.map((n, i) => ` xmlns:p${i}="${n}"`).join('');
+    const decl = nsList.map((n, i) => ` xmlns:p${i}="${xmlAttr(n)}"`).join('');
     // A schema may not xs:import its own namespace: those components join it through the ns-N wrapper include below.
-    const imports = nsList.filter((n) => n !== r.ns).map((n) => `<xs:import namespace="${n}"/>`).join('');
-    const content = `<?xml version="1.0"?><xs:schema xmlns:xs="${NS.xsd}"${decl}${r.ns ? ` targetNamespace="${r.ns}"` : ''}>${imports}${element}</xs:schema>`;
+    const imports = nsList.filter((n) => n !== r.ns).map((n) => `<xs:import namespace="${xmlAttr(n)}"/>`).join('');
+    const content = `<?xml version="1.0"?><xs:schema xmlns:xs="${NS.xsd}"${decl}${r.ns ? ` targetNamespace="${xmlAttr(r.ns)}"` : ''}>${imports}${element}</xs:schema>`;
     schemaFiles.set(r.name, { content, tns: r.ns, includedOnly: false, alt: !!prim });
     const doc = parseXml(content, r.name);
     rewrite({ name: r.name, from: main, doc });
@@ -735,7 +737,6 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
 
   // ── one namespace spread over several documents: libxml loads only the first document it is asked to import for a
   // namespace, so each such namespace gets a wrapper that includes all of them, and every import of it points there ──
-  const xmlAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const byNs = new Map<string, string[]>();
   for (const [name, s] of schemaFiles) if (!s.includedOnly && !s.alt && s.tns) byNs.set(s.tns, [...(byNs.get(s.tns) ?? []), name]);
   const wrapperOf = new Map<string, string>();

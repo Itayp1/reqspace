@@ -31,6 +31,10 @@ export interface El {
   scope: Record<string, string>;
 }
 
+/** An attribute value as the parser sees it: the five predefined entities and character references decoded. */
+const decodeAttr = (v: string) => (v.includes('&') ? v.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi, (m, hex, dec, name) =>
+  hex ? String.fromCodePoint(parseInt(hex, 16)) : dec ? String.fromCodePoint(Number(dec)) : ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as Record<string, string>)[name.toLowerCase()] ?? m) : v);
+
 /** Start/end positions of every element; assumes well-formed input (callers check that first). */
 export function scanElements(xml: string): El[] {
   const els: El[] = [];
@@ -66,7 +70,7 @@ export function scanElements(xml: string): El[] {
     const selfClose = inner.endsWith('/');
     const name = /^[^\s/>]+/.exec(inner)?.[0] ?? '';
     const attrs: { name: string; value: string }[] = [];
-    for (const m of inner.slice(name.length).matchAll(/([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs.push({ name: m[1], value: m[2] ?? m[3] ?? '' });
+    for (const m of inner.slice(name.length).matchAll(/([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs.push({ name: m[1], value: decodeAttr(m[2] ?? m[3] ?? '') });
     const parent = stack.length ? stack[stack.length - 1] : -1;
     const scope: Record<string, string> = parent >= 0 ? { ...els[parent].scope } : {};
     for (const a of attrs) {
@@ -187,7 +191,7 @@ export function buildXsdDocument(xml: string, payload: PayloadSlice, els: El[] =
   let inject = '';
   for (const [prefix, uri] of Object.entries(el.scope)) {
     const attr = prefix ? `xmlns:${prefix}` : 'xmlns';
-    if (!declared.has(attr) && prefix !== 'xml') inject += ` ${attr}="${uri.replace(/"/g, '&quot;')}"`;
+    if (!declared.has(attr) && prefix !== 'xml') inject += ` ${attr}="${uri.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')}"`;
   }
   const cut = el.start + 1 + el.name.length;
   const text = xml.slice(payload.start, cut) + inject + xml.slice(cut, payload.end);
