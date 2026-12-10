@@ -262,6 +262,31 @@ export class SqlApiSchema extends Model {
   declare updatedAt: Date;
 }
 // -------------------------------------------------
+// REQUEST SNAPSHOTS (a saved request + response under a request; secrets sealed when included)
+// -------------------------------------------------
+export class SqlRequestSnapshot extends Model {
+  declare id: string;
+  declare requestId: string;
+  declare collectionId: string;
+  declare workspaceId: string;
+  declare name: string;
+  declare description: string | null;
+  declare request: string; // JSON (auth and secret header values sealed)
+  declare responseStatus: number;
+  declare responseStatusText: string | null;
+  declare responseHeaders: string; // JSON
+  declare responseBody: string | null;
+  declare responseTime: number;
+  declare responseSize: number;
+  declare bodyTruncated: boolean;
+  declare binary: boolean;
+  declare isSample: boolean;
+  declare secretsIncluded: boolean;
+  declare createdBy: string;
+  declare createdAt: Date;
+  declare updatedAt: Date;
+}
+// -------------------------------------------------
 // WORKSPACE INVITES (pending until the invitee next signs in or registers)
 // -------------------------------------------------
 export class SqlWorkspaceInvite extends Model {
@@ -555,6 +580,28 @@ export function initSqlModels() {
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
   }, { sequelize: sq, tableName: 'api_schemas', timestamps: true,
     indexes: [{ fields: ['collectionId'], name: 'api_schemas_collection_id' }] });
+
+  SqlRequestSnapshot.init({
+    id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
+    requestId: { type: DataTypes.STRING(36), allowNull: false },
+    collectionId: { type: DataTypes.STRING(36), allowNull: false },
+    workspaceId: { type: DataTypes.STRING(36), allowNull: false },
+    name: { type: DataTypes.STRING(120), allowNull: false },
+    description: { type: DataTypes.TEXT, allowNull: true },
+    request: { type: DataTypes.TEXT('long'), allowNull: false, ...secretJsonAttribute('request', 'snapshotRequest') },
+    responseStatus: { type: DataTypes.INTEGER, allowNull: false },
+    responseStatusText: { type: DataTypes.STRING(200), allowNull: true },
+    responseHeaders: { type: DataTypes.TEXT('long'), allowNull: false },
+    responseBody: { type: DataTypes.TEXT('long'), allowNull: true },
+    responseTime: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    responseSize: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    bodyTruncated: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    binary: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    isSample: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    secretsIncluded: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    createdBy: { type: DataTypes.STRING(36), allowNull: false },
+  }, { sequelize: sq, tableName: 'request_snapshots', timestamps: true,
+    indexes: [{ fields: ['requestId'], name: 'request_snapshots_request_id' }, { fields: ['collectionId'], name: 'request_snapshots_collection_id' }, { fields: ['workspaceId'], name: 'request_snapshots_workspace_id' }] });
 
   SqlFpError.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },

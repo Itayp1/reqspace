@@ -16,6 +16,7 @@ import {
   SqlForkItemHash,
   SqlWorkspace,
   SqlWorkspaceMember,
+  SqlRequestSnapshot,
 } from '../db/sql-models';
 import { logAudit, withDbLock, SHARE_PURGE_LOCK_ID } from './AuditLogRepository';
 
@@ -71,6 +72,8 @@ export const CascadeRepository = {
   async deleteFolderTree(folderId: string): Promise<string[]> {
     const ids = await folderSubtreeIds(folderId);
     if (!ids.length) return [];
+    const reqIds = (await SqlRequest.findAll({ where: { folderId: { [Op.in]: ids } }, attributes: ['id'], raw: true }) as Array<{ id: string }>).map(r => r.id);
+    if (reqIds.length) await SqlRequestSnapshot.destroy({ where: { requestId: { [Op.in]: reqIds } } });
     await SqlRequest.destroy({ where: { folderId: { [Op.in]: ids } } });
     await SqlFolder.destroy({ where: { id: { [Op.in]: ids } } });
     return ids;
@@ -78,6 +81,7 @@ export const CascadeRepository = {
 
   /** Removes a collection with its folders, requests, share links and fork bookkeeping. */
   async deleteCollectionTree(collectionId: string): Promise<void> {
+    await SqlRequestSnapshot.destroy({ where: { collectionId } });
     await SqlRequest.destroy({ where: { collectionId } });
     await SqlFolder.destroy({ where: { collectionId } });
     await SqlSharedLink.destroy({ where: { collectionId } });
@@ -115,6 +119,7 @@ export const CascadeRepository = {
     const collections = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id'], raw: true, transaction }) as Array<{ id: string }>;
     const collectionIds = collections.map(c => c.id);
     if (collectionIds.length) {
+      await SqlRequestSnapshot.destroy({ where: { collectionId: { [Op.in]: collectionIds } }, transaction });
       await SqlRequest.destroy({ where: { collectionId: { [Op.in]: collectionIds } }, transaction });
       await SqlFolder.destroy({ where: { collectionId: { [Op.in]: collectionIds } }, transaction });
       await SqlApiSchema.destroy({ where: { collectionId: { [Op.in]: collectionIds } }, transaction });

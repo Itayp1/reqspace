@@ -1,4 +1,4 @@
-import { SqlRequest } from '../db/sql-models';
+import { SqlRequest, SqlRequestSnapshot } from '../db/sql-models';
 import { v4 as uuidv4 } from 'uuid';
 import { openRowSecrets } from '../utils/fieldSecrets';
 import { escapeLike, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
@@ -142,18 +142,25 @@ export const RequestRepository = {
     if (data.body !== undefined) patch.body = JSON.stringify(data.body);
     if (data.settings !== undefined) patch.settings = JSON.stringify(data.settings);
     if (data.comments !== undefined) patch.comments = JSON.stringify(data.comments);
-    await SqlRequest.update(patch, { where: { id }, silent: opts?.silent }); return this.findById(id);
+    await SqlRequest.update(patch, { where: { id }, silent: opts?.silent });
+    // Snapshots follow their request to another collection.
+    if (data.collectionId !== undefined) await SqlRequestSnapshot.update({ collectionId: data.collectionId }, { where: { requestId: id } });
+    return this.findById(id);
   },
 
   async delete(id: string): Promise<void> {
+    await SqlRequestSnapshot.destroy({ where: { requestId: id } });
     await SqlRequest.destroy({ where: { id } });
   },
 
   async deleteByCollection(collectionId: string): Promise<void> {
+    await SqlRequestSnapshot.destroy({ where: { collectionId } });
     await SqlRequest.destroy({ where: { collectionId } });
   },
 
   async deleteByFolder(folderId: string): Promise<void> {
+    const ids = (await SqlRequest.findAll({ where: { folderId }, attributes: ['id'], raw: true }) as Array<{ id: string }>).map(r => r.id);
+    if (ids.length) await SqlRequestSnapshot.destroy({ where: { requestId: ids } });
     await SqlRequest.destroy({ where: { folderId } });
   },
 
