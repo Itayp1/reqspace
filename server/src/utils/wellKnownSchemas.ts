@@ -185,7 +185,14 @@ const DSIG = `${head(DS_NS, ` xmlns:ds="${DS_NS}" elementFormDefault="qualified"
   <xs:complexType name="RSAKeyValueType"><xs:sequence><xs:element name="Modulus" type="ds:CryptoBinary"/><xs:element name="Exponent" type="ds:CryptoBinary"/></xs:sequence></xs:complexType>
 </xs:schema>`;
 
+// ASMX DataSets (<s:element ref="s:schema"/><s:any/>) reference the XSD namespace's own `schema` element: a stub with
+// skip-wildcard content stands in for it (its content is an inline schema, never checked).
+const XSD_STUB = `${head(XS)}
+  <xs:element name="schema"><xs:complexType mixed="true"><xs:sequence><xs:any processContents="skip" minOccurs="0" maxOccurs="unbounded"/></xs:sequence><xs:anyAttribute processContents="skip"/></xs:complexType></xs:element>
+</xs:schema>`;
+
 export const WELL_KNOWN_SCHEMAS: WellKnownSchema[] = [
+  { id: 'wk-xsd', name: 'XMLSchema.xsd', ns: XS, urls: [], content: XSD_STUB },
   { id: 'wk-soap-encoding', name: 'soap-encoding.xsd', ns: ENC_NS, urls: [ENC_NS], content: SOAP_ENC },
   { id: 'wk-xml', name: 'xml.xsd', ns: XML_NS, urls: ['http://www.w3.org/2001/xml.xsd', 'http://www.w3.org/2009/01/xml.xsd', 'http://www.w3.org/XML/1998/namespace'], content: XML },
   { id: 'wk-xmlmime', name: 'xmlmime.xsd', ns: MIME_NS, urls: [MIME_NS, 'http://www.w3.org/2005/05/xmlmime.xsd'], content: XMLMIME },

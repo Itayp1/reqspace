@@ -158,6 +158,13 @@ function allDescendants(el: El, ns: string, local: string): El[] {
   return Array.from(el.getElementsByTagNameNS(ns, local) as ArrayLike<El>);
 }
 
+/** An element ref to {XMLSchema}schema (an ASMX DataSet): needs the built-in stub of the XSD namespace. */
+const refsXsdSchema = (root: El): boolean => allDescendants(root, NS.xsd, 'element').some((e) => {
+  if (!attr(e, 'ref')) return false;
+  const q = resolveQName(e, attr(e, 'ref'));
+  return q.ns === NS.xsd && q.local === 'schema';
+});
+
 /** XSD 1.1 constructs in a schema document (libxml validates XSD 1.0 only), named for the import warning. */
 function xsd11Constructs(root: El): string[] {
   const found = new Set<string>();
@@ -580,6 +587,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         const wk = !attr(el, 'schemaLocation') && wellKnownByNs(attr(el, 'namespace'));
         if (wk && !have.has(wk.ns) && !parsed.has(wk.id)) { queue.push(wk.id); have.add(wk.ns); again = true; }
       }
+      if (!have.has(NS.xsd) && refsXsdSchema(p.doc.documentElement)) { queue.push(wellKnownByNs(NS.xsd)!.id); have.add(NS.xsd); again = true; }
     }
     walk();
   }
@@ -717,6 +725,14 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
     }
     if (changed) schemaFiles.get(fx.name)!.content = new XMLSerializer().serializeToString(fx.doc);
   };
+  // A schema that refs {XMLSchema}schema imports that namespace (rewrite() then points it at the stub).
+  for (const fx of fixups) {
+    const r = fx.doc.documentElement;
+    if (attr(r, 'targetNamespace') === NS.xsd || !refsXsdSchema(r) || allDescendants(r, NS.xsd, 'import').some((i) => attr(i, 'namespace') === NS.xsd)) continue;
+    const imp = fx.doc.createElementNS(NS.xsd, r.prefix ? `${r.prefix}:import` : 'import');
+    imp.setAttribute('namespace', NS.xsd);
+    r.insertBefore(imp, r.firstChild);
+  }
   for (const fx of fixups) rewrite(fx);
 
   // ── services → ports → operations ──

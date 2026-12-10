@@ -1447,6 +1447,28 @@ ${body}
           expect((await lint(as(intKey), '<r:Add xmlns:r="urn:r"><s>x</s><d>2026-12-10</d></r:Add>')).join(), `${named}`).toMatch(/not expected/);
         }
       });
+
+      test('N2 an ASMX DataSet (<s:element ref="s:schema"/><s:any/>) no longer makes the schema set uncompilable', async () => {
+        const asmx = `<?xml version="1.0" encoding="utf-8"?>
+<wsdl:definitions xmlns:s="${XSN}" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:tns="http://tempuri.org/" targetNamespace="http://tempuri.org/" xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">
+  <wsdl:types><s:schema elementFormDefault="qualified" targetNamespace="http://tempuri.org/">
+    <s:element name="GetOrders"><s:complexType><s:sequence><s:element name="customerId" type="s:int"/></s:sequence></s:complexType></s:element>
+    <s:element name="SaveOrders"><s:complexType><s:sequence><s:element minOccurs="0" name="ds"><s:complexType><s:sequence><s:element ref="s:schema"/><s:any/></s:sequence></s:complexType></s:element></s:sequence></s:complexType></s:element>
+  </s:schema></wsdl:types>
+  <wsdl:message name="GetIn"><wsdl:part name="parameters" element="tns:GetOrders"/></wsdl:message>
+  <wsdl:message name="SaveIn"><wsdl:part name="parameters" element="tns:SaveOrders"/></wsdl:message>
+  <wsdl:portType name="OrdersSoap"><wsdl:operation name="GetOrders"><wsdl:input message="tns:GetIn"/></wsdl:operation><wsdl:operation name="SaveOrders"><wsdl:input message="tns:SaveIn"/></wsdl:operation></wsdl:portType>
+  <wsdl:binding name="OrdersSoap" type="tns:OrdersSoap"><soap:binding transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="GetOrders"><soap:operation soapAction="http://tempuri.org/GetOrders" style="document"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation>
+    <wsdl:operation name="SaveOrders"><soap:operation soapAction="http://tempuri.org/SaveOrders" style="document"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation></wsdl:binding>
+  <wsdl:service name="Orders"><wsdl:port name="OrdersSoap" binding="tns:OrdersSoap"><soap:address location="http://asmx.test/Orders.asmx"/></wsdl:port></wsdl:service>
+</wsdl:definitions>`;
+        const { set } = await imported(asmx);
+        expect(await lint(set, '<GetOrders xmlns="http://tempuri.org/"><customerId>1</customerId></GetOrders>')).toEqual([]);
+        expect((await lint(set, '<GetOrders xmlns="http://tempuri.org/"><customerId>abc</customerId></GetOrders>')).join()).toMatch(/'abc' is not a valid value/);
+        const ds = `<SaveOrders xmlns="http://tempuri.org/"><ds><xs:schema xmlns:xs="${XSN}" id="NewDataSet"><xs:element name="x"/></xs:schema><other xmlns="">1</other></ds></SaveOrders>`;
+        expect((await lint(set, ds)).join()).not.toMatch(/did not compile|schema'/);
+      });
     });
   });
 
