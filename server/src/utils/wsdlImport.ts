@@ -120,7 +120,6 @@ function kids(el: El, ns?: string, local?: string): El[] {
 }
 const kid = (el: El, ns: string, local: string): El | undefined => kids(el, ns, local)[0];
 const attr = (el: El, name: string): string => (el && el.hasAttribute && el.hasAttribute(name) ? el.getAttribute(name) : '');
-const localOf = (qname: string): string => (qname.includes(':') ? qname.slice(qname.indexOf(':') + 1) : qname);
 
 /** {namespace, local} of a QName attribute value, resolved with the namespaces in scope at `el`. */
 function resolveQName(el: El, qname: string): { ns: string; local: string } {
@@ -504,12 +503,22 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   const services: El[] = [];
   for (const w of wsdls) {
     const r = w.doc.documentElement;
-    for (const m of kids(r, NS.wsdl, 'message')) if (!messages.has(attr(m, 'name'))) messages.set(attr(m, 'name'), m);
-    for (const m of kids(r, NS.wsdl, 'portType')) if (!portTypes.has(attr(m, 'name'))) portTypes.set(attr(m, 'name'), m);
-    for (const m of kids(r, NS.wsdl, 'binding')) if (!bindings.has(attr(m, 'name'))) bindings.set(attr(m, 'name'), m);
+    // Keyed by QName {definitions@targetNamespace}name: two imported WSDLs may both have a message "In".
+    const tns = attr(r, 'targetNamespace');
+    for (const [map, tag] of [[messages, 'message'], [portTypes, 'portType'], [bindings, 'binding']] as const) {
+      for (const m of kids(r, NS.wsdl, tag)) { const k = `{${tns}}${attr(m, 'name')}`; if (!map.has(k)) map.set(k, m); }
+    }
     services.push(...kids(r, NS.wsdl, 'service'));
   }
   const mainDefs = parsed.get(main.id)!.doc.documentElement;
+  /** The component a QName attribute of `el` names; by local name alone only when the QName matches nothing (lenient). */
+  const lookup = (map: Map<string, El>, el: El, qname: string): El | undefined => {
+    const q = resolveQName(el, qname);
+    const hit = map.get(`{${q.ns}}${q.local}`);
+    if (hit) return hit;
+    for (const [k, v] of map) if (k.slice(k.indexOf('}') + 1) === q.local) return v;
+    return undefined;
+  };
 
   // ── schema files: inline <types> schemas, plus every bundled xsd, under flat virtual names ──
   // `alt`: an rpc wrapper whose QName another operation already declares with other parts; used by that operation's own root only.
@@ -592,7 +601,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
     plannedServices.push(ps);
     for (const port of kids(svc, NS.wsdl, 'port')) {
       const portName = attr(port, 'name');
-      const binding = bindings.get(localOf(attr(port, 'binding')));
+      const binding = lookup(bindings, port, attr(port, 'binding'));
       const soapBinding = binding && (kid(binding, NS.soap11, 'binding') ?? kid(binding, NS.soap12, 'binding'));
       if (!binding || !soapBinding) {
         const httpish = binding && kid(binding, NS.http, 'binding');
@@ -603,7 +612,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
       const sns = soapVersion === '1.2' ? NS.soap12 : NS.soap11;
       const address = kid(port, sns, 'address');
       const url = (address && attr(address, 'location')) || sanitizeSourceUrl(opts.sourceUrl)?.split('?')[0] || '';
-      const pt = portTypes.get(localOf(attr(binding, 'type')));
+      const pt = lookup(portTypes, binding, attr(binding, 'type'));
       const pp: PlannedPort = { name: portName, requests: [] };
       ps.ports.push(pp);
       for (const bop of kids(binding, NS.wsdl, 'operation')) {
@@ -616,13 +625,13 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         const { use, namespace, parts: partsAttr } = sbody ? bodyNs(sbody) : { use: 'literal', namespace: '', parts: '' };
         const ptOp = pt && kids(pt, NS.wsdl, 'operation').find((o) => attr(o, 'name') === opName);
         const inMsgEl = ptOp && kid(ptOp, NS.wsdl, 'input');
-        const msg = inMsgEl ? messages.get(localOf(attr(inMsgEl, 'message'))) : undefined;
+        const msg = inMsgEl ? lookup(messages, inMsgEl, attr(inMsgEl, 'message')) : undefined;
         let parts = msg ? kids(msg, NS.wsdl, 'part') : [];
         if (partsAttr) { const want = partsAttr.split(/\s+/); parts = parts.filter((p) => want.includes(attr(p, 'name'))); }
         else if (bin) {
           // Without parts=, the body is every part not bound to a soap:header of this same message.
           const inHeader = [...kids(bin, NS.soap11, 'header'), ...kids(bin, NS.soap12, 'header')]
-            .filter((h) => messages.get(localOf(attr(h, 'message'))) === msg).map((h) => attr(h, 'part'));
+            .filter((h) => lookup(messages, h, attr(h, 'message')) === msg).map((h) => attr(h, 'part'));
           parts = parts.filter((p) => !inHeader.includes(attr(p, 'name')));
         }
         // Port names are unique per service only, and an overloaded operation repeats its name.

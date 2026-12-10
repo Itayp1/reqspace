@@ -1213,6 +1213,22 @@ ${body}
         expect(Object.values(rpc.set.operations)[0]).toMatchObject({ bodyParts: 1, inputElement: { ns: 'urn:r', local: 'Submit' } });
       });
 
+      test('M8 messages, portTypes and bindings are resolved by QName, not local name (two WSDLs, same local names)', async () => {
+        const defs = (tns: string, el: string, svc: string, extra = '') => `<?xml version="1.0"?>
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="${XSN}" xmlns:x="${tns}" xmlns:t="urn:t" targetNamespace="${tns}">
+  ${extra}
+  <wsdl:message name="In"><wsdl:part name="p" element="t:${el}"/></wsdl:message>
+  <wsdl:portType name="PT"><wsdl:operation name="Op"><wsdl:input message="x:In"/></wsdl:operation></wsdl:portType>
+  <wsdl:binding name="B" type="x:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="Op"><soap:operation soapAction="${el}"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation></wsdl:binding>
+  <wsdl:service name="${svc}"><wsdl:port name="P" binding="x:B"><soap:address location="http://h.test/${svc}"/></wsdl:port></wsdl:service>
+</wsdl:definitions>`;
+        const main = defs('urn:main', 'ReqA', 'SA', `<wsdl:import namespace="urn:other" location="other.wsdl"/><wsdl:types><xs:schema targetNamespace="urn:t" elementFormDefault="qualified"><xs:element name="ReqA" type="xs:int"/><xs:element name="ReqB" type="xs:string"/></xs:schema></wsdl:types>`);
+        const { set } = await imported(at(B, [['main.wsdl', main], ['other.wsdl', defs('urn:other', 'ReqB', 'SB')]]));
+        expect(set.operations['SA/P#Op']).toMatchObject({ soapAction: 'ReqA', inputElement: { ns: 'urn:t', local: 'ReqA' } });
+        expect(set.operations['SB/P#Op']).toMatchObject({ soapAction: 'ReqB', inputElement: { ns: 'urn:t', local: 'ReqB' } });
+      });
+
       test('M3 XSD 1.1 constructs are named in an import warning', async () => {
         const cases: [string, string][] = [
           ['xs:assert', '<xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/></xs:sequence><xs:assert test="a gt 0"/></xs:complexType></xs:element>'],
