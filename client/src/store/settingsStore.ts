@@ -7,7 +7,6 @@ import { useToastStore } from './toastStore';
 export interface GlobalSettings {
   followRedirects: boolean;
   verifySsl: boolean;
-  sendNoCacheHeader: boolean;
   encodeUrl: boolean;
   timeout: number; // ms, 0 = no timeout
   proxyEnabled: boolean;
@@ -18,7 +17,6 @@ export interface GlobalSettings {
   proxyPassword?: string;
   saveHistory: boolean;
   sendCookies?: boolean; // auto-attach cookies from the Cookie Jar (default false)
-  clientCertPath?: string;
   shortcuts: {
     search: string;
     save: string;
@@ -87,7 +85,6 @@ export const useSettingsStore = create<SettingsStore>()(
       settings: {
         followRedirects: true,
         verifySsl: false,
-        sendNoCacheHeader: false,
         encodeUrl: true,
         timeout: 0,
         proxyEnabled: false,

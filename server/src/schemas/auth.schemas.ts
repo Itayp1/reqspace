@@ -55,7 +55,7 @@ export const googleAuthSchema = oauthCodeSchema;
 export const updateSettingsSchema = z.object({
   followRedirects: z.boolean().optional(),
   verifySsl: z.boolean().optional(),
-  sendNoCacheHeader: z.boolean().optional(),
+  sendNoCacheHeader: z.boolean().optional(), // unused: still accepted so older clients can save
   encodeUrl: z.boolean().optional(),
   timeout: z.number().int().min(0).max(3600000).optional(),
   proxyEnabled: z.boolean().optional(),

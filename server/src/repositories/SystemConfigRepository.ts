@@ -42,6 +42,7 @@ export interface ISystemConfigRecord {
     url: string;
     username?: string;
     password?: string;
+    /** No UI (PUT /admin/config). Lets the admin SMTP test reach private hosts; requests sent from the app never pass through the server. */
     allowPrivateTargets?: boolean;
   };
   server: IServerSettings;

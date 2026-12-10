@@ -16,7 +16,8 @@ Standing principles. The concrete work they imply is in [`TODO.md`](TODO.md).
 4. **Proxying is not the central server's job.** Long-term, proxy requests are executed by external
    proxies or from the client station, not by the shared Reqspace server.
 5. **SSRF to private networks is a feature, not a bug** — local network development is the point of an
-   API client. It stays gated behind an explicit admin setting (`proxy.allowPrivateTargets`).
+   API client, and requests go from the user's machine. What the server itself opens (the admin SMTP test) reaches private
+   hosts only with the admin setting `proxy.allowPrivateTargets`.
 6. **SQL is first-class.** All DB access goes through repositories.
 7. **The database is a test-matrix axis.** Anything that touches persistence is expected to run against
    every supported backend.
