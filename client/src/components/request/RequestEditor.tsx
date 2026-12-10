@@ -256,9 +256,9 @@ export function RequestEditor() {
           const rs = activeRequest.settings || {};
           const set = (patch: Record<string, unknown>) => updateActiveRequest({ settings: { ...rs, ...patch } as any });
           const clear = (key: string) => { const next: any = { ...rs }; delete next[key]; updateActiveRequest({ settings: next }); };
-          const boolRow = (key: 'followRedirects' | 'verifySsl' | 'encodeUrl', label: string) => {
+          const boolRow = (key: 'followRedirects' | 'verifySsl' | 'encodeUrl' | 'validateResponse', label: string) => {
             const value = (rs as any)[key];
-            const global = (globalSettings as any)[key];
+            const global = key === 'validateResponse' ? globalSettings.validateResponses === true : (globalSettings as any)[key];
             return (
               <div className="flex items-center gap-3 text-sm">
                 <label htmlFor={`req-setting-${key}`} className="w-56 text-text">{label}</label>
@@ -283,6 +283,7 @@ export function RequestEditor() {
               {boolRow('followRedirects', 'Follow redirects')}
               {boolRow('verifySsl', 'Verify SSL certificates')}
               {boolRow('encodeUrl', 'Encode URL automatically')}
+              {rs.schema && boolRow('validateResponse', 'Validate responses against the WSDL')}
               <div className="flex items-center gap-3 text-sm">
                 <label htmlFor="req-setting-timeout" className="w-56 text-text">Request timeout (ms, 0 = none)</label>
                 <input

@@ -5,7 +5,7 @@ export const SOAP11_NS = 'http://schemas.xmlsoap.org/soap/envelope/';
 export const SOAP12_NS = 'http://www.w3.org/2003/05/soap-envelope';
 
 export type Severity = 'error' | 'warning' | 'info';
-export type IssueCode = 'not-well-formed' | 'envelope' | 'operation-mismatch' | 'xsd' | 'header' | 'unresolved-variable' | 'encoded-binding' | 'schema-missing' | 'schema-unusable' | 'not-validatable';
+export type IssueCode = 'not-well-formed' | 'envelope' | 'operation-mismatch' | 'xsd' | 'header' | 'unresolved-variable' | 'encoded-binding' | 'schema-missing' | 'schema-unusable' | 'not-validatable' | 'fault' | 'undeclared-fault' | 'not-xml' | 'one-way';
 
 export interface ValidationIssue {
   severity: Severity;
@@ -113,17 +113,18 @@ export interface PayloadSlice { index: number; start: number; startEnd: number; 
 const qname = (ns: string, local: string) => (ns ? `{${ns}}${local}` : local);
 
 /** Envelope shape, operation match and header warnings. `fatal` = the payload must not be validated. */
-export function checkSoap(xml: string, op: OperationInfo, headers: { key: string; value: string }[]): { issues: ValidationIssue[]; fatal: boolean; payload?: PayloadSlice; els: El[] } {
+/** Envelope / Header / Body shape of a SOAP message (request or response). `body`: index of the Body element. */
+export function checkEnvelope(xml: string, op: { soapVersion: '1.1' | '1.2' }): { issues: ValidationIssue[]; fatal: boolean; els: El[]; body: number } {
   const els = scanElements(xml);
   const issues: ValidationIssue[] = [];
   const at = (e: El) => ({ line: e.line, column: e.col, path: pathOf(els, els.indexOf(e)) });
   const fail = (message: string, e: El, extra: Partial<ValidationIssue> = {}) => {
     issues.push({ severity: 'error', code: 'envelope', message, ...at(e), ...extra });
-    return { issues, fatal: true, els };
+    return { issues, fatal: true, els, body: -1 };
   };
   const want = op.soapVersion === '1.2' ? SOAP12_NS : SOAP11_NS;
   const root = els[0];
-  if (!root) return { issues: [{ severity: 'error', code: 'envelope', message: 'The body has no XML element: a SOAP Envelope is required' }], fatal: true, els };
+  if (!root) return { issues: [{ severity: 'error', code: 'envelope', message: 'The body has no XML element: a SOAP Envelope is required' }], fatal: true, els, body: -1 };
   if (root.local !== 'Envelope') return fail(`The root element must be Envelope, found ${root.name}`, root, { token: root.name });
   if (root.ns !== want) {
     return fail(`Envelope is in ${root.ns ? `namespace ${root.ns}` : 'no namespace'}; a SOAP ${op.soapVersion} port needs ${want}`, root, { expected: want, found: root.ns || 'no namespace' });
@@ -160,6 +161,19 @@ export function checkSoap(xml: string, op: OperationInfo, headers: { key: string
   }
   if (body < 0) return fail('Envelope has no Body', root);
   if (strayText(body)) return fail('Body contains text outside its element', els[body]);
+  return { issues, fatal: false, els, body };
+}
+
+export function checkSoap(xml: string, op: OperationInfo, headers: { key: string; value: string }[]): { issues: ValidationIssue[]; fatal: boolean; payload?: PayloadSlice; els: El[] } {
+  const env = checkEnvelope(xml, op);
+  const { els, issues, body } = env;
+  if (env.fatal) return { issues, fatal: true, els };
+  const at = (e: El) => ({ line: e.line, column: e.col, path: pathOf(els, els.indexOf(e)) });
+  const fail = (message: string, e: El, extra: Partial<ValidationIssue> = {}) => {
+    issues.push({ severity: 'error', code: 'envelope', message, ...at(e), ...extra });
+    return { issues, fatal: true, els };
+  };
+  const kids = (idx: number) => els.map((e, k) => (e.parent === idx ? k : -1)).filter((k) => k >= 0);
   const inBody = kids(body);
   const notValidatable = (message: string) => { issues.push({ severity: 'info', code: 'not-validatable', message }); return { issues, fatal: true, els }; };
   if (op.bodyParts != null && op.bodyParts > 1) {
@@ -208,6 +222,109 @@ export function checkSoap(xml: string, op: OperationInfo, headers: { key: string
     }
   }
   return { issues, fatal: false, payload, els };
+}
+
+export interface QNameInfo { ns: string; local: string }
+
+/** What the response check needs of an operation (validation set format 2). */
+export interface ResponseOperationInfo {
+  soapVersion: '1.1' | '1.2';
+  name?: string;
+  outputElement?: QNameInfo | null;
+  outputBodyParts?: number | null;
+  outputUse?: 'literal' | 'encoded';
+  outputBare?: boolean;
+  oneWay?: boolean;
+  faults?: { name: string; element: QNameInfo | null }[];
+}
+
+export interface ResponseCheck {
+  issues: ValidationIssue[];
+  fatal: boolean;
+  els: El[];
+  payload?: PayloadSlice;
+  /** Set when the Body holds a soap:Fault: the declared fault its detail matched (null: none or no detail). */
+  fault?: { name: string | null };
+}
+
+/**
+ * A SOAP response against its operation: envelope version, Content-Type, one Body child, the output element, or a
+ * Fault (1.1 faultcode/faultstring, 1.2 Code/Reason) whose detail is matched against the declared faults.
+ */
+export function checkSoapResponse(xml: string, op: ResponseOperationInfo, status: number, contentType: string): ResponseCheck {
+  const issues: ValidationIssue[] = [];
+  const opName = op.name ?? 'this operation';
+  const ct = contentType.trim();
+  if (ct && op.soapVersion === '1.1' && !/text\/xml/i.test(ct)) issues.push({ severity: 'warning', code: 'header', where: 'Headers', message: 'Content-Type should be text/xml for a SOAP 1.1 response', expected: 'text/xml', found: ct });
+  if (ct && op.soapVersion === '1.2' && !/application\/soap\+xml/i.test(ct)) issues.push({ severity: 'warning', code: 'header', where: 'Headers', message: 'Content-Type should be application/soap+xml for a SOAP 1.2 response', expected: 'application/soap+xml', found: ct });
+  const out = op.outputElement ? qname(op.outputElement.ns, op.outputElement.local) : '';
+  if (!xml.trim()) {
+    if (op.oneWay) issues.push({ severity: 'info', code: 'one-way', message: `${opName} is one-way: an empty response${status === 202 ? ' with 202 Accepted' : ` (HTTP ${status})`} is what the WSDL expects` });
+    else if (op.outputElement) issues.push({ severity: 'error', code: 'envelope', message: `The response is empty, but the WSDL defines an output (${out})`, expected: out });
+    return { issues, fatal: true, els: [] };
+  }
+  const env = checkEnvelope(xml, op);
+  const { els, body } = env;
+  issues.push(...env.issues);
+  if (env.fatal) return { issues, fatal: true, els };
+  const envNs = op.soapVersion === '1.2' ? SOAP12_NS : SOAP11_NS;
+  const at = (k: number) => ({ line: els[k].line, column: els[k].col, path: pathOf(els, k), token: els[k].name });
+  const kids = (idx: number) => els.map((e, k) => (e.parent === idx ? k : -1)).filter((k) => k >= 0);
+  const inBody = kids(body);
+  const slice = (k: number): PayloadSlice => ({ index: k, start: els[k].start, startEnd: els[k].startEnd, end: els[k].end, startLine: els[k].line, local: els[k].local, ns: els[k].ns });
+
+  if (inBody.length === 1 && els[inBody[0]].ns === envNs && els[inBody[0]].local === 'Fault') {
+    const f = inBody[0];
+    const fk = kids(f);
+    const child = (ns: string, local: string) => fk.find((k) => els[k].ns === ns && els[k].local === local);
+    const missing = (what: string) => issues.push({ severity: 'error', code: 'fault', message: `The SOAP ${op.soapVersion} Fault has no ${what}`, ...at(f), expected: what });
+    let detail: number | undefined;
+    if (op.soapVersion === '1.1') {
+      if (child('', 'faultcode') === undefined) missing('faultcode');
+      if (child('', 'faultstring') === undefined) missing('faultstring');
+      detail = child('', 'detail');
+    } else {
+      const code = child(envNs, 'Code'), reason = child(envNs, 'Reason');
+      if (code === undefined || !kids(code).some((k) => els[k].ns === envNs && els[k].local === 'Value')) missing('Code/Value');
+      if (reason === undefined || !kids(reason).some((k) => els[k].ns === envNs && els[k].local === 'Text')) missing('Reason/Text');
+      detail = child(envNs, 'Detail');
+    }
+    if (status >= 200 && status < 300) issues.push({ severity: 'warning', code: 'fault', message: `A SOAP Fault came with HTTP ${status}: a server should answer a Fault with an error status (500)`, ...at(f), expected: '500', found: String(status) });
+    const d = detail === undefined ? undefined : kids(detail)[0];
+    if (d === undefined) return { issues, fatal: true, els, fault: { name: null } };
+    const declared = (op.faults ?? []).find((x) => x.element && x.element.ns === els[d].ns && x.element.local === els[d].local);
+    if (!declared) {
+      const names = (op.faults ?? []).map((x) => x.name).join(', ');
+      issues.push({ severity: 'warning', code: 'undeclared-fault', message: `Detail element ${qname(els[d].ns, els[d].local)} is not a declared fault of ${opName}, so the detail was not validated`, ...at(d), ...(names ? { expected: names } : {}), found: els[d].local });
+      return { issues, fatal: true, els, fault: { name: null } };
+    }
+    return { issues, fatal: false, els, payload: slice(d), fault: { name: declared.name } };
+  }
+
+  if (status >= 500) issues.push({ severity: 'info', code: 'envelope', message: `HTTP ${status} without a SOAP Fault in the Body` });
+  const notValidatable = (message: string) => { issues.push({ severity: 'info', code: 'not-validatable', message }); return { issues, fatal: true, els }; };
+  if (op.oneWay) {
+    if (inBody.length) issues.push({ severity: 'warning', code: 'one-way', message: `${opName} is one-way (the WSDL defines no output), but the response Body has ${els[inBody[0]].name}`, ...at(inBody[0]) });
+    else issues.push({ severity: 'info', code: 'one-way', message: `${opName} is one-way: the WSDL defines no output to check` });
+    return { issues, fatal: true, els };
+  }
+  if (op.outputBodyParts != null && op.outputBodyParts > 1) return notValidatable(`The output of ${opName} has ${op.outputBodyParts} body parts (not WS-I compliant): it cannot be validated against the schema. The envelope was checked.`);
+  if (op.outputBodyParts === 0) {
+    if (inBody.length) { issues.push({ severity: 'error', code: 'envelope', message: `The output of ${opName} has no body parts, so the Body must be empty; found ${els[inBody[0]].name}`, ...at(inBody[0]) }); }
+    return { issues, fatal: true, els };
+  }
+  if (inBody.length !== 1) {
+    issues.push({ severity: 'error', code: 'envelope', message: inBody.length === 0 ? `Body is empty: it must contain ${out || 'the output element'}` : `Body must contain exactly one element, found ${inBody.length}`, ...(inBody.length ? at(inBody[1]) : { line: els[body].line, column: els[body].col }), ...(out ? { expected: out } : {}) });
+    return { issues, fatal: true, els };
+  }
+  const p = inBody[0];
+  const exp = op.outputElement;
+  if (op.outputBare && exp && (exp.ns !== els[p].ns || exp.local !== els[p].local)) return notValidatable(`The output part of ${opName} is given by a type, not an element; this Body is not in the <${exp.local}> form the schema check uses, so the payload was not validated.`);
+  if (exp && (exp.ns !== els[p].ns || exp.local !== els[p].local)) {
+    const found = els[p].ns ? qname(els[p].ns, els[p].local) : els[p].local;
+    issues.push({ severity: 'error', code: 'operation-mismatch', ...at(p), message: `Expected ${out}, found ${els[p].ns ? found : `${els[p].local} with no namespace`}`, expected: out, found });
+  }
+  return { issues, fatal: false, els, payload: slice(p) };
 }
 
 /** The document for the XSD validator: the payload element alone, on its original line, with every in-scope prefix declared. */
@@ -366,4 +483,57 @@ export function unresolvedVarIssues(text: string, envName?: string): ValidationI
     });
   }
   return out;
+}
+
+/** The Pretty view of an XML body (the response viewer shows this). */
+export const formatXml = (xml: string) => {
+  let formatted = '';
+  let pad = 0;
+  const s = xml.replace(/(>)\s*(<)(\/*)/g, '$1\n$2$3');
+  s.split('\n').forEach(node => {
+    let indent = 0;
+    if (node.match(/^\s*<\//)) {
+      pad -= 2;
+    } else if (
+      node.match(/^\s*<[^\/]/) &&
+      !node.match(/\/>\s*$/) &&
+      !node.match(/<\/[^>]+>\s*$/) &&
+      !node.match(/^<\?/) &&
+      !node.match(/^<!/)
+    ) {
+      indent = 2;
+    }
+    formatted += ' '.repeat(Math.max(0, pad)) + node.trim() + '\n';
+    pad += indent;
+  });
+  return formatted.trim();
+};
+
+/** Elements, attributes and non-blank text of an XML document in order; null when it does not parse. */
+export function xmlTextSignature(xml: string): string | null {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  if (doc.querySelector('parsererror')) return null;
+  const out: string[] = [];
+  const walk = (n: Node) => {
+    for (let c = n.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType === 1) {
+        const e = c as Element;
+        out.push('<' + e.nodeName);
+        for (const a of Array.from(e.attributes)) out.push('@' + a.name + '=' + a.value);
+        walk(c);
+        out.push('>');
+      } else if ((c.nodeType === 3 || c.nodeType === 4) && (c.nodeValue ?? '').trim()) out.push('#' + c.nodeValue);
+    }
+  };
+  walk(doc);
+  return out.join('\u0000');
+}
+
+/**
+ * Whether issues found in the Pretty view can be shown there: only when formatting changed no text content (a value
+ * spread over lines, or text with leading/trailing blanks next to a tag, would be validated differently).
+ */
+export function prettyKeepsText(raw: string, pretty: string): boolean {
+  const a = xmlTextSignature(raw);
+  return a !== null && a === xmlTextSignature(pretty);
 }

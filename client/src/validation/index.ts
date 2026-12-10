@@ -1,5 +1,5 @@
 import api from '../api/axios';
-import { blankPrologDoctype, buildXsdDocument, checkSoap, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, type OperationInfo, type ValidationIssue } from './soap';
+import { blankPrologDoctype, buildXsdDocument, checkSoap, checkSoapResponse, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, type OperationInfo, type ResponseOperationInfo, type ValidationIssue } from './soap';
 
 export type { ValidationIssue } from './soap';
 
@@ -7,7 +7,7 @@ export interface ValidationSet {
   root: string;
   files: Record<string, string>;
   /** Keyed `service/port#operation`; sets stored before 1.10.20 use `port#operation`. */
-  operations: Record<string, OperationInfo & { style: 'document' | 'rpc'; root?: string }>;
+  operations: Record<string, OperationInfo & ResponseOperationInfo & { style: 'document' | 'rpc'; root?: string; outputRoot?: string; service?: string; port?: string; address?: string }>;
 }
 
 export interface ValidationResult {
@@ -48,6 +48,82 @@ export async function getValidationSet(id: string): Promise<ValidationSet | null
   return set;
 }
 
+/** An operation by its key; an old `port#operation` key (before 1.10.20) also finds `service/port#operation`. */
+export function findOperation(set: ValidationSet, key: string): ValidationSet['operations'][string] | undefined {
+  return set.operations[key] ?? Object.entries(set.operations).find(([k]) => k.endsWith(`/${key}`))?.[1];
+}
+
+export interface ResponseValidationResult extends ValidationResult {
+  /** The Body was a soap:Fault: the declared fault its detail matched (null: none matched / no detail). */
+  fault?: { name: string | null };
+  /** The response is not XML (HTML error page, JSON, binary): nothing was checked. */
+  notChecked?: boolean;
+  /** The element the payload was checked against (output or fault detail), for the summary. */
+  against?: string;
+}
+
+/** The response of a WSDL-linked request against the operation's output and faults. */
+export async function validateResponse(input: { body: string; status: number; contentType: string; isBase64?: boolean; schema: { id: string; operation: string } }): Promise<ResponseValidationResult> {
+  const t0 = performance.now();
+  const [svcPort, operation] = input.schema.operation.split('#');
+  const schemaName = svcPort.slice(svcPort.indexOf('/') + 1);
+  const done = (issues: ValidationIssue[], extra: Partial<ResponseValidationResult> = {}): ResponseValidationResult => ({
+    valid: !issues.some((i) => i.severity === 'error'), engine: 'xsd', schemaName, operation,
+    durationMs: Math.max(1, Math.round(performance.now() - t0)), issues, payloadChecked: false, ...extra,
+  });
+  const ct = input.contentType || '';
+  const text0 = input.isBase64 ? '' : input.body ?? '';
+  const looksXml = /^\s*(<\?xml|<[A-Za-z_])/.test(text0);
+  if (input.isBase64 || /html/i.test(ct) || (text0.trim() && !looksXml)) {
+    return done([{ severity: 'info', code: 'not-xml', message: `The response is ${ct.split(';')[0] || 'not XML'}, not a SOAP envelope. Validation runs on XML responses only.` }], { notChecked: true });
+  }
+  const set = await getValidationSet(input.schema.id);
+  const op = set && findOperation(set, input.schema.operation);
+  if (!set || !op) {
+    return done([{ severity: 'error', code: 'schema-missing', message: set ? `Operation ${operation} is not in the stored WSDL any more` : 'The WSDL this request was imported from is no longer stored with the collection' }], { schemaMissing: true, fatal: true });
+  }
+  if (!('outputElement' in op) && !op.oneWay) {
+    return done([{ severity: 'info', code: 'not-validatable', message: 'This WSDL was stored before responses could be checked; import it again to validate responses.' }], { notChecked: true });
+  }
+  const issues: ValidationIssue[] = [];
+  let text = text0;
+  const blanked = blankPrologDoctype(text);
+  if (blanked !== null) {
+    text = blanked;
+    issues.push({ severity: 'warning', code: 'envelope', message: 'The DOCTYPE declaration was ignored: entities are never expanded' });
+  }
+  if (text.trim()) {
+    const bad = new DOMParser().parseFromString(text, 'application/xml').querySelector('parsererror');
+    if (bad) {
+      const p = parseXmlParserError(bad.textContent || '');
+      return done([{ severity: 'error', code: 'not-well-formed', message: `The response is not well-formed XML: ${p.message}`, line: p.line, column: p.column }], { fatal: true });
+    }
+  }
+  const check = checkSoapResponse(text, { ...op, name: op.name ?? operation }, input.status, ct);
+  issues.push(...check.issues);
+  const extra: Partial<ResponseValidationResult> = check.fault ? { fault: check.fault } : {};
+  if (check.fatal || !check.payload) return done(issues, { ...extra, fatal: check.fatal });
+  const isFault = !!check.fault;
+  const against = isFault ? check.payload.local : op.outputElement?.local;
+  if (!isFault && op.outputUse === 'encoded') {
+    issues.push({ severity: 'info', code: 'encoded-binding', message: `The output of ${operation} uses SOAP encoding (use="encoded"), which has no XML Schema for the payload. The envelope and Body were checked.` });
+    return done(issues, { ...extra, against });
+  }
+  const { runXsd } = await import('./xsdWorker');
+  const run = await runXsd({ root: (isFault ? undefined : op.outputRoot) ?? set.root, files: set.files }, 'payload.xml', buildXsdDocument(text, check.payload, check.els));
+  if (run.parseError) {
+    issues.push({ severity: 'error', code: 'not-well-formed', message: `The payload is not well-formed XML: ${run.parseError.message}`, line: run.parseError.line });
+    return done(issues, { ...extra, against });
+  }
+  if (run.schemaError) {
+    issues.push({ severity: 'warning', code: 'schema-unusable', message: `The schema could not be compiled, so the payload was not checked: ${run.schemaError.replace(/^[^:]*:\d+: (?:element \w+: )?Schemas parser error : /, '')}` });
+    return done(issues, { ...extra, against });
+  }
+  const mismatch = issues.some((i) => i.code === 'operation-mismatch');
+  if (!run.valid) issues.push(...parseLibxmlErrors(run.errors, check.els, text).filter((i) => !(mismatch && /No matching global declaration available for the validation root/.test(i.message))));
+  return done(issues, { ...extra, against, payloadChecked: true });
+}
+
 export async function validateRequest(input: ValidateInput): Promise<ValidationResult> {
   const t0 = performance.now();
   const [svcPort, operation] = input.schema.operation.split('#');
@@ -78,7 +154,7 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
   }
 
   const set = await getValidationSet(input.schema.id);
-  const op = set?.operations[input.schema.operation] ?? set?.operations[`${schemaName}#${operation}`];
+  const op = set ? findOperation(set, input.schema.operation) ?? set.operations[`${schemaName}#${operation}`] : undefined;
   if (!set || !op) {
     return done([{ severity: 'error', code: 'schema-missing', message: set ? `Operation ${operation} is not in the stored WSDL any more` : 'The WSDL this request was imported from is no longer stored with the collection' }], { schemaMissing: true, fatal: true });
   }

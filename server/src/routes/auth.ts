@@ -518,7 +518,7 @@ for (const provider of OAUTH_PROVIDERS) {
 const ALLOWED_SETTINGS_KEYS = [
   'followRedirects', 'verifySsl', 'sendNoCacheHeader', 'encodeUrl', 'timeout',
   'proxyEnabled', 'proxyUrl', 'noProxy', 'proxyAuthEnabled', 'proxyUsername', 'proxyPassword',
-  'saveHistory', 'sendCookies', 'shortcuts', 'collectionSort', 'pinnedCollections',
+  'saveHistory', 'sendCookies', 'shortcuts', 'collectionSort', 'pinnedCollections', 'validateResponses',
 ];
 
 router.put('/settings', validate(schemas.updateSettingsSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {

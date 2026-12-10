@@ -13,16 +13,19 @@ const SEV = {
   info: { Icon: Info, cls: 'text-info', word: 'Note' },
 } as const;
 
-function Head({ Icon, cls, title, meta, spin, onClose }: { Icon: typeof CircleX; cls: string; title: string; meta?: string; spin?: boolean; onClose: () => void }) {
-  const sc = formatShortcut(useSettingsStore((s) => s.settings.shortcuts?.validate) || DEFAULT_SHORTCUTS.validate);
+interface PanelCtx { onRerun: () => void; shortcut: 'validate' | 'validateResponse'; extra?: React.ReactNode }
+
+function Head({ Icon, cls, title, meta, spin, onClose, ctx }: { Icon: typeof CircleX; cls: string; title: string; meta?: string; spin?: boolean; onClose: () => void; ctx: PanelCtx }) {
+  const sc = formatShortcut(useSettingsStore((s) => s.settings.shortcuts?.[ctx.shortcut]) || DEFAULT_SHORTCUTS[ctx.shortcut]);
   return (
     <div className="flex items-center gap-2 pl-2.5 pr-1.5 py-1.5 border-b border-border bg-surface rounded-t-md">
       <span data-testid="validation-summary" tabIndex={-1} className={`flex items-center gap-1.5 text-[13px] font-semibold outline-offset-2 ${cls}`}>
         <Icon size={16} aria-hidden="true" className={spin ? 'animate-spin' : ''} /><span className="text-text">{title}</span>
       </span>
       {meta && <span className="text-xs text-text-muted truncate min-w-0">{meta}</span>}
-      <span className="ml-auto flex gap-0.5">
-        <button type="button" data-testid="validation-rerun" aria-label="Validate again" title={`Validate again (${sc})`} onClick={() => runValidation('button')}
+      <span className="ml-auto flex gap-0.5 items-center">
+        {ctx.extra}
+        <button type="button" data-testid="validation-rerun" aria-label="Validate again" title={`Validate again (${sc})`} onClick={ctx.onRerun}
           className="w-7 h-7 inline-flex items-center justify-center rounded text-text-muted hover:bg-hover hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><RotateCw size={14} aria-hidden="true" /></button>
         <button type="button" data-testid="validation-close" aria-label="Close validation results" title="Close" onClick={onClose}
           className="w-7 h-7 inline-flex items-center justify-center rounded text-text-muted hover:bg-hover hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X size={14} aria-hidden="true" /></button>
@@ -31,30 +34,38 @@ function Head({ Icon, cls, title, meta, spin, onClose }: { Icon: typeof CircleX;
   );
 }
 
-/** Docked strip under the body editor with the result of "Validate against WSDL". */
-export function ValidationPanel({ tabId, currentBody }: { tabId: string; currentBody: string }) {
+/**
+ * Docked strip with the result of "Validate against WSDL": under the body editor (request), or under the response
+ * body (kind="response": its own rerun, jump and an extra control in the header).
+ */
+export function ValidationPanel({ tabId, currentBody, kind = 'request', onRerun, onJump, headerExtra }: {
+  tabId: string; currentBody: string; kind?: 'request' | 'response';
+  onRerun?: () => void; onJump?: (it: ValidationIssue) => void; headerExtra?: React.ReactNode;
+}) {
   const t = useValidationStore((s) => s.byTab[tabId]);
-  const close = () => { useValidationStore.getState().set(tabId, { open: false }); document.querySelector<HTMLElement>('[data-testid="body-validate-btn"]')?.focus(); };
+  const isResp = kind === 'response';
+  const ctx: PanelCtx = { onRerun: onRerun ?? (() => runValidation('button')), shortcut: isResp ? 'validateResponse' : 'validate', extra: headerExtra };
+  const close = () => { useValidationStore.getState().set(tabId, { open: false }); document.querySelector<HTMLElement>(`[data-testid="${isResp ? 'response-validate-btn' : 'body-validate-btn'}"]`)?.focus(); };
   if (!t || !t.open) return null;
   const r = t.result;
   const wsdlMeta = r ? `${r.schemaName} · ${r.operation}` : '';
   const shell = (children: React.ReactNode) => (
-    <section data-testid="validation-panel" role="region" aria-label="Validation results" className="mt-3 border border-border rounded-md bg-background flex flex-col max-h-[40%] min-h-0 shrink-0">{children}</section>
+    <section data-testid={isResp ? 'response-validation-panel' : 'validation-panel'} role="region" aria-label={isResp ? 'Response validation results' : 'Validation results'} className={`${isResp ? 'm-2' : 'mt-3'} border border-border rounded-md bg-background flex flex-col max-h-[40%] min-h-0 shrink-0`}>{children}</section>
   );
 
-  if (t.status === 'loading') return shell(<Head Icon={Loader2} cls="text-text-muted" title="Loading validator…" meta="First run only, about a second" spin onClose={close} />);
+  if (t.status === 'loading') return shell(<Head ctx={ctx} Icon={Loader2} cls="text-text-muted" title="Loading validator…" meta="First run only, about a second" spin onClose={close} />);
   if (t.status === 'loadfail') {
     return shell(<>
-      <Head Icon={CircleX} cls="text-danger" title="The validator could not load" onClose={close} />
+      <Head ctx={ctx} Icon={CircleX} cls="text-danger" title="The validator could not load" onClose={close} />
       <div className="px-3 py-2.5 text-[13px] flex flex-col gap-2 items-start">
-        <span>{t.error || 'The XML validator failed to start.'} Your request was not checked.</span>
-        <button type="button" data-testid="validation-retry" onClick={() => runValidation('button')} className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><RotateCw size={14} aria-hidden="true" />Retry</button>
+        <span>{t.error || 'The XML validator failed to start.'} {isResp ? 'The response' : 'Your request'} was not checked.</span>
+        <button type="button" data-testid="validation-retry" onClick={ctx.onRerun} className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><RotateCw size={14} aria-hidden="true" />Retry</button>
       </div>
     </>);
   }
   if (t.status === 'nolink') {
     return shell(<>
-      <Head Icon={Info} cls="text-info" title="No schema to validate against" onClose={close} />
+      <Head ctx={ctx} Icon={Info} cls="text-info" title="No schema to validate against" onClose={close} />
       <div className="px-3 py-2.5 text-[13px] flex flex-col gap-2 items-start">
         <span>{r?.issues[0]?.message || 'The WSDL this request was imported from is no longer stored with the collection.'} Import the WSDL again to validate.</span>
         <button type="button" data-testid="validation-import-wsdl" onClick={() => window.dispatchEvent(new CustomEvent('open-import', { detail: { tab: 'wsdl' } }))} className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><FileUp size={14} aria-hidden="true" />Import WSDL…</button>
@@ -62,21 +73,31 @@ export function ValidationPanel({ tabId, currentBody }: { tabId: string; current
     </>);
   }
   if (!r) return null;
+  if (r.notChecked) {
+    return shell(<>
+      <Head ctx={ctx} Icon={Info} cls="text-info" title={r.issues[0]?.code === 'not-xml' ? 'Not checked · the response is not XML' : 'Not checked'} meta={wsdlMeta} onClose={close} />
+      <p className="px-3 py-2 text-[13px]">{r.issues[0]?.message}</p>
+    </>);
+  }
   const stale = currentBody !== t.bodyAtRun;
   const e = r.issues.filter((i) => i.severity === 'error').length;
   const w = r.issues.filter((i) => i.severity === 'warning').length;
   const meta = `${wsdlMeta} · ${r.durationMs} ms`;
+  const validTitle = isResp
+    ? (r.fault ? `Valid SOAP Fault${r.fault.name ? ` · ${r.fault.name}` : ''}` : r.against ? `Valid against ${r.against}` : `Valid response of ${r.schemaName}#${r.operation}`)
+    : `Valid against ${r.schemaName}#${r.operation}`;
   const head = t.status === 'encoded'
-    ? <Head Icon={Info} cls="text-info" title="Envelope OK · payload not checked" meta={meta} onClose={close} />
-    : e ? <Head Icon={CircleX} cls="text-danger" title={`Not valid · ${plural(e, 'error')}${w ? `, ${plural(w, 'warning')}` : ''}`} meta={meta} onClose={close} />
-    : w ? <Head Icon={TriangleAlert} cls="text-warning" title={`Valid · ${plural(w, 'warning')}`} meta={meta} onClose={close} />
-    : <Head Icon={CircleCheck} cls="text-success" title={`Valid against ${r.schemaName}#${r.operation}`} meta={`envelope, operation, schema checked · ${r.durationMs} ms`} onClose={close} />;
+    ? <Head ctx={ctx} Icon={Info} cls="text-info" title="Envelope OK · payload not checked" meta={meta} onClose={close} />
+    : e ? <Head ctx={ctx} Icon={CircleX} cls="text-danger" title={`Not valid · ${plural(e, 'error')}${w ? `, ${plural(w, 'warning')}` : ''}`} meta={meta} onClose={close} />
+    : w ? <Head ctx={ctx} Icon={TriangleAlert} cls="text-warning" title={`${r.fault ? 'SOAP Fault' : 'Valid'} · ${plural(w, 'warning')}`} meta={meta} onClose={close} />
+    : <Head ctx={ctx} Icon={CircleCheck} cls="text-success" title={validTitle} meta={`${isResp ? `${r.schemaName}#${r.operation} · ` : ''}envelope, ${isResp ? (r.fault ? 'fault' : 'output element') : 'operation'}, schema checked · ${r.durationMs} ms`} onClose={close} />;
 
   const jump = (it: ValidationIssue, ev: React.SyntheticEvent) => {
     const list = (ev.currentTarget.closest('ul') as HTMLElement | null);
     list?.querySelectorAll('[aria-current]').forEach((b) => b.removeAttribute('aria-current'));
     (ev.currentTarget as HTMLElement).setAttribute('aria-current', 'true');
-    if (it.line) revealLine(it.line, it.column ?? 1);
+    if (onJump) onJump(it);
+    else if (it.line) revealLine(it.line, it.column ?? 1);
     else if (it.where === 'Headers') document.querySelector<HTMLElement>('[data-testid="req-tab-headers"]')?.click();
   };
   const onKey = (ev: React.KeyboardEvent) => {
@@ -101,7 +122,7 @@ export function ValidationPanel({ tabId, currentBody }: { tabId: string; current
     {stale && (
       <div data-testid="validation-stale" className="flex items-center gap-2 px-2.5 py-1.5 text-xs bg-warning-subtle text-warning border-b border-border">
         <Info size={14} aria-hidden="true" />The body changed since this check. Lines may have moved.
-        <button type="button" className="underline font-medium" onClick={() => runValidation('button')}>Validate again</button>
+        <button type="button" className="underline font-medium" onClick={ctx.onRerun}>Validate again</button>
       </div>
     )}
     {r.issues.filter((i) => t.status !== 'encoded' || i.code !== 'encoded-binding').length > 0 && (

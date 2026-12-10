@@ -85,6 +85,7 @@ export function cleanSettings(req: RequestLike): Record<string, unknown> {
   if (typeof s.timeout === 'number' && Number.isFinite(s.timeout) && s.timeout >= 0) out.timeout = Math.trunc(s.timeout);
   // Link to the imported WSDL; the Validate action reads it.
   if (s.schema && typeof s.schema.id === 'string' && typeof s.schema.operation === 'string') out.schema = { id: s.schema.id, operation: s.schema.operation };
+  if (typeof s.validateResponse === 'boolean') out.validateResponse = s.validateResponse;
   if (req.tabType === 'connection' || s.connection) {
     // Passwords / tokens are saved with the request, like request auth; only localStorage drops them.
     const conn = req.connection ?? s.connection ?? {};

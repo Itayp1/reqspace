@@ -66,6 +66,8 @@ export const updateSettingsSchema = z.object({
   proxyPassword: z.string().max(512).optional(),
   saveHistory: z.boolean().optional(),
   sendCookies: z.boolean().optional(),
+  // Validate responses of WSDL-linked requests after every send (a request can override it).
+  validateResponses: z.boolean().optional(),
   shortcuts: z.record(z.string(), z.string().max(64)).optional(),
   // Sidebar collection order per workspace id.
   collectionSort: z.record(z.string().max(36), z.enum(['manual', 'created', 'updated', 'name'])).optional(),

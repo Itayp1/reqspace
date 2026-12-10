@@ -1,10 +1,13 @@
-export type ShortcutName = 'search' | 'save' | 'send' | 'validate';
+export type ShortcutName = 'search' | 'save' | 'send' | 'validate' | 'validateResponse' | 'saveSnapshot';
 
 export const DEFAULT_SHORTCUTS: Record<ShortcutName, string> = {
   search: 'ctrl+k',
   save: 'ctrl+s',
   send: 'ctrl+enter',
   validate: 'alt+shift+enter',
+  // Free in the browser and in the desktop app's menus (Edit/View/Window roles use Ctrl/Cmd combos only).
+  validateResponse: 'alt+shift+r',
+  saveSnapshot: 'alt+shift+s',
 };
 
 /** Combos the browser handles itself before the page ever sees them (P3.7). */
@@ -63,5 +66,8 @@ export function formatShortcut(binding: string, mac: boolean = isMacPlatform()):
 export function matchesShortcut(e: KeyboardEvent, raw: string): boolean {
   const p = parseShortcut(raw);
   if (!p) return false;
-  return !!(e.ctrlKey || e.metaKey) === p.ctrl && !!e.altKey === p.alt && !!e.shiftKey === p.shift && (e.key ?? '').toLowerCase() === p.key;
+  // With Alt (Option on macOS) e.key is the composed character (Alt+Shift+R gives ‰): a letter or digit also matches by e.code.
+  const code = /^Key([A-Z])$|^Digit(\d)$/.exec(e.code ?? '');
+  const byCode = !!code && p.alt && (code[1] ?? code[2]).toLowerCase() === p.key;
+  return !!(e.ctrlKey || e.metaKey) === p.ctrl && !!e.altKey === p.alt && !!e.shiftKey === p.shift && ((e.key ?? '').toLowerCase() === p.key || byCode);
 }

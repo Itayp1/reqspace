@@ -24,7 +24,11 @@ export interface GlobalSettings {
     save: string;
     send: string;
     validate: string;
+    validateResponse?: string;
+    saveSnapshot?: string;
   };
+  /** Validate responses of WSDL-linked requests after every send (a request can override it). Off by default. */
+  validateResponses?: boolean;
   collectionSort?: Record<string, CollectionSort>; // per workspace id
   pinnedCollections?: Record<string, string[]>; // collection ids per workspace id
 }
@@ -83,7 +87,9 @@ export const useSettingsStore = create<SettingsStore>()(
           search: 'ctrl+k',
           save: 'ctrl+s',
           send: 'ctrl+enter',
-          validate: 'alt+shift+enter'
+          validate: 'alt+shift+enter',
+          validateResponse: 'alt+shift+r',
+          saveSnapshot: 'alt+shift+s',
         },
       },
       setSettings: (settings) => set((state) => ({ settings: { ...state.settings, ...settings } })),

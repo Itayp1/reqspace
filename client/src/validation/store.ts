@@ -1,11 +1,13 @@
 import { create } from 'zustand';
-import type { ValidationResult } from './index';
+import type { ValidationResult, ResponseValidationResult } from './index';
 
 export type ValidationStatus = 'loading' | 'ready' | 'loadfail' | 'nolink' | 'encoded';
 
 export interface TabValidation {
   status: ValidationStatus;
-  result?: ValidationResult;
+  result?: ValidationResult & Partial<ResponseValidationResult>;
+  /** Response checks: which view the issue lines refer to (Pretty only when formatting kept every text value). */
+  view?: 'pretty' | 'raw';
   error?: string;
   /** The body text the result belongs to: any other text makes the result stale. */
   bodyAtRun: string;
@@ -44,5 +46,23 @@ export const chipOf = (t: TabValidation | undefined): { tone: 'success' | 'dange
   const w = r.issues.filter((i) => i.severity === 'warning').length;
   if (e) return { tone: 'danger', text: `${e} error${e === 1 ? '' : 's'}` };
   if (w) return { tone: 'warning', text: `Valid · ${w} warning${w === 1 ? '' : 's'}` };
+  return { tone: 'success', text: 'Valid' };
+};
+
+/** The response chip: Valid, Valid fault, N errors, Valid/Fault · N warnings, Not checked. */
+export const responseChipOf = (t: TabValidation | undefined): { tone: 'success' | 'danger' | 'warning' | 'info' | 'neutral'; text: string } | null => {
+  if (!t) return null;
+  if (t.running) return { tone: 'neutral', text: 'Validating…' };
+  if (t.status === 'loadfail') return { tone: 'danger', text: 'Not checked' };
+  if (t.status === 'nolink') return { tone: 'neutral', text: 'No schema' };
+  const r = t.result;
+  if (!r) return null;
+  if (r.notChecked) return { tone: 'neutral', text: 'Not checked' };
+  const e = r.issues.filter((i) => i.severity === 'error').length;
+  const w = r.issues.filter((i) => i.severity === 'warning').length;
+  if (e) return { tone: 'danger', text: `${e} error${e === 1 ? '' : 's'}` };
+  if (t.status === 'encoded') return { tone: 'info', text: 'Not checked' };
+  if (w) return { tone: 'warning', text: `${r.fault ? 'Fault' : 'Valid'} · ${w} warning${w === 1 ? '' : 's'}` };
+  if (r.fault) return { tone: 'success', text: 'Valid fault' };
   return { tone: 'success', text: 'Valid' };
 };
