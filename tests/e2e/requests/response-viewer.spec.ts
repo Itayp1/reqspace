@@ -776,6 +776,8 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await open(page, () => reply);
     await send(page);
     await page.getByTestId('response-save-snapshot').click();
+    // SN-1: saved responses are published on share links as they are.
+    await expect(page.getByTestId('snapshot-share-notice')).toContainText('publish saved responses as they are');
     const warn = page.getByTestId('snapshot-size-warning');
     await expect(warn).toBeVisible();
     await expect(warn).toHaveAttribute('role', 'alert');

@@ -13,7 +13,7 @@ import { UserRepository } from '../repositories/UserRepository';
 import { RequestRepository, type IRequestRecord } from '../repositories/RequestRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
-import { SnapshotRepository, maskResponseHeaders, type ISnapshotSummary, type ISnapshotRecord } from '../repositories/SnapshotRepository';
+import { SnapshotRepository, maskResponseHeaders, maskRequest, maskSecretText, type ISnapshotSummary, type ISnapshotRecord } from '../repositories/SnapshotRepository';
 import { emitToWorkspace } from '../socketUtils';
 import { logAudit } from '../repositories/AuditLogRepository';
 import { rateLimit } from '../middleware/rateLimit';
@@ -303,13 +303,18 @@ function safeSnapshotSummary(linkId: unknown, s: ISnapshotSummary) {
   };
 }
 
-/** A saved response read-only: its request through the same filter as the shared requests, credential response headers masked. */
+/**
+ * A saved response read-only: its request through the same filter as the shared requests (and the snapshot mask, even
+ * when the snapshot kept its secrets), credential response headers and body values masked. No resolved URL: it holds
+ * the saver's environment values (internal hosts), which the link does not share.
+ */
 function safeSnapshot(linkId: unknown, s: ISnapshotRecord) {
-  const q = toSafeRequest({ ...(s.request as any), name: '', description: '' });
+  const { resolvedUrl: _r, ...request } = maskRequest(s.request);
+  const q = toSafeRequest({ ...(request as any), name: '', description: '' });
   return {
     ...safeSnapshotSummary(linkId, s),
-    request: { method: q.method, url: q.url, ...(s.request.resolvedUrl ? { resolvedUrl: sanitizeSharedUrl(s.request.resolvedUrl) } : {}), headers: q.headers, params: q.params, body: q.body, auth: q.auth },
-    response: { status: s.response.status, statusText: s.response.statusText, headers: maskResponseHeaders(s.response.headers), body: s.response.body, responseTime: s.response.responseTime, size: s.response.size, bodyTruncated: s.response.bodyTruncated, binary: s.response.binary },
+    request: { method: q.method, url: q.url, headers: q.headers, params: q.params, body: q.body, auth: q.auth },
+    response: { status: s.response.status, statusText: s.response.statusText, headers: maskResponseHeaders(s.response.headers), body: s.response.body == null ? s.response.body : maskSecretText(s.response.body), responseTime: s.response.responseTime, size: s.response.size, bodyTruncated: s.response.bodyTruncated, binary: s.response.binary },
   };
 }
 

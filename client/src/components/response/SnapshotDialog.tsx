@@ -80,9 +80,10 @@ export function SnapshotDialog({ onClose, request, response, sampleElement, edit
                 <label className="flex items-start gap-2">
                   <input type="checkbox" data-testid="snapshot-include-secrets" checked={includeSecrets} onChange={(e) => setIncludeSecrets(e.target.checked)} className="mt-0.5" />
                   <span>Include secret values
-                    <span className="block text-xs text-text-muted">Off: auth, API-key and cookie values are saved as ••••••. On: they are saved encrypted, and anyone who can open the request sees them.</span>
+                    <span className="block text-xs text-text-muted">Off: auth values, token / key / cookie headers, user:password in the URL and password or token values written in the body are saved as ••••••. On: they are saved encrypted, and anyone who can open the request sees them.</span>
                   </span>
                 </label>
+                <p data-testid="snapshot-share-notice" className="text-xs text-text-muted">Share links of this collection publish saved responses as they are: status, headers and body (credential headers and password / token values are masked).</p>
                 {response?.isBase64 || over ? (
                   // Said before saving: what will not be kept.
                   <p data-testid="snapshot-size-warning" role="alert" className="flex gap-2 text-xs border border-warning bg-warning-subtle text-warning rounded px-2 py-1.5">

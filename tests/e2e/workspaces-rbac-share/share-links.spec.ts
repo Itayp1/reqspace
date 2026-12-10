@@ -114,6 +114,8 @@ test('Share dialog states what is and is not shared', async ({ page }) => {
   await expect(note).toContainText('Shared:');
   await expect(note).toContainText('Not shared:');
   await expect(note).toContainText('environment values');
+  // SN-1: saved responses go out with the link.
+  await expect(page.getByTestId('share-snapshots-notice')).toContainText('Saved responses');
 });
 
 test.describe('Share link M1.4', () => {

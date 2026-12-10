@@ -13,12 +13,14 @@ const AUTH_SECRET_FIELDS: Record<string, string[]> = {
   bearer: ['token'],
   basic: ['password'],
   apikey: ['value'],
-  oauth2: ['token', 'accessToken', 'refreshToken', 'clientSecret'],
+  oauth2: ['token', 'accessToken', 'refreshToken', 'clientSecret', 'password', 'codeVerifier'],
   ntlm: ['password'],
+  header: ['value'],
 };
 
 /** Headers whose value is a credential (masked in snapshots unless the user keeps secrets, then sealed). */
-export const SECRET_HEADER = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|apikey|x-auth-token|x-access-token|x-csrf-token)$/i;
+// By what the name holds, not a list: X-Amz-Security-Token, X-Auth, Ocp-Apim-Subscription-Key, x-token ...
+export const SECRET_HEADER = /(token|secret|key|auth|signature|password|cookie|session|credential)/i;
 
 // A variable keeps its value in all three fields (current and initial copies), so all three are secret.
 const VARIABLE_VALUE_FIELDS = ['value', 'initialValue', 'currentValue'];

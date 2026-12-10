@@ -476,6 +476,36 @@ test.describe('Share links and forks (API + share page)', () => {
     // A key of another link (or a made-up one) is not found.
     expect((await anon.get(`/api/share/${id}/snapshots/nope`)).status()).toBe(404);
   });
+
+  test('SN-1 / SN-2 masked snapshots and the public view leave out every credential: resolved URL, header-auth, OAuth fields, userinfo, token-like headers, wsse:Password, JSON secrets', async () => {
+    const u = await newUser('snapsn');
+    const { colId, reqs } = await mkCollection(u.ctx, u.wsId, 'SnapMasked', [{ name: 'S', url: 'http://x.test/a' }]);
+    const payload = {
+      name: 'Masked', includeSecrets: false,
+      request: {
+        method: 'POST', url: 'https://SNUSER:SNPASS@x.test/a', resolvedUrl: 'http://internal-SNHOST.corp:8080/a',
+        headers: [{ key: 'X-Amz-Security-Token', value: 'SNAMZ', enabled: true }, { key: 'X-Auth', value: 'SNXAUTH', enabled: true }, { key: 'Ocp-Apim-Subscription-Key', value: 'SNAPIM', enabled: true }, { key: 'X-Trace', value: 't-1', enabled: true }],
+        auth: { type: 'oauth2', header: { key: 'X-Key', value: 'SNHDRAUTH' }, oauth2: { password: 'SNOAPW', codeVerifier: 'SNVERIFIER', clientSecret: 'SNCLIENT', clientId: 'public-id' } },
+        body: { mode: 'raw', raw: '<s:Envelope xmlns:s="urn:s"><s:Header><wsse:Security xmlns:wsse="urn:w"><wsse:Password Type="t">SNWSSE</wsse:Password></wsse:Security></s:Header></s:Envelope>' },
+      },
+      response: { status: 200, statusText: 'OK', headers: { 'content-type': 'application/json', 'x-token': 'SNXTOKEN' }, body: '{"ok":true,"access_token":"SNRESPTOKEN","password":"SNRESPPW"}', responseTime: 5, size: 11 },
+    };
+    const saved = await u.ctx.post(`/api/requests/${idOf(reqs[0])}/snapshots`, { data: payload });
+    expect(saved.status(), await saved.text()).toBe(201);
+    const stored = JSON.stringify(await (await u.ctx.get(`/api/snapshots/${idOf(await saved.json())}`)).json());
+    for (const s of ['SNUSER', 'SNPASS', 'SNAMZ', 'SNXAUTH', 'SNAPIM', 'SNHDRAUTH', 'SNOAPW', 'SNVERIFIER', 'SNCLIENT', 'SNWSSE', 'SNXTOKEN']) expect(stored, s).not.toContain(s);
+    expect(stored).toContain('t-1');
+    expect(stored).toContain('public-id');
+    // A snapshot that kept its secrets is still published without them.
+    expect((await u.ctx.post(`/api/requests/${idOf(reqs[0])}/snapshots`, { data: { ...payload, name: 'Kept', includeSecrets: true } })).status()).toBe(201);
+    const id = await share(u.ctx, colId);
+    const anon = await newCtx();
+    const view = await (await anon.get(`/api/share/${id}`)).json();
+    let all = JSON.stringify(view);
+    for (const s of view.requests[0].snapshots) all += JSON.stringify(await (await anon.get(`/api/share/${id}/snapshots/${s.key}`)).json());
+    for (const s of ['SNHOST', 'SNUSER', 'SNPASS', 'SNXTOKEN', 'SNRESPTOKEN', 'SNRESPPW', 'SNWSSE', 'SNAMZ', 'resolvedUrl']) expect(all, s).not.toContain(s);
+    expect(all).toContain('ok\\":true');
+  });
 });
 
 // ── SEC05 (moved from sec-sec05.spec.ts) ──
