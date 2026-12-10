@@ -603,7 +603,7 @@ paths:
       expect(missing.status()).toBe(400);
       expect((await missing.json()).missingImports).toEqual(['quote.xsd']);
 
-      const dtd = await importBundle(u, { main: 'f0', files: [{ id: 'f0', name: 'x.wsdl', content: `<?xml version="1.0"?><!DOCTYPE definitions [<!ENTITY a "b">]>` + quoteWsdl().replace(/^<\?xml[^>]*>/, '') }] });
+      const dtd = await importBundle(u, { main: 'f0', files: [{ id: 'f0', name: 'x.wsdl', content: `<?xml version="1.0"?><!DOCTYPE definitions [<!ENTITY a "b">]>` + quoteWsdl().replace(/^<\?xml[^>]*>/, '').replace('<wsdl:types>', '<wsdl:documentation>&a;</wsdl:documentation><wsdl:types>') }] });
       expect(dtd.status()).toBe(400);
       expect((await dtd.json()).message).toContain('DTDs are not allowed in WSDL/XSD');
 
@@ -1091,9 +1091,9 @@ ${body}
       await u.ctx.dispose();
     });
 
-    test('a DOCTYPE in a file three imports deep is refused', async () => {
+    test('a DOCTYPE whose entity is used, in a file three imports deep, is refused', async () => {
       const u = await newUser('wsdl_deep_dtd');
-      const res = await importBundle(u, { main: 'f0', files: at(B, [['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') })], ['a.xsd', A_XSD('b.xsd')], ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD.replace('<?xml version="1.0"?>', '<?xml version="1.0"?><!DOCTYPE x SYSTEM "http://127.0.0.1:1/x.dtd">')]]) });
+      const res = await importBundle(u, { main: 'f0', files: at(B, [['main.wsdl', dwsdl({ types: IMPORT_A('a.xsd') })], ['a.xsd', A_XSD('b.xsd')], ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD.replace('<?xml version="1.0"?>', '<?xml version="1.0"?><!DOCTYPE x SYSTEM "http://127.0.0.1:1/x.dtd">').replace('value="DONE"', 'value="&done;"')]]) });
       expect(res.status()).toBe(400);
       expect((await res.json()).message).toContain('DTDs are not allowed in WSDL/XSD');
       await u.ctx.dispose();
@@ -1219,6 +1219,46 @@ ${body}
           expect(await lint(set, `<t:Req xmlns:t="urn:t" xml:lang="en"><t:a>1</t:a><wsse:Security xmlns:wsse="${WSSE}"><wsse:UsernameToken><wsse:Username>u</wsse:Username></wsse:UsernameToken></wsse:Security></t:Req>`), String(base)).toEqual([]);
           expect((await lint(set, `<t:Req xmlns:t="urn:t"><t:a>1</t:a><ds:Signature xmlns:ds="${DS}"><ds:SignatureValue>AA==</ds:SignatureValue></ds:Signature></t:Req>`)).join(), String(base)).toMatch(/SignatureValue': This element is not expected. Expected is \( \{http:\/\/www.w3.org\/2000\/09\/xmldsig#\}SignedInfo/);
         }
+      });
+
+      test('M4 a DOCTYPE without entity references is ignored (xmldsig style); entities in use, XXE and billion laughs are refused', async () => {
+        const dsigStyle = `<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE schema
+  PUBLIC "-//W3C//DTD XMLSchema 200102//EN" "http://www.w3.org/2001/XMLSchema.dtd"
+ [
+   <!ATTLIST schema xmlns:ds CDATA #FIXED "urn:ds">
+   <!ENTITY dsig 'urn:ds'>
+   <!ENTITY % p ''>
+   <!ENTITY % s ''>
+  ]>
+<!-- a comment before the root -->
+<xs:schema xmlns:xs="${XSN}" xmlns:ds="urn:ds" targetNamespace="urn:ds" elementFormDefault="qualified">
+  <xs:annotation><xs:documentation><![CDATA[ <!DOCTYPE html> is not a DTD here ]]> neither is &lt;!DOCTYPE in text</xs:documentation></xs:annotation>
+  <xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="n" type="xs:int"/></xs:sequence></xs:complexType></xs:element>
+</xs:schema>`;
+        const main = docWsdl(IMPORT_A('ds.xsd').replace('urn:a', 'urn:ds'), '<wsdl:part name="p" xmlns:d="urn:ds" element="d:Req"/>');
+        const ok = await imported(at(B, [['main.wsdl', main], ['ds.xsd', dsigStyle]]));
+        const lines = await lint(ok.set, '\n\n\n    <d:Req xmlns:d="urn:ds"><d:n>x</d:n></d:Req>');
+        expect(lines.join()).toMatch(/^payload\.xml:4: .*'x' is not a valid value/);
+        // the stored copy keeps its line count (the DOCTYPE is blanked, not removed)
+        const stored = Object.values(ok.set.files as Record<string, string>).find((t) => t.includes('neither is'))!;
+        expect(stored.split('\n').length).toBe(dsigStyle.split('\n').length);
+        expect(stored).not.toContain('ENTITY');
+
+        const u = await newUser('wsdl_review_dtd');
+        const refused = [
+          `<!DOCTYPE x [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>`,
+          `<!DOCTYPE x [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;"><!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;">]>`,
+          `<!DOCTYPE x [<!ENTITY ok "fine">]>`,
+        ];
+        for (const dt of refused) {
+          const ent = /ENTITY (\w+)/.exec(dt)![1];
+          const bad = dsigStyle.replace(/<!DOCTYPE[\s\S]*?\]>/, dt).replace('neither is', `&${ent}; neither is`);
+          const res = await importBundle(u, { main: 'f0', files: at(B, [['main.wsdl', main], ['ds.xsd', bad]]) });
+          expect(res.status(), dt).toBe(400);
+          expect((await res.json()).message, dt).toMatch(new RegExp(`DTDs are not allowed in WSDL/XSD.*&${ent};`));
+        }
+        await u.ctx.dispose();
       });
     });
   });

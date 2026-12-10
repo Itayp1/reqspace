@@ -68,9 +68,38 @@ type El = any;
 
 // ───────────────────────── small DOM helpers ─────────────────────────
 
+const PREDEFINED_ENTITIES = new Set(['amp', 'lt', 'gt', 'quot', 'apos']);
+
+/**
+ * A DOCTYPE in the prolog (after the XML declaration, comments and PIs) is blanked, keeping every newline so line
+ * numbers stay right: entities and external DTD subsets are never expanded or fetched, here or in the client
+ * validator. W3C files such as xmldsig-core-schema.xsd carry one they never use. A document that still references an
+ * entity the DTD declared (XXE, billion laughs, or a harmless one) cannot be read without it and is refused.
+ */
+export function blankDoctype(content: string, name: string): string {
+  let i = content.charCodeAt(0) === 0xfeff ? 1 : 0;
+  for (;;) {
+    while (i < content.length && /\s/.test(content[i])) i++;
+    const end = content.startsWith('<?', i) ? content.indexOf('?>', i) + 2 : content.startsWith('<!--', i) ? content.indexOf('-->', i) + 3 : -1;
+    if (end <= 1) break;
+    i = end;
+  }
+  if (!content.startsWith('<!DOCTYPE', i)) return content;
+  let j = i + 9, depth = 0, q = '';
+  for (; j < content.length; j++) {
+    const c = content[j];
+    if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '[') depth++; else if (c === ']') depth--; else if (c === '>' && depth <= 0) break;
+  }
+  const rest = content.slice(j + 1);
+  for (const m of rest.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, '').matchAll(/&([A-Za-z_:][\w.:-]*);/g)) {
+    if (!PREDEFINED_ENTITIES.has(m[1])) throw new WsdlImportError(`DTDs are not allowed in WSDL/XSD: ${name} uses the entity &${m[1]}; declared in its DOCTYPE`);
+  }
+  return content.slice(0, i) + content.slice(i, j + 1).replace(/[^\n]/g, ' ') + rest;
+}
+
 function parseXml(content: string, name: string): El {
-  // Entities and external DTD subsets are never expanded or fetched; refusing the declaration keeps that true for the client validator too.
-  if (/<!DOCTYPE/i.test(content)) throw new WsdlImportError('DTDs are not allowed in WSDL/XSD');
+  // Every bundle file went through blankDoctype; anything else with a DOCTYPE is refused outright.
+  if (blankDoctype(content, name) !== content) throw new WsdlImportError('DTDs are not allowed in WSDL/XSD');
   const errors: string[] = [];
   const doc = new DOMParser({
     errorHandler: { warning: () => {}, error: (m: string) => errors.push(m), fatalError: (m: string) => errors.push(m) },
@@ -380,9 +409,9 @@ function bodyNs(opInput: El): { use: string; namespace: string; parts: string } 
 }
 
 export async function buildWsdlImport(files: BundleFile[], mainId: string, opts: { name?: string; sourceUrl?: string } = {}): Promise<WsdlImportPlan> {
+  if (!files.length) throw new WsdlImportError('No WSDL document was provided');
+  files = files.map((f) => ({ ...f, content: blankDoctype(f.content, f.name) }));
   const main = files.find((f) => f.id === mainId) ?? files[0];
-  if (!main) throw new WsdlImportError('No WSDL document was provided');
-  for (const f of files) if (/<!DOCTYPE/i.test(f.content)) throw new WsdlImportError('DTDs are not allowed in WSDL/XSD');
   files = [...files, ...WELL_KNOWN_SCHEMAS.map((w) => ({ id: w.id, name: w.name, url: w.urls[0], content: w.content }))];
 
   const resolver = new Resolver(files);
