@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { spawn } from 'child_process';
 import { createServer } from 'http';
+import { createServer as createHttpsServer } from 'https';
 import type { AddressInfo } from 'net';
 import { apiAsAdmin } from '../helpers';
 import { startMockIdp, enableCustomProvider, disableCustomProvider } from '../mock-idp';
@@ -218,6 +219,37 @@ test.describe('Electron desktop app', () => {
     } finally {
       await app.close();
       server.close();
+    }
+  });
+
+  test('[MTLS] a request from the app carries the stored client certificate, which the page never reads', async () => {
+    const CERT_PEM = "-----BEGIN CERTIFICATE-----\r\nMIIBhzCCAS2gAwIBAgIUSC01PKBBLEzZ4okJFaSgUTfq454wCgYIKoZIzj0EAwIw\r\nGDEWMBQGA1UEAwwNcmVxc3BhY2UtdGVzdDAgFw0yNjEwMTYwOTM4NTBaGA8yMTI2\r\nMDkyMjA5Mzg1MFowGDEWMBQGA1UEAwwNcmVxc3BhY2UtdGVzdDBZMBMGByqGSM49\r\nAgEGCCqGSM49AwEHA0IABKTR0pLsVVpt/H4g2XcyGnYR4CKehPYxaTxALWy32T15\r\nQN2AGDqLgMknFCgGu1Z6Hvp5YQtlz6ZUYow90cP910CjUzBRMB0GA1UdDgQWBBRa\r\nFZjWtRBOs5BKsYxKZZZQhFcYsTAfBgNVHSMEGDAWgBRaFZjWtRBOs5BKsYxKZZZQ\r\nhFcYsTAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQC8VVrIpLt0\r\nG1bGJQSqK8SoqGJqrjYyLhhqX+8/drKmqQIgETNqoXOhtRdIH8ec/vv9o4hIC5bg\r\nzPI4mEPRkPc4dw8=\r\n-----END CERTIFICATE-----";
+    const KEY_PEM = "-----BEGIN PRIVATE KEY-----\r\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgnrQB7AqhdPqXamWJ\r\nv+LJM+oqmHIRWaB7Iylu9LrMLkChRANCAASk0dKS7FVabfx+INl3Mhp2EeAinoT2\r\nMWk8QC1st9k9eUDdgBg6i4DJJxQoBrtWeh76eWELZc+mVGKMPdHD/ddA\r\n-----END PRIVATE KEY-----";
+    const target = createHttpsServer({ key: KEY_PEM, cert: CERT_PEM, ca: [CERT_PEM], requestCert: true, rejectUnauthorized: true }, (_q, r) => { r.end('mtls-ok'); });
+    await new Promise<void>((r) => target.listen(0, '127.0.0.1', r));
+    const desktop: unknown[] = [];
+    const own = createServer((req, res) => {
+      if (req.url === '/api/auth/certificates/material') {
+        desktop.push(req.headers['sec-reqspace-desktop']);
+        return res.end(JSON.stringify([{ hostname: '127.0.0.1', cert: CERT_PEM, key: KEY_PEM }]));
+      }
+      res.setHeader('content-type', 'text/html');
+      res.end('<h1>app</h1>');
+    });
+    await new Promise<void>((r) => own.listen(0, '127.0.0.1', r));
+    fs.writeFileSync(`${userData}/reqspace/config.json`, JSON.stringify({ mode: 'remote', url: `http://127.0.0.1:${(own.address() as AddressInfo).port}` }));
+    const app = await launchDesktopApp(userData);
+    try {
+      const page = await app.firstWindow();
+      await expect(page.getByRole('heading', { name: 'app' })).toBeVisible();
+      const url = `https://127.0.0.1:${(target.address() as AddressInfo).port}/`;
+      const out: any = await page.evaluate((u) => (window as any).electron.sendRequest({ method: 'GET', url: u, verifySsl: false }), url);
+      expect(out.body).toBe('mtls-ok');
+      expect(desktop).toEqual(['1']);
+    } finally {
+      await app.close();
+      own.close();
+      target.close();
     }
   });
 

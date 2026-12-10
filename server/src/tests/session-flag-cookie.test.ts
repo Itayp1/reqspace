@@ -83,3 +83,38 @@ describe('session flag cookie', () => {
     }
   });
 });
+
+describe('client certificates reach the desktop app only (MTLS)', () => {
+  // A throwaway self-signed pair, used only here.
+  const CERT = '-----BEGIN CERTIFICATE-----\nMIIBhzCCAS2gAwIBAgIUSC01PKBBLEzZ4okJFaSgUTfq454wCgYIKoZIzj0EAwIw\nGDEWMBQGA1UEAwwNcmVxc3BhY2UtdGVzdDAgFw0yNjEwMTYwOTM4NTBaGA8yMTI2\nMDkyMjA5Mzg1MFowGDEWMBQGA1UEAwwNcmVxc3BhY2UtdGVzdDBZMBMGByqGSM49\nAgEGCCqGSM49AwEHA0IABKTR0pLsVVpt/H4g2XcyGnYR4CKehPYxaTxALWy32T15\nQN2AGDqLgMknFCgGu1Z6Hvp5YQtlz6ZUYow90cP910CjUzBRMB0GA1UdDgQWBBRa\nFZjWtRBOs5BKsYxKZZZQhFcYsTAfBgNVHSMEGDAWgBRaFZjWtRBOs5BKsYxKZZZQ\nhFcYsTAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQC8VVrIpLt0\nG1bGJQSqK8SoqGJqrjYyLhhqX+8/drKmqQIgETNqoXOhtRdIH8ec/vv9o4hIC5bg\nzPI4mEPRkPc4dw8=\n-----END CERTIFICATE-----';
+  const KEY = '-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgnrQB7AqhdPqXamWJ\nv+LJM+oqmHIRWaB7Iylu9LrMLkChRANCAASk0dKS7FVabfx+INl3Mhp2EeAinoT2\nMWk8QC1st9k9eUDdgBg6i4DJJxQoBrtWeh76eWELZc+mVGKMPdHD/ddA\n-----END PRIVATE KEY-----';
+
+  const server = require('./setupEnv').loopbackServer(require('../index').app);
+
+  it('hands the opened key only to a request carrying a Sec- header, which a web page cannot set', async () => {
+    jest.restoreAllMocks();
+    process.env.CERT_ENCRYPTION_KEY = 'a'.repeat(64);
+    const request = require('supertest');
+    const { _setDbStatusForTest } = require('../index');
+    const { initSequelize, getSequelize } = require('../db/sequelize');
+    const { initSqlModels, SqlUser } = require('../db/sql-models');
+    const { getJwtSecret } = require('../utils/secrets');
+    _setDbStatusForTest('ok');
+    initSequelize({ type: 'sqlite', storagePath: ':memory:' });
+    initSqlModels();
+    await getSequelize().sync();
+    await SystemConfigRepository.ensure();
+    const user = await SqlUser.create({ name: 'C', email: 'certs@x.test', passwordHash: 'h' });
+    const cookie = `token=${require('jsonwebtoken').sign({ sub: user.id }, getJwtSecret(), { expiresIn: '1h' })}`;
+
+    const added = await request(server).post('/api/auth/certificates').set('Cookie', cookie).send({ hostname: 'api.example.com', cert: CERT, key: KEY });
+    expect(added.status).toBe(201);
+    const page = await request(server).get('/api/auth/certificates/material').set('Cookie', cookie);
+    expect(page.status).toBe(403);
+    expect(page.text).not.toContain('PRIVATE KEY');
+    const desktop = await request(server).get('/api/auth/certificates/material').set('Cookie', cookie).set('Sec-Reqspace-Desktop', '1');
+    expect(desktop.status).toBe(200);
+    expect(desktop.headers['cache-control']).toBe('no-store');
+    expect(desktop.body).toEqual([{ hostname: 'api.example.com', cert: CERT, key: KEY }]);
+  });
+});

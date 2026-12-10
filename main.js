@@ -1,5 +1,5 @@
 const { app, BrowserWindow, ipcMain, shell, dialog, Menu, net } = require('electron');
-const { sendRequest: nodeSendRequest, sameHost } = require('./electron/httpRequest');
+const { sendRequest: nodeSendRequest, sameHost, certificateLoader } = require('./electron/httpRequest');
 const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -433,11 +433,27 @@ const inflightRequests = new Map();
 const MAX_RESPONSE_BYTES = 200 * 1024 * 1024;
 const oversizedBodies = new Map();
 let nextOversized = 0;
+// Client certificates (mTLS) are kept by the server; this process reads them itself, so the page never holds a key.
+const loadCertificates = certificateLoader(async () => {
+  const headers = { 'Sec-Reqspace-Desktop': '1' };
+  if (localServerOrigin()) headers['X-Reqspace-Offline'] = OFFLINE_SECRET;
+  const res = await mainWindow.webContents.session.fetch(`${appOrigin()}/api/auth/certificates/material`, { credentials: 'include', headers });
+  if (!res.ok) throw new Error(`certificates: ${res.status}`);
+  return res.json();
+});
+async function withClientCertificates(payload) {
+  const origin = appOrigin();
+  if (!origin) return payload;
+  const token = await mainWindow.webContents.session.cookies.get({ url: origin, name: 'token' });
+  // Never taken from the page: it could name any key and file it likes.
+  return { ...payload, clientCertificates: await loadCertificates(`${origin} ${token[0] ? token[0].value : ''}`) };
+}
+ipcMain.on('reqspace:certificates-changed', () => loadCertificates.forget());
 ipcMain.handle('reqspace:send-request', async (_e, payload, requestId) => {
   const controller = new AbortController();
   if (requestId) inflightRequests.set(requestId, controller);
   try {
-    const out = await nodeSendRequest(payload, { signal: controller.signal, maxBytes: MAX_RESPONSE_BYTES, blockedOrigin: localServerOrigin() });
+    const out = await nodeSendRequest(await withClientCertificates(payload), { signal: controller.signal, maxBytes: MAX_RESPONSE_BYTES, blockedOrigin: localServerOrigin() });
     if (out.oversized) {
       const id = `big-${Date.now()}-${nextOversized++}`;
       oversizedBodies.set(id, out.oversized);

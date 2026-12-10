@@ -256,7 +256,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
   test('[P4.10] a plain browser does not offer the client certificates form (Desktop only)', async ({ page }) => {
     await registerUser(page, 'p410');
     await page.getByTestId('settings-btn').click();
-    await expect(page.getByText('Client Certificates (mTLS)')).toHaveCount(0);
+    await expect(page.getByTestId('cert-desktop-only')).toContainText('Desktop App');
     await expect(page.getByTestId('cert-add-btn')).toHaveCount(0);
   });
 

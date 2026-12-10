@@ -582,6 +582,26 @@ router.put('/settings', validate(schemas.updateSettingsSchema), authenticate, co
   }
 });
 
+// ── GET /api/auth/certificates/material ──────────────────────────────
+// The opened certificates, for the desktop app's main process, which does the TLS itself. A browser lets no
+// page set a Sec- header, so a script running in the app cannot read the private keys back (SEC-8).
+router.get('/certificates/material', authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
+  if (req.get('Sec-Reqspace-Desktop') !== '1') return res.status(403).json({ message: 'Only the desktop app reads certificate keys' });
+  try {
+    const { open } = await import('../utils/cryptoBox');
+    res.set('Cache-Control', 'no-store');
+    return res.json((req.user!.clientCertificates || []).map((c: any) => ({
+      hostname: c.hostname,
+      cert: c.cert,
+      key: open(c.key),
+      passphrase: c.passphrase ? open(c.passphrase) : undefined,
+    })));
+  } catch (err: any) {
+    noteRouteError(res, err);
+    return res.status(500).json({ message: 'Could not read certificates' });
+  }
+});
+
 // ── POST /api/auth/certificates ──────────────────────────────────────
 router.post('/certificates', validate(schemas.addCertificateSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
   const user = req.user!;

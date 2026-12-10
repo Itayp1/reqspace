@@ -36,6 +36,7 @@ if (!process.argv.includes('--e2e-web-transport')) {
     // A body over the size cap stays in the main process: stream it to a file the user picks, or drop it.
     saveOversized: (id, suggestedName) => ipcRenderer.invoke('reqspace:oversized-save', id, suggestedName),
     discardOversized: (id) => ipcRenderer.send('reqspace:oversized-discard', id),
+    certificatesChanged: () => ipcRenderer.send('reqspace:certificates-changed'),
     // Login screen escape hatch: restart in single-user offline mode.
     workOffline: () => ipcRenderer.send('reqspace:work-offline'),
     // Live connections (Kafka, authenticated WebSocket); results are { ok, data | error }.

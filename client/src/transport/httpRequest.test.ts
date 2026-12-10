@@ -238,3 +238,19 @@ describe('extension service worker start', () => {
     expect(await start('controllable_by_this_extension')).toEqual([]);
   });
 });
+
+describe('desktop client certificates (MTLS)', () => {
+  it('reads them once per signed-in session, again after a change, and survives a failed read', async () => {
+    let reads = 0;
+    let fail = false;
+    const load = httpRequest.certificateLoader(async () => { reads++; if (fail) throw new Error('offline'); return [{ hostname: 'a', cert: `C${reads}` }]; });
+    expect((await load('user1'))[0].cert).toBe('C1');
+    expect((await load('user1'))[0].cert).toBe('C1');
+    expect((await load('user2'))[0].cert).toBe('C2');
+    load.forget();
+    expect((await load('user2'))[0].cert).toBe('C3');
+    load.forget();
+    fail = true;
+    expect(await load('user2')).toEqual([]);
+  });
+});

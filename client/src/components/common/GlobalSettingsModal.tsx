@@ -124,6 +124,7 @@ function ClientCertificatesManager() {
       const res = await api.post('/auth/certificates', { hostname, cert, key, passphrase });
       setCerts(res.data);
       setUser({ ...user!, clientCertificates: res.data });
+      (window as any).electron?.certificatesChanged?.();
       setIsAdding(false);
       setHostname(''); setCert(''); setKey(''); setPassphrase('');
     } catch (err: any) {
@@ -138,6 +139,7 @@ function ClientCertificatesManager() {
       const res = await api.delete(`/auth/certificates/${id}`);
       setCerts(res.data);
       setUser({ ...user!, clientCertificates: res.data });
+      (window as any).electron?.certificatesChanged?.();
     } catch (err: any) {
       useToastStore.getState().addToast('error', err.response?.data?.message || 'Failed to delete certificate');
     }
@@ -338,14 +340,18 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
 
               
 
-              {/* mTLS only works in the desktop app; a browser can't apply it, so don't offer it */}
-              {(window as any).electron && (
               <div className="pt-4 mt-4 border-t border-border">
                 <h3 className="font-semibold mb-3">Client Certificates (mTLS)</h3>
-                <p className="text-xs text-text-muted mb-4">Upload client certificates to authenticate against specific hostnames.</p>
-                <ClientCertificatesManager />
+                {/* Only the desktop app can present a certificate; a browser (with or without the extension) can't */}
+                {(window as any).electron ? (
+                  <>
+                    <p className="text-xs text-text-muted mb-4">Sent over HTTPS to the hostname they are added for.</p>
+                    <ClientCertificatesManager />
+                  </>
+                ) : (
+                  <p data-testid="cert-desktop-only" className="text-xs text-text-muted">Needs the Desktop App: a web browser, with or without the extension, cannot attach a client certificate to a request.</p>
+                )}
               </div>
-              )}
             </div>
           </div>
 

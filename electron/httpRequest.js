@@ -269,4 +269,22 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   };
 }
 
-module.exports = { sendRequest, hostnameMatches, findClientCertificate, bypassProxy, sameHost };
+// The signed-in user's certificates, read once per session (`key`) and again after `forget()`.
+// A failed read gives none, and the request still goes out.
+function certificateLoader(read, ttlMs = 60000) {
+  let cached;
+  const load = async (key) => {
+    if (cached && cached.key === key && Date.now() - cached.at < ttlMs) return cached.certs;
+    try {
+      const certs = await read();
+      cached = { key, certs, at: Date.now() };
+      return certs;
+    } catch {
+      return [];
+    }
+  };
+  load.forget = () => { cached = undefined; };
+  return load;
+}
+
+module.exports = { sendRequest, hostnameMatches, findClientCertificate, bypassProxy, sameHost, certificateLoader };
