@@ -856,6 +856,26 @@ test.describe('Admin dump import / export (API)', () => {
     expect(names.sort()).toEqual(dump.requests.map((r: any) => r.name).sort());
   });
 
+  test('[WS-EXPORT-SECRETS] auth leaves a workspace dump only in the encrypted, password-protected file', async () => {
+    const admin = await apiAsAdmin();
+    const u = await newUser('wsenc');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Auth');
+    await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'r', method: 'GET', url: 'https://example.com', auth: { type: 'bearer', bearer: { token: 'WS-AUTH-SECRET' } } } });
+    expect(await (await admin.get(`/api/admin/export/${u.wsId}`)).text()).not.toContain('WS-AUTH-SECRET');
+    expect((await admin.get(`/api/admin/export/${u.wsId}?includeSecrets=true`)).status()).toBe(400);
+
+    const file = await (await admin.post(`/api/admin/export/${u.wsId}`, { data: { password: 'export-pass-1' } })).body();
+    expect(file.toString('latin1')).not.toContain('WS-AUTH-SECRET');
+    const target = await newUser('wsenc-imp');
+    const imported = await admin.post(`/api/admin/import/${target.wsId}?mode=append`, {
+      data: file, headers: { 'Content-Type': 'application/octet-stream', 'x-transfer-password': Buffer.from('export-pass-1').toString('base64') },
+    });
+    expect(imported.ok(), await imported.text()).toBeTruthy();
+    const [col] = await (await target.ctx.get(`/api/workspaces/${target.wsId}/collections`)).json();
+    const [made] = await (await target.ctx.get(`/api/collections/${idOf(col)}/requests`)).json();
+    expect(made.auth.bearer.token).toBe('WS-AUTH-SECRET');
+  });
+
   test('[L5.5] workspace dump does not contain secret variable values in plaintext by default', async () => {
     const admin = await apiAsAdmin();
     const u = await newUser('l55');

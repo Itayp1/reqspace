@@ -8,17 +8,17 @@ import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { logAudit, AuditLogRepository } from '../repositories/AuditLogRepository';
 import { SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlApiSchema, SqlRequestSnapshot } from '../db/sql-models';
-import { maskSnapshot, stripUserinfo } from '../repositories/SnapshotRepository';
+import { maskSnapshot } from '../repositories/SnapshotRepository';
 import { allowLongUpload } from '../utils/requestDeadline';
 import { FpErrorRepository } from '../repositories/FpErrorRepository';
 import { CascadeRepository } from '../repositories/CascadeRepository';
 import { planUserDeletion, deleteUserAccount, UserDeletionError, UserDeletionResult } from '../repositories/UserDeletionRepository';
 import { listErrorsQuerySchema } from '../schemas/errors.schemas';
 import { isValidId } from '../utils/ids';
-import { openRowSecrets } from '../utils/fieldSecrets';
+import { openRowSecrets, maskRowSecrets } from '../utils/fieldSecrets';
 import { secretsStatus, resealAllSecrets } from '../utils/sealAtRest';
 import { getCertKey } from '../utils/secrets';
-import { assertExportable, exportRecords, encryptRecords, openBackup, previewImport, applyImport, TransferError } from '../utils/systemTransfer';
+import { assertExportable, exportRecords, encryptRecords, openBackup, previewImport, applyImport, encryptStream, TransferError } from '../utils/systemTransfer';
 import crypto from 'crypto';
 import os from 'os';
 import { join } from 'path';
@@ -31,7 +31,7 @@ import { likeAnyColumn, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
 import { isPrivateOrReservedHost, SsrfBlockedError } from '../utils/ssrf';
 import { Op, fn, col, literal } from 'sequelize';
 import { FileRepository, bodyHashes } from '../repositories/FileRepository';
-import { importWorkspaceFile } from '../utils/workspaceImport';
+import { importWorkspaceFile, WORKSPACE_FORMAT, WORKSPACE_VERSION } from '../utils/workspaceImport';
 import { OAUTH_PROVIDERS, OAUTH_HOST_FIELD, configKey, missingOAuthFields } from '../utils/oauthProviders';
 import { testRedis } from '../utils/redisAdapter';
 import { buildServerEnvironment } from '../utils/serverEnvironment';
@@ -511,7 +511,7 @@ async function runSmtpTest(req: AuthRequest, res: Response) {
 // OAuth/SMTP secrets and client certificates). Secrets sealed with this server's CERT_ENCRYPTION_KEY are
 // written in plaintext *inside* the encrypted file and sealed again with the target server's key.
 const transferErr = (res: Response, e: unknown) => {
-  if (e instanceof TransferError) return res.status(e.status).json({ message: e.message });
+  if (e instanceof TransferError) return res.status(e.status).json({ message: e.message, ...(e.code ? { code: e.code } : {}) });
   throw e;
 };
 const transferPassword = (req: AuthRequest): string | null => {
@@ -616,18 +616,6 @@ router.post('/system/import', longUpload, validate(schemas.systemImportSchema), 
   } catch (e) { return transferErr(res, e); } finally { if (path) await rm(path, { force: true }); }
 });
 
-// Secret variables leave the server blank unless the admin explicitly asks
-// for them: a dump is a file that gets copied, mailed and left in Downloads.
-function withoutSecretValues(env: any) {
-  let vars: any;
-  try { vars = JSON.parse(env.variables); } catch { return env; }
-  if (!Array.isArray(vars)) return env;
-  const stripped = vars.map((v: any) => (v && (v.isSecret === true || v.type === 'secret'))
-    ? { ...v, value: '', initialValue: '', currentValue: '' }
-    : v);
-  return { ...env, variables: JSON.stringify(stripped) };
-}
-
 const EXPORT_PAGE = 100;
 
 /** A saved response without its secrets; the columns are JSON text. */
@@ -653,7 +641,10 @@ async function* workspaceDump(workspaceId: string, includeSecrets: boolean) {
       for (const id of page) {
         const row = rows.get(id);
         if (!row) continue; // deleted while exporting
-        yield sep + JSON.stringify(each(openRowSecrets(model.getTableName(), row as any)));
+        const opened = openRowSecrets(model.getTableName(), row as any);
+        // Without secrets nothing credential-like leaves: a dump is a file that gets copied, mailed and left in Downloads.
+        // Saved responses are masked by their own rule (`each`).
+        yield sep + JSON.stringify(each(includeSecrets || model === SqlRequestSnapshot ? opened : maskRowSecrets(model.getTableName(), opened)));
         sep = ',';
       }
     }
@@ -667,12 +658,12 @@ async function* workspaceDump(workspaceId: string, includeSecrets: boolean) {
     return r;
   });
   // Imported WSDLs (requests link to them by id) and saved responses; both can be large, so smaller pages.
-  yield* section('apiSchemas', SqlApiSchema, { collectionId: collectionIds }, (r) => (includeSecrets || !r.sourceUrl ? r : { ...r, sourceUrl: stripUserinfo(r.sourceUrl) }), 5);
+  yield* section('apiSchemas', SqlApiSchema, { collectionId: collectionIds }, (r) => r, 5);
   yield* section('requestSnapshots', SqlRequestSnapshot, { collectionId: collectionIds }, (r) => {
     for (const hash of bodyHashes(parseBody(r.request)?.body)) hashes.add(hash);
     return includeSecrets ? r : withoutSnapshotSecrets(r);
   }, 20);
-  yield* section('environments', SqlEnvironment, { workspaceId }, (r) => (includeSecrets ? r : withoutSecretValues(r)));
+  yield* section('environments', SqlEnvironment, { workspaceId }, (r) => r);
 
   // Attached files travel once each, by sha256.
   yield ',"files":{';
@@ -686,19 +677,33 @@ async function* workspaceDump(workspaceId: string, includeSecrets: boolean) {
   yield '}}';
 }
 
+// Without secrets: plain JSON (a GET, so the browser downloads it itself). With secrets: a POST that carries the
+// password in its body, never in a URL, and the whole file is encrypted like a system backup.
 router.get('/export/:workspaceId', async (req: AuthRequest, res: Response) => {
   const workspaceId = req.params.workspaceId;
-  const includeSecrets = req.query.includeSecrets === 'true';
-  await logAudit(req.user!._id as any, includeSecrets ? 'admin.export.secrets' : 'admin.export', { ip: req.ip, targetId: workspaceId as any });
-  // The client triggers this via `window.location.href` (not fetch+blob) —
-  // without Content-Disposition: attachment, the browser just navigates to
-  // and renders the JSON instead of downloading it, abandoning the SPA.
+  if (req.query.includeSecrets === 'true') return res.status(400).json({ message: 'An export with secrets is encrypted: send a POST with a password.' });
+  await logAudit(req.user!._id as any, 'admin.export', { ip: req.ip, targetId: workspaceId as any });
+  // Content-Disposition: attachment, or the browser would navigate to the JSON and abandon the SPA.
   res.setHeader('Content-Disposition', `attachment; filename="reqspace-export-${workspaceId}.json"`);
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
-    await pipeline(Readable.from(workspaceDump(workspaceId, includeSecrets)), res);
+    await pipeline(Readable.from(workspaceDump(workspaceId, false)), res);
   } catch (e) {
     // The status is already sent: pipeline cut the connection, so the download fails instead of looking whole.
+    console.error('Workspace export failed:', (e as Error).message);
+  }
+});
+
+router.post('/export/:workspaceId', validate(schemas.workspaceExportSchema), async (req: AuthRequest, res: Response) => {
+  const workspaceId = req.params.workspaceId;
+  const { password } = req.body ?? {};
+  if (typeof password !== 'string' || password.length < 8) return res.status(400).json({ message: 'Choose a password of at least 8 characters.' });
+  await logAudit(req.user!._id as any, 'admin.export.secrets', { ip: req.ip, targetId: workspaceId as any });
+  res.setHeader('Content-Disposition', `attachment; filename="reqspace-export-${encodeURIComponent(workspaceId)}.rqsw"`);
+  res.setHeader('Content-Type', 'application/octet-stream');
+  try {
+    await pipeline(Readable.from(encryptStream(workspaceDump(workspaceId, true), password, WORKSPACE_FORMAT, WORKSPACE_VERSION)), res);
+  } catch (e) {
     console.error('Workspace export failed:', (e as Error).message);
   }
 });
@@ -727,7 +732,7 @@ router.post('/import/:workspaceId', longUpload, validate(schemas.systemImportSch
   let path: string | undefined;
   try {
     path = await receiveBackup(req);
-    await importWorkspaceFile(path, workspaceId, String(req.user!._id));
+    await importWorkspaceFile(path, workspaceId, String(req.user!._id), transferPassword(req) ?? undefined);
   } catch (e) { return transferErr(res, e); } finally { if (path) await rm(path, { force: true }); }
 
   // Replace: the dump is already in, so a failed import never loses the old data.

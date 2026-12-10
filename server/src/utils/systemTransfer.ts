@@ -59,7 +59,7 @@ const NOT_A_BACKUP = 'This is not a Reqspace system export file.';
 const damaged = () => new TransferError('Wrong password, or the file is damaged.', 422); // not 401: the client treats that as a lost session
 
 export class TransferError extends Error {
-  constructor(message: string, public status = 400) { super(message); }
+  constructor(message: string, public status = 400, public code?: string) { super(message); }
 }
 
 // ── Encryption ───────────────────────────────────────────────────────────────
@@ -67,16 +67,64 @@ async function* ndjson(records: AsyncIterable<TransferRecord>) {
   for await (const r of records) yield Buffer.from(JSON.stringify(r) + '\n', 'utf8');
 }
 
-/** The backup file as a stream of chunks: nothing bigger than one row is held. */
-export async function* encryptRecords(records: AsyncIterable<TransferRecord>, password: string): AsyncGenerator<Buffer> {
+/** The encrypted file: a JSON header line, then the gzipped content under AES-GCM, the tag last. */
+export async function* encryptStream(chunks: AsyncIterable<Buffer | string>, password: string, format: string, version: number): AsyncGenerator<Buffer> {
   const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', await scrypt(password, salt, 32, KDF), iv);
-  yield Buffer.from(JSON.stringify({ format: FORMAT, version: VERSION, kdf: 'scrypt', salt: salt.toString('base64'), iv: iv.toString('base64') }) + '\n');
-  const done = pipeline(Readable.from(ndjson(records)), zlib.createGzip(), cipher);
+  yield Buffer.from(JSON.stringify({ format, version, kdf: 'scrypt', salt: salt.toString('base64'), iv: iv.toString('base64') }) + '\n');
+  const done = pipeline(Readable.from(chunks), zlib.createGzip(), cipher);
   done.catch(() => {}); // awaited below; the loop throws first
   for await (const chunk of cipher) yield chunk as Buffer;
   await done;
   yield cipher.getAuthTag();
+}
+
+/** The backup file as a stream of chunks: nothing bigger than one row is held. */
+export const encryptRecords = (records: AsyncIterable<TransferRecord>, password: string) => encryptStream(ndjson(records), password, FORMAT, VERSION);
+
+/** The header line of an encrypted file; `env` is null when the file has none. */
+export async function readHeader(path: string): Promise<{ env: any; start: number; size: number }> {
+  const handle = await fs.promises.open(path, 'r');
+  let head: Buffer, size: number;
+  try {
+    size = (await handle.stat()).size;
+    head = Buffer.alloc(Math.min(size, 1024));
+    await handle.read(head, 0, head.length, 0);
+  } finally { await handle.close(); }
+  const nl = head.indexOf(10);
+  let env: any = null;
+  if (nl >= 0) try { env = JSON.parse(head.subarray(0, nl).toString('utf8')); } catch { /* not an encrypted file */ }
+  return { env, start: nl + 1, size };
+}
+
+/**
+ * The content of an encrypted file, a chunk at a time. It can be read more than once; reading it to the end
+ * checks the GCM tag and throws if the password is wrong or the file was changed.
+ */
+export async function openEncrypted(path: string, password: string, { env, start, size }: { env: any; start: number; size: number }): Promise<() => AsyncGenerator<Buffer>> {
+  if (size < start + 16) throw damaged();
+  const tag = Buffer.alloc(16);
+  const handle = await fs.promises.open(path, 'r');
+  try { await handle.read(tag, 0, 16, size - 16); } finally { await handle.close(); }
+  const key = await scrypt(password, Buffer.from(String(env.salt), 'base64'), 32, KDF);
+
+  return async function* content() {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(String(env.iv), 'base64'), { authTagLength: 16 });
+    decipher.setAuthTag(tag);
+    const gz = zlib.createGunzip();
+    const done = pipeline(fs.createReadStream(path, { start, end: size - 17 }), decipher, gz);
+    done.catch(() => {});
+    const input = gz[Symbol.asyncIterator]();
+    try {
+      for (;;) {
+        // Only reading is "wrong password / damaged"; an error of the consumer passes through as it is.
+        let next: IteratorResult<any>;
+        try { next = await input.next(); if (next.done) await done; } catch { throw damaged(); }
+        if (next.done) return;
+        yield next.value as Buffer;
+      }
+    } finally { gz.destroy(); }
+  };
 }
 
 /** Version 1: the whole file in memory, as it was written. */
@@ -103,55 +151,32 @@ const MAX_LINE = 128 * 1024 * 1024;
  * GCM tag and throws if the file was changed, so an import commits only after its loop has finished.
  */
 export async function openBackup(path: string, password: string): Promise<TransferSource> {
-  const handle = await fs.promises.open(path, 'r');
-  let head: Buffer, size: number, tag: Buffer = Buffer.alloc(16);
-  try {
-    size = (await handle.stat()).size;
-    head = Buffer.alloc(Math.min(size, 1024));
-    await handle.read(head, 0, head.length, 0);
-    if (size >= 16) await handle.read(tag, 0, 16, size - 16);
-  } finally { await handle.close(); }
-  const nl = head.indexOf(10);
-  let env: any;
-  try { env = JSON.parse(head.subarray(0, nl).toString('utf8')); } catch { env = null; }
-  if (nl < 0 || env?.format !== FORMAT) {
+  const header = await readHeader(path);
+  const { env, size } = header;
+  if (env?.format !== FORMAT) {
     // A version 1 file is one JSON string, so it can never be longer than the longest string.
     if (size > constants.MAX_STRING_LENGTH) throw new TransferError(NOT_A_BACKUP);
     return decryptDump(await fs.promises.readFile(path), password);
   }
   if (env.version !== VERSION) throw new TransferError(`Unsupported export version ${env.version} (this server reads versions 1 and ${VERSION}).`);
-  if (size < nl + 1 + 16) throw damaged();
-  const key = await scrypt(password, Buffer.from(String(env.salt), 'base64'), 32, KDF);
+  const content = await openEncrypted(path, password, header);
 
   return async function* records() {
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(String(env.iv), 'base64'), { authTagLength: 16 });
-    decipher.setAuthTag(tag);
-    const gz = zlib.createGunzip();
-    const done = pipeline(fs.createReadStream(path, { start: nl + 1, end: size - 17 }), decipher, gz);
-    done.catch(() => {});
-    const input = gz[Symbol.asyncIterator]();
     let parts: Buffer[] = [], length = 0;
-    try {
-      for (;;) {
-        // Only reading is "wrong password / damaged"; an error of the consumer passes through as it is.
-        let next: IteratorResult<any>;
-        try { next = await input.next(); if (next.done) await done; } catch { throw damaged(); }
-        if (next.done) break;
-        let chunk = next.value as Buffer;
-        for (let at = chunk.indexOf(10); at >= 0; at = chunk.indexOf(10)) {
-          parts.push(chunk.subarray(0, at));
-          const line = Buffer.concat(parts).toString('utf8');
-          parts = []; length = 0;
-          chunk = chunk.subarray(at + 1);
-          let record: TransferRecord;
-          try { record = JSON.parse(line); } catch { throw damaged(); }
-          yield record;
-        }
-        parts.push(chunk);
-        if ((length += chunk.length) > MAX_LINE) throw damaged();
+    for await (let chunk of content()) {
+      for (let at = chunk.indexOf(10); at >= 0; at = chunk.indexOf(10)) {
+        parts.push(chunk.subarray(0, at));
+        const line = Buffer.concat(parts).toString('utf8');
+        parts = []; length = 0;
+        chunk = chunk.subarray(at + 1);
+        let record: TransferRecord;
+        try { record = JSON.parse(line); } catch { throw damaged(); }
+        yield record;
       }
-      if (length) throw damaged();
-    } finally { gz.destroy(); }
+      parts.push(chunk);
+      if ((length += chunk.length) > MAX_LINE) throw damaged();
+    }
+    if (length) throw damaged();
   };
 }
 

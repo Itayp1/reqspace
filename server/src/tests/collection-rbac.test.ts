@@ -132,6 +132,24 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     expect(JSON.stringify(stripped)).not.toContain('S3CRET');
   });
 
+  it('EXPORT-MASK an export without secrets carries no credential, and importing it stores no stand-in', async () => {
+    const as = (r: request.Test) => r.set('Cookie', `token=${token}`);
+    const bearer = (v: string) => JSON.stringify({ type: 'bearer', bearer: { token: v } });
+    const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Masked', createdBy: editorUser.id, roles: '[]', auth: bearer('LEAKcol'), variables: JSON.stringify([{ key: 'k', value: 'LEAKvar', isSecret: true }]) });
+    await as(request(server).post(`/api/collections/${col.id}/requests`)).send({ name: 'r', method: 'POST', url: 'http://u:LEAKuser@x.test/a?token=LEAKurl',
+      auth: { type: 'bearer', bearer: { token: 'LEAKauth' } }, headers: [{ key: 'Authorization', value: 'Bearer LEAKheader' }, { key: 'X-Api-Key', value: '{{apiKey}}' }],
+      params: [{ key: 'token', value: 'LEAKparam' }], body: { mode: 'raw', raw: '{"password":"LEAKbody"}' } }).expect(201);
+    const file = (await as(request(server).get(`/api/collections/${col.id}/export`))).body;
+    expect(JSON.stringify(file).match(/LEAK\w+/g)).toBeNull();
+    expect(JSON.stringify(file)).toContain('{{apiKey}}');
+    const imported = await as(request(server).post('/api/collections/import')).send({ workspaceId: workspace.id, collection: file });
+    const [back] = (await as(request(server).get(`/api/collections/${imported.body.collectionId}/requests`))).body;
+    expect(back.auth.bearer.token).toBe('');
+    expect(JSON.stringify(back)).not.toMatch(/STRIPPED|••/);
+    const madeCol = await SqlCollection.findByPk(imported.body.collectionId);
+    expect(String(madeCol!.auth)).not.toContain('STRIPPED');
+  });
+
   it('EXPORT-ROLE a workspace viewer gets no secrets in an export, whatever it asks for', async () => {
     const viewer = await SqlUser.create({ name: 'Viewer', email: 'export-viewer@example.com', passwordHash: 'hash' });
     const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Secrets', createdBy: editorUser.id, roles: '[]', variables: JSON.stringify([{ key: 'k', value: 'VARSECRET', isSecret: true }]) });

@@ -2,7 +2,23 @@ import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
 import { SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlApiSchema, SqlRequestSnapshot } from '../db/sql-models';
 import { FileRepository, FileQuotaError, bodyHashes, withoutHashes, maxFileBytes, sha256Of } from '../repositories/FileRepository';
-import { TransferError, foldersParentsFirst } from './systemTransfer';
+import { TransferError, foldersParentsFirst, readHeader, openEncrypted } from './systemTransfer';
+
+/** A workspace export with secrets is encrypted like a system backup, under its own format name. */
+export const WORKSPACE_FORMAT = 'reqspace-workspace-export';
+export const WORKSPACE_VERSION = 1;
+type Read = () => AsyncIterable<Buffer>;
+
+/** The JSON of an export file. An encrypted one is read to its end first, so nothing is stored before its tag is checked. */
+async function openExport(path: string, password?: string): Promise<Read> {
+  const header = await readHeader(path);
+  if (header.env?.format !== WORKSPACE_FORMAT) return () => fs.createReadStream(path, { highWaterMark: 1 << 20 });
+  if (header.env.version !== WORKSPACE_VERSION) throw new TransferError(`Unsupported export version ${header.env.version}.`);
+  if (!password) throw new TransferError('This export is encrypted. Enter its password.', 400, 'PASSWORD_REQUIRED');
+  const content = await openEncrypted(path, password, header);
+  for await (const _ of content()) { /* verify */ }
+  return content;
+}
 
 /** One element of a top-level array, or one member of a top-level object, of a workspace export. */
 type Entry = { section: string; key?: string; value: any };
@@ -16,7 +32,7 @@ const damaged = () => new TransferError('This is not a Reqspace workspace export
  * Reads the export from disk one entry at a time: an export can be bigger than the longest string V8 allows, so
  * the file is never parsed whole. Only brackets and strings are followed here; each entry goes to JSON.parse.
  */
-async function* entries(path: string): AsyncGenerator<Entry> {
+async function* entries(read: Read): AsyncGenerator<Entry> {
   let depth = 0, inString = false, escaped = false, started = false, ended = false;
   let section = '', array = false;
   let parts: Buffer[] = [], length = 0; // the entry (depth 2 and below), or the last top-level key
@@ -34,7 +50,7 @@ async function* entries(path: string): AsyncGenerator<Entry> {
     } catch { throw damaged(); }
   };
 
-  for await (const chunk of fs.createReadStream(path, { highWaterMark: 1 << 20 }) as AsyncIterable<Buffer>) {
+  for await (const chunk of read()) {
     let from = 0; // start of the bytes of this chunk that still have to be kept
     for (let i = 0; i < chunk.length; i++) {
       if (inString) {
@@ -92,7 +108,8 @@ const BATCH_ROWS = 500, BATCH_CHARS = 8 * 1024 * 1024;
 const MODELS: Record<string, any> = { collections: SqlCollection, folders: SqlFolder, requests: SqlRequest, apiSchemas: SqlApiSchema, requestSnapshots: SqlRequestSnapshot, environments: SqlEnvironment };
 
 /** Adds the content of a workspace export file to a workspace. Every row gets a new id. */
-export async function importWorkspaceFile(path: string, workspaceId: string, userId: string): Promise<void> {
+export async function importWorkspaceFile(path: string, workspaceId: string, userId: string, password?: string): Promise<void> {
+  const read = await openExport(path, password);
   // First pass: reads the file to its end (a damaged one stops here), stores the attached files and gives the
   // collections, folders, requests and WSDL schemas their new ids. Files first, each in its own short transaction: what cannot be stored
   // (too big, over quota, damaged) leaves its row marked not saved, and the garbage collector removes anything a
@@ -100,7 +117,7 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
   const collectionIds = new Map<string, string>(), folderIds = new Map<string, string>();
   const requestIds = new Map<string, string>(), schemaIds = new Map<string, string>();
   const wanted = new Set<string>();
-  for await (const { section, key, value } of entries(path)) {
+  for await (const { section, key, value } of entries(read)) {
     if (section === 'files') {
       const data = Buffer.from(String(value?.data ?? ''), 'base64');
       if (data.length > maxFileBytes() || sha256Of(data) !== key) continue;
@@ -129,7 +146,7 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
         if (rows.length) await MODELS[current].bulkCreate(current === 'folders' ? foldersParentsFirst(rows) : rows, { transaction: t });
         rows = []; chars = 0;
       };
-      for await (const { section, value: row } of entries(path)) {
+      for await (const { section, value: row } of entries(read)) {
         if (!MODELS[section]) continue;
         if (section !== current) { await flush(); current = section; }
         const collectionId = collectionIds.get(row.collectionId) || row.collectionId;

@@ -1,34 +1,15 @@
 import { Op, type Transaction } from 'sequelize';
 import { v4 as uuidv4 } from 'uuid';
 import { SqlRequestSnapshot, SqlUser } from '../db/sql-models';
-import { SECRET_HEADER } from '../utils/fieldSecrets';
+import { SNAPSHOT_MASK, maskRequest, maskResponseHeaders, maskSecretText, stripUserinfo } from '../utils/fieldSecrets';
 import { FileRepository, bodyHashes, withoutHashes } from './FileRepository';
 
 /** A request snapshot ("Save to request"): the request as written plus the response it got. */
 
-export const SNAPSHOT_MASK = '••••••';
+export { SNAPSHOT_MASK, maskRequest, maskResponseHeaders, maskSecretText, stripUserinfo };
+
 export const MAX_SNAPSHOTS_PER_REQUEST = 50;
 export const MAX_SNAPSHOT_BODY_BYTES = 512 * 1024;
-
-const AUTH_SECRET_FIELDS: Record<string, string[]> = {
-  bearer: ['token'], basic: ['password'], apikey: ['value'], oauth2: ['token', 'accessToken', 'refreshToken', 'clientSecret', 'password', 'codeVerifier'], ntlm: ['password'],
-  header: ['value'],
-};
-const SECRET_NAME = '(?:password|passwd|pwd|secret|client_?secret|token|access_?token|refresh_?token|id_?token|api_?key|binarysecuritytoken|signature)';
-const XML_SECRET = new RegExp(`(<(?:[\\w.-]+:)?${SECRET_NAME}(?:\\s[^<>]*)?>)([^<]+)(</)`, 'gi');
-const JSON_SECRET = new RegExp(`("${SECRET_NAME}"\\s*:\\s*")((?:[^"\\\\]|\\\\.)+)(")`, 'gi');
-const isVar = (v: string) => /^\s*\{\{[^}]+\}\}\s*$/.test(v);
-
-/** Credentials written out in a body: the text of <wsse:Password>, <token> ... and JSON "password" / "access_token" ... values. */
-export function maskSecretText(text: string): string {
-  return String(text ?? '').replace(XML_SECRET, (m, open, v, close) => (isVar(v) ? m : `${open}${SNAPSHOT_MASK}${close}`))
-    .replace(JSON_SECRET, (m, open, v, close) => (isVar(v) ? m : `${open}${SNAPSHOT_MASK}${close}`));
-}
-
-/** user:password@ in a URL is a credential. */
-export const stripUserinfo = (url: string): string => String(url ?? '').replace(/^([a-z][\w+.-]*:\/\/)[^/?#@]*@/i, '$1');
-// Query and form fields whose value is a credential by its name.
-const SECRET_FIELD = /^(api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|token|secret|client[-_]?secret|password|passwd|pwd|signature|sig)$/i;
 
 export interface SnapshotRequestData {
   method: string; url: string; resolvedUrl?: string;
@@ -54,32 +35,6 @@ export interface ISnapshotSummary {
 export interface ISnapshotRecord extends ISnapshotSummary {
   request: SnapshotRequestData;
   response: { status: number; statusText: string | null; headers: Record<string, string | string[]>; body: string | null; responseTime: number; size: number; bodyTruncated: boolean; binary: boolean };
-}
-
-const maskQuery = (url: string): string => url.replace(/([?&])([^=&#]+)=([^&#]*)/g, (m, sep, k, v) => (SECRET_FIELD.test(decodeSafe(k)) && v && !/^\{\{[^}]+\}\}$/.test(v) ? `${sep}${k}=${SNAPSHOT_MASK}` : m));
-const decodeSafe = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
-
-/** The request without credentials: auth secrets, credential headers, query/form fields named like a secret. */
-export function maskRequest(r: SnapshotRequestData): SnapshotRequestData {
-  const out: SnapshotRequestData = JSON.parse(JSON.stringify(r));
-  if (out.auth && typeof out.auth === 'object') {
-    for (const [type, fields] of Object.entries(AUTH_SECRET_FIELDS)) for (const f of fields) if (out.auth[type] && out.auth[type][f]) out.auth[type][f] = SNAPSHOT_MASK;
-  }
-  out.headers = (out.headers ?? []).map((h) => (SECRET_HEADER.test(String(h.key ?? '')) && h.value && !isVar(h.value) ? { ...h, value: SNAPSHOT_MASK } : h));
-  out.params = (out.params ?? []).map((p) => (SECRET_FIELD.test(String(p.key ?? '')) && p.value && !/^\{\{[^}]+\}\}$/.test(p.value) ? { ...p, value: SNAPSHOT_MASK } : p));
-  out.url = maskQuery(stripUserinfo(out.url ?? ''));
-  if (out.resolvedUrl) out.resolvedUrl = maskQuery(stripUserinfo(out.resolvedUrl));
-  if (out.body?.mode === 'raw' && typeof out.body.raw === 'string') out.body.raw = maskSecretText(out.body.raw);
-  for (const list of ['formData', 'urlencoded'] as const) {
-    if (Array.isArray(out.body?.[list])) out.body[list] = out.body[list].map((f: any) => (SECRET_FIELD.test(String(f?.key ?? '')) && f?.value ? { ...f, value: SNAPSHOT_MASK } : f));
-  }
-  return out;
-}
-
-export function maskResponseHeaders(h: Record<string, string | string[]>): Record<string, string | string[]> {
-  const out: Record<string, string | string[]> = {};
-  for (const [k, v] of Object.entries(h ?? {})) out[k] = SECRET_HEADER.test(k) ? (Array.isArray(v) ? v.map(() => SNAPSHOT_MASK) : SNAPSHOT_MASK) : v;
-  return out;
 }
 
 /** A saved response as it leaves in an export without secrets: request, response headers and credentials written in the response body. */

@@ -16,9 +16,9 @@ import { ErrorsPanel } from '../components/admin/ErrorsPanel';
 import { ServerEnvPanel } from '../components/admin/ServerEnvPanel';
 import { SecretsEncryptionPanel } from '../components/admin/SecretsEncryptionPanel';
 import { SystemBackupPanel } from '../components/admin/SystemBackupPanel';
+import { WorkspaceTransferPanel } from '../components/admin/WorkspaceTransferPanel';
 import { customConfirm } from '../utils/dialog';
 import { useEscape } from '../hooks/useEscape';
-import { FilePicker } from '../components/common/FilePicker';
 import { useScrollFade } from '../components/common/useScrollFade';
 import { useToastStore } from '../store/toastStore';
 import { ACTION_TEXT } from '../utils/auditActions';
@@ -1006,51 +1006,7 @@ export default function AdminPage() {
             </Section>
 
             <Section title="Export / import current workspace">
-              <p className="text-sm text-text-muted mb-4">
-                Exports the active workspace only: its collections, folders, requests, saved responses, imported WSDL files and environments, as a JSON file. Secret variable values are left blank, and secrets in saved responses are masked. The workspace record is included with its owner and member list (user IDs and roles). Globals, system settings and user accounts are not included. To export every workspace, use Full System Backup above.
-              </p>
-              <div className="flex gap-4">
-                <button 
-                  data-testid="export-data-btn"
-                  onClick={() => {
-                    const workspaceId = useAuthStore.getState().activeWorkspace?._id;
-                    if (!workspaceId) return useToastStore.getState().addToast('error', 'No active workspace selected.');
-                    window.location.href = `/api/admin/export/${workspaceId}`;
-                  }}
-                  className="bg-surface border border-border px-4 py-2 rounded hover:bg-hover transition text-sm"
-                >
-                  Export Data
-                </button>
-                <FilePicker id="import-data-input" testId="import-data-input" accept=".json" label="Import data (JSON file)"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      const workspaceId = useAuthStore.getState().activeWorkspace?._id;
-                      if (!workspaceId) return useToastStore.getState().addToast('error', 'No active workspace selected.');
-                      
-                      // The file goes up as it is: an export can be too big to read and parse in the browser.
-                      const send = (query = '') => api.post(`/admin/import/${workspaceId}${query}`, file, { headers: { 'Content-Type': 'application/json' } });
-                      try {
-                        if (!(await customConfirm('Confirm Import', 'This will import the dumped collections and environments into the current workspace. If the workspace already has data, you will be asked next whether to add to it or replace it. Proceed?'))) return;
-                        try {
-                          await send();
-                        } catch (err: any) {
-                          if (err.response?.data?.code !== 'WORKSPACE_NOT_EMPTY') throw err;
-                          // The workspace already has data: ask whether to add to it or replace it.
-                          let mode: 'append' | 'overwrite';
-                          if (await customConfirm('Workspace is not empty', 'This workspace already has collections or environments. Add the imported data next to them? (Cancel to choose another option)')) mode = 'append';
-                          else if (await customConfirm('Replace workspace data', 'Delete the existing collections and environments and replace them with the imported data?')) mode = 'overwrite';
-                          else return;
-                          await send(`?mode=${mode}`);
-                        }
-                        useToastStore.getState().addToast('success', 'Import successful! Reloading…');
-                        setTimeout(() => window.location.reload(), 1500);
-                      } catch (err: any) {
-                        useToastStore.getState().addToast('error', 'Import failed: ' + (err.response?.data?.message || err.message));
-                      }
-                    }}
-                />
-              </div>
+              <WorkspaceTransferPanel />
             </Section>
 
             <div className="pt-6 mt-6 border-t border-border">

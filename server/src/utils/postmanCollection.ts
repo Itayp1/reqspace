@@ -7,6 +7,7 @@
  * one exported from this app — lost the URLs, methods, headers, bodies,
  * scripts and the whole folder tree.
  */
+import { isVar, maskRowSecrets, unmask, STRIPPED } from './fieldSecrets';
 
 export type AuthShape = { type: string; [k: string]: any };
 export interface KV { key: string; value: string; enabled: boolean; description?: string; type?: string }
@@ -116,7 +117,8 @@ function authParams(raw: unknown): Record<string, string> {
 /** `missing` is what an absent auth block means at this level of the tree. */
 export function parseAuth(raw: any, missing: 'inherit' | 'none'): AuthShape {
   if (!raw || typeof raw !== 'object' || !raw.type) return { type: missing };
-  const p = authParams(raw[raw.type]);
+  // A file exported without secrets holds stand-ins: they are not credentials.
+  const p = Object.fromEntries(Object.entries(authParams(raw[raw.type])).map(([k, v]) => [k, unmask(v)])) as ReturnType<typeof authParams>;
   switch (raw.type) {
     case 'noauth': return { type: 'none' };
     case 'inherit': return { type: 'inherit' };
@@ -351,8 +353,6 @@ export function parsePostmanCollection(json: any): ParsedCollection {
 
 // ── Export ──────────────────────────────────────────────────────────────────
 
-const STRIPPED = 'STRIPPED';
-
 function kvOut(obj: Record<string, unknown>) {
   return Object.entries(obj)
     .filter(([, v]) => v !== undefined && v !== null && v !== '')
@@ -361,7 +361,7 @@ function kvOut(obj: Record<string, unknown>) {
 
 export function exportAuth(auth: AuthShape | undefined, includeSecrets: boolean): any {
   if (!auth || !auth.type || auth.type === 'inherit') return undefined;
-  const secret = (v: unknown) => (v ? (includeSecrets ? v : STRIPPED) : v);
+  const secret = (v: unknown) => (v ? (includeSecrets || isVar(v) ? v : STRIPPED) : v);
   switch (auth.type) {
     case 'none': return { type: 'noauth' };
     case 'bearer': return { type: 'bearer', bearer: kvOut({ token: secret(auth.bearer?.token) }) };
@@ -473,7 +473,9 @@ export function toPostmanCollection(
       if (ev) node.event = ev;
       items.push(node);
     }
-    for (const r of requests.filter(x => (x.folderId ?? null) === parentFolderId).sort((a, b) => (a.order || 0) - (b.order || 0))) {
+    for (const row of requests.filter(x => (x.folderId ?? null) === parentFolderId).sort((a, b) => (a.order || 0) - (b.order || 0))) {
+      // The auth block stays as it is here: exportAuth writes STRIPPED for it.
+      const r = opts.includeSecrets ? row : { ...maskRowSecrets('requests', row), auth: row.auth };
       const request: any = {
         method: r.method || 'GET',
         header: kvItemsOut(r.headers),
@@ -502,7 +504,7 @@ export function toPostmanCollection(
       schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
     },
     item: byParent(null),
-    variable: (collection.variables || []).filter((v: any) => v && v.key).map((v: any) => {
+    variable: ((opts.includeSecrets ? collection : maskRowSecrets('collections', { variables: collection.variables })).variables || []).filter((v: any) => v && v.key).map((v: any) => {
       const o: any = { key: v.key, value: v.value ?? '', type: 'string' };
       if (v.enabled === false) o.disabled = true;
       return o;
