@@ -554,8 +554,9 @@ function serializeInlineSchema(schema: El, defs: El): string {
   return new XMLSerializer().serializeToString(clone);
 }
 
-function bodyNs(opInput: El): { use: string; namespace: string; parts: string } {
-  return { use: attr(opInput, 'use') || 'literal', namespace: attr(opInput, 'namespace'), parts: attr(opInput, 'parts') };
+/** `parts`: null without the attribute (every part), '' for parts="" (none: WSDL 1.1 §3.5). */
+function bodyNs(opInput: El): { use: string; namespace: string; parts: string | null } {
+  return { use: attr(opInput, 'use') || 'literal', namespace: attr(opInput, 'namespace'), parts: opInput.hasAttribute('parts') ? attr(opInput, 'parts') : null };
 }
 
 export async function buildWsdlImport(files: BundleFile[], mainId: string, opts: { name?: string; sourceUrl?: string } = {}): Promise<WsdlImportPlan> {
@@ -815,7 +816,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         const bin = kid(bop, NS.wsdl, 'input');
         // SOAP with Attachments puts soap:body (and soap:header) inside mime:multipartRelated/mime:part.
         const sbody = bin && (kid(bin, sns, 'body') ?? allDescendants(bin, sns, 'body')[0]);
-        const { use, namespace, parts: partsAttr } = sbody ? bodyNs(sbody) : { use: 'literal', namespace: '', parts: '' };
+        const { use, namespace, parts: partsAttr } = sbody ? bodyNs(sbody) : { use: 'literal', namespace: '', parts: null };
         // Overloads share a name: match the portType operation by its input name (WSDL 1.1 §2.4.5 default: Op for
         // one-way, OpRequest for request-response, OpResponse for solicit-response), else the n-th one of that name.
         const sameName = pt ? kids(pt, NS.wsdl, 'operation').filter((o) => attr(o, 'name') === opName) : [];
@@ -831,7 +832,11 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         const inMsgEl = ptOp && kid(ptOp, NS.wsdl, 'input');
         const msg = inMsgEl ? lookup(messages, inMsgEl, attr(inMsgEl, 'message')) : undefined;
         let parts = msg ? kids(msg, NS.wsdl, 'part') : [];
-        if (partsAttr) { const want = partsAttr.split(/\s+/); parts = parts.filter((p) => want.includes(attr(p, 'name'))); }
+        if (partsAttr !== null) {
+          const want = partsAttr.split(/\s+/).filter(Boolean);
+          for (const w of want) if (msg && !parts.some((p) => attr(p, 'name') === w)) note('missing-component', `Operation ${opName}: soap:body parts= names ${w}, which is not a part of message ${attr(msg, 'name')}.`);
+          parts = parts.filter((p) => want.includes(attr(p, 'name')));
+        }
         else if (bin) {
           // Without parts=, the body is every part not bound to a soap:header of this same message, nor sent as a
           // SwA attachment (mime:content).

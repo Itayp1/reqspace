@@ -1542,6 +1542,17 @@ ${body}
         expect(warnings.map((w) => w.message).join('\n')).toMatch(/urn:nowhere/);
       });
 
+      test('N10 soap:body parts="" means no body parts; parts= naming an unknown part is a warning', async () => {
+        const two = (partsAttr: string) => docWsdl('<xs:schema targetNamespace="urn:t" elementFormDefault="qualified"><xs:element name="A" type="xs:int"/><xs:element name="B" type="xs:int"/></xs:schema>', '<wsdl:part name="a" xmlns:t="urn:t" element="t:A"/><wsdl:part name="b" xmlns:t="urn:t" element="t:B"/>')
+          .replace('<soap:body use="literal"/>', `<soap:body ${partsAttr} use="literal"/>`);
+        const none = await imported(two('parts=""'));
+        expect(Object.values(none.set.operations)[0]).toMatchObject({ bodyParts: 0, inputElement: null });
+        const b = await imported(two('parts=" b  "'));
+        expect(Object.values(b.set.operations)[0]).toMatchObject({ bodyParts: 1, inputElement: { ns: 'urn:t', local: 'B' } });
+        const nope = await imported(two('parts="b nope"'));
+        expect(nope.warnings.map((w) => w.message).join('\n')).toMatch(/nope/);
+      });
+
       test('N9 the Import dialog test-compiles the schema once and warns when Validate cannot use it', async ({ page }) => {
         await openWsdl(page, 'wsdl_review_probe');
         await page.getByTestId('import-wsdl-text').fill(docWsdl('<xs:schema targetNamespace="urn:t" xmlns:t="urn:t" elementFormDefault="qualified"><xs:element name="Req" type="t:Nope"/></xs:schema>'));
