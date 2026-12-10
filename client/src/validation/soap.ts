@@ -385,9 +385,10 @@ export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[], 
       }
       else if ((r = /The attribute '([^']+)' is not allowed/.exec(rest))) { issue.found = `@${r[1]}`; }
       else if ((r = /The attribute '([^']+)' is required but missing/.exec(rest))) { issue.expected = `@${r[1]}`; }
-      else if ((r = new RegExp(`${FACET.source} The value has a length of '(\\d+)'; this [\\w ]+? the allowed (?:maximum |minimum )?length of '(\\d+)'`).exec(rest))) {
-        issue.found = `length ${r[2]}`;
-        issue.expected = `${r[1] === 'maxLength' ? 'at most' : r[1] === 'minLength' ? 'at least' : 'exactly'} ${r[3]} characters`;
+      // an attribute's value is quoted ("The value 'abc' has a length of"), an element's is not
+      else if ((r = new RegExp(`${FACET.source} The value (?:'([^']*)' )?has a length of '(\\d+)'; this [\\w ]+? the allowed (?:maximum |minimum )?length of '(\\d+)'`).exec(rest))) {
+        issue.found = `length ${r[3]}${r[2] !== undefined ? ` (${r[2]})` : ''}`;
+        issue.expected = `${r[1] === 'maxLength' ? 'at most' : r[1] === 'minLength' ? 'at least' : 'exactly'} ${r[4]} characters`;
       } else if ((r = new RegExp(`${FACET.source} The value '([^']*)' (.*?)\\.?$`, 's').exec(rest))) {
         issue.found = r[2];
         const limit = /'([^']*)'\)?$/.exec(r[3])?.[1] ?? '';

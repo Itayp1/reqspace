@@ -374,6 +374,9 @@ describe('WSDL validate: pure helpers', () => {
     expect(m("[facet 'maxLength'] The value has a length of '3'; this exceeds the allowed maximum length of '2'.")).toMatchObject({ found: 'length 3', expected: 'at most 2 characters' });
     expect(m("[facet 'minLength'] The value has a length of '1'; this underruns the allowed minimum length of '3'.")).toMatchObject({ found: 'length 1', expected: 'at least 3 characters' });
     expect(m("[facet 'length'] The value has a length of '3'; this differs from the allowed length of '2'.")).toMatchObject({ found: 'length 3', expected: 'exactly 2 characters' });
+    // N14: the attribute form quotes the value
+    const a = parseLibxmlErrors([{ rawMessage: "p.xml:3: Schemas validity error : Element 'e', attribute 'code': [facet 'maxLength'] The value 'abcdef' has a length of '6'; this exceeds the allowed maximum length of '3'." }])[0];
+    expect(a).toMatchObject({ found: 'length 6 (abcdef)', expected: 'at most 3 characters' });
     expect(m("[facet 'minInclusive'] The value '0' is less than the minimum value allowed ('1').")).toMatchObject({ found: '0', expected: '≥ 1' });
     expect(m("[facet 'maxInclusive'] The value '9' is greater than the maximum value allowed ('5').")).toMatchObject({ found: '9', expected: '≤ 5' });
     expect(m("[facet 'minExclusive'] The value '1' must be greater than '1'.")).toMatchObject({ found: '1', expected: '> 1' });
