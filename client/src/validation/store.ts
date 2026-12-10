@@ -64,6 +64,7 @@ export const responseChipOf = (t: TabValidation | undefined): { tone: 'success' 
   if (e) return { tone: 'danger', text: `${e} error${e === 1 ? '' : 's'}` };
   if (t.status === 'encoded') return { tone: 'info', text: 'Not checked' };
   if (w) return { tone: 'warning', text: `${r.fault ? 'Fault' : 'Valid'} · ${w} warning${w === 1 ? '' : 's'}` };
-  if (r.fault) return { tone: 'success', text: 'Valid fault' };
+  // A declared fault matched: success; a generic fault (no detail / none declared) is valid, but not good news.
+  if (r.fault) return { tone: r.fault.name ? 'success' : 'info', text: 'Valid fault' };
   return { tone: 'success', text: 'Valid' };
 };

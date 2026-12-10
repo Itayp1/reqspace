@@ -233,7 +233,8 @@ export function SocketSync() {
               }
            } else if (remoteTime > localTime && updatedRequest._wsdlRefresh) {
               // A WSDL refresh changed it under unsaved edits: a banner offers the new version; the body stays as it is.
-              useRefreshBanner.getState().put(updatedRequest._id, { by: updatedRequest._wsdlRefresh.by || 'Someone', request: updatedRequest });
+              const mine = !!updatedRequest._wsdlRefresh.byUserId && updatedRequest._wsdlRefresh.byUserId === useAuthStore.getState().user?.id;
+              useRefreshBanner.getState().put(updatedRequest._id, { by: mine ? 'You' : updatedRequest._wsdlRefresh.by || 'Someone', request: updatedRequest });
            } else if (remoteTime > localTime) {
               // Local edits exist and the server has a newer version: a real conflict.
               // We need to update the tab's state

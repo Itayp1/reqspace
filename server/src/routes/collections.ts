@@ -481,7 +481,9 @@ router.get('/schemas/:id/operations', checkPermission('collection', 'viewer', sc
       input: qn(op.inputElement), output: qn(op.outputElement), oneWay: !!op.oneWay, faults: (op.faults ?? []).map((f) => f.name),
     });
   }
-  return res.json({ id: schema.id, name: schema.name, services });
+  let files = 0;
+  try { files = JSON.parse(schema.files || '[]').length; } catch { /* no stored files */ }
+  return res.json({ id: schema.id, name: schema.name, services, files });
 });
 
 // New requests from WSDL operations: the same URL, headers and sample body the import creates, linked to the schema.
@@ -859,7 +861,7 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
   emitToWorkspace(wsId, 'schema:updated', { ...payload, refresh: { ...summary, byUserId: userId, by: byName } });
   auditChange(req, wsId, 'schema.refresh', { schemaId: stored.id, name: stored.name, collectionId, baseSha256, sha256: plan.sha256, ...summary, sourceKind: preview.sourceKind });
   syncForksAsync(collectionId);
-  return res.json({ summary, schema: payload, created: out.created.map((r) => r._id), updated: out.updated.filter(Boolean).map((r) => r._id), deleted: out.deleted });
+  return res.json({ summary, ...(summary.snapshots ? { backupName } : {}), schema: payload, created: out.created.map((r) => r._id), updated: out.updated.filter(Boolean).map((r) => r._id), deleted: out.deleted });
 });
 
 // ── Snapshots ("Save to request"): viewers read, editors write ──

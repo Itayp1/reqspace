@@ -15,9 +15,10 @@ export interface StoredSchema { id: string; name: string; sourceUrl?: string | n
  * The WSDLs stored with each collection, loaded when a collection is expanded, and the operation keys of each
  * (a linked request whose operation is not among them is "Not in WSDL").
  */
-export const useCollectionSchemas = create<{ byCollection: Record<string, StoredSchema[]>; opKeys: Record<string, string[]>; load: (collectionId: string) => Promise<void> }>((set) => ({
+export const useCollectionSchemas = create<{ byCollection: Record<string, StoredSchema[]>; opKeys: Record<string, string[]>; fileCounts: Record<string, number>; load: (collectionId: string) => Promise<void> }>((set) => ({
   byCollection: {},
   opKeys: {},
+  fileCounts: {},
   load: async (collectionId) => {
     try {
       const res = await api.get(`/collections/${collectionId}/schemas`);
@@ -26,9 +27,10 @@ export const useCollectionSchemas = create<{ byCollection: Record<string, Stored
       const keys = await Promise.all(list.map((x) => api.get(`/schemas/${x.id}/operations`).then((r) => {
         const out: string[] = [];
         for (const sv of r.data?.services ?? []) for (const p of sv.ports ?? []) for (const o of p.operations ?? []) out.push(o.key);
-        return [x.id, out] as const;
+        return [x.id, out, Number(r.data?.files ?? 0)] as const;
       }).catch(() => null)));
-      set((s) => ({ opKeys: { ...s.opKeys, ...Object.fromEntries(keys.filter((k): k is readonly [string, string[]] => !!k)) } }));
+      const ok = keys.filter((k): k is readonly [string, string[], number] => !!k);
+      set((s) => ({ opKeys: { ...s.opKeys, ...Object.fromEntries(ok.map(([id, k]) => [id, k])) }, fileCounts: { ...s.fileCounts, ...Object.fromEntries(ok.map(([id, , n]) => [id, n])) } }));
     } catch { /* no menu item then */ }
   },
 }));

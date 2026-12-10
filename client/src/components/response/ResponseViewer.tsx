@@ -348,7 +348,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             </span>
           )}
           {chip && (
-            <button type="button" data-testid="response-validation-chip" onClick={() => useValidationStore.getState().set(vKey, { open: true })}
+            <button type="button" data-testid="response-validation-chip" data-tone={chip.tone} onClick={() => useValidationStore.getState().set(vKey, { open: true })}
               className={`inline-flex items-center rounded-md px-2 h-6 font-medium ${CHIP_TONE[chip.tone]}`}>{chip.text}</button>
           )}
           {canValidate && (
@@ -371,7 +371,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             </span>
           )}
           <span data-testid="response-meta" className="text-text-muted tabular-nums">
-            {responseTime}&nbsp;ms · {oversized && !oversized.sizeKnown ? `over ${formatSize(MAX_RESPONSE_BYTES)}` : formatSize(size || 0)}
+            {sample ? '—' : <>{responseTime}&nbsp;ms</>} · {oversized && !oversized.sizeKnown ? `over ${formatSize(MAX_RESPONSE_BYTES)}` : formatSize(size || 0)}
           </span>
           {!oversized && <button
             onClick={handleDownload}

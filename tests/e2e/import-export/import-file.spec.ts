@@ -1998,6 +1998,8 @@ ${body}
       await expect(editedRow.getByTestId('wsdl-refresh-decision-overwrite')).toHaveAttribute('aria-pressed', 'true');
       await editedRow.getByTestId('wsdl-refresh-show-diff').click();
       await expect(editedRow).toContainText('MSFT');
+      // UX P3: code shows the characters as typed (no --> / <= ligatures).
+      expect(await editedRow.locator('pre').first().evaluate((el) => getComputedStyle(el).fontVariantLigatures)).toBe('none');
       const opts = dlg.getByTestId('wsdl-refresh-options');
       await expect(opts.getByTestId('wsdl-refresh-opt-removed')).toHaveValue('delete');
       await expect(opts).toContainText('cannot be restored');
@@ -2058,6 +2060,38 @@ ${body}
       await expect(check).toBeEnabled();
       await dlg.getByTestId('wsdl-refresh-mode-url').check();
       await expect(check).toBeDisabled();
+    });
+
+    test('UI: UX P3 the result names the backup snapshot, the toast counts marked requests, my own refresh banner says "You"', async ({ page }) => {
+      await seedUi(page, 'wsdl_refresh_p3');
+      await page.getByTestId('node-GetQuote (2)').click();
+      await page.getByTestId('request-url-input').click();
+      await page.keyboard.press('End');
+      await page.keyboard.type('?x=1');
+      await page.getByTestId('node-RefreshSvc').click({ button: 'right' });
+      await page.getByTestId('context-menu-refresh-wsdl').click();
+      const dlg = page.getByTestId('wsdl-refresh-dialog');
+      await dlg.getByTestId('wsdl-refresh-mode-paste').check();
+      await dlg.getByTestId('wsdl-refresh-paste').fill(refreshWsdl(V2));
+      await dlg.getByTestId('wsdl-refresh-check').click();
+      await dlg.getByTestId('wsdl-refresh-opt-removed').selectOption('mark');
+      await dlg.getByTestId('wsdl-refresh-apply').click();
+      await expect(dlg.getByTestId('wsdl-refresh-result')).toContainText(/named “Before WSDL refresh · \d{4}-\d\d-\d\d \d\d:\d\d UTC”/);
+      await dlg.getByTestId('wsdl-refresh-done').click();
+      await expectToast(page, 'success', /2 updated, 1 created, 1 marked “Not in WSDL”/);
+      await expect(page.getByTestId('request-refreshed-banner')).toContainText('You refreshed the WSDL');
+    });
+
+    test('UI: UX P3 the collection WSDL tab says what is stored (N operations · N files); its footer only closes', async ({ page }) => {
+      await seedUi(page, 'wsdl_refresh_tab');
+      await page.getByTestId('node-RefreshSvc').click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Edit Settings' }).click();
+      await page.getByTestId('group-edit-wsdl-tab').click();
+      const card = page.getByTestId('collection-wsdl-sources').getByTestId('wsdl-source-card');
+      await expect(card.getByTestId('wsdl-source-counts')).toHaveText('3 operations · 1 file');
+      await expect(page.getByTestId('group-edit-save-btn'), 'nothing to save on this tab: changes here apply at once').toHaveCount(0);
+      await page.getByTestId('group-edit-close-btn').click();
+      await expect(page.getByRole('dialog', { name: /Edit collection/ })).toHaveCount(0);
     });
 
     test('UI: RF-8 a request edited by a teammate after the review stops Apply; nothing is changed', async ({ page }) => {

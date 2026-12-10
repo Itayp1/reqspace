@@ -96,7 +96,8 @@ export async function duplicateSnapshotAsRequest(id: string) {
 export const openSnapshot = (s: Pick<SnapshotSummary, '_id' | 'name'> & { method?: string }) =>
   useRequestStore.getState().openSnapshotTab(s._id, s.name, s.method || 'GET');
 
-const fmtDate = (iso: string) => { try { return new Date(iso).toLocaleString(); } catch { return iso; } };
+// Same format as the WSDL tab's "Last refreshed" (GroupEditModal fmtWhen): Dec 10, 2026, 10:25 AM.
+const fmtDate = (iso: string) => { try { return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return iso; } };
 
 /** Top half of a snapshot tab: banner and the request as it was sent (read-only). */
 export function SnapshotRequestPane({ snapshotId }: { snapshotId: string }) {

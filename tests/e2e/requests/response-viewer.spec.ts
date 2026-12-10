@@ -692,6 +692,18 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     expect(sent).toBe(0);
   });
 
+  test('UX P3 a sample has no time ("—", not "0 ms"); the generic fault sample is not a success chip', async ({ page }) => {
+    await open(page, () => ({ body: OK }), undefined, 'GetQuote', 'soapsamplep3');
+    await page.getByTestId('response-sample-btn').click();
+    await expect(chip(page)).toHaveText('Valid', { timeout: 30000 });
+    await expect(page.getByTestId('response-meta')).toHaveText(/^— ·/);
+    await expect(chip(page)).toHaveAttribute('data-tone', 'success');
+    await page.getByTestId('response-sample-variant').selectOption({ label: 'SOAP Fault (no detail)' });
+    await expect(page.getByTestId('response-status')).toHaveText('Sample · 500');
+    await expect(chip(page)).toHaveText('Valid fault', { timeout: 30000 });
+    await expect(chip(page)).toHaveAttribute('data-tone', 'info');
+  });
+
   test('SM-1 a sample that fails its own schema check says so in the banner', async ({ page }) => {
     // An abstract element in the output: no sample value can be valid without a substitute the builder does not pick.
     const abstract = WSDL.replace('<xs:element name="price" type="xs:decimal"/>', '<xs:element ref="q:shape"/>')
@@ -726,6 +738,8 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await expect(node).toContainText('200');
     await node.click();
     await expect(page.getByTestId('snapshot-banner')).toContainText('Happy path');
+    // UX P3: one date format with the WSDL tab ("Dec 10, 2026, 10:25 AM").
+    await expect(page.getByTestId('snapshot-banner')).toContainText(/Saved [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s?[AP]M/);
     await expect(page.getByTestId('snapshot-description')).toHaveText('USD quote');
     await expect(page.getByTestId('snapshot-compare')).toBeDisabled();
     const headers = page.getByTestId('snapshot-request-headers');

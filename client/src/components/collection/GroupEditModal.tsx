@@ -222,12 +222,20 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           )}
         </div>
 
+        {activeTab === 'wsdl' ? (
+          // UX P3: what this tab changes (URL, refresh) applies at once: nothing to save here.
+          <div className="px-5 py-3 border-t border-border flex items-center justify-end gap-2 shrink-0">
+            <span className="mr-auto text-xs text-text-muted">Changes on this tab apply at once.</span>
+            <button data-testid="group-edit-close-btn" onClick={onClose} className="px-4 py-2 text-sm text-text border border-border hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Done</button>
+          </div>
+        ) : (
         <div className="px-5 py-3 border-t border-border flex justify-end gap-2 shrink-0">
           <button onClick={onClose} className="px-4 py-2 text-sm text-text hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
           <button data-testid="group-edit-save-btn" onClick={handleSave} disabled={loading} className="px-4 py-2 text-sm bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium disabled:opacity-50 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background">
             {loading ? 'Saving…' : 'Save'}
           </button>
         </div>
+        )}
       </div>
     </ModalOverlay>
   );
@@ -252,6 +260,9 @@ function WsdlSourceCard({ schema, collectionId }: { schema: StoredSchema; collec
     } finally { setBusy(false); }
   };
   const kind = schema.sourceKind === 'url' ? 'URL' : schema.sourceKind === 'paste' ? 'Pasted' : 'File';
+  const ops = useCollectionSchemas((s) => s.opKeys[schema.id]?.length);
+  const files = useCollectionSchemas((s) => s.fileCounts[schema.id]);
+  const n = (k: number, w: string) => `${k} ${w}${k === 1 ? '' : 's'}`;
   return (
     <section data-testid="wsdl-source-card" data-schema-id={schema.id} aria-label={`WSDL ${schema.name}`} className="rounded border border-border bg-background p-3 text-sm">
       <div className="flex items-center gap-2">
@@ -259,6 +270,7 @@ function WsdlSourceCard({ schema, collectionId }: { schema: StoredSchema; collec
         <span className="text-2xs px-1.5 rounded bg-surface border border-border text-text-muted">{kind}</span>
         {!canEdit && <span className="ml-auto text-xs text-text-muted">View only</span>}
       </div>
+      {ops !== undefined && <p data-testid="wsdl-source-counts" className="mt-1 text-xs text-text-muted">{n(ops, 'operation')}{files !== undefined ? ` · ${n(files, 'file')}` : ''}</p>}
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
         <dt className="text-text-muted">Source</dt>
         <dd data-testid="wsdl-source-url" className="font-mono truncate" title={schema.sourceUrl ?? undefined}>{schema.sourceUrl || <span className="font-sans text-text-muted">no URL · imported from a file or pasted</span>}</dd>

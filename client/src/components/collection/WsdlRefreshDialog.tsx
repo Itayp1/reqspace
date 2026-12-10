@@ -92,7 +92,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
   const [skip, setSkip] = useState<Set<string>>(new Set());
   const [confirmed, setConfirmed] = useState<Set<string>>(new Set());
   const [opts, setOpts] = useState<Options>({ keepValues: true, keepHeaders: true, createNew: true, endpoints: true, removed: 'delete', backup: true });
-  const [result, setResult] = useState<ReturnType<typeof planOf> & { removedMode: Options['removed'] } | null>(null);
+  const [result, setResult] = useState<ReturnType<typeof planOf> & { removedMode: Options['removed']; backupName?: string } | null>(null);
   useEscape(() => { if (!busy) onClose(); });
 
   // UX P2-14: nothing to check until there is a URL, a pasted document or a file.
@@ -151,10 +151,14 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
         requests: preview.requests.map((r) => ({ id: r.id, updatedAt: r.updatedAt ?? null })),
       });
       const s = res.data.summary;
-      setResult({ ...plan, ...s });
+      setResult({ ...plan, ...s, backupName: res.data.backupName });
       setStep('done');
       void reloadSchemas();
-      useToastStore.getState().addToast('success', `${schema.name} WSDL refreshed · ${s.updated} updated, ${s.created} created`);
+      // What happened to requests of removed operations is part of it (UX P3: the marked count).
+      const gone = s.removed - s.protected;
+      const marked = (s.removedMode === 'mark' ? gone : 0) + s.protected;
+      const extra = [...(marked ? [`${marked} ${REMOVED_LABEL.mark}`] : []), ...(gone && s.removedMode !== 'mark' ? [`${gone} ${REMOVED_LABEL[s.removedMode as Options['removed']]}`] : [])];
+      useToastStore.getState().addToast('success', `${schema.name} WSDL refreshed · ${[`${s.updated} updated`, `${s.created} created`, ...extra].join(', ')}`);
     } catch (e: any) {
       const d = e?.response?.data;
       setError(e?.response?.status === 409 ? `${d?.message || 'This review is out of date.'} ${NOTHING_CHANGED}` : `${d?.message || e?.message || 'Apply failed'}. ${NOTHING_CHANGED}`);
@@ -380,7 +384,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
               {result.protected > 0 && <li>{plural(result.protected, 'request')} of removed operations kept (edits, scripts or snapshots), {REMOVED_LABEL.mark}</li>}
               {(result as any).valuesNotKept > 0 && <li className="text-warning">{plural((result as any).valuesNotKept, 'request')} overwritten without its values (the body was not well-formed XML)</li>}
               {result.endpoints > 0 && <li>{plural(result.endpoints, 'endpoint URL')} set to the new address</li>}
-              {result.snapshots > 0 && <li>{plural(result.snapshots, 'snapshot')} saved (named “Before WSDL refresh · …”)</li>}
+              {result.snapshots > 0 && <li>{plural(result.snapshots, 'snapshot')} saved (named “{result.backupName ?? 'Before WSDL refresh'}”)</li>}
               <li>Validate now uses the new schema · members see the changes live</li>
             </ul>
           </div>

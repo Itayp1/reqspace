@@ -144,6 +144,11 @@ body {
   color: var(--color-text);
 }
 
+/* Code shows the characters as typed: JetBrains Mono would join -> != <= into ligatures (refresh diff, share page). */
+.font-mono, pre, code, kbd {
+  font-variant-ligatures: none;
+}
+
 /* ── Accessibility: Focus Rings ──────────────────────────────────── */
 
 /* Remove default outline only when we provide our own */
