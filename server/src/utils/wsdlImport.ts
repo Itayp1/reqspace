@@ -45,12 +45,30 @@ export interface PlannedPort { name: string; requests: PlannedRequest[] }
 export interface PlannedService { name: string; ports: PlannedPort[] }
 export interface ImportWarning { code: 'encoded-binding' | 'http-binding' | 'xsd11' | 'no-service' | 'missing-component' | 'output-only'; message: string }
 
+export interface QName { ns: string; local: string }
+
+export interface OperationMeta {
+  soapVersion: '1.1' | '1.2'; style: 'document' | 'rpc'; use: 'literal' | 'encoded'; soapAction: string; inputElement: QName | null; bodyParts: number | null; bare?: boolean; root?: string;
+  // format 2 (1.10.22): what the picker, the response check and the sample response need.
+  service?: string; port?: string; name?: string; address?: string; oneWay?: boolean;
+  /** null: one-way (no output message). */
+  outputElement?: QName | null; outputBodyParts?: number | null; outputUse?: 'literal' | 'encoded'; outputBare?: boolean; outputRoot?: string;
+  faults?: { name: string; element: QName | null }[];
+}
+
 export interface ValidationSet {
+  /** 2: operations carry service/port/address/output/faults (sets without it are upgraded from the stored files). */
+  format?: number;
   root: string;
   files: Record<string, string>;
   /** Keyed `service/port#operation` (sets stored before 1.10.20 use `port#operation`). `root`: this operation's own root schema. */
-  operations: Record<string, { soapVersion: '1.1' | '1.2'; style: 'document' | 'rpc'; use: 'literal' | 'encoded'; soapAction: string; inputElement: { ns: string; local: string } | null; bodyParts: number | null; bare?: boolean; root?: string }>;
+  operations: Record<string, OperationMeta>;
 }
+
+export const VALIDATION_FORMAT = 2;
+
+/** A sample message of one operation: `output`, `fault:<name>` (a declared fault) or `fault` (a Fault without detail). */
+export interface SampleMessage { status: number; body: string; element: string | null; label: string }
 
 export interface WsdlImportPlan {
   name: string;
@@ -62,6 +80,8 @@ export interface WsdlImportPlan {
   sha256: string;
   storedFiles: BundleFile[];
   sizeBytes: number;
+  /** Renders a sample message of an operation (response samples; never stored). null: the operation has no such message. */
+  sample: (operationKey: string, message: string) => SampleMessage | null;
 }
 
 type El = any;
@@ -69,6 +89,7 @@ type El = any;
 // ───────────────────────── small DOM helpers ─────────────────────────
 
 const xmlAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+const xmlText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
 const PREDEFINED_ENTITIES = new Set(['amp', 'lt', 'gt', 'quot', 'apos']);
 
@@ -252,8 +273,74 @@ class SampleBuilder {
     }
   }
 
-  /** Each body renders with its own prefix numbering and size budget. */
-  reset(): void { this.prefixes = new Map(); this.budget = { n: 0, bytes: 0, cut: false }; }
+  /** Each body renders with its own prefix numbering and size budget. `typed`: leaves get a type-valid value, not `?`. */
+  private typed = false;
+  reset(typed = false): void { this.prefixes = new Map(); this.budget = { n: 0, bytes: 0, cut: false }; this.typed = typed; }
+
+  /** A value of an XSD built-in type that the validator accepts. */
+  private builtinValue(local: string): string {
+    if (/^(int|integer|long|short|byte|unsignedInt|unsignedLong|unsignedShort|unsignedByte|nonNegativeInteger|nonPositiveInteger)$/.test(local)) return '0';
+    if (local === 'positiveInteger') return '1';
+    if (local === 'negativeInteger') return '-1';
+    if (local === 'decimal' || local === 'float' || local === 'double') return '0.00';
+    if (local === 'boolean') return 'false';
+    if (local === 'date') return '2026-01-01';
+    if (local === 'dateTime') return '2026-01-01T00:00:00Z';
+    if (local === 'time') return '00:00:00';
+    if (local === 'duration') return 'P1D';
+    if (local === 'gYear') return '2026';
+    if (local === 'gYearMonth') return '2026-01';
+    if (local === 'gMonth') return '--01';
+    if (local === 'gDay') return '---01';
+    if (local === 'gMonthDay') return '--01-01';
+    if (local === 'base64Binary') return 'AA==';
+    if (local === 'hexBinary') return '00';
+    if (local === 'anyURI') return 'http://example.com';
+    if (local === 'language') return 'en';
+    return 'string';
+  }
+
+  /** A type-valid value for a simple type (named or inline): first enum value, else its base type within its facets (patterns: best effort). */
+  private simpleValue(st: El | undefined, hops = 0): string {
+    if (!st || hops > 8) return 'string';
+    const list = kid(st, NS.xsd, 'list');
+    if (list) return attr(list, 'itemType') ? this.valueOfType(list, attr(list, 'itemType'), hops + 1) : this.simpleValue(kid(list, NS.xsd, 'simpleType'), hops + 1);
+    const union = kid(st, NS.xsd, 'union');
+    if (union) {
+      const first = attr(union, 'memberTypes').trim().split(/\s+/).filter(Boolean)[0];
+      return first ? this.valueOfType(union, first, hops + 1) : this.simpleValue(kid(union, NS.xsd, 'simpleType'), hops + 1);
+    }
+    const r = kid(st, NS.xsd, 'restriction');
+    if (!r) return 'string';
+    const e = kid(r, NS.xsd, 'enumeration');
+    if (e) return attr(e, 'value');
+    let v = attr(r, 'base') ? this.valueOfType(r, attr(r, 'base'), hops + 1) : this.simpleValue(kid(r, NS.xsd, 'simpleType'), hops + 1);
+    const facet = (n: string) => { const f = kid(r, NS.xsd, n); return f ? attr(f, 'value') : ''; };
+    const num = /^-?\d+(\.\d+)?$/.test(v);
+    if (num && facet('minInclusive') && Number(v) < Number(facet('minInclusive'))) v = facet('minInclusive');
+    if (num && facet('minExclusive') && Number(v) <= Number(facet('minExclusive'))) v = String(Math.floor(Number(facet('minExclusive'))) + 1);
+    if (num && facet('maxInclusive') && Number(v) > Number(facet('maxInclusive'))) v = facet('maxInclusive');
+    if (num && facet('maxExclusive') && Number(v) >= Number(facet('maxExclusive'))) v = String(Math.ceil(Number(facet('maxExclusive'))) - 1);
+    const len = Number(facet('length') || 0), minLen = Number(facet('minLength') || 0), maxLen = Number(facet('maxLength') || 0);
+    if (len) v = v.padEnd(len, 'x').slice(0, len);
+    if (minLen && v.length < minLen) v = v.padEnd(minLen, 'x');
+    if (maxLen && v.length > maxLen) v = v.slice(0, maxLen);
+    if (facet('fractionDigits') === '0' && /^-?\d+\.\d+$/.test(v)) v = v.replace(/\.\d+$/, '');
+    return v;
+  }
+
+  private valueOfType(el: El, typeAttr: string, hops = 0): string {
+    const q = resolveQName(el, typeAttr);
+    if (q.ns === NS.xsd) return this.builtinValue(q.local);
+    return this.simpleValue(this.simple.get(`{${q.ns}}${q.local}`), hops);
+  }
+
+  /** The text of a leaf: a type-valid value (typed mode) or `?` with the type in a comment. */
+  private leaf(holder: El, typeAttr: string, inline?: El): string {
+    if (!this.typed) return `?<!-- ${typeAttr || 'xsd:string'} -->`;
+    if (inline) return xmlText(this.simpleValue(inline));
+    return xmlText(typeAttr ? this.valueOfType(holder, typeAttr) : 'string');
+  }
 
   hasElement(ns: string, local: string): boolean { return this.elements.has(`{${ns}}${local}`); }
 
@@ -286,7 +373,12 @@ class SampleBuilder {
         return body ? `${indent}<${name}>\n${body}\n${indent}</${name}>` : `${indent}<${name}/>`;
       }
     }
+    if (this.typed) return `${indent}<${name}>${type ? xmlText(this.valueOfTypeQ(type)) : 'string'}</${name}>`;
     return `${indent}<${name}>?<!-- ${typeAttr || 'xsd:anyType'} --></${name}>`;
+  }
+
+  private valueOfTypeQ(q: QName): string {
+    return q.ns === NS.xsd ? this.builtinValue(q.local) : this.simpleValue(this.simple.get(`{${q.ns}}${q.local}`));
   }
 
   /** The first enumeration value of a simple type (inline or named), if it has one. */
@@ -363,9 +455,12 @@ class SampleBuilder {
     const simpleContent = ctNode && kid(ctNode, NS.xsd, 'simpleContent');
     if (simpleContent) {
       const d = kids(simpleContent, NS.xsd).find((c) => c.localName === 'extension' || c.localName === 'restriction');
-      return `${indent}<${tag}${attrs}>${this.firstEnum(d && d.localName === 'restriction' ? d : undefined) ?? `?<!-- ${(d && attr(d, 'base')) || 'xsd:string'} -->`}</${tag}>`;
+      return `${indent}<${tag}${attrs}>${this.firstEnum(d && d.localName === 'restriction' ? d : undefined) ?? this.leaf(d, (d && attr(d, 'base')) || '')}</${tag}>`;
     }
-    if (children === null) return `${indent}<${tag}>${enumValue ?? `?<!-- ${leafType || 'xsd:string'} -->`}</${tag}>`;
+    if (children === null) {
+      const text = enumValue ?? (typeAttr ? this.leaf(decl, leafType) : this.typed ? this.leaf(decl, '', kid(decl, NS.xsd, 'simpleType')) : `?<!-- ${leafType || 'xsd:string'} -->`);
+      return `${indent}<${tag}>${text}</${tag}>`;
+    }
     const body = this.renderParticles(children.map((c) => ({ node: c.node, sd: c.sd })), indent + '  ', depth + 1, nextStack);
     return body ? `${indent}<${tag}${attrs}>\n${body}\n${indent}</${tag}>` : `${indent}<${tag}${attrs}/>`;
   }
@@ -636,9 +731,9 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   const plannedServices: PlannedService[] = [];
   const encodedByBinding = new Map<string, number>();
   // rpc/literal wrappers, and document/literal parts given by type= (`bare`: the part element itself, in no namespace)
-  const rpcSchemas: { name: string; opKey: string; ns: string; local: string; bare?: { ns: string; local: string }; parts: { name: string; typeQ?: { ns: string; local: string }; elementQ?: { ns: string; local: string } }[] }[] = [];
+  const rpcSchemas: { name: string; opKey: string; output?: boolean; ns: string; local: string; bare?: { ns: string; local: string }; parts: { name: string; typeQ?: { ns: string; local: string }; elementQ?: { ns: string; local: string } }[] }[] = [];
   const partElements: [{ ns: string; local: string }, string][] = [];
-  const planned: { svc: PlannedService; port: PlannedPort; req: PlannedRequest; render: (sb: SampleBuilder) => string }[] = [];
+  const planned: { svc: PlannedService; port: PlannedPort; req: PlannedRequest; render: (sb: SampleBuilder) => string; renderSample: (sb: SampleBuilder, message: string) => SampleMessage | null }[] = [];
 
   for (const svc of services) {
     const ps: PlannedService = { name: attr(svc, 'name') || 'Service', ports: [] };
@@ -712,9 +807,47 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         // Elements in the Body: rpc always has its wrapper; document has one per body part (0 = an empty Body, which is
         // legal: an input message without parts, or no input at all); null when the input message is not found.
         const bodyParts = style === 'rpc' ? 1 : !ptOp ? null : !inMsgEl ? 0 : msg ? partInfo.length : null;
-        operations[key] = { soapVersion, style, use: use === 'encoded' ? 'encoded' : 'literal', soapAction, inputElement, bodyParts, ...(style !== 'rpc' && !partInfo[0]?.elementQ && partInfo[0]?.typeQ ? { bare: true } : {}) };
+        // ── output and faults (what the response check and the sample response need) ──
+        const outMsgEl = ptOp && kid(ptOp, NS.wsdl, 'output');
+        const bout = kid(bop, NS.wsdl, 'output');
+        const sbodyOut = bout && (kid(bout, sns, 'body') ?? allDescendants(bout, sns, 'body')[0]);
+        const outBody = sbodyOut ? bodyNs(sbodyOut) : { use: 'literal', namespace: '', parts: '' };
+        const outMsg = outMsgEl ? lookup(messages, outMsgEl, attr(outMsgEl, 'message')) : undefined;
+        let outParts = outMsg ? kids(outMsg, NS.wsdl, 'part') : [];
+        if (outBody.parts) { const want = outBody.parts.split(/\s+/); outParts = outParts.filter((p) => want.includes(attr(p, 'name'))); }
+        else if (bout) {
+          const inHeader = [...allDescendants(bout, NS.soap11, 'header'), ...allDescendants(bout, NS.soap12, 'header')]
+            .filter((h) => lookup(messages, h, attr(h, 'message')) === outMsg).map((h) => attr(h, 'part'));
+          outParts = outParts.filter((p) => !inHeader.includes(attr(p, 'name')));
+        }
+        const outInfo = outParts.map((p) => ({ name: attr(p, 'name'), elementQ: attr(p, 'element') ? resolveQName(p, attr(p, 'element')) : undefined, typeQ: attr(p, 'type') ? resolveQName(p, attr(p, 'type')) : undefined, typeAttr: attr(p, 'type') }));
+        let outputElement: QName | null = null;
+        if (outMsgEl) {
+          if (style === 'rpc') outputElement = { ns: outBody.namespace, local: `${opName}Response` };
+          else if (outInfo[0]?.elementQ) outputElement = outInfo[0].elementQ;
+          else if (outInfo[0]?.typeQ && outBody.use !== 'encoded') {
+            outputElement = { ns: '', local: outInfo[0].name };
+            rpcSchemas.push({ name: `doc-${rpcSchemas.length + 1}-${safeName(opName)}Response.xsd`, opKey: key, output: true, ns: '', local: outInfo[0].name, bare: outInfo[0].typeQ, parts: [] });
+          }
+        }
+        const outputBodyParts = style === 'rpc' ? (outMsgEl ? 1 : 0) : !ptOp ? null : !outMsgEl ? 0 : outMsg ? outInfo.length : null;
+        const faultInfo = (ptOp ? kids(ptOp, NS.wsdl, 'fault') : []).map((f) => {
+          const m = lookup(messages, f, attr(f, 'message'));
+          const part = m && kids(m, NS.wsdl, 'part')[0];
+          return { name: attr(f, 'name') || attr(m, 'name') || 'Fault', element: part && attr(part, 'element') ? resolveQName(part, attr(part, 'element')) : null, typeQ: part && attr(part, 'type') ? resolveQName(part, attr(part, 'type')) : null, partName: part ? attr(part, 'name') : '' };
+        });
+        operations[key] = {
+          soapVersion, style, use: use === 'encoded' ? 'encoded' : 'literal', soapAction, inputElement, bodyParts, ...(style !== 'rpc' && !partInfo[0]?.elementQ && partInfo[0]?.typeQ ? { bare: true } : {}),
+          service: ps.name, port: portName, name: opName, address: url, oneWay: !!ptOp && !outMsgEl,
+          outputElement, outputBodyParts, outputUse: outBody.use === 'encoded' ? 'encoded' : 'literal',
+          ...(style !== 'rpc' && !outInfo[0]?.elementQ && outInfo[0]?.typeQ ? { outputBare: true } : {}),
+          faults: faultInfo.map((f) => ({ name: f.name, element: f.element })),
+        };
         if (style === 'rpc' && use !== 'encoded') {
           rpcSchemas.push({ name: `rpc-${rpcSchemas.length + 1}-${safeName(opName)}.xsd`, opKey: key, ns: namespace, local: opName, parts: partInfo.map((p) => ({ name: p.name, typeQ: p.typeQ, elementQ: p.elementQ })) });
+        }
+        if (style === 'rpc' && outMsgEl && outBody.use !== 'encoded') {
+          rpcSchemas.push({ name: `rpc-${rpcSchemas.length + 1}-${safeName(opName)}Response.xsd`, opKey: key, output: true, ns: outBody.namespace, local: `${opName}Response`, parts: outInfo.map((p) => ({ name: p.name, typeQ: p.typeQ, elementQ: p.elementQ })) });
         }
         if (use === 'encoded') encodedByBinding.set(attr(binding, 'name'), (encodedByBinding.get(attr(binding, 'name')) ?? 0) + 1);
 
@@ -754,7 +887,42 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
           }).join('\n');
           return `<soapenv:Envelope xmlns:soapenv="${envNs}">\n  ${header ? `<soapenv:Header>\n${header}\n  </soapenv:Header>` : '<soapenv:Header/>'}\n  <soapenv:Body>${payload ? '\n' + payload : ''}\n  </soapenv:Body>\n</soapenv:Envelope>`;
         };
-        planned.push({ svc: ps, port: pp, req, render });
+        // A sample response (output, a declared fault, or a Fault without detail) with type-valid values; never sent.
+        const renderSample = (sb: SampleBuilder, message: string): SampleMessage | null => {
+          const withDecls = (xml: string) => {
+            const decls = sb.usedNamespaces().map(([p, n]) => ` xmlns:${p}="${xmlAttr(n)}"`).join('');
+            return xml.replace(/^(\s*<[^\s>/]+)/, `$1${decls}`);
+          };
+          const ind = '    ';
+          let inner = '', status = 200, element: string | null = null, label: string;
+          if (message === 'output') {
+            if (!outMsgEl) return null;
+            if (style === 'rpc') {
+              const kidsXml = outInfo.map((p) => (p.elementQ ? sb.renderGlobal(p.elementQ.ns, p.elementQ.local, ind + '  ') : sb.renderTyped(p.name, p.typeQ ?? null, p.typeAttr, ind + '  '))).join('\n');
+              const px = outBody.namespace ? sb.prefixFor(outBody.namespace) : '';
+              const tag = px ? `${px}:${opName}Response` : `${opName}Response`;
+              inner = kidsXml ? `${ind}<${tag}>\n${kidsXml}\n${ind}</${tag}>` : `${ind}<${tag}/>`;
+            } else if (outInfo[0]?.elementQ) inner = sb.renderGlobal(outInfo[0].elementQ.ns, outInfo[0].elementQ.local, ind);
+            else if (outInfo[0]) inner = sb.renderTyped(outInfo[0].name, outInfo[0].typeQ ?? null, outInfo[0].typeAttr, ind);
+            inner = withDecls(inner);
+            element = outputElement?.local ?? null;
+            label = `Output · ${element ?? 'empty Body'}`;
+          } else if (message === 'fault' || message.startsWith('fault:')) {
+            const f = message === 'fault' ? null : faultInfo.find((x) => x.name === message.slice(6));
+            if (message !== 'fault' && !f) return null;
+            status = 500;
+            const di = ind + '    ';
+            const detail = f ? withDecls(f.element ? sb.renderGlobal(f.element.ns, f.element.local, di) : sb.renderTyped(f.partName || f.name, f.typeQ, '', di)) : '';
+            element = f ? (f.element?.local ?? f.partName ?? f.name) : null;
+            label = f ? `Fault · ${f.name}` : 'SOAP Fault (no detail)';
+            inner = soapVersion === '1.2'
+              ? `${ind}<soapenv:Fault>\n${ind}  <soapenv:Code><soapenv:Value>soapenv:Receiver</soapenv:Value></soapenv:Code>\n${ind}  <soapenv:Reason><soapenv:Text xml:lang="en">string</soapenv:Text></soapenv:Reason>${detail ? `\n${ind}  <soapenv:Detail>\n${detail}\n${ind}  </soapenv:Detail>` : ''}\n${ind}</soapenv:Fault>`
+              : `${ind}<soapenv:Fault>\n${ind}  <faultcode>soapenv:Server</faultcode>\n${ind}  <faultstring>string</faultstring>${detail ? `\n${ind}  <detail>\n${detail}\n${ind}  </detail>` : ''}\n${ind}</soapenv:Fault>`;
+          } else return null;
+          const body = `<soapenv:Envelope xmlns:soapenv="${envNs}">\n  <soapenv:Body>${inner ? '\n' + inner : ''}\n  </soapenv:Body>\n</soapenv:Envelope>`;
+          return { status, body, element, label };
+        };
+        planned.push({ svc: ps, port: pp, req, render, renderSample });
       }
     }
   }
@@ -775,12 +943,12 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
     const sig = JSON.stringify([r.bare ?? null, r.parts]);
     const prim = synthesized.get(key);
     if (prim && prim.sig === sig) continue;
-    if (prim && altBySig.has(key + sig)) { operations[r.opKey].root = altBySig.get(key + sig); continue; }
+    if (prim && altBySig.has(key + sig)) { operations[r.opKey][r.output ? "outputRoot" : "root"] = altBySig.get(key + sig); continue; }
     if (prim) {
       const root = `root-${alts.length + 2}.xsd`;
       alts.push({ name: r.name, replaces: prim.name, root });
       altBySig.set(key + sig, root);
-      operations[r.opKey].root = root;
+      operations[r.opKey][r.output ? "outputRoot" : "root"] = root;
     } else synthesized.set(key, { sig, name: r.name });
     const nss = new Set<string>();
     let noNs = false; // a reference to a no-namespace component needs <xs:import/> unless the wrapper is in no namespace too
@@ -849,7 +1017,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
     }
     return `<?xml version="1.0"?>\n<xs:schema xmlns:xs="${NS.xsd}">\n  ${imports.join('\n  ')}\n</xs:schema>`;
   };
-  const validation: ValidationSet = { root: 'root.xsd', files: { 'root.xsd': buildRoot() }, operations };
+  const validation: ValidationSet = { format: VALIDATION_FORMAT, root: "root.xsd", files: { "root.xsd": buildRoot() }, operations };
   alts.forEach((a, i) => {
     const s = schemaFiles.get(a.replaces)!;
     let wrapper = '';
@@ -891,5 +1059,11 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
     sha256: createHash('sha256').update(validationJson).digest('hex'),
     storedFiles,
     sizeBytes: storedFiles.reduce((n, f) => n + Buffer.byteLength(f.content), 0),
+    sample: (operationKey, message) => {
+      const p = planned.find((x) => x.req.operationKey === operationKey);
+      if (!p) return null;
+      sb.reset(true);
+      return p.renderSample(sb, message);
+    },
   };
 }

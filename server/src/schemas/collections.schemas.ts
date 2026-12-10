@@ -81,7 +81,9 @@ export const requestSettingsSchema = z.object({
   encodeUrl: z.boolean().optional(),
   connection: z.record(z.string(), z.any()).optional(),
   // Link to an imported WSDL (api_schemas row) and the operation inside it; the Validate action reads this.
-  schema: z.object({ id: z.string().max(36), operation: z.string().max(512) }).strict().optional()
+  schema: z.object({ id: z.string().max(36), operation: z.string().max(512) }).strict().optional(),
+  // Validate the response against the WSDL after every send (unset = the global setting).
+  validateResponse: z.boolean().optional()
 }).strict();
 
 export const createRequestSchema = z.object({
@@ -115,4 +117,44 @@ export const reorderSchema = z.object({
     id: z.string(),
     order: z.number()
   }).strict())
+}).strict();
+
+// New SOAP requests from the operations of a stored WSDL. folderId: a folder of the collection, null (the root) or
+// 'auto' (each operation's Service/Port folder, created when missing).
+export const createSoapRequestsSchema = z.object({
+  operations: z.array(z.string().min(1).max(512)).min(1).max(100),
+  folderId: z.string().max(36).nullable().optional(),
+  name: z.string().trim().min(1).max(255).optional()
+}).strict();
+
+// A snapshot: the request as written and the response it got (sanitised and capped by the server).
+export const createSnapshotSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(2000).optional(),
+  isSample: z.boolean().optional(),
+  includeSecrets: z.boolean().optional(),
+  request: z.object({
+    method: z.string().min(1).max(20),
+    url: z.string().max(16384),
+    resolvedUrl: z.string().max(16384).optional(),
+    params: z.array(requestItemSchema).max(1000).optional(),
+    headers: z.array(requestItemSchema).max(1000).optional(),
+    auth: requestAuthSchema.optional(),
+    body: requestBodySchema.optional()
+  }).strict(),
+  response: z.object({
+    status: z.number().int().min(0).max(999),
+    statusText: z.string().max(200),
+    headers: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
+    // The client already cuts the body at 512 KB; this only bounds what a hand-made call can send.
+    body: z.string().max(2 * 1024 * 1024),
+    isBase64: z.boolean().optional(),
+    responseTime: z.number().min(0),
+    size: z.number().min(0)
+  }).strict()
+}).strict();
+
+export const updateSnapshotSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().max(2000).nullable().optional()
 }).strict();

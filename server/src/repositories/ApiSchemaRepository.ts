@@ -41,6 +41,11 @@ export const ApiSchemaRepository = {
     return rows.map(summary);
   },
 
+  /** Replaces the prepared validation set (an upgrade to a newer format, rebuilt from the stored files). */
+  async updateValidation(id: string, validation: string, sha256: string): Promise<void> {
+    await SqlApiSchema.update({ validation, sha256 }, { where: { id } });
+  },
+
   async delete(id: string): Promise<void> {
     await SqlApiSchema.destroy({ where: { id } });
   },
