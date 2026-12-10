@@ -670,6 +670,7 @@ router.post('/schemas/:id/refresh/preview', validate(schemas.refreshPreviewSchem
 });
 
 class RefreshConflict extends Error {}
+class RequestsChanged extends Error {}
 
 /** A request of a removed operation that holds the user's work (edits, scripts, snapshots) is deleted only when the
  *  review confirms that one request; otherwise it is kept and marked "Not in WSDL". */
@@ -700,10 +701,11 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
   const oldPlanned = plannedByKey(await planFor(stored).catch(() => null));
   const newPlanned = plannedByKey(plan);
   const diff = diffSchemas(oldSet, plan.validation, oldPlanned, newPlanned);
-  const requests = await RequestRepository.findByCollection(collectionId);
-  const reviewed = reviewRequests(requests, stored.id, oldSet, plan.validation, diff, oldPlanned);
+  // Read inside the transaction (below), so what is applied is what was reviewed.
+  let requests: Awaited<ReturnType<typeof RequestRepository.findByCollection>> = [];
+  let reviewed: RequestReview[] = [];
+  let byId = new Map<string, (typeof requests)[number]>();
   const folders = await FolderRepository.findByCollection(collectionId);
-  const byId = new Map(requests.map((r) => [r._id, r]));
   const now = new Date();
   const summary = { updated: 0, created: 0, kept: 0, removed: 0, removedMode: opts.removed, endpoints: 0, snapshots: 0, protected: 0, valuesNotKept: 0 };
   const out = { updated: [] as any[], created: [] as any[], deleted: [] as string[], folders: [] as any[], snapshots: [] as any[] };
@@ -744,6 +746,16 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
       // Locks the schema row (Postgres / MySQL; SQLite serialises writers): a second apply waits, then sees the new hash.
       const fresh = await ApiSchemaRepository.findById(stored.id, t, true);
       if (!fresh || fresh.sha256 !== baseSha256) throw new RefreshConflict();
+      requests = await RequestRepository.findByCollection(collectionId, t);
+      reviewed = reviewRequests(requests, stored.id, oldSet, plan.validation, diff, oldPlanned);
+      byId = new Map(requests.map((r) => [r._id, r]));
+      // RF-8: a teammate edited, added or deleted a request of this WSDL since the review.
+      if (req.body.requests) {
+        const sent = new Map<string, string | null>(req.body.requests.map((r: { id: string; updatedAt: string | null }) => [r.id, r.updatedAt]));
+        const version = (id: string) => { const d = byId.get(id)?.updatedAt; return d ? new Date(d).getTime() : null; };
+        const drift = reviewed.length !== sent.size || reviewed.some((r) => !sent.has(r.id) || version(r.id) !== (sent.get(r.id) ? new Date(sent.get(r.id)!).getTime() : null));
+        if (drift) throw new RequestsChanged();
+      }
       const folderNamed = async (name: string, parent: string | null) => {
         let f = folders.find((x) => (x.parentFolderId ?? null) === parent && x.name === name);
         if (!f) {
@@ -831,6 +843,7 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
     });
   } catch (e) {
     if (e instanceof RefreshConflict) return stale();
+    if (e instanceof RequestsChanged) return res.status(409).json({ code: 'REQUESTS_CHANGED', message: 'Requests of this WSDL changed since this review (edited, added or deleted by someone). Check for changes again.' });
     throw e;
   }
   dropPreview(previewId);

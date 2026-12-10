@@ -56,8 +56,8 @@ export const RequestRepository = {
     const r = await SqlRequest.findByPk(id, { transaction }); return r ? sqlToRecord(r) : null;
   },
 
-  async findByCollection(collectionId: string): Promise<IRequestRecord[]> {
-    return (await SqlRequest.findAll({ where: { collectionId }, order: [['order', 'ASC']] })).map(sqlToRecord);
+  async findByCollection(collectionId: string, transaction?: Transaction): Promise<IRequestRecord[]> {
+    return (await SqlRequest.findAll({ where: { collectionId }, order: [['order', 'ASC']], transaction })).map(sqlToRecord);
   },
 
   async findByFolder(folderId: string): Promise<IRequestRecord[]> {

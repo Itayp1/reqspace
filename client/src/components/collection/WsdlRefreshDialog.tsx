@@ -29,7 +29,7 @@ type Filter = 'all' | 'changed' | 'added' | 'removed' | 'same';
 interface OpChange { kind: string; label: string; from?: string; to?: string; text?: string }
 interface OpDiff { key: string; oldKey: string | null; service: string; port: string; name: string; status: 'changed' | 'added' | 'removed' | 'same'; changes: OpChange[]; renamedFrom?: string }
 interface PortDiff { service: string; port: string; oldAddress: string | null; newAddress: string | null; addressChanged: boolean }
-interface ReqReview { id: string; name: string; operation: string; oldKey: string | null; newKey: string | null; status: OpDiff['status'] | 'gone'; edited: boolean; editedParts: string[]; urlIsOldAddress: boolean; currentBody?: string; generatedBody?: string; keptBody?: string;
+interface ReqReview { id: string; name: string; operation: string; oldKey: string | null; newKey: string | null; status: OpDiff['status'] | 'gone'; edited: boolean; editedParts: string[]; urlIsOldAddress: boolean; updatedAt?: string | null; currentBody?: string; generatedBody?: string; keptBody?: string;
   /** Removed operations: what the request holds; confirmDelete: Delete needs this request confirmed. */
   scripts?: boolean; snapshots?: number; confirmDelete?: boolean;
   /** Overwrite keeping values: the body could not be read (nothing kept) / elements with values that have no place. */
@@ -144,6 +144,8 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
       const res = await api.post(`/schemas/${schema.id}/refresh/apply`, {
         previewId: preview.previewId, baseSha256: preview.baseSha256, decisions, options: opts, skipCreate: [...skip],
         saveSourceUrl: effMode === 'url' && saveUrl,
+        // RF-8: what was reviewed; a request a teammate changed since is refused (409).
+        requests: preview.requests.map((r) => ({ id: r.id, updatedAt: r.updatedAt ?? null })),
       });
       const s = res.data.summary;
       setResult({ ...plan, ...s });

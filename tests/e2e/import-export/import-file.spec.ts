@@ -1878,6 +1878,30 @@ ${body}
       await u.ctx.dispose();
     });
 
+    test('RF-8 apply is 409 when a reviewed request changed or a linked request was added after the preview; nothing changes', async () => {
+      const { u, collectionId, schemaId, ids } = await setup('wsdl_refresh_rf8');
+      const before = await schemaRow(u, collectionId);
+      const reviewed = (p: any) => p.requests.map((r: any) => ({ id: r.id, updatedAt: r.updatedAt }));
+      const p = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl(V2)) })).json();
+      expect(p.requests.find((r: any) => r.id === ids.plain).updatedAt, 'the preview carries each request version').toBeTruthy();
+      // A teammate edits a reviewed request between the preview and Apply.
+      expect((await u.ctx.put(`/api/requests/${ids.plain}`, { data: { description: 'teammate' } })).status()).toBe(200);
+      const res = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256, requests: reviewed(p) } });
+      expect(res.status(), await res.text()).toBe(409);
+      expect((await res.json()).code).toBe('REQUESTS_CHANGED');
+      expect((await schemaRow(u, collectionId)).sha256, 'nothing applied').toBe(before.sha256);
+      // A request of the WSDL added after the preview: also drift.
+      const p2 = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl(V2)) })).json();
+      expect((await u.ctx.post(`/api/schemas/${schemaId}/requests`, { data: { operations: ['S/P#Ping'], folderId: 'auto' } })).status()).toBe(201);
+      const r2 = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p2.previewId, baseSha256: p2.baseSha256, requests: reviewed(p2) } });
+      expect(r2.status()).toBe(409);
+      // No drift: applied.
+      const p3 = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl(V2)) })).json();
+      const r3 = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p3.previewId, baseSha256: p3.baseSha256, requests: reviewed(p3) } });
+      expect(r3.status(), await r3.text()).toBe(200);
+      await u.ctx.dispose();
+    });
+
     test('errors change nothing (invalid XML, WSDL 2.0, missing import); the same WSDL only sets Last refreshed; PATCH sets a clean source URL', async () => {
       const u = await newUser('wsdl_refresh_err');
       const { collectionId, schemaId } = await (await importBundle(u, { main: 'f0', files: [{ id: 'f0', name: 'q.wsdl', content: refreshWsdl() }] })).json();
@@ -1986,6 +2010,22 @@ ${body}
       await expectToast(page, 'success', 'WSDL refreshed');
       await expect(page.getByTestId('node-Subscribe')).toBeVisible();
       await expect(page.getByTestId('node-GetLegacy')).toHaveCount(0);
+    });
+
+    test('UI: RF-8 a request edited by a teammate after the review stops Apply; nothing is changed', async ({ page }) => {
+      const ids = await seedUi(page, 'wsdl_refresh_rf8_ui');
+      await page.getByTestId('node-RefreshSvc').click({ button: 'right' });
+      await page.getByTestId('context-menu-refresh-wsdl').click();
+      const dlg = page.getByTestId('wsdl-refresh-dialog');
+      await dlg.getByTestId('wsdl-refresh-mode-paste').check();
+      await dlg.getByTestId('wsdl-refresh-paste').fill(refreshWsdl(V2));
+      await dlg.getByTestId('wsdl-refresh-check').click();
+      await expect(dlg.getByTestId('wsdl-refresh-filter-changed')).toContainText('1');
+      expect((await page.request.put(`/api/requests/${ids.plain}`, { data: { description: 'teammate edit' } })).ok()).toBeTruthy();
+      await dlg.getByTestId('wsdl-refresh-apply').click();
+      await expect(dlg.getByTestId('wsdl-refresh-error')).toContainText('changed since this review');
+      await expect(dlg.getByTestId('wsdl-refresh-error')).toContainText('Nothing was changed');
+      await expect(dlg.getByTestId('wsdl-refresh-result')).toHaveCount(0);
     });
 
     test('UI: paste a WSDL from the WSDL tab of the collection; errors change nothing, the same WSDL is up to date; the Body link refreshes too @electron', async ({ page }) => {

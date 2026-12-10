@@ -268,13 +268,15 @@ export function diffSchemas(oldSet: ValidationSet, newSet: ValidationSet, oldPla
   return { operations, ports: [...ports.values()], matches };
 }
 
-export interface LinkedRequest { _id: string; name: string; folderId: string | null; method: string; url: string; headers: any[]; body: any; settings: any }
+export interface LinkedRequest { _id: string; name: string; folderId: string | null; method: string; url: string; headers: any[]; body: any; settings: any; updatedAt?: Date | string }
 export interface RequestReview {
   id: string; name: string; folderId: string | null; method: string;
   operation: string; oldKey: string | null; newKey: string | null;
   /** `gone`: already not in the stored WSDL (marked before): left alone. */
   status: OpStatus | 'gone';
   edited: boolean; editedParts: string[]; urlIsOldAddress: boolean;
+  /** The version reviewed: Apply sends it back and is refused when the request changed since. */
+  updatedAt: string | null;
 }
 
 /** Each request linked to the schema: its operation's status and whether it was edited since it was generated. */
@@ -299,7 +301,7 @@ export function reviewRequests(requests: LinkedRequest[], schemaId: string, oldS
     const newAddress = newKey ? newSet.operations[newKey]?.address : undefined;
     // Only a URL that will move counts: the old address, and the new WSDL has another one.
     const urlIsOldAddress = !!oldAddress && String(r.url ?? '').trim() === oldAddress && !!newAddress && newAddress !== oldAddress;
-    out.push({ id: r._id, name: r.name, folderId: r.folderId ?? null, method: r.method, operation: link.operation, oldKey, newKey, status, edited, editedParts, urlIsOldAddress });
+    out.push({ id: r._id, name: r.name, folderId: r.folderId ?? null, method: r.method, operation: link.operation, oldKey, newKey, status, edited, editedParts, urlIsOldAddress, updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : null });
   }
   return out;
 }

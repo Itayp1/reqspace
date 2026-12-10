@@ -158,6 +158,8 @@ export const refreshApplySchema = z.object({
   skipCreate: z.array(z.string().max(512)).max(2000).optional(),
   /** Save the URL the preview was fetched from as the source URL. */
   saveSourceUrl: z.boolean().optional(),
+  /** The reviewed requests and their versions (preview `requests[].updatedAt`): a request changed or added since is 409. */
+  requests: z.array(z.object({ id: z.string().max(36), updatedAt: z.string().max(40).nullable() }).strict()).max(5000).optional(),
 }).strict();
 
 // A snapshot: the request as written and the response it got (sanitised and capped by the server).
