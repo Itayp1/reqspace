@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
 import { resolveWithSource, type VarScope } from '../../utils/variables';
@@ -7,8 +8,32 @@ import { apiErrorMessage } from '../../utils/apiError';
 
 const LABEL: Record<VarScope, string> = { profile: 'Profile', collection: 'Collection', environment: 'Environment', global: 'Global' };
 
+/**
+ * Places a floating box (portalled to <body>) with position: fixed under `anchor`, above it when there is no room
+ * below, kept 8px inside the viewport and never wider than it, so no parent's overflow or later sibling hides it.
+ */
+export function useFloating(anchor: DOMRect | null, deps: unknown[] = []) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !anchor) { setPos(null); return; }
+    const m = 8, w = el.offsetWidth, h = el.offsetHeight;
+    let top = anchor.bottom + 4;
+    if (top + h > window.innerHeight - m && anchor.top - 4 - h >= m) top = anchor.top - 4 - h;
+    top = Math.max(m, Math.min(top, window.innerHeight - m - h));
+    setPos({ left: Math.max(m, Math.min(anchor.left, window.innerWidth - m - w)), top });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchor, ...deps]);
+  const style: CSSProperties = {
+    position: 'fixed', left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? 'visible' : 'hidden',
+    maxWidth: 'min(24rem, calc(100vw - 16px))',
+  };
+  return { ref, style };
+}
+
 /** Right-click popover for a {{variable}}: where its value comes from, the values it overrides, and an editor for the winning scope. */
-export function VariablePopover({ name, canWrite, onClose }: { name: string; canWrite: boolean; onClose: () => void }) {
+export function VariablePopover({ name, canWrite, anchor, onClose }: { name: string; canWrite: boolean; anchor: DOMRect | null; onClose: () => void }) {
   const activeEnvironmentId = useEnvironmentStore(s => s.activeEnvironmentId);
   const hits = resolveWithSource(name);
   const [winner, ...shadowed] = hits;
@@ -20,7 +45,7 @@ export function VariablePopover({ name, canWrite, onClose }: { name: string; can
   const [scope, setScope] = useState<VarScope>(target);
   const [value, setValue] = useState(winner?.value ?? '');
   const [busy, setBusy] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const { ref, style } = useFloating(anchor, [name]);
 
   useEffect(() => {
     const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
@@ -41,10 +66,10 @@ export function VariablePopover({ name, canWrite, onClose }: { name: string; can
   };
 
   const canEdit = writable(scope);
-  return (
-    <div ref={ref} data-testid="variable-popover" role="dialog" aria-label={`Variable ${name}`}
+  return createPortal(
+    <div ref={ref} data-testid="variable-popover" role="dialog" aria-label={`Variable ${name}`} style={style}
       onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } }}
-      className="absolute left-0 top-full mt-1 z-50 w-72 bg-background text-text border border-border rounded-lg shadow-2xl p-3 text-xs flex flex-col gap-2">
+      className="z-[9999] w-72 bg-background text-text border border-border rounded-lg shadow-2xl p-3 text-xs flex flex-col gap-2">
       <div className="font-mono font-semibold break-all">{name}</div>
       <div data-testid="variable-popover-source" className="text-text-muted">
         {winner ? <>Source: <b>{LABEL[winner.scope]}</b>{shadowed.length > 0 && ` · overrides ${shadowed.map(h => LABEL[h.scope]).join(', ')}`}</> : 'Not defined in any scope'}
@@ -74,6 +99,7 @@ export function VariablePopover({ name, canWrite, onClose }: { name: string; can
         <button type="button" data-testid="variable-popover-save" onClick={save} disabled={busy || !canEdit}
           className="px-2 py-1 rounded bg-primary-strong text-white disabled:opacity-60">Save</button>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

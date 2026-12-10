@@ -137,6 +137,23 @@ test.describe('Variable Scopes', () => {
   });
 });
 
+/**
+ * The element is on screen for real: inside the viewport (8px margin) and not painted over or clipped
+ * (the topmost element at its centre is inside it).
+ */
+async function expectOnTopInView(loc: import('@playwright/test').Locator) {
+  await expect(loc).toBeVisible();
+  const r = await loc.evaluate((el: HTMLElement) => {
+    const b = el.getBoundingClientRect();
+    const pe = el.style.pointerEvents;
+    el.style.pointerEvents = 'auto'; // a tooltip ignores the pointer; let elementFromPoint see it
+    const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    el.style.pointerEvents = pe;
+    return { onTop: !!hit && el.contains(hit), inside: b.left >= 0 && b.top >= 0 && b.right <= innerWidth - 8 && b.bottom <= innerHeight };
+  });
+  expect(r, 'visible on top and inside the viewport').toEqual({ onTop: true, inside: true });
+}
+
 test.describe("variable-popovers", () => {
 test.describe('variable hover tooltip', () => {
   test.use({ viewport: { width: 1800, height: 900 } });
@@ -198,19 +215,7 @@ test.describe('variable hover tooltip', () => {
     const box = (await scope.locator(`[data-var="${name}"]`).first().boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   };
-  /** The tooltip is on screen for real: inside the viewport and not painted over (the topmost element at its centre is inside it). */
-  const expectTooltipOnTop = async (page: Page) => {
-    const tip = page.getByTestId('variable-hover');
-    await expect(tip).toBeVisible();
-    const r = await tip.evaluate((el: HTMLElement) => {
-      const b = el.getBoundingClientRect();
-      el.style.pointerEvents = 'auto'; // the tooltip ignores the pointer; let elementFromPoint see it
-      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-      el.style.pointerEvents = '';
-      return { onTop: !!hit && el.contains(hit), inside: b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight };
-    });
-    expect(r, 'tooltip is visible on top and inside the viewport').toEqual({ onTop: true, inside: true });
-  };
+  const expectTooltipOnTop = (page: Page) => expectOnTopInView(page.getByTestId('variable-hover'));
 
   test('[NESTED-VARS] hovering a variable whose value holds variables shows the fully resolved value', async ({ page }) => {
     await mockServer(page);
@@ -229,6 +234,20 @@ test.describe('variable hover tooltip', () => {
     await hoverToken(page, 'Urlpop', headerValue.locator('xpath=../..'));
     await expect(page.getByTestId('variable-hover-resolved')).toHaveText('https://gw.test/endpoint');
     await expectTooltipOnTop(page);
+  });
+
+  test('[VAR-POPOVER-CLIP] at a 375px window the tooltip and the popover keep inside the screen', async ({ page }) => {
+    await mockServer(page);
+    await scene(page, { url: '{{longv}}' }, [envVar('longv', 'https://a-very-long-host-name.example.test/' + 'segment/'.repeat(20))]);
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    await hoverToken(page, 'longv');
+    await expect(page.getByTestId('variable-hover-value')).toContainText('a-very-long-host-name');
+    await expectTooltipOnTop(page);
+    await page.mouse.move(5, 5);
+    const box = (await page.locator('[data-var="longv"]').first().boundingBox())!;
+    await page.mouse.click(box.x + 10, box.y + box.height / 2, { button: 'right' });
+    await expectOnTopInView(page.getByTestId('variable-popover'));
   });
 
   test('[NESTED-VARS-UX] hover warns about a cycle and an undefined nested name; Send warns about the cycle in a toast', async ({ page }) => {
@@ -298,8 +317,13 @@ test('right-click on a variable shows its source scope and edits it in that scop
   const pop = page.getByTestId('variable-popover');
   await expect(pop).toBeVisible();
   await expect(page.getByTestId('variable-popover-source')).toContainText('Environment');
+  // [VAR-POPOVER-CLIP] the whole popover is on top, not clipped by the URL bar: source, value and buttons show.
+  await expectOnTopInView(pop);
+  await expectOnTopInView(page.getByTestId('variable-popover-source'));
+  await expectOnTopInView(page.getByTestId('variable-popover-save'));
   await page.getByTestId('variable-popover-input').fill('edited-host');
   await page.getByTestId('variable-popover-save').click();
+  await expect(pop).toHaveCount(0); // closes once the save has answered
 
   const saved = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
   const staging = saved.find((e: any) => e._id === env._id);

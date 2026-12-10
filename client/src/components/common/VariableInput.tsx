@@ -2,7 +2,7 @@ import React, { useState, useRef, useLayoutEffect, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useAuthStore } from '../../store/authStore';
-import { VariablePopover } from './VariablePopover';
+import { VariablePopover, useFloating } from './VariablePopover';
 import { DYNAMIC_VARS, resolveAllVariables, resolveWithSource, type VarScope } from '../../utils/variables';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
@@ -23,6 +23,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   const { environments, activeEnvironmentId, globalEnvironment, userProfileVariables } = useEnvironmentStore();
   const canWrite = ['editor', 'owner'].includes(useAuthStore(s => s.activeWorkspace?.myRole) || '');
   const [popoverVar, setPopoverVar] = useState<string | null>(null);
+  const [popoverAt, setPopoverAt] = useState<DOMRect | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [varFilter, setVarFilter] = useState('');
   const [cursorPos, setCursorPos] = useState<number>(0);
@@ -68,7 +69,12 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
     const name = hit?.[1].trim();
     e.preventDefault();
     if (!name || name.startsWith('$')) setMenu({ x: e.clientX, y: e.clientY });
-    else setPopoverVar(name);
+    else {
+      // The popover opens at the click point, below the field.
+      const box = e.currentTarget.getBoundingClientRect();
+      setPopoverAt(new DOMRect(e.clientX, box.top, 0, box.height));
+      setPopoverVar(name);
+    }
   };
 
   // Hover tooltip: the real input covers the overlay, so hit-test the highlighted spans by pointer position.
@@ -111,18 +117,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
   // The tooltip is portalled to <body> with position: fixed, placed from the token's box: below it, or above it when
   // there is no room below, and always kept inside the viewport (a pane's overflow or a later sibling cannot hide it).
   const [hoverAt, setHoverAt] = useState<DOMRect | null>(null);
-  const tipRef = useRef<HTMLDivElement>(null);
-  const [tipPos, setTipPos] = useState<{ left: number; top: number } | null>(null);
-  useLayoutEffect(() => {
-    const el = tipRef.current;
-    if (!el || !hoverAt) { setTipPos(null); return; }
-    const m = 8, w = el.offsetWidth, h = el.offsetHeight;
-    let top = hoverAt.bottom + 4;
-    if (top + h > window.innerHeight - m && hoverAt.top - 4 - h >= m) top = hoverAt.top - 4 - h;
-    top = Math.max(m, Math.min(top, window.innerHeight - m - h));
-    const left = Math.max(m, Math.min(hoverAt.left, window.innerWidth - m - w));
-    setTipPos({ left, top });
-  }, [hoverVar, hoverAt]);
+  const tip = useFloating(hoverVar ? hoverAt : null, [hoverVar]);
   const hoverEnvName = activeEnv?.name || 'environment';
   const scopeLabel = (s: VarScope) => (s === 'environment' ? `Environment ${hoverEnvName}` : s === 'profile' ? 'Profile' : s === 'collection' ? 'Collection' : 'Global');
 
@@ -313,11 +308,11 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         style={{ ...style }}
       />
 
-      {popoverVar && <VariablePopover name={popoverVar} canWrite={canWrite} onClose={() => setPopoverVar(null)} />}
+      {popoverVar && <VariablePopover name={popoverVar} canWrite={canWrite} anchor={popoverAt} onClose={() => setPopoverVar(null)} />}
 
       {hoverVar && !popoverVar && !menu && createPortal(
-        <div ref={tipRef} role="tooltip" data-testid="variable-hover" style={{ position: 'fixed', left: tipPos?.left ?? 0, top: tipPos?.top ?? 0, visibility: tipPos ? 'visible' : 'hidden' }}
-          className="z-[9999] pointer-events-none bg-background text-text border border-border rounded-lg shadow-2xl px-3 py-2 text-xs max-w-sm flex flex-col gap-1">
+        <div ref={tip.ref} role="tooltip" data-testid="variable-hover" style={tip.style}
+          className="z-[9999] pointer-events-none bg-background text-text border border-border rounded-lg shadow-2xl px-3 py-2 text-xs flex flex-col gap-1">
           <div className="font-mono font-semibold break-all">{hoverVar}</div>
           {hoverVar.startsWith('$') ? (
             <div data-testid="variable-hover-source" className="text-text-muted">Dynamic value</div>
