@@ -547,6 +547,39 @@ describe('startup indexes (SCALE-6)', () => {
     expect(await SqlFileBlob.count()).toBe(3);
   }, 30_000);
 
+  it('a second start keeps pair-unique indexes as pairs, and repairs a database already damaged (ALTER-UNIQUE)', async () => {
+    const { connectDb } = jest.requireActual('../db/connect.ts');
+    const { SqlForkItemHash, SqlLocalVariable, SqlWorkspaceInvite } = require('../db/sql-models');
+    const singles = async () => {
+      const out: string[] = [];
+      for (const t of ['fork_item_hashes', 'local_variables', 'workspace_invites']) {
+        for (const ix of (await sq.getQueryInterface().showIndex(t)) as any[]) {
+          if (ix.unique && !ix.primary && ix.fields.length === 1 && ix.fields[0].attribute !== 'id') out.push(`${t}.${ix.fields[0].attribute}`);
+        }
+      }
+      return out;
+    };
+    const hash = (forkId: string, sourceItemId: string) => SqlForkItemHash.create({ id: uuidv4(), forkId, itemType: 'request', itemId: uuidv4(), sourceItemId, baseHash: 'h' });
+    await hash('f1', 's1');
+    await connectDb({ type: 'sqlite', storagePath: file } as any);
+    expect(await singles()).toEqual([]);
+
+    // What the old `alter` left behind: every column of the pair unique on its own.
+    await sq.query('CREATE UNIQUE INDEX damaged_forkId ON fork_item_hashes (forkId)');
+    const [[{ sql }]] = (await sq.query("SELECT sql FROM sqlite_master WHERE name = 'local_variables'")) as any;
+    await sq.query('DROP TABLE local_variables');
+    await sq.query(sql.replace(/`userId`([^,]*)/, '`userId`$1 UNIQUE'));
+    await SqlLocalVariable.create({ id: uuidv4(), workspaceId: 'w1', userId: 'u1', variables: '[]' });
+
+    await connectDb({ type: 'sqlite', storagePath: file } as any);
+    expect(await singles()).toEqual([]);
+    await hash('f1', 's2');
+    await SqlLocalVariable.create({ id: uuidv4(), workspaceId: 'w2', userId: 'u1', variables: '[]' });
+    expect(await SqlForkItemHash.count()).toBe(2);
+    expect(await SqlLocalVariable.count()).toBe(2);
+    expect(await SqlWorkspaceInvite.count()).toBe(0);
+  }, 30_000);
+
   it('migration 031 adds the share-link variable columns to a table that lacks them, and is idempotent', async () => {
     const qi = sq.getQueryInterface();
     const mig = require('../db/migrations/031-share-link-variables');
