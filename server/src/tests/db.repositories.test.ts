@@ -34,7 +34,7 @@ import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository, StaleVersionError } from '../repositories/RequestRepository';
-import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
+import { EnvironmentRepository, EnvStaleVersionError } from '../repositories/EnvironmentRepository';
 import { HistoryRepository } from '../repositories/HistoryRepository';
 import { AuditLogRepository } from '../repositories/AuditLogRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
@@ -820,7 +820,7 @@ describe('EnvironmentRepository (SQL)', () => {
       { key: 'BASE_URL', value: 'https://staging-v2.api.com', enabled: true },
       { key: 'API_KEY', value: 'sk-test-123', enabled: true },
     ];
-    const e = await EnvironmentRepository.update(envId, { variables: newVars });
+    const e = await EnvironmentRepository.update(envId, { variables: newVars }, { origin: null });
     expect(e!.variables.length).toBe(2);
     expect(e!.variables[1].key).toBe('API_KEY');
   });
@@ -836,6 +836,28 @@ describe('EnvironmentRepository (SQL)', () => {
     await EnvironmentRepository.upsertGlobal(wsId, updated);
     const g = await EnvironmentRepository.findGlobal(wsId);
     expect(g!.variables[0].value).toBe('10000');
+  });
+
+  // CONFLICT-SESSION phase 3: environments and globals use the same origin stamp and version compare-and-set.
+  it('environment and global saves stamp the origin, bump version and refuse a stale base from another session', async () => {
+    const me = { userId, session: 'env-sess-mine-0123456789' };
+    const other = { userId, session: 'env-sess-other-012345678' };
+    const v = (x: string) => [{ key: 'K', value: x, enabled: true }];
+    const e0 = await EnvironmentRepository.create({ workspaceId: wsId, name: 'CAS', createdBy: userId, variables: v('0') });
+    expect(e0.version).toBe(0);
+    const e1 = await EnvironmentRepository.update(e0.id, { variables: v('1') }, { origin: other, baseVersion: 0 });
+    expect(e1).toMatchObject({ version: 1, updatedBy: userId, updatedBySession: other.session });
+    await expect(EnvironmentRepository.update(e0.id, { variables: v('mine') }, { origin: me, baseVersion: 0 })).rejects.toMatchObject({ current: { version: 1 } });
+    expect((await EnvironmentRepository.findById(e0.id))!.variables[0].value).toBe('1');
+    await EnvironmentRepository.update(e0.id, { variables: v('2') }, { origin: me, baseVersion: 1 });
+    expect((await EnvironmentRepository.update(e0.id, { variables: v('3') }, { origin: me, baseVersion: 1 }))!.version).toBe(3); // own newer: passes
+
+    const gws = uuidv4();
+    const g0 = await EnvironmentRepository.upsertGlobal(gws, []);
+    const g1 = await EnvironmentRepository.upsertGlobal(gws, v('a'), { origin: other, baseVersion: g0.version });
+    expect(g1).toMatchObject({ version: (g0.version ?? 0) + 1, updatedBySession: other.session });
+    await expect(EnvironmentRepository.upsertGlobal(gws, v('b'), { origin: me, baseVersion: g0.version })).rejects.toBeInstanceOf(EnvStaleVersionError);
+    expect((await EnvironmentRepository.findGlobal(gws))!.variables[0].value).toBe('a');
   });
 
   it('deletes environment', async () => {

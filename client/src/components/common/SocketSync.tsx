@@ -201,24 +201,18 @@ export function SocketSync() {
 
     socket.on('environment:updated', (updatedEnv: any) => {
       applyEnvironmentEvent(updatedEnv);
+      // Environment tabs are keyed by environmentId ('global' for Globals), not by the env's _id. A clean tab simply
+      // shows the new version (the editor rebases on it); unsaved edits stay, and another user's or session's save
+      // marks the tab (CONFLICT-SESSION: this same session's own save never does).
       const requestStore = useRequestStore.getState();
-      const tabExists = requestStore.tabs.some(t => t.tabId === updatedEnv._id);
-      if (tabExists) {
-         const tab = requestStore.tabs.find(t => t.tabId === updatedEnv._id);
-         if (tab && updatedEnv.updatedAt && tab.updatedAt) {
-           const remoteTime = new Date(updatedEnv.updatedAt).getTime();
-           const localTime = new Date(tab.updatedAt).getTime();
-           if (remoteTime > localTime) {
-              requestStore.updateTab(updatedEnv._id, { isConflicted: true });
-              if (requestStore.activeRequest && requestStore.activeRequest._id === updatedEnv._id) {
-                 requestStore.updateActiveRequest({ isConflicted: true });
-              }
-           }
-         }
+      const envKey = updatedEnv.isGlobal ? 'global' : updatedEnv._id;
+      const tab = requestStore.tabs.find(t => t.tabType === 'environment' && t.environmentId === envKey);
+      if (tab?.isDirty && !isOwnVersion(updatedEnv, useAuthStore.getState().user?.id)) {
+        requestStore.updateTab(tab.tabId!, { isConflicted: true });
+        if (requestStore.activeRequest?.tabId === tab.tabId) requestStore.updateActiveRequest({ isConflicted: true });
       }
     });
 
-    
     // For request update, we handle live conflict checking
     socket.on('request:updated', (updatedRequest: any) => {
       // First update the collection store to reflect the new name/method in the sidebar

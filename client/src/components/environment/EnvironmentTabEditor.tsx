@@ -39,8 +39,18 @@ export function EnvironmentTabEditor() {
     document.querySelector<HTMLInputElement>(`[data-testid="env-var-key-${localVars.length - 1}"]`)?.focus();
   }, [localVars.length]);
 
+  // CONFLICT-SESSION: the server version the buffer is based on, sent with Save.
+  const baseVersion = useRef<number | undefined>(env?.version);
+  const shownEnvId = useRef(envId);
+  const dirty = useRef(false);
+  dirty.current = !!activeRequest?.isDirty;
   useEffect(() => {
     if (env) {
+      // A store replacement (socket or reload) refreshes a clean buffer; unsaved edits are kept (a save from another
+      // user or session marks the tab as conflicted instead, see SocketSync).
+      if (shownEnvId.current === envId && dirty.current) return;
+      shownEnvId.current = envId;
+      baseVersion.current = env.version;
       setLocalVars(env.variables);
       // Globals have no name, and an undefined value would make the input uncontrolled.
       setName(env.name ?? '');
@@ -105,26 +115,38 @@ export function EnvironmentTabEditor() {
 
   const handleSave = async () => {
     if (!env) return;
+    if (isGlobal && !activeWorkspace) return;
     setSaving(true);
+    // The global env is a separate table/endpoint keyed by workspace, not a row in the regular environments table —
+    // PUT /environments/:id would 404 since that id never exists there.
+    const put = (base?: number) => isGlobal
+      ? api.put(`/workspaces/${activeWorkspace!._id}/global-environment`, { variables: localVars, baseVersion: base })
+      : api.put(`/environments/${env._id}`, { name, variables: localVars, baseVersion: base });
     try {
+      let res;
+      try {
+        res = await put(baseVersion.current);
+      } catch (e: any) {
+        // CONFLICT-SESSION: another user or client session saved since this buffer's version.
+        const cur = e?.response?.status === 409 && e.response.data?.code === 'STALE' ? e.response.data.current : null;
+        if (!cur) throw e;
+        const ok = await customConfirm('Conflict Detected',
+          `A newer version of this environment exists on the server${cur.updatedByName ? `, updated by ${cur.updatedByName}` : ''} (last saved ${new Date(cur.updatedAt).toLocaleString()}). Do you want to overwrite it?`,
+          'Overwrite');
+        if (!ok) { updateActiveRequest({ isConflicted: true }); return; }
+        res = await put(cur.version);
+      }
+      baseVersion.current = res.data.version;
       if (isGlobal) {
-        // The global env is a separate table/endpoint keyed by workspace,
-        // not a row in the regular environments table — PUT /environments/:id
-        // would 404 since that id never exists there.
-        if (!activeWorkspace) return;
-        const res = await api.put(`/workspaces/${activeWorkspace._id}/global-environment`, { variables: localVars });
         const saved = { ...res.data, isGlobal: true };
         setGlobalEnvironment(saved);
         setLocalVars(saved.variables || localVars);
-        import('../../db').then(({ db }) => db.environments.put({ ...saved, workspaceId: activeWorkspace._id })).catch(() => {});
+        import('../../db').then(({ db }) => db.environments.put({ ...saved, workspaceId: activeWorkspace!._id })).catch(() => {});
       } else {
-        const res = await api.put(`/environments/${env._id}`, { name, variables: localVars });
-        setEnvironments(environments.map(e => e._id === env._id ? res.data : e));
+        setEnvironments(useEnvironmentStore.getState().environments.map(e => e._id === env._id ? res.data : e));
       }
       // Update tab name first — updateActiveRequest marks the tab dirty by default
-      if (!isGlobal) {
-        updateActiveRequest({ name, isDirty: false });
-      }
+      updateActiveRequest(isGlobal ? { isConflicted: false } : { name, isDirty: false, isConflicted: false });
       markSaved();
       useToastStore.getState().addToast('success', 'Environment saved');
     } catch (e) {

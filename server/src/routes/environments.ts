@@ -2,9 +2,10 @@ import { logAudit } from '../repositories/AuditLogRepository';
 import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/environments.schemas';
 import { Router, Response } from 'express';
-import { authenticate, AuthRequest } from '../middleware/auth';
+import { authenticate, AuthRequest, originOf } from '../middleware/auth';
 import { requireWorkspaceRole, getUserWorkspaceRole } from '../middleware/rbac';
-import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
+import { EnvironmentRepository, EnvStaleVersionError } from '../repositories/EnvironmentRepository';
+import { UserRepository } from '../repositories/UserRepository';
 import { isValidId } from '../utils/ids';
 import { NextFunction } from "express";
 import { emitToWorkspace } from '../socketUtils';
@@ -75,10 +76,22 @@ router.get('/workspaces/:workspaceId/global-environment',
   }
 );
 
+// CONFLICT-SESSION: another user or client session saved since this editor's base version.
+async function staleEnv(req: AuthRequest, res: Response, e: EnvStaleVersionError) {
+  const by = e.current.updatedBy ? await UserRepository.findById(e.current.updatedBy).catch(() => null) : null;
+  return res.status(409).json({ code: 'STALE', message: 'A newer version was saved', current: { ...maskSecretsForViewer(e.current as any, req), updatedByName: by?.name ?? null } });
+}
+
 router.put('/workspaces/:workspaceId/global-environment', validate(schemas.updateGlobalEnvironmentSchema),
   requireWorkspaceRole('editor'),
   async (req: AuthRequest, res: Response) => {
-    const global = await EnvironmentRepository.upsertGlobal(req.params.workspaceId, req.body.variables);
+    let global;
+    try {
+      global = await EnvironmentRepository.upsertGlobal(req.params.workspaceId, req.body.variables, { origin: originOf(req), baseVersion: req.body.baseVersion });
+    } catch (e) {
+      if (e instanceof EnvStaleVersionError) return staleEnv(req, res, e);
+      throw e;
+    }
     logAudit(String(req.user!._id), 'environment.global.update', { targetType: 'Workspace', targetId: req.params.workspaceId });
     emitToWorkspace(req.params.workspaceId, 'environment:updated', { ...blankSecrets(global), isGlobal: true });
     return res.json(global);
@@ -102,7 +115,14 @@ router.post('/workspaces/:workspaceId/environments', validate(schemas.createEnvi
 router.put('/environments/:id', validate(schemas.updateEnvironmentSchema),
   checkEnvPermission('editor'),
   async (req: AuthRequest, res: Response) => {
-    const env = await EnvironmentRepository.update(req.params.id, req.body);
+    const { baseVersion, ...data } = req.body;
+    let env;
+    try {
+      env = await EnvironmentRepository.update(req.params.id, data, { origin: originOf(req), baseVersion });
+    } catch (e) {
+      if (e instanceof EnvStaleVersionError) return staleEnv(req, res, e);
+      throw e;
+    }
     if (!env) return res.status(404).json({ message: 'Not found' });
     logAudit(String(req.user!._id), 'environment.update', { targetType: 'Workspace', targetId: req.params.workspaceId, details: { environmentId: req.params.id, name: env.name } });
     emitToWorkspace(req.params.workspaceId, 'environment:updated', blankSecrets(env));

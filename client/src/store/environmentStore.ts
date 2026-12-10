@@ -16,6 +16,10 @@ export interface Environment {
   name: string;
   isGlobal: boolean;
   variables: EnvironmentVariable[];
+  /** CONFLICT-SESSION: server version and its writer (user + client session). */
+  version?: number;
+  updatedBy?: string | null;
+  updatedBySession?: string | null;
 }
 
 interface EnvironmentStore {

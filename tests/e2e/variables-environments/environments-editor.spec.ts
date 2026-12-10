@@ -748,3 +748,74 @@ test.describe('ENV-CTRL-S: the save shortcut in the environment editor', () => {
     await expect(page.getByTestId('env-save-btn')).toBeDisabled();
   });
 });
+
+// CONFLICT-SESSION (phase 3): a save from another session (another user, the Electron app, another device) under
+// unsaved edits keeps those edits and marks the tab; saving then asks before overwriting. A save from this same
+// session (another window of this profile, a script, the variable popover) is not a conflict.
+test.describe('environment conflicts across client sessions', () => {
+  const ev = (key: string, initialValue: string) => ({ key, initialValue, currentValue: '', enabled: true, isSecret: false });
+  const session = async (page: import('@playwright/test').Page) =>
+    ({ 'X-Client-Session': (await page.evaluate(() => localStorage.getItem('reqspace-client-session'))) ?? 'none' });
+
+  async function openEnv(page: import('@playwright/test').Page, prefix: string) {
+    await registerUser(page, prefix);
+    const wsList = await (await page.request.get('/api/workspaces')).json();
+    const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+    const env = await (await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Shared', variables: [ev('host', 'one')] } })).json();
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-node-Shared').click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('one');
+    return { wsId, envId: (env._id ?? env.id) as string };
+  }
+  const stored = async (page: import('@playwright/test').Page, wsId: string) =>
+    (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).find((e: any) => e.name === 'Shared').variables[0].initialValue;
+
+  test('another session saves while my edits are unsaved: edits kept, tab marked, Save asks before overwriting', async ({ page }) => {
+    const { wsId, envId } = await openEnv(page, 'envsess');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    // The same user from another session (no X-Client-Session: e.g. another device).
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
+
+    await page.getByTestId('env-save-btn').click();
+    await expect(page.getByText('Conflict Detected')).toBeVisible();
+    expect(await stored(page, wsId)).toBe('theirs');
+    await page.getByTestId('confirm-btn').click(); // Overwrite
+    await expect.poll(() => stored(page, wsId)).toBe('mine');
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+  });
+
+  test('this same session saves from another window: edits kept, no conflict, Save goes through', async ({ page }) => {
+    const { wsId, envId } = await openEnv(page, 'envsame');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'other-window')] }, headers: await session(page) })).ok()).toBeTruthy();
+    await page.waitForTimeout(1500); // the socket event has arrived
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+    await page.getByTestId('env-save-btn').click();
+    await expectToast(page, 'success', 'Environment saved');
+    expect(await stored(page, wsId)).toBe('mine');
+  });
+
+  test('a clean environment tab takes another session\'s save', async ({ page }) => {
+    const { envId } = await openEnv(page, 'envclean');
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('theirs', { timeout: 15000 });
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+  });
+
+  test('Globals: another session\'s save under my edits asks before overwriting', async ({ page }) => {
+    const { wsId } = await openEnv(page, 'globsess');
+    await page.getByText('Globals (Common)').click();
+    await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('env-var-key-0').fill('g');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [ev('g', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
+    await page.getByTestId('env-save-btn').click();
+    await expect(page.getByText('Conflict Detected')).toBeVisible();
+  });
+});
