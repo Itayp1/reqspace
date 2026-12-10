@@ -286,7 +286,7 @@ app.use(compression());
 // MAX_BODY_SIZE if a deployment legitimately needs larger payloads.
 const MAX_BODY_SIZE = process.env.MAX_BODY_SIZE || '5mb';
 const jsonBody = express.json({ limit: MAX_BODY_SIZE });
-// A workspace dump carries its attached files: that one route parses its own, larger body after the admin check.
+// A workspace import is a whole export file: that route streams it to disk itself, after the admin check.
 app.use((req, res, next) => (/^\/api\/admin\/import\//i.test(req.path) ? next() : jsonBody(req, res, next)));
 app.use(express.urlencoded({ extended: true, limit: MAX_BODY_SIZE }));
 // JWT_SECRET is needed to sign any login: until it exists the API answers 503 (except the setup helpers).

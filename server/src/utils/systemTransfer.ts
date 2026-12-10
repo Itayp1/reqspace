@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import { constants } from 'buffer';
 import zlib from 'zlib';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
@@ -113,7 +114,11 @@ export async function openBackup(path: string, password: string): Promise<Transf
   const nl = head.indexOf(10);
   let env: any;
   try { env = JSON.parse(head.subarray(0, nl).toString('utf8')); } catch { env = null; }
-  if (nl < 0 || env?.format !== FORMAT) return decryptDump(await fs.promises.readFile(path), password);
+  if (nl < 0 || env?.format !== FORMAT) {
+    // A version 1 file is one JSON string, so it can never be longer than the longest string.
+    if (size > constants.MAX_STRING_LENGTH) throw new TransferError(NOT_A_BACKUP);
+    return decryptDump(await fs.promises.readFile(path), password);
+  }
   if (env.version !== VERSION) throw new TransferError(`Unsupported export version ${env.version} (this server reads versions 1 and ${VERSION}).`);
   if (size < nl + 1 + 16) throw damaged();
   const key = await scrypt(password, Buffer.from(String(env.salt), 'base64'), 32, KDF);
@@ -273,7 +278,7 @@ async function* batches(source: TransferSource): AsyncGenerator<Batch | { meta: 
 }
 
 /** Orders folders so a parent is always inserted before its children. */
-function foldersParentsFirst(rows: any[]): any[] {
+export function foldersParentsFirst(rows: any[]): any[] {
   const byId = new Map(rows.map(r => [r.id, r]));
   const out: any[] = [], seen = new Set<string>();
   const visit = (r: any) => {

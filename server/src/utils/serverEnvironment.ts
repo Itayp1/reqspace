@@ -33,7 +33,7 @@ export const ENV_REGISTRY: EnvVarSpec[] = [
   { name: 'AUDIT_RETENTION_DAYS', group: 'Data retention', kind: 'plain', default: '365', description: 'Days the audit log keeps entries; 0 keeps them forever' },
   { name: 'REDIS_URL', group: 'Redis', kind: 'url', description: 'Realtime adapter and shared rate limits across pods' },
   { name: 'MAX_BODY_SIZE', group: 'HTTP limits', kind: 'plain', default: '5mb', description: 'Largest JSON request body' },
-  { name: 'SYSTEM_IMPORT_MAX_SIZE', group: 'HTTP limits', kind: 'plain', default: '500mb', description: 'Largest full-system import' },
+  { name: 'SYSTEM_IMPORT_MAX_SIZE', group: 'HTTP limits', kind: 'plain', default: '4gb', description: 'Largest backup or workspace export file that can be imported (kept in the temp folder while importing)' },
   { name: 'FILES_MAX_FILE_KB', group: 'HTTP limits', kind: 'plain', default: '1024', description: 'Largest attached file saved with a request, in KB' },
   { name: 'FILES_MAX_WORKSPACE_MB', group: 'HTTP limits', kind: 'plain', default: '100', description: 'Saved attached files per workspace, in MB' },
   { name: 'CLIENT_DIST_PATH', group: 'Paths', kind: 'plain', default: '../client/dist', description: 'Built web client served by the API' },
