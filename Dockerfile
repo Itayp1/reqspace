@@ -13,8 +13,8 @@ RUN cd client && pnpm install --frozen-lockfile
 COPY client ./client
 ARG APP_VERSION=dev
 RUN cd client && APP_VERSION=$APP_VERSION pnpm run build
-# The command-line runner (`reqspace run`): it shares two files with the server and the desktop app.
-COPY server/src/utils/postmanCollection.ts ./server/src/utils/postmanCollection.ts
+# The command-line runner (`reqspace run`): it shares the server's collection parser and the desktop app's HTTP sender.
+COPY server/src/utils ./server/src/utils
 COPY electron/httpRequest.js ./electron/httpRequest.js
 RUN cd client && pnpm run build:cli
 

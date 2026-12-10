@@ -54,3 +54,23 @@ describe('CLEAN-8: no scratch patch_*.js files tracked in git', () => {
   });
 });
 });
+
+// The Docker build stage copies only part of server/ before `build:cli`; an import it does not copy breaks the image.
+describe('Dockerfile copies what the command-line runner imports', () => {
+  const root = path.resolve(__dirname, '../../..');
+
+  it('has every server file reachable from postmanCollection.ts before build:cli', () => {
+    const dockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
+    const before = dockerfile.slice(0, dockerfile.indexOf('pnpm run build:cli'));
+    const copied = [...before.matchAll(/^COPY (server\/\S+) /gm)].map((m) => m[1]);
+    const seen = new Set<string>();
+    const walk = (file: string) => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      const source = fs.readFileSync(path.join(root, file), 'utf8');
+      for (const [, rel] of source.matchAll(/from '(\.[^']+)'/g)) walk(path.posix.join(path.posix.dirname(file), `${rel}.ts`));
+    };
+    walk('server/src/utils/postmanCollection.ts');
+    expect([...seen].filter((f) => !copied.some((c) => f === c || f.startsWith(`${c}/`)))).toEqual([]);
+  });
+});
