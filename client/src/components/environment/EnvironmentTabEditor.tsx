@@ -43,7 +43,16 @@ export function EnvironmentTabEditor() {
 
   // CONFLICT-SESSION: the server version the buffer is based on, sent with Save.
   const baseVersion = useRef<number | undefined>(env?.version);
-  const shownEnvId = useRef(envId);
+  // The env the buffer was filled from (none yet while the store is still loading, e.g. right after a reload).
+  const shownEnvId = useRef(env ? envId : undefined);
+  // CONFLICT-RELOAD: the buffer is editor state, so a freshly mounted editor holds no unsaved edits; a dirty or conflict
+  // flag persisted with the tab (page reload, tab switch) is stale.
+  useEffect(() => {
+    if (!activeRequest?.isDirty && !activeRequest?.isConflicted) return;
+    if (activeRequest.tabId) useConflictBanner.getState().drop(activeRequest.tabId);
+    updateActiveRequest({ isDirty: false, isConflicted: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const tabId = activeRequest?.tabId;
   const dirty = useRef(false);
   dirty.current = !!activeRequest?.isDirty;

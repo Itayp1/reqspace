@@ -874,6 +874,20 @@ test.describe('environment conflicts across client sessions', () => {
     await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
   });
 
+  // CONFLICT-RELOAD: an environment tab's unsaved edits live in the editor only and do not survive a reload, so after a
+  // reload the tab must show the server version, clean and not conflicted (not an empty table under a stale mark).
+  test('after a reload a conflicted environment tab shows the server version, clean', async ({ page }) => {
+    const { envId } = await openEnv(page, 'envreload');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    await page.reload();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('theirs');
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+    await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+    await expect(page.getByTestId('env-save-btn')).toBeDisabled();
+  });
+
   test('typing the server value back clears the conflict mark', async ({ page, }) => {
     const { wsId, envId } = await openEnv(page, 'envsameback');
     await page.getByTestId('env-var-initial-0').fill('mine');

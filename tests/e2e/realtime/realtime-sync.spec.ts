@@ -703,6 +703,22 @@ test('the conflict dialog offers Load server version; Cancel leaves the banner t
   await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
 });
 
+// CONFLICT-RELOAD: the server version a conflicted tab remembers was memory-only; after a reload the tab kept its
+// warning and edits but lost the banner and the self-clearing.
+test('after a reload a conflicted tab still shows the banner and clears when it matches the server', async ({ page }) => {
+  const { id, bob } = await openTeamRequest(page, 'cuxreload');
+  await page.getByTestId('request-url-input').fill('https://mock.test/local');
+  expect((await bob.put(`/api/requests/${id}`, { data: { url: 'https://mock.test/elsewhere' } })).ok()).toBeTruthy();
+  await expect(page.getByTestId('conflict-banner')).toBeVisible({ timeout: 15000 });
+  await page.reload();
+  await expect(page.getByTestId('request-url-input')).toHaveValue('https://mock.test/local');
+  await expect(page.getByTestId('conflict-indicator')).toBeVisible();
+  await expect(page.getByTestId('conflict-banner')).toContainText('A newer version was saved by Bob Editor');
+  await page.getByTestId('request-url-input').fill('https://mock.test/elsewhere');
+  await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+  await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+});
+
 test('typing the server version back clears the conflict mark', async ({ page }) => {
   const { id, bob } = await openTeamRequest(page, 'cuxsame');
   await page.getByTestId('request-url-input').fill('https://mock.test/local');

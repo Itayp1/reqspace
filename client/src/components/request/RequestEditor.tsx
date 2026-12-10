@@ -324,10 +324,22 @@ export function RequestEditor() {
  * CONFLICT-UX: another user or session saved a newer version under this tab's unsaved edits. Says who, offers that
  * version (after a confirm that the edits are discarded), and clears the mark once the tab's content equals it.
  */
+const refetched = new Set<string>();
 function ConflictBanner({ tabId }: { tabId?: string }) {
   const hit = useConflictBanner((s) => (tabId ? s.byTab[tabId] : undefined));
   const active = useRequestStore((s) => (tabId && s.activeRequest?.tabId === tabId ? s.activeRequest : null));
   const sameAsServer = !!hit && !!active && JSON.stringify(toRequestPayload(serverFields(active))) === JSON.stringify(toRequestPayload(serverFields(hit.server)));
+  // CONFLICT-RELOAD: the remembered server version lives in memory; after a page reload a tab that is still marked
+  // conflicted fetches it once (when it is shown) so the banner and the self-clearing work again.
+  useEffect(() => {
+    if (!tabId || hit || !active?.isConflicted || !active._id || refetched.has(tabId)) return;
+    refetched.add(tabId);
+    api.get(`/requests/${active._id}`).then(({ data }) => {
+      const rs = useRequestStore.getState();
+      if (!rs.tabs.find(t => t.tabId === tabId)?.isConflicted || useConflictBanner.getState().byTab[tabId]) return;
+      useConflictBanner.getState().put(tabId, { by: savedByLabel(data, useAuthStore.getState().user?.id), server: data });
+    }).catch(() => {});
+  }, [tabId, hit, active?.isConflicted, active?._id]);
   useEffect(() => {
     if (!tabId || !hit || !active) return;
     if (!active.isConflicted) { useConflictBanner.getState().drop(tabId); return; } // saved, overwritten or reloaded
