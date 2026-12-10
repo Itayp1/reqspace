@@ -353,36 +353,149 @@ test.describe('Collection menu and sort', () => {
   });
 });
 
-test.describe('Pinned collections', () => {
-  test('a pinned collection stays on top across sort modes and reloads, and unpinning restores the order', async ({ page }) => {
-    await registerUser(page, 'colpin');
+test.describe('Favorites', () => {
+  test('a favorite collection is listed in the Favorites section, starred in the tree, kept on the server, and removed again', async ({ page }) => {
+    await registerUser(page, 'colfav');
     for (const n of ['Bravo', 'Alpha', 'Charlie']) await createCollectionUi(page, n);
-    const names = () => page.locator('[data-testid="node-Bravo"], [data-testid="node-Alpha"], [data-testid="node-Charlie"]').allTextContents();
+    const names = () => page.getByTestId('collection-tree').locator('[data-testid="node-Bravo"], [data-testid="node-Alpha"], [data-testid="node-Charlie"]').allTextContents();
     expect(await names()).toEqual(['Bravo', 'Alpha', 'Charlie']);
-
-    const pin = page.getByTestId('pin-Charlie');
-    await expect(pin).toHaveAttribute('aria-pressed', 'false');
+    // Hidden while empty; no "Pin to top" any more.
+    await expect(page.getByTestId('favorites-section')).toHaveCount(0);
+    await openNodeMenu(page, 'Charlie');
+    await expect(page.getByTestId('action-menu-pin-to-top')).toHaveCount(0);
     const saved = page.waitForResponse(r => r.url().includes('/auth/settings') && r.request().method() === 'PUT');
-    await treeNode(page, 'Charlie').hover();
-    await pin.click();
+    await page.getByTestId('action-menu-add-to-favorites').click();
     expect((await saved).ok()).toBeTruthy();
-    await expect(pin).toHaveAttribute('aria-pressed', 'true');
-    await expect.poll(names).toEqual(['Charlie', 'Bravo', 'Alpha']);
-
-    await page.getByTestId('collection-sort-select').selectOption('name');
-    await expect.poll(names).toEqual(['Charlie', 'Alpha', 'Bravo']);
+    const section = page.getByTestId('favorites-section');
+    await expect(page.getByTestId('favorites-count')).toHaveText('1');
+    await expect(section.getByTestId('favorite-row')).toHaveText('Charlie');
+    await expect(page.getByTestId('favorite-mark-Charlie')).toBeVisible();
+    // The tree keeps its own order (the section replaces pinning to the top).
+    expect(await names()).toEqual(['Bravo', 'Alpha', 'Charlie']);
 
     // Kept on the server, not just in this browser.
     await page.evaluate(() => localStorage.clear());
     await page.reload();
     await expect(treeNode(page, 'Alpha')).toBeVisible();
-    await expect.poll(names).toEqual(['Charlie', 'Alpha', 'Bravo']);
+    await expect(section.getByTestId('favorite-row')).toHaveText('Charlie');
+    // Collapsible.
+    await page.getByTestId('favorites-toggle').click();
+    await expect(page.getByTestId('favorites-list')).toHaveCount(0);
+    await page.getByTestId('favorites-toggle').click();
+    // A collection row reveals the collection in the tree.
+    await section.getByTestId('favorite-row').click();
+    await expect(treeNode(page, 'Charlie')).toBeInViewport();
 
-    // Unpin from the context menu.
     await openNodeMenu(page, 'Charlie');
-    await page.getByTestId('action-menu-unpin').click();
-    await expect.poll(names).toEqual(['Alpha', 'Bravo', 'Charlie']);
-    await expect(page.getByTestId('pin-Charlie')).toHaveAttribute('aria-pressed', 'false');
+    await page.getByTestId('action-menu-remove-from-favorites').click();
+    await expect(page.getByTestId('favorites-section')).toHaveCount(0);
+    await expect(page.getByTestId('favorite-mark-Charlie')).toHaveCount(0);
+  });
+
+  test('collections pinned before the upgrade are favorites; a deleted one drops out of the section', async ({ page }) => {
+    await registerUser(page, 'colfavmig');
+    for (const n of ['Old pin', 'Other']) await createCollectionUi(page, n);
+    const wsId = await activeWorkspaceId(page);
+    const tree = await (await page.request.get(`/api/workspaces/${wsId}/tree`)).json();
+    const pinned = tree.collections.find((c: any) => c.name === 'Old pin');
+    expect((await page.request.put('/api/auth/settings', { data: { pinnedCollections: { [wsId]: [pinned._id ?? pinned.id, 'gone-collection-id'] } } })).ok()).toBeTruthy();
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    const section = page.getByTestId('favorites-section');
+    await expect(section.getByTestId('favorite-row')).toHaveText('Old pin');
+    await expect(page.getByTestId('favorites-count')).toHaveText('1');
+    // Many favorites: the first rows, then "Show all N" / "Show less"; the section scrolls with the tree (no box of its own).
+    const more: string[] = [];
+    for (let i = 0; i < 8; i++) { const c = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: `Fav ${i}` } })).json(); more.push(c._id ?? c.id); }
+    expect((await page.request.put('/api/auth/settings', { data: { pinnedCollections: { [wsId]: [pinned._id ?? pinned.id, ...more] } } })).ok()).toBeTruthy();
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await expect(page.getByTestId('favorites-count')).toHaveText('9');
+    await expect(section.getByTestId('favorite-row')).toHaveCount(6);
+    const showAll = page.getByTestId('favorites-show-all');
+    await expect(showAll).toHaveText('Show all 9');
+    await showAll.click();
+    await expect(section.getByTestId('favorite-row')).toHaveCount(9);
+    await expect(showAll).toHaveText('Show less');
+    expect(await section.evaluate((el) => getComputedStyle(el).overflowY)).toBe('visible');
+    expect(await page.getByTestId('collection-tree').evaluate((el, s) => el.contains(s), await section.elementHandle())).toBe(true);
+    await showAll.click();
+    await expect(section.getByTestId('favorite-row')).toHaveCount(6);
+    // COLLECTIONS heading: count, collapses the tree.
+    await expect(page.getByTestId('collections-count')).toHaveText('10');
+    await page.getByTestId('collections-toggle').click();
+    await expect(treeNode(page, 'Other')).toHaveCount(0);
+    await page.getByTestId('collections-toggle').click();
+    await expect(treeNode(page, 'Other')).toBeVisible();
+    expect((await page.request.put('/api/auth/settings', { data: { pinnedCollections: { [wsId]: [pinned._id ?? pinned.id] } } })).ok()).toBeTruthy();
+    expect((await page.request.delete(`/api/collections/${pinned._id ?? pinned.id}`)).ok()).toBeTruthy();
+    await page.reload();
+    await expect(treeNode(page, 'Other')).toBeVisible();
+    await expect(page.getByTestId('favorites-section')).toHaveCount(0);
+  });
+
+  test('a request is starred from the request header (Hebrew name), opens from the section and leaves it when deleted; also at 390px', async ({ page }) => {
+    const heb = 'בקשה מועדפת עם שם ארוך בעברית';
+    await seedRequest(page, 'reqfav', 'https://example.test/x');
+    await page.getByTestId('node-Req').dblclick();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type(heb);
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId(`node-${heb}`)).toBeVisible();
+    await page.getByTestId(`node-${heb}`).click();
+    const star = page.getByTestId('request-favorite-btn');
+    await expect(star).toHaveText('Favorite');
+    await expect(star).toHaveAttribute('aria-pressed', 'false');
+    await star.click();
+    await expect(star).toHaveAttribute('aria-pressed', 'true');
+    const row = page.getByTestId('favorites-section').getByTestId('favorite-row');
+    await expect(row).toContainText(heb);
+    await expect(row.getByTestId('favorite-row-collection')).toHaveText('Col');
+    await expect(row).toHaveAttribute('title', `${heb}\nCol`);
+    const name = row.locator('[dir="auto"]').first();
+    await expect(name).toHaveCSS('text-align', 'left');
+    // The collection is on its own line, so the name has the full row width.
+    const nb = (await name.boundingBox())!, cb = (await row.getByTestId('favorite-row-collection').boundingBox())!;
+    expect(cb.y).toBeGreaterThanOrEqual(nb.y + nb.height - 1);
+    await expect(page.getByTestId(`favorite-mark-${heb}`)).toBeVisible();
+    // ⋮ of the request says it is a favorite.
+    await openNodeMenu(page, heb);
+    await expect(page.getByTestId('action-menu-remove-from-favorites')).toBeVisible();
+    await page.keyboard.press('Escape');
+    // Requests come first, then collections.
+    await openNodeMenu(page, 'Col');
+    await page.getByTestId('action-menu-add-to-favorites').click();
+    const rows = page.getByTestId('favorites-section').getByTestId('favorite-row');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toHaveAttribute('data-kind', 'request');
+    await expect(rows.nth(1)).toHaveAttribute('data-kind', 'collection');
+    await openNodeMenu(page, 'Col');
+    await page.getByTestId('action-menu-remove-from-favorites').click();
+    // Kept on the server; listed even while its collection is closed in the tree.
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await expect(row).toContainText(heb);
+    await expect(page.getByTestId(`node-${heb}`)).toHaveCount(0);
+    // Opens the request from the section.
+    await row.click();
+    await expect(page.getByRole('tab', { name: new RegExp(heb) }).first()).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('request-favorite-btn')).toBeVisible();
+
+    // Phone: the header star and the tree star are visible on touch.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId('request-favorite-btn')).toBeVisible();
+    const box = (await page.getByTestId('request-favorite-btn').boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.reload();
+    await page.getByTestId('node-Col').click();
+
+    // Deleted: gone from the section, which then hides.
+    await openNodeMenu(page, heb);
+    await page.getByTestId('action-menu-delete').click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+    await expect(page.getByTestId(`node-${heb}`)).toHaveCount(0);
+    await expect(page.getByTestId('favorites-section')).toHaveCount(0);
   });
 
   test('[UI-P1-12] request rows are compact: the name truncates on one line and the method label is right-aligned', async ({ page }) => {

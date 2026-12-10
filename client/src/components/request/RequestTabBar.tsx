@@ -18,7 +18,7 @@ const getMethodColor = (method?: string) => {
 
 /** Short type label of a tab: its method, or ENV / WS / SNAP. Shared with the limit dialog. */
 export const tabKindLabel = (t: ActiveRequest) =>
-  t.tabType === 'environment' ? 'ENV' : t.tabType === 'snapshot' ? 'SNAP' : t.tabType === 'connection' ? (t.method || 'WS') : (t.method || 'GET');
+  t.tabType === 'environment' ? 'ENV' : t.tabType === 'snapshot' ? 'SAVED' : t.tabType === 'connection' ? (t.method || 'WS') : (t.method || 'GET');
 export const tabKindColor = (t: ActiveRequest) =>
   t.tabType === 'environment' ? 'text-primary' : t.tabType === 'request' || !t.tabType ? getMethodColor(t.method) : 'text-text-muted';
 

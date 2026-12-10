@@ -561,7 +561,7 @@ for (const provider of OAUTH_PROVIDERS) {
 const ALLOWED_SETTINGS_KEYS = [
   'followRedirects', 'verifySsl', 'sendNoCacheHeader', 'encodeUrl', 'timeout',
   'proxyEnabled', 'proxyUrl', 'noProxy', 'proxyAuthEnabled', 'proxyUsername', 'proxyPassword',
-  'saveHistory', 'sendCookies', 'shortcuts', 'collectionSort', 'pinnedCollections', 'validateResponses',
+  'saveHistory', 'sendCookies', 'shortcuts', 'collectionSort', 'pinnedCollections', 'favoriteRequests', 'validateResponses',
   'maxOpenTabs',
 ];
 

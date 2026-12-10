@@ -9,7 +9,7 @@ import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import type { CookieItem } from '../../store/cookieStore';
 import Editor from '../common/LazyEditor';
-import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info, FileCheck2, Camera, X, FlaskConical } from 'lucide-react';
+import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info, FileCheck2, Bookmark, X, FlaskConical } from 'lucide-react';
 import { CookieManagerModal } from '../common/CookieManagerModal';
 import { formatXml } from '../../validation/soap';
 import { useValidationStore, responseChipOf } from '../../validation/store';
@@ -18,6 +18,8 @@ import { runResponseValidation, autoValidates } from '../../validation/run';
 import { ValidationPanel } from '../request/ValidationPanel';
 import { useSampleStore, sampleAsResponse } from '../../store/sampleStore';
 import { SnapshotDialog } from './SnapshotDialog';
+import { SavedResponsesPanel } from './SnapshotView';
+import { useSnapshotStore } from '../../store/snapshotStore';
 import { useCanEdit } from '../collection/CollectionExplorer';
 import { useCollectionSchemas, notInWsdl } from '../collection/SoapOperationPicker';
 import { DEFAULT_SHORTCUTS, matchesShortcut } from '../../utils/shortcuts';
@@ -29,7 +31,7 @@ const CHIP_TONE: Record<string, string> = {
   info: 'bg-info-subtle text-info', neutral: 'bg-hover text-text-muted',
 };
 
-type TabType = 'body' | 'cookies' | 'headers' | 'test_results' | 'visualizer';
+type TabType = 'body' | 'saved' | 'cookies' | 'headers' | 'test_results' | 'visualizer';
 // No 'visualize' mode: it only ever printed "not implemented". The real
 // visualizer (pm.visualizer.set) has its own response tab.
 type BodyMode = 'pretty' | 'raw' | 'preview';
@@ -40,6 +42,8 @@ type FormatType = 'JSON' | 'XML' | 'HTML' | 'Text' | 'Auto';
 const AUTO_DOWNLOAD_BYTES = 5 * 1024 * 1024;
 // Outside the component, so switching tabs does not download the same response again.
 const autoDownloaded = new WeakSet<object>();
+// Responses saved under their request: the button says "Response saved" until the next Send brings a new response.
+const savedResponses = new WeakSet<object>();
 
 /**
  * The response pane. With `snapshot`, it shows a saved response read-only (no save, no sample);
@@ -252,6 +256,25 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
       source === 'silent' ? { silent: true } : { source });
   };
   const canSnapshot = !snapshot && canEdit && !!activeRequest?._id && !!activeResponse && !oversized && !isNotSavedToHistory && activeRequest?.tabType !== 'connection';
+  const isSaved = !!activeResponse && savedResponses.has(activeResponse);
+  // The Saved responses tab: on a stored request (not a saved response shown read-only, not a WebSocket tab).
+  const savedFor = !snapshot && activeRequest?._id && (activeRequest.tabType ?? 'request') === 'request' ? activeRequest._id : null;
+  const savedCount = useSnapshotStore((s) => (savedFor ? Object.values(s.byId).reduce((n, x) => n + (x.requestId === savedFor ? 1 : 0), 0) : 0));
+  useEffect(() => { if (activeTab === 'saved' && !savedFor) setActiveTab('body'); }, [activeTab, savedFor]);
+  // A new response (Send, another request tab) is shown on Body.
+  const liveResponse = snapshot ? null : store.activeResponse;
+  useEffect(() => { if (liveResponse) setActiveTab((t) => (t === 'saved' ? 'body' : t)); }, [liveResponse]);
+  const savedTab = {
+    id: 'saved', testId: 'response-tab-saved',
+    label: (
+      <span className="inline-flex items-center gap-1.5">Saved responses
+        {savedCount > 0
+          ? <span data-testid="saved-responses-count" className="min-w-5 px-1.5 rounded-full bg-primary-strong text-white text-2xs font-semibold leading-4 tabular-nums text-center">{savedCount}</span>
+          : <span data-testid="saved-responses-count" className="tabular-nums">(0)</span>}
+      </span>
+    ),
+  };
+  const savedPanel = savedFor ? <SavedResponsesPanel key={savedFor} requestId={savedFor} requestName={activeRequest?.name || 'this request'} /> : null;
 
   // A sample checks itself as soon as it is shown.
   useEffect(() => {
@@ -302,7 +325,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
 
   if (!activeResponse) {
     const sendKeys = formatShortcut(useSettingsStore.getState().settings.shortcuts?.send || 'ctrl+enter');
-    return (
+    const empty = (
       <div className="flex-1 flex flex-col items-center justify-center gap-1 bg-background h-full">
         {activeRequest && (
           <>
@@ -324,20 +347,32 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         )}
       </div>
     );
+    // Saved responses can be read before anything is sent.
+    if (!savedFor || savedCount === 0) return empty;
+    return (
+      <div className="flex-1 min-w-0 flex flex-col h-full min-h-0 bg-background border-l border-border">
+        <div className="border-b border-border text-sm px-2">
+          <Tabs ariaLabel="Response sections" value={activeTab === 'saved' ? 'saved' : 'body'} onChange={(id) => setActiveTab(id as TabType)} className="min-w-0 max-w-full border-b-0"
+            items={[{ id: 'body', testId: 'response-tab-body', label: 'Body' }, savedTab]} />
+        </div>
+        {activeTab === 'saved' ? <div className="flex-1 min-h-0 overflow-hidden">{savedPanel}</div> : empty}
+      </div>
+    );
   }
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-background border-l border-border">
+    <div className="flex-1 min-w-0 flex flex-col h-full bg-background border-l border-border">
       <div className="flex flex-wrap items-center justify-between gap-x-4 border-b border-border text-sm px-2">
         <Tabs ariaLabel="Response sections" value={activeTab} onChange={(id) => setActiveTab(id as TabType)} className="min-w-0 max-w-full border-b-0"
-          items={(['body', 'cookies', 'headers', 'test_results', 'visualizer'] as TabType[]).map((tab) => ({
+          items={(['body', 'saved', 'cookies', 'headers', 'test_results', 'visualizer'] as TabType[]).map((tab) => tab === 'saved' ? { ...savedTab, hidden: !savedFor } : ({
             id: tab,
             testId: `response-tab-${tab}`,
             hidden: tab === 'visualizer' && !activeResponse.visualizerData,
             label: <span className="capitalize">{tab.replace('_', ' ')}{tab === 'headers' && headers && ` (${Object.values(headers).reduce((n: number, v: any) => n + (Array.isArray(v) ? v.length : 1), 0)})`}{tab === 'test_results' && testResults && ` (${testResults.length})`}</span>,
           }))} />
 
-        <div className="flex flex-wrap gap-x-3 gap-y-1 py-1 items-center text-xs min-w-0">
+        {/* The live response's status and actions belong to the other tabs, not to the saved ones. */}
+        {activeTab !== 'saved' && <div data-testid="response-bar-actions" className="flex flex-wrap gap-x-3 gap-y-1 py-1 items-center text-xs min-w-0">
           {sample ? (
             <span data-testid="response-status" title="A sample built from the WSDL, not a real response" className="inline-flex items-center rounded-full px-2 h-6 font-semibold tabular-nums border border-dashed border-border text-text-muted">
               Sample · {status}
@@ -359,10 +394,11 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             </button>
           )}
           {canSnapshot && (
-            <button type="button" data-testid="response-save-snapshot" onClick={() => setSnapshotOpen(true)} aria-label="Save response to request"
-              title={`Save to request (${formatShortcut(useSettingsStore.getState().settings.shortcuts?.saveSnapshot || DEFAULT_SHORTCUTS.saveSnapshot)})`}
-              className="flex items-center justify-center text-text-muted hover:text-text py-1 rounded pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8">
-              <Camera className="w-4 h-4" aria-hidden="true" />
+            <button type="button" data-testid="response-save-snapshot" data-saved={isSaved} onClick={() => setSnapshotOpen(true)}
+              title={`${isSaved ? 'Saved in the Saved responses tab; click to save it again' : 'Save this response with the request'} (${formatShortcut(useSettingsStore.getState().settings.shortcuts?.saveSnapshot || DEFAULT_SHORTCUTS.saveSnapshot)})`}
+              className={`inline-flex items-center gap-1 px-1.5 h-6 rounded whitespace-nowrap pointer-coarse:min-h-8 max-sm:min-h-8 ${isSaved ? 'bg-success-subtle text-success' : 'text-text-muted hover:text-text hover:bg-hover'}`}>
+              {isSaved ? <Check className="w-4 h-4" aria-hidden="true" /> : <Bookmark className="w-4 h-4" aria-hidden="true" />}
+              <span>{isSaved ? 'Response saved' : 'Save response'}</span>
             </button>
           )}
           {activeResponse?.fromHistory && (
@@ -376,16 +412,15 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
           {!oversized && <button
             onClick={handleDownload}
             className="flex items-center justify-center text-text-muted hover:text-text ml-2 py-1 rounded pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8"
-            title="Save response"
-            aria-label="Save response"
+            title="Download response"
+            aria-label="Download response"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
-            <span className="ml-1 sr-only">Save</span>
           </button>}
-        </div>
+        </div>}
       </div>
 
-      {sample && (
+      {sample && activeTab !== 'saved' && (
         <div role="note" data-testid="response-sample-banner" className="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-border bg-surface text-xs">
           <FlaskConical size={14} className="text-text-muted" aria-hidden="true" />
           <span className="min-w-0">Sample response. Built from {sample.element ?? 'the WSDL'} in {sample.schemaName}; nothing is sent.</span>
@@ -488,6 +523,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
       )}
 
       <div className="flex-1 overflow-auto bg-background relative">
+        {activeTab === 'saved' && savedPanel}
         {activeTab === 'body' && (
           <div className="h-full" data-testid="response-body-viewer">
             {oversized ? (
@@ -761,7 +797,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         )}
       </div>
 
-      {link && (
+      {link && activeTab !== 'saved' && (
         <ValidationPanel tabId={vKey} kind="response" currentBody={activeResponse.isBase64 ? '' : activeResponse.body ?? ''}
           onRerun={() => validate('button')} onJump={jump}
           headerExtra={!snapshot && !sample && activeRequest ? (
@@ -774,7 +810,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
       )}
 
       {snapshotOpen && activeRequest && activeResponse && (
-        <SnapshotDialog onClose={() => setSnapshotOpen(false)} request={activeRequest} response={activeResponse} sampleElement={sample ? sample.element : undefined} />
+        <SnapshotDialog onClose={() => setSnapshotOpen(false)} onSaved={() => { savedResponses.add(activeResponse); refresh(); }} request={activeRequest} response={activeResponse} sampleElement={sample ? sample.element : undefined} />
       )}
 
       <CookieManagerModal

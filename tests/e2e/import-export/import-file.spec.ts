@@ -2071,7 +2071,7 @@ ${body}
       await expect(line).toContainText('2 updated');
       await expect(line).toContainText('1 created');
       await expect(line).toContainText('1 deleted');
-      await expect(line).toContainText('1 snapshot');
+      await expect(line).toContainText('1 saved response');
       // Create new for the edited one: the line follows.
       await editedRow.getByTestId('wsdl-refresh-decision-new').click();
       await expect(line).toContainText('1 updated');

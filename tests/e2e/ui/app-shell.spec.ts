@@ -838,9 +838,13 @@ test.describe('Tab reorder and limit', () => {
     await barTabs(page).first().click({ button: 'right' });
     await page.getByTestId('tab-menu-duplicate').click();
     await gate();
-    await treeNode(page, 'Already open').getByTestId('snapshot-toggle').click();
+    // A saved response opens inside the request's Saved responses tab, not as an editor tab: no limit dialog.
+    await treeNode(page, 'Already open').click();
+    await page.getByTestId('response-tab-saved').click();
     await page.getByTestId('snapshot-node').first().click();
-    await gate();
+    await expect(page.getByTestId('snapshot-banner')).toContainText('Snap one');
+    await expect(dialog(page)).toBeHidden();
+    await expect(barTabs(page)).toHaveCount(20);
     await page.getByTestId('tab-environments').click();
     await page.getByTestId('env-node-GateEnv').click();
     await gate();

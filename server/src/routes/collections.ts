@@ -878,7 +878,7 @@ router.get('/workspaces/:workspaceId/snapshots', requireWorkspaceRole('viewer'),
 
 router.get('/snapshots/:id', checkPermission('collection', 'viewer', snapshotCollection), async (req: AuthRequest, res: Response) => {
   const s = await SnapshotRepository.findById(req.params.id);
-  if (!s) return res.status(404).json({ message: 'Snapshot not found' });
+  if (!s) return res.status(404).json({ message: 'Saved response not found' });
   return res.json(s);
 });
 
@@ -904,7 +904,7 @@ router.post('/requests/:id/snapshots', validate(schemas.createSnapshotSchema), c
     });
   } catch (e) {
     if (!(e instanceof SnapshotLimit)) throw e;
-    return res.status(409).json({ code: 'SNAPSHOT_LIMIT', limit: MAX_SNAPSHOTS_PER_REQUEST, message: `${request.name} already has ${MAX_SNAPSHOTS_PER_REQUEST} snapshots, the most a request keeps. Delete one to save another.` });
+    return res.status(409).json({ code: 'SNAPSHOT_LIMIT', limit: MAX_SNAPSHOTS_PER_REQUEST, message: `${request.name} already has ${MAX_SNAPSHOTS_PER_REQUEST} saved responses, the most a request keeps. Delete one to save another.` });
   }
   auditChange(req, wsId, 'snapshot.create', { snapshotId: s._id, name: s.name, requestId: request._id, requestName: request.name, collectionId: request.collectionId, secretsIncluded: s.secretsIncluded, isSample: s.isSample });
   emitToWorkspace(wsId, 'snapshot:created', snapshotEvent(s));
@@ -913,7 +913,7 @@ router.post('/requests/:id/snapshots', validate(schemas.createSnapshotSchema), c
 
 router.patch('/snapshots/:id', validate(schemas.updateSnapshotSchema), checkPermission('collection', 'editor', snapshotCollection), async (req: AuthRequest, res: Response) => {
   const s = await SnapshotRepository.update(req.params.id, req.body);
-  if (!s) return res.status(404).json({ message: 'Snapshot not found' });
+  if (!s) return res.status(404).json({ message: 'Saved response not found' });
   const wsId = (req as any).resolvedWorkspaceId;
   auditChange(req, wsId, 'snapshot.update', { snapshotId: s._id, name: s.name, requestId: s.requestId, collectionId: s.collectionId, fields: Object.keys(req.body) });
   emitToWorkspace(wsId, 'snapshot:updated', snapshotEvent(s));
@@ -922,12 +922,12 @@ router.patch('/snapshots/:id', validate(schemas.updateSnapshotSchema), checkPerm
 
 router.delete('/snapshots/:id', checkPermission('collection', 'editor', snapshotCollection), async (req: AuthRequest, res: Response) => {
   const s = await SnapshotRepository.findById(req.params.id);
-  if (!s) return res.status(404).json({ message: 'Snapshot not found' });
+  if (!s) return res.status(404).json({ message: 'Saved response not found' });
   await SnapshotRepository.delete(s._id);
   const wsId = (req as any).resolvedWorkspaceId;
   auditChange(req, wsId, 'snapshot.delete', { snapshotId: s._id, name: s.name, requestId: s.requestId, collectionId: s.collectionId });
   emitToWorkspace(wsId, 'snapshot:deleted', { id: s._id, requestId: s.requestId, collectionId: s.collectionId });
-  return res.json({ message: 'Snapshot deleted' });
+  return res.json({ message: 'Saved response deleted' });
 });
 
 router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermission('request', 'editor'), async (req: AuthRequest, res: Response) => {

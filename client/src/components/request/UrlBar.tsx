@@ -12,8 +12,8 @@ import { useCollectionStore, type Folder } from '../../store/collectionStore';
 import { revealState } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
-import { useSettingsStore, getLocalProxyConfig } from '../../store/settingsStore';
-import { Save, Play, Code2, Cookie, Activity, ChevronDown, MoreHorizontal, FileCheck2 } from 'lucide-react';
+import { useSettingsStore, getLocalProxyConfig, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
+import { Save, Play, Code2, Cookie, Activity, ChevronDown, MoreHorizontal, FileCheck2, Star } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
 import api from '../../api/axios';
 import { IconButton } from '../ui/Button';
@@ -155,6 +155,9 @@ function describeNetworkError(url: string, corsBlocked = false): string {
 export function UrlBar() {
   const crumbCollections = useCollectionStore(st => st.collections);
   const crumbFolders = useCollectionStore(st => st.foldersByCollection);
+  // Favorites are personal (per user, per workspace), so viewers can star too.
+  const favWsId = useAuthStore(s => s.activeWorkspace?._id);
+  const favIds = useFavoriteIds('request', favWsId);
   const { activeWorkspace } = useAuthStore();
   const {
     activeRequest,
@@ -831,6 +834,8 @@ export function UrlBar() {
       crumbs.push(...chain);
     }
   }
+  const canFavorite = !!activeRequest._id && !!activeRequest.collectionId && (activeRequest.tabType ?? 'request') === 'request';
+  const isFavorite = canFavorite && favIds.includes(activeRequest._id!);
   // Expands the tree down to the clicked segment and scrolls to it.
   const revealCrumb = (index: number) => {
     const target = crumbs[index];
@@ -849,7 +854,7 @@ export function UrlBar() {
             <ol className="flex items-center gap-1.5 min-w-0 text-sm text-text-muted">
               {crumbs.map((c, i) => (
                 <li key={c.id} className="flex items-center gap-1.5 min-w-0">
-                  <button type="button" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-primary">{c.name}</button>
+                  <button type="button" dir="auto" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-primary">{c.name}</button>
                   <span aria-hidden="true">/</span>
                 </li>
               ))}
@@ -874,7 +879,8 @@ export function UrlBar() {
         ) : (
           <span
             aria-current="page"
-            className="text-sm font-medium text-text cursor-pointer hover:text-text select-none max-w-xs truncate"
+            dir="auto"
+            className="text-sm font-medium text-text cursor-pointer hover:text-text select-none max-w-xs truncate text-left"
             onDoubleClick={handleTitleDoubleClick}
             title="Double-click to rename"
           >
@@ -883,7 +889,16 @@ export function UrlBar() {
           </span>
         )}
         {isUnsaved && !isRenamingTitle && (
-          <span className="text-xs text-text-muted">{activeRequest.collectionId ? 'Unsaved changes' : 'Unsaved'}</span>
+          <span className="text-xs text-text-muted shrink-0 max-sm:hidden">{activeRequest.collectionId ? 'Unsaved changes' : 'Unsaved'}</span>
+        )}
+        {canFavorite && (
+          <button type="button" data-testid="request-favorite-btn" aria-pressed={isFavorite}
+            title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+            onClick={() => toggleFavorite('request', favWsId, activeRequest._id!)}
+            className={`ml-auto shrink-0 inline-flex items-center gap-1 px-2 h-7 pointer-coarse:h-8 rounded text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${isFavorite ? 'text-text' : 'text-text-muted hover:text-text'}`}>
+            <Star size={14} aria-hidden="true" className={isFavorite ? 'fill-current text-warning' : ''} />
+            Favorite
+          </button>
         )}
       </div>
 
