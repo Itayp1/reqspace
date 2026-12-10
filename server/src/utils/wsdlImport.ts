@@ -1232,7 +1232,8 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   for (const [q, where] of partElements) if (!sb.hasElement(q.ns, q.local)) note('missing-component', `${where} refers to element {${q.ns}}${q.local}, which no schema declares: its body cannot be validated.`);
   let sampleBytes = 0, skipped = 0;
   for (const p of planned) {
-    sb.reset();
+    // UX P2-6: type-valid placeholders (like the sample response), so a fresh request passes Validate.
+    sb.reset(true);
     if (sampleBytes > SAMPLE_TOTAL_BYTES) {
       sb.exhaust();
       p.req.body = p.render(sb).replace('<soapenv:Body>', '<soapenv:Body>\n    <!-- sample body not generated: the sample bodies of this WSDL reached 2 MB -->');

@@ -589,7 +589,7 @@ paths:
       const r12 = reqs.find((r) => r.url === 'http://example.test/quote12')!;
       expect(r11.body.raw).toContain('xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"');
       expect(r11.body.raw).toMatch(/<(\w+):GetQuote xmlns:\1="urn:quote"/);
-      expect(r11.body.raw).toMatch(/<(\w+):symbol>\?<!--[^>]*string[^>]*--><\/\1:symbol>/);
+      expect(r11.body.raw).toMatch(/<(\w+):symbol>string<\/\1:symbol>/);
       const h11 = Object.fromEntries(r11.headers.map((h: any) => [h.key, h.value]));
       expect(h11['Content-Type']).toBe('text/xml; charset=utf-8');
       expect(h11['SOAPAction']).toBe('"urn:quote#GetQuote"');
@@ -649,7 +649,7 @@ paths:
       const reqs = await requestsOf(u, body.collectionId);
       const lit = reqs.find((r) => r.url === 'http://example.test/lit')!;
       expect(lit.body.raw).toMatch(/<(\w+):Add xmlns:\1="urn:rpc">/);
-      expect(lit.body.raw).toMatch(/<a>\?/);
+      expect(lit.body.raw).toMatch(/<a>0</);
       expect(lit.body.raw).not.toMatch(/<\w+:a>/);
       await u.ctx.dispose();
     });
@@ -1334,8 +1334,8 @@ ${body}
         const { reqs, set } = await imported(w);
         const body = payloadOf(reqs[0].body.raw);
         expect(body).toContain(`="${NSX}"`);
-        expect(await lint(set, body.replace(/\?<!--[^>]*-->/, 'A'))).toEqual([]);
-        expect((await lint(set, body.replace(/\?<!--[^>]*-->/, 'B'))).join()).toMatch(/not an element of the set/);
+        expect(await lint(set, body)).toEqual([]);
+        expect((await lint(set, body.replace(/>A</, '>B<'))).join()).toMatch(/not an element of the set/);
       });
 
       test('m4 SwA: soap:body inside mime:multipartRelated/mime:part is found (namespace, parts=)', async () => {
@@ -1371,12 +1371,22 @@ ${body}
         const raw = (await imported(w)).reqs[0].body.raw as string;
         expect(raw).toMatch(/<soapenv:Header>\s*<(ns\d):Auth xmlns:\1="urn:t">\s*<\1:token>/);
         const body = payloadOf(raw);
-        expect(body).toMatch(/^<(ns\d):Req xmlns:\1="urn:t" id="\?"/);
+        expect(body).toMatch(/^<(ns\d):Req xmlns:\1="urn:t" id="0"/);
         expect(body).not.toContain(' opt=');
         expect(body).toMatch(/:kind>X</);
         expect(body).toMatch(/:mode>FAST</);
         expect(body).not.toContain(':gone');
-        expect(body).toMatch(/<(ns\d):money currency="\?">\?<!-- xs:decimal --><\/\1:money>/);
+        expect(body).toMatch(/<(ns\d):money currency="string">0.00<\/\1:money>/);
+      });
+
+      test('UX P2-6 a fresh request body passes Validate as generated: typed fields get type-valid placeholders, not ?', async () => {
+        const types = `<xs:schema targetNamespace="urn:t" elementFormDefault="qualified"><xs:element name="Req"><xs:complexType><xs:sequence>
+    <xs:element name="date" type="xs:date"/><xs:element name="n" type="xs:int"/><xs:element name="ok" type="xs:boolean"/><xs:element name="amount" type="xs:decimal"/><xs:element name="name" type="xs:string"/>
+  </xs:sequence><xs:attribute name="id" type="xs:int" use="required"/></xs:complexType></xs:element></xs:schema>`;
+        const { reqs, set } = await imported(docWsdl(types));
+        const body = payloadOf(reqs[0].body.raw);
+        expect(body).not.toMatch(/>\?</);
+        expect(await lint(set, body)).toEqual([]);
       });
 
       test('m2 a document part given by type= is stored as bare; two body parts give bodyParts 2', async () => {
