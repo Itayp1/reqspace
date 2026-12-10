@@ -591,7 +591,8 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
       : `<xs:element name="${r.local}"><xs:complexType><xs:sequence>${lines.join('')}</xs:sequence></xs:complexType></xs:element>`;
     const nsList = Array.from(nss);
     const decl = nsList.map((n, i) => ` xmlns:p${i}="${n}"`).join('');
-    const imports = nsList.map((n) => `<xs:import namespace="${n}"/>`).join('');
+    // A schema may not xs:import its own namespace: those components join it through the ns-N wrapper include below.
+    const imports = nsList.filter((n) => n !== r.ns).map((n) => `<xs:import namespace="${n}"/>`).join('');
     const content = `<?xml version="1.0"?><xs:schema xmlns:xs="${NS.xsd}"${decl}${r.ns ? ` targetNamespace="${r.ns}"` : ''}>${imports}${element}</xs:schema>`;
     schemaFiles.set(r.name, { content, tns: r.ns, includedOnly: false });
     const doc = parseXml(content, r.name);

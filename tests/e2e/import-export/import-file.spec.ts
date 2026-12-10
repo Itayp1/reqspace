@@ -896,6 +896,11 @@ ${body}
         ['b.xsd', B_XSD('c.xsd').replace('<?xml version="1.0"?>', "<?xml version='1.0' encoding='ISO-8859-1' standalone='yes'?>")],
         ['c.xsd', C_XSD.replace('<?xml version="1.0"?>', '<?xml version="1.0" encoding="iso-8859-1"?>').replace('value="DONE"', 'value="GRÜN"')],
       ]), valid: ORDER('1', 'GRÜN'), bad: [ENUM] },
+      // WSDL-B1: rpc/literal whose part type lives in the soap:body namespace: the synthesized wrapper schema (same
+      // targetNamespace) xs:import-ed its own namespace, which libxml refuses, so the set never compiled.
+      { name: 'B1 rpc/literal part type in the soap:body namespace (urn:main)', files: at(B, [
+        ['main.wsdl', dwsdl({ style: 'rpc', bodyNs: 'urn:main', types: '<xs:schema targetNamespace="urn:main"><xs:simpleType name="Code"><xs:restriction base="xs:string"><xs:enumeration value="A"/></xs:restriction></xs:simpleType></xs:schema>', parts: '<wsdl:part name="code" type="tns:Code"/>' })],
+      ]), valid: '    <m:Submit xmlns:m="urn:main">\n      <code>A</code>\n    </m:Submit>', bad: [{ payload: '    <m:Submit xmlns:m="urn:main">\n      <code>B</code>\n    </m:Submit>', msg: /not an element of the set/, line: 5 }] },
     ];
     for (const v of variations) test(v.name, async () => { await check(v); });
 
