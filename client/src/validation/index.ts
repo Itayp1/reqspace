@@ -180,6 +180,14 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
   }
   // After an operation mismatch, an element the schema does not declare at all is that same error again.
   const mismatch = issues.some((i) => i.code === 'operation-mismatch');
-  if (!run.valid) issues.push(...parseLibxmlErrors(run.errors, soap.els, text).filter((i) => !(mismatch && /No matching global declaration available for the validation root/.test(i.message))));
+  const parsed = run.valid ? [] : parseLibxmlErrors(run.errors, soap.els, text);
+  const undeclared = parsed.some((i) => /No matching global declaration available for the validation root/.test(i.message));
+  if (undeclared && !mismatch) {
+    // The operation's own body element: no schema of the WSDL declares it (the import warned about it).
+    const p = soap.payload;
+    issues.push({ severity: 'info', code: 'not-validatable', message: `No schema of this WSDL declares ${p.ns ? `{${p.ns}}${p.local}` : p.local}, so the payload cannot be validated against the schema. The envelope was checked.` });
+    return done(issues);
+  }
+  issues.push(...parsed.filter((i) => !(mismatch && /No matching global declaration available for the validation root/.test(i.message))));
   return done(issues, { payloadChecked: true });
 }

@@ -384,6 +384,17 @@ test.describe('WSDL validate', () => {
     await expect(page.getByTestId('validation-panel')).toContainText('schema of this WSDL cannot be used');
   });
 
+  // WSDL-N11: a body element no schema of the WSDL declares was reported as a schema error ("No matching global declaration").
+  test('a body element that no schema declares is "payload not checked", not an error', async ({ page }) => {
+    const undeclared = WSDL.replace('<wsdl:part name="parameters" element="q:GetQuote"/>', '<wsdl:part name="parameters" element="q:Missing"/>');
+    await open(page, env('    <q:Missing/>'), 'GetQuote', [], [{ id: 'f0', name: 'q.wsdl', content: undeclared }]);
+    await page.getByTestId('body-validate-btn').click();
+    await expect(page.getByTestId('validation-summary')).toContainText('Envelope OK · payload not checked', { timeout: 30000 });
+    const first = issues(page).first();
+    await expect(first).toHaveAttribute('data-code', 'not-validatable');
+    await expect(first).toContainText('{urn:q}Missing');
+  });
+
   test('a body that is not well-formed stops at the XML check with its line', async ({ page }) => {
     await open(page, body(`      <q:symbol>ACME</q:symbl>\n${QTY}`));
     await page.getByTestId('body-validate-btn').click();
