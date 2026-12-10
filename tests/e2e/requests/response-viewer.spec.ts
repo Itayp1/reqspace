@@ -491,6 +491,15 @@ test('QA-55: dragging the splitter up makes the response pane taller', async ({ 
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('');
 });
 
+test('UI-HEBREW-EDITOR: the response editor lists the Hebrew font first', async ({ page }) => {
+  await scene(page);
+  await page.route('https://mock.test/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"name":"שלום"}', headers: { 'access-control-allow-origin': '*' } }));
+  await page.getByTestId('request-send-btn').click();
+  const lines = page.getByTestId('response-body-viewer').locator('.view-lines');
+  await expect(lines).toContainText('שלום');
+  expect(await lines.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/^"?ReqSpace Hebrew/);
+});
+
 test('[UI-F11] the response gets half the height, keeps a dragged height after reload, double-click resets', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await scene(page);

@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+/* Hebrew in the code editors: the mono font has no Hebrew, and the fallback it picked was small and faint. */
+@font-face {
+  font-family: "ReqSpace Hebrew";
+  src: local("Arial Hebrew"), local("ArialHebrew"), local("Arial"), local("Segoe UI");
+  unicode-range: U+0590-05FF, U+FB1D-FB4F;
+  size-adjust: 106%;
+}
+
 @custom-variant dark (&:where([class~="dark"], [class~="dark"] *));
 
 @theme static {

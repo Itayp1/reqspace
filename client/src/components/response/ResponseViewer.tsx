@@ -650,7 +650,6 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                   formatOnPaste: true,
                   scrollBeyondLastLine: false,
                   fontSize: 13,
-                  fontFamily: "'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
                 }}
               />
             )}
