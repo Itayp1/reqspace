@@ -246,6 +246,8 @@ export interface ResponseCheck {
   fatal: boolean;
   els: El[];
   payload?: PayloadSlice;
+  /** A Fault whose detail holds more declared fault elements: each is validated too. */
+  morePayloads?: PayloadSlice[];
   /** Set when the Body holds a soap:Fault: the declared fault its detail matched (null: none or no detail). */
   fault?: { name: string | null };
 }
@@ -293,15 +295,19 @@ export function checkSoapResponse(xml: string, op: ResponseOperationInfo, status
       detail = child(envNs, 'Detail');
     }
     if (status >= 200 && status < 300) issues.push({ severity: 'warning', code: 'fault', message: `A SOAP Fault came with HTTP ${status}: a server should answer a Fault with an error status (500)`, ...at(f), expected: '500', found: String(status) });
-    const d = detail === undefined ? undefined : kids(detail)[0];
-    if (d === undefined) return { issues, fatal: true, els, fault: { name: null } };
-    const declared = (op.faults ?? []).find((x) => x.element && x.element.ns === els[d].ns && x.element.local === els[d].local);
-    if (!declared) {
-      const names = (op.faults ?? []).map((x) => x.name).join(', ');
+    // Every child of detail: the declared fault elements are validated, the others are noted.
+    const dk = detail === undefined ? [] : kids(detail);
+    if (!dk.length) return { issues, fatal: true, els, fault: { name: null } };
+    const declaredOf = (d: number) => (op.faults ?? []).find((x) => x.element && x.element.ns === els[d].ns && x.element.local === els[d].local);
+    const hits = dk.filter((d) => declaredOf(d));
+    const names = (op.faults ?? []).map((x) => x.name).join(', ');
+    if (!hits.length) {
+      const d = dk[0];
       issues.push({ severity: 'warning', code: 'undeclared-fault', message: `Detail element ${qname(els[d].ns, els[d].local)} is not a declared fault of ${opName}, so the detail was not validated`, ...at(d), ...(names ? { expected: names } : {}), found: els[d].local });
       return { issues, fatal: true, els, fault: { name: null } };
     }
-    return { issues, fatal: false, els, payload: slice(d), fault: { name: declared.name } };
+    for (const d of dk) if (!hits.includes(d)) issues.push({ severity: 'info', code: 'undeclared-fault', message: `Detail element ${qname(els[d].ns, els[d].local)} is not a declared fault of ${opName}: not validated`, ...at(d), found: els[d].local });
+    return { issues, fatal: false, els, payload: slice(hits[0]), ...(hits.length > 1 ? { morePayloads: hits.slice(1).map(slice) } : {}), fault: { name: declaredOf(hits[0])!.name } };
   }
 
   if (status >= 500) issues.push({ severity: 'info', code: 'envelope', message: `HTTP ${status} without a SOAP Fault in the Body` });
@@ -523,8 +529,10 @@ export function unresolvedVarIssues(text: string, envName?: string): ValidationI
 export const formatXml = (xml: string) => {
   let formatted = '';
   let pad = 0;
-  const s = xml.replace(/(>)\s*(<)(\/*)/g, '$1\n$2$3');
-  s.split('\n').forEach(node => {
+  // An element with no content (or only blanks on one line) stays on one line: `<a></a>` is not `<a>\n</a>`.
+  const s = xml.replace(/<([A-Za-z_][\w:.-]*)(\s[^<>]*)?>([ \t]*)<\/\1\s*>/g, (m) => m.replace(/</g, '\u0001')).replace(/(>)\s*(<)(\/*)/g, '$1\n$2$3');
+  s.split('\n').forEach(hidden => {
+    const node = hidden.replace(/\u0001/g, '<');
     let indent = 0;
     if (node.match(/^\s*<\//)) {
       pad -= 2;
@@ -543,7 +551,8 @@ export const formatXml = (xml: string) => {
   return formatted.trim();
 };
 
-/** Elements, attributes and non-blank text of an XML document in order; null when it does not parse. */
+/** Elements, attributes and text of an XML document in order (blank text only in elements without child elements, where
+ *  it is the value); null when it does not parse. */
 export function xmlTextSignature(xml: string): string | null {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   if (doc.querySelector('parsererror')) return null;
@@ -554,7 +563,8 @@ export function xmlTextSignature(xml: string): string | null {
         const e = c as Element;
         out.push('<' + e.nodeName);
         for (const a of Array.from(e.attributes)) out.push('@' + a.name + '=' + a.value);
-        walk(c);
+        if (!e.firstElementChild) out.push('#' + (e.textContent ?? ''));
+        else walk(c);
         out.push('>');
       } else if ((c.nodeType === 3 || c.nodeType === 4) && (c.nodeValue ?? '').trim()) out.push('#' + c.nodeValue);
     }

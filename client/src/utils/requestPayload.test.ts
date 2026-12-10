@@ -56,6 +56,14 @@ describe('SOAP response check (RESP-VALIDATE)', () => {
     const und = checkSoapResponse(env('<s:Fault><faultcode>a</faultcode><faultstring>x</faultstring><detail><q:Nope/></detail></s:Fault>'), op, 500, 'text/xml');
     expect(und.issues[0]).toEqual(expect.objectContaining({ code: 'undeclared-fault', severity: 'warning' }));
   });
+  it('RV-2 every child of detail is looked at: a declared fault after another element is found, further declared ones are checked too', () => {
+    const two = { ...op, faults: [...op.faults, { name: 'OtherFault', element: { ns: 'urn:q', local: 'OtherFault' } }] };
+    const r = checkSoapResponse(env('<s:Fault><faultcode>s:Server</faultcode><faultstring>x</faultstring><detail><x:Trace xmlns:x="urn:x"/><q:QuoteFault/><q:OtherFault/></detail></s:Fault>'), two, 500, 'text/xml');
+    expect(r.fault).toEqual({ name: 'QuoteFault' });
+    expect(r.payload?.local).toBe('QuoteFault');
+    expect(r.morePayloads?.map((p) => p.local)).toEqual(['OtherFault']);
+    expect(r.issues).toEqual([expect.objectContaining({ severity: 'info', code: 'undeclared-fault' })]);
+  });
   it('one-way: an empty response is a note; an empty body for an output is an error; 500 without Fault is a note', () => {
     expect(checkSoapResponse('', { ...op, oneWay: true, outputElement: null }, 202, '').issues[0]).toEqual(expect.objectContaining({ severity: 'info', code: 'one-way' }));
     expect(checkSoapResponse('', op, 200, '').issues[0].severity).toBe('error');
@@ -67,6 +75,13 @@ describe('Pretty view lines (prettyKeepsText)', () => {
   it('is true when formatting only moved whitespace between tags', () => {
     const raw = '<a xmlns="urn:x"><b>1</b><c d="2">t</c></a>';
     expect(prettyKeepsText(raw, formatXml(raw))).toBe(true);
+  });
+  it('RV-1 an empty element stays one element in Pretty; blank content counts', () => {
+    const raw = '<a xmlns="urn:x"><b></b><c xsi:nil="true" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"></c><d>1</d></a>';
+    expect(formatXml(raw)).toContain('<b></b>');
+    expect(prettyKeepsText(raw, formatXml(raw))).toBe(true);
+    // A blank value inside a leaf element is text: Pretty must not be used when it changes.
+    expect(prettyKeepsText('<a><b> </b></a>', '<a>\n  <b>\n  </b>\n</a>')).toBe(false);
   });
   it('is false when formatting changed a text value (one spread over lines) or the XML does not parse', () => {
     const raw = '<a><b>line one\n      line two</b></a>';

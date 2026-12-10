@@ -78,7 +78,8 @@ export async function validateResponse(input: { body: string; status: number; co
   });
   const ct = input.contentType || '';
   const text0 = input.isBase64 ? '' : input.body ?? '';
-  const looksXml = /^\s*(<\?xml|<[A-Za-z_])/.test(text0);
+  // A comment or a DOCTYPE before the root (no XML declaration) is still XML.
+  const looksXml = /^\s*(<\?xml|<!--|<!DOCTYPE|<[A-Za-z_])/i.test(text0);
   if (input.isBase64 || /html/i.test(ct) || (text0.trim() && !looksXml)) {
     return done([{ severity: 'info', code: 'not-xml', message: `The response is ${ct.split(';')[0] || 'not XML'}, not a SOAP envelope. Validation runs on XML responses only.` }], { notChecked: true });
   }
@@ -116,17 +117,20 @@ export async function validateResponse(input: { body: string; status: number; co
     return done(issues, { ...extra, against });
   }
   const { runXsd } = await import('./xsdWorker');
-  const run = await runXsd({ root: (isFault ? undefined : op.outputRoot) ?? set.root, files: set.files }, 'payload.xml', buildXsdDocument(text, check.payload, check.els));
-  if (run.parseError) {
-    issues.push({ severity: 'error', code: 'not-well-formed', message: `The payload is not well-formed XML: ${run.parseError.message}`, line: run.parseError.line });
-    return done(issues, { ...extra, against });
-  }
-  if (run.schemaError) {
-    issues.push({ severity: 'warning', code: 'schema-unusable', message: `The schema could not be compiled, so the payload was not checked: ${run.schemaError.replace(/^[^:]*:\d+: (?:element \w+: )?Schemas parser error : /, '')}` });
-    return done(issues, { ...extra, against });
-  }
   const mismatch = issues.some((i) => i.code === 'operation-mismatch');
-  if (!run.valid) issues.push(...parseLibxmlErrors(run.errors, check.els, text).filter((i) => !(mismatch && /No matching global declaration available for the validation root/.test(i.message))));
+  // A Fault detail can hold more than one declared fault element: each is validated.
+  for (const payload of [check.payload, ...(check.morePayloads ?? [])]) {
+    const run = await runXsd({ root: (isFault ? undefined : op.outputRoot) ?? set.root, files: set.files }, 'payload.xml', buildXsdDocument(text, payload, check.els));
+    if (run.parseError) {
+      issues.push({ severity: 'error', code: 'not-well-formed', message: `The payload is not well-formed XML: ${run.parseError.message}`, line: run.parseError.line });
+      return done(issues, { ...extra, against });
+    }
+    if (run.schemaError) {
+      issues.push({ severity: 'warning', code: 'schema-unusable', message: `The schema could not be compiled, so the payload was not checked: ${run.schemaError.replace(/^[^:]*:\d+: (?:element \w+: )?Schemas parser error : /, '')}` });
+      return done(issues, { ...extra, against });
+    }
+    if (!run.valid) issues.push(...parseLibxmlErrors(run.errors, check.els, text).filter((i) => !(mismatch && /No matching global declaration available for the validation root/.test(i.message))));
+  }
   return done(issues, { ...extra, against, payloadChecked: true });
 }
 
