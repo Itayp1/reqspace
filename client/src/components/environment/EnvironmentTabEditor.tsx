@@ -281,9 +281,37 @@ export function EnvironmentTabEditor() {
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           {/* UX P3: a viewer's values look like inputs; say they are read-only. */}
           {!canWrite && <span data-testid="env-view-only" title="Your role in this workspace is viewer" className="text-xs text-text-muted px-1.5 py-0.5 rounded border border-border">View only</span>}
+          {canWrite && <button
+            data-testid="env-save-btn"
+            onClick={handleSave}
+            disabled={saving || !activeRequest?.isDirty}
+            className="flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 rounded hover:bg-primary-strong-hover transition text-sm font-medium disabled:bg-border disabled:text-text-muted disabled:cursor-not-allowed"
+          >
+            <Save className="w-4 h-4" aria-hidden="true" />
+            {saving ? 'Saving…' : 'Save'}
+          </button>}
+          {canWrite && <button
+            data-testid="env-persist-all-btn"
+            onClick={handlePersistAll}
+            disabled={!persistable}
+            title={persistable ? 'Copy every current value into its initial value' : 'Nothing to persist: every current value is empty or already equals its initial value.'}
+            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <ArrowLeftToLine className="w-4 h-4" aria-hidden="true" />
+            Persist all
+          </button>}
+          <button
+            data-testid="env-export-btn"
+            onClick={handleExport}
+            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5"
+            title="Export Environment JSON"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+            Export
+          </button>
           {/* The active environment is picked in the top bar only; a second select here duplicated it (UX-051). */}
           {!isGlobal && workspaces.length > 1 && (
-            <div className="flex items-center gap-2 border-r border-border pr-3">
+            <div className="flex items-center gap-2 sm:border-l sm:border-border sm:pl-3">
               <select
                 data-testid="env-copy-target"
                 value={targetWorkspaceId}
@@ -304,35 +332,6 @@ export function EnvironmentTabEditor() {
               </button>
             </div>
           )}
-
-          <button
-            data-testid="env-export-btn"
-            onClick={handleExport}
-            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5"
-            title="Export Environment JSON"
-          >
-            <Download className="w-4 h-4" aria-hidden="true" />
-            Export
-          </button>
-          {canWrite && <button
-            data-testid="env-persist-all-btn"
-            onClick={handlePersistAll}
-            disabled={!persistable}
-            title={persistable ? 'Copy every current value into its initial value' : 'Nothing to persist: every current value is empty or already equals its initial value.'}
-            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <ArrowLeftToLine className="w-4 h-4" aria-hidden="true" />
-            Persist all
-          </button>}
-          {canWrite && <button
-            data-testid="env-save-btn"
-            onClick={handleSave}
-            disabled={saving || !activeRequest?.isDirty}
-            className="flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 rounded hover:bg-primary-strong-hover transition text-sm font-medium disabled:bg-border disabled:text-text-muted disabled:cursor-not-allowed"
-          >
-            <Save className="w-4 h-4" aria-hidden="true" />
-            {saving ? 'Saving…' : 'Save'}
-          </button>}
         </div>
       </div>
 
