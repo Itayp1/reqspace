@@ -193,4 +193,31 @@ test.describe('Electron desktop app', () => {
       await idp.close();
     }
   });
+
+  test('[SEC-OFFLINE] only the offline window carries the launch secret, and requests to the app itself are refused', async () => {
+    // Offline desktop mode: the window loads the embedded server, whose port main.js fixes (3005).
+    const seen: Record<string, unknown> = {};
+    const server = createServer((req, res) => {
+      seen[req.url!] = req.headers['x-reqspace-offline'];
+      res.setHeader('content-type', 'text/html');
+      res.end('<h1>stub</h1>');
+    });
+    const free = await new Promise<boolean>((r) => { server.once('error', () => r(false)); server.listen(3005, () => r(true)); });
+    test.skip(!free, 'port 3005 is in use');
+    fs.writeFileSync(`${userData}/reqspace/config.json`, JSON.stringify({ mode: 'local', offline: true }));
+    const app = await launchDesktopApp(userData);
+    try {
+      const page = await app.firstWindow();
+      await expect(page.getByRole('heading', { name: 'stub' })).toBeVisible();
+      await page.evaluate(() => fetch('/api/from-window'));
+      expect(seen['/api/from-window']).toMatch(/^[0-9a-f]{64}$/);
+
+      const out: any = await page.evaluate(() => (window as any).electron.sendRequest({ url: 'http://127.0.0.1:3005/api/from-script' }));
+      expect(out.error).toMatch(/own server/);
+      expect(seen).not.toHaveProperty('/api/from-script');
+    } finally {
+      await app.close();
+      server.close();
+    }
+  });
 });

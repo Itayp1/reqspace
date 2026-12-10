@@ -16,6 +16,21 @@ for (const m of ['handle', 'on', 'once']) {
   });
 }
 let serverProcess;
+// Offline mode: the embedded server signs in only requests carrying this (server/src/middleware/auth.ts).
+// New on every launch, never written to disk; only the app's own window gets it attached.
+const OFFLINE_SECRET = require('crypto').randomBytes(32).toString('hex');
+// The embedded server's origin in local mode, else nothing.
+const localServerOrigin = () => ((readConfig() || {}).mode === 'local' ? appOrigin() : undefined);
+function attachOfflineSecret(session) {
+  session.webRequest.onBeforeSendHeaders({ urls: ['http://localhost:3005/*'] }, (details, callback) => {
+    const wc = mainWindow && mainWindow.webContents;
+    // Not for sub-frames: a previewed response must not act as the signed-in user.
+    if (wc && details.webContentsId === wc.id && (!details.frame || details.frame === wc.mainFrame) && localServerOrigin()) {
+      details.requestHeaders['X-Reqspace-Offline'] = OFFLINE_SECRET;
+    }
+    callback({ requestHeaders: details.requestHeaders });
+  });
+}
 
 // ── Single instance (T10.1) ──────────────────────────────────────────────────
 // A second launch would open a second window and, in local mode, a second server on the
@@ -185,6 +200,7 @@ function startLocalServer(onReady) {
       DB_STORAGE_PATH: sqliteDbPath,
       JWT_SECRET: keys.jwtSecret,
       CERT_ENCRYPTION_KEY: keys.certKey,
+      REQSPACE_OFFLINE_SECRET: OFFLINE_SECRET,
     },
   });
 
@@ -406,7 +422,7 @@ ipcMain.handle('reqspace:send-request', async (_e, payload, requestId) => {
   const controller = new AbortController();
   if (requestId) inflightRequests.set(requestId, controller);
   try {
-    const out = await nodeSendRequest(payload, { signal: controller.signal, maxBytes: MAX_RESPONSE_BYTES });
+    const out = await nodeSendRequest(payload, { signal: controller.signal, maxBytes: MAX_RESPONSE_BYTES, blockedOrigin: localServerOrigin() });
     if (out.oversized) {
       const id = `big-${Date.now()}-${nextOversized++}`;
       oversizedBodies.set(id, out.oversized);
@@ -461,6 +477,7 @@ ipcMain.handle('reqspace:conn-commit', wrap((id, m) => conns.commit(id, m)));
 ipcMain.handle('reqspace:kafka-list', wrap((cfg) => conns.kafkaList(cfg)));
 
 app.whenReady().then(() => {
+  attachOfflineSecret(require('electron').session.defaultSession);
   buildMenu(); createWindow();
   // Packaged builds only; downloads a new GitHub Release in the background and installs it on quit.
   if (app.isPackaged) require('electron-updater').autoUpdater.checkForUpdatesAndNotify().catch(() => {});

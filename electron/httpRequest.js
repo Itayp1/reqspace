@@ -41,6 +41,15 @@ function bypassProxy(noProxy, hostname) {
   });
 }
 
+/** True when `url` is the server at `origin`, under any loopback name (the URL parser already normalizes 127.1 and friends). */
+function isSameServer(url, origin) {
+  const a = new URL(url);
+  const b = new URL(origin);
+  const port = (u) => u.port || (u.protocol === 'https:' ? '443' : '80');
+  const host = (u) => (/^(([^.]+\.)*localhost\.?|127(\.\d+){3}|0\.0\.0\.0|\[::1?\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\])$/.test(u.hostname) ? 'loopback' : u.hostname);
+  return port(a) === port(b) && host(a) === host(b);
+}
+
 function basicAuth(proxy) {
   return 'Basic ' + Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password || '')}`).toString('base64');
 }
@@ -104,12 +113,14 @@ function decodeText(buf, contentType = '') {
  *            clientCertificates: [{hostname,cert,key,passphrase}], cert?: {cert,key,passphrase},
  *            localProxy?: {url,noProxy,authEnabled,username,password} }
  * opts.signal: AbortSignal
+ * opts.blockedOrigin: this server is never sent to, not even through a redirect
  * opts.maxBytes: past this the body is not buffered; resolves with body '' and oversized: { res, chunks, sizeKnown }
  * Resolves { status, statusText, headers, body, isBase64, responseTime, size } or throws.
  */
 async function sendRequest(payload, opts = {}, _redirects = 0) {
   const start = Date.now();
   const url = new URL(payload.url);
+  if (opts.blockedOrigin && isSameServer(url, opts.blockedOrigin)) throw new Error("Blocked: requests to the desktop app's own server are not allowed.");
   const isHttps = url.protocol === 'https:';
   const method = (payload.method || 'GET').toUpperCase();
   const headers = { ...(payload.headers || {}) };

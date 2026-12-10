@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import { setCookieToken, clearAuthCookie, SESSION_FLAG_COOKIE, authenticate } from '../middleware/auth';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
+import { UserRepository } from '../repositories/UserRepository';
 
 function mockRes() {
   const res = { cookie: jest.fn(), clearCookie: jest.fn() };
@@ -48,6 +49,35 @@ describe('session flag cookie', () => {
       expect(res.status).toHaveBeenCalledWith(403);
       expect(next).not.toHaveBeenCalled();
     } finally {
+      process.argv.splice(process.argv.indexOf('--offline'), 1);
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('offline mode signs in only a request that carries the secret of this desktop launch', async () => {
+    jest.spyOn(SystemConfigRepository, 'getConfig').mockResolvedValue(null as any);
+    const user = { _id: 'u1', status: 'active', tokenVersion: 0, isSuperAdmin: true };
+    jest.spyOn(UserRepository, 'findByEmail').mockResolvedValue(user as any);
+    process.env.JWT_SECRET ||= 'offline-test-secret-0123456789abcdef0123456789';
+    process.argv.push('--offline');
+    const run = async (headers: Record<string, string>) => {
+      const res = { status: jest.fn().mockReturnThis(), json: jest.fn(), cookie: jest.fn() };
+      const next = jest.fn();
+      await authenticate({ socket: { remoteAddress: '127.0.0.1' }, headers: { host: 'localhost:3005', ...headers }, cookies: {} } as any, res as any, next);
+      return { res, next };
+    };
+    try {
+      delete process.env.REQSPACE_OFFLINE_SECRET;
+      expect((await run({ 'x-reqspace-offline': '' })).res.status).toHaveBeenCalledWith(403); // no secret configured: closed
+      process.env.REQSPACE_OFFLINE_SECRET = 'launch-secret';
+      for (const headers of [{}, { 'x-reqspace-offline': 'launch-secreX' }] as Record<string, string>[]) {
+        const { res, next } = await run(headers);
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(next).not.toHaveBeenCalled();
+      }
+      expect((await run({ 'x-reqspace-offline': 'launch-secret' })).next).toHaveBeenCalled();
+    } finally {
+      delete process.env.REQSPACE_OFFLINE_SECRET;
       process.argv.splice(process.argv.indexOf('--offline'), 1);
       jest.restoreAllMocks();
     }

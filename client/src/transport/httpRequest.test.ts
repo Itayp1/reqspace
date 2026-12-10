@@ -158,3 +158,23 @@ describe('file bodies (FILE-ATTACH)', () => {
     expect(res.bytes.length).toBe(6 * 1024 * 1024);
   });
 });
+
+describe("the app's own server is refused (offline desktop)", () => {
+  const { sendRequest } = httpRequest;
+  const http = require('http');
+  const listen = (h: any) => new Promise<any>((resolve) => { const s = http.createServer(h); s.listen(0, '127.0.0.1', () => resolve(s)); });
+
+  it('refuses it under any loopback name, also as a redirect target', async () => {
+    let hits = 0;
+    const app = await listen((_q: any, res: any) => { hits++; res.end('secret'); });
+    const port = app.address().port;
+    const other = await listen((_q: any, res: any) => { res.writeHead(302, { location: `http://127.0.0.1:${port}/api` }); res.end(); });
+    const blockedOrigin = `http://localhost:${port}`;
+    try {
+      for (const url of [`http://localhost:${port}/api`, `http://127.0.0.1:${port}/api`, `http://127.1:${port}/api`, `http://app.localhost.:${port}/`, `http://127.0.0.1:${other.address().port}/`]) {
+        await expect(sendRequest({ url }, { blockedOrigin })).rejects.toThrow(/own server/);
+      }
+      expect(hits).toBe(0);
+    } finally { app.close(); other.close(); }
+  });
+});

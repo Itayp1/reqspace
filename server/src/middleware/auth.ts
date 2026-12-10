@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { timingSafeEqual } from 'crypto';
 import jwt from 'jsonwebtoken';
 import { UserRepository, IUserRecord } from '../repositories/UserRepository';
 import { SystemConfigRepository, getServerSettings } from '../repositories/SystemConfigRepository';
@@ -110,6 +111,17 @@ function isLocalHost(req: Request): boolean {
   return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
 }
 
+/**
+ * Loopback alone is not enough: any script or process on this machine is on loopback. The desktop app makes a
+ * random secret per launch, hands it to this server in the environment and adds it to its own window's requests.
+ * No secret configured = nobody gets in.
+ */
+function hasOfflineSecret(req: Request): boolean {
+  const expected = Buffer.from(process.env.REQSPACE_OFFLINE_SECRET || '');
+  const given = Buffer.from(String(req.headers?.['x-reqspace-offline'] || ''));
+  return expected.length > 0 && given.length === expected.length && timingSafeEqual(given, expected);
+}
+
 const OFFLINE_EMAIL = 'local@reqspace.local';
 
 async function getOrCreateOfflineUser() {
@@ -161,8 +173,8 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
 
     // ── Offline mode: sign in the local user automatically ─────────────────
     if (isOfflineMode()) {
-      if (!isLoopbackPeer(req) || !isLocalHost(req)) {
-        return res.status(403).json({ message: 'Offline mode is only available from this machine' });
+      if (!isLoopbackPeer(req) || !isLocalHost(req) || !hasOfflineSecret(req)) {
+        return res.status(403).json({ message: 'Offline mode is only available from the desktop app on this machine' });
       }
       const user = await getOrCreateOfflineUser();
       if (user.status !== 'active') return res.status(403).json({ message: 'Account suspended' });
