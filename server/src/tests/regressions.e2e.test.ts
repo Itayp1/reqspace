@@ -433,4 +433,714 @@ describe('misc', () => {
     const withUser = r.data.logs.find((l: Json) => typeof l.userId === 'object');
     expect(withUser.userId.name).toBeTruthy();
   });
+});import { v4 as uuidv4 } from 'uuid';
+
+describe("regressions.e2e", () => {
+
+});
+
+describe("sec1.e2e", () => {
+const port = process.env.TEST_PORT || process.env.PORT || 3005;
+const BASE_URL = `http://127.0.0.1:${port}`;
+
+describe('SEC-1: Created users are not superadmins; no password sign-up', () => {
+  let cookie: string;
+  const testEmail = `bob.${uuidv4()}@example.com`;
+
+  beforeAll(async () => {
+    let healthy = false;
+    for (let i = 0; i < 30; i++) {
+      try {
+        const res = await fetch(`${BASE_URL}/api/health`);
+        if (res.status === 200) { healthy = true; break; }
+      } catch {}
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    if (!healthy) throw new Error('Server not healthy');
+  }, 35000);
+
+  it('has no password sign-up route', async () => {
+    const res = await fetch(`${BASE_URL}/api/auth/register`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Bob Outsider', email: `closed.${uuidv4()}@example.com`, password: 'Password123!' }),
+    });
+    expect([401, 404]).toContain(res.status); // never 201: the route is gone
+  });
+
+  it('a user created by an admin is not a superadmin and cannot reach admin routes', async () => {
+    const login = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin', password: 'admin123456' }),
+    });
+    const adminCookie = login.headers.get('set-cookie')?.split(';')[0] || '';
+    const created = await fetch(`${BASE_URL}/api/admin/users`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ name: 'Bob Outsider', email: testEmail, password: 'Password123!' }),
+    });
+    expect(created.status).toBe(201);
+    expect(((await created.json()) as any).isSuperAdmin).toBe(false);
+
+    const bob = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: testEmail, password: 'Password123!' }),
+    });
+    expect(bob.status).toBe(200);
+    cookie = bob.headers.get('set-cookie')?.split(';')[0] || '';
+    const adminRes = await fetch(`${BASE_URL}/api/admin/users`, { headers: { Cookie: cookie } });
+    expect(adminRes.status).toBe(403);
+  });
+});
+});
+
+describe("sec11.e2e", () => {
+const port = process.env.TEST_PORT || process.env.PORT || 3005;
+const BASE_URL = `http://127.0.0.1:${port}`;
+
+describe('SEC-11: OAuth state / CSRF', () => {
+  it('GET /api/auth/state should set oauth_state cookie and return state', async () => {
+    const res = await fetch(`${BASE_URL}/api/auth/state`);
+    expect(res.status).toBe(200);
+    const data = await res.json() as any;
+    expect(typeof data.state).toBe('string');
+    expect(data.state).toHaveLength(64);
+
+    const cookies = res.headers.get('set-cookie') || '';
+    expect(cookies).toContain('oauth_state_');
+    expect(cookies).toContain('HttpOnly');
+    expect(cookies).toContain('SameSite=Lax');
+  });
+
+  it('POST /api/auth/google should reject missing state', async () => {
+    const res = await fetch(`${BASE_URL}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'dummycode', redirectUri: 'http://localhost:5173/auth/google/callback' })
+    });
+    expect(res.status).toBe(400); // Because state is required by Zod schema
+  });
+
+  it('POST /api/auth/google should reject invalid state', async () => {
+    // Generate valid payload but no cookie
+    const res = await fetch(`${BASE_URL}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'dummycode', redirectUri: 'http://localhost:5173/auth/google/callback', state: '0'.repeat(64) })
+    });
+    // Will fail OAuth state validation
+    expect(res.status).toBe(403);
+    const data = await res.json() as any;
+    expect(data.message).toBe('Invalid or expired OAuth state');
+  });
+});
+});
+
+describe("sec9.e2e", () => {
+// Using native Node fetch
+const port = process.env.TEST_PORT || process.env.PORT || 3005;
+const BASE_URL = `http://127.0.0.1:${port}`;
+
+describe('E2E SEC-9', () => {
+  let cookie = '';
+  let workspaceId = '';
+  let collectionId = '';
+
+  beforeAll(async () => {
+    let healthy = false;
+    for (let i = 0; i < 30; i++) {
+      try {
+        const res = await fetch(`${BASE_URL}/api/health`);
+        if (res.status === 200) { healthy = true; break; }
+      } catch {}
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    if (!healthy) throw new Error('Server not healthy');
+
+    const loginRes = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin', password: 'admin123456' })
+    });
+    cookie = loginRes.headers.get('set-cookie')?.split(';')[0] || '';
+    
+    // Own workspace, not a shared one — other e2e files run against the same
+    // admin/DB and a shared "first workspace" collides across test files.
+    const createWs = await fetch(`${BASE_URL}/api/workspaces`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ name: `SEC-9 Test Workspace ${Date.now()}` })
+    });
+    const ws = await createWs.json() as any;
+    workspaceId = ws.id || ws._id;
+
+    const colRes = await fetch(`${BASE_URL}/api/workspaces/${workspaceId}/collections`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ name: 'SEC9 Collection' })
+    });
+    const col = await colRes.json() as any;
+    collectionId = col.id || col._id;
+  });
+
+  it('rejects unknown fields like foreign workspaceId', async () => {
+    const res = await fetch(`${BASE_URL}/api/collections/${collectionId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ name: 'x', workspaceId: '<other>' })
+    });
+    expect(res.status).toBe(400);
+    const data = await res.json() as any;
+    expect(data.message).toBe('Invalid request body');
+    expect(data.issues[0].code).toBe('unrecognized_keys');
+  });
+});
+});
+
+describe("fix1.e2e", () => {
+const port = process.env.TEST_PORT || process.env.PORT || 3005;
+const BASE_URL = `http://127.0.0.1:${port}`;
+
+describe('FIX-1: Admin workspace export/import', () => {
+  let cookie = '';
+  let workspaceId = '';
+
+  beforeAll(async () => {
+    let healthy = false;
+    for (let i = 0; i < 30; i++) {
+      try {
+        const res = await fetch(`${BASE_URL}/api/health`);
+        if (res.status === 200) { healthy = true; break; }
+      } catch {}
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    if (!healthy) throw new Error('Server not healthy');
+
+    const loginRes = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin', password: 'admin123456' })
+    });
+    cookie = loginRes.headers.get('set-cookie')?.split(';')[0] || '';
+    
+    // Own workspace, not a shared one — other e2e files run against the same
+    // admin/DB and a shared "first workspace" collides across test files.
+    const createWs = await fetch(`${BASE_URL}/api/workspaces`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ name: `FIX-1 Test Workspace ${Date.now()}` })
+    });
+    const ws = await createWs.json() as any;
+    workspaceId = ws.id || ws._id;
+  });
+
+  it('exports workspace, imports to fresh workspace, and rejects dangling parentFolderId', async () => {
+    // 1. Create a fresh workspace for import
+    const newWsRes = await fetch(`${BASE_URL}/api/workspaces`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ name: 'Import Target', description: 'desc' })
+    });
+    expect(newWsRes.status).toBe(201);
+    const newWs = await newWsRes.json() as any;
+    const targetWorkspaceId = newWs.id || newWs._id || newWs.workspace?.id;
+
+    // Create a collection so the workspace isn't empty
+    const colRes = await fetch(`${BASE_URL}/api/workspaces/${workspaceId}/collections`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ name: 'Export Test Col' })
+    });
+    expect(colRes.status).toBe(201);
+
+    // 2. Export original workspace
+    const exportRes = await fetch(`${BASE_URL}/api/admin/export/${workspaceId}`, { headers: { cookie } });
+    expect(exportRes.status).toBe(200);
+    const dump = await exportRes.json() as any;
+
+    // Add a dangling folder
+    const brokenDump = JSON.parse(JSON.stringify(dump));
+    brokenDump.folders = brokenDump.folders || [];
+    brokenDump.folders.push({
+      id: 'dummy',
+      name: 'broken',
+      collectionId: dump.collections[0].id,
+      parentFolderId: 'dangling-123'
+    });
+
+    // 3. Import broken dump should fail with transaction rollback
+    const importRes = await fetch(`${BASE_URL}/api/admin/import/${targetWorkspaceId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify(brokenDump)
+    });
+    expect(importRes.status).toBe(400);
+
+    // 4. Verify target workspace is empty (transaction rolled back)
+    const verifyExport = await fetch(`${BASE_URL}/api/admin/export/${targetWorkspaceId}`, { headers: { cookie } });
+    const verifyDump = await verifyExport.json() as any;
+    expect(verifyDump.folders?.length || 0).toBe(0);
+
+    // 5. Import valid dump
+    const importValidRes = await fetch(`${BASE_URL}/api/admin/import/${targetWorkspaceId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify(dump)
+    });
+    const resText = await importValidRes.text();
+    console.log('VALID IMPORT RES:', resText);
+    expect(importValidRes.status).toBe(200);
+
+    // 6. Verify target workspace has identical contents
+    const finalExport = await fetch(`${BASE_URL}/api/admin/export/${targetWorkspaceId}`, { headers: { cookie } });
+    const finalDump = await finalExport.json() as any;
+    
+    expect(finalDump.collections.length).toBe(dump.collections.length);
+    expect(finalDump.folders.length).toBe(dump.folders.length);
+    expect(finalDump.requests.length).toBe(dump.requests.length);
+    expect(finalDump.environments.length).toBe(dump.environments.length);
+  });
+});
+});
+
+describe("feat10.e2e", () => {
+const port = process.env.TEST_PORT || process.env.PORT || 3005;
+const BASE_URL = `http://127.0.0.1:${port}`;
+
+describe('FEAT-10: Server-side collection export/import', () => {
+  let cookie = '';
+  let workspaceId = '';
+  let collectionId = '';
+  let requestId = '';
+
+  beforeAll(async () => {
+    let healthy = false;
+    for (let i = 0; i < 30; i++) {
+      try {
+        const res = await fetch(`${BASE_URL}/api/health`);
+        if (res.status === 200) { healthy = true; break; }
+      } catch {}
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    if (!healthy) throw new Error('Server not healthy');
+
+    const loginRes = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin', password: 'admin123456' })
+    });
+    cookie = loginRes.headers.get('set-cookie')?.split(';')[0] || '';
+    
+    // Own workspace, not a shared one — other e2e files run against the same
+    // admin/DB and a shared "first workspace" collides across test files.
+    const createWs = await fetch(`${BASE_URL}/api/workspaces`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ name: `FEAT-10 Test Workspace ${Date.now()}` })
+    });
+    const ws = await createWs.json() as any;
+    workspaceId = ws.id || ws._id;
+
+    // Create a collection
+    const colRes = await fetch(`${BASE_URL}/api/workspaces/${workspaceId}/collections`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ name: 'FEAT-10 Collection', variables: [{ key: 'var1', value: 'val1' }] })
+    });
+    const col = await colRes.json() as any;
+    collectionId = col._id || col.id;
+
+    // Create a request with bearer token
+    const reqRes = await fetch(`${BASE_URL}/api/collections/${collectionId}/requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({
+        name: 'FEAT-10 Request',
+        method: 'GET',
+        url: 'https://example.com',
+        auth: { type: 'bearer', bearer: { token: 'secret-token-123' } },
+        headers: [],
+        body: { mode: 'none' },
+        params: []
+      })
+    });
+    const req = await reqRes.json() as any;
+    console.log('CREATE REQ:', req);
+    requestId = req._id || req.id;
+  });
+
+  it('exports collection without secrets by default', async () => {
+    const res = await fetch(`${BASE_URL}/api/collections/${collectionId}/export`, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    const data = await res.json() as any;
+    
+    expect(data.info.name).toBe('FEAT-10 Collection');
+    expect(data.variable.length).toBe(1);
+    expect(data.variable[0].key).toBe('var1');
+    
+    const req = data.item[0];
+    console.log(JSON.stringify(data, null, 2));
+    expect(req.name).toBe('FEAT-10 Request');
+    expect(req.request.auth.type).toBe('bearer');
+    const token = req.request.auth.bearer.find((x: any) => x.key === 'token');
+    expect(token.value).toBe('STRIPPED');
+  });
+
+  it('exports collection with secrets when includeSecrets=true', async () => {
+    const res = await fetch(`${BASE_URL}/api/collections/${collectionId}/export?includeSecrets=true`, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    const data = await res.json() as any;
+    
+    const req = data.item[0];
+    const token = req.request.auth.bearer.find((x: any) => x.key === 'token');
+    expect(token.value).toBe('secret-token-123');
+  });
+
+  it('imports collection and preserves the tree', async () => {
+    // 1. Export the collection
+    const exportRes = await fetch(`${BASE_URL}/api/collections/${collectionId}/export?includeSecrets=true`, { headers: { cookie } });
+    const data = await exportRes.json();
+
+    // 2. Create new workspace
+    const newWsRes = await fetch(`${BASE_URL}/api/workspaces`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ name: 'Import Target FEAT-10', description: 'desc' })
+    });
+    const newWs = await newWsRes.json() as any;
+    const targetWorkspaceId = newWs.id || newWs._id || newWs.workspace?.id;
+
+    // 3. Import collection
+    const importRes = await fetch(`${BASE_URL}/api/collections/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ workspaceId: targetWorkspaceId, collection: data })
+    });
+    expect(importRes.status).toBe(200);
+    const importData = await importRes.json() as any;
+    const newCollectionId = importData.collectionId;
+    expect(newCollectionId).toBeDefined();
+
+    // 4. Export the new collection and verify
+    const verifyExport = await fetch(`${BASE_URL}/api/collections/${newCollectionId}/export?includeSecrets=true`, { headers: { cookie } });
+    const verifyData = await verifyExport.json() as any;
+
+    expect(verifyData.info.name).toBe('FEAT-10 Collection');
+    expect(verifyData.variable.length).toBe(1);
+    expect(verifyData.item.length).toBe(1);
+    
+    const req = verifyData.item[0];
+    expect(req.name).toBe('FEAT-10 Request');
+    expect(req.request.auth.type).toBe('bearer');
+    const token = req.request.auth.bearer.find((x: any) => x.key === 'token');
+    expect(token.value).toBe('secret-token-123');
+  });
+});
+});
+
+describe("share.e2e", () => {
+// Using native Node fetch
+const port = process.env.TEST_PORT || process.env.PORT || 3005;
+const BASE_URL = `http://127.0.0.1:${port}`;
+
+describe('E2E Share - SEC-0.6', () => {
+  let cookie = '';
+  let collectionId = '';
+  let workspaceId = '';
+
+  beforeAll(async () => {
+    // Wait for health
+    let healthy = false;
+    for (let i = 0; i < 30; i++) {
+      try {
+        const res = await fetch(`${BASE_URL}/api/health`);
+        if (res.status === 200) {
+          healthy = true;
+          break;
+        }
+      } catch {}
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    if (!healthy) throw new Error('Server not healthy');
+
+    // Login as admin
+    const loginRes = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin', password: 'admin123456' })
+    });
+    cookie = loginRes.headers.get('set-cookie')?.split(';')[0] || '';
+    
+    // Get personal workspace
+    const meRes = await fetch(`${BASE_URL}/api/auth/me`, { headers: { cookie } });
+    const me = await meRes.json() as any;
+    
+    // Own workspace, not a shared one — other e2e files run against the same
+    // admin/DB and a shared "first workspace" collides across test files.
+    const createWs = await fetch(`${BASE_URL}/api/workspaces`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ name: `Share Test Workspace ${Date.now()}` })
+    });
+    const ws = await createWs.json() as any;
+    workspaceId = ws.id || ws._id;
+
+    // Create a collection
+    const colRes = await fetch(`${BASE_URL}/api/workspaces/${workspaceId}/collections`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ name: 'Share Test Col' })
+    });
+    if (colRes.status !== 201) throw new Error(await colRes.text());
+    const col = await colRes.json() as any;
+    collectionId = col.id || col._id;
+
+    // Create a request with secrets and scripts
+    const reqRes = await fetch(`${BASE_URL}/api/collections/${collectionId}/requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({
+        name: 'Secret Req',
+        method: 'GET',
+        url: 'https://api.example.com',
+        auth: { type: 'bearer', bearer: { token: 'SUPER_SECRET_TOKEN' } },
+        headers: [{ key: 'Authorization', value: 'Bearer XYZ', enabled: true }],
+        testScript: 'console.log("secret script");',
+        preRequestScript: 'console.log("pre script");'
+      })
+    });
+    if (reqRes.status !== 201) throw new Error(await reqRes.text());
+  }, 35000);
+
+  it('should strip sensitive fields from public share link', async () => {
+    // 1. Create a share link
+    const shareRes = await fetch(`${BASE_URL}/api/share/collection/${collectionId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ expiresInDays: 7, accessCode: { enabled: false } })
+    });
+    expect(shareRes.status).toBe(200);
+    const shareData = await shareRes.json() as any;
+    expect(shareData.shortId).toBeTruthy();
+
+    // 2. Fetch it anonymously
+    const getRes = await fetch(`${BASE_URL}/api/share/${shareData.shortId}`);
+    expect(getRes.status).toBe(200);
+    const getData = await getRes.json() as any;
+
+    expect(getData.requests.length).toBe(1);
+    const req = getData.requests[0];
+    
+    // Auth should be stripped to type only
+    expect(req.auth.type).toBe('bearer');
+    expect(req.auth.token).toBeUndefined();
+
+    // Scripts should be entirely omitted
+    expect(req.testScript).toBeUndefined();
+    expect(req.preRequestScript).toBeUndefined();
+
+    // Sensitive headers should be filtered out
+    expect(req.headers.length).toBe(0);
+  });
+
+  it('groups requests by folder without exposing folder ids, auth or scripts (UX-023)', async () => {
+    const post = (path: string, body: any) => fetch(`${BASE_URL}/api${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body),
+    }).then(r => r.json() as any);
+    const parent = await post(`/collections/${collectionId}/folders`, { name: 'Users', preRequestScript: 'secret()' });
+    const child = await post(`/collections/${collectionId}/folders`, { name: 'Admin', parentFolderId: parent._id || parent.id });
+    await post(`/collections/${collectionId}/requests`, { name: 'List admins', method: 'GET', url: 'https://api.example.com/admins', folderId: child._id || child.id });
+
+    const shareData = await post(`/share/collection/${collectionId}`, { expiresInDays: 7, accessCode: { enabled: false } });
+    const getData = await fetch(`${BASE_URL}/api/share/${shareData.shortId}`).then(r => r.json()) as any;
+
+    const users = getData.folders.find((f: any) => f.name === 'Users');
+    const admin = getData.folders.find((f: any) => f.name === 'Admin');
+    expect(users.parent).toBeNull();
+    expect(admin.parent).toBe(users.key);
+    expect(Object.keys(users).sort()).toEqual(['key', 'name', 'order', 'parent']);
+    expect(JSON.stringify(getData)).not.toContain(String(parent._id || parent.id));
+    expect(getData.requests.find((r: any) => r.name === 'List admins').folder).toBe(admin.key);
+    expect(getData.requests.find((r: any) => r.name === 'Secret Req').folder).toBeNull();
+  });
+
+  it('should allow creator to revoke link', async () => {
+    // 1. Create a share link
+    const shareRes = await fetch(`${BASE_URL}/api/share/collection/${collectionId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ expiresInDays: 7 })
+    });
+    const shareData = await shareRes.json() as any;
+
+    // 2. Revoke it
+    const delRes = await fetch(`${BASE_URL}/api/share/${shareData.shortId}`, {
+      method: 'DELETE',
+      headers: { cookie }
+    });
+    expect(delRes.status).toBe(200);
+
+    // 3. Fetch it should 404
+    const getRes = await fetch(`${BASE_URL}/api/share/${shareData.shortId}`);
+    expect(getRes.status).toBe(404);
+  });
+
+  it('guards a link with an access code: 3 wrong codes lock it, the creator unlocks it, a new code voids the old one', async () => {
+    const mk = async (body: any) => (await (await fetch(`${BASE_URL}/api/share/collection/${collectionId}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ expiresInDays: 1, ...body }),
+    })).json()) as any;
+    const unlock = (shortId: string, code: string) => fetch(`${BASE_URL}/api/share/${shortId}/unlock`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+    });
+    const reset = (shortId: string, data: any) => fetch(`${BASE_URL}/api/share/${shortId}/reset`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(data),
+    });
+
+    const created = await mk({});
+    expect(created.accessCode).toMatch(/^\d{6}$/);
+    expect(created.url).not.toContain(created.accessCode);
+    const id = created.shortId;
+
+    const gate = await (await fetch(`${BASE_URL}/api/share/${id}`)).json() as any;
+    expect(gate).toEqual({ requiresCode: true, locked: false, attemptsLeft: 3, attemptsUsed: 0, maxAttempts: 3 });
+
+    const w1 = await unlock(id, '000000x');
+    expect(w1.status).toBe(401);
+    expect(await w1.json()).toMatchObject({ attemptsUsed: 1, maxAttempts: 3, locked: false });
+    expect((await unlock(id, 'nope1')).status).toBe(401);
+    const w3 = await unlock(id, 'nope2');
+    expect(w3.status).toBe(423);
+    expect(await w3.json()).toMatchObject({ locked: true, attemptsUsed: 3 });
+    // Locked for everyone, the right code included.
+    expect((await unlock(id, created.accessCode)).status).toBe(423);
+
+    // Creator unlocks: the right code now works and returns a token that opens the page.
+    expect((await reset(id, { action: 'unlock' })).status).toBe(200);
+    const ok = await (await unlock(id, created.accessCode)).json() as any;
+    expect(ok.token).toBeTruthy();
+    const open = await (await fetch(`${BASE_URL}/api/share/${id}`, { headers: { 'x-share-token': ok.token } })).json() as any;
+    expect(open.collection).toBeTruthy();
+    expect((await fetch(`${BASE_URL}/api/share/${id}`, { headers: { 'x-share-token': ok.token + 'x' } }).then(r => r.json()) as any).requiresCode).toBe(true);
+
+    // New code: the old code and the old token stop working.
+    const fresh = await (await reset(id, { action: 'new-code' })).json() as any;
+    expect(fresh.accessCode).toMatch(/^\d{6}$/);
+    expect((await fetch(`${BASE_URL}/api/share/${id}`, { headers: { 'x-share-token': ok.token } }).then(r => r.json()) as any).requiresCode).toBe(true);
+    if (fresh.accessCode !== created.accessCode) expect((await unlock(id, created.accessCode)).status).toBe(401);
+    expect((await unlock(id, fresh.accessCode)).status).toBe(200);
+
+    // Own code, and no code at all.
+    const own = await mk({ accessCode: { code: 'abc-1234' } });
+    expect(own.accessCode).toBe('abc-1234');
+    expect((await unlock(own.shortId, 'abc-1234')).status).toBe(200);
+    expect((await fetch(`${BASE_URL}/api/share/collection/${collectionId}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ expiresInDays: 1, accessCode: { code: 'abc' } }),
+    })).status).toBe(400);
+    const open2 = await mk({ accessCode: { enabled: false } });
+    expect(open2.accessCode).toBeNull();
+    expect((await (await fetch(`${BASE_URL}/api/share/${open2.shortId}`)).json() as any).collection).toBeTruthy();
+  });
+
+  it('a correct code resets the wrong-attempt count; the public view returns the note and who shared it unless hidden', async () => {
+    const mk = async (body: any) => (await (await fetch(`${BASE_URL}/api/share/collection/${collectionId}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ expiresInDays: 1, ...body }),
+    })).json()) as any;
+    const unlock = (shortId: string, code: string) => fetch(`${BASE_URL}/api/share/${shortId}/unlock`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+    });
+    const l = await mk({ label: 'Signup flow for Acme' });
+    expect((await unlock(l.shortId, 'wrong1')).status).toBe(401);
+    expect((await unlock(l.shortId, 'wrong2')).status).toBe(401);
+    expect((await unlock(l.shortId, l.accessCode)).status).toBe(200);
+    // Two typos, then a right code: the next fresh visitor sees a clean slate and gets 3 tries again.
+    expect(await (await fetch(`${BASE_URL}/api/share/${l.shortId}`)).json()).toEqual({ requiresCode: true, locked: false, attemptsLeft: 3, attemptsUsed: 0, maxAttempts: 3 });
+    expect((await unlock(l.shortId, 'wrong3')).status).toBe(401);
+    expect((await unlock(l.shortId, 'wrong4')).status).toBe(401);
+    expect((await unlock(l.shortId, 'wrong5')).status).toBe(423);
+
+    const open = await mk({ label: 'Signup flow for Acme', accessCode: { enabled: false } });
+    const seen = await (await fetch(`${BASE_URL}/api/share/${open.shortId}`)).json() as any;
+    expect(seen.note).toBe('Signup flow for Acme');
+    expect(typeof seen.sharedBy).toBe('string');
+    const hidden = await mk({ showName: false, accessCode: { enabled: false } });
+    const seen2 = await (await fetch(`${BASE_URL}/api/share/${hidden.shortId}`)).json() as any;
+    expect(seen2.sharedBy).toBeNull();
+    expect(seen2.note).toBeNull();
+  });
+
+  it('gives each request a stable key that is not its id and differs per link (SHARE-EDIT)', async () => {
+    const post = (path: string, body: any) => fetch(`${BASE_URL}/api${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body),
+    }).then(r => r.json() as any);
+    const a = await post(`/share/collection/${collectionId}`, { expiresInDays: 7, accessCode: { enabled: false } });
+    const b = await post(`/share/collection/${collectionId}`, { expiresInDays: 7, accessCode: { enabled: false } });
+    const get = (id: string) => fetch(`${BASE_URL}/api/share/${id}`).then(r => r.json()) as Promise<any>;
+    const a1 = await get(a.shortId), a2 = await get(a.shortId), b1 = await get(b.shortId);
+    const keys = a1.requests.map((r: any) => r.key);
+    expect(keys.every((k: unknown) => typeof k === 'string' && (k as string).length === 12)).toBe(true);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(a2.requests.map((r: any) => r.key)).toEqual(keys); // stable
+    expect(b1.requests.map((r: any) => r.key)).not.toEqual(keys); // differs per link
+    const ids = (await fetch(`${BASE_URL}/api/collections/${collectionId}/requests`, { headers: { cookie } }).then(r => r.json()) as any[]).map(r => String(r._id || r.id));
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids) expect(JSON.stringify(a1)).not.toContain(id);
+  });
+
+  it('lists the variable names the requests of a collection use, for the creator summary', async () => {
+    const res = await fetch(`${BASE_URL}/api/share/collection/${collectionId}/used-variables`, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    expect(Array.isArray(await res.json())).toBe(true);
+    expect((await fetch(`${BASE_URL}/api/share/collection/${collectionId}/used-variables`)).status).toBe(401);
+  });
+});
+});
+
+describe("sec10.e2e", () => {
+const port = process.env.TEST_PORT || process.env.PORT || 3005;
+const BASE_URL = `http://127.0.0.1:${port}`;
+
+// These counts match the server's real ceilings (mutationMax 300, readMax 2000, the
+// Settings defaults). Each test sends a distinct X-Forwarded-For, so
+// the burst stays in its own bucket and does not throttle the rest of the suite.
+describe('SEC-10: Rate limiting', () => {
+  it('should rate limit POST requests after 300 attempts', async () => {
+    // Generate a unique dummy workspace payload so we don't conflict
+    const payload = JSON.stringify({ name: 'RateLimit Test', description: 'test' });
+    
+    let hit429 = false;
+    for (let i = 0; i < 350; i++) {
+      const res = await fetch(`${BASE_URL}/api/workspaces`, {
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json',
+          'x-forwarded-for': '10.0.0.99' 
+        },
+        body: payload
+      });
+      // Note: we might get 401 Unauthorized here because we aren't logged in,
+      // but the limiter runs BEFORE auth, so we should STILL hit 429 eventually.
+      if (res.status === 429) {
+        hit429 = true;
+        break;
+      }
+    }
+    
+    expect(hit429).toBe(true);
+  }, 20000);
+
+  it('should rate limit GET requests after 2000 attempts (high ceiling, reads included)', async () => {
+    let hit429 = false;
+    const batchSize = 100;
+    for (let batch = 0; batch < 21 && !hit429; batch++) {
+      const results = await Promise.all(
+        Array.from({ length: batchSize }, () =>
+          fetch(`${BASE_URL}/api/auth/config`, {
+            headers: { 'x-forwarded-for': '10.0.0.100' },
+          })
+        )
+      );
+      if (results.some((res) => res.status === 429)) hit429 = true;
+    }
+
+    expect(hit429).toBe(true);
+  }, 30000);
+});
 });
