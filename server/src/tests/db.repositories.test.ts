@@ -567,6 +567,18 @@ describe('WSDL output, faults and sample responses', () => {
     expect(Object.entries(set.operations).find(([k]) => k.endsWith('#Ping'))![1].oneWay).toBe(true);
   });
 
+  it('SM-2 output soap:body parts="" is an empty Body, and an output SwA mime:content part is not in the Body', async () => {
+    const at = (text: string) => buildWsdlImport([{ id: 'f0', name: 'q.wsdl', content: text }], 'f0').then((p) => Object.entries(p.validation.operations).find(([k]) => k.endsWith('#GetQuote'))![1]);
+    const OUT = '<wsdl:output><soap:body use="literal"/></wsdl:output>';
+    expect(wsdl()).toContain(OUT);
+    expect((await at(wsdl().replace(OUT, '<wsdl:output><soap:body use="literal" parts=""/></wsdl:output>'))).outputBodyParts).toBe(0);
+    const swa = wsdl().replace('<wsdl:part name="parameters" element="q:GetQuoteResponse"/>', '<wsdl:part name="parameters" element="q:GetQuoteResponse"/><wsdl:part name="file" type="xs:base64Binary"/>')
+      .replace(OUT, '<wsdl:output><mime:multipartRelated xmlns:mime="http://schemas.xmlsoap.org/wsdl/mime/"><mime:part><soap:body use="literal"/></mime:part><mime:part><mime:content part="file" type="application/octet-stream"/></mime:part></mime:multipartRelated></wsdl:output>');
+    const op = await at(swa);
+    expect(op.outputBodyParts).toBe(1);
+    expect(op.outputElement).toEqual({ ns: 'urn:q', local: 'GetQuoteResponse' });
+  });
+
   it('builds an output sample with type-valid values, and SOAP 1.1 / 1.2 faults with status 500', async () => {
     const plan = await buildWsdlImport([{ id: 'f0', name: 'q.wsdl', content: wsdl() }], 'f0');
     const key = Object.keys(plan.validation.operations).find((k) => k.endsWith('#GetQuote'))!;

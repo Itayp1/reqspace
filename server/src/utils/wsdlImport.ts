@@ -871,13 +871,15 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         const outMsgEl = ptOp && kid(ptOp, NS.wsdl, 'output');
         const bout = kid(bop, NS.wsdl, 'output');
         const sbodyOut = bout && (kid(bout, sns, 'body') ?? allDescendants(bout, sns, 'body')[0]);
-        const outBody = sbodyOut ? bodyNs(sbodyOut) : { use: 'literal', namespace: '', parts: '' };
+        const outBody = sbodyOut ? bodyNs(sbodyOut) : { use: 'literal', namespace: '', parts: null as string | null };
         const outMsg = outMsgEl ? lookup(messages, outMsgEl, attr(outMsgEl, 'message')) : undefined;
         let outParts = outMsg ? kids(outMsg, NS.wsdl, 'part') : [];
-        if (outBody.parts) { const want = outBody.parts.split(/\s+/); outParts = outParts.filter((p) => want.includes(attr(p, 'name'))); }
+        // As the input: parts="" is an empty Body; without parts=, header-bound and SwA (mime:content) parts are not in it.
+        if (outBody.parts !== null) { const want = outBody.parts.split(/\s+/).filter(Boolean); outParts = outParts.filter((p) => want.includes(attr(p, 'name'))); }
         else if (bout) {
           const inHeader = [...allDescendants(bout, NS.soap11, 'header'), ...allDescendants(bout, NS.soap12, 'header')]
-            .filter((h) => lookup(messages, h, attr(h, 'message')) === outMsg).map((h) => attr(h, 'part'));
+            .filter((h) => lookup(messages, h, attr(h, 'message')) === outMsg).map((h) => attr(h, 'part'))
+            .concat(allDescendants(bout, NS.mime, 'content').map((c) => attr(c, 'part')));
           outParts = outParts.filter((p) => !inHeader.includes(attr(p, 'name')));
         }
         const outInfo = outParts.map((p) => ({ name: attr(p, 'name'), elementQ: attr(p, 'element') ? resolveQName(p, attr(p, 'element')) : undefined, typeQ: attr(p, 'type') ? resolveQName(p, attr(p, 'type')) : undefined, typeAttr: attr(p, 'type') }));
