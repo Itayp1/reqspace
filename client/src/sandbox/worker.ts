@@ -93,8 +93,9 @@ self.onmessage = async (e) => {
     const localState: Record<string, any> = { ...(variables?.local || {}) };
     const collState: Record<string, any> = { ...(variables?.collection || {}), ...(variables?.local || {}) };
     const dataState: Record<string, any> = { ...(variables?.data || {}) };
-    // Postman precedence, narrowest first.
-    const chain = [localState, dataState, envState, collState, globState];
+    const profileState: Record<string, any> = variables?.profile || {};
+    // The same precedence as {{var}} on Send (utils/variables.ts), narrowest first.
+    const chain = [localState, dataState, profileState, collState, envState, globState];
     const has = (s: Record<string, any>, k: string) => Object.prototype.hasOwnProperty.call(s, k);
     const replaceDeep = (v: any, lookup: (k: string) => { found: boolean; value?: any }): any => {
       if (typeof v === 'string') {

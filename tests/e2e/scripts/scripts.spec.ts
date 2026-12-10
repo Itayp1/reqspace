@@ -659,3 +659,30 @@ test('[BUG-2] pm.sendRequest sends its body and header lists', async ({ page }) 
   expect(form.body).toBe('k=v+w');
   expect(form.headers).toMatchObject({ 'x-obj': 'o', 'content-type': 'application/x-www-form-urlencoded' });
 });
+
+test('[BUG-8] scripts see the same variable values as {{var}}', async ({ page }) => {
+  const seen = await mockServer(page);
+  const keys = ['blank', 'off', 'both', 'prof'];
+  const { colId } = await scene(page, {
+    url: 'https://mock.test/x',
+    headers: keys.map((k) => ({ key: `X-Tpl-${k}`, value: `{{${k}}}`, enabled: true })),
+    preRequestScript: "['blank','off','both','prof'].forEach(function (k) { pm.request.addHeader({ key: 'X-Pm-' + k, value: String(pm.variables.get(k)) }); }); pm.request.addHeader({ key: 'X-Env-blank', value: String(pm.environment.get('blank')) }); pm.request.addHeader({ key: 'X-Env-off', value: String(pm.environment.has('off')) });",
+  }, [
+    { key: 'blank', initialValue: 'init', currentValue: '', enabled: true },
+    { key: 'off', initialValue: 'no', currentValue: 'no', enabled: false },
+    envVar('off2', '1'), envVar('both', 'from-env'), envVar('prof', 'from-env'),
+  ]);
+  const origin = { origin: new URL(page.url()).origin };
+  expect((await page.request.put(`/api/collections/${colId}`, { data: { variables: [{ key: 'both', value: 'from-col', enabled: true }] }, headers: origin })).ok()).toBeTruthy();
+  expect((await page.request.put('/api/user-profile-variables', { data: { variables: [{ key: 'prof', value: 'from-profile', enabled: true }] }, headers: origin })).ok()).toBeTruthy();
+  await page.reload();
+  await page.getByTestId('node-Col').click();
+  await page.getByTestId('node-Req').click();
+  await page.waitForLoadState('networkidle');
+  await page.getByTestId('request-send-btn').click();
+  await expect.poll(() => seen.length).toBe(1);
+  const h = seen[0].headers;
+  expect([h['x-tpl-blank'], h['x-tpl-both'], h['x-tpl-prof']]).toEqual(['init', 'from-col', 'from-profile']);
+  expect([h['x-pm-blank'], h['x-pm-both'], h['x-pm-prof']]).toEqual(['init', 'from-col', 'from-profile']);
+  expect([h['x-pm-off'], h['x-env-blank'], h['x-env-off']]).toEqual(['undefined', 'init', 'false']);
+});

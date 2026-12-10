@@ -1,6 +1,6 @@
 import SandboxWorker from '../sandbox/worker?worker';
 import { useEnvironmentStore } from '../store/environmentStore';
-import { useCollectionStore } from '../store/collectionStore';
+import { storedScopes } from './variables';
 import { useConsoleStore } from '../store/consoleStore';
 import { sendRequest } from '../transport';
 
@@ -18,20 +18,8 @@ interface ScriptResult {
 }
 
 function serializeVariables(collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>) {
-  const { environments, activeEnvironmentId, globalEnvironment } = useEnvironmentStore.getState();
-  const activeEnv = environments.find((e: any) => e._id === activeEnvironmentId);
-  const { collections } = useCollectionStore.getState();
-  const col = collections.find((c: any) => c._id === collectionId);
-  
-  const envVars = activeEnv?.variables.reduce((acc: any, v: any) => ({...acc, [v.key]: v.currentValue}), {}) || {};
-  const globVars = globalEnvironment?.variables.reduce((acc: any, v: any) => ({...acc, [v.key]: v.currentValue}), {}) || {};
-  const collVars: Record<string, any> = {};
-  const localVars: Record<string, any> = {};
-
-  if (col) col.variables?.forEach((v: any) => collVars[v.key] = v.value);
-  if (localVariables) localVariables.forEach((val: any, key: any) => localVars[key] = val);
-
-  return { environment: envVars, globals: globVars, collection: collVars, data: { ...(iterationData || {}) }, local: localVars };
+  const { global, environment, collection, profile } = storedScopes(collectionId);
+  return { environment, globals: global, collection, profile, data: { ...(iterationData || {}) }, local: Object.fromEntries(localVariables || []) };
 }
 
 /** The Postman request definition given to pm.sendRequest (a URL or {url, method, header, body}) as a transport request. */

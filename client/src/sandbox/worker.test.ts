@@ -34,6 +34,12 @@ describe('sandbox worker', () => {
     expect(r.consoleLines[0].args).toEqual(['https://g.test/e|{{c1}}']);
   });
 
+  it('[BUG-8] pm.variables has the {{var}} precedence: profile > collection > environment > global', async () => {
+    const r = await run(`console.log(pm.variables.get('a'), pm.variables.get('b'), pm.variables.get('c'));`,
+      { variables: { globals: { c: 'g' }, environment: { a: 'e', b: 'e', c: 'e' }, collection: { a: 'c', b: 'c' }, profile: { a: 'p' }, local: {} } });
+    expect(r.consoleLines[0].args).toEqual(['p', 'c', 'e']);
+  });
+
   it('exposes pm.response.json/text/headers.get', async () => {
     const r = await run(`
       pm.test('t', () => {

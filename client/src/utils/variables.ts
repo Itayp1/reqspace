@@ -74,41 +74,29 @@ export function resolveWithSource(name: string, collectionId: string | undefined
   return hits;
 }
 
-/** Every variable's winning value: global < environment < collection < profile < iteration data < runtime locals. */
-function buildVarMap(collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>): Map<string, string> {
+/** The stored scopes as `{{var}}` and the scripts see them: enabled variables only, with the same value fallbacks. */
+export function storedScopes(collectionId?: string): Record<VarScope, Record<string, string>> {
   const { environments, activeEnvironmentId, globalEnvironment, userProfileVariables } = useEnvironmentStore.getState();
   const activeEnv = environments.find(e => e._id === activeEnvironmentId);
+  const col = collectionId ? useCollectionStore.getState().collections.find(c => c._id === collectionId) : undefined;
+  const pick = (vars: any[] | undefined, value: (v: any) => string): Record<string, string> =>
+    Object.fromEntries((vars || []).filter(v => v.enabled && v.key).map(v => [v.key, value(v)]));
+  const current = (v: any) => v.currentValue || v.initialValue || '';
 
-  const envVars = new Map<string, string>();
-  if (globalEnvironment?.variables) {
-    for (const v of globalEnvironment.variables) {
-      if (v.enabled && v.key) envVars.set(v.key, v.currentValue || v.initialValue || '');
-    }
-  }
-  if (activeEnv?.variables) {
-    for (const v of activeEnv.variables) {
-      if (v.enabled && v.key) envVars.set(v.key, v.currentValue || v.initialValue || '');
-    }
-  }
+  return {
+    global: pick(globalEnvironment?.variables, current),
+    environment: pick(activeEnv?.variables, current),
+    collection: pick(col?.variables, v => v.value || ''),
+    profile: pick(userProfileVariables, v => String(v.value !== undefined ? v.value : (v.currentValue || ''))),
+  };
+}
 
-  // Collection variables override environment & global variables
-  if (collectionId) {
-    const { collections } = useCollectionStore.getState();
-    const col = collections.find(c => c._id === collectionId);
-    if (col?.variables) {
-      for (const v of col.variables) {
-        if (v.enabled && v.key) envVars.set(v.key, v.value || '');
-      }
-    }
-  }
-
-  // Profile variables are the user's own cross-workspace values, so they sit
-  // above collection/environment.
-  if (userProfileVariables) {
-    for (const v of userProfileVariables) {
-      if (v.enabled && v.key) envVars.set(v.key, String(v.value !== undefined ? v.value : (v.currentValue || '')));
-    }
-  }
+/** Every variable's winning value: global < environment < collection < profile < iteration data < runtime locals. */
+function buildVarMap(collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>): Map<string, string> {
+  // Collection variables override environment & global ones; profile variables are the user's own
+  // cross-workspace values, so they sit above collection/environment.
+  const { global, environment, collection, profile } = storedScopes(collectionId);
+  const envVars = new Map<string, string>(Object.entries({ ...global, ...environment, ...collection, ...profile }));
 
   // Iteration data overrides every stored scope (collection, environment, profile)
   if (iterationData) {
