@@ -82,6 +82,30 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     expect(res.body.name).toBe('Renamed Normal');
   });
 
+  it('SN-4 saving a snapshot under a request follows the collection role, like editing or deleting one', async () => {
+    const { SqlRequest } = await import('../db/sql-models');
+    const snap = { name: 's', request: { method: 'GET', url: 'http://x.test' }, response: { status: 200, statusText: 'OK', headers: {}, body: '', responseTime: 1, size: 0 } };
+    const narrowed = await SqlRequest.create({ collectionId: collNarrowed.id, name: 'r', method: 'GET', url: 'http://x.test', createdBy: editorUser.id });
+    const normal = await SqlRequest.create({ collectionId: collNormal.id, name: 'r', method: 'GET', url: 'http://x.test', createdBy: editorUser.id });
+    const post = (id: string) => request(server).post(`/api/requests/${id}/snapshots`).set('Cookie', `token=${token}`).send(snap);
+    expect((await post(narrowed.id)).status).toBe(403);
+    expect((await post(normal.id)).status).toBe(201);
+  });
+
+  // SN-3: the 50-snapshot cap holds when saves arrive at the same time.
+  it('SN-3 parallel saves never pass the snapshot cap', async () => {
+    const { SqlRequest, SqlRequestSnapshot } = await import('../db/sql-models');
+    const r = await SqlRequest.create({ collectionId: collNormal.id, name: 'cap', method: 'GET', url: 'http://x.test', createdBy: editorUser.id });
+    const snap = { name: 's', request: { method: 'GET', url: 'http://x.test' }, response: { status: 200, statusText: 'OK', headers: {}, body: '', responseTime: 1, size: 0 } };
+    for (let i = 0; i < 48; i++) {
+      const res = await request(server).post(`/api/requests/${r.id}/snapshots`).set('Cookie', `token=${token}`).send(snap);
+      expect(res.status).toBe(201);
+    }
+    const results = await Promise.all(Array.from({ length: 6 }, () => request(server).post(`/api/requests/${r.id}/snapshots`).set('Cookie', `token=${token}`).send(snap)));
+    expect(results.filter((x) => x.status === 201)).toHaveLength(2);
+    expect(await SqlRequestSnapshot.count({ where: { requestId: r.id } })).toBe(50);
+  });
+
   // SCALE-4c: edits inside collections land in the audit log, under the workspace, without bodies or secrets.
   describe('audit log of collection changes', () => {
     const auditFor = async (action: string, id: string) => {

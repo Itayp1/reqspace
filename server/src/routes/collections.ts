@@ -9,6 +9,7 @@ import { planFor, upgradedSchema, findOperation } from '../utils/wsdlSchemas';
 import { buildWsdlImport, sanitizeSourceUrl, WsdlImportError } from '../utils/wsdlImport';
 import { generatedMark, plannedAsRequest, plannedByKey, diffSchemas, reviewRequests, keepValuesDetail, keepHeaders, cachePreview, takePreview, dropPreview, type RequestReview } from '../utils/wsdlRefresh';
 import { getSequelize } from '../db/sequelize';
+import { SqlRequest, SqlRequestSnapshot } from '../db/sql-models';
 import type { PlannedRequest, QName, ValidationSet } from '../utils/wsdlImport';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
@@ -862,14 +863,27 @@ router.get('/snapshots/:id', checkPermission('collection', 'viewer', snapshotCol
   return res.json(s);
 });
 
-router.post('/requests/:id/snapshots', validate(schemas.createSnapshotSchema), checkPermission('request', 'editor'), async (req: AuthRequest, res: Response) => {
+// The same guard as PATCH / DELETE: the collection role (a collection can narrow a workspace editor to viewer).
+const requestCollection = async (req: AuthRequest) => (await RequestRepository.findById(req.params.id))?.collectionId;
+class SnapshotLimit extends Error {}
+
+router.post('/requests/:id/snapshots', validate(schemas.createSnapshotSchema), checkPermission('collection', 'editor', requestCollection), async (req: AuthRequest, res: Response) => {
   const request = await RequestRepository.findById(req.params.id);
   if (!request) return res.status(404).json({ message: 'Request not found' });
-  if (await SnapshotRepository.countByRequest(request._id) >= MAX_SNAPSHOTS_PER_REQUEST) {
+  const wsId = (req as any).resolvedWorkspaceId;
+  let s;
+  try {
+    // Count and insert in one transaction with the request row locked (Postgres / MySQL; SQLite serialises writers),
+    // so parallel saves cannot pass the cap.
+    s = await getSequelize().transaction(async (t) => {
+      await SqlRequest.findByPk(request._id, { transaction: t, lock: t.LOCK.UPDATE });
+      if (await SqlRequestSnapshot.count({ where: { requestId: request._id }, transaction: t }) >= MAX_SNAPSHOTS_PER_REQUEST) throw new SnapshotLimit();
+      return SnapshotRepository.create({ requestId: request._id, collectionId: request.collectionId, workspaceId: wsId, createdBy: String(req.user!._id) }, req.body, { transaction: t });
+    });
+  } catch (e) {
+    if (!(e instanceof SnapshotLimit)) throw e;
     return res.status(409).json({ code: 'SNAPSHOT_LIMIT', limit: MAX_SNAPSHOTS_PER_REQUEST, message: `${request.name} already has ${MAX_SNAPSHOTS_PER_REQUEST} snapshots, the most a request keeps. Delete one to save another.` });
   }
-  const wsId = (req as any).resolvedWorkspaceId;
-  const s = await SnapshotRepository.create({ requestId: request._id, collectionId: request.collectionId, workspaceId: wsId, createdBy: String(req.user!._id) }, req.body);
   auditChange(req, wsId, 'snapshot.create', { snapshotId: s._id, name: s.name, requestId: request._id, requestName: request.name, collectionId: request.collectionId, secretsIncluded: s.secretsIncluded, isSample: s.isSample });
   emitToWorkspace(wsId, 'snapshot:created', snapshotEvent(s));
   return res.status(201).json(s);
