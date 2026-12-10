@@ -363,7 +363,7 @@ export function UrlBar() {
         body: responseBody,
         time: responseTime,
       }, colId, undefined, localVariables, {
-        ...origRequest, url: reqPayload.url, method: reqPayload.method, headers: reqPayload.headers,
+        ...origRequest, url: reqPayload.url, method: reqPayload.method, headers: reqPayload.headers || {},
         body: typeof requestBody === 'string' ? requestBody : undefined,
       }, abortController.signal);
 
