@@ -103,10 +103,12 @@ export const useEnvironmentStore = create<EnvironmentStore>((set, get) => ({
   fetchEnvironments: async (workspaceId: string) => {
     try {
       const api = (await import('../api/axios')).default;
-      const res = await api.get(`/workspaces/${workspaceId}/environments`);
-      const globals = res.data.filter((e: any) => e.isGlobal);
-      const locals = res.data.filter((e: any) => !e.isGlobal);
-      set({ globalEnvironment: globals.length > 0 ? globals[0] : null, environments: locals });
+      // Globals live in their own table: the environments list never holds them.
+      const [res, global] = await Promise.all([
+        api.get(`/workspaces/${workspaceId}/environments`),
+        api.get(`/workspaces/${workspaceId}/global-environment`),
+      ]);
+      set({ globalEnvironment: { ...global.data, isGlobal: true }, environments: res.data });
     } catch(err) {}
   },
   fetchUserProfileVariables: async () => {
