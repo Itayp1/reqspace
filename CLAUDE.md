@@ -61,6 +61,7 @@ For every assigned bug, you MUST adhere to the following sequence:
 - After pushing, check the Actions run is green and the expected tag exists on Docker Hub.
 
 ## Finishing a worktree or branch
+- When the user says `master` or `main`, they mean this repo's `master` branch (there is no `main` here).
 - Whenever work in a worktree or branch is finished: merge it into `dev` and push `dev`. Do this every time, without being asked.
 - `master` only when the user asks for it. Never merge or push `master` on your own; if unsure, ask with the AskUserQuestion tool (interactive), not in plain text.
 - Before the commit and push that promotes work to `dev`, bump the fix (patch) number of `version` in root `package.json` (e.g. `1.5.0` -> `1.5.1`).
