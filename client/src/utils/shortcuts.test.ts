@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { validateShortcut, matchesShortcut, parseShortcut } from './shortcuts';
+import { validateShortcut, matchesShortcut, parseShortcut, DEFAULT_SHORTCUTS } from './shortcuts';
 
 const ev = (init: Partial<KeyboardEvent>) => init as KeyboardEvent;
 
@@ -37,5 +37,11 @@ describe('shortcuts', () => {
     expect(validateShortcut('alt+shift+r', 'validateResponse', {})).toBeNull();
     expect(validateShortcut('alt+shift+s', 'saveSnapshot', {})).toBeNull();
     expect(validateShortcut('alt+shift+r', 'saveSnapshot', {})).toMatch(/already used/);
+  });
+  it('OBJ-TO-JSON: Alt+Shift+J is the free, rebindable default and matches the composed macOS key', () => {
+    expect(DEFAULT_SHORTCUTS.objectToJson).toBe('alt+shift+j');
+    expect(validateShortcut('alt+shift+j', 'objectToJson', {})).toBeNull();
+    expect(validateShortcut('alt+shift+j', 'saveSnapshot', {})).toMatch(/already used/);
+    expect(matchesShortcut(ev({ altKey: true, shiftKey: true, key: 'Ô', code: 'KeyJ' }), 'alt+shift+j')).toBe(true);
   });
 });

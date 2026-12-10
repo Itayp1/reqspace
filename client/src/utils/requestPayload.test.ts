@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { cleanSettings } from './requestPayload';
+import { objectToJson, detectState, type ObjectToJsonResult } from './objectToJson';
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
 import { decodeResponseText } from '../transport/browser';
@@ -552,5 +553,370 @@ describe('WSDL validate: pure helpers', () => {
   it('lists unresolved variables with position', () => {
     const out = unresolvedVarIssues('<a>\n  <b>{{ticker}}</b></a>');
     expect(out).toEqual([expect.objectContaining({ severity: 'warning', code: 'unresolved-variable', line: 2, column: 6, token: '{{ticker}}' })]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Object to JSON (OBJ-TO-JSON): JS object/array literal -> JSON text, never evaluated.
+// Spec: docs/plans/object-to-json-spec.md section 7 (U = conversion, E = errors, D = detection).
+// ---------------------------------------------------------------------------
+describe('objectToJson: conversion (U1-U24)', () => {
+  const ok = (src: string, indent?: string) => {
+    const r = objectToJson(src, indent);
+    if (!r.ok) throw new Error(`expected ok, got ${r.error.msg} at ${r.error.line}:${r.error.col}`);
+    return r;
+  };
+  const pretty = (json: string) => JSON.stringify(JSON.parse(json), null, 2);
+
+  it('U1 quotes an unquoted key and reports nonJson', () => {
+    const r = ok('{name:"itay"}');
+    expect(r.text).toBe(pretty('{"name":"itay"}'));
+    expect(r.text).toBe('{\n  "name": "itay"\n}');
+    expect(r.nonJson).toBe(true);
+    expect(r.stats.keys).toBe(1);
+  });
+  it('U2 three nested objects', () => {
+    expect(ok('{a:{b:{c:1}}}').text).toBe(pretty('{"a":{"b":{"c":1}}}'));
+  });
+  it('U3 object, array, object, array, object, array, object', () => {
+    expect(ok("{a:[{b:[{c:[1,2,{d:'x'}]}]}]}").text).toBe(pretty('{"a":[{"b":[{"c":[1,2,{"d":"x"}]}]}]}'));
+  });
+  it('U4 twelve levels deep', () => {
+    expect(ok("{a:{b:{c:{d:{e:{f:{g:{h:[[[{i:'deep'}]]]}}}}}}}}").text)
+      .toBe(pretty('{"a":{"b":{"c":{"d":{"e":{"f":{"g":{"h":[[[{"i":"deep"}]]]}}}}}}}}'));
+  });
+  it('U5 500 levels convert; 501 levels give "Nested more than 500 levels deep"', () => {
+    const nest = (n: number) => '{a:'.repeat(n) + '1' + '}'.repeat(n);
+    const r = ok(nest(500));
+    expect(JSON.stringify(JSON.parse(r.text))).toBe('{"a":'.repeat(500) + '1' + '}'.repeat(500));
+    const bad = objectToJson(nest(501));
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error.msg).toBe('Nested more than 500 levels deep');
+    expect(objectToJson('['.repeat(501) + ']'.repeat(501)).ok).toBe(false);
+    expect(objectToJson('['.repeat(500) + ']'.repeat(500)).ok).toBe(true);
+  });
+  it('U6 ten nested arrays', () => {
+    const r = ok('[[[[[[[[[[1]]]]]]]]]]');
+    expect(r.text).toBe(pretty('[[[[[[[[[[1]]]]]]]]]]'));
+    expect(r.nonJson).toBe(false);
+  });
+  it('U7 trailing commas removed at each level', () => {
+    const r = ok('[{a:1,},{b:[2,3,],},]');
+    expect(r.text).toBe(pretty('[{"a":1},{"b":[2,3]}]'));
+    expect(r.stats.commas).toBe(4);
+  });
+  it('U8 bare variables stay bare, quoted ones stay quoted, at depth 3', () => {
+    const r = ok("{id: {{id}}, name: '{{name}}', nested: {list: [{{a}}, '{{b}}', {k: {{c}}}]}}");
+    expect(r.text).toBe([
+      '{',
+      '  "id": {{id}},',
+      '  "name": "{{name}}",',
+      '  "nested": {',
+      '    "list": [',
+      '      {{a}},',
+      '      "{{b}}",',
+      '      {',
+      '        "k": {{c}}',
+      '      }',
+      '    ]',
+      '  }',
+      '}',
+    ].join('\n'));
+  });
+  it('U9 a {{variable}} key is quoted', () => {
+    expect(ok('{{{key}}: 1}').text).toBe('{\n  "{{key}}": 1\n}');
+  });
+  it('U10 JSON with a bare {{var}} is ok and not nonJson', () => {
+    const r = ok('{"id": {{id}}}');
+    expect(r.nonJson).toBe(false);
+    expect(r.text).toBe('{\n  "id": {{id}}\n}');
+  });
+  it('U11 comments are removed but do not make it nonJson', () => {
+    const r = ok('// c\n{"a":1 /* x */}');
+    expect(r.nonJson).toBe(false);
+    expect(r.stats.comments).toBe(2);
+    expect(r.text).toBe(pretty('{"a":1}'));
+  });
+  it('U12 escapes are decoded and re-escaped', () => {
+    const r = ok("{a:'it\\'s', b:\"say \\\"hi\\\"\", c:'\\x41B\\u{1F600}', d:'tab\\there'}");
+    expect(JSON.parse(r.text)).toEqual({ a: "it's", b: 'say "hi"', c: 'AB\u{1F600}', d: 'tab\there' });
+    expect(r.text).toContain('"d": "tab\\there"');
+  });
+  it('U13 a line continuation inside a string is dropped', () => {
+    expect(JSON.parse(ok("{a:'line1\\\nline2'}").text)).toEqual({ a: 'line1line2' });
+  });
+  it('U14 non-JSON numbers are normalised', () => {
+    const r = ok('{a:.5, b:5., c:+1, d:1_000, e:0x0A, f:0o17, g:0b11, h:10n, i:-0}');
+    expect(r.text).toBe('{\n  "a": 0.5,\n  "b": 5,\n  "c": 1,\n  "d": 1000,\n  "e": 10,\n  "f": 15,\n  "g": 3,\n  "h": 10,\n  "i": -0\n}');
+  });
+  it('U15 number text is kept exactly (no precision loss)', () => {
+    const r = ok('{big:12345678901234567890, f:1.50, e:1E5}');
+    expect(r.text).toBe('{\n  "big": 12345678901234567890,\n  "f": 1.50,\n  "e": 1E5\n}');
+  });
+  it('U16 undefined: property removed, array item null', () => {
+    const r = ok('{a:undefined, b:[undefined, 1], c:{d:{e:undefined}}}');
+    expect(r.text).toBe(pretty('{"b":[null,1],"c":{"d":{}}}'));
+    expect(r.stats.undef).toBe(3);
+  });
+  it('U17 NaN and Infinity become null', () => {
+    const r = ok('{a:NaN, b:[Infinity, -Infinity]}');
+    expect(r.text).toBe(pretty('{"a":null,"b":[null,null]}'));
+    expect(r.stats.nan).toBe(3);
+  });
+  it('U18 const / module.exports / export default prefixes and ; are removed', () => {
+    expect(ok('const payload = {a:1};').text).toBe(pretty('{"a":1}'));
+    expect(ok('let x={a:1}').text).toBe(pretty('{"a":1}'));
+    expect(ok('module.exports = [1]').text).toBe(pretty('[1]'));
+    expect(ok('export default {a:1}').text).toBe(pretty('{"a":1}'));
+    expect(ok('const payload = {a:1};').stats.prefix).toBe(2);
+  });
+  it('U19 numeric keys', () => {
+    expect(ok("{1:'a', 0x10:'b'}").text).toBe(pretty('{"1":"a","16":"b"}'));
+  });
+  it('U20 identifier keys, Unicode included', () => {
+    expect(ok('{$id:1, _x:2, תז:3, ünï:4}').text).toBe(pretty('{"$id":1,"_x":2,"תז":3,"ünï":4}'));
+  });
+  it('U21 duplicate keys are kept in order', () => {
+    expect(ok('{a:1, a:2}').text).toBe('{\n  "a": 1,\n  "a": 2\n}');
+  });
+  it('U22 empty objects and arrays stay inline', () => {
+    expect(ok('{}').text).toBe('{}');
+    expect(ok('[]').text).toBe('[]');
+    expect(ok('{a:{}, b:[]}').text).toBe('{\n  "a": {},\n  "b": []\n}');
+  });
+  it('U23 indent with a tab or four spaces', () => {
+    expect(ok('{a:{b:1}}', '\t').text).toBe('{\n\t"a": {\n\t\t"b": 1\n\t}\n}');
+    expect(ok('{a:[1]}', '    ').text).toBe('{\n    "a": [\n        1\n    ]\n}');
+  });
+  it('U24 comment-like text inside strings is untouched', () => {
+    const r = ok('{"a": "x // not a comment", "b": "/* nor this */"}');
+    expect(JSON.parse(r.text)).toEqual({ a: 'x // not a comment', b: '/* nor this */' });
+    expect(r.stats.comments).toBe(0);
+    expect(r.nonJson).toBe(false);
+  });
+});
+
+describe('objectToJson: deep mixes of objects, arrays, {{vars}}, quotes, comments and trailing commas', () => {
+  const ok = (src: string) => {
+    const r = objectToJson(src);
+    if (!r.ok) throw new Error(`expected ok, got ${r.error.msg} at ${r.error.line}:${r.error.col}`);
+    return r;
+  };
+  /** Builds a JS literal alternating object / array for `levels` levels, plus the equivalent value. */
+  function build(levels: number) {
+    let src = "'leaf'";
+    let val: unknown = 'leaf';
+    for (let k = levels - 1; k >= 0; k--) {
+      if (k % 2 === 0) {
+        src = `{ // level ${k}\n  k${k}: ${src}, 'q${k}': 'it\\'s {{v${k}}}', n${k}: {{n${k}}}, /* c${k} */ "d${k}": [${k}, 'x',], }`;
+        val = { [`k${k}`]: val, [`q${k}`]: `it's {{v${k}}}`, [`n${k}`]: `__n${k}`, [`d${k}`]: [k, 'x'] };
+      } else {
+        src = `[ ${src}, {{a${k}}}, "s${k}", {e${k}: {{e${k}}},}, ]`;
+        val = [val, `__a${k}`, `s${k}`, { [`e${k}`]: `__e${k}` }];
+      }
+    }
+    return { src, val };
+  }
+  const unbare = (text: string) => JSON.parse(text.replace(/(?<!")\{\{(\w+)\}\}(?!")/g, '"__$1"'));
+
+  for (const levels of [2, 4, 7, 12, 25, 60]) {
+    it(`objects in arrays in objects in arrays: ${levels} levels`, () => {
+      const { src, val } = build(levels);
+      const r = ok(src);
+      expect(r.nonJson).toBe(true);
+      expect(unbare(r.text)).toEqual(val);
+      // Bare variables stay bare and quoted ones keep their quotes.
+      expect(r.text).toContain('"n0": {{n0}}');
+      expect(r.text).toContain('"q0": "it\'s {{v0}}"');
+      expect(r.text).toMatch(/\n\s+\{\{a1\}\},\n/);
+      expect(r.stats.comments).toBe(Math.ceil(levels / 2) * 2);
+    });
+  }
+
+  it('a hand-written order pasted from Node, 6 levels with every kind of JS syntax', () => {
+    const src = `// Create order - pasted from a Node script
+const order = {
+  id: {{orderId}},
+  customer: {
+    name: '{{customerName}}',
+    email: "{{email}}",
+    address: {
+      street: 'Herzl 12',
+      geo: { lat: 32.08, lng: 34.78, },
+    },
+  },
+  items: [
+    { sku: 'A-100', qty: 2, tags: ['new', 'sale',], options: { color: 'red', sizes: [{ eu: 42, us: 9 }] } },
+    { sku: 'B-200', qty: 1, discount: .15 },
+  ],
+  /* sent by the checkout */
+  meta: { source: "web", retries: 0x0A, notes: undefined },
+};`;
+    const r = ok(src);
+    expect(r.text).toContain('"id": {{orderId}}');
+    expect(r.text).toContain('"name": "{{customerName}}"');
+    expect(unbare(r.text)).toEqual({
+      id: '__orderId',
+      customer: { name: '{{customerName}}', email: '{{email}}', address: { street: 'Herzl 12', geo: { lat: 32.08, lng: 34.78 } } },
+      items: [
+        { sku: 'A-100', qty: 2, tags: ['new', 'sale'], options: { color: 'red', sizes: [{ eu: 42, us: 9 }] } },
+        { sku: 'B-200', qty: 1, discount: 0.15 },
+      ],
+      meta: { source: 'web', retries: 10 },
+    });
+    expect(r.stats.undef).toBe(1);
+    expect(r.stats.comments).toBe(2);
+  });
+
+  it('arrays of arrays of objects with variable keys and values, 9 levels', () => {
+    const r = ok("[[{ {{k}}: [[{ x: [{ '{{y}}': {{z}}, }], }],], },],]");
+    expect(r.text).toContain('"{{k}}": [');
+    expect(r.text).toContain('"{{y}}": {{z}}');
+    expect(unbare(r.text.replace('"{{k}}"', '"K"').replace('"{{y}}"', '"Y"'))).toEqual([[{ K: [[{ x: [{ Y: '__z' }] }]] }]]);
+  });
+
+  it('a 40-level object with a comment and trailing comma at every level', () => {
+    let src = '1';
+    for (let k = 0; k < 40; k++) src = `{ /* ${k} */ 'l${k}': ${src}, }`;
+    const r = ok(src);
+    expect(r.stats.comments).toBe(40);
+    expect(r.stats.commas).toBe(40);
+    expect(r.stats.quotes).toBe(40);
+    let v: any = JSON.parse(r.text);
+    for (let k = 39; k >= 0; k--) v = v[`l${k}`];
+    expect(v).toBe(1);
+  });
+
+  it('the error inside a deep mix points at the exact line and column', () => {
+    const r = objectToJson("{\n  a: [\n    { b: [ { c: 'x', }, ], },\n    { d: [ [ userId ] ] },\n  ],\n}");
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.nonJson).toBe(true);
+      expect([r.error.line, r.error.col]).toEqual([4, 14]);
+      expect(r.error.msg).toBe('"userId" is a JavaScript variable - write a value or {{userId}}');
+    }
+  });
+});
+
+describe('objectToJson: errors with exact line and column (E1-E15)', () => {
+  const err = (src: string) => {
+    const r = objectToJson(src);
+    if (r.ok) throw new Error('expected an error for ' + src);
+    return r.error;
+  };
+  const at = (src: string) => { const e = err(src); return [e.line, e.col]; };
+
+  it('E1 a variable reference, with the {{var}} hint', () => {
+    const e = err('{\n  user: {\n    id: 7,\n    name: userName,\n  }\n}');
+    expect([e.line, e.col]).toEqual([4, 11]);
+    expect(e.msg).toBe('"userName" is a JavaScript variable - write a value or {{userName}}');
+  });
+  it('E2 new Date()', () => {
+    expect(at('{a: new Date()}')).toEqual([1, 5]);
+    expect(err('{a: new Date()}').msg).toMatch(/new/);
+  });
+  it('E3 calls and member expressions', () => {
+    expect(at('{a: f(1)}')).toEqual([1, 5]);
+    expect(err('{a: f(1)}').msg).toMatch(/call/i);
+    expect(at('{a: Math.max(1)}')).toEqual([1, 5]);
+    expect(err('{a: Math.max(1)}').msg).toMatch(/expression/i);
+  });
+  it('E4 functions and methods', () => {
+    expect(err('{a: () => 1}').msg).toMatch(/function/i);
+    expect(err('{a: function(){}}').msg).toMatch(/function/i);
+    expect(err('{a(){}}').msg).toMatch(/method/i);
+    expect(err('{a: x => 1}').msg).toMatch(/function/i);
+  });
+  it('E5 operators and expressions', () => {
+    expect(err('{a: 1 + 2}').msg).toMatch(/expression/i);
+    expect(at('{a: 1 + 2}')).toEqual([1, 7]);
+    expect(err('{a: b ? 1 : 2}').msg).toMatch(/expression/i);
+  });
+  it('E6 template literal', () => {
+    expect(at('{a: `x`}')).toEqual([1, 5]);
+    expect(err('{a: `x`}').msg).toMatch(/template/i);
+  });
+  it('E7 regex', () => {
+    expect(err('{a: /x/}').msg).toMatch(/regular expression/i);
+  });
+  it('E8 spread, computed key, shorthand', () => {
+    expect(err('{...b}').msg).toMatch(/spread/i);
+    expect(err('{[k]: 1}').msg).toMatch(/computed/i);
+    expect(err('{a}').msg).toMatch(/shorthand/i);
+    expect(at('{a}')).toEqual([1, 2]);
+  });
+  it('E9 an empty array slot', () => {
+    expect(at('[1,,2]')).toEqual([1, 4]);
+    expect(err('[1,,2]').msg).toMatch(/empty array slot/i);
+  });
+  it('E10 leading zero and octal escape', () => {
+    expect(err('{a: 07}').msg).toMatch(/start with 0/);
+    expect(err("{a: '\\07'}").msg).toMatch(/octal/i);
+  });
+  it('E11 unterminated string or comment', () => {
+    expect(err("{a: 'x}").msg).toMatch(/unterminated string/i);
+    expect(at("{a: 'x}")).toEqual([1, 5]);
+    expect(err('{a: 1 /* x}').msg).toMatch(/unclosed \/\* comment/i);
+  });
+  it('E12 a wrong closing bracket', () => {
+    const e = err('{a: {b: [1, 2}');
+    expect(e.msg).toBe('Expected "," or "]"');
+    expect([e.line, e.col]).toEqual([1, 14]);
+  });
+  it('E13 a missing } or ] points at the opening bracket', () => {
+    const e = err('{a: 1');
+    expect([e.line, e.col]).toEqual([1, 1]);
+    expect(e.msg).toMatch(/Missing "}"/);
+    expect(at('{\n  a: [\n    1,\n')).toEqual([2, 6]);
+  });
+  it('E14 trailing text, or a body that does not start with { or [', () => {
+    expect(err('{a:1} x').msg).toMatch(/after the closing bracket/);
+    expect(at('{a:1} x')).toEqual([1, 7]);
+    expect(err('hello').msg).toBe('The body must start with { or [');
+    expect(err('{{payload}}').msg).toBe('The body must start with { or [');
+  });
+  it('E15 nothing is evaluated: alert is never called', () => {
+    const spy = vi.fn();
+    const prev = window.alert;
+    window.alert = spy;
+    try {
+      const r = objectToJson('{a: alert(1)}');
+      expect(r.ok).toBe(false);
+      expect(spy).not.toHaveBeenCalled();
+    } finally { window.alert = prev; }
+  });
+});
+
+describe('objectToJson: detection state (D1-D7)', () => {
+  it('D1 empty', () => {
+    expect(detectState('')).toBe('empty');
+    expect(detectState('   ')).toBe('empty');
+  });
+  it('D2 JSON (bare {{var}} and comments allowed)', () => {
+    expect(detectState('{"a":1}')).toBe('json');
+    expect(detectState('{"a": {{x}}}')).toBe('json');
+    expect(detectState('// c\n{"a":1}')).toBe('json');
+  });
+  it('D3 broken or half-typed JSON', () => {
+    expect(detectState('{"a": tru}')).toBe('invalid');
+    expect(detectState('{"a": 1,')).toBe('invalid');
+  });
+  it('D4 a convertible JS object', () => {
+    for (const s of ['{a:1}', `{"a":'x'}`, '{"a":1,}', '[1,2,]', '{"a":undefined}']) expect(detectState(s), s).toBe('object');
+  });
+  it('D5 JS syntax before an unconvertible part', () => {
+    for (const s of ['{a: userName}', '{a: 1, b: new Date()}', "{name: 'it"]) expect(detectState(s), s).toBe('objectErr');
+  });
+  it('D6 no JS syntax before the error', () => {
+    expect(detectState('{"a": userName}')).toBe('invalid');
+  });
+  it('D7 over 256 KB: unchecked, the parser is not called', () => {
+    const big = '[' + Array.from({ length: 12000 }, (_, k) => `{id:${k}, name:'user ${k}'}`).join(',') + ']';
+    expect(big.length).toBeGreaterThan(256 * 1024);
+    const parse = vi.fn((s: string): ObjectToJsonResult => objectToJson(s));
+    expect(detectState(big, parse)).toBe('unchecked');
+    expect(parse).not.toHaveBeenCalled();
+    expect(detectState('{a:1}', parse)).toBe('object');
+    expect(parse).toHaveBeenCalledTimes(1);
   });
 });

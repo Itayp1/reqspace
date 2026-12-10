@@ -26,6 +26,7 @@ export interface GlobalSettings {
     validate: string;
     validateResponse?: string;
     saveSnapshot?: string;
+    objectToJson?: string;
   };
   /** Validate responses of WSDL-linked requests after every send (a request can override it). Off by default. */
   validateResponses?: boolean;
@@ -90,6 +91,7 @@ export const useSettingsStore = create<SettingsStore>()(
           validate: 'alt+shift+enter',
           validateResponse: 'alt+shift+r',
           saveSnapshot: 'alt+shift+s',
+          objectToJson: 'alt+shift+j',
         },
       },
       setSettings: (settings) => set((state) => ({ settings: { ...state.settings, ...settings } })),

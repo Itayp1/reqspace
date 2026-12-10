@@ -279,3 +279,9 @@ input.ui-switch[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
 .wsdl-validate-flash { background: color-mix(in srgb, var(--color-warning) 28%, transparent); animation: wsdl-validate-flash 1.2s ease-out forwards; }
 @keyframes wsdl-validate-flash { to { background: transparent; } }
 @media (prefers-reduced-motion: reduce) { .wsdl-validate-flash { animation: none; } }
+
+/* "Convert object to JSON": fades in, then two soft pulses, only when it appears (mount) */
+.o2j-appear { animation: o2j-in 0.15s ease-out, o2j-pulse 1.2s ease-out 0.15s 2; }
+@keyframes o2j-in { from { opacity: 0; transform: translateX(-4px); } to { opacity: 1; transform: none; } }
+@keyframes o2j-pulse { 0% { box-shadow: 0 0 0 0 rgb(255 108 55 / 0.45); } 100% { box-shadow: 0 0 0 7px rgb(255 108 55 / 0); } }
+@media (prefers-reduced-motion: reduce) { .o2j-appear { animation: none; } }

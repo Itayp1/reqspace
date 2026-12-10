@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reqSpace - Object to JSON (prototype)</title>
+<style>
+/* Tokens copied from client/src/index.css (light + html.dark) */
+:root{
+  --color-primary:#ff6c37;--color-primary-strong:#c2410c;--color-primary-strong-hover:#9a3412;
+  --color-background:#ffffff;--color-surface:#f9f9f9;--color-border:#e6e6e6;--color-hover:#f0f0f0;
+  --color-text:#212121;--color-text-muted:#636363;--color-post:#946200;
+  --color-success:#15803d;--color-success-subtle:#dcfce7;--color-warning:#b45309;--color-warning-subtle:#fef3c7;
+  --color-danger:#c8190f;--color-danger-subtle:#fee2e2;--color-info:#1d4ed8;--color-info-subtle:#dbeafe;
+  --color-surface-raised:#ffffff;
+  --shadow-raised:0 8px 24px rgb(0 0 0 / .12),0 2px 6px rgb(0 0 0 / .08);
+  --o2j-hl-bg:rgb(255 108 55 / .10);--o2j-hl-fg:var(--color-primary-strong);--o2j-hl-bd:var(--color-primary-strong);
+  --font-sans:"Inter Variable",Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --font-mono:"JetBrains Mono Variable",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+html.dark{
+  --color-background:#121417;--color-surface:#1e2227;--color-border:#2d333b;--color-hover:#262b31;
+  --color-text:#e6edf3;--color-text-muted:#959ea8;--color-post:#ffb400;
+  --color-success:#3fb950;--color-success-subtle:rgb(63 185 80 / .15);--color-warning:#d29922;--color-warning-subtle:rgb(210 153 34 / .15);
+  --color-danger:#f85149;--color-danger-subtle:rgb(248 81 73 / .15);--color-info:#58a6ff;--color-info-subtle:rgb(88 166 255 / .15);
+  --color-surface-raised:#1c2128;--shadow-raised:0 8px 24px rgb(0 0 0 / .5),0 0 0 1px rgb(255 255 255 / .06);
+  --o2j-hl-bg:rgb(255 108 55 / .16);--o2j-hl-fg:var(--color-primary);--o2j-hl-bd:var(--color-primary);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%}
+body{font-family:var(--font-sans);font-size:14px;color:var(--color-text);background:var(--color-background);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;padding:0}
+:focus{outline:none}:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px}
+.mono{font-family:var(--font-mono)}.muted{color:var(--color-text-muted)}
+svg.i{width:12px;height:12px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+svg.i14{width:14px;height:14px}svg.i16{width:16px;height:16px}
+
+/* Prototype chrome (not part of the app) */
+.demo{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:7px 12px;background:#1f2937;color:#f3f4f6;font-size:12px}
+.demo b{color:#ffb38f}.demo select,.demo button{background:#374151;color:#f3f4f6;border:1px solid #4b5563;border-radius:4px;padding:3px 8px;font-size:12px}
+.demo label{display:inline-flex;gap:5px;align-items:center}
+.demo .state{font-family:var(--font-mono);background:#111827;border-radius:4px;padding:2px 6px}
+.phase2{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:9999px;font-size:10px;font-weight:600;border:1px dashed var(--color-text-muted);color:var(--color-text-muted);white-space:nowrap}
+
+/* Layout */
+.app{display:grid;grid-template-columns:1fr 340px;height:calc(100dvh - 40px)}
+.main{display:flex;flex-direction:column;min-width:0;padding:12px 16px;gap:12px}
+.notes{border-left:1px solid var(--color-border);background:var(--color-surface);overflow:auto;padding:14px 16px;font-size:13px;line-height:1.5}
+.notes h3{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--color-text-muted);margin:16px 0 6px}
+.notes h3:first-child{margin-top:0}.notes ul{margin:0;padding-left:18px}.notes li{margin:2px 0}
+.notes code{font-family:var(--font-mono);font-size:12px;background:var(--color-hover);border-radius:4px;padding:0 4px}
+.urlbar{display:flex;gap:8px;align-items:center}
+.method{font-weight:700;color:var(--color-post);border:1px solid var(--color-border);border-radius:6px;height:36px;display:flex;align-items:center;padding:0 12px}
+.url{flex:1;height:36px;border:1px solid var(--color-border);border-radius:6px;display:flex;align-items:center;padding:0 10px;font-family:var(--font-mono);font-size:13px}
+.url .v{color:var(--color-primary-strong)}html.dark .url .v{color:var(--color-primary)}
+.send{height:36px;padding:0 18px;border-radius:6px;background:var(--color-primary-strong);color:#fff;font-weight:600}
+.subtabs{display:flex;gap:18px;border-bottom:1px solid var(--color-border);font-size:13px}
+.subtabs span{padding:6px 0;color:var(--color-text-muted)}.subtabs .on{color:var(--color-text);border-bottom:2px solid var(--color-primary);font-weight:500}
+
+/* Body toolbar - mirrors BodyEditor.tsx classes */
+.bar{display:flex;align-items:center;gap:16px;flex-wrap:wrap;font-size:14px}
+.bar label{display:flex;align-items:center;gap:4px;cursor:pointer}
+.bar input[type=radio]{accent-color:var(--color-primary);margin:0}
+.fmt{margin-left:16px;border:1px solid var(--color-border);border-radius:4px;padding:4px 8px;background:var(--color-background);font-size:14px}
+.tb{display:flex;align-items:center;gap:4px;padding:4px 8px;font-size:14px;border-radius:4px;border:1px solid var(--color-border);background:var(--color-background);transition:background .15s,border-color .15s,color .15s}
+.tb:hover{background:var(--color-surface)}
+.tb .dot{display:none;width:6px;height:6px;border-radius:9999px;background:currentColor;margin-left:2px}
+/* Highlighted state: the body is a JS object, not JSON */
+.tb.hl{background:var(--o2j-hl-bg);border-color:var(--o2j-hl-bd);color:var(--o2j-hl-fg);font-weight:500}
+.tb.hl:hover{background:rgb(255 108 55 / .18)}
+.tb.hl .dot{display:inline-block}
+.tb.pulse{animation:o2jIn .15s ease-out,o2jPulse 1.2s ease-out .15s 2}
+@keyframes o2jIn{from{opacity:0;transform:translateX(-4px)}to{opacity:1;transform:none}}
+@keyframes o2jPulse{0%{box-shadow:0 0 0 0 rgb(255 108 55 / .45)}100%{box-shadow:0 0 0 7px rgb(255 108 55 / 0)}}
+@media (prefers-reduced-motion:reduce){.tb.pulse{animation:none}.tb{transition:none}}
+@media (max-width:640px){#o2j .lbl{display:none}#o2j::after{content:"JSON";font-weight:500}} /* narrow: icon + "JSON" so it does not wrap the row */
+.ctx{position:fixed;z-index:50;min-width:250px;background:var(--color-surface-raised);border:1px solid var(--color-border);border-radius:6px;box-shadow:var(--shadow-raised);padding:4px 0;font-size:13px}
+.ctx button{display:flex;width:100%;justify-content:space-between;gap:16px;padding:5px 12px;text-align:left}.ctx button:hover{background:var(--color-hover)}
+.ctx hr{border:0;border-top:1px solid var(--color-border);margin:4px 0}
+.kbd{font-family:var(--font-mono);font-size:11px;color:var(--color-text-muted)}
+
+/* Fake Monaco */
+.edwrap{flex:1;min-height:200px;border:1px solid var(--color-border);border-radius:6px;overflow:hidden;display:flex;flex-direction:column;background:var(--color-background)}
+.ed{flex:1;display:flex;position:relative;min-height:0;padding-top:8px}
+.gutter{width:52px;flex-shrink:0;text-align:right;padding-right:10px;font-family:var(--font-mono);font-size:13px;line-height:20px;color:var(--color-text-muted);overflow:hidden;user-select:none;position:relative}
+.gutter div{height:20px;position:relative}
+.gutter .err{color:var(--color-danger);font-weight:700}
+.gutter .err::before{content:"";position:absolute;left:6px;top:6px;width:8px;height:8px;border-radius:9999px;background:var(--color-danger)}
+.ed textarea{flex:1;border:0;resize:none;padding:0 8px 0 4px;font-family:var(--font-mono);font-size:13px;line-height:20px;background:transparent;tab-size:2;white-space:pre;overflow:auto}
+.ed textarea[readonly]{color:var(--color-text-muted)}
+.errline{position:absolute;left:52px;right:0;height:20px;pointer-events:none;background:var(--color-danger-subtle);border-bottom:2px wavy var(--color-danger);opacity:.7}
+.marker{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-top:1px solid var(--color-danger);background:var(--color-danger-subtle);color:var(--color-danger);font-size:13px}
+.marker button{text-decoration:underline;font-size:13px;color:inherit;margin-left:auto;white-space:nowrap}
+.status{display:flex;gap:12px;padding:3px 10px;border-top:1px solid var(--color-border);font-size:11px;color:var(--color-text-muted);background:var(--color-surface)}
+
+/* Toasts - ToastContainer.tsx */
+.toasts{position:fixed;right:16px;bottom:16px;z-index:10000;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+.toast{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:300px;max-width:448px;padding:12px;border-radius:8px;background:var(--color-surface);border:1px solid var(--color-border);border-left-width:4px;box-shadow:0 10px 15px -3px rgb(0 0 0 / .15);font-size:14px}
+.toast.success{border-left-color:#16a34a}.toast.error{border-left-color:#dc2626}.toast.info{border-left-color:#2563eb}.toast.warning{border-left-color:#d97706}
+.toast .act{padding:4px 8px;font-weight:500;color:var(--color-primary-strong);border-radius:4px}.toast .act:hover{background:var(--color-hover)}
+html.dark .toast .act{color:var(--color-primary)}
+@media (max-width:900px){.app{grid-template-columns:1fr}.notes{display:none}}
+</style>
+</head>
+<body>
+<div class="demo" role="region" aria-label="Prototype controls">
+  <b>Prototype</b>
+  <label>Sample <select id="d-sample"></select></label>
+  <label><input type="checkbox" id="d-ro"> Read-only editor</label>
+  <label><input type="checkbox" id="d-dark"> Dark</label>
+  <label>Indent <select id="d-indent"><option value="2">2 spaces</option><option value="4">4 spaces</option><option value="tab">Tab</option></select></label>
+  <span>Detection: <span class="state" id="d-state">-</span></span>
+  <span class="muted" style="opacity:.75">Type a JS object to make the button appear. Ctrl/⌘+Z undoes a conversion in one step. Alt+Shift+J or right-click in the editor converts at any time.</span>
+</div>
+
+<div class="app">
+  <main class="main">
+    <div class="urlbar">
+      <span class="method">POST</span>
+      <span class="url"><span class="v">{{baseUrl}}</span>/orders</span>
+      <button class="send" type="button">Send</button>
+    </div>
+    <div class="subtabs"><span>Params</span><span>Authorization</span><span>Headers <span class="muted">(1)</span></span><span class="on">Body</span><span>Scripts</span><span>Settings</span></div>
+
+    <div class="bar" role="radiogroup" aria-label="Body type">
+      <label><input type="radio" name="m"> none</label>
+      <label><input type="radio" name="m"> form-data</label>
+      <label><input type="radio" name="m"> x-www-form-urlencoded</label>
+      <label><input type="radio" name="m" checked> raw</label>
+      <label><input type="radio" name="m"> GraphQL</label>
+      <select class="fmt" id="fmt" aria-label="Raw body format">
+        <option value="text">Text</option><option value="json" selected>JSON</option><option value="html">HTML</option><option value="xml">XML</option><option value="javascript">JavaScript</option>
+      </select>
+      <button type="button" class="tb" id="beautify" title="Beautify / Format JSON">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3"/><path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/><path d="M11 3H9"/></svg>
+        Beautify
+      </button>
+      <!-- Last item of the row: appearing/disappearing never moves Beautify or the format select. -->
+      <button type="button" class="tb hl" id="o2j" data-testid="body-object-to-json-btn" aria-keyshortcuts="Alt+Shift+J" hidden>
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></svg>
+        <span class="lbl">Object to JSON</span><span class="dot" aria-hidden="true"></span>
+      </button>
+      <span class="phase2" id="p2" hidden title="Phase 2: in Text / JavaScript mode, offer 'Convert and switch to JSON'">Text/JS: phase 2</span>
+    </div>
+
+    <div class="edwrap" data-testid="monaco-editor-container">
+      <div class="ed">
+        <div class="gutter" id="gutter" aria-hidden="true"></div>
+        <div class="errline" id="errline" hidden></div>
+        <textarea id="ed" spellcheck="false" aria-label="Request body" wrap="off"></textarea>
+      </div>
+      <div class="marker" id="marker" role="alert" hidden>
+        <svg class="i i14" viewBox="0 0 24 24" aria-hidden="true" style="margin-top:2px"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></svg>
+        <span id="marker-msg"></span><button type="button" id="marker-go">Go to line</button>
+      </div>
+      <div class="status"><span id="st-pos">Ln 1, Col 1</span><span id="st-size"></span><span>JSON</span></div>
+    </div>
+  </main>
+
+  <aside class="notes" aria-label="Design notes">
+    <h3>Shown only when needed</h3>
+    <ul>
+      <li><b>Hidden by default.</b> It appears (orange, dot, fade-in and two soft pulses) only when detection finds a <b>JS object/array that is not JSON</b>: unquoted keys, 'single' quotes, trailing commas, <code>undefined</code>/<code>NaN</code>, a <code>const x =</code> prefix...</li>
+      <li>It also appears when JS-only syntax is found <b>before</b> an unconvertible part (e.g. <code>name: userName</code>), so the click can say what to fix.</li>
+      <li>Never shown for JSON (bare <code>{{var}}</code> and comments allowed), broken JSON, an empty body, bodies over 256 KB, non-JSON formats, or a read-only editor.</li>
+    </ul>
+    <h3>Layout</h3>
+    <ul><li>It is the <b>last item</b> of the row, after Beautify, so nothing moves when it comes and goes. Nothing sits to its right in JSON mode (the WSDL link is XML-only). Below 640 px the label shortens to icon + "JSON" so the row does not wrap.</li></ul>
+    <h3>Click</h3>
+    <ul>
+      <li><b>Success:</b> the body is replaced in place (one undo step). The button <b>disappears</b>, focus goes to the editor, and a toast lists the changes with <b>Undo</b>. If <code>undefined</code>/<code>NaN</code> were changed, the toast is a warning.</li>
+      <li><b>Undo</b> (Ctrl/⌘+Z or the toast): the body is a JS object again, so the button reappears 300 ms later.</li>
+      <li><b>Failure:</b> the button <b>stays</b>. An error toast and a red marker show the line and column. After the fix, the same button converts, with no need to find the shortcut. It disappears only when the body stops looking like a JS object.</li>
+    </ul>
+    <h3>Without the button</h3>
+    <ul>
+      <li><code>Alt+Shift+J</code> (⌥⇧J) and the editor right-click entry <b>Convert JS object to JSON</b> always work in raw JSON. This covers bodies over 256 KB.</li>
+      <li>Only these two show the "already valid JSON" info toast. The button never needs it.</li>
+    </ul>
+  </aside>
+</div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+/* ======================================================================
+   Reference converter: JS object/array literal -> JSON text. No eval.
+   Returns { ok, text, stats, nonJson } or { ok:false, error:{msg,pos,line,col} }
+   ====================================================================== */
+const DEPTH_MAX = 500;
+class ConvErr extends Error { constructor(msg, pos) { super(msg); this.pos = pos; } }
+function objectToJson(src, indent = '  ') {
+  let i = 0; const n = src.length;
+  const st = { keys: 0, quotes: 0, commas: 0, comments: 0, undef: 0, nan: 0, nums: 0, prefix: 0 };
+  const fail = (m, p = i) => { throw new ConvErr(m, p); };
+  const isIdStart = (c) => !!c && /[A-Za-z_$À-￿]/.test(c);
+  const isId = (c) => !!c && /[A-Za-z0-9_$À-￿]/.test(c);
+  const lc = (p) => { let line = 1, last = -1; for (let k = 0; k < p && k < n; k++) if (src[k] === '\n') { line++; last = k; } return { line, col: p - last }; };
+
+  function ws() {
+    for (;;) {
+      const c = src[i];
+      if (c === undefined) return;
+      if (/\s|﻿/.test(c)) { i++; continue; }
+      if (c === '/' && src[i + 1] === '/') { st.comments++; while (i < n && src[i] !== '\n') i++; continue; }
+      if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); if (e < 0) fail('Unclosed /* comment'); st.comments++; i = e + 2; continue; }
+      return;
+    }
+  }
+  function ident() { const s = i; while (i < n && isId(src[i])) i++; return src.slice(s, i); }
+  function variable() { // at "{{": kept exactly as written
+    const s = i, e = src.indexOf('}}', i + 2);
+    if (e < 0 || src.slice(i + 2, e).includes('\n')) fail('Unclosed {{variable}}', s);
+    i = e + 2; return src.slice(s, i);
+  }
+  function str() {
+    const q = src[i], s = i; i++; let out = '';
+    for (;;) {
+      if (i >= n) fail('Unterminated string', s);
+      const c = src[i];
+      if (c === q) { i++; break; }
+      if (c === '\n' || c === '\r') fail('Unterminated string (line break inside quotes)', s);
+      if (c === '\\') {
+        const d = src[i + 1]; i += 2;
+        switch (d) {
+          case 'n': out += '\n'; break; case 't': out += '\t'; break; case 'r': out += '\r'; break;
+          case 'b': out += '\b'; break; case 'f': out += '\f'; break; case 'v': out += '\v'; break;
+          case '0': if (/\d/.test(src[i] || '')) fail('Octal escapes are not supported', i - 2); out += '\0'; break;
+          case 'x': { const h = src.substr(i, 2); if (!/^[0-9a-fA-F]{2}$/.test(h)) fail('Bad \\x escape', i - 2); out += String.fromCharCode(parseInt(h, 16)); i += 2; break; }
+          case 'u': {
+            if (src[i] === '{') { const e = src.indexOf('}', i), h = src.slice(i + 1, e); if (e < 0 || !/^[0-9a-fA-F]{1,6}$/.test(h) || parseInt(h, 16) > 0x10FFFF) fail('Bad \\u{…} escape', i - 2); out += String.fromCodePoint(parseInt(h, 16)); i = e + 1; }
+            else { const h = src.substr(i, 4); if (!/^[0-9a-fA-F]{4}$/.test(h)) fail('Bad \\u escape', i - 2); out += String.fromCharCode(parseInt(h, 16)); i += 4; }
+            break;
+          }
+          case '\r': if (src[i] === '\n') i++; break; // line continuation
+          case '\n': case ' ': case ' ': break;
+          case undefined: fail('Unterminated string', s);
+          default: out += d;
+        }
+        continue;
+      }
+      out += c; i++;
+    }
+    if (q === "'") st.quotes++;
+    else { try { JSON.parse(src.slice(s, i)); } catch { st.quotes++; } } // "…" with JS-only escapes / raw tabs
+    return out;
+  }
+  const RX_RADIX = /0([xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|[oO][0-7](?:_?[0-7])*|[bB][01](?:_?[01])*)n?/y;
+  const RX_DEC = /(\d(?:_?\d)*)?(\.(?:\d(?:_?\d)*)?)?([eE][+-]?\d(?:_?\d)*)?n?/y;
+  function num() { // returns normalised JSON number text; never goes through Number(), so big/precise values survive
+    const s = i; let neg = false;
+    if (src[i] === '-' || src[i] === '+') { neg = src[i] === '-'; if (src[i] === '+') st.nums++; i++; }
+    if (src.startsWith('Infinity', i)) { i += 8; st.nan++; return 'null'; }
+    if (src.startsWith('NaN', i)) { i += 3; st.nan++; return 'null'; }
+    let out;
+    RX_RADIX.lastIndex = i; let m = RX_RADIX.exec(src);
+    if (m) { out = BigInt('0' + m[1].replace(/_/g, '')).toString(); i = RX_RADIX.lastIndex; st.nums++; }
+    else {
+      RX_DEC.lastIndex = i; m = RX_DEC.exec(src);
+      const intP = m[1] || '', frac = m[2] || '', exp = m[3] || '';
+      if (!intP && frac.length <= 1) fail(neg || src[s] === '+' ? 'A number is missing after the sign' : `Unexpected "${src[i]}"`, s);
+      const int = intP.replace(/_/g, '') || '0';
+      if (int.length > 1 && int[0] === '0') fail('Numbers cannot start with 0', s);
+      out = int + (frac.length > 1 ? frac.replace(/_/g, '') : '') + exp.replace(/_/g, '');
+      if (out !== m[0]) st.nums++;
+      i = RX_DEC.lastIndex;
+    }
+    if (isId(src[i])) fail(`Unexpected "${src[i]}" after a number`);
+    return (neg ? '-' : '') + out;
+  }
+  function value(depth) {
+    if (depth > DEPTH_MAX) fail(`Nested more than ${DEPTH_MAX} levels deep`);
+    ws(); const c = src[i];
+    if (c === undefined) fail('Unexpected end of body - a value is missing');
+    if (c === '{' && src[i + 1] === '{') return { t: 'lit', v: variable() };
+    if (c === '{') return obj(depth);
+    if (c === '[') return arr(depth);
+    if (c === '"' || c === "'") return { t: 'lit', v: JSON.stringify(str()) };
+    if (c === '`') fail('Template literals are not supported - use "double" or \'single\' quotes');
+    if (c === '-' || c === '+' || c === '.' || /\d/.test(c)) return { t: 'lit', v: num() };
+    if (isIdStart(c)) {
+      const s = i, w = ident();
+      if (w === 'true' || w === 'false' || w === 'null') return { t: 'lit', v: w };
+      if (w === 'undefined') { st.undef++; return { t: 'undef' }; }
+      if (w === 'NaN' || w === 'Infinity') { st.nan++; return { t: 'lit', v: 'null' }; }
+      if (w === 'function' || w === 'async') fail('Functions are not supported', s);
+      if (w === 'new') fail('"new" expressions are not supported - write the value itself', s);
+      ws();
+      if (src[i] === '=' && src[i + 1] === '>') fail('Arrow functions are not supported', s);
+      if (src[i] === '(') fail(`Function call ${w}(…) is not supported`, s);
+      if (src[i] === '.') fail(`"${w}.…" is an expression - write the value itself`, s);
+      fail(`"${w}" is a JavaScript variable - write a value or {{${w}}}`, s);
+    }
+    if (c === '(') fail('Functions and expressions are not supported');
+    if (c === '/') fail('Regular expressions are not supported');
+    fail(`Unexpected "${c}"`);
+  }
+  function after(closer, open) { // true = comma consumed, false = at closer
+    ws(); const c = src[i];
+    if (c === ',') { i++; ws(); if (src[i] === closer) st.commas++; return true; }
+    if (c === closer) return false;
+    if (c === undefined) { const p = lc(open); fail(`Missing "${closer}" for the bracket opened at line ${p.line}, column ${p.col}`, open); }
+    if ('+-*/%?.&|<>=!'.includes(c)) fail('Expressions are not supported - write the final value');
+    fail(`Expected "," or "${closer}"`);
+  }
+  function obj(depth) {
+    const open = i; i++; const entries = [];
+    for (;;) {
+      ws(); const c = src[i], ks = i; let key;
+      if (c === '}') { i++; break; }
+      if (c === '"' || c === "'") key = str();
+      else if (c === '{' && src[i + 1] === '{') { key = variable(); st.keys++; }
+      else if (c === '[') fail('Computed keys [ … ] are not supported');
+      else if (src.startsWith('...', i)) fail('Spread (...) is not supported');
+      else if (/\d/.test(c)) { key = num(); st.keys++; }
+      else if (isIdStart(c)) { key = ident(); st.keys++; }
+      else if (c === undefined) { const p = lc(open); fail(`Missing "}" for the object opened at line ${p.line}, column ${p.col}`, open); }
+      else fail(`Unexpected "${c}" - a key is expected`);
+      ws();
+      if (src[i] !== ':') {
+        if (src[i] === ',' || src[i] === '}') fail(`Shorthand property "${key}" is not supported - write ${key}: value`, ks);
+        if (src[i] === '(') fail('Methods are not supported', ks);
+        fail('Expected ":" after the key');
+      }
+      i++;
+      const v = value(depth + 1);
+      if (v.t !== 'undef') entries.push([JSON.stringify(key), v]);
+      if (!after('}', open)) { i++; break; }
+    }
+    return { t: 'obj', entries };
+  }
+  function arr(depth) {
+    const open = i; i++; const items = [];
+    for (;;) {
+      ws();
+      if (src[i] === ']') { i++; break; }
+      if (src[i] === ',') fail('Empty array slot - remove the extra comma');
+      const v = value(depth + 1);
+      items.push(v.t === 'undef' ? { t: 'lit', v: 'null' } : v);
+      if (!after(']', open)) { i++; break; }
+    }
+    return { t: 'arr', items };
+  }
+  function print(v, lvl) {
+    if (v.t === 'lit') return v.v;
+    const pad = indent.repeat(lvl + 1), end = indent.repeat(lvl);
+    if (v.t === 'arr') return v.items.length ? '[\n' + v.items.map((x) => pad + print(x, lvl + 1)).join(',\n') + '\n' + end + ']' : '[]';
+    return v.entries.length ? '{\n' + v.entries.map(([k, x]) => pad + k + ': ' + print(x, lvl + 1)).join(',\n') + '\n' + end + '}' : '{}';
+  }
+  try {
+    ws();
+    const PRE = /(?:(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=|module\.exports\s*=|export\s+default)\s*/y;
+    PRE.lastIndex = i; if (PRE.exec(src)) { i = PRE.lastIndex; st.prefix++; ws(); }
+    if (!(src[i] === '{' || src[i] === '[') || src.startsWith('{{', i)) fail('The body must start with { or [');
+    const root = value(0);
+    ws(); if (src[i] === ';') { i++; st.prefix++; ws(); }
+    if (i < n) fail('Unexpected text after the closing bracket');
+    return { ok: true, text: print(root, 0), stats: st, nonJson: nonJsonSeen() };
+  } catch (e) {
+    if (!(e instanceof ConvErr)) throw e;
+    // nonJson on a failure = JS-only syntax was seen before the error: the body "looks like a JS object" (button shows).
+    const p = lc(e.pos); return { ok: false, nonJson: nonJsonSeen(), error: { msg: e.message, pos: e.pos, line: p.line, col: p.col } };
+  }
+  function nonJsonSeen() { return st.keys + st.quotes + st.commas + st.undef + st.nan + st.nums + st.prefix > 0; } // comments alone do not count
+}
+
+/* ======================================================================
+   Prototype UI
+   ====================================================================== */
+const $ = (s) => document.querySelector(s);
+const ed = $('#ed'), btn = $('#o2j'), gutter = $('#gutter');
+const DETECT_LIMIT = 256 * 1024;
+const SAMPLES = {
+  'Order - pasted from Node (deep, {{vars}})': `// Create order - pasted from a Node script
+{
+  id: {{orderId}},
+  customer: {
+    name: '{{customerName}}',
+    email: "{{email}}",
+    address: {
+      street: 'Herzl 12',
+      geo: { lat: 32.08, lng: 34.78, },
+    },
+  },
+  items: [
+    { sku: 'A-100', qty: 2, tags: ['new', 'sale',], options: { color: 'red', sizes: [{ eu: 42, us: 9 }] } },
+    { sku: 'B-200', qty: 1, discount: .15 },
+  ],
+  /* sent by the checkout */
+  meta: { source: "web", retries: 0x0A, notes: undefined },
+}`,
+  'Config - 7 levels, arrays of objects of arrays': `const payload = {
+  tenant: '{{tenantId}}',
+  rules: [
+    {
+      name: 'eu-only',
+      when: {
+        all: [
+          { field: 'country', in: ['IL', 'DE', 'FR'] },
+          { any: [ { field: 'plan', eq: 'pro' }, { field: 'seats', gte: 1_000 } ] },
+        ],
+      },
+      then: { actions: [ { type: 'tag', args: { names: ['eu', "vip"], ttl: {{ttl}} } } ] },
+    },
+  ],
+  limits: { rate: { perMinute: 600, burst: { size: 50, refill: 'it\\'s 1/s' } } },
+};`,
+  'Already JSON with bare {{id}} (no button)': `{
+  "id": {{id}},
+  "name": "{{name}}",
+  "roles": ["admin", "editor"],
+  "profile": { "age": 41, "tags": [] }
+}`,
+  'Looks like JS but cannot convert (button stays)': `{
+  user: {
+    id: 7,
+    name: userName,
+    createdAt: new Date(),
+    tags: [\`a\`],
+  },
+}`,
+  'Large body - 600 KB (no detection, no button)': null,
+  'Empty': '',
+};
+function bigSample() {
+  const rows = []; for (let k = 0; k < 4000; k++) rows.push(`  { id: ${k}, name: 'user ${k}', tags: ['a', 'b'], address: { city: 'Tel Aviv', zip: '${60000 + k}' }, active: true, },`);
+  return `[\n${rows.join('\n')}\n]`;
+}
+const sel = $('#d-sample');
+for (const k of Object.keys(SAMPLES)) sel.add(new Option(k, k));
+
+let state = 'empty', timer = 0, lastErr = null;
+const indentStr = () => ({ 2: '  ', 4: '    ', tab: '\t' })[$('#d-indent').value];
+const visible = () => $('#fmt').value === 'json' && !ed.readOnly;
+const kb = () => (/Mac|iPhone|iPad/.test(navigator.platform) ? '⌥⇧J' : 'Alt+Shift+J');
+
+function renderGutter() {
+  const lines = ed.value.split('\n').length; let h = '';
+  for (let k = 1; k <= lines; k++) h += `<div${lastErr && lastErr.line === k ? ' class="err"' : ''}>${k}</div>`;
+  gutter.innerHTML = h; gutter.scrollTop = ed.scrollTop;
+  const el = $('#errline');
+  if (lastErr) { el.hidden = false; el.style.top = 8 + (lastErr.line - 1) * 20 - ed.scrollTop + 'px'; } else el.hidden = true;
+  $('#st-size').textContent = (ed.value.length / 1024).toFixed(1) + ' KB';
+}
+// States: empty | json | invalid | object (convertible JS) | objectErr (JS-like, cannot convert) | unchecked (> 256 KB)
+const SHOWN = new Set(['object', 'objectErr']);
+function setState(s) {
+  state = s;
+  const show = visible() && SHOWN.has(s), was = !btn.hidden;
+  btn.hidden = !show;
+  if (show && !was) { btn.classList.remove('pulse'); void btn.offsetWidth; btn.classList.add('pulse'); } // pulse only when it appears
+  btn.title = s === 'objectErr'
+    ? `This looks like a JavaScript object. Convert it to JSON (${kb()}) - some parts need fixing first`
+    : `This body is a JavaScript object, not JSON. Convert it to JSON (${kb()})`;
+  btn.setAttribute('aria-description', 'JavaScript object detected');
+}
+function detect() {
+  const t = ed.value;
+  if (!t.trim()) { setState('empty'); $('#d-state').textContent = 'empty - button hidden'; return; }
+  if (t.length > DETECT_LIMIT) { setState('unchecked'); $('#d-state').textContent = 'unchecked (> 256 KB) - no button; use Alt+Shift+J or right-click'; return; }
+  const t0 = performance.now(), r = objectToJson(t, indentStr());
+  setState(r.ok ? (r.nonJson ? 'object' : 'json') : (r.nonJson ? 'objectErr' : 'invalid'));
+  $('#d-state').textContent = state + ` (${(performance.now() - t0).toFixed(1)} ms) - button ${btn.hidden ? 'hidden' : 'shown'}`;
+}
+function clearMarker() { lastErr = null; $('#marker').hidden = true; renderGutter(); }
+function showMarker(err) {
+  lastErr = err; $('#marker').hidden = false;
+  $('#marker-msg').textContent = `Line ${err.line}, column ${err.col}: ${err.msg}`;
+  goTo(err); renderGutter();
+}
+function goTo(err) {
+  ed.focus(); ed.setSelectionRange(err.pos, err.pos);
+  ed.scrollTop = Math.max(0, (err.line - 4) * 20); updatePos();
+}
+function replaceAll(text) { // one native undo step (Monaco: pushUndoStop + executeEdits + pushUndoStop)
+  ed.focus(); ed.select();
+  if (!document.execCommand || !document.execCommand('insertText', false, text)) ed.value = text;
+  ed.setSelectionRange(0, 0); ed.scrollTop = 0;
+}
+function toast(kind, msg, action) {
+  const el = document.createElement('div'); el.className = 'toast ' + kind; el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  el.innerHTML = `<span></span>`; el.firstChild.textContent = msg;
+  if (action) { const b = document.createElement('button'); b.className = 'act'; b.textContent = action.label; b.onclick = () => { action.run(); el.remove(); }; el.append(b); }
+  const x = document.createElement('button'); x.className = 'act'; x.setAttribute('aria-label', 'Dismiss'); x.textContent = '×'; x.onclick = () => el.remove(); el.append(x);
+  $('#toasts').append(el); setTimeout(() => el.remove(), kind === 'error' ? 8000 : 5000);
+}
+function summary(s) {
+  const p = [];
+  if (s.keys) p.push(`${s.keys} key${s.keys > 1 ? 's' : ''} quoted`);
+  if (s.quotes) p.push(`${s.quotes} string${s.quotes > 1 ? 's' : ''} re-quoted`);
+  if (s.commas) p.push(`${s.commas} trailing comma${s.commas > 1 ? 's' : ''} removed`);
+  if (s.comments) p.push(`${s.comments} comment${s.comments > 1 ? 's' : ''} removed`);
+  if (s.nums) p.push(`${s.nums} number${s.nums > 1 ? 's' : ''} normalised`);
+  return p.join(', ');
+}
+function convert(source) { // source: 'button' | 'shortcut' | 'menu'
+  if ($('#fmt').value !== 'json' || ed.readOnly || !ed.value.trim()) return;
+  clearTimeout(timer);
+  const before = ed.value, r = objectToJson(before, indentStr());
+  if (!r.ok) { // the button stays: the body still looks like a JS object, and the marker says what to fix
+    showMarker(r.error);
+    return toast('error', `Cannot convert to JSON - line ${r.error.line}, column ${r.error.col}: ${r.error.msg}`);
+  }
+  if (!r.nonJson && !r.stats.comments) return toast('info', 'The body is already valid JSON - nothing to convert'); // shortcut / menu only
+  replaceAll(r.text); clearMarker(); detect(); // the body is JSON now: the button hides; focus is already in the editor
+  const undo = { label: 'Undo', run: () => { ed.focus(); if (!document.execCommand('undo')) ed.value = before; renderGutter(); clearTimeout(timer); timer = setTimeout(detect, 300); } };
+  const warn = [];
+  if (r.stats.undef) warn.push(`${r.stats.undef} undefined removed`);
+  if (r.stats.nan) warn.push(`${r.stats.nan} NaN/Infinity changed to null`);
+  if (warn.length) toast('warning', `Converted to JSON. Check: ${warn.join(', ')}`, undo);
+  else toast('success', `Converted to JSON - ${summary(r.stats) || 'formatted'}`, undo);
+}
+function updatePos() {
+  const before = ed.value.slice(0, ed.selectionStart), line = before.split('\n').length;
+  $('#st-pos').textContent = `Ln ${line}, Col ${ed.selectionStart - before.lastIndexOf('\n')}`;
+}
+function load(name) {
+  ed.value = SAMPLES[name] === null ? bigSample() : SAMPLES[name];
+  clearMarker(); detect(); renderGutter();
+}
+function applyVisibility() {
+  const json = $('#fmt').value === 'json';
+  $('#beautify').hidden = !json;
+  $('#p2').hidden = !['text', 'javascript'].includes($('#fmt').value);
+  detect();
+}
+// Monaco context-menu action (editor.addAction, group 1_modification): always there in raw JSON, button or not.
+const ctx = document.createElement('div'); ctx.className = 'ctx'; ctx.hidden = true; ctx.setAttribute('role', 'menu');
+document.body.append(ctx);
+ed.addEventListener('contextmenu', (e) => {
+  if ($('#fmt').value !== 'json' || ed.readOnly) return;
+  e.preventDefault();
+  ctx.innerHTML = `<button type="button" role="menuitem" data-a="o2j"><span>Convert JS object to JSON</span><span class="kbd">${kb()}</span></button><button type="button" role="menuitem" data-a="fmt"><span>Format Document</span><span class="kbd">⇧⌥F</span></button><hr><button type="button" role="menuitem" data-a="x"><span>Insert variable</span></button><button type="button" role="menuitem" data-a="x"><span>Cut</span></button><button type="button" role="menuitem" data-a="x"><span>Copy</span></button><button type="button" role="menuitem" data-a="x"><span>Paste</span></button>`;
+  ctx.style.left = e.clientX + 'px'; ctx.style.top = e.clientY + 'px'; ctx.hidden = false; ctx.querySelector('button').focus();
+});
+ctx.addEventListener('click', (e) => { const a = e.target.closest('button')?.dataset.a; ctx.hidden = true; if (a === 'o2j') convert('menu'); else if (a === 'fmt') $('#beautify').click(); });
+document.addEventListener('mousedown', (e) => { if (!ctx.contains(e.target)) ctx.hidden = true; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') ctx.hidden = true; });
+
+ed.addEventListener('input', () => { if (lastErr) clearMarker(); renderGutter(); clearTimeout(timer); timer = setTimeout(detect, 300); });
+ed.addEventListener('scroll', renderGutter);
+ed.addEventListener('keyup', updatePos); ed.addEventListener('click', updatePos);
+ed.addEventListener('keydown', (e) => { if (e.key === 'Tab') { e.preventDefault(); document.execCommand('insertText', false, indentStr()); } });
+btn.addEventListener('click', () => convert('button'));
+$('#marker-go').addEventListener('click', () => lastErr && goTo(lastErr));
+$('#beautify').addEventListener('click', () => {
+  try { replaceAll(JSON.stringify(JSON.parse(ed.value), null, indentStr())); detect(); renderGutter(); }
+  catch (e) { toast('error', `Cannot beautify - invalid JSON: ${e.message}`); }
+});
+window.addEventListener('keydown', (e) => {
+  if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyJ') { e.preventDefault(); convert('shortcut'); }
+}, { capture: true });
+sel.addEventListener('change', () => load(sel.value));
+$('#fmt').addEventListener('change', applyVisibility);
+$('#d-ro').addEventListener('change', (e) => { ed.readOnly = e.target.checked; applyVisibility(); });
+$('#d-dark').addEventListener('change', (e) => document.documentElement.classList.toggle('dark', e.target.checked));
+$('#d-indent').addEventListener('change', () => { ed.style.tabSize = $('#d-indent').value === '4' ? 4 : 2; });
+load(sel.value); applyVisibility();
+</script>
+</body>
+</html>

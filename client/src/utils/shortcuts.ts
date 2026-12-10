@@ -1,4 +1,4 @@
-export type ShortcutName = 'search' | 'save' | 'send' | 'validate' | 'validateResponse' | 'saveSnapshot';
+export type ShortcutName = 'search' | 'save' | 'send' | 'validate' | 'validateResponse' | 'saveSnapshot' | 'objectToJson';
 
 export const DEFAULT_SHORTCUTS: Record<ShortcutName, string> = {
   search: 'ctrl+k',
@@ -8,6 +8,8 @@ export const DEFAULT_SHORTCUTS: Record<ShortcutName, string> = {
   // Free in the browser and in the desktop app's menus (Edit/View/Window roles use Ctrl/Cmd combos only).
   validateResponse: 'alt+shift+r',
   saveSnapshot: 'alt+shift+s',
+  // Body editor, raw JSON only (Convert object to JSON). macOS ⌥⇧J gives a composed key: matched by e.code.
+  objectToJson: 'alt+shift+j',
 };
 
 /** Combos the browser handles itself before the page ever sees them (P3.7). */
