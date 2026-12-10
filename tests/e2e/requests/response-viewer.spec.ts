@@ -745,6 +745,71 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     expect(saved.headers.find((h: any) => h.key === 'Authorization').value).toBe('Bearer s3cret');
   });
 
+  test('the save dialog warns before saving a body over 512 KB and a binary body', async ({ page }) => {
+    let reply = { body: env(`<q:GetQuoteResponse><q:price>1</q:price><q:currency>${'U'.repeat(600 * 1024)}</q:currency></q:GetQuoteResponse>`), contentType: 'text/xml' };
+    await open(page, () => reply);
+    await send(page);
+    await page.getByTestId('response-save-snapshot').click();
+    const warn = page.getByTestId('snapshot-size-warning');
+    await expect(warn).toBeVisible();
+    await expect(warn).toHaveAttribute('role', 'alert');
+    await expect(warn).toContainText('first 512 KB');
+    await page.getByTestId('snapshot-cancel').click();
+    reply = { body: '\u0089PNG\r\n\u001a\n\u0000\u0000binary', contentType: 'image/png' };
+    await send(page);
+    await page.getByTestId('response-save-snapshot').click();
+    await expect(warn).toBeVisible();
+    await expect(warn).toContainText('binary');
+  });
+
+  test('a secret variable value written out in the body, a header or the URL is saved as {{name}}', async ({ page }) => {
+    const { collectionId, requestId, wsId } = await open(page, () => ({ body: OK }));
+    expect((await page.request.put(`/api/collections/${collectionId}`, { data: { variables: [{ key: 'apiKey', value: 'k-SECRET-123', type: 'secret', enabled: true }, { key: 'plain', value: 'p-VISIBLE-9', enabled: true }] } })).ok()).toBeTruthy();
+    expect((await page.request.put(`/api/requests/${requestId}`, { data: {
+      url: 'https://mock.test/q?k=k-SECRET-123',
+      headers: [{ key: 'X-Key', value: 'k-SECRET-123', enabled: true }, { key: 'X-Plain', value: 'p-VISIBLE-9', enabled: true }],
+      body: { mode: 'raw', rawLanguage: 'xml', raw: env('<q:GetQuote><q:symbol>k-SECRET-123</q:symbol></q:GetQuote>') },
+    } })).ok()).toBeTruthy();
+    await page.reload();
+    for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap', 'GetQuote']) await page.getByTestId(`node-${n}`).click();
+    await send(page);
+    await page.getByTestId('response-save-snapshot').click();
+    await page.getByTestId('snapshot-save').click();
+    await expect(page.getByTestId('snapshot-count')).toHaveText('1');
+    const [s] = await (await page.request.get(`/api/workspaces/${wsId}/snapshots`)).json();
+    const rec = await (await page.request.get(`/api/snapshots/${s._id}`)).json();
+    expect(JSON.stringify(rec.request)).not.toContain('k-SECRET-123');
+    expect(rec.request.body.raw).toContain('<q:symbol>{{apiKey}}</q:symbol>');
+    expect(rec.request.url).toBe('https://mock.test/q?k={{apiKey}}');
+    expect(rec.request.headers.find((h: any) => h.key === 'X-Key').value).toBe('{{apiKey}}');
+    expect(rec.request.headers.find((h: any) => h.key === 'X-Plain').value).toBe('p-VISIBLE-9');
+  });
+
+  test('duplicate and copy to workspace take the saved responses along', async ({ page }) => {
+    const { requestId, wsId } = await open(page, () => ({ body: OK }));
+    const payload = { name: 'Happy path', request: { method: 'POST', url: 'https://mock.test/q', headers: [] }, response: { status: 200, statusText: 'OK', headers: {}, body: OK, responseTime: 1, size: OK.length } };
+    expect((await page.request.post(`/api/requests/${requestId}/snapshots`, { data: payload })).status()).toBe(201);
+    await page.reload();
+    for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap']) await page.getByTestId(`node-${n}`).click();
+    const countOf = (name: string) => page.locator('[data-testid="node-container"]', { has: page.getByTestId(`node-${name}`) }).getByTestId('snapshot-count');
+    await expect(countOf('GetQuote')).toHaveText('1');
+    // Duplicate (tree menu)
+    const node = page.locator('[data-testid="node-container"]', { has: page.getByTestId('node-GetQuote') }).first();
+    await node.hover();
+    await node.getByTestId('action-menu-btn').click();
+    await page.getByTestId('action-menu-duplicate').click();
+    await expect(countOf('GetQuote (Copy)')).toHaveText('1');
+    // Copy to workspace (same workspace, the collection root)
+    await node.hover();
+    await node.getByTestId('action-menu-btn').click();
+    await page.getByTestId('action-menu-copy-to-workspace').click();
+    await page.getByTestId('copy-submit-btn').click();
+    await expect(page.getByTestId('copy-to-workspace-modal')).toBeHidden();
+    const list = await (await page.request.get(`/api/workspaces/${wsId}/snapshots`)).json();
+    expect(list.map((s: any) => s.name)).toEqual(['Happy path', 'Happy path', 'Happy path']);
+    expect(new Set(list.map((s: any) => s.requestId)).size).toBe(3);
+  });
+
   test('the API refuses a 51st saved response for a request (409)', async ({ page }) => {
     const { requestId } = await open(page, () => ({ body: OK }));
     const payload = (i: number) => ({ name: `s${i}`, request: { method: 'POST', url: 'https://mock.test/q', headers: [] }, response: { status: 200, statusText: 'OK', headers: {}, body: OK, responseTime: 1, size: OK.length } });

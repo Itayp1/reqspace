@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { X, Camera } from 'lucide-react';
+import { X, Camera, TriangleAlert } from 'lucide-react';
 import { DialogPanel } from '../ui/Dialog';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useEscape } from '../../hooks/useEscape';
@@ -83,11 +83,16 @@ export function SnapshotDialog({ onClose, request, response, sampleElement, edit
                     <span className="block text-xs text-text-muted">Off: auth, API-key and cookie values are saved as ••••••. On: they are saved encrypted, and anyone who can open the request sees them.</span>
                   </span>
                 </label>
-                <p data-testid="snapshot-size-note" className="text-xs text-text-muted">
-                  {response?.isBase64 ? 'Binary body: only the status and headers are saved.'
-                    : over ? `The body is ${(bytes / 1024).toFixed(0)} KB: the first 512 KB are saved.`
-                    : 'The request as written and the whole response are saved. Up to 50 per request.'}
-                </p>
+                {response?.isBase64 || over ? (
+                  // Said before saving: what will not be kept.
+                  <p data-testid="snapshot-size-warning" role="alert" className="flex gap-2 text-xs border border-warning bg-warning-subtle text-warning rounded px-2 py-1.5">
+                    <TriangleAlert size={14} className="shrink-0 mt-px" aria-hidden="true" />
+                    {response?.isBase64 ? 'The body is binary: only the status, headers and size are saved, not the body.'
+                      : `The body is ${(bytes / 1024).toFixed(0)} KB: only the first 512 KB will be saved.`}
+                  </p>
+                ) : (
+                  <p data-testid="snapshot-size-note" className="text-xs text-text-muted">The request as written and the whole response are saved. Up to 50 per request.</p>
+                )}
               </>
             )}
           </div>

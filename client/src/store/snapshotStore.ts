@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import api from '../api/axios';
 import { useAuthStore } from './authStore';
 import { useCollectionStore } from './collectionStore';
+import { useEnvironmentStore } from './environmentStore';
 import { resolveAllVariables, resolveWithSource } from '../utils/variables';
 import { toRequestPayload } from '../utils/requestPayload';
 import type { ActiveRequest, ResponseData } from './requestStore';
@@ -85,9 +86,39 @@ function capBody(body: string): string {
   return body.slice(0, lo);
 }
 
+/** Values of the secret variables in scope (collection, environment, globals, profile) with their names, longest first. */
+function secretValues(collectionId?: string): [string, string][] {
+  const out = new Map<string, string>();
+  const add = (vars: any[] | undefined) => {
+    for (const v of vars ?? []) {
+      if (!v?.key || !(v.type === 'secret' || v.isSecret)) continue;
+      // Very short values ("1", "on") would replace ordinary text.
+      for (const x of [v.value, v.currentValue, v.initialValue]) if (typeof x === 'string' && x.length >= 4 && !out.has(x)) out.set(x, v.key);
+    }
+  };
+  const col = collectionId ? (useCollectionStore.getState().collections.find((c) => c._id === collectionId) as any) : null;
+  const { environments, activeEnvironmentId, globalEnvironment, userProfileVariables } = useEnvironmentStore.getState();
+  add(col?.variables);
+  add(userProfileVariables as any[]);
+  add(environments.find((e) => e._id === activeEnvironmentId)?.variables as any[]);
+  add(globalEnvironment?.variables as any[]);
+  return [...out].sort((a, b) => b[0].length - a[0].length);
+}
+
+/** Every string in `v` with secret variable values written back as `{{name}}`. */
+function maskSecretValues<T>(v: T, secrets: [string, string][]): T {
+  if (!secrets.length) return v;
+  if (typeof v === 'string') return secrets.reduce((s, [value, name]) => s.split(value).join(`{{${name}}}`), v as string) as any;
+  if (Array.isArray(v)) return v.map((x) => maskSecretValues(x, secrets)) as any;
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, maskSecretValues(x, secrets)])) as any;
+  return v;
+}
+
 /** Saves the request as written and its response under the request. */
 export async function saveSnapshot(req: ActiveRequest, res: ResponseData, opts: { name: string; description?: string; includeSecrets: boolean; isSample?: boolean }): Promise<SnapshotRecord> {
-  const p: any = toRequestPayload(req as any);
+  let p: any = toRequestPayload(req as any);
+  // Without "Include secret values", a secret variable's value written out in the URL, a header or the body is saved as {{name}}.
+  if (!opts.includeSecrets) p = { ...p, ...maskSecretValues({ url: p.url, params: p.params, headers: p.headers, auth: p.auth, body: p.body }, secretValues(req.collectionId)) };
   const body = res.isBase64 ? '' : capBody(String(res.body ?? ''));
   const headers: Record<string, string | string[]> = {};
   for (const [k, v] of Object.entries(res.headers || {})) headers[k] = Array.isArray(v) ? v.map(String) : String(v);
