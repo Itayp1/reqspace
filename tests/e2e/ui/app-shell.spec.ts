@@ -713,6 +713,18 @@ test.describe('Tab reorder and limit', () => {
     await expect.poll(() => strip(page).evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
   });
 
+  // UI-TAB-REVEAL: the active tab ended up under the arrow button or fade at the edge.
+  test('[UI-TAB-REVEAL] a newly opened tab is fully visible, clear of the strip edge', async ({ page }) => {
+    await registerUser(page, 'reveal');
+    for (let i = 0; i < 9; i++) await page.getByTestId('new-tab-btn').click();
+    const active = strip(page).locator('[data-tab-id]', { has: page.locator('[aria-selected="true"]') });
+    await expect.poll(async () => {
+      const s = (await strip(page).boundingBox())!;
+      const t = (await active.boundingBox())!;
+      return t.x >= s.x - 0.5 && t.x + t.width <= s.x + s.width + 0.5;
+    }).toBe(true);
+  });
+
   test('T7 tab list filters, selects and shows the count', async ({ page }) => {
     await seedRequests(page, 'tabs_t7', ['Get user']);
     await newTabs(page, 18);

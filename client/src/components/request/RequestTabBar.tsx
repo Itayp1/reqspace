@@ -92,7 +92,8 @@ export const RequestTabBar: React.FC = () => {
   // On a narrow screen the active tab can sit outside the scrolled strip.
   useEffect(() => {
     if (activeTabId) tabEl(activeTabId)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [activeTabId]);
+    // The arrows appear after the tabs overflow and take width from the strip, so scroll again then.
+  }, [activeTabId, tabs.length, overflow.any]);
 
   // Arrows and fades only when the tabs overflow.
   const updateOverflow = useCallback(() => {
@@ -372,7 +373,7 @@ export const RequestTabBar: React.FC = () => {
                   openMenuFor(tab.tabId!, e.clientX, e.clientY);
                 }}
                 onClick={() => selectTab(tab.tabId!)}
-                className={`group relative flex items-center gap-2 pl-3 pr-1 py-1 text-xs rounded-t border-t-2 transition-colors max-w-[180px] min-w-24 shrink-0 has-[[role=tab]:focus-visible]:ring-2 has-[[role=tab]:focus-visible]:ring-primary ${
+                className={`scroll-mx-8 group relative flex items-center gap-2 pl-3 pr-1 py-1 text-xs rounded-t border-t-2 transition-colors max-w-[180px] min-w-24 shrink-0 has-[[role=tab]:focus-visible]:ring-2 has-[[role=tab]:focus-visible]:ring-primary ${
                   draggedTabId ? 'cursor-grabbing' : 'cursor-grab'
                 } ${draggedTabId === tab.tabId ? 'opacity-40' : ''} ${
                   isActive
