@@ -528,7 +528,7 @@ class SampleBuilder {
 
 // ───────────────────────── main ─────────────────────────
 
-function sanitizeSourceUrl(raw?: string): string | null {
+export function sanitizeSourceUrl(raw?: string): string | null {
   if (!raw) return null;
   try {
     const u = new URL(raw);

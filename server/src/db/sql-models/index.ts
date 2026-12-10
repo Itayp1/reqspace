@@ -258,6 +258,9 @@ export class SqlApiSchema extends Model {
   declare sha256: string;
   declare sizeBytes: number;
   declare createdBy: string;
+  declare refreshedAt: Date | null;
+  declare refreshedBy: string | null;
+  declare sourceKind: string | null;
   declare createdAt: Date;
   declare updatedAt: Date;
 }
@@ -578,6 +581,10 @@ export function initSqlModels() {
     sha256: { type: DataTypes.STRING(64), allowNull: false },
     sizeBytes: { type: DataTypes.INTEGER, allowNull: false },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
+    // Refresh WSDL (migration 034): last fetched again (when, by whom) and the source kind (url | file | paste).
+    refreshedAt: { type: DataTypes.DATE, allowNull: true },
+    refreshedBy: { type: DataTypes.STRING(36), allowNull: true },
+    sourceKind: { type: DataTypes.STRING(16), allowNull: true },
   }, { sequelize: sq, tableName: 'api_schemas', timestamps: true,
     indexes: [{ fields: ['collectionId'], name: 'api_schemas_collection_id' }] });
 

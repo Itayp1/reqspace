@@ -1,4 +1,5 @@
-﻿import { SqlFolder } from '../db/sql-models';
+﻿import type { Transaction } from 'sequelize';
+import { SqlFolder } from '../db/sql-models';
 import { v4 as uuidv4 } from 'uuid';
 
 export interface IFolderRecord {
@@ -40,8 +41,8 @@ export const FolderRepository = {
     return (await SqlFolder.findAll({ where: { collectionId: { [Op.in]: collectionIds } }, order: [['order', 'ASC']] })).map(sqlToRecord);
   },
 
-  async create(data: { collectionId: string; name: string; parentFolderId?: string | null; description?: string; auth?: any; preRequestScript?: string; testScript?: string; order?: number }): Promise<IFolderRecord> {
-    return sqlToRecord(await SqlFolder.create({ id: uuidv4(), collectionId: data.collectionId, name: data.name, parentFolderId: data.parentFolderId ?? null, description: data.description || '', auth: JSON.stringify(data.auth || { type: 'inherit' }), preRequestScript: data.preRequestScript || '', testScript: data.testScript || '', order: data.order ?? 0 }));
+  async create(data: { collectionId: string; name: string; parentFolderId?: string | null; description?: string; auth?: any; preRequestScript?: string; testScript?: string; order?: number }, transaction?: Transaction): Promise<IFolderRecord> {
+    return sqlToRecord(await SqlFolder.create({ id: uuidv4(), collectionId: data.collectionId, name: data.name, parentFolderId: data.parentFolderId ?? null, description: data.description || '', auth: JSON.stringify(data.auth || { type: 'inherit' }), preRequestScript: data.preRequestScript || '', testScript: data.testScript || '', order: data.order ?? 0 }, { transaction }));
   },
 
   async countInCollection(collectionId: string, parentFolderId: string | null): Promise<number> {

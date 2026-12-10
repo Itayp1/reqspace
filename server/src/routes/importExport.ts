@@ -15,6 +15,7 @@ import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
 import { SnapshotRepository, maskRequest, maskResponseHeaders, type SnapshotInput } from '../repositories/SnapshotRepository';
 import { buildWsdlImport, WsdlImportError } from '../utils/wsdlImport';
+import { generatedMark, plannedAsRequest } from '../utils/wsdlRefresh';
 import { noteRouteError } from '../utils/errorReporter';
 import { parseCurl } from '../utils/curlParser';
 import { emitToWorkspace } from '../socketUtils';
@@ -239,6 +240,7 @@ router.post('/import/wsdl', validate(schemas.importWsdlSchema), requireWorkspace
     kind: 'wsdl',
     name: plan.name,
     sourceUrl: plan.sourceUrl,
+    sourceKind: sourceUrl ? 'url' : 'file',
     files: JSON.stringify(plan.storedFiles),
     validation: plan.validationJson,
     sha256: plan.sha256,
@@ -265,7 +267,8 @@ router.post('/import/wsdl', validate(schemas.importWsdlSchema), requireWorkspace
           url: r.url,
           headers: r.headers,
           body: { mode: 'raw', raw: r.body, rawLanguage: 'xml' },
-          settings: { schema: { id: schema.id, operation: r.operationKey } },
+          // The hash of what was generated: Refresh WSDL tells an edited request from an untouched one by it.
+          settings: { schema: { id: schema.id, operation: r.operationKey, generated: generatedMark(plannedAsRequest(r)) } },
           createdBy: req.user!._id,
           params: [],
           auth: { type: 'none' },

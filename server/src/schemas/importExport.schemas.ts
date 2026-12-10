@@ -12,7 +12,7 @@ export const importRawHttpSchema = z.object({
 
 // Either the legacy single document (`wsdl`) or a bundle the client collected (`files`, `main` names one of them).
 // The client fetches every URL from the user's machine; the server never does.
-const wsdlBundleFileSchema = z.object({
+export const wsdlBundleFileSchema = z.object({
   id: z.string().min(1).max(64),
   name: z.string().min(1).max(500),
   url: z.string().max(4000).optional(),

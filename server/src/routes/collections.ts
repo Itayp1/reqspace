@@ -6,6 +6,9 @@ import { requireWorkspaceRole, getUserWorkspaceRole } from '../middleware/rbac';
 import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
 import { SnapshotRepository, MAX_SNAPSHOTS_PER_REQUEST } from '../repositories/SnapshotRepository';
 import { planFor, upgradedSchema, findOperation } from '../utils/wsdlSchemas';
+import { buildWsdlImport, sanitizeSourceUrl, WsdlImportError } from '../utils/wsdlImport';
+import { generatedMark, plannedAsRequest, plannedByKey, diffSchemas, reviewRequests, keepValues, keepHeaders, newKeyFor, cachePreview, takePreview, dropPreview, type RequestReview } from '../utils/wsdlRefresh';
+import { getSequelize } from '../db/sequelize';
 import type { PlannedRequest, QName, ValidationSet } from '../utils/wsdlImport';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
@@ -534,7 +537,7 @@ router.post('/schemas/:id/requests', validate(schemas.createSoapRequestsSchema),
     const request = await RequestRepository.create({
       name, collectionId, folderId, method: 'POST', url: op.r.url, headers: op.r.headers,
       body: { mode: 'raw', raw: op.r.body, rawLanguage: 'xml' } as any,
-      settings: { schema: { id: schema.id, operation: op.key } } as any,
+      settings: { schema: { id: schema.id, operation: op.key, generated: generatedMark(plannedAsRequest(op.r)) } } as any,
       createdBy: String(req.user!._id), params: [], auth: { type: 'none' } as any, preRequestScript: '', testScript: '',
       order: await RequestRepository.countInCollection(collectionId, folderId), comments: [], description: '',
     });
@@ -576,6 +579,250 @@ router.get('/schemas/:id/sample', checkPermission('collection', 'viewer', schema
     statusText: sample.status === 200 ? 'OK' : 'Internal Server Error',
     contentType: op.soapVersion === '1.2' ? 'application/soap+xml; charset=utf-8' : 'text/xml; charset=utf-8',
   });
+});
+
+// ── Refresh WSDL: an editor's machine fetches the WSDL again (the server never fetches), the server diffs it against
+// the stored copy, and an apply changes requests, folders and the stored WSDL in one transaction ──
+const displayName = async (id: string) => { const u = await UserRepository.findById(id); return u?.name || u?.email || 'Someone'; };
+async function schemaPayload(schemaId: string, collectionId: string) {
+  const s = (await ApiSchemaRepository.findByCollection(collectionId)).find((x) => x.id === schemaId);
+  if (!s) return null;
+  const { _id, ...rest } = s;
+  return { ...rest, refreshedByName: s.refreshedBy ? await displayName(s.refreshedBy) : null };
+}
+const emptySet: ValidationSet = { root: '', files: {}, operations: {} };
+const parseSet = (json: string): ValidationSet => { try { return JSON.parse(json); } catch { return emptySet; } };
+
+router.patch('/schemas/:id', validate(schemas.updateApiSchemaSchema), checkPermission('collection', 'editor', schemaCollection), async (req: AuthRequest, res: Response) => {
+  const stored = await ApiSchemaRepository.findById(req.params.id);
+  if (!stored) return res.status(404).json({ message: 'Schema not found' });
+  let sourceUrl: string | null = null;
+  if (req.body.sourceUrl) {
+    let protocol = '';
+    try { protocol = new URL(req.body.sourceUrl).protocol; } catch { /* not a URL */ }
+    if (protocol !== 'http:' && protocol !== 'https:') return res.status(400).json({ message: 'The source URL must be an http:// or https:// URL' });
+    sourceUrl = sanitizeSourceUrl(req.body.sourceUrl);
+  }
+  await ApiSchemaRepository.update(stored.id, { sourceUrl, ...(sourceUrl ? { sourceKind: 'url' } : {}) });
+  const wsId = (req as any).resolvedWorkspaceId;
+  auditChange(req, wsId, 'schema.update', { schemaId: stored.id, name: stored.name, collectionId: stored.collectionId, fields: ['sourceUrl'] });
+  const payload = await schemaPayload(stored.id, stored.collectionId);
+  emitToWorkspace(wsId, 'schema:updated', payload);
+  return res.json(payload);
+});
+
+router.post('/schemas/:id/refresh/preview', validate(schemas.refreshPreviewSchema), checkPermission('collection', 'editor', schemaCollection), async (req: AuthRequest, res: Response) => {
+  const found = await ApiSchemaRepository.findById(req.params.id);
+  if (!found) return res.status(404).json({ message: 'Schema not found' });
+  const stored = await upgradedSchema(found);
+  const { wsdl, files, main, sourceUrl, sourceKind } = req.body;
+  if (!wsdl && !files?.length) return res.status(400).json({ message: 'A WSDL document is required' });
+  const bundle = files?.length ? files : [{ id: 'f0', name: 'service.wsdl', content: wsdl }];
+  let plan;
+  try {
+    plan = await buildWsdlImport(bundle, main ?? bundle[0].id, { name: stored.name, sourceUrl });
+  } catch (error: any) {
+    // Nothing is stored or changed: the stored WSDL, Validate and every request stay as they are.
+    const message = error instanceof WsdlImportError ? error.message : 'Failed to parse WSDL: ' + error.message;
+    return res.status(400).json({ message, ...(error?.missingImports ? { missingImports: error.missingImports } : {}) });
+  }
+  const userId = String(req.user!._id);
+  const wsId = (req as any).resolvedWorkspaceId;
+  if (plan.sha256 === stored.sha256) {
+    // Already up to date: only "Last refreshed" moves.
+    await ApiSchemaRepository.update(stored.id, { refreshedAt: new Date(), refreshedBy: userId });
+    auditChange(req, wsId, 'schema.refresh', { schemaId: stored.id, name: stored.name, collectionId: stored.collectionId, same: true, sha256: stored.sha256 });
+    const payload = await schemaPayload(stored.id, stored.collectionId);
+    emitToWorkspace(wsId, 'schema:updated', { ...payload, refresh: { same: true, byUserId: userId } });
+    return res.json({ same: true, baseSha256: stored.sha256, newSha256: plan.sha256, files: plan.storedFiles.length, schema: payload });
+  }
+  const oldSet = parseSet(stored.validation);
+  const oldPlanned = plannedByKey(await planFor(stored).catch(() => null));
+  const newPlanned = plannedByKey(plan);
+  const diff = diffSchemas(oldSet, plan.validation, oldPlanned, newPlanned);
+  const requests = await RequestRepository.findByCollection(stored.collectionId);
+  const byId = new Map(requests.map((r) => [r._id, r]));
+  const reviewed = reviewRequests(requests, stored.id, oldSet, plan.validation, diff, oldPlanned).map((r) => {
+    const np = r.newKey ? newPlanned.get(r.newKey) : undefined;
+    if (!np || !r.edited || r.status !== 'changed') return r;
+    // What "Show body diff" compares: the request now, and what Overwrite makes of it (with and without its values).
+    const cur = byId.get(r.id)!;
+    const currentBody = cur.body?.mode === 'raw' ? String(cur.body.raw ?? '') : '';
+    return { ...r, currentBody, generatedBody: np.body, keptBody: keepValues(currentBody, np.body) };
+  });
+  const counts = { changed: 0, added: 0, removed: 0, same: 0 };
+  for (const o of diff.operations) counts[o.status]++;
+  const entry = cachePreview({ schemaId: stored.id, userId, baseSha256: stored.sha256, plan, sourceUrl: plan.sourceUrl, sourceKind: sourceKind ?? (sourceUrl ? 'url' : 'file') });
+  return res.json({
+    previewId: entry.id, expiresAt: new Date(entry.expires).toISOString(), same: false,
+    baseSha256: stored.sha256, newSha256: plan.sha256, name: stored.name, sourceUrl: entry.sourceUrl, files: plan.storedFiles.length, sizeBytes: plan.sizeBytes,
+    counts, ports: diff.ports, operations: diff.operations, requests: reviewed, warnings: plan.warnings,
+  });
+});
+
+class RefreshConflict extends Error {}
+
+router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), checkPermission('collection', 'editor', schemaCollection), async (req: AuthRequest, res: Response) => {
+  const { previewId, baseSha256 } = req.body;
+  const decisions: Record<string, 'overwrite' | 'keep' | 'new'> = req.body.decisions ?? {};
+  const skipCreate: string[] = req.body.skipCreate ?? [];
+  // Owner decisions: removed operations are deleted by default; Overwrite keeps the user's values.
+  const opts = { keepValues: true, keepHeaders: true, createNew: true, endpoints: true, removed: 'delete' as 'delete' | 'mark' | 'obsolete', backup: true, ...(req.body.options ?? {}) };
+  const preview = takePreview(previewId, req.params.id);
+  if (!preview) return res.status(409).json({ code: 'PREVIEW_EXPIRED', message: 'This review expired or was already applied. Check for changes again.' });
+  const stored = await ApiSchemaRepository.findById(req.params.id);
+  if (!stored) return res.status(404).json({ message: 'Schema not found' });
+  const stale = () => res.status(409).json({ code: 'SCHEMA_CHANGED', message: 'The stored WSDL changed since this review (it was refreshed again). Check for changes again.' });
+  if (stored.sha256 !== baseSha256 || preview.baseSha256 !== baseSha256) return stale();
+
+  const plan = preview.plan;
+  const collectionId = stored.collectionId;
+  const userId = String(req.user!._id);
+  const wsId = (req as any).resolvedWorkspaceId;
+  const oldSet = parseSet(stored.validation);
+  const oldPlanned = plannedByKey(await planFor(stored).catch(() => null));
+  const newPlanned = plannedByKey(plan);
+  const diff = diffSchemas(oldSet, plan.validation, oldPlanned, newPlanned);
+  const requests = await RequestRepository.findByCollection(collectionId);
+  const reviewed = reviewRequests(requests, stored.id, oldSet, plan.validation, diff, oldPlanned);
+  const folders = await FolderRepository.findByCollection(collectionId);
+  const byId = new Map(requests.map((r) => [r._id, r]));
+  const now = new Date();
+  const summary = { updated: 0, created: 0, kept: 0, removed: 0, removedMode: opts.removed, endpoints: 0, snapshots: 0 };
+  const out = { updated: [] as any[], created: [] as any[], deleted: [] as string[], folders: [] as any[], snapshots: [] as any[] };
+
+  const orders = new Map<string, number>();
+  const nextOrder = (folderId: string | null) => {
+    const k = folderId ?? '';
+    if (!orders.has(k)) orders.set(k, requests.filter((r) => (r.folderId ?? null) === folderId).length);
+    const n = orders.get(k)!;
+    orders.set(k, n + 1);
+    return n;
+  };
+  const names = new Map<string, Set<string>>();
+  const uniqueName = (folderId: string | null, base: string) => {
+    const k = folderId ?? '';
+    if (!names.has(k)) names.set(k, new Set(requests.filter((r) => (r.folderId ?? null) === folderId).map((r) => r.name)));
+    const set = names.get(k)!;
+    let name = base;
+    for (let n = 2; set.has(name); n++) name = `${base} (${n})`;
+    set.add(name);
+    return name;
+  };
+  // Only a URL still equal to the old soap:address moves; {{variables}} and hand-typed URLs stay.
+  const movedUrl = (r: RequestReview, url: string): string | null => {
+    if (!opts.endpoints || !r.oldKey || !r.newKey) return null;
+    const o = oldSet.operations[r.oldKey]?.address, n = plan.validation.operations[r.newKey]?.address;
+    return o && n && o !== n && String(url ?? '').trim() === o ? n : null;
+  };
+  const newRequest = (name: string, folderId: string | null, operation: string, np: { url: string; headers: any[]; body: string }) => ({
+    name, collectionId, folderId, method: 'POST', url: np.url, headers: np.headers, body: { mode: 'raw', raw: np.body, rawLanguage: 'xml' } as any,
+    settings: { schema: { id: stored.id, operation, generated: generatedMark(plannedAsRequest(np as any)) } } as any,
+    createdBy: userId, params: [], auth: { type: 'none' } as any, preRequestScript: '', testScript: '', order: nextOrder(folderId), comments: [], description: '',
+  });
+  const backupName = `Before WSDL refresh · ${now.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
+  try {
+    await getSequelize().transaction(async (t) => {
+      const fresh = await ApiSchemaRepository.findById(stored.id, t);
+      if (!fresh || fresh.sha256 !== baseSha256) throw new RefreshConflict();
+      const folderNamed = async (name: string, parent: string | null) => {
+        let f = folders.find((x) => (x.parentFolderId ?? null) === parent && x.name === name);
+        if (!f) {
+          f = await FolderRepository.create({ collectionId, name, parentFolderId: parent, order: folders.filter((x) => (x.parentFolderId ?? null) === parent).length }, t);
+          folders.push(f);
+          out.folders.push(f);
+        }
+        return f._id;
+      };
+      for (const r of reviewed) {
+        const cur = byId.get(r.id)!;
+        const link = cur.settings?.schema ?? {};
+        if (r.status === 'gone') continue;
+        if (r.status === 'removed') {
+          summary.removed++;
+          if (opts.removed === 'delete') { await RequestRepository.delete(cur._id, t); out.deleted.push(cur._id); }
+          else if (opts.removed === 'obsolete') {
+            const obsolete = await folderNamed('Obsolete', null);
+            if (cur.folderId !== obsolete) out.updated.push(await RequestRepository.update(cur._id, { folderId: obsolete, order: nextOrder(obsolete) }, { transaction: t }));
+          }
+          continue; // mark: "Not in WSDL" is computed from the stored set
+        }
+        const np = r.newKey ? newPlanned.get(r.newKey) : undefined;
+        const moved = movedUrl(r, cur.url);
+        const url = moved ?? cur.url;
+        if (moved) summary.endpoints++;
+        const settings = (patch: object) => ({ ...(cur.settings ?? {}), schema: { ...link, id: stored.id, operation: r.newKey ?? link.operation, ...patch } });
+        if (r.status === 'changed' && np) {
+          const decision = !r.edited ? 'update' : decisions[r.id] ?? 'overwrite';
+          if (decision === 'update' || decision === 'overwrite') {
+            if (decision === 'overwrite' && opts.backup && await SnapshotRepository.countByRequest(cur._id) < MAX_SNAPSHOTS_PER_REQUEST) {
+              const s = await SnapshotRepository.create({ requestId: cur._id, collectionId, workspaceId: wsId, createdBy: userId }, {
+                name: backupName, description: 'Saved before Refresh WSDL overwrote this request',
+                request: { method: cur.method, url: cur.url, params: cur.params, headers: cur.headers, auth: cur.auth, body: cur.body },
+                response: { status: 0, statusText: 'Not sent', headers: {}, body: '', responseTime: 0, size: 0 },
+              }, { transaction: t });
+              out.snapshots.push(s);
+              summary.snapshots++;
+            }
+            const raw = cur.body?.mode === 'raw' ? String(cur.body.raw ?? '') : '';
+            const body = decision === 'overwrite' && opts.keepValues ? keepValues(raw, np.body) : np.body;
+            const headers = decision === 'overwrite' && opts.keepHeaders ? keepHeaders(cur.headers ?? [], np.headers) : np.headers;
+            // The mark is what was generated (with this URL): values the user keeps still count as edits next time.
+            out.updated.push(await RequestRepository.update(cur._id, {
+              method: 'POST', url, headers, body: { ...(cur.body ?? {}), mode: 'raw', raw: body, rawLanguage: 'xml' },
+              settings: settings({ generated: generatedMark(plannedAsRequest(np, url)) }),
+            }, { transaction: t }));
+            summary.updated++;
+            continue;
+          }
+          if (decision === 'new') {
+            out.created.push(await RequestRepository.create(newRequest(uniqueName(cur.folderId ?? null, `${cur.name} (updated)`), cur.folderId ?? null, r.newKey!, np), t));
+            summary.created++;
+          } else summary.kept++;
+        }
+        // Keep mine, Create new (the original), unchanged operations: the content stays; the link follows the new key and
+        // the URL the new address (an untouched request stays untouched: its mark moves with the URL).
+        const keyMoved = !!r.newKey && r.newKey !== link.operation;
+        if (moved || keyMoved) {
+          const patch = moved && !r.edited ? { generated: generatedMark({ method: cur.method, url, headers: cur.headers, body: cur.body }) } : {};
+          out.updated.push(await RequestRepository.update(cur._id, { url, settings: settings(patch) }, { transaction: t }));
+        }
+      }
+      if (opts.createNew) {
+        for (const op of diff.operations) {
+          if (op.status !== 'added' || skipCreate.includes(op.key)) continue;
+          const np = newPlanned.get(op.key);
+          if (!np) continue;
+          const folderId = await folderNamed(op.port, await folderNamed(op.service, null));
+          out.created.push(await RequestRepository.create(newRequest(uniqueName(folderId, np.name), folderId, op.key, np), t));
+          summary.created++;
+        }
+      }
+      await ApiSchemaRepository.update(stored.id, {
+        files: JSON.stringify(plan.storedFiles), validation: plan.validationJson, sha256: plan.sha256, sizeBytes: plan.sizeBytes,
+        refreshedAt: now, refreshedBy: userId, sourceKind: preview.sourceKind,
+        ...(req.body.saveSourceUrl && preview.sourceUrl ? { sourceUrl: preview.sourceUrl } : {}),
+      }, t);
+    });
+  } catch (e) {
+    if (e instanceof RefreshConflict) return stale();
+    throw e;
+  }
+  dropPreview(previewId);
+
+  const byName = await displayName(userId);
+  const tag = { by: byName, byUserId: userId, schemaId: stored.id };
+  for (const f of out.folders) emitToWorkspace(wsId, 'folder:created', f);
+  for (const r of out.created) emitToWorkspace(wsId, 'request:created', r);
+  for (const r of out.updated) if (r) emitToWorkspace(wsId, 'request:updated', { ...r, _wsdlRefresh: tag });
+  for (const id of out.deleted) emitToWorkspace(wsId, 'request:deleted', id);
+  for (const s of out.snapshots) emitToWorkspace(wsId, 'snapshot:created', snapshotEvent(s));
+  const payload = await schemaPayload(stored.id, collectionId);
+  emitToWorkspace(wsId, 'schema:updated', { ...payload, refresh: { ...summary, byUserId: userId, by: byName } });
+  auditChange(req, wsId, 'schema.refresh', { schemaId: stored.id, name: stored.name, collectionId, baseSha256, sha256: plan.sha256, ...summary, sourceKind: preview.sourceKind });
+  syncForksAsync(collectionId);
+  return res.json({ summary, schema: payload, created: out.created.map((r) => r._id), updated: out.updated.filter(Boolean).map((r) => r._id), deleted: out.deleted });
 });
 
 // ── Snapshots ("Save to request"): viewers read, editors write ──

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { wsdlBundleFileSchema } from './importExport.schemas';
 
 export const requestAuthSchema = z.object({
   type: z.enum(['none', 'basic', 'bearer', 'oauth2', 'header', 'apikey', 'ntlm', 'inherit']),
@@ -81,7 +82,8 @@ export const requestSettingsSchema = z.object({
   encodeUrl: z.boolean().optional(),
   connection: z.record(z.string(), z.any()).optional(),
   // Link to an imported WSDL (api_schemas row) and the operation inside it; the Validate action reads this.
-  schema: z.object({ id: z.string().max(36), operation: z.string().max(512) }).strict().optional(),
+  // `generated`: hash of what the import / New SOAP request / Refresh generated (Refresh WSDL detects edits with it).
+  schema: z.object({ id: z.string().max(36), operation: z.string().max(512), generated: z.object({ hash: z.string().max(64), at: z.string().max(40) }).strict().optional() }).strict().optional(),
   // Validate the response against the WSDL after every send (unset = the global setting).
   validateResponse: z.boolean().optional()
 }).strict();
@@ -130,6 +132,31 @@ export const createSoapRequestsSchema = z.object({
   operations: z.array(z.string().min(1).max(512)).min(1).max(100),
   folderId: z.string().max(36).nullable().optional(),
   name: z.string().trim().min(1).max(255).optional()
+}).strict();
+
+// Refresh WSDL: the source URL of a stored WSDL, a preview (the same bundle body as POST /import/wsdl), an apply.
+export const updateApiSchemaSchema = z.object({ sourceUrl: z.string().trim().max(4000).nullable() }).strict();
+
+export const refreshPreviewSchema = z.object({
+  wsdl: z.string().min(1).max(5_000_000).optional(),
+  sourceUrl: z.string().max(4000).optional(),
+  sourceKind: z.enum(['url', 'file', 'paste']).optional(),
+  main: z.string().max(64).optional(),
+  files: z.array(wsdlBundleFileSchema).min(1).max(50).optional(),
+}).strict();
+
+export const refreshApplySchema = z.object({
+  previewId: z.string().min(1).max(64),
+  baseSha256: z.string().min(1).max(64),
+  decisions: z.record(z.string().max(36), z.enum(['overwrite', 'keep', 'new'])).optional(),
+  options: z.object({
+    keepValues: z.boolean().optional(), keepHeaders: z.boolean().optional(), createNew: z.boolean().optional(),
+    endpoints: z.boolean().optional(), removed: z.enum(['delete', 'mark', 'obsolete']).optional(), backup: z.boolean().optional(),
+  }).strict().optional(),
+  /** Added operations not to create a request for. */
+  skipCreate: z.array(z.string().max(512)).max(2000).optional(),
+  /** Save the URL the preview was fetched from as the source URL. */
+  saveSourceUrl: z.boolean().optional(),
 }).strict();
 
 // A snapshot: the request as written and the response it got (sanitised and capped by the server).

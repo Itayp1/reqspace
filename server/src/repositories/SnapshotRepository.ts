@@ -1,4 +1,4 @@
-import { Op } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 import { v4 as uuidv4 } from 'uuid';
 import { SqlRequestSnapshot, SqlUser } from '../db/sql-models';
 import { SECRET_HEADER } from '../utils/fieldSecrets';
@@ -144,7 +144,7 @@ export const SnapshotRepository = {
     return SqlRequestSnapshot.count({ where: { requestId } });
   },
 
-  async create(where: { requestId: string; collectionId: string; workspaceId: string; createdBy: string }, input: SnapshotInput, opts: { createdAt?: Date } = {}): Promise<ISnapshotRecord> {
+  async create(where: { requestId: string; collectionId: string; workspaceId: string; createdBy: string }, input: SnapshotInput, opts: { createdAt?: Date; transaction?: Transaction } = {}): Promise<ISnapshotRecord> {
     const s = sanitizeSnapshot(input);
     const row = await SqlRequestSnapshot.create({
       id: uuidv4(), ...where,
@@ -155,7 +155,7 @@ export const SnapshotRepository = {
       responseTime: Math.max(0, Math.round(Number(input.response.responseTime) || 0)), responseSize: Math.max(0, Math.round(Number(input.response.size) || 0)),
       bodyTruncated: s.bodyTruncated, binary: s.binary, isSample: !!input.isSample, secretsIncluded: s.secretsIncluded,
       ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
-    });
+    }, { transaction: opts.transaction });
     return record(row, await authorNames([where.createdBy]));
   },
 

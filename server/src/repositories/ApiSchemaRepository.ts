@@ -1,3 +1,4 @@
+import type { Transaction } from 'sequelize';
 import { SqlApiSchema } from '../db/sql-models';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -7,10 +8,14 @@ export interface IApiSchemaSummary {
   kind: string;
   name: string;
   sourceUrl: string | null;
+  /** Where the stored copy came from: url | file | paste (null: imported before 1.10.25). */
+  sourceKind: string | null;
   sha256: string;
   sizeBytes: number;
   createdBy: string;
   createdAt: Date;
+  refreshedAt: Date | null;
+  refreshedBy: string | null;
 }
 
 export interface IApiSchemaRecord extends IApiSchemaSummary {
@@ -18,20 +23,25 @@ export interface IApiSchemaRecord extends IApiSchemaSummary {
   validation: string;
 }
 
-const SUMMARY_FIELDS = ['id', 'collectionId', 'kind', 'name', 'sourceUrl', 'sha256', 'sizeBytes', 'createdBy', 'createdAt'];
+const SUMMARY_FIELDS = ['id', 'collectionId', 'kind', 'name', 'sourceUrl', 'sourceKind', 'sha256', 'sizeBytes', 'createdBy', 'createdAt', 'refreshedAt', 'refreshedBy'];
 
 function summary(s: any): IApiSchemaSummary {
-  return { _id: s.id, id: s.id, collectionId: s.collectionId, kind: s.kind, name: s.name, sourceUrl: s.sourceUrl ?? null, sha256: s.sha256, sizeBytes: s.sizeBytes, createdBy: s.createdBy, createdAt: s.createdAt };
+  return {
+    _id: s.id, id: s.id, collectionId: s.collectionId, kind: s.kind, name: s.name, sourceUrl: s.sourceUrl ?? null, sourceKind: s.sourceKind ?? null,
+    sha256: s.sha256, sizeBytes: s.sizeBytes, createdBy: s.createdBy, createdAt: s.createdAt, refreshedAt: s.refreshedAt ?? null, refreshedBy: s.refreshedBy ?? null,
+  };
 }
 
+export type ApiSchemaPatch = Partial<Pick<IApiSchemaRecord, 'files' | 'validation' | 'sha256' | 'sizeBytes' | 'sourceUrl' | 'sourceKind' | 'refreshedAt' | 'refreshedBy'>>;
+
 export const ApiSchemaRepository = {
-  async create(data: { collectionId: string; kind: string; name: string; sourceUrl?: string | null; files: string; validation: string; sha256: string; sizeBytes: number; createdBy: string }): Promise<IApiSchemaRecord> {
-    const row = await SqlApiSchema.create({ id: uuidv4(), ...data, sourceUrl: data.sourceUrl ?? null });
+  async create(data: { collectionId: string; kind: string; name: string; sourceUrl?: string | null; sourceKind?: string | null; files: string; validation: string; sha256: string; sizeBytes: number; createdBy: string }): Promise<IApiSchemaRecord> {
+    const row = await SqlApiSchema.create({ id: uuidv4(), ...data, sourceUrl: data.sourceUrl ?? null, sourceKind: data.sourceKind ?? null });
     return { ...summary(row), files: row.files, validation: row.validation };
   },
 
-  async findById(id: string): Promise<IApiSchemaRecord | null> {
-    const row = await SqlApiSchema.findByPk(id);
+  async findById(id: string, transaction?: Transaction): Promise<IApiSchemaRecord | null> {
+    const row = await SqlApiSchema.findByPk(id, { transaction });
     return row ? { ...summary(row), files: row.files, validation: row.validation } : null;
   },
 
@@ -51,6 +61,11 @@ export const ApiSchemaRepository = {
   /** Replaces the prepared validation set (an upgrade to a newer format, rebuilt from the stored files). */
   async updateValidation(id: string, validation: string, sha256: string): Promise<void> {
     await SqlApiSchema.update({ validation, sha256 }, { where: { id } });
+  },
+
+  /** A refresh (new documents, set and hash, refreshedAt/By) or a new source URL. */
+  async update(id: string, patch: ApiSchemaPatch, transaction?: Transaction): Promise<void> {
+    await SqlApiSchema.update(patch, { where: { id }, transaction });
   },
 
   async delete(id: string): Promise<void> {
