@@ -73,6 +73,17 @@ export async function sealSystemConfig(qi: QueryInterface): Promise<void> {
   }
 }
 
+/** The rows of one secret column as { id, v }, a few hundred at a time: history can be far larger than memory. */
+async function* columnRows(qi: QueryInterface, table: string, column: string): AsyncGenerator<{ id: string; v: any }> {
+  const t = qi.quoteIdentifier(table);
+  const c = qi.quoteIdentifier(column);
+  const [ids] = await qi.sequelize.query(`SELECT id FROM ${t} WHERE ${c} IS NOT NULL`);
+  for (let i = 0; i < ids.length; i += 200) {
+    const [rows] = await qi.sequelize.query(`SELECT id, ${c} AS v FROM ${t} WHERE id IN (:ids)`, { replacements: { ids: (ids as any[]).slice(i, i + 200).map((r) => r.id) } });
+    yield* rows as { id: string; v: any }[];
+  }
+}
+
 /**
  * Seals the secrets inside the JSON columns (secret variables, auth blocks, personal proxy password)
  * that are still plaintext, and re-seals those sealed with a retired key (rotation). Works on raw rows
@@ -89,8 +100,7 @@ export async function sealJsonColumnSecrets(qi: QueryInterface): Promise<void> {
     for (const [column, kind] of Object.entries(columns)) {
       if (!(column in existing)) continue;
       const c = qi.quoteIdentifier(column);
-      const [rows] = await qi.sequelize.query(`SELECT id, ${c} AS v FROM ${t} WHERE ${c} IS NOT NULL`);
-      for (const row of rows as any[]) {
+      for await (const row of columnRows(qi, table, column)) {
         const next = sealJson(kind, row.v);
         if (next === row.v) continue;
         // Only if the value is still what was read: a save made meanwhile wins, and the next run picks the row up.
@@ -131,8 +141,7 @@ export async function secretsStatus(): Promise<SecretsStatus> {
 
   for (const [table, columns] of Object.entries(SECRET_COLUMNS)) {
     for (const [column, kind] of Object.entries(columns)) {
-      const [rows] = await qi.sequelize.query(`SELECT ${qi.quoteIdentifier(column)} AS v FROM ${qi.quoteIdentifier(table)} WHERE ${qi.quoteIdentifier(column)} IS NOT NULL`);
-      for (const row of rows as any[]) countJsonSecrets(kind, row.v, counts);
+      for await (const row of columnRows(qi, table, column)) countJsonSecrets(kind, row.v, counts);
     }
   }
   const certCol = qi.quoteIdentifier('clientCertificates');
