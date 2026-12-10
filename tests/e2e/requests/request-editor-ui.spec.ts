@@ -275,7 +275,9 @@ test.describe('WSDL validate', () => {
     await expect(page.getByTestId('body-schema-link')).not.toContainText('QuoteService');
     await expect(page.getByTestId('body-schema-link')).toHaveAttribute('title', /QuoteService\/QuoteSoap#GetQuote/);
     await page.getByTestId('body-validate-btn').click();
-    await expect(page.getByTestId('validation-summary')).toContainText('Valid against QuoteSoap#GetQuote', { timeout: 30000 });
+    // UX P2-9: one formatter for the operation everywhere ('Port · Operation').
+    await expect(page.getByTestId('validation-summary')).toContainText('Valid against QuoteSoap · GetQuote', { timeout: 30000 });
+    await expect(page.getByTestId('validation-panel')).not.toContainText('#');
     await expect(page.getByTestId('body-validation-chip')).toContainText('Valid');
     // UX P2-8: the panel says it; a toast would cover its Re-run / Close.
     await expect(page.locator('[data-testid^="toast-"]')).toHaveCount(0);
@@ -288,6 +290,7 @@ test.describe('WSDL validate', () => {
     await page.getByTestId('body-validate-btn').click();
     const summary = page.getByTestId('validation-summary');
     await expect(summary).toContainText('Valid against', { timeout: 30000 });
+    await expect(summary, 'UX P2-9').toHaveText('Valid against QuoteSoap · GetQuote');
     await expect(summary).toBeInViewport({ ratio: 1 });
     await expect(summary).toBeFocused();
   });
@@ -315,6 +318,7 @@ test.describe('WSDL validate', () => {
       if (c.found) await expect(first).toContainText(c.found);
       await expect(page.getByTestId('body-validation-chip')).toContainText('error');
       await expect(page.locator('[data-testid^="toast-"]'), 'UX P2-8: no toast over the panel').toHaveCount(0);
+      await expect(page.getByTestId('validation-panel'), 'UX P2-9: panel meta').toContainText('QuoteSoap · GetQuote ·');
     });
   }
 
@@ -437,7 +441,9 @@ test.describe('WSDL validate', () => {
     await page.getByTestId('node-GetQuote').click();
     await page.getByTestId('req-tab-body').click();
     await page.getByTestId('body-validate-btn').click();
-    await expect(page.getByTestId('validation-summary')).toContainText('Valid against QuoteSoap#GetQuote', { timeout: 30000 });
+    // UX P2-9: one formatter for the operation everywhere ('Port · Operation').
+    await expect(page.getByTestId('validation-summary')).toContainText('Valid against QuoteSoap · GetQuote', { timeout: 30000 });
+    await expect(page.getByTestId('validation-panel')).not.toContainText('#');
   });
 
   // WSDL-N12: the DOCTYPE warning did not say that SOAP forbids it.
@@ -494,7 +500,7 @@ test.describe('WSDL validate', () => {
     test('a valid body passes against the whole chain', async ({ page }) => {
       await deepOpen(page, order('      <b:id>1</b:id>\n      <b:status>NEW</b:status>\n      <b:note>hi</b:note>'));
       await page.getByTestId('body-validate-btn').click();
-      await expect(page.getByTestId('validation-summary')).toContainText('Valid against DeepPort#Submit', { timeout: 30000 });
+      await expect(page.getByTestId('validation-summary')).toContainText('Valid against DeepPort · Submit', { timeout: 30000 });
       await expect(issues(page)).toHaveCount(0);
     });
 

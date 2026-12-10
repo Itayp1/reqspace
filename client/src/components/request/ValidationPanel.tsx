@@ -59,7 +59,7 @@ export function ValidationPanel({ tabId, currentBody, kind = 'request', onRerun,
   const close = () => { useValidationStore.getState().set(tabId, { open: false }); document.querySelector<HTMLElement>(`[data-testid="${isResp ? 'response-validate-btn' : 'body-validate-btn'}"]`)?.focus(); };
   if (!t || !t.open) return null;
   const r = t.result;
-  const wsdlMeta = r ? `${r.schemaName} · ${r.operation}` : '';
+  const wsdlMeta = r ? r.label : '';
   const shell = (children: React.ReactNode) => (
     <section ref={secRef} data-testid={isResp ? 'response-validation-panel' : 'validation-panel'} role="region" aria-label={isResp ? 'Response validation results' : 'Validation results'} className={`${isResp ? 'm-2' : 'mt-3'} border border-border rounded-md bg-background flex flex-col max-h-[40%] min-h-0 shrink-0`}>{children}</section>
   );
@@ -95,13 +95,13 @@ export function ValidationPanel({ tabId, currentBody, kind = 'request', onRerun,
   const w = r.issues.filter((i) => i.severity === 'warning').length;
   const meta = `${wsdlMeta} · ${r.durationMs} ms`;
   const validTitle = isResp
-    ? (r.fault ? `Valid SOAP Fault${r.fault.name ? ` · ${r.fault.name}` : ''}` : r.against ? `Valid against ${r.against}` : `Valid response of ${r.schemaName}#${r.operation}`)
-    : `Valid against ${r.schemaName}#${r.operation}`;
+    ? (r.fault ? `Valid SOAP Fault${r.fault.name ? ` · ${r.fault.name}` : ''}` : r.against ? `Valid against ${r.against}` : `Valid response of ${r.label}`)
+    : `Valid against ${r.label}`;
   const head = t.status === 'encoded'
     ? <Head ctx={ctx} Icon={Info} cls="text-info" title="Envelope OK · payload not checked" meta={meta} onClose={close} />
     : e ? <Head ctx={ctx} Icon={CircleX} cls="text-danger" title={`Not valid · ${plural(e, 'error')}${w ? `, ${plural(w, 'warning')}` : ''}`} meta={meta} onClose={close} />
     : w ? <Head ctx={ctx} Icon={TriangleAlert} cls="text-warning" title={`${r.fault ? 'SOAP Fault' : 'Valid'} · ${plural(w, 'warning')}`} meta={meta} onClose={close} />
-    : <Head ctx={ctx} Icon={CircleCheck} cls="text-success" title={validTitle} meta={`${isResp ? `${r.schemaName}#${r.operation} · ` : ''}envelope, ${isResp ? (r.fault ? 'fault' : 'output element') : 'operation'}, schema checked · ${r.durationMs} ms`} onClose={close} />;
+    : <Head ctx={ctx} Icon={CircleCheck} cls="text-success" title={validTitle} meta={`${isResp ? `${r.label} · ` : ''}envelope, ${isResp ? (r.fault ? 'fault' : 'output element') : 'operation'}, schema checked · ${r.durationMs} ms`} onClose={close} />;
 
   const jump = (it: ValidationIssue, ev: React.SyntheticEvent) => {
     const list = (ev.currentTarget.closest('ul') as HTMLElement | null);

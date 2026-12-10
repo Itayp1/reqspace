@@ -2022,6 +2022,24 @@ ${body}
       await expect(page.getByTestId('node-GetLegacy')).toHaveCount(0);
     });
 
+    test('UI: UX P2-9 / P2-10 / P2-11 a request not in the WSDL: a text badge, a "Port · Operation" tooltip, no sample response, Validate offers delete', async ({ page }) => {
+      const { schemaId } = await seedUi(page, 'wsdl_refresh_gone_ui');
+      const p = await (await page.request.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl({ legacy: false })) })).json();
+      expect((await page.request.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256, options: { removed: 'mark' } } })).ok()).toBeTruthy();
+      const badge = treeNode(page, 'GetLegacy').getByTestId('request-not-in-wsdl');
+      await expect(badge).toHaveText('Not in WSDL');
+      await expect(badge).toHaveAttribute('title', 'Not in WSDL: the WSDL no longer has P · GetLegacy');
+      await page.getByTestId('node-GetLegacy').click();
+      await expect(page.getByTestId('response-sample-btn'), 'no output to build a sample from').toHaveCount(0);
+      await page.getByTestId('req-tab-body').click();
+      await page.getByTestId('body-validate-btn').click();
+      const panel = page.getByTestId('validation-panel');
+      await expect(panel).toContainText('Not checked · operation not in WSDL', { timeout: 30_000 });
+      await expect(panel).toContainText('P · GetLegacy');
+      await expect(panel).toContainText('or delete it');
+      await expect(panel).not.toContainText('Link the request to another operation');
+    });
+
     test('UI: RF-8 a request edited by a teammate after the review stops Apply; nothing is changed', async ({ page }) => {
       const ids = await seedUi(page, 'wsdl_refresh_rf8_ui');
       await page.getByTestId('node-RefreshSvc').click({ button: 'right' });

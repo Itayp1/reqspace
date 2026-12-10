@@ -19,6 +19,7 @@ import { ValidationPanel } from '../request/ValidationPanel';
 import { useSampleStore, sampleAsResponse } from '../../store/sampleStore';
 import { SnapshotDialog } from './SnapshotDialog';
 import { useCanEdit } from '../collection/CollectionExplorer';
+import { useCollectionSchemas, notInWsdl } from '../collection/SoapOperationPicker';
 import { DEFAULT_SHORTCUTS, matchesShortcut } from '../../utils/shortcuts';
 import type { ResponseData } from '../../store/requestStore';
 import type { ValidationIssue } from '../../validation/soap';
@@ -53,6 +54,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   const sample = !snapshot ? sampleState?.sample : undefined;
   const activeResponse: ResponseData | null = useMemo(() => (snapshot ? snapshot.response : sample ? sampleAsResponse(sample) : store.activeResponse), [snapshot, sample, store.activeResponse]);
   const link: { id: string; operation: string } | undefined = snapshot ? snapshot.schema : (activeRequest?.settings as any)?.schema;
+  // UX P2-11: an operation no longer in the WSDL has no output to build a sample from.
+  const linkGone = useCollectionSchemas((st) => (link ? notInWsdl(st.opKeys[link.id], link.operation) : null));
   const vKey = snapshot ? `snap:${snapshot.id}` : sample ? `sample:${tabId}` : `resp:${tabId}`;
   const validation = useValidationStore((s) => s.byTab[vKey]);
   const canEdit = useCanEdit();
@@ -307,7 +310,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
             <p className="text-text-muted text-xs">
               <kbd className="font-mono">{sendKeys}</kbd> sends from anywhere in the request
             </p>
-            {link && (
+            {link && !linkGone && (
               <div className="mt-4 flex flex-col items-center gap-1">
                 <button type="button" data-testid="response-sample-btn" disabled={sampleState?.loading}
                   onClick={() => void useSampleStore.getState().show(tabId, link)}

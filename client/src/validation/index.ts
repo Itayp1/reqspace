@@ -15,6 +15,8 @@ export interface ValidationResult {
   engine: 'xsd';
   schemaName: string;
   operation: string;
+  /** "Port · Operation" (operationLabel), for the panel. */
+  label: string;
   durationMs: number;
   issues: ValidationIssue[];
   /** False when only the envelope was checked (SOAP-encoded operation, or a fatal error before the schema step). */
@@ -50,6 +52,17 @@ export async function getValidationSet(id: string): Promise<ValidationSet | null
   return set;
 }
 
+/** UX P2-9, the one name of an operation everywhere: `service/port#operation~2` as "Port · Operation (2)", with
+ *  "Service · " first only when `withService` (the WSDL has several services: port names are unique per service). */
+export function operationLabel(key: string, withService = false): string {
+  const slash = key.indexOf('/');
+  const [port, op = ''] = key.slice(slash + 1).split('#');
+  return `${withService && slash > 0 ? `${key.slice(0, slash)} · ` : ''}${port} · ${op.replace(/~(\d+)$/, ' ($1)')}`;
+}
+/** Whether operation keys (`service/port#op`) span more than one service. */
+export const severalServices = (keys: Iterable<string> | undefined | null) =>
+  new Set([...(keys ?? [])].filter((k) => k.includes('/')).map((k) => k.split('/')[0])).size > 1;
+
 /** An operation by its key; an old `port#operation` key (before 1.10.20) also finds `service/port#operation`. */
 export function findOperation(set: ValidationSet, key: string): ValidationSet['operations'][string] | undefined {
   if (set.operations[key]) return set.operations[key];
@@ -72,8 +85,9 @@ export async function validateResponse(input: { body: string; status: number; co
   const t0 = performance.now();
   const [svcPort, operation] = input.schema.operation.split('#');
   const schemaName = svcPort.slice(svcPort.indexOf('/') + 1);
+  let label = operationLabel(input.schema.operation);
   const done = (issues: ValidationIssue[], extra: Partial<ResponseValidationResult> = {}): ResponseValidationResult => ({
-    valid: !issues.some((i) => i.severity === 'error'), engine: 'xsd', schemaName, operation,
+    valid: !issues.some((i) => i.severity === 'error'), engine: 'xsd', schemaName, operation, label,
     durationMs: Math.max(1, Math.round(performance.now() - t0)), issues, payloadChecked: false, ...extra,
   });
   const ct = input.contentType || '';
@@ -87,8 +101,9 @@ export async function validateResponse(input: { body: string; status: number; co
     return done([{ severity: 'info', code: 'not-xml', message: `The response is ${ct.split(';')[0] || 'not XML'}, not a SOAP envelope. Validation runs on XML responses only.` }], { notChecked: true });
   }
   const set = await getValidationSet(input.schema.id);
+  if (set) label = operationLabel(input.schema.operation, severalServices(Object.keys(set.operations)));
   const op = set && findOperation(set, input.schema.operation);
-  if (set && !op) return done([{ severity: 'info', code: 'not-in-wsdl', message: `Operation ${operation} is not in the WSDL any more (removed when the WSDL was refreshed). Link the request to another operation or delete it.` }], { notChecked: true });
+  if (set && !op) return done([{ severity: 'info', code: 'not-in-wsdl', message: `Operation ${operation} is not in the WSDL any more (removed when the WSDL was refreshed). You can still send it as it is, or delete it.` }], { notChecked: true });
   if (!set || !op) {
     return done([{ severity: 'error', code: 'schema-missing', message: 'The WSDL this request was imported from is no longer stored with the collection' }], { schemaMissing: true, fatal: true });
   }
@@ -141,8 +156,9 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
   const t0 = performance.now();
   const [svcPort, operation] = input.schema.operation.split('#');
   const schemaName = svcPort.slice(svcPort.indexOf('/') + 1);
+  let label = operationLabel(input.schema.operation);
   const done = (issues: ValidationIssue[], extra: Partial<ValidationResult> = {}): ValidationResult => ({
-    valid: !issues.some((i) => i.severity === 'error'), engine: 'xsd', schemaName, operation,
+    valid: !issues.some((i) => i.severity === 'error'), engine: 'xsd', schemaName, operation, label,
     durationMs: Math.max(1, Math.round(performance.now() - t0)), issues, payloadChecked: false, ...extra,
   });
 
@@ -167,8 +183,9 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
   }
 
   const set = await getValidationSet(input.schema.id);
+  if (set) label = operationLabel(input.schema.operation, severalServices(Object.keys(set.operations)));
   const op = set ? findOperation(set, input.schema.operation) ?? set.operations[`${schemaName}#${operation}`] : undefined;
-  if (set && !op) return done([{ severity: 'info', code: 'not-in-wsdl', message: `Operation ${operation} is not in the WSDL any more (removed when the WSDL was refreshed). Link the request to another operation or delete it.` }], { notChecked: true });
+  if (set && !op) return done([{ severity: 'info', code: 'not-in-wsdl', message: `Operation ${operation} is not in the WSDL any more (removed when the WSDL was refreshed). You can still send it as it is, or delete it.` }], { notChecked: true });
   if (!set || !op) {
     return done([{ severity: 'error', code: 'schema-missing', message: 'The WSDL this request was imported from is no longer stored with the collection' }], { schemaMissing: true, fatal: true });
   }

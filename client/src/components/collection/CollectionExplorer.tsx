@@ -31,6 +31,7 @@ import { SnapshotDialog } from '../response/SnapshotDialog';
 import { openSnapshot, restoreSnapshot, duplicateSnapshotAsRequest } from '../response/SnapshotView';
 import { SoapOperationPicker, useCollectionSchemas, notInWsdl } from './SoapOperationPicker';
 import { useWsdlRefresh } from './WsdlRefreshDialog';
+import { operationLabel, severalServices } from '../../validation';
 
 // The hover "+" on folder rows is hidden on touch, so there the ⋮ menu offers "New Request".
 const isTouch = () => !!window.matchMedia?.('(pointer: coarse)').matches;
@@ -346,6 +347,7 @@ const RequestNodeImpl = ({
   const [deleteSnap, setDeleteSnap] = useState<SnapshotSummary | null>(null);
   const schemaLink = (request as any).settings?.schema as { id: string; operation: string } | undefined;
   const gone = useCollectionSchemas((st) => (schemaLink ? notInWsdl(st.opKeys[schemaLink.id], schemaLink.operation) : null));
+  const withService = useCollectionSchemas((st) => (schemaLink ? severalServices(st.opKeys[schemaLink.id]) : false));
   const sampleFromTree = async () => {
     await handleClick();
     const tabId = useRequestStore.getState().activeRequest?.tabId;
@@ -369,7 +371,7 @@ const RequestNodeImpl = ({
     }},
     ...((request as any).settings?.schema ? [
       { label: 'Validate against WSDL', testId: 'context-menu-validate', separator: true, onClick: () => { void validateFromTree(); } },
-      { label: 'Show a sample response', testId: 'context-menu-sample-response', onClick: () => { void sampleFromTree(); } },
+      ...(gone ? [] : [{ label: 'Show a sample response', testId: 'context-menu-sample-response', onClick: () => { void sampleFromTree(); } }]),
     ] : []),
     { label: 'Delete', onClick: () => onDelete(request._id, request.name), danger: true, separator: true },
   ]);
@@ -422,11 +424,13 @@ const RequestNodeImpl = ({
           onCancel={() => setIsRenaming(false)}
         />
       ) : (
-        <span data-testid={`node-${request.name}`} title={request.name} className="flex-1 min-w-0 truncate text-sm leading-5">{request.name}</span>
+        <span data-testid={`node-${request.name}`} title={request.name} className="flex-1 min-w-8 truncate text-sm leading-5">{request.name}</span>
       )}
       {!isRenaming && gone && (
-        <span data-testid="request-not-in-wsdl" role="img" aria-label="Not in WSDL" title={`Not in WSDL: the WSDL no longer has ${schemaLink!.operation}`} className="self-center shrink-0 mr-1 text-warning">
-          <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+        // UX P2-10: a text badge (the name truncates first); P2-9: the operation as "Port · Operation".
+        <span data-testid="request-not-in-wsdl" title={`Not in WSDL: the WSDL no longer has ${operationLabel(schemaLink!.operation, withService)}`}
+          className="self-center min-w-0 inline-flex items-center gap-1 mr-1 px-1.5 rounded text-2xs font-medium leading-4 whitespace-nowrap bg-warning-subtle text-warning">
+          <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" /><span className="truncate">Not in WSDL</span>
         </span>
       )}
       {!isRenaming && snaps.length > 0 && (

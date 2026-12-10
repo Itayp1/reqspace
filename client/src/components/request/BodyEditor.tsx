@@ -14,7 +14,7 @@ import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { ValidationPanel } from './ValidationPanel';
 import { useValidationStore, chipOf } from '../../validation/store';
 import { runValidation } from '../../validation/run';
-import { getValidationSet, findOperation } from '../../validation';
+import { getValidationSet, findOperation, operationLabel, severalServices as manyServices } from '../../validation';
 import { useWsdlRefresh } from '../collection/WsdlRefreshDialog';
 import { useCollectionSchemas, notInWsdl } from '../collection/SoapOperationPicker';
 import { useAuthStore } from '../../store/authStore';
@@ -32,12 +32,6 @@ const CONTENT_TYPE_MAP: Record<string, string> = {
  * Drives the active request's body by default. Pass `value`/`onChange` to edit a body that lives elsewhere
  * (the public share page keeps it in the recipient's tab); `allowFiles={false}` hides the File type for form-data.
  */
-/** `service/port#operation~2` as "Port · Operation (2)", with "Service · " first when the WSDL has several services. */
-function schemaLinkLabel(key: string, withService: boolean): string {
-  const slash = key.indexOf('/');
-  const [port, op = ''] = key.slice(slash + 1).split('#');
-  return `${withService && slash > 0 ? `${key.slice(0, slash)} · ` : ''}${port} · ${op.replace(/~(\d+)$/, ' ($1)')}`;
-}
 
 export function BodyEditor({ value, onChange, allowFiles = true }: {
   value?: RequestBody | null;
@@ -64,7 +58,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
     let live = true;
     if (linked?.id) getValidationSet(linked.id).then((set) => {
       if (!live) return;
-      setSeveralServices(new Set(Object.keys(set?.operations ?? {}).filter((k) => k.includes('/')).map((k) => k.split('/')[0])).size > 1);
+      setSeveralServices(manyServices(Object.keys(set?.operations ?? {})));
       setMissingOp(!!set && !findOperation(set, linked.operation));
     }).catch(() => {});
     return () => { live = false; };
@@ -193,7 +187,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
                     <button type="button" data-testid="body-schema-link" aria-haspopup="menu" aria-expanded={linkMenu} onClick={() => setLinkMenu((o) => !o)}
                       title={opGone ? `Not in the WSDL any more: ${linked.operation}` : `Linked when imported from a WSDL: ${linked.operation}`}
                       className={`inline-flex items-center gap-1.5 text-xs rounded px-1 hover:bg-hover ${opGone ? 'text-warning' : 'text-text-muted'}`}>
-                      {opGone ? <TriangleAlert size={14} aria-hidden="true" /> : <FileCode size={14} aria-hidden="true" />}WSDL <span className="font-mono text-text">{schemaLinkLabel(linked.operation, severalServices)}</span>
+                      {opGone ? <TriangleAlert size={14} aria-hidden="true" /> : <FileCode size={14} aria-hidden="true" />}WSDL <span className="font-mono text-text">{operationLabel(linked.operation, severalServices)}</span>
                       {opGone && <span data-testid="body-schema-not-in-wsdl">· not in WSDL</span>}
                     </button>
                     {linkMenu && (
