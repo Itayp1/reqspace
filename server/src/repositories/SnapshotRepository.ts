@@ -176,11 +176,31 @@ export const SnapshotRepository = {
     if (requestIds.length) await SqlRequestSnapshot.destroy({ where: { requestId: { [Op.in]: requestIds } } });
   },
 
-  /** Copies every snapshot of a request to another request (fork, copy to workspace). Sealed values are copied as they are. */
-  async copyToRequest(fromRequestId: string, to: { requestId: string; collectionId: string; workspaceId: string }): Promise<number> {
-    const rows = await SqlRequestSnapshot.findAll({ where: { requestId: fromRequestId }, raw: true }) as any[];
-    if (!rows.length) return 0;
-    await SqlRequestSnapshot.bulkCreate(rows.map((r) => ({ ...r, id: uuidv4(), ...to })), { hooks: false } as any);
-    return rows.length;
+  async listSummariesByCollection(collectionId: string): Promise<ISnapshotSummary[]> {
+    const rows = await SqlRequestSnapshot.findAll({ where: { collectionId }, attributes: SUMMARY_ATTRS, order: [['createdAt', 'DESC']], raw: true }) as any[];
+    return rows.map((r) => summary(r, new Map()));
+  },
+
+  /**
+   * Copies every snapshot of a request to another request (fork, copy to workspace, duplicate). Sealed values are
+   * copied as they are, like the request's own auth on a fork; `mask` copies them masked instead (a viewer's fork).
+   */
+  async copyToRequest(fromRequestId: string, to: { requestId: string; collectionId: string; workspaceId: string }, opts: { mask?: boolean } = {}): Promise<ISnapshotSummary[]> {
+    const rows = await SqlRequestSnapshot.findAll({ where: { requestId: fromRequestId }, order: [['createdAt', 'ASC']] });
+    if (!rows.length) return [];
+    const copies = rows.map((row) => {
+      const r: any = row.get({ plain: true }); // getters open the sealed values
+      if (opts.mask && r.secretsIncluded) {
+        let req: SnapshotRequestData = { method: 'GET', url: '' };
+        let headers: Record<string, string | string[]> = {};
+        try { req = JSON.parse(r.request); } catch { /* keep the empty shape */ }
+        try { headers = JSON.parse(r.responseHeaders); } catch { /* none */ }
+        Object.assign(r, { request: JSON.stringify(maskRequest(req)), responseHeaders: JSON.stringify(maskResponseHeaders(headers)), secretsIncluded: false });
+      }
+      return { ...r, id: uuidv4(), ...to };
+    });
+    await SqlRequestSnapshot.bulkCreate(copies);
+    const names = await authorNames(copies.map((c) => c.createdBy));
+    return copies.map((c) => summary(c, names));
   },
 };

@@ -13,6 +13,7 @@ import { UserRepository } from '../repositories/UserRepository';
 import { RequestRepository, type IRequestRecord } from '../repositories/RequestRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
+import { SnapshotRepository, maskResponseHeaders, type ISnapshotSummary, type ISnapshotRecord } from '../repositories/SnapshotRepository';
 import { emitToWorkspace } from '../socketUtils';
 import { logAudit } from '../repositories/AuditLogRepository';
 import { rateLimit } from '../middleware/rateLimit';
@@ -289,6 +290,40 @@ function requestKey(linkId: unknown, requestId: unknown): string {
   return crypto.createHmac('sha256', getJwtSecret() || 'share').update(`share-request:${linkId}:${requestId}`).digest('base64url').slice(0, 12);
 }
 
+/** The per-link handle of a saved response (no internal id leaves the server). */
+function snapshotKey(linkId: unknown, snapshotId: unknown): string {
+  return crypto.createHmac('sha256', getJwtSecret() || 'share').update(`share-snapshot:${linkId}:${snapshotId}`).digest('base64url').slice(0, 16);
+}
+
+/** What a share page lists of a saved response: no ids, no author. */
+function safeSnapshotSummary(linkId: unknown, s: ISnapshotSummary) {
+  return {
+    key: snapshotKey(linkId, s.id), name: s.name, description: s.description, status: s.status, statusText: s.statusText,
+    isSample: s.isSample, bodyTruncated: s.bodyTruncated, binary: s.binary, responseTime: s.responseTime, responseSize: s.responseSize, createdAt: s.createdAt,
+  };
+}
+
+/** A saved response read-only: its request through the same filter as the shared requests, credential response headers masked. */
+function safeSnapshot(linkId: unknown, s: ISnapshotRecord) {
+  const q = toSafeRequest({ ...(s.request as any), name: '', description: '' });
+  return {
+    ...safeSnapshotSummary(linkId, s),
+    request: { method: q.method, url: q.url, ...(s.request.resolvedUrl ? { resolvedUrl: sanitizeSharedUrl(s.request.resolvedUrl) } : {}), headers: q.headers, params: q.params, body: q.body, auth: q.auth },
+    response: { status: s.response.status, statusText: s.response.statusText, headers: maskResponseHeaders(s.response.headers), body: s.response.body, responseTime: s.response.responseTime, size: s.response.size, bodyTruncated: s.response.bodyTruncated, binary: s.response.binary },
+  };
+}
+
+router.get('/:shortId/snapshots/:key', shareGetLimiter, shareLinkLimiter, async (req: Request, res: Response) => {
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
+  const found = await findLiveLink(String(req.params.shortId));
+  if (!found) return res.status(404).json({ message: GONE });
+  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link) });
+  const hit = (await SnapshotRepository.listSummariesByCollection(String(found.collection.id))).find((s) => snapshotKey(found.link.id, s.id) === req.params.key);
+  const rec = hit ? await SnapshotRepository.findById(hit.id) : null;
+  if (!rec) return res.status(404).json({ message: 'Saved response not found' });
+  return res.json(safeSnapshot(found.link.id, rec));
+});
+
 router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, res: Response) => {
   // The body can hold variable values: nothing may cache it, index it, or leak the id in a Referer.
   res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
@@ -309,11 +344,14 @@ router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, 
     parent: f.parentFolderId != null ? (folderIndex.get(f.parentFolderId) ?? null) : null,
     order: f.order ?? 0,
   }));
+  // Saved responses are listed read-only under their request; the page reads one at a time (GET /:shortId/snapshots/:key).
+  const snapshots = await SnapshotRepository.listSummariesByCollection(String(collection.id));
   const safeRequests = rawRequests.map(r => ({
     key: requestKey(link.id, r.id),
     ...toSafeRequest(r),
     folder: r.folderId != null ? (folderIndex.get(r.folderId) ?? null) : null,
     order: r.order ?? 0,
+    snapshots: snapshots.filter(sn => sn.requestId === r.id).map(sn => safeSnapshotSummary(link.id, sn)),
   }));
 
   noteAccess(link.id);
@@ -327,7 +365,7 @@ router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, 
     note: link.label || null,
     sharedBy: link.showName === false ? null : await creatorName(link),
     variables: linkVariables(link).map(v => ({ key: v.key, value: v.value ?? null, secret: !!v.secret })),
-    usedVariables: usedVariableNames(safeRequests),
+    usedVariables: usedVariableNames(safeRequests.map(({ snapshots: _s, ...r }) => r)),
     expiresAt: link.expiresAt,
     requiresCode: false,
   });

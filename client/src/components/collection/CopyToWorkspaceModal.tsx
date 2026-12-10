@@ -81,6 +81,7 @@ export function CopyToWorkspaceModal({ type, sourceId, sourceName, onClose }: Pr
         await api.post(`/collections/${targetCollectionId}/requests`, {
           ...toRequestPayload({ ...sourceReq, name: uniqueName(`${sourceReq.name} (Copy)`, taken) }),
           folderId: null, // Copy to root of target collection
+          copySnapshotsFrom: sourceId, // its saved responses come along
         });
         
         // If we copied to the currently active workspace, we should refresh the collections

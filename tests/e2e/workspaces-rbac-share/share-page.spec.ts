@@ -506,6 +506,34 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await expect(row.getByTestId('shared-request-summary')).toHaveCount(0);
   });
 
+  test('[SHARE-snapshots] saved responses show under their request, read-only, with no secret values', async ({ browser }) => {
+    const { u, link, col } = await seed('shsnap', [{ name: 'Quote', url: 'https://api.example.test/q' }], { accessCode: { enabled: false } });
+    const reqId = idOf((await (await u.ctx.get(`/api/collections/${idOf(col)}/requests`)).json())[0]);
+    const saved = await u.ctx.post(`/api/requests/${reqId}/snapshots`, { data: {
+      name: 'Happy path', description: 'USD quote', includeSecrets: true,
+      request: { method: 'GET', url: 'https://api.example.test/q', headers: [{ key: 'Authorization', value: 'Bearer SNAP-S3CRET', enabled: true }, { key: 'X-Trace', value: 't-1', enabled: true }] },
+      response: { status: 200, statusText: 'OK', headers: { 'content-type': 'application/json', 'set-cookie': 'sid=SNAP-COOKIE' }, body: '{"price":12.5}', responseTime: 7, size: 14 },
+    } });
+    expect(saved.status(), await saved.text()).toBe(201);
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(`/share/${link.shortId}`);
+    const row = page.getByTestId('shared-request-row').filter({ hasText: 'Quote' });
+    const toggle = row.getByTestId('shared-snapshot-toggle');
+    await expect(toggle).toContainText('1');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    const node = row.getByTestId('shared-snapshot-node');
+    await expect(node).toContainText('Happy path');
+    await expect(node).toContainText('200');
+    await node.click();
+    const view = row.getByTestId('shared-snapshot-view');
+    await expect(view).toContainText('USD quote');
+    await expect(view.getByTestId('shared-snapshot-request-headers')).toContainText('t-1');
+    await expect(view.getByTestId('shared-snapshot-response-body')).toContainText('12.5');
+    await expect(view.getByRole('button', { name: /restore|send|save/i })).toHaveCount(0);
+    for (const s of ['SNAP-S3CRET', 'SNAP-COOKIE']) await expect(page.locator('body')).not.toContainText(s);
+  });
+
   test('[SHARE-edit-vars] a variable added while editing is asked for and kept; a link secret is never shown; a changed original shows the stale banner', async ({ browser }) => {
     const { u, link, col } = await seed('shpev', [
       { name: 'Login', url: 'https://api.example.test/login?k={{apiKey}}' },

@@ -415,6 +415,67 @@ test.describe('Share links and forks (API + share page)', () => {
     const res = await admin.post(`/api/collections/${colId}/fork`, { data: { targetWorkspaceId: idOf(personal), name: uniq('forkM31') } });
     expect(res.status(), await res.text()).toBe(201);
   });
+
+  // A saved response ("snapshot") with its secrets kept (sealed) and a credential response header.
+  const snapshotPayload = (name: string, includeSecrets: boolean) => ({
+    name, description: 'kept', includeSecrets,
+    request: { method: 'GET', url: 'http://x.test/a?access_token=SNAPQUERY', headers: [{ key: 'Authorization', value: 'Bearer SNAPSECRET', enabled: true }, { key: 'X-Trace', value: 't-1', enabled: true }], auth: { type: 'bearer', bearer: { token: 'SNAPBEARER' } } },
+    response: { status: 200, statusText: 'OK', headers: { 'content-type': 'application/json', 'set-cookie': 'sid=SNAPCOOKIE' }, body: '{"ok":true}', responseTime: 5, size: 11 },
+  });
+
+  test('[SNAPSHOTS-FORK] a fork copies saved responses: the owner keeps sealed secrets, a viewer gets them masked', async () => {
+    const owner = await newUser('snapfo');
+    const viewer = await newUser('snapfv');
+    const team = await makeWorkspace(owner.ctx, uniq('snap team'));
+    expect((await owner.ctx.post(`/api/workspaces/${team}/members`, { data: { email: viewer.email, role: 'viewer' } })).ok()).toBeTruthy();
+    const { colId, reqs } = await mkCollection(owner.ctx, team, 'SnapSrc', [{ name: 'S', url: 'http://x.test/a' }]);
+    const saved = await owner.ctx.post(`/api/requests/${idOf(reqs[0])}/snapshots`, { data: snapshotPayload('Kept secrets', true) });
+    expect(saved.status(), await saved.text()).toBe(201);
+
+    const forkInto = async (u: typeof owner) => {
+      const res = await u.ctx.post(`/api/collections/${colId}/fork`, { data: { targetWorkspaceId: u.wsId, name: uniq('snapfork') } });
+      expect(res.status(), await res.text()).toBe(201);
+      const forkColId = idOf((await res.json()).fork.collection);
+      const forkReq = (await (await u.ctx.get(`/api/collections/${forkColId}/requests`)).json())[0];
+      const list = await (await u.ctx.get(`/api/workspaces/${u.wsId}/snapshots`)).json();
+      const mine = list.filter((s: any) => s.requestId === idOf(forkReq));
+      expect(mine.map((s: any) => s.name)).toEqual(['Kept secrets']);
+      return (await u.ctx.get(`/api/snapshots/${idOf(mine[0])}`)).json();
+    };
+    const own = await forkInto(owner);
+    expect(own.secretsIncluded).toBe(true);
+    expect(own.description).toBe('kept');
+    expect(own.request.headers.find((h: any) => h.key === 'Authorization').value).toBe('Bearer SNAPSECRET');
+    expect(own.response.body).toBe('{"ok":true}');
+
+    const theirs = await forkInto(viewer);
+    expect(theirs.secretsIncluded).toBe(false);
+    const text = JSON.stringify(theirs);
+    for (const s of ['SNAPSECRET', 'SNAPBEARER', 'SNAPCOOKIE', 'SNAPQUERY']) expect(text, s).not.toContain(s);
+    expect(theirs.request.headers.find((h: any) => h.key === 'X-Trace').value).toBe('t-1');
+  });
+
+  test('[SNAPSHOTS-SHARE] the public view lists saved responses read-only, without any secret or sealed value', async () => {
+    const u = await newUser('snapsh');
+    const { colId, reqs } = await mkCollection(u.ctx, u.wsId, 'SnapShared', [{ name: 'S', url: 'http://x.test/a' }]);
+    expect((await u.ctx.post(`/api/requests/${idOf(reqs[0])}/snapshots`, { data: snapshotPayload('Happy', true) })).status()).toBe(201);
+    const id = await share(u.ctx, colId);
+    const anon = await newCtx();
+    const view = await (await anon.get(`/api/share/${id}`)).json();
+    const snaps = view.requests[0].snapshots;
+    expect(snaps).toHaveLength(1);
+    expect(snaps[0]).toMatchObject({ name: 'Happy', description: 'kept', status: 200 });
+    expect(snaps[0].id ?? snaps[0]._id).toBeUndefined(); // no internal ids, a per-link key instead
+    const detail = await anon.get(`/api/share/${id}/snapshots/${snaps[0].key}`);
+    expect(detail.status(), await detail.text()).toBe(200);
+    const d = await detail.json();
+    expect(d.response.body).toBe('{"ok":true}');
+    expect(d.request.headers.map((h: any) => h.key)).toEqual(['X-Trace']);
+    const all = JSON.stringify(view) + JSON.stringify(d);
+    for (const s of ['SNAPSECRET', 'SNAPBEARER', 'SNAPCOOKIE', 'SNAPQUERY', 'v1.gcm.', 'createdBy']) expect(all, s).not.toContain(s);
+    // A key of another link (or a made-up one) is not found.
+    expect((await anon.get(`/api/share/${id}/snapshots/nope`)).status()).toBe(404);
+  });
 });
 
 // ── SEC05 (moved from sec-sec05.spec.ts) ──

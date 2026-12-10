@@ -39,6 +39,7 @@ import { UserRepository } from '../repositories/UserRepository';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { maskSecretVariables } from './environments';
 import { SqlCollectionFork, SqlForkItemHash, SqlEnvironment } from '../db/sql-models';
+import { SnapshotRepository } from '../repositories/SnapshotRepository';
 import { emitToWorkspace } from '../socketUtils';
 import { logAudit } from '../repositories/AuditLogRepository';
 import { createHash } from 'crypto';
@@ -271,6 +272,8 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
         sourceItemId: sr._id,
         baseHash: hashRequest(sr),
       });
+      // Saved responses come along; a viewer of the source gets their secrets masked (as with environments below).
+      await SnapshotRepository.copyToRequest(sr._id, { requestId: forkedReq._id, collectionId: forkedCol._id, workspaceId: targetWorkspaceId }, { mask: sourceRole === 'viewer' && !req.user!.isSuperAdmin });
     }
 
     // 4. Save fork record

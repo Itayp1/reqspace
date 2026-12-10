@@ -8,6 +8,7 @@ import { sendRequest, normalizeRequestUrl, EXTENSION_NOT_INSTALLED_ERROR } from 
 import { useExtensionStore } from '../store/extensionStore';
 import { Badge } from '../components/ui/Badge';
 import { SharedRequestEditor, METHOD_STYLE } from '../components/share/SharedRequestEditor';
+import { SharedSnapshots } from '../components/share/SharedSnapshots';
 import { useShareDrafts } from '../utils/shareDrafts';
 import { customConfirm } from '../utils/dialog';
 import { MissingVariablesModal } from '../components/collection/MissingVariablesModal';
@@ -432,6 +433,8 @@ export default function SharedCollectionPage() {
             <ResponseView result={results[key]} />
           </div>
         )}
+
+        <SharedSnapshots shortId={shortId} snapshots={orig.snapshots ?? []} headers={authHeaders()} />
       </div>
     );
   };

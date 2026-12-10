@@ -102,6 +102,20 @@ function checkPermission(kind: ItemKind, minRole: UserRole, getId?: (req: AuthRe
   };
 }
 
+/** The caller's role on a request (its workspace role, lowered by a collection role), or null when they cannot read it. */
+async function readableRole(req: AuthRequest, kind: 'request', id: string): Promise<UserRole | null> {
+  const workspaceId = await resolveWorkspaceId(kind, id);
+  if (!workspaceId) return null;
+  if (req.user?.isSuperAdmin) return 'owner';
+  let role = await getUserWorkspaceRole(String(req.user!._id), workspaceId) as UserRole | null;
+  if (!role) return null;
+  const r = await RequestRepository.findById(id);
+  const collection = r ? await CollectionRepository.findById(r.collectionId) : null;
+  const entry = Array.isArray(collection?.roles) ? collection!.roles.find((x: any) => String(x.userId) === String(req.user!._id)) : undefined;
+  if (entry && ROLE_RANK[entry.role as UserRole] < ROLE_RANK[role]) role = entry.role as UserRole;
+  return role;
+}
+
 router.use(authenticate);
 
 // A move is a write to the destination collection too, so the caller needs
@@ -383,8 +397,17 @@ router.post('/collections/:collectionId/requests', validate(schemas.createReques
     if (!folder || folder.collectionId !== req.params.collectionId) return res.status(400).json({ message: 'Folder must be in this collection' });
   }
   const defaultOrder = await RequestRepository.countInCollection(req.params.collectionId, req.body.folderId ?? null);
-  const { name, method, url, params, headers, auth, body, settings, preRequestScript, testScript, description, folderId, order } = req.body;
+  const { name, method, url, params, headers, auth, body, settings, preRequestScript, testScript, description, folderId, order, copySnapshotsFrom } = req.body;
+  // The saved responses of the source come along only when the caller can read it.
+  const snapshotSource = copySnapshotsFrom ? await readableRole(req, 'request', copySnapshotsFrom) : null;
+  if (copySnapshotsFrom && !snapshotSource) return res.status(404).json({ message: 'Source request not found' });
   const request = await RequestRepository.create({ name: name || 'New Request', method, url, params, headers, auth, body, settings, preRequestScript, testScript, description, folderId: folderId ?? null, collectionId: req.params.collectionId, order: order ?? defaultOrder, createdBy: String(req.user!._id) });
+  if (snapshotSource) {
+    const wsId = String((req as any).resolvedWorkspaceId);
+    // Like a fork: a viewer of the source gets the secrets masked.
+    const copies = await SnapshotRepository.copyToRequest(copySnapshotsFrom, { requestId: request._id, collectionId: req.params.collectionId, workspaceId: wsId }, { mask: snapshotSource === 'viewer' });
+    for (const s of copies) emitToWorkspace(wsId, 'snapshot:created', s);
+  }
   // targetId is the workspace, not the request: GET /workspaces/:id/activity
   // filters audit rows by targetId, so logging the request id here meant the
   // workspace Activity tab could never show this (or anything else). The

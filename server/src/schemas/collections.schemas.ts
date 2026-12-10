@@ -86,7 +86,7 @@ export const requestSettingsSchema = z.object({
   validateResponse: z.boolean().optional()
 }).strict();
 
-export const createRequestSchema = z.object({
+const requestFieldsSchema = z.object({
   name: z.string().trim().min(1),
   method: z.string(),
   url: z.string(),
@@ -102,7 +102,12 @@ export const createRequestSchema = z.object({
   order: z.number().optional()
 }).strict();
 
-export const updateRequestSchema = createRequestSchema.partial().extend({
+// copySnapshotsFrom: a request whose saved responses the new one gets too (duplicate, copy to workspace).
+export const createRequestSchema = requestFieldsSchema.extend({
+  copySnapshotsFrom: z.string().max(36).optional()
+}).strict();
+
+export const updateRequestSchema = requestFieldsSchema.partial().extend({
   collectionId: z.string().optional(),
   order: z.number().optional()
 }).strict();
