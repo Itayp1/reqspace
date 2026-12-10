@@ -33,8 +33,8 @@ function adminLoginDisabled(config: { auth?: { disableAdminLogin?: boolean } } |
 
 // Login/password-guessing and account-creation throttles — this whole file
 // was previously reachable with unlimited attempts per IP.
-const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many login attempts — please try again later.' });
-const registerLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many accounts created from this address — please try again later.' });
+const loginLimiter = rateLimit({ name: 'login', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many login attempts — please try again later.' });
+const registerLimiter = rateLimit({ name: 'register', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many accounts created from this address — please try again later.' });
 
 // R5.5: per-account throttle on FAILED logins, independent of the client IP, so
 // rotating source addresses (spoofed X-Forwarded-For, botnets) can't brute-force one account.

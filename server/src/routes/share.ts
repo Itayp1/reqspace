@@ -21,7 +21,7 @@ import { getJwtSecret } from '../utils/secrets';
 import { getServerSettings } from '../repositories/SystemConfigRepository';
 
 const router = Router();
-const shareGetLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.shareMax, message: 'Too many requests' });
+const shareGetLimiter = rateLimit({ name: 'share-get', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.shareMax, message: 'Too many requests' });
 
 // Ids are short hex strings; anything else (NUL bytes, quotes, a 1000-char id)
 // cannot exist, so answer 404 without ever reaching the database.
@@ -169,7 +169,7 @@ async function findLiveLink(shortId: string) {
 }
 
 // A leaked link scraped from many addresses is throttled per link on top of the per-IP limit.
-const shareLinkLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 600, message: 'Too many requests for this link', keyBy: (req) => 'link:' + String(req.params.shortId) });
+const shareLinkLimiter = rateLimit({ name: 'share-link', windowMs: 15 * 60 * 1000, max: 600, message: 'Too many requests for this link', keyBy: (req) => 'link:' + String(req.params.shortId) });
 
 // accessCount / lastAccessedAt: at most one write per link per minute per process, so a popular link
 // does not turn every GET into a database write.

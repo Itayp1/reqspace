@@ -13,7 +13,7 @@ const router = Router();
 router.use(authenticate);
 
 // Tokens are 32 random bytes; throttling keeps guessing hopeless.
-const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 60, message: 'Too many requests' });
+const limiter = rateLimit({ name: 'invite-link', windowMs: 15 * 60 * 1000, max: 60, message: 'Too many requests' });
 const TOKEN_RE = /^[A-Za-z0-9_-]{20,100}$/;
 const GONE = {
   revoked: 'This invite was revoked', expired: 'This invite has expired', used: 'This invite was already used',
