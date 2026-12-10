@@ -2040,6 +2040,26 @@ ${body}
       await expect(panel).not.toContainText('Link the request to another operation');
     });
 
+    test('UI: UX P2-14 step 1 uses the styled file picker; Check for changes waits for input', async ({ page }) => {
+      await seedUi(page, 'wsdl_refresh_p214');
+      await page.getByTestId('node-RefreshSvc').click({ button: 'right' });
+      await page.getByTestId('context-menu-refresh-wsdl').click();
+      const dlg = page.getByTestId('wsdl-refresh-dialog');
+      const check = dlg.getByTestId('wsdl-refresh-check');
+      await expect(dlg.getByTestId('wsdl-refresh-mode-file'), 'no source URL: file mode').toBeChecked();
+      await expect(dlg.getByTestId('wsdl-refresh-file-btn')).toHaveText('Choose files');
+      await expect(check).toBeDisabled();
+      await dlg.getByTestId('wsdl-refresh-file').setInputFiles({ name: 'q.wsdl', mimeType: 'text/xml', buffer: Buffer.from(refreshWsdl(V2)) });
+      await expect(dlg).toContainText('q.wsdl');
+      await expect(check).toBeEnabled();
+      await dlg.getByTestId('wsdl-refresh-mode-paste').check();
+      await expect(check).toBeDisabled();
+      await dlg.getByTestId('wsdl-refresh-paste').fill(refreshWsdl(V2));
+      await expect(check).toBeEnabled();
+      await dlg.getByTestId('wsdl-refresh-mode-url').check();
+      await expect(check).toBeDisabled();
+    });
+
     test('UI: RF-8 a request edited by a teammate after the review stops Apply; nothing is changed', async ({ page }) => {
       const ids = await seedUi(page, 'wsdl_refresh_rf8_ui');
       await page.getByTestId('node-RefreshSvc').click({ button: 'right' });

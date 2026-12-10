@@ -8,6 +8,7 @@ import { useEscape } from '../../hooks/useEscape';
 import { useToastStore } from '../../store/toastStore';
 import { collectWsdlBundle, decodeXmlBytes, isLocalAddress } from '../../utils/wsdlBundle';
 import { useCollectionSchemas } from './SoapOperationPicker';
+import { FilePicker } from '../common/FilePicker';
 
 /** Opens "Refresh WSDL…" for a collection (and a schema of it, when known). Mounted once in App. */
 export const useWsdlRefresh = create<{ target: { collectionId: string; schemaId?: string } | null; open: (collectionId: string, schemaId?: string) => void; close: () => void }>((set) => ({
@@ -94,6 +95,8 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
   const [result, setResult] = useState<ReturnType<typeof planOf> & { removedMode: Options['removed'] } | null>(null);
   useEscape(() => { if (!busy) onClose(); });
 
+  // UX P2-14: nothing to check until there is a URL, a pasted document or a file.
+  const hasInput = effMode === 'url' ? !!effUrl.trim() : effMode === 'paste' ? !!text.trim() : upload.length > 0;
   const reloadSchemas = () => useCollectionSchemas.getState().load(collectionId);
 
   const check = async () => {
@@ -213,7 +216,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
               <p className="text-xs text-text-muted">Fetched from this machine, like Import: the server never fetches it.</p>
             </>)}
             {effMode === 'file' && (
-              <input data-testid="wsdl-refresh-file" type="file" multiple accept=".wsdl,.xsd,.xml,text/xml" onChange={(e) => { void onFiles(e.target.files); }} aria-label="WSDL file and its imports" />
+              <FilePicker id="wsdl-refresh-file" testId="wsdl-refresh-file" multiple accept=".wsdl,.xsd,.xml,text/xml" label="WSDL file and its imports" onChange={(e) => { void onFiles(e.target.files); }} />
             )}
             {effMode === 'paste' && (
               <textarea data-testid="wsdl-refresh-paste" value={text} onChange={(e) => { setText(e.target.value); setRemote([]); }} rows={8} placeholder="<definitions ...>"
@@ -231,7 +234,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
           {errorBox}
           <div className="px-4 py-3 border-t border-border flex justify-end gap-2 mt-3">
             <button type="button" data-testid="wsdl-refresh-cancel" onClick={onClose} disabled={busy} className={`${btn} hover:bg-hover`}>Cancel</button>
-            <button type="button" data-testid="wsdl-refresh-check" onClick={() => { void check(); }} disabled={busy || !schema} className={`${btn} bg-primary-strong text-white hover:bg-primary-strong-hover`}>Check for changes</button>
+            <button type="button" data-testid="wsdl-refresh-check" onClick={() => { void check(); }} disabled={busy || !schema || !hasInput} className={`${btn} bg-primary-strong text-white hover:bg-primary-strong-hover`}>Check for changes</button>
           </div>
         </>)}
 
