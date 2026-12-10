@@ -1,5 +1,5 @@
-import { test, expect, API_URL } from '../fixtures';
-import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace } from '../helpers';
+import { test, expect, API_URL, type Page } from '../fixtures';
+import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi } from '../helpers';
 import { io } from 'socket.io-client';
 
 
@@ -477,4 +477,391 @@ test('[RT-M3] after a reconnect environments and clean open tabs are refreshed, 
   // The unsaved edit survives the reconnect.
   await page.getByTestId('node-M3Dirty').click();
   await expect(page.getByTestId('request-url-input')).toHaveValue('http://localhost/local-edit');
+});
+
+test.describe("realtime-conflict", () => {
+test.describe('Conflict Resolution', () => {
+  test('User B gets overwrite prompt when saving an outdated request', async ({ browser }) => {
+    const contextA = await browser.newContext();
+    const contextB = await browser.newContext();
+    
+    const pageA = await contextA.newPage();
+    const pageB = await contextB.newPage();
+    
+    const timestamp = Date.now();
+
+    // 1. Register User B
+    const emailB = await registerUser(pageB, 'userB', 'User B');
+    
+    // 2. Register User A
+    const emailA = await registerUser(pageA, 'userA', 'User A');
+
+    // 3. User A creates Workspace (custom in-app modal, not a native dialog)
+    await openNewWorkspace(pageA);
+    await pageA.getByTestId('prompt-input').fill(`WS_${timestamp}`);
+    await pageA.getByTestId('prompt-submit').click();
+    await expectWorkspaceListed(pageA, `WS_${timestamp}`);
+
+    // 4. User A invites User B
+    await pageA.getByTestId('workspace-settings-btn').click();
+    await pageA.getByTestId('workspace-members-tab').click();
+    await pageA.getByTestId('user-autocomplete-input').fill(emailB);
+    // Invite role defaults to 'viewer' — User B needs to edit and save the
+    // request later in this test, which a viewer can't do.
+    await pickOption(pageA, 'workspace-invite-role', { value: 'editor' });
+    await pageA.getByTestId('workspace-invite-btn').click();
+    await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB })).toBeVisible();
+    await pageA.getByTestId('close-workspace-modal').click();
+
+    // 5. User B switches to the workspace
+    await pageB.reload();
+    await expectWorkspaceListed(pageB, `WS_${timestamp}`);
+    await selectWorkspace(pageB, { label: `WS_${timestamp}` });
+
+    // 6. User A creates and saves a request. The save modal can't create a
+    // collection itself (its "Save to..." list is just "No collections
+    // found." when empty and the submit button stays disabled) — the
+    // collection has to exist first, created the same way collection.spec.ts
+    // does it: via the sidebar's own new-collection flow.
+    await pageA.getByTestId('new-collection-empty-btn').click();
+    await pageA.getByTestId('prompt-input').fill('Conflict Collection');
+    await pageA.getByTestId('prompt-input').press('Enter');
+    await expect(pageA.getByTestId('node-Conflict Collection')).toBeVisible();
+
+    await pageA.getByTestId('new-tab-btn').click();
+    await pageA.getByTestId('request-url-input').fill('https://httpbin.org/get');
+    await pageA.getByTestId('request-save-btn').click();
+    await pageA.getByTestId('save-req-name-input').fill('Conflict Request');
+    await pageA.getByTestId('save-req-submit-btn').click();
+
+    // 7. User B opens the request. The collection socket-synced in collapsed
+    // (a freshly-loaded page starts every collection closed), so it has to
+    // be expanded before its child request is in the DOM at all.
+    await expect(pageB.getByTestId('node-Conflict Collection')).toBeVisible({ timeout: 15000 });
+    await pageB.getByTestId('node-Conflict Collection').click();
+    await expect(pageB.getByTestId('node-Conflict Request')).toBeVisible({ timeout: 15000 });
+    // Clicking the node applies a fallback (no updatedAt) instantly, then a
+    // background GET /requests/:id fills in updatedAt — conflict detection
+    // compares updatedAt, so it silently no-ops if that fetch hasn't landed
+    // yet when User A's edit arrives. Wait for it explicitly.
+    const fullRequestLoaded = pageB.waitForResponse(resp =>
+      /\/api\/requests\/[^/]+$/.test(resp.url()) && resp.request().method() === 'GET'
+    );
+    await pageB.getByTestId('node-Conflict Request').click();
+    await fullRequestLoaded;
+    // Sidebar panel switches (tab-environments, tab-history) also match this
+    // prefix but carry role="tab" — the request tabs don't.
+    await expect(pageB.locator('[data-testid^="tab-"]:not([role="tab"])')).toContainText('Conflict Request');
+
+    // 7b. User B has unsaved local edits - only then is a newer server version a conflict (otherwise it is applied silently).
+    await pageB.getByTestId('request-url-input').fill('https://httpbin.org/local-edit');
+
+    // 8. User A edits the request and saves
+    await pageA.getByTestId('request-url-input').fill('https://httpbin.org/post');
+    await pageA.getByTestId('request-save-btn').click();
+
+    // 9. Wait for User B to receive the socket update and show conflict
+    await expect(pageB.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    
+    // 10. User B edits their version, tries to save. The conflict prompt is
+    // a custom in-app modal (ConfirmModal), not a native browser dialog.
+    await pageB.getByTestId('request-url-input').fill('https://httpbin.org/put');
+    await pageB.getByTestId('request-save-btn').click();
+
+    await expect(pageB.locator('#confirm-modal-description')).toContainText('newer version of this request exists');
+    await pageB.getByTestId('confirm-cancel-btn').click();
+
+    // Clean up
+    await contextA.close();
+    await contextB.close();
+  });
+});
+
+
+// QA-26 / QA-39: the save-conflict dialog must say when the server copy was last saved.
+test('QA-26: conflict dialog shows when the newer version was saved', async ({ page }) => {
+  await registerUser(page, 'qa26');
+  await createCollectionUi(page, 'ConfCol');
+  await addViaMenu(page, 'ConfCol', 'new-request', 'ConfReq');
+  await page.reload();
+  await page.getByTestId('node-ConfCol').click();
+  const loaded = page.waitForResponse((r) => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'GET');
+  await page.getByTestId('node-ConfReq').click();
+  const id = (await (await loaded).json())._id;
+
+  await page.getByTestId('request-url-input').fill('https://example.test/local');
+  // Someone else saves a newer version.
+  const put = await page.request.put(`/api/requests/${id}`, { data: { url: 'https://example.test/remote' } });
+  expect(put.ok()).toBeTruthy();
+
+  await page.getByTestId('request-save-btn').click();
+  await expect(page.locator('#confirm-modal-description')).toContainText('last saved');
+});
+
+
+// QA-26 / QA-39: the conflict dialog must say who updated the request and when.
+test('[QA-26] conflict dialog names the last editor and time', async ({ page }) => {
+  await registerUser(page, 'qa26', 'Alice Editor');
+  const wsList = await (await page.request.get('/api/workspaces')).json();
+  const list = Array.isArray(wsList) ? wsList : wsList.workspaces;
+  const ws = list.find((w: any) => w.isPersonal) ?? list[0];
+  const col = await (await page.request.post(`/api/workspaces/${ws.id ?? ws._id}/collections`, { data: { name: 'Col26' } })).json();
+  const created = await (await page.request.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'Req26', method: 'GET', url: 'https://mock.test/a' } })).json();
+  await page.reload();
+  await page.getByTestId('node-Col26').click();
+  const loaded = page.waitForResponse(r => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'GET');
+  await page.getByTestId('node-Req26').click();
+  await loaded;
+
+  // Local edits first so the tab is dirty when the remote change arrives
+  await page.getByTestId('request-url-input').fill('https://mock.test/local');
+
+  // A newer server version appears (saved elsewhere), then this tab saves with local edits.
+  await page.request.put(`/api/requests/${created.id ?? created._id}`, { data: { url: 'https://mock.test/elsewhere' } });
+  const got = await (await page.request.get(`/api/requests/${created.id ?? created._id}`)).json();
+  expect(got.updatedByName).toBe('Alice Editor');
+
+  await page.getByTestId('request-save-btn').click();
+  await expect(page.locator('#confirm-modal-description')).toContainText('updated by Alice Editor');
+});
+
+test('[D8.3] user B with a clean open tab gets user A saved change silently (no conflict)', async ({ page, browser }) => {
+  const emailA = await registerUser(page, 'd83a');
+  const ctxB = await browser.newContext();
+  const pageB = await ctxB.newPage();
+  const emailB = await registerUser(pageB, 'd83b');
+  const a = await apiAs(emailA);
+  const ws = await (await a.post('/api/workspaces', { data: { name: `D83 ${Date.now()}` } })).json();
+  const wsId = ws.id ?? ws._id;
+  const col = await (await a.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'D83Col' } })).json();
+  const colId = col.id ?? col._id;
+  const reqRes = await a.post(`/api/collections/${colId}/requests`, { data: { name: 'D83Req', method: 'GET', url: 'http://localhost/one', folderId: null } });
+  expect(reqRes.ok(), await reqRes.text()).toBeTruthy();
+  const created = (await reqRes.json()) as any;
+  const rid = created.id ?? created._id;
+  expect((await a.post(`/api/workspaces/${wsId}/members`, { data: { email: emailB, role: 'editor' } })).ok()).toBeTruthy();
+
+  await pageB.reload();
+  await selectWorkspace(pageB, wsId);
+  await pageB.getByTestId('node-D83Col').click();
+  const loaded = pageB.waitForResponse((r) => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'GET');
+  await pageB.getByTestId('node-D83Req').click();
+  await loaded;
+  await expect(pageB.getByTestId('request-url-input')).toHaveValue('http://localhost/one');
+
+  const put = await a.put(`/api/requests/${rid}`, { data: { url: 'http://localhost/two' } });
+  expect(put.ok(), await put.text()).toBeTruthy();
+
+  await expect(pageB.getByTestId('request-url-input')).toHaveValue('http://localhost/two', { timeout: 15000 });
+  await expect(pageB.getByTestId('conflict-indicator')).toHaveCount(0);
+  await ctxB.close();
+});
+});
+
+test.describe("request-comments", () => {
+/**
+ * Request comments had no coverage, and Delete never worked: the server
+ * stores each comment under `id`, the editor read `comment._id`, so the
+ * request went to `/comments/undefined` and 404'd silently. Other people's
+ * comments were also all rendered as the literal word "User".
+ *
+ * Everything here is re-checked after `page.reload()`, so a comment has to
+ * have reached the server rather than just the local tab state.
+ *
+ * `@` mentions (FEAT-5.2) are not shipped and are not covered.
+ */
+test.describe('Request comments', () => {
+  test.describe.configure({ mode: 'serial' });
+
+  const ts = Date.now();
+  const OWNER = `commentowner_${ts}@example.com`;
+  const COLLECTION = `Comment Collection ${ts}`;
+
+  async function openTheRequest(page: Page) {
+    await expect(page.getByTestId(`node-${COLLECTION}`)).toBeVisible();
+    await page.getByTestId(`node-${COLLECTION}`).click();
+    await page.getByTestId('node-Commented Request').click();
+    await page.getByTestId('req-tab-comments').click();
+  }
+
+  test('a comment survives a reload and shows its author', async ({ page }) => {
+    await registerUser(page, 'comment', 'Comment Owner', OWNER);
+
+    await page.getByTestId('new-collection-empty-btn').click();
+    await page.getByTestId('prompt-input').fill(COLLECTION);
+    await page.getByTestId('prompt-input').press('Enter');
+    const col = page.locator('[data-testid="node-container"]', { has: page.getByTestId(`node-${COLLECTION}`) });
+    await expect(col).toBeVisible();
+    await col.hover();
+    await startNewRequest(page, col);
+    await page.getByTestId('prompt-input').fill('Commented Request');
+    await page.getByTestId('prompt-input').press('Enter');
+    await page.getByTestId('node-Commented Request').click();
+
+    await page.getByTestId('req-tab-comments').click();
+    await expect(page.getByText('No comments yet. Start the conversation!')).toBeVisible();
+
+    await page.getByTestId('comment-input').fill('First observation');
+    await page.getByTestId('comment-submit-btn').click();
+    await expect(page.getByTestId('comment-item')).toHaveCount(1);
+    await expect(page.getByTestId('comment-text')).toHaveText('First observation');
+
+    // The important half: it came back from the server, not from this tab.
+    await page.reload();
+    await openTheRequest(page);
+    await expect(page.getByTestId('comment-item')).toHaveCount(1);
+    await expect(page.getByTestId('comment-text')).toHaveText('First observation');
+    await expect(page.getByTestId('comment-author')).toHaveText('You');
+  });
+
+  test('a second comment is appended and both persist', async ({ page }) => {
+    await page.goto('/login');
+    await page.getByTestId('login-email').fill(OWNER);
+    await page.getByTestId('login-password').fill('password123');
+    await page.getByTestId('login-submit').click();
+    await openTheRequest(page);
+
+    await page.getByTestId('comment-input').fill('Second observation');
+    await page.getByTestId('comment-submit-btn').click();
+    await expect(page.getByTestId('comment-item')).toHaveCount(2);
+    // The composer clears on success.
+    await expect(page.getByTestId('comment-input')).toHaveValue('');
+
+    await page.reload();
+    await openTheRequest(page);
+    const texts = page.getByTestId('comment-text');
+    await expect(texts).toHaveCount(2);
+    await expect(texts.nth(0)).toHaveText('First observation');
+    await expect(texts.nth(1)).toHaveText('Second observation');
+  });
+
+  test('deleting a comment really removes it server-side', async ({ page }) => {
+    await page.goto('/login');
+    await page.getByTestId('login-email').fill(OWNER);
+    await page.getByTestId('login-password').fill('password123');
+    await page.getByTestId('login-submit').click();
+    await openTheRequest(page);
+    await expect(page.getByTestId('comment-item')).toHaveCount(2);
+
+    // Watch the DELETE: it used to go to /comments/undefined and 404.
+    const deletePromise = page.waitForResponse(
+      (r) => /\/comments\/[^/]+$/.test(r.url()) && r.request().method() === 'DELETE'
+    );
+    const first = page.getByTestId('comment-item').first();
+    await first.hover();
+    await first.getByTestId('comment-delete-btn').click();
+    const deleteRes = await deletePromise;
+    expect(deleteRes.status()).toBe(200);
+    expect(deleteRes.url()).not.toContain('undefined');
+
+    await expect(page.getByTestId('comment-item')).toHaveCount(1);
+
+    await page.reload();
+    await openTheRequest(page);
+    await expect(page.getByTestId('comment-item')).toHaveCount(1);
+    await expect(page.getByTestId('comment-text')).toHaveText('Second observation');
+  });
+
+  test('a teammate sees the real author name, and cannot delete it', async ({ browser }) => {
+    const ownerCtx = await browser.newContext();
+    const owner = await ownerCtx.newPage();
+    await owner.goto('/login');
+    await owner.getByTestId('login-email').fill(OWNER);
+    await owner.getByTestId('login-password').fill('password123');
+    await owner.getByTestId('login-submit').click();
+    await expect(owner.getByTestId('workspace-select')).toBeVisible();
+    const workspaceId = await activeWorkspaceId(owner);
+
+    // A second user, invited as an editor so they can open the request.
+    const mateCtx = await browser.newContext();
+    const mate = await mateCtx.newPage();
+    const mateEmail = await registerUser(mate, 'commentmate', 'Comment Mate');
+
+    await owner.getByTestId('workspace-settings-btn').click();
+    await owner.getByTestId('workspace-members-tab').click();
+    await owner.getByTestId('user-autocomplete-input').fill(mateEmail);
+    await pickOption(owner, 'workspace-invite-role', { value: 'editor' });
+    await owner.getByTestId('workspace-invite-btn').click();
+    await expect(owner.getByTestId('invite-email').filter({ hasText: mateEmail })).toBeVisible();
+    await owner.getByTestId('close-workspace-modal').click();
+
+    // The teammate reloads into the shared workspace and reads the comment.
+    await mate.reload();
+    await selectWorkspace(mate, workspaceId);
+    await expect(mate.getByTestId(`node-${COLLECTION}`)).toBeVisible();
+    await mate.getByTestId(`node-${COLLECTION}`).click();
+    await mate.getByTestId('node-Commented Request').click();
+    await mate.getByTestId('req-tab-comments').click();
+
+    // The owner's name, not the literal word "User".
+    await expect(mate.getByTestId('comment-author')).toHaveText('Comment Owner');
+    // Someone else's comment offers no delete button.
+    await mate.getByTestId('comment-item').first().hover();
+    await expect(mate.getByTestId('comment-delete-btn')).toHaveCount(0);
+
+    // And the teammate's own comment shows as "You" to them, under their name
+    // to the owner.
+    await mate.getByTestId('comment-input').fill('Mate here');
+    await mate.getByTestId('comment-submit-btn').click();
+    await expect(mate.getByTestId('comment-item')).toHaveCount(2);
+
+    await owner.reload();
+    await expect(owner.getByTestId(`node-${COLLECTION}`)).toBeVisible();
+    await owner.getByTestId(`node-${COLLECTION}`).click();
+    await owner.getByTestId('node-Commented Request').click();
+    await owner.getByTestId('req-tab-comments').click();
+    await expect(owner.getByTestId('comment-author').nth(1)).toHaveText('Comment Mate');
+
+    await ownerCtx.close();
+    await mateCtx.close();
+  });
+
+  // Posting a comment used to bump the request's updatedAt on the server and
+  // mark the tab dirty, so the author's very next Save raised "A newer version
+  // of this request exists on the server" — a conflict with their own comment.
+  test('posting a comment leaves the tab clean, and the next save raises no conflict', async ({ page }) => {
+    await page.goto('/login');
+    await page.getByTestId('login-email').fill(OWNER);
+    await page.getByTestId('login-password').fill('password123');
+    await page.getByTestId('login-submit').click();
+    await openTheRequest(page);
+
+    await page.getByTestId('comment-input').fill('No conflict please');
+    await page.getByTestId('comment-submit-btn').click();
+    await expect(page.getByTestId('comment-text').filter({ hasText: 'No conflict please' })).toBeVisible();
+    await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+
+    await page.getByTestId('request-url-input').fill('https://after-comment.example.test');
+    const put = page.waitForResponse(r => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'PUT');
+    await page.getByTestId('request-save-btn').click();
+    expect((await put).status()).toBe(200);
+    await expect(page.getByText('Conflict Detected')).toHaveCount(0);
+    await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+  });
+});
+
+
+// QA-46: a comment added in browser B was not shown live in browser A (Comments tab open).
+test('a comment posted in another browser appears live in the open Comments tab', async ({ page, browser }) => {
+  const email = await registerUser(page, 'qa46');
+  await createCollectionUi(page, 'QA46 Col');
+  await addViaMenu(page, 'QA46 Col', 'new-request', 'QA46 Req');
+  await page.getByTestId('node-QA46 Req').click();
+  await page.getByTestId('req-tab-comments').click();
+  await expect(page.getByTestId('comment-item')).toHaveCount(0);
+
+  const ctxB = await browser.newContext();
+  const pageB = await ctxB.newPage();
+  await loginUi(pageB, email);
+  await pageB.getByTestId('node-QA46 Col').click();
+  await pageB.getByTestId('node-QA46 Req').click();
+  await pageB.getByTestId('req-tab-comments').click();
+  await pageB.getByTestId('comment-input').fill('from browser B');
+  await pageB.getByTestId('comment-submit-btn').click();
+  await expect(pageB.getByTestId('comment-item')).toHaveCount(1);
+
+  // No reload in A.
+  await expect(page.getByTestId('comment-text')).toHaveText('from browser B');
+  await ctxB.close();
+});
 });
