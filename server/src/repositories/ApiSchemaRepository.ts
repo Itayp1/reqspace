@@ -41,6 +41,13 @@ export const ApiSchemaRepository = {
     return rows.map(summary);
   },
 
+  /** Which of these collections have at least one stored schema (one cheap query for the whole tree). */
+  async collectionsWithSchemas(collectionIds: string[]): Promise<Set<string>> {
+    if (!collectionIds.length) return new Set();
+    const rows = await SqlApiSchema.findAll({ where: { collectionId: collectionIds }, attributes: ['collectionId'], group: ['collectionId'], raw: true }) as any[];
+    return new Set(rows.map((r) => String(r.collectionId)));
+  },
+
   /** Replaces the prepared validation set (an upgrade to a newer format, rebuilt from the stored files). */
   async updateValidation(id: string, validation: string, sha256: string): Promise<void> {
     await SqlApiSchema.update({ validation, sha256 }, { where: { id } });

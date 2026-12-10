@@ -138,8 +138,11 @@ function auditChange(req: AuthRequest, workspaceId: string, action: string, deta
 
 router.get('/workspaces/:workspaceId/tree', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
   const full = req.query.full === '1' || req.query.full === 'true';
-  const collections = await CollectionRepository.findByWorkspace(req.params.workspaceId, full ? undefined : { limit: 200 });
-  const ids = collections.map(c => c._id);
+  const found = await CollectionRepository.findByWorkspace(req.params.workspaceId, full ? undefined : { limit: 200 });
+  const ids = found.map(c => c._id);
+  // hasSchemas: the tree offers "New SOAP request…" without loading each collection's WSDL list first.
+  const withSchemas = await ApiSchemaRepository.collectionsWithSchemas(ids);
+  const collections = found.map(c => (withSchemas.has(String(c._id)) ? { ...c, hasSchemas: true } : c));
   let json: string;
   if (ids.length > 0 && full) {
     // Full mode: the requests' JSON columns go out as stored (no parse, no stringify again).

@@ -181,3 +181,27 @@ test('"New SOAP request…" picks operations of the stored WSDL and creates link
   await page.getByTestId('node-Plain').click({ button: 'right' });
   await expect(page.getByTestId('context-menu-new-soap-request')).toHaveCount(0);
 });
+
+/** "New SOAP request…" used to show only after the collection had been expanded once in the session. */
+test('"New SOAP request…" is offered on a WSDL collection that was never expanded', async ({ page }) => {
+  await registerUser(page, 'soapnx');
+  const wsdl = `<?xml version="1.0"?><wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:q" targetNamespace="urn:q" name="Svc">
+  <wsdl:types><xs:schema targetNamespace="urn:q" elementFormDefault="qualified"><xs:element name="Ping"><xs:complexType><xs:sequence><xs:element name="n" type="xs:int"/></xs:sequence></xs:complexType></xs:element></xs:schema></wsdl:types>
+  <wsdl:message name="In"><wsdl:part name="parameters" element="q:Ping"/></wsdl:message>
+  <wsdl:portType name="PT"><wsdl:operation name="Ping"><wsdl:input message="q:In"/></wsdl:operation></wsdl:portType>
+  <wsdl:binding name="B" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/><wsdl:operation name="Ping"><soap:operation soapAction="urn:q#Ping"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation></wsdl:binding>
+  <wsdl:service name="S"><wsdl:port name="B" binding="q:B"><soap:address location="http://example.test/q"/></wsdl:port></wsdl:service></wsdl:definitions>`;
+  const wsList = await (await page.request.get('/api/workspaces')).json();
+  const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+  const imp = await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files: [{ id: 'f0', name: 's.wsdl', content: wsdl }] } });
+  expect(imp.ok(), await imp.text()).toBeTruthy();
+  await seedCollection(page, 'Plain');
+  await expect(page.getByTestId('node-S')).toHaveCount(0); // still collapsed
+  await page.getByTestId('node-Svc').click({ button: 'right' });
+  await expect(page.getByTestId('context-menu-new-soap-request')).toBeVisible();
+  await page.getByTestId('context-menu-new-soap-request').click();
+  await expect(page.getByTestId('soap-op-picker').getByTestId('soap-op-row')).toHaveCount(1);
+  await page.getByTestId('soap-op-cancel').click();
+  await page.getByTestId('node-Plain').click({ button: 'right' });
+  await expect(page.getByTestId('context-menu-new-soap-request')).toHaveCount(0);
+});

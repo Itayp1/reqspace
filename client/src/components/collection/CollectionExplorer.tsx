@@ -560,7 +560,8 @@ const FolderNodeImpl = ({
     }
   };
 
-  const hasSchemas = useCollectionSchemas((st) => (st.byCollection[collectionId]?.length ?? 0) > 0);
+  const flagged = useCollectionStore((st) => !!(st.collections.find((c) => c._id === collectionId) as any)?.hasSchemas);
+  const hasSchemas = useCollectionSchemas((st) => (st.byCollection[collectionId] ? st.byCollection[collectionId].length > 0 : flagged));
   const menuOptions = forRole(canEdit, [
     ...(isTouch() ? [{ label: 'New Request', onClick: () => { setIsOpen(true); setCreating('request'); } }] : []),
     { label: 'New Folder', onClick: () => { setIsOpen(true); setCreating('folder'); } },
@@ -815,7 +816,8 @@ const CollectionNodeImpl = ({
     useSettingsStore.getState().updateSettings({ pinnedCollections: { ...pinnedMap, [activeWorkspace._id]: ids } });
   };
 
-  const hasSchemas = useCollectionSchemas((st) => (st.byCollection[collection._id]?.length ?? 0) > 0);
+  // The tree says which collections have a stored WSDL (hasSchemas); the list read on expand wins once loaded.
+  const hasSchemas = useCollectionSchemas((st) => (st.byCollection[collection._id] ? st.byCollection[collection._id].length > 0 : !!(collection as any).hasSchemas));
   // The stored WSDLs decide whether "New SOAP request…" is offered; read once the collection is opened.
   useEffect(() => { if (isOpen && canEdit) void useCollectionSchemas.getState().load(collection._id); }, [isOpen, canEdit, collection._id]);
   const menuOptions = forRole(canEdit, [
