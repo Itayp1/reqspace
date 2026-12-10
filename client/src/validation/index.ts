@@ -139,7 +139,7 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
   const blanked = blankPrologDoctype(text);
   if (blanked !== null) {
     text = blanked;
-    issues.push({ severity: 'warning', code: 'envelope', message: 'The DOCTYPE declaration was ignored: entities are never expanded' });
+    issues.push({ severity: 'warning', code: 'envelope', message: 'A SOAP message must not contain a DOCTYPE (SOAP 1.1 §3, SOAP 1.2 §5): most services will reject this request. It was ignored here (entities are never expanded).' });
   }
   issues.push(...unresolvedVarIssues(text, input.envName));
 

@@ -395,6 +395,15 @@ test.describe('WSDL validate', () => {
     await expect(first).toContainText('{urn:q}Missing');
   });
 
+  // WSDL-N12: the DOCTYPE warning did not say that SOAP forbids it.
+  test('a DOCTYPE in the body is a warning that SOAP forbids it', async ({ page }) => {
+    await open(page, '<!DOCTYPE soap:Envelope>\n' + VALID);
+    await page.getByTestId('body-validate-btn').click();
+    const w = issues(page).first();
+    await expect(w).toHaveAttribute('data-severity', 'warning', { timeout: 30000 });
+    await expect(w).toContainText(/SOAP 1\.1 §3.*SOAP 1\.2 §5.*reject/);
+  });
+
   test('a body that is not well-formed stops at the XML check with its line', async ({ page }) => {
     await open(page, body(`      <q:symbol>ACME</q:symbl>\n${QTY}`));
     await page.getByTestId('body-validate-btn').click();
