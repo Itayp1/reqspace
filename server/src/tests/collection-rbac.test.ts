@@ -10,6 +10,7 @@ import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { randomUUID } from 'crypto';
 import { workspaceRoleCache, superAdminCache } from '../utils/cache';
 import { redisState } from '../utils/redisAdapter';
+import { generatedHash } from '../utils/wsdlRefresh';
 
 
 const server = loopbackServer(app);
@@ -132,6 +133,24 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     expect(JSON.stringify(stripped)).not.toContain('S3CRET');
   });
 
+  it('EXPORT-MASK an export without secrets carries no credential, and importing it stores no stand-in', async () => {
+    const as = (r: request.Test) => r.set('Cookie', `token=${token}`);
+    const bearer = (v: string) => JSON.stringify({ type: 'bearer', bearer: { token: v } });
+    const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Masked', createdBy: editorUser.id, roles: '[]', auth: bearer('LEAKcol'), variables: JSON.stringify([{ key: 'k', value: 'LEAKvar', isSecret: true }]) });
+    await as(request(server).post(`/api/collections/${col.id}/requests`)).send({ name: 'r', method: 'POST', url: 'http://u:LEAKuser@x.test/a?token=LEAKurl',
+      auth: { type: 'bearer', bearer: { token: 'LEAKauth' } }, headers: [{ key: 'Authorization', value: 'Bearer LEAKheader' }, { key: 'X-Api-Key', value: '{{apiKey}}' }],
+      params: [{ key: 'token', value: 'LEAKparam' }], body: { mode: 'raw', raw: '{"password":"LEAKbody"}' } }).expect(201);
+    const file = (await as(request(server).get(`/api/collections/${col.id}/export`))).body;
+    expect(JSON.stringify(file).match(/LEAK\w+/g)).toBeNull();
+    expect(JSON.stringify(file)).toContain('{{apiKey}}');
+    const imported = await as(request(server).post('/api/collections/import')).send({ workspaceId: workspace.id, collection: file });
+    const [back] = (await as(request(server).get(`/api/collections/${imported.body.collectionId}/requests`))).body;
+    expect(back.auth.bearer.token).toBe('');
+    expect(JSON.stringify(back)).not.toMatch(/STRIPPED|••/);
+    const madeCol = await SqlCollection.findByPk(imported.body.collectionId);
+    expect(String(madeCol!.auth)).not.toContain('STRIPPED');
+  });
+
   it('EXPORT-ROLE a workspace viewer gets no secrets in an export, whatever it asks for', async () => {
     const viewer = await SqlUser.create({ name: 'Viewer', email: 'export-viewer@example.com', passwordHash: 'hash' });
     const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Secrets', createdBy: editorUser.id, roles: '[]', variables: JSON.stringify([{ key: 'k', value: 'VARSECRET', isSecret: true }]) });
@@ -152,6 +171,109 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
   });
 
   // SCALE-4c: edits inside collections land in the audit log, under the workspace, without bodies or secrets.
+  describe('WSDL-EXPORT a collection file carries its WSDL', () => {
+    const wsdl = `<?xml version="1.0"?>
+<wsdl:definitions name="PingSvc" targetNamespace="urn:ping" xmlns:tns="urn:ping" xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <wsdl:types><xs:schema targetNamespace="urn:ping" elementFormDefault="qualified"><xs:element name="Ping" type="xs:string"/><xs:element name="Pong" type="xs:string"/></xs:schema></wsdl:types>
+  <wsdl:message name="In"><wsdl:part name="p" element="tns:Ping"/></wsdl:message>
+  <wsdl:message name="Out"><wsdl:part name="p" element="tns:Pong"/></wsdl:message>
+  <wsdl:portType name="PT">
+    <wsdl:operation name="Ping"><wsdl:input message="tns:In"/><wsdl:output message="tns:Out"/></wsdl:operation>
+    <wsdl:operation name="Echo"><wsdl:input message="tns:In"/><wsdl:output message="tns:Out"/></wsdl:operation>
+  </wsdl:portType>
+  <wsdl:binding name="B" type="tns:PT"><soap:binding transport="http://schemas.xmlsoap.org/soap/http" style="document"/>
+    <wsdl:operation name="Ping"><soap:operation soapAction="urn:ping#Ping"/><wsdl:input><soap:body use="literal"/></wsdl:input><wsdl:output><soap:body use="literal"/></wsdl:output></wsdl:operation>
+    <wsdl:operation name="Echo"><soap:operation soapAction="urn:ping#Echo"/><wsdl:input><soap:body use="literal"/></wsdl:input><wsdl:output><soap:body use="literal"/></wsdl:output></wsdl:operation>
+  </wsdl:binding>
+  <wsdl:service name="S"><wsdl:port name="P" binding="tns:B"><soap:address location="http://x.test/ping"/></wsdl:port></wsdl:service>
+</wsdl:definitions>`;
+    const as = (r: request.Test) => r.set('Cookie', `token=${token}`);
+    const importFile = (collection: any) => as(request(server).post('/api/collections/import')).send({ workspaceId: workspace.id, collection });
+    const requestsOf = async (id: string) => (await as(request(server).get(`/api/collections/${id}/requests`))).body as any[];
+    const schemasOf = async (id: string) => (await as(request(server).get(`/api/collections/${id}/schemas`))).body as any[];
+    const makeWsdlCollection = async (sourceUrl?: string, content = wsdl) => {
+      const res = await as(request(server).post('/api/import/wsdl')).send({ workspaceId: workspace.id, main: 'f0', files: [{ id: 'f0', name: 'ping.wsdl', content }], ...(sourceUrl ? { sourceUrl } : {}) });
+      expect(res.status).toBe(200);
+      return res.body as { collectionId: string; schemaId: string };
+    };
+
+    it('round trip: the document is in the file once, the imported requests link to a new copy and validation works', async () => {
+      const { collectionId, schemaId } = await makeWsdlCollection();
+      const file = (await as(request(server).get(`/api/collections/${collectionId}/export?includeSecrets=true`))).body;
+      expect(file._reqspace.schemas).toHaveLength(1);
+      expect(Object.keys(file._reqspace.schemas[0]).sort()).toEqual(['files', 'key', 'kind', 'name', 'sourceKind', 'sourceUrl']);
+      expect(JSON.stringify(file)).not.toContain(schemaId);
+
+      const imported = await importFile(file);
+      expect(imported.status).toBe(200);
+      expect(imported.body.warnings).toEqual([]);
+      const list = await schemasOf(imported.body.collectionId);
+      expect(list).toHaveLength(1);
+      expect(list[0].id).not.toBe(schemaId);
+      const before = await requestsOf(collectionId);
+      const after = await requestsOf(imported.body.collectionId);
+      expect(after).toHaveLength(2);
+      for (const r of after) {
+        const original = before.find((b) => b.name === r.name).settings.schema;
+        expect(r.settings.schema).toEqual({ ...original, id: list[0].id });
+        // Refresh WSDL still sees an untouched request.
+        expect(generatedHash(r)).toBe(r.settings.schema.generated.hash);
+      }
+      const set = await as(request(server).get(`/api/schemas/${list[0].id}/validation`));
+      expect(set.status).toBe(200);
+      expect(Object.keys(set.body.operations)).toContain(after[0].settings.schema.operation);
+    });
+
+    it('an export without secrets masks the credentials in the stored WSDL URL and documents', async () => {
+      const { collectionId } = await makeWsdlCollection('http://u:LEAKpw@x.test/ping.wsdl?token=LEAKtoken', wsdl.replace('http://x.test/ping', 'http://x.test/ping?a=1&amp;token=LEAKaddr'));
+      const file = (await as(request(server).get(`/api/collections/${collectionId}/export`))).body;
+      expect(file._reqspace.schemas).toHaveLength(1);
+      expect(JSON.stringify(file).match(/LEAK\w+/g)).toBeNull();
+      const imported = await importFile(file);
+      expect(imported.body.warnings).toEqual([]);
+      expect(await schemasOf(imported.body.collectionId)).toHaveLength(1);
+    });
+
+    it('a broken, oversized or unknown document is skipped with a warning and a raw schema id is never accepted', async () => {
+      const { schemaId } = await makeWsdlCollection();
+      const doc = (key: string, content: string) => ({ key, kind: 'wsdl', name: key, files: [{ id: 'f0', name: 'a.wsdl', content }] });
+      const item = (name: string, schema: object) => ({ name, request: { method: 'POST', url: 'http://x.test' }, _reqspace: { settings: { schema } } });
+      const imported = await importFile({
+        info: { name: 'forged' },
+        _reqspace: { schemas: [doc('good', wsdl), doc('broken', '<nope'), doc('huge', 'x'.repeat(5_000_001)), 'junk'] },
+        item: [
+          item('good', { ref: 'good', operation: 'S/P#Ping' }), item('broken', { ref: 'broken', operation: 'o' }),
+          item('huge', { ref: 'huge', operation: 'o' }), item('unknown', { ref: 'nothing', operation: 'o' }), item('raw', { id: schemaId, operation: 'S/P#Ping' }),
+        ],
+      });
+      expect(imported.status).toBe(200);
+      expect(imported.body.warnings.join('\n')).toMatch(/broken[\s\S]*huge/);
+      const list = await schemasOf(imported.body.collectionId);
+      expect(list.map((s) => s.name)).toEqual(['good']);
+      const links = Object.fromEntries((await requestsOf(imported.body.collectionId)).map((r) => [r.name, r.settings.schema?.id ?? null]));
+      expect(links).toEqual({ good: list[0].id, broken: null, huge: null, unknown: null, raw: null });
+    });
+
+    it('a file bigger than MAX_BODY_SIZE imports, up to a limit, only for a signed-in user', async () => {
+      const big = (mb: number) => ({ info: { name: `big ${mb}` }, item: [{ name: 'r', request: { method: 'GET', url: 'http://x.test', description: 'x'.repeat(mb * 1024 * 1024) } }] });
+      expect((await importFile(big(6))).status).toBe(200);
+      expect((await importFile(big(51))).status).toBe(413);
+      const anonymous = await request(server).post('/api/collections/import').send({ workspaceId: workspace.id, collection: big(1) });
+      expect(anonymous.status).toBe(401);
+      expect((await importFile({ info: { name: 'nul\u0000' }, item: [] })).status).toBe(400);
+    });
+
+    it('a file without WSDL data imports as before', async () => {
+      const imported = await importFile({ info: { name: 'old' }, item: [{ name: 'f', item: [{ name: 'r', request: { method: 'GET', url: 'http://x.test' }, response: [{ name: 'e1', code: 200 }, { name: 'e2', code: 201 }] }] }] });
+      expect(imported.body).toMatchObject({ folders: 1, requests: 1, warnings: [] });
+      expect(await schemasOf(imported.body.collectionId)).toEqual([]);
+      const [r] = await requestsOf(imported.body.collectionId);
+      const { SqlRequestSnapshot } = await import('../db/sql-models');
+      const saved = await SqlRequestSnapshot.findAll({ where: { requestId: r._id }, order: [['createdAt', 'ASC']] });
+      expect(saved.map((s) => s.name)).toEqual(['e1', 'e2']);
+    });
+  });
+
   describe('audit log of collection changes', () => {
     const auditFor = async (action: string, id: string) => {
       const { SqlAuditLog } = await import('../db/sql-models');

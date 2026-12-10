@@ -749,6 +749,28 @@ paths:
   });
 
   test.describe('WSDL-IMPORT - Import dialog', () => {
+    test('[WSDL-EXPORT] a collection file carries its WSDL: another user imports it and Validate works', async ({ page }) => {
+      const author = await newUser('wsdl_export');
+      const { collectionId } = await (await importBundle(author, bundle(quoteWsdl()))).json();
+      const file = await (await author.ctx.get(`/api/collections/${collectionId}/export?includeSecrets=true`)).json();
+      expect(file._reqspace.schemas).toHaveLength(1);
+
+      await registerUser(page, 'wsdl_export_to');
+      await page.getByTestId('import-btn').click();
+      await page.getByTestId('import-file-input').setInputFiles({ name: 'quote.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+      await page.getByTestId('import-submit').click();
+      await expectToast(page, 'success', 'Imported 2 request(s) in 3 folder(s)');
+
+      for (const [parent, child] of [['QuoteSvc', 'QuoteService'], ['QuoteService', 'QuoteSoap'], ['QuoteSoap', 'GetQuote']]) {
+        await expect(page.getByTestId(`node-${parent}`)).toBeVisible();
+        if (!(await page.getByTestId(`node-${child}`).isVisible())) await page.getByTestId(`node-${parent}`).click();
+      }
+      await page.getByTestId('node-GetQuote').click({ button: 'right' });
+      await page.getByTestId('context-menu-validate').click();
+      await expect(page.getByTestId('validation-summary')).toContainText('Valid against QuoteSoap · GetQuote', { timeout: 30_000 });
+      await author.ctx.dispose();
+    });
+
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
     async function openWsdlTab(page: import('@playwright/test').Page) {
       await page.getByTestId('import-btn').click();

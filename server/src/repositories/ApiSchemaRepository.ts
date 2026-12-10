@@ -35,6 +35,18 @@ function summary(s: any): IApiSchemaSummary {
 export type ApiSchemaPatch = Partial<Pick<IApiSchemaRecord, 'files' | 'validation' | 'sha256' | 'sizeBytes' | 'sourceUrl' | 'sourceKind' | 'refreshedAt' | 'refreshedBy'>>;
 
 export const ApiSchemaRepository = {
+  /** The documents a collection export carries: only this collection's, without the (large) validation set. */
+  async findForExport(collectionId: string, ids: string[]): Promise<Pick<IApiSchemaRecord, 'id' | 'kind' | 'name' | 'sourceUrl' | 'sourceKind' | 'files'>[]> {
+    if (!ids.length) return [];
+    const rows = await SqlApiSchema.findAll({ where: { collectionId, id: ids }, attributes: ['id', 'kind', 'name', 'sourceUrl', 'sourceKind', 'files'], order: [['createdAt', 'ASC']] });
+    return rows.map((r) => r.get({ plain: true }) as any);
+  },
+
+  /** Collection file import: ids are the caller's. Small batches, each row can be megabytes. */
+  async bulkCreate(rows: (Omit<IApiSchemaRecord, '_id' | 'createdAt' | 'refreshedAt' | 'refreshedBy'>)[], transaction: Transaction): Promise<void> {
+    for (let i = 0; i < rows.length; i += 5) await SqlApiSchema.bulkCreate(rows.slice(i, i + 5), { transaction });
+  },
+
   async create(data: { collectionId: string; kind: string; name: string; sourceUrl?: string | null; sourceKind?: string | null; files: string; validation: string; sha256: string; sizeBytes: number; createdBy: string }): Promise<IApiSchemaRecord> {
     const row = await SqlApiSchema.create({ id: uuidv4(), ...data, sourceUrl: data.sourceUrl ?? null, sourceKind: data.sourceKind ?? null });
     return { ...summary(row), files: row.files, validation: row.validation };

@@ -73,6 +73,24 @@ async function trackFiles(requestId: string, body: unknown, transaction?: Transa
   if (collection) await FileRepository.setRefs(collection.workspaceId, 'request', requestId, body, transaction);
 }
 
+type NewRequest = Partial<IRequestRecord> & { name: string; collectionId: string; createdBy: string };
+function toRow(data: NewRequest) {
+  return {
+    id: uuidv4(), ...data,
+    folderId: data.folderId ?? null,
+    params: JSON.stringify(data.params || []),
+    headers: JSON.stringify(data.headers || []),
+    auth: JSON.stringify(data.auth || { type: 'none' }),
+    body: JSON.stringify(data.body || { mode: 'none' }),
+    settings: JSON.stringify(data.settings || {}),
+    comments: JSON.stringify(data.comments || []),
+    preRequestScript: data.preRequestScript || '',
+    testScript: data.testScript || '',
+    description: data.description || '',
+    order: data.order ?? 0,
+  };
+}
+
 export const RequestRepository = {
   async findById(id: string, transaction?: Transaction): Promise<IRequestRecord | null> {
     const r = await SqlRequest.findByPk(id, { transaction }); return r ? sqlToRecord(r) : null;
@@ -139,21 +157,13 @@ export const RequestRepository = {
     return '[' + parts.join(',') + ']';
   },
 
-  async create(data: Partial<IRequestRecord> & { name: string; collectionId: string; createdBy: string }, transaction?: Transaction): Promise<IRequestRecord> {
-    const created = sqlToRecord(await SqlRequest.create({
-      id: uuidv4(), ...data,
-      folderId: data.folderId ?? null,
-      params: JSON.stringify(data.params || []),
-      headers: JSON.stringify(data.headers || []),
-      auth: JSON.stringify(data.auth || { type: 'none' }),
-      body: JSON.stringify(data.body || { mode: 'none' }),
-      settings: JSON.stringify(data.settings || {}),
-      comments: JSON.stringify(data.comments || []),
-      preRequestScript: data.preRequestScript || '',
-      testScript: data.testScript || '',
-      description: data.description || '',
-      order: data.order ?? 0,
-    }, { transaction }));
+  /** Collection file import. A collection file carries no attached files, so there are no file refs to track. */
+  async bulkCreate(requests: NewRequest[], transaction: Transaction): Promise<void> {
+    for (let i = 0; i < requests.length; i += 500) await SqlRequest.bulkCreate(requests.slice(i, i + 500).map(toRow), { transaction });
+  },
+
+  async create(data: NewRequest, transaction?: Transaction): Promise<IRequestRecord> {
+    const created = sqlToRecord(await SqlRequest.create(toRow(data), { transaction }));
     if (bodyHashes(data.body).length) await trackFiles(created._id, data.body, transaction);
     return created;
   },

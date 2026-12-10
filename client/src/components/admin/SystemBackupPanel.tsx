@@ -1,24 +1,12 @@
 import { useState, useRef } from 'react';
 import api from '../../api/axios';
-import { apiErrorMessage } from '../../utils/apiError';
+import { errorText, pwHeader, saveBlob } from '../../utils/transferFile';
 import { customConfirm } from '../../utils/dialog';
 import { useToastStore } from '../../store/toastStore';
 
 const FIELD = 'w-full p-2 border border-border rounded bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40';
 const BTN = 'bg-surface border border-border px-4 py-2 rounded hover:bg-hover transition text-sm disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
 const toast = (type: 'success' | 'error', msg: string) => useToastStore.getState().addToast(type, msg);
-
-// The password travels in a header (the body is the raw file); base64 keeps non-ASCII passwords intact.
-const pwHeader = (pw: string) => btoa(String.fromCharCode(...new TextEncoder().encode(pw)));
-
-// A failed download comes back as a Blob; read the server's message out of it.
-async function errorText(e: any, fallback: string) {
-  const data = e?.response?.data;
-  if (data instanceof Blob) {
-    try { return JSON.parse(await data.text()).message || fallback; } catch { return fallback; }
-  }
-  return apiErrorMessage(e, fallback);
-}
 
 interface AccountConflict { email: string; existingIsSuperAdmin: boolean; backupIsSuperAdmin: boolean }
 interface Preview {
@@ -43,12 +31,7 @@ export function SystemBackupPanel() {
     setBusy(true);
     try {
       const res = await api.post('/admin/system/export', { password: exportPw, includeHistory }, { responseType: 'blob' });
-      const url = URL.createObjectURL(res.data);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `reqspace-system-${new Date().toISOString().slice(0, 10)}.rqsx`;
-      a.click();
-      URL.revokeObjectURL(url);
+      saveBlob(res.data, `reqspace-system-${new Date().toISOString().slice(0, 10)}.rqsx`);
       toast('success', 'Backup downloaded. Keep the password - without it the file cannot be opened.');
     } catch (e) {
       toast('error', await errorText(e, 'Export failed'));

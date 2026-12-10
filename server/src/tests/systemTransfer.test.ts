@@ -348,6 +348,84 @@ describe('[BACKUP-LIMIT] workspace import takes what the export writes', () => {
   });
 });
 
+const pwHeader = (pw: string) => Buffer.from(pw, 'utf8').toString('base64');
+async function encryptedExport(workspaceId: string, password: string): Promise<Buffer> {
+  const app = express().use(express.json()).use('/api/admin', adminRouter);
+  const res = await request(app).post(`/api/admin/export/${workspaceId}`).send({ password })
+    .buffer(true).parse((r: any, cb: any) => { const parts: Buffer[] = []; r.on('data', (c: Buffer) => parts.push(c)); r.on('end', () => cb(null, Buffer.concat(parts))); });
+  expect(res.status).toBe(200);
+  return res.body;
+}
+
+describe('[WS-EXPORT-SECRETS] no credential leaves a workspace export in plaintext', () => {
+  const app = express().use(express.json()).use('/api/admin', adminRouter);
+  // The import route reads the raw body itself: no JSON parser in front of it.
+  const importApp = express().use('/api/admin', adminRouter);
+  const newWorkspace = async () => (await SqlWorkspace.create({ id: uuidv4(), name: 'W', description: '', ownerId: ids.admin, isPublic: false, isPersonal: false } as any)).id;
+  const auth = (v: string) => JSON.stringify({ type: 'bearer', bearer: { token: v } });
+  const send = (workspaceId: string, body: Buffer | string, password?: string) => {
+    const r = request(importApp).post(`/api/admin/import/${workspaceId}`).set('Content-Type', 'application/octet-stream');
+    if (password) r.set('x-transfer-password', pwHeader(password));
+    return r.send(body);
+  };
+
+  async function seedSecrets() {
+    const ws = await newWorkspace(), col = uuidv4(), folder = uuidv4();
+    await SqlCollection.create({ id: col, workspaceId: ws, name: 'C', createdBy: ids.admin, auth: auth('LEAK-colauth'),
+      variables: JSON.stringify([{ key: 'k', value: 'LEAK-colvar', initialValue: 'LEAK-colinit', currentValue: 'LEAK-colcur', isSecret: true }, { key: 'plain', value: 'visible' }]) } as any);
+    await SqlFolder.create({ id: folder, collectionId: col, parentFolderId: null, name: 'F', auth: auth('LEAK-folderauth') } as any);
+    await SqlRequest.create({ id: uuidv4(), collectionId: col, folderId: folder, name: 'R', method: 'POST', createdBy: ids.admin, auth: auth('LEAK-reqauth'),
+      url: 'http://u:LEAK-userinfo@h.test/p?api_key=LEAK-urlkey&page=1',
+      headers: JSON.stringify([{ key: 'Authorization', value: 'Bearer LEAK-header' }, { key: 'X-Auth-Token', value: '{{tok}}' }, { key: 'X-Trace', value: 't-1' }]),
+      params: JSON.stringify([{ key: 'api_key', value: 'LEAK-param' }]),
+      body: JSON.stringify({ mode: 'raw', raw: '{"password":"LEAK-body","n":1}' }),
+      settings: JSON.stringify({ connection: { kafkaTopic: 't', sioAuth: '{"t":"LEAK-sio"}', secrets: { wsToken: 'LEAK-ws' } }, pathVariables: [{ key: 'token', value: 'LEAK-path' }] }) } as any);
+    await ApiSchemaRepository.create({ collectionId: col, kind: 'wsdl', name: 'S', sourceUrl: 'http://h/x?wsdl&token=LEAK-srcurl', files: JSON.stringify([{ id: 'f', name: 'a.wsdl', content: '<soap:address location="http://u:LEAK-wsdl@h/s"/>' }]), validation: '{}', sha256: 'c'.repeat(64), sizeBytes: 2, createdBy: ids.admin });
+    await SqlEnvironment.create({ id: uuidv4(), workspaceId: ws, name: 'E', variables: JSON.stringify([{ key: 'k', currentValue: 'LEAK-env', type: 'secret' }]), createdBy: ids.admin } as any);
+    return ws;
+  }
+
+  it('without secrets every credential is blank, variables references stay, and an import stores no mask', async () => {
+    const ws = await seedSecrets();
+    const plain = await request(app).get(`/api/admin/export/${ws}`);
+    expect(plain.text.match(/LEAK-\w+/g)).toBeNull();
+    expect(plain.text).toContain('{{tok}}');
+    expect(plain.text).toContain('visible');
+    const target = await newWorkspace();
+    expect((await send(target, plain.text)).body).toEqual({ message: 'Import successful' });
+    const [made] = await SqlCollection.findAll({ where: { workspaceId: target } });
+    const [madeReq] = await SqlRequest.findAll({ where: { collectionId: made.id } });
+    const stored = [made.auth, made.variables, madeReq.auth, madeReq.headers, madeReq.params, madeReq.url, madeReq.body].join();
+    expect(stored).not.toMatch(/••|STRIPPED/);
+    expect(JSON.parse(madeReq.auth).bearer.token).toBe('');
+  });
+
+  it('with secrets needs a password, is encrypted, and imports only with the right password and an intact file', async () => {
+    const ws = await seedSecrets();
+    expect((await request(app).get(`/api/admin/export/${ws}?includeSecrets=true`)).status).toBe(400);
+    expect((await request(app).post(`/api/admin/export/${ws}`).send({ password: 'short' })).status).toBe(400);
+    const file = await encryptedExport(ws, 'pässword-1');
+    expect(file.toString('latin1')).not.toContain('LEAK-');
+    expect(JSON.parse(file.subarray(0, file.indexOf(10)).toString()).format).toBe('reqspace-workspace-export');
+
+    const target = await newWorkspace();
+    const none = await send(target, file);
+    expect([none.status, none.body.code]).toEqual([400, 'PASSWORD_REQUIRED']);
+    expect((await send(target, file, 'wrong-password')).status).toBe(422);
+    const tampered = Buffer.from(file);
+    tampered[tampered.length - 1] ^= 1;
+    expect((await send(target, tampered, 'pässword-1')).status).toBe(422);
+    expect(await SqlCollection.count({ where: { workspaceId: target } })).toBe(0);
+
+    expect((await send(target, file, 'pässword-1')).body).toEqual({ message: 'Import successful' });
+    const [made] = await SqlCollection.findAll({ where: { workspaceId: target } });
+    const [madeReq] = await SqlRequest.findAll({ where: { collectionId: made.id } });
+    expect(JSON.parse(made.auth!).bearer.token).toBe('LEAK-colauth');
+    expect(JSON.parse(madeReq.auth).bearer.token).toBe('LEAK-reqauth');
+    expect(madeReq.url).toContain('LEAK-userinfo');
+  });
+});
+
 describe('[WS-EXPORT-WSDL] the workspace export carries WSDL schemas and saved responses', () => {
   const app = express().use('/api/admin', adminRouter);
 
@@ -370,9 +448,9 @@ describe('[WS-EXPORT-WSDL] the workspace export carries WSDL schemas and saved r
     expect(plain.body.apiSchemas).toHaveLength(1);
     expect(plain.text).not.toMatch(/-SECRET/);
 
-    const full = await request(app).get(`/api/admin/export/${source}?includeSecrets=true`);
-    expect(full.body.requestSnapshots[0].request).toContain('AUTH-SECRET');
-    const res = await request(app).post(`/api/admin/import/${target}`).set('Content-Type', 'application/json').send(full.text);
+    // With secrets the file is encrypted (see [WS-EXPORT-SECRETS]).
+    const full = await encryptedExport(source, 'pw-12345');
+    const res = await request(app).post(`/api/admin/import/${target}`).set('x-transfer-password', pwHeader('pw-12345')).set('Content-Type', 'application/octet-stream').send(full);
     expect(res.body).toEqual({ message: 'Import successful' });
     const [made] = await SqlCollection.findAll({ where: { workspaceId: target } });
     const [madeReq] = await SqlRequest.findAll({ where: { collectionId: made.id } });

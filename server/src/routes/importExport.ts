@@ -1,6 +1,6 @@
-import { validate } from '../middleware/validate';
+import { validate, hasNul } from '../middleware/validate';
 import * as schemas from '../schemas/importExport.schemas';
-import { Router, Response } from 'express';
+import express, { Router, Request, Response, NextFunction } from 'express';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -20,8 +20,10 @@ import { generatedMark, plannedAsRequest } from '../utils/wsdlRefresh';
 import { noteRouteError } from '../utils/errorReporter';
 import { parseCurl } from '../utils/curlParser';
 import { emitToWorkspace } from '../socketUtils';
+import { getSequelize } from '../db/sequelize';
 import { logAudit } from '../repositories/AuditLogRepository';
-import { parsePostmanCollection, toPostmanCollection, ImportError, type ParsedCollection } from '../utils/postmanCollection';
+import { parsePostmanCollection, toPostmanCollection, ImportError, type ParsedCollection, type ParsedRequest } from '../utils/postmanCollection';
+import { maskRowSecrets } from '../utils/fieldSecrets';
 
 const router = Router();
 router.use(authenticate);
@@ -46,12 +48,60 @@ router.get('/collections/:id/export',
       return { ...sn, request: m.request, response: { ...sn.response, headers: m.headers, body: m.body } };
     });
     const shown = { ...collection, variables: maskSecretVariables(collection.variables, role ?? undefined) };
-    res.json(toPostmanCollection(shown, folders, requests, { includeSecrets, snapshots }));
+    // The WSDL documents the requests link to travel with the file (only this collection's).
+    const linked = [...new Set(requests.map(r => r.settings?.schema?.id).filter(Boolean))] as string[];
+    const stored = await ApiSchemaRepository.findForExport(req.params.id, linked);
+    const documents = includeSecrets ? stored : stored.map(s => maskRowSecrets('api_schemas', s));
+    res.json(toPostmanCollection(shown, folders, requests, { includeSecrets, snapshots, schemas: documents }));
   });
 
+// A collection file with embedded WSDL documents can be larger than MAX_BODY_SIZE (and export must stay importable).
+// This route takes up to 50 MB (more if MAX_BODY_SIZE says so), read only once the user is authenticated.
+const IMPORT_MIN_LIMIT = 50 * 1024 * 1024;
+let importParser: ReturnType<typeof express.json> | undefined;
+function importBody(req: Request, res: Response, next: NextFunction) {
+  if (!importParser) {
+    const m = /^\s*([\d.]+)\s*(b|kb|mb|gb)?\s*$/i.exec(process.env.MAX_BODY_SIZE || '');
+    const configured = m ? Number(m[1]) * 1024 ** ['b', 'kb', 'mb', 'gb'].indexOf((m[2] || 'b').toLowerCase()) : 0;
+    importParser = express.json({ limit: Math.max(IMPORT_MIN_LIMIT, configured) });
+  }
+  importParser(req, res, (err?: unknown) => {
+    if (err) return next(err);
+    // index.ts checks the bodies it parses itself.
+    if (hasNul(req.body)) return res.status(400).json({ message: 'Invalid characters in request body' });
+    next();
+  });
+}
+
+const MAX_FILE_SCHEMAS = 20;
+
+/** The file's WSDL documents, checked and rebuilt like a WSDL import. A broken one is skipped with a warning. */
+async function prepareSchemas(entries: unknown[], warnings: string[]) {
+  const out = new Map<string, { kind: string; name: string; sourceKind: string | null; plan: Awaited<ReturnType<typeof buildWsdlImport>> }>();
+  if (entries.length > MAX_FILE_SCHEMAS) warnings.push(`Only the first ${MAX_FILE_SCHEMAS} WSDL documents of the file were imported`);
+  for (const [i, entry] of entries.slice(0, MAX_FILE_SCHEMAS).entries()) {
+    const label = String((entry as any)?.name ?? `#${i + 1}`).slice(0, 255);
+    const checked = schemas.collectionFileSchemaSchema.safeParse(entry);
+    if (!checked.success) {
+      warnings.push(`WSDL "${label}" was not imported: it is not a valid WSDL entry (at most 50 files of 5 MB each)`);
+      continue;
+    }
+    const { key, kind, name, sourceUrl, sourceKind, files } = checked.data;
+    if (out.has(key)) continue;
+    try {
+      const plan = await buildWsdlImport(files, files[0].id, { name, sourceUrl: sourceUrl ?? undefined });
+      out.set(key, { kind, name, sourceKind: sourceKind ?? null, plan });
+    } catch (err: any) {
+      warnings.push(`WSDL "${label}" was not imported: ${String(err?.message ?? err).slice(0, 300)}`);
+    }
+  }
+  return out;
+}
+
 // Imports a Postman / reqSpace v2.0 or v2.1 collection file with its whole
-// tree: folders, requests, auth, bodies, scripts and variables.
+// tree: folders, requests, auth, bodies, scripts, variables and the linked WSDL documents.
 router.post('/collections/import',
+  importBody,
   validate(schemas.importCollectionSchema),
   requireWorkspaceRole('editor'),
   async (req: AuthRequest, res: Response) => {
@@ -67,76 +117,111 @@ router.post('/collections/import',
     }
 
     const userId = String(req.user!._id);
+    const warnings: string[] = [];
+    // Parsing WSDLs is slow: done before the transaction.
+    const documents = await prepareSchemas(parsed.schemas ?? [], warnings);
+    const schemaIds = new Map([...documents.keys()].map(key => [key, uuidv4()]));
+
     // Importing the same file twice must not leave two collections with one name.
     const taken = new Set((await CollectionRepository.findByWorkspace(workspaceId)).map(c => c.name));
     let name = parsed.name;
     for (let n = 2; taken.has(name); n++) name = `${parsed.name} (${n})`;
+    const order = await CollectionRepository.countByWorkspace(workspaceId);
 
-    const newCol = await CollectionRepository.create({
-      name,
-      description: parsed.description,
-      workspaceId,
-      createdBy: userId,
-      variables: parsed.variables,
-      auth: parsed.auth,
-      preRequestScript: parsed.preRequestScript,
-      testScript: parsed.testScript,
-      order: await CollectionRepository.countByWorkspace(workspaceId),
-    });
+    let unlinked = 0;
+    const settingsOf = ({ settings, schemaLink }: ParsedRequest) => {
+      if (!schemaLink) return settings;
+      const { ref, ...link } = schemaLink;
+      const id = schemaIds.get(ref);
+      if (!id) unlinked++;
+      return id ? { ...settings, schema: { id, ...link } } : settings;
+    };
 
-    let folderCount = 0;
-    let requestCount = 0;
-    let snapshotCount = 0;
-    const createLevel = async (items: ParsedCollection['items'], parentFolderId: string | null) => {
-      let folderOrder = 0;
-      let requestOrder = 0;
-      for (const node of items) {
-        if (node.kind === 'folder') {
-          const folder = await FolderRepository.create({
-            collectionId: newCol._id,
-            parentFolderId,
-            name: node.name,
-            description: node.description,
-            auth: node.auth,
-            preRequestScript: node.preRequestScript,
-            testScript: node.testScript,
-            order: folderOrder++,
-          });
-          folderCount++;
-          await createLevel(node.items, folder._id);
-        } else {
-          const created = await RequestRepository.create({
-            collectionId: newCol._id,
-            folderId: parentFolderId,
-            name: node.name,
-            method: node.method,
-            url: node.url,
-            params: node.params,
-            headers: node.headers,
-            auth: node.auth,
-            body: node.body,
-            preRequestScript: node.preRequestScript,
-            testScript: node.testScript,
-            description: node.description,
-            settings: node.settings,
-            createdBy: userId,
-            order: requestOrder++,
-          });
-          requestCount++;
-          // Postman examples come back as saved responses (secrets masked, body capped at 512 KB, binary bodies dropped).
-          for (const ex of node.examples) {
-            await SnapshotRepository.create({ requestId: created._id, collectionId: newCol._id, workspaceId, createdBy: userId }, ex as SnapshotInput);
-            snapshotCount++;
+    const { newCol, folderCount, requestCount, snapshotCount } = await getSequelize().transaction(async (transaction) => {
+      const newCol = await CollectionRepository.create({
+        name,
+        description: parsed.description,
+        workspaceId,
+        createdBy: userId,
+        variables: parsed.variables,
+        auth: parsed.auth,
+        preRequestScript: parsed.preRequestScript,
+        testScript: parsed.testScript,
+        order,
+      }, transaction);
+
+      // The rows are built in memory (parents before children), then inserted in bulk.
+      const folders: Parameters<typeof FolderRepository.bulkCreate>[0] = [];
+      const requests: Parameters<typeof RequestRepository.bulkCreate>[0] = [];
+      const snapshots: Parameters<typeof SnapshotRepository.bulkCreate>[0] = [];
+      const addLevel = (items: ParsedCollection['items'], parentFolderId: string | null) => {
+        let folderOrder = 0;
+        let requestOrder = 0;
+        for (const node of items) {
+          const id = uuidv4();
+          if (node.kind === 'folder') {
+            folders.push({
+              id,
+              collectionId: newCol._id,
+              parentFolderId,
+              name: node.name,
+              description: node.description,
+              auth: node.auth,
+              preRequestScript: node.preRequestScript,
+              testScript: node.testScript,
+              order: folderOrder++,
+            });
+            addLevel(node.items, id);
+          } else {
+            requests.push({
+              id,
+              collectionId: newCol._id,
+              folderId: parentFolderId,
+              name: node.name,
+              method: node.method,
+              url: node.url,
+              params: node.params,
+              headers: node.headers,
+              auth: node.auth,
+              body: node.body,
+              preRequestScript: node.preRequestScript,
+              testScript: node.testScript,
+              description: node.description,
+              settings: settingsOf(node),
+              createdBy: userId,
+              order: requestOrder++,
+            });
+            // Postman examples come back as saved responses (secrets masked, body capped at 512 KB, binary bodies dropped).
+            for (const ex of node.examples) snapshots.push({ where: { requestId: id, collectionId: newCol._id, workspaceId, createdBy: userId }, input: ex as SnapshotInput });
           }
         }
-      }
-    };
-    await createLevel(parsed.items, null);
+      };
+      addLevel(parsed.items, null);
+
+      await ApiSchemaRepository.bulkCreate([...documents].map(([key, d]) => ({
+        id: schemaIds.get(key)!,
+        collectionId: newCol._id,
+        kind: d.kind,
+        name: d.name,
+        sourceUrl: d.plan.sourceUrl,
+        sourceKind: d.sourceKind,
+        files: JSON.stringify(d.plan.storedFiles),
+        validation: d.plan.validationJson,
+        sha256: d.plan.sha256,
+        sizeBytes: d.plan.sizeBytes,
+        createdBy: userId,
+      })), transaction);
+      await FolderRepository.bulkCreate(folders, transaction);
+      await RequestRepository.bulkCreate(requests, transaction);
+      await SnapshotRepository.bulkCreate(snapshots, transaction);
+      return { newCol, folderCount: folders.length, requestCount: requests.length, snapshotCount: snapshots.length };
+    });
+    if (unlinked) warnings.push(`${unlinked} request(s) were imported without their WSDL link`);
 
     // One summary event for the whole import, not one per folder/request.
     logAudit(userId, 'collection.import', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: newCol._id, name: newCol.name, folders: folderCount, requests: requestCount, snapshots: snapshotCount } }).catch(() => {});
     emitToWorkspace(workspaceId, 'collection:created', newCol);
-    res.json({ collectionId: newCol._id, collection: newCol, folders: folderCount, requests: requestCount });
+    res.json({ collectionId: newCol._id, collection: newCol, folders: folderCount, requests: requestCount, warnings });
   });
 
 router.post('/requests/import/curl', validate(schemas.importCurlSchema), async (req: AuthRequest, res: Response) => {
