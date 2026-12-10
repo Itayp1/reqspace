@@ -2,7 +2,9 @@ import React, { useState, useRef, useLayoutEffect, useEffect } from 'react';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useAuthStore } from '../../store/authStore';
 import { VariablePopover } from './VariablePopover';
-import { DYNAMIC_VARS, resolveWithSource, type VarScope } from '../../utils/variables';
+import { DYNAMIC_VARS, resolveAllVariables, resolveWithSource, type VarScope } from '../../utils/variables';
+import { useRequestStore } from '../../store/requestStore';
+import { useCollectionStore } from '../../store/collectionStore';
 import { ContextMenu } from './ContextMenu';
 
 interface VariableInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> {
@@ -84,6 +86,15 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
     hoverTimer.current = window.setTimeout(() => setHoverVar(name), 300);
   };
   const hoverHits = hoverVar && !hoverVar.startsWith('$') ? resolveWithSource(hoverVar) : [];
+  // A value that holds {{variables}} (nested) also shows what it resolves to; secrets inside it stay {{name}}.
+  const hoverResolved = hoverHits[0] && !hoverHits[0].secret && /\{\{[^{}]+\}\}/.test(hoverHits[0].value)
+    ? (() => {
+      const colId = useRequestStore.getState().activeRequest?.collectionId;
+      const colVars: any[] = (useCollectionStore.getState().collections.find(c => c._id === colId) as any)?.variables ?? [];
+      const secret = (n: string) => colVars.some(v => v.key === n && (v.type === 'secret' || v.isSecret)) || !!resolveWithSource(n)[0]?.secret;
+      return resolveAllVariables(hoverHits[0].value, colId, undefined, undefined, { keep: secret, onWarn: () => {} });
+    })()
+    : null;
   const hoverEnvName = activeEnv?.name || 'environment';
   const scopeLabel = (s: VarScope) => (s === 'environment' ? `Environment ${hoverEnvName}` : s === 'profile' ? 'Profile' : 'Global');
 
@@ -286,6 +297,9 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
           ) : (
             <>
               <div data-testid="variable-hover-value" className="font-mono break-all line-clamp-3">{hoverHits[0].secret ? '••••' : (hoverHits[0].value || '(empty)')}</div>
+              {hoverResolved !== null && (
+                <div className="font-mono break-all line-clamp-3"><span className="text-text-muted">Resolves to </span><span data-testid="variable-hover-resolved">{hoverResolved}</span></div>
+              )}
               <div data-testid="variable-hover-source" className="text-text-muted">
                 Source: <b>{scopeLabel(hoverHits[0].scope)}</b>
                 {hoverHits.length > 1 && ` · overrides ${hoverHits.slice(1).map(h => scopeLabel(h.scope)).join(', ')}`}

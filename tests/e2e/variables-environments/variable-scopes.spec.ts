@@ -191,6 +191,16 @@ test.describe('variable hover tooltip', () => {
     await page.mouse.move(5, 5);
     await expect(tip).toHaveCount(0);
   });
+
+  test('[NESTED-VARS] hovering a variable whose value holds variables shows the fully resolved value', async ({ page }) => {
+    await mockServer(page);
+    await scene(page, { url: '{{Urlpop}}/x' }, [envVar('Urlpop', 'https://{{gateway}}/endpoint'), envVar('gateway', '{{gwhost}}'), envVar('gwhost', 'gw.test')]);
+    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    const box = (await page.locator('[data-var="Urlpop"]').first().boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.getByTestId('variable-hover-value')).toHaveText('https://{{gateway}}/endpoint');
+    await expect(page.getByTestId('variable-hover-resolved')).toHaveText('https://gw.test/endpoint');
+  });
 });
 
 
@@ -452,6 +462,45 @@ test.describe('Variable resolution on send', () => {
     expect(u).toMatch(/u=envguid-[0-9a-f-]{36}/);
   });
 
+  test('[NESTED-VARS] a variable whose value holds variables (3 levels, across scopes) resolves in URL, header, body and auth', async ({ page }) => {
+    const seen = await mockServer(page);
+    const { wsId } = await scene(page, {
+      method: 'POST',
+      url: '{{Urlpop}}?id={{withGuid}}',
+      headers: [{ key: 'X-H', value: '{{lvl1}}', enabled: true }],
+      body: { mode: 'raw', raw: 'b={{lvl1}}', rawLanguage: 'text' },
+      auth: { type: 'bearer', bearer: { token: '{{tokvar}}' } },
+    }, [
+      envVar('Urlpop', 'https://{{gateway}}/{{seg}}'), envVar('gateway', '{{mockhost}}'),
+      envVar('lvl1', '{{lvl2}}-1'), envVar('lvl2', '{{gateway}}-2'),
+      envVar('tokvar', 't-{{lvl2}}'), envVar('withGuid', 'g-{{$guid}}'),
+    ]);
+    // The innermost names live in other scopes: the global environment and the user's profile.
+    expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [{ key: 'mockhost', initialValue: 'mock.test', currentValue: 'mock.test', enabled: true, type: 'default' }] } })).ok()).toBeTruthy();
+    expect((await page.request.put('/api/user-profile-variables', { data: { variables: [{ key: 'seg', value: 'endpoint', enabled: true, type: 'default' }] } })).ok()).toBeTruthy();
+    await page.reload();
+    await page.getByTestId('node-Col').click();
+    await page.getByTestId('node-Req').click();
+    await pickOption(page, 'env-select', 'EnvA');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toBeVisible();
+    await expect.poll(() => seen.at(-1)?.url ?? 'nothing reached mock.test').toMatch(/^https:\/\/mock\.test\/endpoint\?id=g-[0-9a-f-]{36}$/);
+    const s = seen.at(-1)!;
+    expect(s.headers['x-h']).toBe('mock.test-2-1');
+    expect(s.body).toBe('b=mock.test-2-1');
+    expect(s.headers['authorization']).toBe('Bearer t-mock.test-2');
+  });
+
+  test('[NESTED-VARS] a variable cycle does not hang: the token stays and the console warns', async ({ page }) => {
+    const seen = await mockServer(page);
+    await scene(page, { url: 'https://mock.test/c/{{ca}}' }, [envVar('ca', '{{cb}}'), envVar('cb', '{{ca}}')]);
+    await page.getByTestId('console-toggle-btn').click();
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    expect(decodeURIComponent(seen.at(-1)!.url)).toBe('https://mock.test/c/{{ca}}');
+    await expect(page.getByTestId('console-log-warn').filter({ hasText: 'ca → cb → ca' }).first()).toBeVisible();
+  });
+
   test('dynamic variables resolve to fresh values when the request is sent', async ({ page }) => {
     await registerUser(page, 'shell_dyn');
     const seen: string[] = [];
@@ -667,6 +716,14 @@ test.describe('missing-variable modal UX', () => {
     await expect.poll(() => hits).toBe(2);
     await expect(page.getByTestId('missing-variables-modal')).toHaveCount(0);
   });
+});
+
+test('[NESTED-VARS] an undefined variable used only inside another variable\'s value asks for it on send', async ({ page }) => {
+  await mockServer(page);
+  await scene(page, { url: 'https://mock.test/{{Urlpop}}' }, [envVar('Urlpop', 'p/{{gwx}}/endpoint')]);
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('missing-variables-modal')).toBeVisible();
+  await expect(page.getByTestId('missing-var-gwx')).toBeVisible();
 });
 
 test('[I3.6] a URL with an unresolved {{variable}} is flagged in the console', async ({ page }) => {

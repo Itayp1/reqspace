@@ -72,4 +72,22 @@ describe('public share helpers', () => {
     expect(ct({ mode: 'raw', rawLanguage: 'text', raw: 'x' })).toBe('text/plain');
     expect(ct({ mode: 'raw', raw: '{}' }, [{ key: 'content-type', value: 'application/vnd.api+json', enabled: true }])).toBeUndefined();
   });
+
+  it('[NESTED-VARS] fills a link value that holds another placeholder', () => {
+    const lookup = makeShareLookup({}, [{ key: 'u', value: 'https://{{gw}}/e' }, { key: 'gw', value: 'g.test' }]);
+    expect(substituteVars('{{u}}', lookup)).toBe('https://g.test/e');
+  });
+});
+
+describe('[NESTED-VARS] findMissingVariables follows defined values', () => {
+  it("reports a name used only inside another variable's value, through every level, without looping", () => {
+    const values: Record<string, string> = { Urlpop: 'https://{{gateway}}/endpoint', a: '{{b}}', b: '{{a}} {{c}}' };
+    const out = findMissingVariables(
+      [{ label: 'R', fields: { url: '{{Urlpop}}', headers: [{ key: 'A', value: '{{a}}', enabled: true }] } }],
+      ['Urlpop', 'a', 'b'],
+      (n) => values[n],
+    );
+    expect(out.map((m) => m.name).sort()).toEqual(['c', 'gateway']);
+    expect(out.find((m) => m.name === 'gateway')!.usedIn).toEqual(['R › URL (via Urlpop)']);
+  });
 });

@@ -28,6 +28,12 @@ describe('sandbox worker', () => {
     expect(r.consoleLines[0].args).toEqual(['undefined', '4', '5']);
   });
 
+  it('[NESTED-VARS] pm.variables.replaceIn resolves variables inside values, and a cycle stays unresolved', async () => {
+    const r = await run(`console.log(pm.variables.replaceIn('{{u}}|{{c1}}'));`,
+      { variables: { environment: { u: 'https://{{gw}}/e', gw: '{{host}}', c1: '{{c2}}', c2: '{{c1}}' }, globals: { host: 'g.test' }, local: {} } });
+    expect(r.consoleLines[0].args).toEqual(['https://g.test/e|{{c1}}']);
+  });
+
   it('exposes pm.response.json/text/headers.get', async () => {
     const r = await run(`
       pm.test('t', () => {

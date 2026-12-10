@@ -24,7 +24,7 @@ import type { KeyValueItem, ActiveRequest } from '../../store/requestStore';
 
 import { fileToBase64 } from '../../utils/fileToBase64';
 import { parseUrlParams } from '../../utils/urlParams';
-import { resolveAllVariables } from '../../utils/variables';
+import { resolveAllVariables, variableLookup } from '../../utils/variables';
 import { applyRequestAuth, folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
 import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
 import { stripJsonComments } from '../../utils/jsonComments';
@@ -252,6 +252,7 @@ export function UrlBar() {
     const found = findMissingVariables(
       [...scripts, { label: r.name || 'Request', fields: { url: r.url, params: r.params, headers: r.headers, auth: r.auth, body: r.body, preRequestScript: r.preRequestScript, testScript: r.testScript } }],
       keys,
+      variableLookup(activeRequest.collectionId),
     ).filter(m => !IGNORED_MISSING.has(m.name));
     if (found.length) setMissing(found); else doSend();
   };
