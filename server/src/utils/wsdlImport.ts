@@ -17,6 +17,7 @@ const NS = {
   soap11: 'http://schemas.xmlsoap.org/wsdl/soap/',
   soap12: 'http://schemas.xmlsoap.org/wsdl/soap12/',
   http: 'http://schemas.xmlsoap.org/wsdl/http/',
+  mime: 'http://schemas.xmlsoap.org/wsdl/mime/',
   wsdl2: 'http://www.w3.org/ns/wsdl',
   xsd: 'http://www.w3.org/2001/XMLSchema',
   env11: 'http://schemas.xmlsoap.org/soap/envelope/',
@@ -822,9 +823,11 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         let parts = msg ? kids(msg, NS.wsdl, 'part') : [];
         if (partsAttr) { const want = partsAttr.split(/\s+/); parts = parts.filter((p) => want.includes(attr(p, 'name'))); }
         else if (bin) {
-          // Without parts=, the body is every part not bound to a soap:header of this same message.
+          // Without parts=, the body is every part not bound to a soap:header of this same message, nor sent as a
+          // SwA attachment (mime:content).
           const inHeader = [...allDescendants(bin, NS.soap11, 'header'), ...allDescendants(bin, NS.soap12, 'header')]
-            .filter((h) => lookup(messages, h, attr(h, 'message')) === msg).map((h) => attr(h, 'part'));
+            .filter((h) => lookup(messages, h, attr(h, 'message')) === msg).map((h) => attr(h, 'part'))
+            .concat(allDescendants(bin, NS.mime, 'content').map((c) => attr(c, 'part')));
           parts = parts.filter((p) => !inHeader.includes(attr(p, 'name')));
         }
         // Port names are unique per service only, and an overloaded operation repeats its name.

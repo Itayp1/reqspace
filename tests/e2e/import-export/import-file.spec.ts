@@ -1516,6 +1516,16 @@ ${body}
         expect(warnings.map((x) => x.message).join('\n')).toMatch(/sample bodies .*2 MB/);
         expect(reqs.filter((r: any) => (r.body.raw as string).includes('<!-- sample body not generated')).length).toBeGreaterThan(0);
       });
+
+      test('N7 SwA without parts=: a part named by mime:content is an attachment, not a body part', async () => {
+        const w = dwsdl({ style: 'rpc', parts: '<wsdl:part name="id" type="xs:int"/><wsdl:part name="file" type="xs:base64Binary"/>' })
+          .replace('<wsdl:input><soap:body use="literal"/></wsdl:input>', '<wsdl:input><mime:multipartRelated xmlns:mime="http://schemas.xmlsoap.org/wsdl/mime/"><mime:part><soap:body use="literal" namespace="urn:swa"/></mime:part><mime:part><mime:content part="file" type="application/octet-stream"/></mime:part></mime:multipartRelated></wsdl:input>');
+        const { set, reqs } = await imported(w);
+        const body = payloadOf(reqs[0].body.raw);
+        expect(body).toMatch(/<ns1:Submit xmlns:ns1="urn:swa">\s*<id>/);
+        expect(body).not.toContain('<file>');
+        expect(await lint(set, '<s:Submit xmlns:s="urn:swa"><id>1</id></s:Submit>')).toEqual([]);
+      });
     });
   });
 
