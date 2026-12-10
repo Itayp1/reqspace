@@ -1,13 +1,16 @@
 import { loopbackServer } from './setupEnv';
 import request from 'supertest';
-import { app, _setDbStatusForTest } from '../index';
+import { app, _setDbStatusForTest, io } from '../index';
 import { SqlUser, SqlWorkspace, SqlCollection, initSqlModels } from '../db/sql-models';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { getSequelize, initSequelize } from '../db/sequelize';
 import { getJwtSecret } from '../utils/secrets';
 import { sign } from 'jsonwebtoken';
-
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
+import { randomUUID } from 'crypto';
+import { workspaceRoleCache, superAdminCache } from '../utils/cache';
+import { redisState } from '../utils/redisAdapter';
+
 
 const server = loopbackServer(app);
 
@@ -82,6 +85,30 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     expect(res.body.name).toBe('Renamed Normal');
   });
 
+  it('SN-4 saving a snapshot under a request follows the collection role, like editing or deleting one', async () => {
+    const { SqlRequest } = await import('../db/sql-models');
+    const snap = { name: 's', request: { method: 'GET', url: 'http://x.test' }, response: { status: 200, statusText: 'OK', headers: {}, body: '', responseTime: 1, size: 0 } };
+    const narrowed = await SqlRequest.create({ collectionId: collNarrowed.id, name: 'r', method: 'GET', url: 'http://x.test', createdBy: editorUser.id });
+    const normal = await SqlRequest.create({ collectionId: collNormal.id, name: 'r', method: 'GET', url: 'http://x.test', createdBy: editorUser.id });
+    const post = (id: string) => request(server).post(`/api/requests/${id}/snapshots`).set('Cookie', `token=${token}`).send(snap);
+    expect((await post(narrowed.id)).status).toBe(403);
+    expect((await post(normal.id)).status).toBe(201);
+  });
+
+  // SN-3: the 50-snapshot cap holds when saves arrive at the same time.
+  it('SN-3 parallel saves never pass the snapshot cap', async () => {
+    const { SqlRequest, SqlRequestSnapshot } = await import('../db/sql-models');
+    const r = await SqlRequest.create({ collectionId: collNormal.id, name: 'cap', method: 'GET', url: 'http://x.test', createdBy: editorUser.id });
+    const snap = { name: 's', request: { method: 'GET', url: 'http://x.test' }, response: { status: 200, statusText: 'OK', headers: {}, body: '', responseTime: 1, size: 0 } };
+    for (let i = 0; i < 48; i++) {
+      const res = await request(server).post(`/api/requests/${r.id}/snapshots`).set('Cookie', `token=${token}`).send(snap);
+      expect(res.status).toBe(201);
+    }
+    const results = await Promise.all(Array.from({ length: 6 }, () => request(server).post(`/api/requests/${r.id}/snapshots`).set('Cookie', `token=${token}`).send(snap)));
+    expect(results.filter((x) => x.status === 201)).toHaveLength(2);
+    expect(await SqlRequestSnapshot.count({ where: { requestId: r.id } })).toBe(50);
+  });
+
   // SCALE-4c: edits inside collections land in the audit log, under the workspace, without bodies or secrets.
   describe('audit log of collection changes', () => {
     const auditFor = async (action: string, id: string) => {
@@ -137,4 +164,137 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       expect((await auditFor('folder.delete', fid))[0].details).toMatchObject({ folderId: fid });
     });
   });
+});
+
+describe("rbac-role-cache", () => {
+const server = loopbackServer(app);
+
+describe('workspace role cache invalidation', () => {
+  let owner: any;
+  let member: any;
+  let workspace: any;
+  let collection: any;
+  let ownerToken: string;
+  let memberToken: string;
+
+  beforeAll(async () => {
+    _setDbStatusForTest('ok');
+    initSequelize({ type: 'sqlite', storagePath: ':memory:' });
+    initSqlModels();
+    await getSequelize().sync();
+    await SystemConfigRepository.ensure();
+
+    const suffix = randomUUID();
+    owner = await SqlUser.create({
+      name: 'Role Cache Owner',
+      email: `role-cache-owner-${suffix}@example.com`,
+      passwordHash: 'hash',
+      isSuperAdmin: false,
+    });
+    member = await SqlUser.create({
+      name: 'Role Cache Member',
+      email: `role-cache-member-${suffix}@example.com`,
+      passwordHash: 'hash',
+      isSuperAdmin: false,
+    });
+
+    workspace = await SqlWorkspace.create({
+      name: 'Role Cache Workspace',
+      ownerId: owner.id,
+      isPublic: false,
+    });
+    await writeWorkspaceMembers(workspace.id, [
+      { userId: owner.id, role: 'owner', joinedAt: new Date().toISOString() },
+      { userId: member.id, role: 'viewer', joinedAt: new Date().toISOString() },
+    ]);
+
+    collection = await SqlCollection.create({
+      workspaceId: workspace.id,
+      name: 'Role Cache Collection',
+      createdBy: owner.id,
+      roles: '[]',
+    });
+
+    const secret = getJwtSecret() as string;
+    ownerToken = sign({ sub: owner.id }, secret, { expiresIn: '1h' });
+    memberToken = sign({ sub: member.id }, secret, { expiresIn: '1h' });
+  });
+
+  afterAll(async () => {
+    if (workspace?.id) await SqlCollection.destroy({ where: { workspaceId: workspace.id } });
+    if (workspace?.id) await SqlWorkspace.destroy({ where: { id: workspace.id } });
+    if (member?.id) await SqlUser.destroy({ where: { id: member.id } });
+    if (owner?.id) await SqlUser.destroy({ where: { id: owner.id } });
+  });
+
+  it('allows a collection rename immediately after a cached viewer is promoted to editor', async () => {
+    const cached = await request(server)
+      .get(`/api/workspaces/${workspace.id}`)
+      .set('Cookie', `token=${memberToken}`);
+    expect(cached.status).toBe(200);
+
+    const promoted = await request(server)
+      .put(`/api/workspaces/${workspace.id}/members/${member.id}`)
+      .set('Cookie', `token=${ownerToken}`)
+      .send({ role: 'editor' });
+    expect(promoted.status).toBe(200);
+
+    const renamed = await request(server)
+      .put(`/api/collections/${collection.id}`)
+      .set('Cookie', `token=${memberToken}`)
+      .send({ name: 'Renamed By Promoted Editor' });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.name).toBe('Renamed By Promoted Editor');
+  });
+
+  it('denies workspace access immediately after a cached editor is removed', async () => {
+    const cached = await request(server)
+      .get(`/api/workspaces/${workspace.id}`)
+      .set('Cookie', `token=${memberToken}`);
+    expect(cached.status).toBe(200);
+
+    const removed = await request(server)
+      .delete(`/api/workspaces/${workspace.id}/members/${member.id}`)
+      .set('Cookie', `token=${ownerToken}`);
+    expect(removed.status).toBe(200);
+
+    const after = await request(server)
+      .get(`/api/workspaces/${workspace.id}`)
+      .set('Cookie', `token=${memberToken}`);
+    expect(after.status).toBe(403);
+  });
+
+  // RT-H1: the role / super-admin caches are per pod, so a change must be broadcast to the other pods.
+  describe('cross-pod invalidation', () => {
+    let spy: jest.SpyInstance;
+    beforeEach(() => { redisState.adapter = 'active'; spy = jest.spyOn(io, 'serverSideEmit').mockImplementation((() => true) as any); });
+    afterEach(() => { redisState.adapter = 'off'; spy.mockRestore(); });
+    const receive = (op: unknown) => (io.of('/') as any)._onServerSideEmit(['cache:invalidate', op]);
+
+    it('broadcasts when a member role changes', async () => {
+      await writeWorkspaceMembers(workspace.id, [
+        { userId: owner.id, role: 'owner', joinedAt: new Date().toISOString() },
+        { userId: member.id, role: 'editor', joinedAt: new Date().toISOString() },
+      ]);
+      const res = await request(server)
+        .put(`/api/workspaces/${workspace.id}/members/${member.id}`)
+        .set('Cookie', `token=${ownerToken}`)
+        .send({ role: 'viewer' });
+      expect(res.status).toBe(200);
+      expect(spy).toHaveBeenCalledWith('cache:invalidate', expect.objectContaining({ cache: 'role', op: 'delete', key: `${member.id}:${workspace.id}` }));
+    });
+
+    it('clears the local caches when another pod broadcasts', () => {
+      workspaceRoleCache.set('u1:w1', 'editor');
+      workspaceRoleCache.set('u2:w1', 'viewer');
+      superAdminCache.set('u1', true);
+      receive({ cache: 'role', op: 'suffix', key: ':w1' });
+      receive({ cache: 'superAdmin', op: 'delete', key: 'u1' });
+      expect(workspaceRoleCache.get('u1:w1')).toBeUndefined();
+      expect(workspaceRoleCache.get('u2:w1')).toBeUndefined();
+      expect(superAdminCache.get('u1')).toBeUndefined();
+      expect(spy).not.toHaveBeenCalled(); // a received invalidation is not re-broadcast
+    });
+  });
+});
 });

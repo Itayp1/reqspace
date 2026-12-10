@@ -12,7 +12,10 @@ import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
-import * as soap from 'soap';
+import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
+import { SnapshotRepository, maskRequest, maskResponseHeaders, type SnapshotInput } from '../repositories/SnapshotRepository';
+import { buildWsdlImport, WsdlImportError } from '../utils/wsdlImport';
+import { generatedMark, plannedAsRequest } from '../utils/wsdlRefresh';
 import { noteRouteError } from '../utils/errorReporter';
 import { parseCurl } from '../utils/curlParser';
 import { emitToWorkspace } from '../socketUtils';
@@ -34,7 +37,11 @@ router.get('/collections/:id/export',
       RequestRepository.findByCollection(req.params.id),
     ]);
     const includeSecrets = req.query.includeSecrets === 'true';
-    res.json(toPostmanCollection(collection, folders, requests, { includeSecrets }));
+    // Saved responses go out as Postman examples; without secrets they are masked like a snapshot saved without them.
+    const snapshots = (await SnapshotRepository.listByCollections([req.params.id])).map(sn => (includeSecrets ? sn : {
+      ...sn, request: maskRequest(sn.request), response: { ...sn.response, headers: maskResponseHeaders(sn.response.headers) },
+    }));
+    res.json(toPostmanCollection(collection, folders, requests, { includeSecrets, snapshots }));
   });
 
 // Imports a Postman / reqSpace v2.0 or v2.1 collection file with its whole
@@ -74,6 +81,7 @@ router.post('/collections/import',
 
     let folderCount = 0;
     let requestCount = 0;
+    let snapshotCount = 0;
     const createLevel = async (items: ParsedCollection['items'], parentFolderId: string | null) => {
       let folderOrder = 0;
       let requestOrder = 0;
@@ -92,7 +100,7 @@ router.post('/collections/import',
           folderCount++;
           await createLevel(node.items, folder._id);
         } else {
-          await RequestRepository.create({
+          const created = await RequestRepository.create({
             collectionId: newCol._id,
             folderId: parentFolderId,
             name: node.name,
@@ -109,13 +117,18 @@ router.post('/collections/import',
             order: requestOrder++,
           });
           requestCount++;
+          // Postman examples come back as saved responses (secrets masked, body capped at 512 KB, binary bodies dropped).
+          for (const ex of node.examples) {
+            await SnapshotRepository.create({ requestId: created._id, collectionId: newCol._id, workspaceId, createdBy: userId }, ex as SnapshotInput);
+            snapshotCount++;
+          }
         }
       }
     };
     await createLevel(parsed.items, null);
 
     // One summary event for the whole import, not one per folder/request.
-    logAudit(userId, 'collection.import', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: newCol._id, name: newCol.name, folders: folderCount, requests: requestCount } }).catch(() => {});
+    logAudit(userId, 'collection.import', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: newCol._id, name: newCol.name, folders: folderCount, requests: requestCount, snapshots: snapshotCount } }).catch(() => {});
     emitToWorkspace(workspaceId, 'collection:created', newCol);
     res.json({ collectionId: newCol._id, collection: newCol, folders: folderCount, requests: requestCount });
   });
@@ -203,99 +216,74 @@ router.post('/requests/import/raw-http', validate(schemas.importRawHttpSchema), 
 // requireWorkspaceRole falls back to req.body.workspaceId, which is where this
 // route takes it from — without the guard it creates a collection in any
 // workspace the caller names.
+// The client collects the WSDL and every file it imports; the server only reads that bundle (SEC10: no network, no paths).
 router.post('/import/wsdl', validate(schemas.importWsdlSchema), requireWorkspaceRole('editor'), async (req: AuthRequest, res: Response) => {
-  const { wsdl: wsdlText, workspaceId } = req.body;
-  if (!wsdlText || !workspaceId) {
+  const { wsdl: wsdlText, workspaceId, files, main, name, sourceUrl } = req.body;
+  if (!workspaceId || (!wsdlText && !files?.length)) {
     return res.status(400).json({ message: 'wsdl and workspaceId are required' });
   }
-  const url = '';
+  const bundle = files?.length ? files : [{ id: 'f0', name: 'service.wsdl', content: wsdlText }];
 
-  let tmpDir: string | null = null;
+  let plan;
   try {
-    // Hand soap a temp file, never a path from the client.
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsdl-'));
-    const source = path.join(tmpDir, 'service.wsdl');
-    fs.writeFileSync(source, wsdlText);
+    plan = await buildWsdlImport(bundle, main ?? bundle[0].id, { name, sourceUrl });
+  } catch (error: any) {
+    // An unreachable, blocked or malformed WSDL is a problem with the document the
+    // user gave, not a server fault.
+    const message = error instanceof WsdlImportError ? error.message : 'Failed to parse WSDL: ' + error.message;
+    return res.status(400).json({ message, ...(error?.missingImports ? { missingImports: error.missingImports } : {}) });
+  }
 
-    // soap would otherwise follow xsd:import/include locations to http URLs and local files.
-    const client = await soap.createClientAsync(source, {
-      wsdl_options: {
-        overrideImportLocation: () => { throw new Error('External WSDL/XSD imports are not allowed'); },
-      },
-    });
-    const description = client.describe();
-    
-    // Create Collection
-    const collection = await CollectionRepository.create({
-      name: `WSDL: ${url.split('/').pop() || 'Service'}`,
-      workspaceId,
-      createdBy: req.user!._id
-    });
+  const collection = await CollectionRepository.create({ name: plan.name, workspaceId, createdBy: req.user!._id });
+  const schema = await ApiSchemaRepository.create({
+    collectionId: collection._id,
+    kind: 'wsdl',
+    name: plan.name,
+    sourceUrl: plan.sourceUrl,
+    sourceKind: sourceUrl ? 'url' : 'file',
+    files: JSON.stringify(plan.storedFiles),
+    validation: plan.validationJson,
+    sha256: plan.sha256,
+    sizeBytes: plan.sizeBytes,
+    createdBy: req.user!._id,
+  });
 
-    const services = (client as any).wsdl.services;
-
-    for (const [serviceName, service] of Object.entries(description)) {
-      // Create Folder for Service
-      const serviceFolder = await FolderRepository.create({
-        name: serviceName,
-        collectionId: collection._id,
-      });
-
-      for (const [portName, port] of Object.entries(service as Record<string, any>)) {
-        // Create Folder for Port
-        const portFolder = await FolderRepository.create({
-          name: portName,
+  let requestCount = 0;
+  let folderCount = 0;
+  const ports: { name: string; soapVersion: string }[] = [];
+  for (const service of plan.services) {
+    folderCount++;
+    const serviceFolder = await FolderRepository.create({ name: service.name, collectionId: collection._id });
+    for (const port of service.ports) {
+      folderCount++;
+      ports.push({ name: port.name, soapVersion: plan.validation.operations[port.requests[0]?.operationKey]?.soapVersion ?? '1.1' });
+      const portFolder = await FolderRepository.create({ name: port.name, collectionId: collection._id, parentFolderId: serviceFolder._id });
+      for (const r of port.requests) {
+        await RequestRepository.create({
+          name: r.name,
           collectionId: collection._id,
-          parentFolderId: serviceFolder._id
+          folderId: portFolder._id,
+          method: 'POST',
+          url: r.url,
+          headers: r.headers,
+          body: { mode: 'raw', raw: r.body, rawLanguage: 'xml' },
+          // The hash of what was generated: Refresh WSDL tells an edited request from an untouched one by it.
+          settings: { schema: { id: schema.id, operation: r.operationKey, generated: generatedMark(plannedAsRequest(r)) } },
+          createdBy: req.user!._id,
+          params: [],
+          auth: { type: 'none' },
+          preRequestScript: '',
+          testScript: '',
+          order: 0,
+          comments: [],
+          description: ''
         });
-
-        const location = services?.[serviceName]?.ports?.[portName]?.location || url;
-
-        for (const [operationName, operation] of Object.entries(port as Record<string, any>)) {
-          const methods = (client as any).wsdl.services?.[serviceName]?.ports?.[portName]?.binding?.methods || {};
-          const soapAction = methods[operationName]?.soapAction || '';
-
-          // Generate dummy XML body
-          let xmlBody = `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">\n  <soapenv:Header/>\n  <soapenv:Body>\n    <${operationName}>\n`;
-          if (operation.input) {
-            for (const [paramName, paramType] of Object.entries(operation.input as Record<string, string>)) {
-              xmlBody += `      <${paramName}>?<!-- ${paramType} --></${paramName}>\n`;
-            }
-          }
-          xmlBody += `    </${operationName}>\n  </soapenv:Body>\n</soapenv:Envelope>`;
-
-          await RequestRepository.create({
-            name: operationName,
-            collectionId: collection._id,
-            folderId: portFolder._id,
-            method: 'POST',
-            url: location,
-            headers: [
-              { key: 'Content-Type', value: 'text/xml; charset=utf-8', enabled: true },
-              ...(soapAction ? [{ key: 'SOAPAction', value: `"${soapAction}"`, enabled: true }] : [])
-            ],
-            body: { mode: 'raw', raw: xmlBody, rawLanguage: 'xml' },
-            createdBy: req.user!._id,
-            params: [],
-            auth: { type: 'none' },
-            preRequestScript: '',
-            testScript: '',
-            order: 0,
-            comments: [],
-            description: ''
-          });
-        }
+        requestCount++;
       }
     }
-
-    res.json({ message: 'WSDL Imported Successfully', collectionId: collection._id });
-  } catch (error: any) {
-    // An unreachable, blocked or malformed WSDL is a problem with the URL the
-    // user gave, not a server fault.
-    res.status(400).json({ message: 'Failed to parse WSDL: ' + error.message });
-  } finally {
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+
+  res.json({ message: 'WSDL Imported Successfully', collectionId: collection._id, schemaId: schema.id, name: plan.name, requestCount, folderCount, ports, warnings: plan.warnings });
 });
 
 export default router;

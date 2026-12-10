@@ -1,6 +1,7 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
 import { apiAsAdmin, registerUser } from '../helpers';
+import crypto from 'crypto';
 
 
 test.describe('Authentication', () => {
@@ -307,4 +308,210 @@ test.describe('A — auth & accounts (UI / sockets)', () => {
     await page.getByTestId('logout-btn').click();
     await expect(page).toHaveURL(/\/login/);
   });
+});
+
+test.describe("auth-forms", () => {
+// The register screen depends on whether the server can mail a sign-up link; mock that answer.
+const mockEmailRegistration = (page: any, emailRegistration: boolean) =>
+  page.route('**/api/auth/config', async (route: any) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), needsSetup: false, emailRegistration } });
+  });
+
+// Signed-out context: the register and login pages must state the password rule up front
+// (QA-65) and the error banner must have a dark-mode variant.
+test.describe('signed-out forms', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('register error banner has a dark variant', async ({ page }) => {
+    await mockEmailRegistration(page, true);
+    await page.goto('/register');
+    await page.getByTestId('register-submit').click();
+    await expect(page.getByTestId('register-error')).toHaveClass(/bg-danger-subtle/);
+  });
+
+  test('without a mail server the register page says sign-up is not available, and login has no Register link', async ({ page }) => {
+    await mockEmailRegistration(page, false);
+    await page.goto('/register');
+    await expect(page.getByText('Registration Disabled')).toBeVisible();
+    await expect(page.getByTestId('register-email')).toHaveCount(0);
+    await page.goto('/login');
+    await expect(page.getByTestId('login-submit')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Register' })).toHaveCount(0);
+    await expect(page.getByTestId('login-no-signup-hint')).toHaveText('Need an account? Ask your workspace admin for an invite link.');
+  });
+
+  test('with a mail server the login page offers Register', async ({ page }) => {
+    await mockEmailRegistration(page, true);
+    await page.goto('/login');
+    await expect(page.getByRole('link', { name: 'Register' })).toBeVisible();
+    await expect(page.getByTestId('login-no-signup-hint')).toHaveCount(0);
+  });
+
+  test('login error banner has a dark variant', async ({ page }) => {
+    await page.goto('/login');
+    await page.getByTestId('login-submit').click();
+    await expect(page.getByTestId('login-error')).toHaveClass(/bg-danger-subtle/);
+  });
+});
+
+// QA-54/67: empty submits showed the browser's own (Hebrew) validation bubble.
+// QA-65: register showed only "Invalid request body" instead of the field issues.
+test.describe('validation messages', () => {
+  test.use({ allowFpErrors: [/status code 40[0139]/] });
+
+  test('login: an empty submit shows an in-app message, not the browser bubble', async ({ page }) => {
+    await page.goto('/login');
+    await page.getByTestId('login-submit').click();
+    await expect(page.getByTestId('login-error')).toHaveText('Enter your username or email and your password.');
+  });
+
+  test('register: an empty submit shows an in-app message', async ({ page }) => {
+    await mockEmailRegistration(page, true);
+    await page.goto('/register');
+    await page.getByTestId('register-submit').click();
+    await expect(page.getByTestId('register-error')).toHaveText('Enter your email.');
+  });
+});
+
+// QA-75: the register form had no submitting state, so a double click sent the request twice.
+test.describe('register double submit', () => {
+  test.use({ allowFpErrors: [/status code 400/] });
+
+  test('double-clicking the sign-up link button sends one request', async ({ page }) => {
+    await mockEmailRegistration(page, true);
+    let calls = 0;
+    await page.route('**/api/auth/register/request', async (route) => {
+      calls++;
+      await new Promise((r) => setTimeout(r, 500));
+      await route.fulfill({ status: 400, json: { message: 'Registration blocked' } });
+    });
+    await page.goto('/register');
+    await page.getByTestId('register-email').fill('dbl@example.com');
+    await page.getByTestId('register-submit').dblclick();
+    await expect(page.getByTestId('register-error')).toBeVisible();
+    expect(calls).toBe(1);
+  });
+});
+
+const lum = (rgb: number[]) => {
+  const [r, g, b] = rgb.map(v => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+test('primary submit button has >= 4.5:1 contrast for white text', async ({ page }) => {
+  await page.goto('/login');
+  const btn = page.getByTestId('login-submit');
+  const bg = await btn.evaluate(el => getComputedStyle(el).backgroundColor);
+  // Computed colour may be rgb() or oklab()/srgb; draw it on a canvas to normalise.
+  const rgb = await page.evaluate((c) => {
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1);
+    return Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3);
+  }, bg);
+  expect((1.05) / (lum(rgb) + 0.05)).toBeGreaterThanOrEqual(4.5);
+});
+
+// Admin password login off: other users (admin-created or signed up by email link) still have passwords,
+// so the "Sign in with a password" fallback stays available next to the SSO button.
+test.describe('login password fallback', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('shown when admin login is disabled and SSO is on', async ({ page }) => {
+    await page.route('**/api/auth/config', async (route: any) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      await route.fulfill({ response: res, json: { ...body, needsSetup: false, adminLoginDisabled: true, customOAuth: { enabled: true, clientId: 'x', authorizeUrl: 'http://idp.test/auth', name: 'SSO' } } });
+    });
+    await page.goto('/login');
+    await expect(page.getByTestId('oauth-custom')).toBeVisible();
+    await expect(page.getByTestId('login-show-password')).toBeVisible();
+  });
+});
+
+// Email-first sign-up screens, with the server answers mocked (the real flow is covered in auth-api-security.spec.ts).
+test.describe('email sign-up screens', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('the register page asks only for an email, then says to check the inbox', async ({ page }) => {
+    await page.route('**/api/auth/config', async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: { ...(await res.json()), needsSetup: false, emailRegistration: true } });
+    });
+    await page.route('**/api/auth/register/request', (route) => route.fulfill({ status: 202, json: { message: 'sent' } }));
+    await page.goto('/register');
+    await expect(page.getByTestId('register-password')).toHaveCount(0);
+    await page.getByTestId('register-email').fill('new.person@example.com');
+    await page.getByTestId('register-submit').click();
+    await expect(page.getByTestId('register-sent')).toContainText('new.person@example.com');
+    await expect(page.getByTestId('register-resend')).toBeDisabled();
+  });
+
+  test('the link page shows the proven email read-only and asks for a name and password; a bad link offers a new one', async ({ page }) => {
+    await page.route('**/api/auth/register/verify**', (route) => route.fulfill({ json: { email: 'new.person@example.com' } }));
+    await page.goto('/register/complete?token=abc');
+    await expect(page.getByTestId('complete-email')).toHaveValue('new.person@example.com');
+    await expect(page.getByTestId('complete-email')).toHaveAttribute('readonly', '');
+    await expect(page.getByTestId('complete-name')).toBeVisible();
+    await expect(page.getByTestId('complete-password')).toBeVisible();
+
+    await page.unroute('**/api/auth/register/verify**');
+    await page.route('**/api/auth/register/verify**', (route) => route.fulfill({ status: 400, json: { message: 'This link is invalid or has expired' } }));
+    await page.goto('/register/complete?token=bad');
+    await expect(page.getByTestId('register-new-link')).toBeVisible();
+  });
+});
+});
+
+test.describe("client-certificates", () => {
+test.describe('Client certificates (API)', () => {
+  // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
+  test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
+
+  let seq = 0;
+  const uniq = (p: string) => `${p}_${Date.now()}_${seq++}_${Math.floor(Math.random() * 1e5)}`;
+
+  const CERT_PEM = "-----BEGIN CERTIFICATE-----\r\nMIIBhzCCAS2gAwIBAgIUSC01PKBBLEzZ4okJFaSgUTfq454wCgYIKoZIzj0EAwIw\r\nGDEWMBQGA1UEAwwNcmVxc3BhY2UtdGVzdDAgFw0yNjEwMTYwOTM4NTBaGA8yMTI2\r\nMDkyMjA5Mzg1MFowGDEWMBQGA1UEAwwNcmVxc3BhY2UtdGVzdDBZMBMGByqGSM49\r\nAgEGCCqGSM49AwEHA0IABKTR0pLsVVpt/H4g2XcyGnYR4CKehPYxaTxALWy32T15\r\nQN2AGDqLgMknFCgGu1Z6Hvp5YQtlz6ZUYow90cP910CjUzBRMB0GA1UdDgQWBBRa\r\nFZjWtRBOs5BKsYxKZZZQhFcYsTAfBgNVHSMEGDAWgBRaFZjWtRBOs5BKsYxKZZZQ\r\nhFcYsTAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQC8VVrIpLt0\r\nG1bGJQSqK8SoqGJqrjYyLhhqX+8/drKmqQIgETNqoXOhtRdIH8ec/vv9o4hIC5bg\r\nzPI4mEPRkPc4dw8=\r\n-----END CERTIFICATE-----";
+  const KEY_PEM = "-----BEGIN PRIVATE KEY-----\r\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgnrQB7AqhdPqXamWJ\r\nv+LJM+oqmHIRWaB7Iylu9LrMLkChRANCAASk0dKS7FVabfx+INl3Mhp2EeAinoT2\r\nMWk8QC1st9k9eUDdgBg6i4DJJxQoBrtWeh76eWELZc+mVGKMPdHD/ddA\r\n-----END PRIVATE KEY-----";
+
+  async function newUserCtx(prefix: string) {
+    const email = `${uniq(prefix)}@example.com`;
+    const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': `10.${180 + (seq % 40)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` } });
+    const res = await registerApi(ctx, { name: 'QA', email, password: 'password123' });
+    expect(res.status()).toBe(201);
+    return { ctx, email };
+  }
+
+
+
+
+
+  test('[P4.4] invalid certificate files are rejected with a clear 400 message', async () => {
+    const { ctx } = await newUserCtx('p44');
+    const post = (data: object) => ctx.post('/api/auth/certificates', { data: { hostname: 'h.test', ...data } });
+    let r = await post({ cert: 'just some text', key: 'more text' });
+    expect(r.status()).toBe(400);
+    expect((await r.json()).message).toMatch(/certificate/i);
+    r = await post({ cert: KEY_PEM, key: KEY_PEM });
+    expect(r.status()).toBe(400);
+    const enc = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1', privateKeyEncoding: { type: 'pkcs8', format: 'pem', cipher: 'aes-256-cbc', passphrase: 'right' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+    r = await post({ cert: CERT_PEM, key: enc.privateKey });
+    expect(r.status()).toBe(400);
+    expect((await r.json()).message).toMatch(/passphrase/i);
+    r = await post({ cert: CERT_PEM, key: enc.privateKey, passphrase: 'wrong' });
+    expect(r.status()).toBe(400);
+    expect((await r.json()).message).toMatch(/passphrase/i);
+    r = await post({ cert: CERT_PEM, key: enc.privateKey, passphrase: 'right' });
+    expect(r.status()).toBe(400); // valid key, but does not match the certificate
+    expect((await r.json()).message).toMatch(/match/i);
+  });
+
+  test('[P4.8] a second certificate for the same hostname (any case) replaces the first', async () => {
+    const { ctx } = await newUserCtx('p48');
+    expect((await ctx.post('/api/auth/certificates', { data: { hostname: 'Dup.Example.com', cert: CERT_PEM, key: KEY_PEM } })).status()).toBe(201);
+    const r = await ctx.post('/api/auth/certificates', { data: { hostname: 'dup.example.com', cert: CERT_PEM, key: KEY_PEM } });
+    expect(r.status()).toBe(201);
+    expect((await r.json())).toHaveLength(1);
+  });
+});
 });

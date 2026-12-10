@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reqSpace - WSDL import and Validate (prototype)</title>
+<style>
+/* Tokens copied from client/src/index.css (light + html.dark) */
+:root{
+  --color-primary:#ff6c37;--color-primary-strong:#c2410c;--color-primary-strong-hover:#9a3412;
+  --color-background:#ffffff;--color-surface:#f9f9f9;--color-border:#e6e6e6;--color-hover:#f0f0f0;
+  --color-text:#212121;--color-text-muted:#636363;
+  --color-get:#0a7d37;--color-post:#946200;--color-put:#0b69c7;--color-delete:#c8190f;
+  --color-success:#15803d;--color-success-subtle:#dcfce7;--color-warning:#b45309;--color-warning-subtle:#fef3c7;
+  --color-danger:#c8190f;--color-danger-subtle:#fee2e2;--color-info:#1d4ed8;--color-info-subtle:#dbeafe;
+  --color-surface-raised:#ffffff;--color-overlay:rgb(0 0 0 / .4);
+  --shadow-raised:0 8px 24px rgb(0 0 0 / .12),0 2px 6px rgb(0 0 0 / .08);
+  --font-sans:"Inter Variable",Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --font-mono:"JetBrains Mono Variable",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  /* Monaco-ish syntax colours (vs / vs-dark) */
+  --syn-tag:#800000;--syn-attr:#e50000;--syn-val:#0000ff;--syn-text:#212121;--syn-var:#c2410c;--line-hl:rgb(255 108 55 / .16);
+}
+html.dark{
+  --color-background:#121417;--color-surface:#1e2227;--color-border:#2d333b;--color-hover:#262b31;
+  --color-text:#e6edf3;--color-text-muted:#959ea8;
+  --color-get:#0cbb52;--color-post:#ffb400;--color-put:#5aaeff;--color-delete:#ff6b5e;
+  --color-success:#3fb950;--color-success-subtle:rgb(63 185 80 / .15);--color-warning:#d29922;--color-warning-subtle:rgb(210 153 34 / .15);
+  --color-danger:#f85149;--color-danger-subtle:rgb(248 81 73 / .15);--color-info:#58a6ff;--color-info-subtle:rgb(88 166 255 / .15);
+  --color-surface-raised:#1c2128;--color-overlay:rgb(0 0 0 / .6);
+  --shadow-raised:0 8px 24px rgb(0 0 0 / .5),0 0 0 1px rgb(255 255 255 / .06);
+  --syn-tag:#569cd6;--syn-attr:#9cdcfe;--syn-val:#ce9178;--syn-text:#d4d4d4;--syn-var:#ff8a5c;--line-hl:rgb(255 108 55 / .18);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%}
+body{font-family:var(--font-sans);font-size:14px;color:var(--color-text);background:var(--color-background);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:2px solid rgb(255 108 55 / .55);outline-offset:1px}
+.mono{font-family:var(--font-mono)}
+.muted{color:var(--color-text-muted)}
+svg.i{width:16px;height:16px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+svg.i12{width:12px;height:12px}svg.i14{width:14px;height:14px}
+.spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+
+/* Prototype chrome (not part of the app) */
+.demo{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:8px 14px;background:#1f2937;color:#f3f4f6;font-size:12px}
+.demo b{color:#ffb38f}.demo select,.demo button{background:#374151;color:#f3f4f6;border:1px solid #4b5563;border-radius:4px;padding:3px 8px;font-size:12px}
+.demo .note{opacity:.75}
+
+/* Shared app atoms (match ui/Button, ui/Badge, ui/Tabs) */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:6px;font-weight:500;white-space:nowrap;height:28px;padding:0 10px;font-size:12px}
+.btn-primary{background:var(--color-primary-strong);color:#fff}.btn-primary:hover{background:var(--color-primary-strong-hover)}
+.btn-secondary{background:var(--color-background);border:1px solid var(--color-border)}.btn-secondary:hover{background:var(--color-hover)}
+.btn-ghost:hover{background:var(--color-hover)}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.tool{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;font-size:14px;border-radius:4px;border:1px solid var(--color-border);background:var(--color-background)}
+.tool:hover{background:var(--color-surface)}.tool[aria-disabled=true]{opacity:.6;cursor:progress}
+.badge{display:inline-flex;align-items:center;gap:4px;border-radius:6px;padding:0 6px;height:20px;font-size:11px;font-weight:500;white-space:nowrap}
+.b-neutral{background:var(--color-hover);color:var(--color-text-muted)}.b-success{background:var(--color-success-subtle);color:var(--color-success)}
+.b-warning{background:var(--color-warning-subtle);color:var(--color-warning)}.b-danger{background:var(--color-danger-subtle);color:var(--color-danger)}.b-info{background:var(--color-info-subtle);color:var(--color-info)}
+.tabs{display:flex;overflow-x:auto;border-bottom:1px solid var(--color-border);scrollbar-width:none}
+.tab{flex-shrink:0;white-space:nowrap;height:36px;padding:0 12px;font-size:14px;font-weight:500;display:inline-flex;align-items:center;gap:6px;border-bottom:2px solid transparent;margin-bottom:-1px;color:var(--color-text-muted)}
+.tab:hover{color:var(--color-text)}.tab[aria-selected=true]{border-color:var(--color-primary);color:var(--color-text)}
+.tab .tb{font-family:var(--font-mono);font-size:12px;color:var(--color-text-muted)}
+
+/* Layout */
+.app{display:grid;grid-template-columns:260px 1fr;height:calc(100vh - 41px)}
+.side{border-right:1px solid var(--color-border);background:var(--color-surface);overflow:auto;padding:8px 0}
+.side h3{margin:4px 12px 8px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--color-text-muted)}
+.node{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;font-size:13px;width:100%;text-align:left;border-radius:4px}
+.node:hover{background:var(--color-hover)}.node.active{background:rgb(255 108 55 / .12)}
+.meth{font-family:var(--font-mono);font-size:10px;font-weight:700;width:34px;color:var(--color-post)}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.urlrow{display:flex;gap:8px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--color-border)}
+.crumb{font-size:13px;color:var(--color-text-muted);padding:8px 16px 0}
+.crumb b{color:var(--color-text);font-weight:500}
+.method{height:32px;border:1px solid var(--color-border);border-right:0;border-radius:6px 0 0 6px;padding:0 10px;display:flex;align-items:center;font-weight:700;color:var(--color-post);font-size:13px}
+.url{flex:1;height:32px;border:1px solid var(--color-border);border-radius:0 6px 6px 0;padding:0 10px;display:flex;align-items:center;font-family:var(--font-mono);font-size:12.5px;min-width:0;overflow:hidden;white-space:nowrap}
+.url .v{color:var(--syn-var)}
+.reqpane{flex:1.4;display:flex;flex-direction:column;min-height:0}
+.bodywrap{flex:1;display:flex;flex-direction:column;gap:12px;padding:12px 16px;min-height:0}
+.bodytb{display:flex;align-items:center;gap:16px;font-size:14px;flex-wrap:wrap}
+.bodytb label{display:flex;align-items:center;gap:4px}
+.bodytb select{border:1px solid var(--color-border);border-radius:4px;padding:3px 8px;background:var(--color-background);color:var(--color-text);font-size:14px;margin-left:4px}
+.schema-link{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--color-text-muted)}
+.schema-link .mono{color:var(--color-text)}
+input[type=radio]{appearance:none;display:inline-grid;place-content:center;width:16px;height:16px;margin:0;border:1.5px solid var(--color-text-muted);border-radius:50%}
+input[type=radio]::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--color-primary);transform:scale(0)}
+input[type=radio]:checked{border-color:var(--color-primary)}input[type=radio]:checked::before{transform:scale(1)}
+
+/* Fake Monaco */
+.editor{flex:1;min-height:150px;border:1px solid var(--color-border);border-radius:6px;overflow:auto;background:var(--color-background);font-family:var(--font-mono);font-size:13px;line-height:20px;padding-top:8px;position:relative}
+.ln{display:flex;position:relative}
+.ln .g{width:44px;text-align:right;padding-right:14px;color:var(--color-text-muted);user-select:none;flex-shrink:0}
+.ln .c{white-space:pre;color:var(--syn-text);flex:1;padding-right:16px}
+.ln.flash{background:var(--line-hl);box-shadow:inset 2px 0 0 var(--color-primary)}
+.ln.flash{animation:fl 1.6s ease-out forwards}@keyframes fl{0%,60%{background:var(--line-hl)}100%{background:transparent;box-shadow:none}}
+.t{color:var(--syn-tag)}.a{color:var(--syn-attr)}.s{color:var(--syn-val)}.var{color:var(--syn-var)}
+.sq-error{text-decoration:underline wavy var(--color-danger);text-decoration-skip-ink:none;text-underline-offset:3px}
+.sq-warning{text-decoration:underline wavy var(--color-warning);text-decoration-skip-ink:none;text-underline-offset:3px}
+.ruler{position:absolute;right:0;top:0;width:8px;height:100%}
+.ruler i{position:absolute;right:1px;width:6px;height:3px}
+
+/* Validation panel */
+.vpanel{border:1px solid var(--color-border);border-radius:6px;background:var(--color-background);display:flex;flex-direction:column;max-height:40%;min-height:0;flex-shrink:0}
+.vhead{display:flex;align-items:center;gap:8px;padding:6px 6px 6px 10px;border-bottom:1px solid var(--color-border);background:var(--color-surface);border-radius:6px 6px 0 0}
+.vhead .sum{font-size:13px;font-weight:600;display:flex;align-items:center;gap:6px;outline-offset:2px}
+.vhead .meta{font-size:12px;color:var(--color-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.vhead .acts{margin-left:auto;display:flex;gap:2px}
+.ibtn{width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;color:var(--color-text-muted)}.ibtn:hover{background:var(--color-hover);color:var(--color-text)}
+.vlist{list-style:none;margin:0;padding:4px;overflow:auto}
+.issue{display:grid;grid-template-columns:16px 1fr auto;gap:2px 8px;width:100%;text-align:left;padding:6px 8px;border-radius:4px;font-size:13px}
+.issue:hover,.issue:focus-visible{background:var(--color-hover)}
+.issue[aria-current=true]{background:rgb(255 108 55 / .12)}
+.issue .ico{grid-row:1/span 3;padding-top:2px}
+.issue .msg{min-width:0}
+.issue .loc{font-family:var(--font-mono);font-size:11px;color:var(--color-text-muted);align-self:start;padding-top:2px}
+.issue .ef{grid-column:2/span 2;display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12px}
+.issue .ef span{color:var(--color-text-muted)}.issue .ef code{font-family:var(--font-mono);font-size:12px;color:var(--color-text)}
+.issue .path{grid-column:2/span 2;font-family:var(--font-mono);font-size:11px;color:var(--color-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sev-error{color:var(--color-danger)}.sev-warning{color:var(--color-warning)}.sev-info{color:var(--color-info)}.sev-success{color:var(--color-success)}
+.vbody{padding:10px 12px;font-size:13px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.stale{display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:12px;background:var(--color-warning-subtle);color:var(--color-warning);border-bottom:1px solid var(--color-border)}
+.stale button{text-decoration:underline;font-weight:500}
+.vpanel.is-stale .vlist{opacity:.6}
+.resp{flex:0 0 150px;border-top:1px solid var(--color-border);display:flex;flex-direction:column;min-height:120px}
+.resp .empty{flex:1;display:flex;align-items:center;justify-content:center;color:var(--color-text-muted);font-size:13px}
+
+/* Context menu (common/ContextMenu) */
+.cmenu{position:fixed;z-index:9999;min-width:192px;padding:4px 0;background:var(--color-background);border:1px solid var(--color-border);border-radius:6px;box-shadow:0 20px 25px -5px rgb(0 0 0 / .1),0 8px 10px -6px rgb(0 0 0 / .1)}
+.cmenu button{width:100%;display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:14px;text-align:left;white-space:nowrap}
+.cmenu button:hover,.cmenu button:focus-visible{background:rgb(255 108 55 / .15);color:var(--color-primary-strong);outline:none}
+html.dark .cmenu button:hover,html.dark .cmenu button:focus-visible{color:var(--color-primary)}
+.cmenu .danger{color:var(--color-danger)}.cmenu .danger:hover{background:var(--color-danger-subtle);color:var(--color-danger)}
+.cmenu hr{border:0;border-top:1px solid var(--color-border);margin:4px 0}
+.cmenu .hint{margin-left:auto;padding-left:24px;font-size:12px;color:var(--color-text-muted)}
+
+/* Toasts (common/ToastContainer) */
+.toasts{position:fixed;right:16px;bottom:16px;z-index:10000;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+.toast{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:300px;max-width:448px;padding:12px;border-radius:8px;background:var(--color-surface);border:1px solid var(--color-border);border-left-width:4px;box-shadow:0 10px 15px -3px rgb(0 0 0 / .15);font-size:14px}
+.toast.success{border-left-color:#16a34a}.toast.error{border-left-color:#dc2626}.toast.info{border-left-color:#2563eb}
+.toast .act{padding:4px 8px;font-weight:500;color:var(--color-primary-strong);border-radius:4px}html.dark .toast .act{color:var(--color-primary)}
+.toast .act:hover{background:var(--color-hover)}
+
+/* Import dialog */
+.overlay{position:fixed;inset:0;background:var(--color-overlay);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
+.dialog{background:var(--color-background);border:1px solid var(--color-border);border-radius:8px;box-shadow:0 25px 50px -12px rgb(0 0 0 / .25);width:640px;max-width:100%;min-height:min(480px,90vh);max-height:90vh;display:flex;flex-direction:column}
+.dhead{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:1px solid var(--color-border)}
+.dhead h2{margin:0;font-size:16px;font-weight:600}
+.dbody{flex:1;padding:20px;display:flex;flex-direction:column;overflow:auto;min-height:0}
+.dfoot{padding:12px 20px;border-top:1px solid var(--color-border);display:flex;justify-content:flex-end;gap:8px;align-items:center}
+.lbl{font-size:12px;font-weight:500;margin-bottom:6px}
+.inp{padding:12px;border:1px solid var(--color-border);border-radius:4px;background:var(--color-background);color:var(--color-text);font-family:var(--font-mono);font-size:12px;width:100%}
+.picker{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px}
+.box{border:1px solid;border-radius:6px;padding:10px 12px;font-size:12px;margin-top:12px}
+.box-warn{border-color:rgb(180 83 9 / .4);background:var(--color-warning-subtle)}
+.box-err{border-color:rgb(200 25 15 / .4);background:var(--color-danger-subtle);color:var(--color-danger)}
+.box h4{margin:0 0 4px;font-size:13px;display:flex;align-items:center;gap:6px;color:var(--color-warning)}
+.box ul{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:4px}
+.box li{display:flex;align-items:center;gap:8px;background:var(--color-background);border:1px solid var(--color-border);border-radius:4px;padding:4px 8px;color:var(--color-text)}
+.box li .mono{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.box p{margin:0;color:var(--color-text)}
+.res-head{display:flex;gap:10px;align-items:flex-start}
+.res-head h3{margin:0;font-size:15px}
+.wlist{list-style:none;padding:0;margin:12px 0 0;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.wlist li{display:flex;gap:8px;align-items:flex-start}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+kbd{font-family:var(--font-mono);font-size:11px;border:1px solid var(--color-border);border-bottom-width:2px;border-radius:4px;padding:0 4px;background:var(--color-surface)}
+</style>
+</head>
+<body>
+<div class="demo" role="toolbar" aria-label="Prototype controls">
+  <span><b>Prototype</b> · WSDL import + Validate</span>
+  <label>Scene <select id="d-scene"><option value="app">Request editor</option><option value="import">Import dialog (WSDL tab)</option></select></label>
+  <label id="d-import-wrap" hidden>Import state <select id="d-import"><option value="missing">Missing imports</option><option value="empty">Empty</option><option value="wsdl2">WSDL 2.0 error</option><option value="done">Imported, with warnings</option></select></label>
+  <label id="d-case-wrap">Body / result case <select id="d-case">
+    <option value="invalid">Invalid body (3 issues)</option>
+    <option value="valid">Valid body</option>
+    <option value="warn">Warnings only (unresolved {{var}}, SOAPAction)</option>
+    <option value="wellformed">Not well-formed XML</option>
+    <option value="encoded">Encoded binding (cannot validate)</option>
+    <option value="nolink">Schema missing from collection</option>
+    <option value="loadfail">Validator failed to load</option>
+  </select></label>
+  <button id="d-theme" type="button">Toggle dark</button>
+  <button id="d-reset" type="button">Reset first-run</button>
+  <span class="note">Right-click a request in the tree · <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> validates · type in the editor to see the stale state</span>
+</div>
+
+<div class="app" id="app">
+  <aside class="side" aria-label="Collections">
+    <h3>Collections</h3>
+    <div id="tree" role="tree" aria-label="Collections"></div>
+  </aside>
+  <main class="main">
+    <div class="crumb" data-testid="request-breadcrumb">QuoteService / QuoteServiceSoap / <b id="crumb-name">GetQuote</b></div>
+    <div class="urlrow">
+      <div class="method">POST</div>
+      <div class="url"><span class="v">{{baseUrl}}</span>/QuoteService.asmx</div>
+      <button class="btn btn-primary" style="height:32px;padding:0 16px;font-size:14px"><svg class="i"><use href="#i-send"/></svg>Send</button>
+      <button class="btn btn-secondary" style="height:32px;font-size:14px"><svg class="i"><use href="#i-save"/></svg>Save</button>
+    </div>
+    <div class="reqpane">
+      <div class="tabs" role="tablist" aria-label="Request sections" style="padding:0 16px">
+        <button class="tab" role="tab" aria-selected="false" tabindex="-1">Params</button>
+        <button class="tab" role="tab" aria-selected="false" tabindex="-1">Authorization</button>
+        <button class="tab" role="tab" aria-selected="false" tabindex="-1">Headers <span class="tb">2</span></button>
+        <button class="tab" role="tab" aria-selected="true" data-testid="req-tab-body">Body <span class="tb" id="body-badge">●</span></button>
+        <button class="tab" role="tab" aria-selected="false" tabindex="-1">Pre-request Script</button>
+        <button class="tab" role="tab" aria-selected="false" tabindex="-1">Tests</button>
+        <button class="tab" role="tab" aria-selected="false" tabindex="-1">Settings</button>
+      </div>
+      <div class="bodywrap">
+        <div class="bodytb" role="group" aria-label="Body options">
+          <label><input type="radio" name="bm">none</label>
+          <label><input type="radio" name="bm">form-data</label>
+          <label><input type="radio" name="bm">x-www-form-urlencoded</label>
+          <label><input type="radio" name="bm" checked>raw</label>
+          <label><input type="radio" name="bm">GraphQL</label>
+          <select aria-label="Raw body format"><option>XML</option></select>
+          <button class="tool" id="validate-btn" data-testid="body-validate-btn" title="Validate against QuoteServiceSoap#GetQuote (Alt+Shift+Enter)" aria-keyshortcuts="Alt+Shift+Enter">
+            <svg class="i i12" id="validate-ico"><use href="#i-filecheck"/></svg><span id="validate-lbl">Validate</span>
+          </button>
+          <button class="badge" id="result-chip" data-testid="body-validation-chip" hidden aria-expanded="true" aria-controls="vpanel"></button>
+          <span class="schema-link" data-testid="body-schema-link" title="Linked when imported from QuoteService.wsdl"><svg class="i i14"><use href="#i-filecode"/></svg>WSDL <span class="mono">QuoteServiceSoap#GetQuote</span></span>
+        </div>
+        <div class="editor" id="editor" data-testid="monaco-editor-container" tabindex="0" aria-label="Request body (XML)"></div>
+        <section class="vpanel" id="vpanel" data-testid="validation-panel" role="region" aria-label="Validation results" hidden></section>
+      </div>
+    </div>
+    <div class="resp">
+      <div class="tabs" style="padding:0 16px"><button class="tab" aria-selected="true">Body</button><button class="tab">Cookies</button><button class="tab">Headers</button><button class="tab">Test Results</button></div>
+      <div class="empty">Send the request to see the response</div>
+    </div>
+  </main>
+</div>
+
+<div class="overlay" id="import" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-label="Import">
+    <div class="dhead"><h2>Import</h2><button class="ibtn" aria-label="Close" data-testid="import-close" id="imp-close"><svg class="i" style="width:20px;height:20px"><use href="#i-x"/></svg></button></div>
+    <div class="tabs" role="tablist" aria-label="Import source" style="padding:0 20px" id="imp-tabs">
+      <button class="tab" role="tab" aria-selected="false" data-t="file" data-testid="import-tab-file"><svg class="i i14"><use href="#i-fileup"/></svg>File</button>
+      <button class="tab" role="tab" aria-selected="false" data-t="openapi" data-testid="import-tab-openapi"><svg class="i i14"><use href="#i-braces"/></svg>OpenAPI</button>
+      <button class="tab" role="tab" aria-selected="false" data-t="curl" data-testid="import-tab-curl"><svg class="i i14"><use href="#i-term"/></svg>cURL</button>
+      <button class="tab" role="tab" aria-selected="false" data-t="raw" data-testid="import-tab-raw"><svg class="i i14"><use href="#i-filetext"/></svg>Raw HTTP</button>
+      <button class="tab" role="tab" aria-selected="true" data-t="wsdl" data-testid="import-tab-wsdl"><svg class="i i14"><use href="#i-filecode"/></svg>WSDL (SOAP)</button>
+    </div>
+    <div class="dbody" id="imp-body"></div>
+    <div class="dfoot" id="imp-foot"></div>
+  </div>
+</div>
+
+<div class="toasts" role="status" aria-live="polite" id="toasts"></div>
+<div id="cmenu-host"></div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-cx" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></symbol>
+  <symbol id="i-cc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+  <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
+  <symbol id="i-filecheck" viewBox="0 0 24 24"><path d="M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m3 15 2 2 4-4"/></symbol>
+  <symbol id="i-filecode" viewBox="0 0 24 24"><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/></symbol>
+  <symbol id="i-fileplus" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15h6"/><path d="M12 18v-6"/></symbol>
+  <symbol id="i-fileup" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M12 12v6"/><path d="m15 15-3-3-3 3"/></symbol>
+  <symbol id="i-filetext" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+  <symbol id="i-braces" viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></symbol>
+  <symbol id="i-rot" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+  <symbol id="i-cd" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-cr" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></symbol>
+  <symbol id="i-chevup" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+</svg>
+
+<script>
+const $ = s => document.querySelector(s);
+const ic = (id, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
+const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const SEV = { error: ['i-cx','sev-error','Error'], warning: ['i-warn','sev-warning','Warning'], info: ['i-info','sev-info','Info'] };
+
+/* ---------- bodies ---------- */
+const BODIES = {
+invalid: `<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
+               xmlns:q="urn:quotes">
+  <soap:Header/>
+  <soap:Body>
+    <q:GetHistory>
+      <q:symbol>{{symbol}}</q:symbol>
+      <q:currency>EURO</q:currency>
+      <q:to>2026-12-01</q:to>
+    </q:GetHistory>
+  </soap:Body>
+</soap:Envelope>`,
+valid: `<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
+               xmlns:q="urn:quotes">
+  <soap:Header/>
+  <soap:Body>
+    <q:GetQuote>
+      <q:symbol>{{symbol}}</q:symbol>
+      <q:currency>EUR</q:currency>
+    </q:GetQuote>
+  </soap:Body>
+</soap:Envelope>`,
+wellformed: `<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
+               xmlns:q="urn:quotes">
+  <soap:Body>
+    <q:GetQuote>
+      <q:symbol>MSFT</q:symbl>
+      <q:currency>EUR</q:currency>
+    </q:GetQuote>
+  </soap:Body>
+</soap:Envelope>`,
+};
+BODIES.warn = BODIES.valid.replace('{{symbol}}','{{ticker}}');
+BODIES.encoded = BODIES.valid; BODIES.nolink = BODIES.valid; BODIES.loadfail = BODIES.invalid;
+
+/* ---------- scripted results (shape = architect's result model) ---------- */
+const RESULTS = {
+invalid: { valid:false, schemaName:'QuoteServiceSoap', operation:'GetQuote', durationMs:41, issues:[
+  { severity:'error', code:'operation-mismatch', message:'Body element is not the input of operation GetQuote', line:6, column:6, token:'GetHistory', path:'/Envelope/Body/GetHistory', expected:'{urn:quotes}GetQuote', found:'{urn:quotes}GetHistory' },
+  { severity:'error', code:'xsd-enum', message:'Value \'EURO\' is not allowed for q:currency', line:8, column:21, token:'EURO', path:'/Envelope/Body/GetHistory/currency', expected:'USD | EUR | ILS', found:'EURO' },
+  { severity:'error', code:'xsd-missing-element', message:'Required element q:from is missing (it must come before q:to)', line:9, column:8, token:'q:to', path:'/Envelope/Body/GetHistory/to', expected:'q:from (xs:date)', found:'q:to' },
+]},
+valid: { valid:true, schemaName:'QuoteServiceSoap', operation:'GetQuote', durationMs:38, issues:[] },
+warn: { valid:true, schemaName:'QuoteServiceSoap', operation:'GetQuote', durationMs:36, issues:[
+  { severity:'warning', code:'unresolved-variable', message:'{{ticker}} is not defined in the active environment (Prod); it was validated as literal text', line:7, column:18, token:'{{ticker}}', path:'/Envelope/Body/GetQuote/symbol' },
+  { severity:'warning', code:'soapaction-mismatch', message:'SOAPAction header does not match the operation', where:'Headers', expected:'"urn:quotes#GetQuote"', found:'"urn:quotes#GetHistory"' },
+]},
+wellformed: { valid:false, schemaName:'QuoteServiceSoap', operation:'GetQuote', durationMs:4, fatal:true, issues:[
+  { severity:'error', code:'not-well-formed', message:'Body is not well-formed XML: closing tag q:symbl does not match opening tag q:symbol', line:6, column:23, token:'q:symbl' },
+  { severity:'info', code:'stopped', message:'Envelope, operation and schema checks were skipped until the XML is well-formed' },
+]},
+};
+
+/* ---------- editor ---------- */
+let curCase = 'invalid', curText = BODIES.invalid, markers = [], stale = false, firstRun = true, lastResult = null, busy = false;
+function hl(line) {
+  let h = esc(line);
+  h = h.replace(/ ([\w:.-]+)="([^"]*)"/g, ' <span class="a">$1</span>=<span class="s">"$2"</span>')
+       .replace(/(&lt;\/?)([\w:.-]+)/g, '$1<span class="t">$2</span>')
+       .replace(/(\{\{[\w.-]+\}\})/g, '<span class="var">$1</span>');
+  return h;
+}
+function renderEditor() {
+  const lines = curText.split('\n');
+  $('#editor').innerHTML = lines.map((l, i) => {
+    let html = hl(l);
+    const m = markers.find(m => m.line === i + 1 && m.token);
+    if (m) {
+      const tok = esc(m.token);
+      const idx = html.indexOf(tok.startsWith('{{') ? `<span class="var">${tok}</span>` : tok);
+      if (idx >= 0) { const t = tok.startsWith('{{') ? `<span class="var">${tok}</span>` : tok;
+        html = html.slice(0, idx) + `<span class="sq-${m.severity}" title="${esc(m.message)}">${t}</span>` + html.slice(idx + t.length); }
+    }
+    return `<div class="ln" data-line="${i+1}"><span class="g">${i+1}</span><span class="c">${html || ' '}</span></div>`;
+  }).join('') + `<div class="ruler" aria-hidden="true">${markers.filter(m=>m.line).map(m => `<i style="top:${(m.line-1)/lines.length*100}%;background:var(--color-${m.severity === 'error' ? 'danger' : 'warning'})"></i>`).join('')}</div>`;
+}
+$('#editor').addEventListener('keydown', e => {
+  if (e.key.length === 1 || e.key === 'Backspace') { e.preventDefault(); onEdit(); }
+});
+function onEdit() {
+  if (!markers.length && !lastResult) return;
+  markers = []; renderEditor();
+  if (lastResult && !stale) { stale = true; renderPanel(); }
+}
+
+/* ---------- validate ---------- */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function validate(source = 'button') {
+  if (busy) return;
+  busy = true; stale = false;
+  const btn = $('#validate-btn');
+  btn.setAttribute('aria-disabled', 'true'); btn.setAttribute('aria-busy', 'true');
+  $('#validate-ico').innerHTML = '<use href="#i-loader"/>'; $('#validate-ico').classList.add('spin');
+  $('#validate-lbl').textContent = 'Validating…';
+  if (firstRun) { showPanel({ kind:'loading' }); await sleep(1100); }
+  else await sleep(250);
+  btn.removeAttribute('aria-disabled'); btn.removeAttribute('aria-busy');
+  $('#validate-ico').innerHTML = '<use href="#i-filecheck"/>'; $('#validate-ico').classList.remove('spin');
+  $('#validate-lbl').textContent = 'Validate';
+  busy = false;
+
+  if (curCase === 'loadfail') {
+    lastResult = null; markers = []; renderEditor();
+    showPanel({ kind:'loadfail' }); toast('error', 'Validator failed to load', { label:'Retry', run: () => validate() });
+    setChip('danger', 'Not checked'); afterRun(source); return;
+  }
+  firstRun = false;
+  if (curCase === 'nolink') {
+    lastResult = null; showPanel({ kind:'nolink' }); toast('error', 'QuoteService.wsdl is no longer in this collection');
+    setChip('neutral', 'No schema'); afterRun(source); return;
+  }
+  if (curCase === 'encoded') {
+    lastResult = null; markers = []; renderEditor(); showPanel({ kind:'encoded' });
+    toast('info', 'Envelope OK. GetQuote uses SOAP encoding, so the payload was not checked');
+    setChip('info', 'Not checked'); afterRun(source); return;
+  }
+  const r = RESULTS[curCase];
+  lastResult = r;
+  markers = r.issues.filter(i => i.line);
+  renderEditor(); renderPanel(); afterRun(source);
+  const e = r.issues.filter(i => i.severity === 'error').length, w = r.issues.filter(i => i.severity === 'warning').length;
+  const target = `${r.schemaName}#${r.operation}`;
+  if (e) { toast('error', `Not valid against ${target}: ${plural(e,'error')}${w ? `, ${plural(w,'warning')}` : ''}`); setChip('danger', plural(e,'error')); }
+  else if (w) { toast('success', `Valid against ${target} (${plural(w,'warning')})`); setChip('warning', `Valid · ${plural(w,'warning')}`); }
+  else { toast('success', `Valid against ${target}`); setChip('success', 'Valid'); }
+}
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+function afterRun(source) {
+  // From a menu/shortcut the trigger is gone or elsewhere: move focus to the panel summary.
+  if (source !== 'button') $('#vpanel .sum')?.focus();
+}
+function setChip(tone, text) {
+  const c = $('#result-chip'); c.hidden = false; c.className = `badge b-${tone}`;
+  const icon = tone === 'success' ? 'i-cc' : tone === 'danger' ? 'i-cx' : tone === 'warning' ? 'i-warn' : 'i-info';
+  c.innerHTML = ic(icon, 'i12') + text; c.title = 'Show or hide validation results';
+  c.setAttribute('aria-expanded', String(!$('#vpanel').hidden));
+}
+$('#result-chip').onclick = () => { const p = $('#vpanel'); p.hidden = !p.hidden; $('#result-chip').setAttribute('aria-expanded', String(!p.hidden)); };
+
+/* ---------- panel ---------- */
+let panelState = null;
+function showPanel(st) { panelState = st; const p = $('#vpanel'); p.hidden = false; renderPanel(); }
+function head(icon, cls, title, meta, extra = '') {
+  return `<div class="vhead"><span class="sum ${cls}" tabindex="-1" data-testid="validation-summary">${ic(icon)}<span>${title}</span></span>
+    <span class="meta">${meta}</span><span class="acts">${extra}
+    <button class="ibtn" data-testid="validation-rerun" aria-label="Validate again" title="Validate again (Alt+Shift+Enter)" onclick="validate('button')">${ic('i-rot')}</button>
+    <button class="ibtn" data-testid="validation-close" aria-label="Close validation results" title="Close" onclick="closePanel()">${ic('i-x')}</button></span></div>`;
+}
+function closePanel() { $('#vpanel').hidden = true; $('#result-chip').setAttribute('aria-expanded','false'); $('#validate-btn').focus(); }
+function renderPanel() {
+  const p = $('#vpanel');
+  const meta = 'QuoteService.wsdl · SOAP 1.1';
+  if (!lastResult) {
+    const st = panelState || {};
+    if (st.kind === 'loading') p.innerHTML = head('i-loader', 'muted', 'Loading validator…', 'First run only, about a second').replace('class="i"', 'class="i spin"');
+    else if (st.kind === 'loadfail') p.innerHTML = head('i-cx', 'sev-error', 'The validator could not load', '') +
+      `<div class="vbody"><span>The XML validator failed to start (network error while loading <span class="mono">xmllint.wasm</span>). Your request was not checked.</span><button class="btn btn-secondary" data-testid="validation-retry" onclick="validate('button')">${ic('i-rot','i14')}Retry</button></div>`;
+    else if (st.kind === 'nolink') p.innerHTML = head('i-info', 'sev-info', 'No schema to validate against', '') +
+      `<div class="vbody"><span>This request was imported from <span class="mono">QuoteService.wsdl</span>, but that WSDL is no longer stored with the collection. Import the WSDL again to validate.</span><button class="btn btn-secondary" onclick="openImport()">${ic('i-fileup','i14')}Import WSDL…</button></div>`;
+    else if (st.kind === 'encoded') p.innerHTML = head('i-info', 'sev-info', 'Envelope OK · payload not checked', meta) +
+      `<div class="vbody"><span>Operation <span class="mono">GetQuote</span> uses SOAP encoding (<span class="mono">use="encoded"</span>), which has no XML Schema for the payload. The envelope, Body and operation element were checked.</span></div>`;
+    return;
+  }
+  const r = lastResult, e = r.issues.filter(i => i.severity === 'error').length, w = r.issues.filter(i => i.severity === 'warning').length;
+  const m = `${meta} · ${r.schemaName}#${r.operation} · ${r.durationMs} ms`;
+  let h;
+  if (e) h = head('i-cx', 'sev-error', `Not valid · ${plural(e,'error')}${w ? `, ${plural(w,'warning')}` : ''}`, m);
+  else if (w) h = head('i-warn', 'sev-warning', `Valid · ${plural(w,'warning')}`, m);
+  else h = head('i-cc', 'sev-success', `Valid against ${r.schemaName}#${r.operation}`, `${meta} · envelope, operation, schema checked · ${r.durationMs} ms`);
+  p.classList.toggle('is-stale', stale);
+  const staleBar = stale ? `<div class="stale" data-testid="validation-stale">${ic('i-info','i14')}The body changed since this check. Lines may have moved. <button onclick="validate('button')">Validate again</button></div>` : '';
+  const list = r.issues.length ? `<ul class="vlist" role="list" data-testid="validation-issues">${r.issues.map((it, i) => {
+    const [icon, cls, word] = SEV[it.severity];
+    const loc = it.line ? `Ln ${it.line}, Col ${it.column}` : (it.where || '');
+    return `<li><button class="issue" data-testid="validation-issue" data-severity="${it.severity}" data-code="${it.code}" data-idx="${i}" ${it.line || it.where ? '' : 'disabled'}
+      aria-label="${word}: ${esc(it.message)}${it.line ? `, line ${it.line}` : ''}">
+      <span class="ico ${cls}">${ic(icon)}</span><span class="msg">${esc(it.message)}</span><span class="loc">${loc}</span>
+      ${it.expected || it.found ? `<span class="ef">${it.expected ? `<span>Expected <code>${esc(it.expected)}</code></span>` : ''}${it.found ? `<span>Found <code>${esc(it.found)}</code></span>` : ''}</span>` : ''}
+      ${it.path ? `<span class="path" title="${it.path}">${it.path}</span>` : ''}</button></li>`; }).join('')}</ul>` : '';
+  p.innerHTML = h + staleBar + list;
+  p.querySelectorAll('.issue').forEach(b => {
+    b.onclick = () => jump(+b.dataset.idx);
+    b.onkeydown = ev => {
+      const all = [...p.querySelectorAll('.issue:not([disabled])')], k = all.indexOf(b);
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); all[(k+1)%all.length].focus(); }
+      if (ev.key === 'ArrowUp') { ev.preventDefault(); all[(k-1+all.length)%all.length].focus(); }
+    };
+  });
+}
+function jump(i) {
+  const it = lastResult.issues[i];
+  document.querySelectorAll('.issue').forEach(b => b.removeAttribute('aria-current'));
+  document.querySelector(`.issue[data-idx="${i}"]`).setAttribute('aria-current', 'true');
+  if (!it.line) { toast('info', 'Demo: opens the Headers tab and focuses the SOAPAction row'); return; }
+  const ln = document.querySelector(`.ln[data-line="${it.line}"]`);
+  ln.classList.remove('flash'); void ln.offsetWidth; ln.classList.add('flash');
+  ln.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  $('#editor').focus({ preventScroll: true });
+}
+
+/* ---------- toasts ---------- */
+function toast(type, msg, action) {
+  const t = document.createElement('div');
+  t.className = `toast ${type}`; t.dataset.testid = `toast-${type}`;
+  t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button class="act">${action.label}</button>` : ''}<button class="ibtn" aria-label="Close notification">${ic('i-x')}</button>`;
+  if (action) t.querySelector('.act').onclick = () => { t.remove(); action.run(); };
+  t.querySelector('[aria-label]').onclick = () => t.remove();
+  $('#toasts').appendChild(t); setTimeout(() => t.remove(), 5000);
+}
+
+/* ---------- tree + context menu ---------- */
+const TREE = [
+  { folder:'QuoteServiceSoap', reqs:['GetQuote','GetHistory','PlaceOrder'] },
+  { folder:'QuoteServiceSoap12', reqs:['GetQuote','GetHistory','PlaceOrder'] },
+];
+function renderTree() {
+  $('#tree').innerHTML = `<button class="node" role="treeitem" aria-expanded="true">${ic('i-cd','i14')}<strong style="font-weight:600">QuoteService</strong></button>` +
+    TREE.map((f, fi) => `<div role="group"><button class="node" role="treeitem" aria-expanded="true" style="padding-left:22px">${ic('i-cd','i14')}${ic('i-folder','i14 muted')}${f.folder}</button>` +
+      f.reqs.map((r, ri) => `<button class="node req ${fi===0&&ri===0?'active':''}" role="treeitem" data-testid="node-${r}" data-name="${r}" style="padding-left:52px"><span class="meth">POST</span>${r}</button>`).join('') + '</div>').join('') +
+    `<button class="node" role="treeitem" aria-expanded="false" style="margin-top:6px">${ic('i-cr','i14')}<strong style="font-weight:600">Payments API</strong></button>`;
+  document.querySelectorAll('.node.req').forEach(n => {
+    n.oncontextmenu = e => { e.preventDefault(); openMenu(e.clientX, e.clientY, n); };
+    n.onkeydown = e => { if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); const r = n.getBoundingClientRect(); openMenu(r.left + 40, r.bottom, n); } };
+    n.onclick = () => select(n);
+  });
+}
+function select(n) { document.querySelectorAll('.node.req').forEach(x => x.classList.remove('active')); n.classList.add('active'); $('#crumb-name').textContent = n.dataset.name; }
+function openMenu(x, y, node) {
+  closeMenu();
+  const m = document.createElement('div');
+  m.className = 'cmenu'; m.setAttribute('role', 'menu'); m.style.left = x + 'px'; m.style.top = y + 'px';
+  m.innerHTML = `<button role="menuitem">Rename</button><button role="menuitem">Duplicate</button><button role="menuitem">Move to…</button><button role="menuitem">Copy to workspace</button>
+    <hr role="separator"><button role="menuitem" data-testid="context-menu-validate">Validate against WSDL<span class="hint">⌥⇧↵</span></button>
+    <hr role="separator"><button role="menuitem" class="danger">Delete</button>`;
+  $('#cmenu-host').appendChild(m);
+  m.querySelector('[data-testid=context-menu-validate]').onclick = () => { closeMenu(); select(node); validate('menu'); };
+  m.querySelectorAll('button:not([data-testid])').forEach(b => b.onclick = closeMenu);
+  m.querySelector('[data-testid=context-menu-validate]').focus();
+  m.onkeydown = e => { const it = [...m.querySelectorAll('button')], k = it.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); it[(k+1)%it.length].focus(); } if (e.key === 'ArrowUp') { e.preventDefault(); it[(k-1+it.length)%it.length].focus(); }
+    if (e.key === 'Escape') { closeMenu(); node.focus(); } };
+  setTimeout(() => document.addEventListener('mousedown', outside), 0);
+}
+function outside(e) { if (!e.target.closest('.cmenu')) closeMenu(); }
+function closeMenu() { $('#cmenu-host').innerHTML = ''; document.removeEventListener('mousedown', outside); }
+
+/* ---------- import dialog ---------- */
+let impState = 'missing', added = [];
+const MISSING = ['types/common.xsd', 'types/quote-v1.xsd'];
+function openImport() { $('#d-scene').value = 'import'; scene(); }
+function renderImport() {
+  const b = $('#imp-body'), f = $('#imp-foot');
+  const sel = document.querySelector('#imp-tabs [aria-selected=true]').dataset.t;
+  if (sel !== 'wsdl') { b.innerHTML = `<p class="muted" style="font-size:13px">Unchanged tab (${sel}). The labels are shortened so all five tabs fit the 640px dialog without the edge fade.</p>`; f.innerHTML = footer(true); return; }
+  if (impState === 'done') {
+    b.innerHTML = `<div class="res-head" data-testid="import-wsdl-result">${ic('i-cc','sev-success')}<div><h3>Imported “QuoteService”</h3>
+      <div class="muted" style="font-size:13px;margin-top:2px">6 requests in 2 folders · QuoteServiceSoap (SOAP 1.1), QuoteServiceSoap12 (SOAP 1.2)</div></div></div>
+      <div class="box box-warn" data-testid="import-wsdl-warnings"><h4>${ic('i-warn','i14')}2 notes</h4>
+      <ul class="wlist"><li>${ic('i-warn','i14 sev-warning')}<span>Binding <span class="mono">QuoteServiceLegacy</span> uses SOAP encoding (<span class="mono">use="encoded"</span>). Its 3 requests were imported but cannot be validated against the schema.</span></li>
+      <li>${ic('i-info','i14 sev-info')}<span>Port <span class="mono">QuoteServiceHttpGet</span> uses an HTTP binding and was skipped. Only SOAP 1.1 and 1.2 bindings are imported.</span></li></ul></div>`;
+    f.innerHTML = `<button class="btn btn-secondary" onclick="closeImport()">Done</button><button class="btn btn-primary" data-testid="import-open-collection" onclick="closeImport()">Open collection</button>`;
+    return;
+  }
+  const err = impState === 'wsdl2' ? `<div class="box box-err" role="alert" data-testid="import-error" style="margin:0 0 12px">This is a WSDL 2.0 document (<span class="mono">&lt;description&gt;</span>). reqSpace imports WSDL 1.1 with SOAP 1.1 or 1.2 bindings.</div>` : '';
+  const hasFile = impState !== 'empty';
+  const remaining = MISSING.filter(m => !added.includes(m));
+  const missing = impState === 'missing' ? `<div class="box box-warn" data-testid="import-wsdl-missing">
+      <h4>${ic('i-warn','i14')}${remaining.length ? `${plural(remaining.length,'referenced file')} not found` : 'All referenced files added'}</h4>
+      <p>${remaining.length ? '<span class="mono">quotes.wsdl</span> imports these by relative path. Add them (matched by file name), or import without them: types they define cannot be validated.' : 'Every import is resolved. Ready to import.'}</p>
+      <ul>${MISSING.map(m => `<li data-testid="import-wsdl-missing-item"><span class="mono" title="${m}">${m}</span>${added.includes(m) ? `<span class="badge b-success">${ic('i-cc','i12')}Added</span>` : `<span class="badge b-warning">Missing</span>`}</li>`).join('')}</ul>
+      ${remaining.length ? `<button class="btn btn-secondary" data-testid="import-wsdl-add-files" onclick="addFile()">${ic('i-fileplus','i14')}Add files…</button>` : ''}
+    </div>` : '';
+  b.innerHTML = err + `<label class="lbl" for="w-url">WSDL URL</label><input id="w-url" class="inp" data-testid="import-wsdl-input" placeholder="http://www.dneonline.com/calculator.asmx?wsdl">
+    <div class="lbl" style="margin-top:12px">Or upload / paste a WSDL document</div>
+    <div class="picker"><button class="btn btn-secondary" data-testid="import-wsdl-file">Choose file</button><span class="${hasFile ? '' : 'muted'}">${hasFile ? (impState === 'wsdl2' ? 'quotes-v2.wsdl' : 'quotes.wsdl') + ' · 18 KB' : 'No file chosen'}</span></div>
+    <textarea class="inp" style="height:72px;resize:none" aria-label="WSDL document" data-testid="import-wsdl-text" placeholder="<definitions ...>">${hasFile ? (impState === 'wsdl2' ? '<description xmlns="http://www.w3.org/ns/wsdl" …' : '<wsdl:definitions name="QuoteService" targetNamespace="urn:quotes" …') : ''}</textarea>
+    ${missing}
+    <p class="muted" style="font-size:12px;margin:12px 0 0">Creates a collection named after the WSDL, with a folder per port and a request per operation. Imported xsd/wsdl files are fetched and kept for validation.</p>`;
+  f.innerHTML = footer(!hasFile || impState === 'wsdl2');
+}
+function footer(disabled) { return `<button class="btn btn-secondary" data-testid="import-cancel" onclick="closeImport()">Cancel</button><button class="btn btn-primary" data-testid="import-submit" ${disabled ? 'disabled' : ''} onclick="doImport()">Import</button>`; }
+function addFile() { const next = MISSING.find(m => !added.includes(m)); added.push(next); renderImport(); $('[data-testid=import-wsdl-add-files]')?.focus(); }
+async function doImport() { $('[data-testid=import-submit]').textContent = 'Importing…'; await sleep(600); impState = 'done'; $('#d-import').value = 'done'; renderImport(); }
+function closeImport() { $('#d-scene').value = 'app'; scene(); if (impState === 'done') toast('success', 'Imported “QuoteService”: 6 requests in 2 folders'); }
+document.querySelectorAll('#imp-tabs .tab').forEach(t => t.onclick = () => { document.querySelectorAll('#imp-tabs .tab').forEach(x => x.setAttribute('aria-selected','false')); t.setAttribute('aria-selected','true'); renderImport(); });
+$('#imp-close').onclick = closeImport;
+
+/* ---------- demo wiring ---------- */
+function scene() { const imp = $('#d-scene').value === 'import'; $('#import').hidden = !imp; $('#d-import-wrap').hidden = !imp; $('#d-case-wrap').hidden = imp; if (imp) renderImport(); }
+$('#d-scene').onchange = scene;
+$('#d-import').onchange = e => { impState = e.target.value; added = []; renderImport(); };
+$('#d-case').onchange = e => { curCase = e.target.value; curText = BODIES[curCase]; markers = []; lastResult = null; stale = false; $('#vpanel').hidden = true; $('#result-chip').hidden = true; renderEditor(); };
+$('#d-theme').onclick = () => document.documentElement.classList.toggle('dark');
+$('#d-reset').onclick = () => { firstRun = true; toast('info', 'Next Validate will show the first-run loading state'); };
+$('#validate-btn').onclick = () => { if ($('#validate-btn').getAttribute('aria-disabled') !== 'true') validate('button'); };
+document.addEventListener('keydown', e => {
+  if (e.altKey && e.shiftKey && e.key === 'Enter') { e.preventDefault(); validate('shortcut'); }
+  if (e.key === 'F8' && markers.length && lastResult) { e.preventDefault(); const lines = lastResult.issues.map((it,i)=>[it,i]).filter(([it])=>it.line);
+    const cur = document.querySelector('.issue[aria-current=true]'); const k = cur ? lines.findIndex(([,i]) => i === +cur.dataset.idx) : -1;
+    jump(lines[(k + (e.shiftKey ? -1 : 1) + lines.length) % lines.length][1]); }
+});
+if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.classList.add('dark');
+renderTree(); renderEditor(); scene();
+</script>
+</body>
+</html>

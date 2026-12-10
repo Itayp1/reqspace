@@ -50,7 +50,9 @@ function streamResponse(s: BodyStream, bytes: Uint8Array | null): TransportRespo
   const { head } = s;
   const base = { status: head.status, statusText: head.statusText, headers: head.headers, isBase64: !!head.isBase64, responseTime: head.time ?? 0 };
   if (!bytes) return { ...base, body: '', isBase64: false, size: head.size || s.total, oversized: s.oversized };
-  return { ...base, body: head.isBase64 ? bytesToBase64(bytes) : new TextDecoder('utf-8').decode(bytes), size: bytes.length };
+  // UTF-16 text (BOM FF FE / FE FF) is decoded as such; everything else as UTF-8.
+  const label = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
+  return { ...base, body: head.isBase64 ? bytesToBase64(bytes) : new TextDecoder(label).decode(bytes), size: bytes.length };
 }
 
 function capStream(id: string, s: BodyStream) {

@@ -17,6 +17,10 @@ test.describe('TEST-4: API Authorization Layer', () => {
   let requestIdA: string;
   let envIdA: string;
   let historyIdA: string;
+  let schemaCollectionIdA: string;
+  let schemaIdA: string;
+  let schemaIdB: string;
+  let WSDL_A = '';
 
   let workspaceIdB: string;
   let collectionIdB: string;
@@ -126,6 +130,26 @@ test.describe('TEST-4: API Authorization Layer', () => {
     if (!colResB.ok()) throw new Error(`Collection B failed: ${await colResB.text()}`);
     const colB = await colResB.json();
     collectionIdB = colB._id || colB.id;
+
+    // Imported WSDL schemas (GET /collections/:id/schemas, GET /schemas/:id/validation) in both workspaces.
+    const WSDL = `<?xml version="1.0"?><definitions xmlns="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:tns="urn:a" targetNamespace="urn:a" name="Auth">
+      <types><xsd:schema targetNamespace="urn:a" elementFormDefault="qualified"><xsd:element name="Ping" type="xsd:string"/></xsd:schema></types>
+      <message name="In"><part name="p" element="tns:Ping"/></message>
+      <portType name="PT"><operation name="ping"><input message="tns:In"/></operation></portType>
+      <binding name="B" type="tns:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/><operation name="ping"><soap:operation soapAction="ping"/><input><soap:body use="literal"/></input></operation></binding>
+      <service name="S"><port name="P" binding="tns:B"><soap:address location="http://example.test/a"/></port></service></definitions>`;
+    WSDL_A = WSDL;
+    const importSchema = async (ctx: APIRequestContext, workspaceId: string) => {
+      const r = await ctx.post('/api/import/wsdl', { data: { workspaceId, wsdl: WSDL } });
+      if (!r.ok()) throw new Error(`WSDL import failed: ${await r.text()}`);
+      const { collectionId } = await r.json();
+      const list = await (await ctx.get(`/api/collections/${collectionId}/schemas`)).json();
+      return { collectionId: collectionId as string, schemaId: list[0].id as string };
+    };
+    const impA = await importSchema(ownerReq, workspaceIdA);
+    schemaCollectionIdA = impA.collectionId;
+    schemaIdA = impA.schemaId;
+    schemaIdB = (await importSchema(nonMemberReq, workspaceIdB)).schemaId;
   });
 
   // Table-driven endpoints definition
@@ -214,6 +238,95 @@ test.describe('TEST-4: API Authorization Layer', () => {
         body: () => ({ workspaceId: workspaceIdB, wsdl: '<not a wsdl/>' }),
         expectedStatus: 403
       }
+    },
+    {
+      name: 'List collection schemas (WSDL)',
+      method: 'GET',
+      url: () => `/api/collections/${schemaCollectionIdA}/schemas`,
+      body: () => undefined,
+      expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: {
+        url: () => `/api/collections/${collectionIdB}/schemas`,
+        body: () => undefined,
+        expectedStatus: 403
+      }
+    },
+    {
+      name: 'Read schema validation set (WSDL)',
+      method: 'GET',
+      url: () => `/api/schemas/${schemaIdA}/validation`,
+      body: () => undefined,
+      expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: {
+        url: () => `/api/schemas/${schemaIdB}/validation`,
+        body: () => undefined,
+        expectedStatus: 403
+      }
+    },
+    {
+      name: 'List WSDL operations (SOAP-NEW-REQ)',
+      method: 'GET',
+      url: () => `/api/schemas/${schemaIdA}/operations`,
+      body: () => undefined,
+      expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: { url: () => `/api/schemas/${schemaIdB}/operations`, body: () => undefined, expectedStatus: 403 }
+    },
+    {
+      name: 'Create SOAP requests from a WSDL (SOAP-NEW-REQ)',
+      method: 'POST',
+      url: () => `/api/schemas/${schemaIdA}/requests`,
+      body: () => ({ operations: ['P#ping'] }),
+      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 201, owner: 201, superadmin: 201 },
+      massAssignment: { url: () => `/api/schemas/${schemaIdB}/requests`, body: () => ({ operations: ['P#ping'] }), expectedStatus: 403 }
+    },
+    {
+      name: 'Read a sample response (SOAP-SAMPLE)',
+      method: 'GET',
+      url: () => `/api/schemas/${schemaIdA}/sample?operation=P%23ping&message=fault`,
+      body: () => undefined,
+      expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: { url: () => `/api/schemas/${schemaIdB}/sample?operation=P%23ping&message=fault`, body: () => undefined, expectedStatus: 403 }
+    },
+    {
+      name: 'Set the WSDL source URL (WSDL-REFRESH)',
+      method: 'PATCH',
+      url: () => `/api/schemas/${schemaIdA}`,
+      body: () => ({ sourceUrl: 'https://auth.example.test/a?wsdl' }),
+      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: { url: () => `/api/schemas/${schemaIdB}`, body: () => ({ sourceUrl: 'https://auth.example.test/b?wsdl' }), expectedStatus: 403 }
+    },
+    {
+      name: 'Preview a WSDL refresh (WSDL-REFRESH)',
+      method: 'POST',
+      url: () => `/api/schemas/${schemaIdA}/refresh/preview`,
+      // The same document: "already up to date" (200) once the role checks pass.
+      body: () => ({ wsdl: WSDL_A }),
+      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: { url: () => `/api/schemas/${schemaIdB}/refresh/preview`, body: () => ({ wsdl: WSDL_A }), expectedStatus: 403 }
+    },
+    {
+      name: 'Apply a WSDL refresh (WSDL-REFRESH)',
+      method: 'POST',
+      url: () => `/api/schemas/${schemaIdA}/refresh/apply`,
+      // No such preview: 409 once the role checks pass.
+      body: () => ({ previewId: 'none', baseSha256: 'none' }),
+      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 409, owner: 409, superadmin: 409 },
+      massAssignment: { url: () => `/api/schemas/${schemaIdB}/refresh/apply`, body: () => ({ previewId: 'none', baseSha256: 'none' }), expectedStatus: 403 }
+    },
+    {
+      name: 'Save a response to a request (SNAPSHOTS)',
+      method: 'POST',
+      url: () => `/api/requests/${requestIdA}/snapshots`,
+      body: () => ({ name: 'snap', request: { method: 'GET', url: 'http://example.com' }, response: { status: 200, statusText: 'OK', headers: {}, body: 'ok', responseTime: 1, size: 2 } }),
+      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 201, owner: 201, superadmin: 201 },
+    },
+    {
+      name: 'List saved responses (SNAPSHOTS)',
+      method: 'GET',
+      url: () => `/api/workspaces/${workspaceIdA}/snapshots`,
+      body: () => undefined,
+      expected: { anonymous: 401, nonMember: 403, viewer: 200, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: { url: () => `/api/workspaces/${workspaceIdB}/snapshots`, body: () => undefined, expectedStatus: 403 }
     },
     {
       name: 'Create Environment',

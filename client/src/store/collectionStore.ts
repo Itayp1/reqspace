@@ -174,7 +174,8 @@ function findFolder(id: string): Folder | undefined {
 }
 
 async function copyRequestInto(source: ApiRequest, collectionId: string, folderId: string | null, name: string) {
-  const res = await api.post(`/collections/${collectionId}/requests`, requestCopyPayload(source, name, folderId));
+  // The saved responses (snapshots) come along.
+  const res = await api.post(`/collections/${collectionId}/requests`, { ...requestCopyPayload(source, name, folderId), copySnapshotsFrom: source._id });
   useCollectionStore.setState((state) => {
     const parentId = res.data.folderId || res.data.collectionId;
     return { requestsByFolder: { ...state.requestsByFolder, [parentId]: appendUnique(state.requestsByFolder[parentId] as ApiRequest[], res.data) } };

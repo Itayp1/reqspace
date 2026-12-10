@@ -10,10 +10,22 @@ export const importRawHttpSchema = z.object({
   workspaceId: z.string()
 }).strict();
 
+// Either the legacy single document (`wsdl`) or a bundle the client collected (`files`, `main` names one of them).
+// The client fetches every URL from the user's machine; the server never does.
+export const wsdlBundleFileSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(500),
+  url: z.string().max(4000).optional(),
+  content: z.string().max(5_000_000),
+}).strict();
+
 export const importWsdlSchema = z.object({
-  // The WSDL document itself. The client fetches any URL from the user's machine; the server never does.
-  wsdl: z.string().min(1).max(5_000_000),
-  workspaceId: z.string()
+  wsdl: z.string().min(1).max(5_000_000).optional(),
+  workspaceId: z.string(),
+  name: z.string().trim().min(1).max(255).optional(),
+  sourceUrl: z.string().max(4000).optional(),
+  main: z.string().max(64).optional(),
+  files: z.array(wsdlBundleFileSchema).min(1).max(50).optional(),
 }).strict();
 
 export const importCollectionSchema = z.object({

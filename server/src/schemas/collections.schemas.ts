@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { wsdlBundleFileSchema } from './importExport.schemas';
 
 export const requestAuthSchema = z.object({
   type: z.enum(['none', 'basic', 'bearer', 'oauth2', 'header', 'apikey', 'ntlm', 'inherit']),
@@ -79,10 +80,15 @@ export const requestSettingsSchema = z.object({
   verifySsl: z.boolean().optional(),
   timeout: z.number().int().min(0).max(3600000).optional(),
   encodeUrl: z.boolean().optional(),
-  connection: z.record(z.string(), z.any()).optional()
+  connection: z.record(z.string(), z.any()).optional(),
+  // Link to an imported WSDL (api_schemas row) and the operation inside it; the Validate action reads this.
+  // `generated`: hash of what the import / New SOAP request / Refresh generated (Refresh WSDL detects edits with it).
+  schema: z.object({ id: z.string().max(36), operation: z.string().max(512), generated: z.object({ hash: z.string().max(64), at: z.string().max(40) }).strict().optional() }).strict().optional(),
+  // Validate the response against the WSDL after every send (unset = the global setting).
+  validateResponse: z.boolean().optional()
 }).strict();
 
-export const createRequestSchema = z.object({
+const requestFieldsSchema = z.object({
   name: z.string().trim().min(1),
   method: z.string(),
   url: z.string(),
@@ -98,7 +104,12 @@ export const createRequestSchema = z.object({
   order: z.number().optional()
 }).strict();
 
-export const updateRequestSchema = createRequestSchema.partial().extend({
+// copySnapshotsFrom: a request whose saved responses the new one gets too (duplicate, copy to workspace).
+export const createRequestSchema = requestFieldsSchema.extend({
+  copySnapshotsFrom: z.string().max(36).optional()
+}).strict();
+
+export const updateRequestSchema = requestFieldsSchema.partial().extend({
   collectionId: z.string().optional(),
   order: z.number().optional()
 }).strict();
@@ -113,4 +124,72 @@ export const reorderSchema = z.object({
     id: z.string(),
     order: z.number()
   }).strict())
+}).strict();
+
+// New SOAP requests from the operations of a stored WSDL. folderId: a folder of the collection, null (the root) or
+// 'auto' (each operation's Service/Port folder, created when missing).
+export const createSoapRequestsSchema = z.object({
+  operations: z.array(z.string().min(1).max(512)).min(1).max(100),
+  folderId: z.string().max(36).nullable().optional(),
+  name: z.string().trim().min(1).max(255).optional()
+}).strict();
+
+// Refresh WSDL: the source URL of a stored WSDL, a preview (the same bundle body as POST /import/wsdl), an apply.
+export const updateApiSchemaSchema = z.object({ sourceUrl: z.string().trim().max(4000).nullable() }).strict();
+
+export const refreshPreviewSchema = z.object({
+  wsdl: z.string().min(1).max(5_000_000).optional(),
+  sourceUrl: z.string().max(4000).optional(),
+  sourceKind: z.enum(['url', 'file', 'paste']).optional(),
+  main: z.string().max(64).optional(),
+  files: z.array(wsdlBundleFileSchema).min(1).max(50).optional(),
+}).strict();
+
+export const refreshApplySchema = z.object({
+  previewId: z.string().min(1).max(64),
+  baseSha256: z.string().min(1).max(64),
+  /** Edited requests of changed operations: overwrite / keep / new; requests of removed operations that hold work: delete. */
+  decisions: z.record(z.string().max(36), z.enum(['overwrite', 'keep', 'new', 'delete'])).optional(),
+  options: z.object({
+    keepValues: z.boolean().optional(), keepHeaders: z.boolean().optional(), createNew: z.boolean().optional(),
+    endpoints: z.boolean().optional(), removed: z.enum(['delete', 'mark', 'obsolete']).optional(), backup: z.boolean().optional(),
+  }).strict().optional(),
+  /** Added operations not to create a request for. */
+  skipCreate: z.array(z.string().max(512)).max(2000).optional(),
+  /** Save the URL the preview was fetched from as the source URL. */
+  saveSourceUrl: z.boolean().optional(),
+  /** The reviewed requests and their versions (preview `requests[].updatedAt`): a request changed or added since is 409. */
+  requests: z.array(z.object({ id: z.string().max(36), updatedAt: z.string().max(40).nullable() }).strict()).max(5000).optional(),
+}).strict();
+
+// A snapshot: the request as written and the response it got (sanitised and capped by the server).
+export const createSnapshotSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(2000).optional(),
+  isSample: z.boolean().optional(),
+  includeSecrets: z.boolean().optional(),
+  request: z.object({
+    method: z.string().min(1).max(20),
+    url: z.string().max(16384),
+    resolvedUrl: z.string().max(16384).optional(),
+    params: z.array(requestItemSchema).max(1000).optional(),
+    headers: z.array(requestItemSchema).max(1000).optional(),
+    auth: requestAuthSchema.optional(),
+    body: requestBodySchema.optional()
+  }).strict(),
+  response: z.object({
+    status: z.number().int().min(0).max(999),
+    statusText: z.string().max(200),
+    headers: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
+    // The client already cuts the body at 512 KB; this only bounds what a hand-made call can send.
+    body: z.string().max(2 * 1024 * 1024),
+    isBase64: z.boolean().optional(),
+    responseTime: z.number().min(0),
+    size: z.number().min(0)
+  }).strict()
+}).strict();
+
+export const updateSnapshotSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().max(2000).nullable().optional()
 }).strict();

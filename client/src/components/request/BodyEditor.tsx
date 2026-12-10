@@ -1,12 +1,24 @@
+import { useId, useEffect, useState } from 'react';
 import { useRequestStore } from '../../store/requestStore';
+import { useCollectionStore } from '../../store/collectionStore';
 import type { RequestBody } from '../../store/requestStore';
 import { KeyValueEditor } from './KeyValueEditor';
 import Editor from '../common/LazyEditor';
-import { Wand2 } from 'lucide-react';
+import { Wand2, FileCheck2, FileCode, Loader2, CircleCheck, CircleX, TriangleAlert, Info } from 'lucide-react';
 import { useMonacoTheme } from '../../utils/useMonacoTheme';
 import { stripJsonComments } from '../../utils/jsonComments';
 import { useToastStore } from '../../store/toastStore';
 import { setupVariableCompletion } from '../../utils/monacoVariables';
+import { useSettingsStore } from '../../store/settingsStore';
+import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
+import { ValidationPanel } from './ValidationPanel';
+import { useValidationStore, chipOf } from '../../validation/store';
+import { runValidation } from '../../validation/run';
+import { getValidationSet, findOperation, operationLabel, severalServices as manyServices } from '../../validation';
+import { useWsdlRefresh } from '../collection/WsdlRefreshDialog';
+import { useCollectionSchemas, notInWsdl } from '../collection/SoapOperationPicker';
+import { useAuthStore } from '../../store/authStore';
+import { registerBodyEditor, setEditorTab, applyMarkers, clearMarkers } from '../../validation/editorBridge';
 
 const CONTENT_TYPE_MAP: Record<string, string> = {
   json: 'application/json',
@@ -16,13 +28,58 @@ const CONTENT_TYPE_MAP: Record<string, string> = {
   text: 'text/plain',
 };
 
-export function BodyEditor() {
-  const { activeRequest, updateActiveRequest } = useRequestStore();
+/**
+ * Drives the active request's body by default. Pass `value`/`onChange` to edit a body that lives elsewhere
+ * (the public share page keeps it in the recipient's tab); `allowFiles={false}` hides the File type for form-data.
+ */
+
+export function BodyEditor({ value, onChange, allowFiles = true }: {
+  value?: RequestBody | null;
+  onChange?: (body: RequestBody) => void;
+  allowFiles?: boolean;
+} = {}) {
+  const { activeRequest, updateActiveRequest: updateStore } = useRequestStore();
   const monacoTheme = useMonacoTheme();
+  const uid = useId();
+  const linked = activeRequest?.settings?.schema;
+  const tabId = activeRequest?.tabId ?? '';
+  const [mounted, setMounted] = useState(0); // Monaco loads lazily: a run can finish before the editor exists
+  const vTab = useValidationStore((s) => s.byTab[tabId]);
+  const validateBinding = useSettingsStore((s) => s.settings.shortcuts?.validate) || DEFAULT_SHORTCUTS.validate;
+  const rawNow = activeRequest?.body?.raw ?? '';
+  const stale = !!vTab?.result && rawNow !== vTab.bodyAtRun;
+  // Underlines belong to the text they were computed for: gone on the first edit, back when switching to a tab with a fresh result.
+  // The WSDL has several services: the link names the service too (port names are unique per service only).
+  const [severalServices, setSeveralServices] = useState(false);
+  const [missingOp, setMissingOp] = useState(false);
+  // The operation keys change with a refresh (the store reloads on schema:updated): the set is read again then.
+  const liveKeys = useCollectionSchemas((s) => (linked?.id ? s.opKeys[linked.id] : undefined));
+  useEffect(() => {
+    let live = true;
+    if (linked?.id) getValidationSet(linked.id).then((set) => {
+      if (!live) return;
+      setSeveralServices(manyServices(Object.keys(set?.operations ?? {})));
+      setMissingOp(!!set && !findOperation(set, linked.operation));
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [linked?.id, linked?.operation, liveKeys]);
+  const opGone = (linked ? notInWsdl(liveKeys, linked.operation) : null) ?? missingOp;
+  const [linkMenu, setLinkMenu] = useState(false);
+  const canEdit = useAuthStore((s) => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
+  useEffect(() => {
+    setEditorTab(tabId);
+    if (vTab?.result && !stale && vTab.status !== 'loadfail') applyMarkers(vTab.result.issues); else clearMarkers();
+  }, [tabId, stale, vTab?.result, mounted]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!activeRequest) return null;
+  const controlled = onChange !== undefined;
+  if (!controlled && !activeRequest) return null;
 
-  const { body, headers = [] } = activeRequest;
+  const body: RequestBody = (controlled ? value : activeRequest?.body) || { mode: 'none' };
+  const headers = controlled ? [] : (activeRequest?.headers ?? []);
+  // A controlled body has no store request to change: only the body goes through `onChange`.
+  const updateActiveRequest = (partial: { body?: RequestBody; headers?: typeof headers }) => {
+    if (controlled) { if (partial.body) onChange!(partial.body); } else updateStore(partial as any);
+  };
 
   const handleModeChange = (mode: RequestBody['mode']) => {
     updateActiveRequest({ body: { ...body, mode } });
@@ -67,7 +124,7 @@ export function BodyEditor() {
           <label key={m.value} data-testid={`body-mode-${m.value}`} className="flex items-center gap-1 cursor-pointer">
             <input
               type="radio"
-              name="bodyMode"
+              name={`bodyMode-${uid}`}
               value={m.value}
               checked={body.mode === m.value}
               onChange={() => handleModeChange(m.value)}
@@ -92,6 +149,65 @@ export function BodyEditor() {
               <option value="xml">XML</option>
               <option value="javascript">JavaScript</option>
             </select>
+
+            {!controlled && linked && body.rawLanguage === 'xml' && (() => {
+              const running = !!vTab?.running;
+              const chip = chipOf(vTab);
+              const sc = formatShortcut(validateBinding);
+              const ChipIcon = !chip ? null : chip.tone === 'success' ? CircleCheck : chip.tone === 'danger' ? CircleX : chip.tone === 'warning' ? TriangleAlert : Info;
+              const tone = { success: 'bg-success-subtle text-success', danger: 'bg-danger-subtle text-danger', warning: 'bg-warning-subtle text-warning', info: 'bg-info-subtle text-info', neutral: 'bg-surface text-text-muted' } as const;
+              return (
+                <>
+                  <button
+                    type="button"
+                    data-testid="body-validate-btn"
+                    aria-disabled={running || undefined}
+                    aria-busy={running || undefined}
+                    aria-keyshortcuts={formatShortcut(validateBinding, false)}
+                    title={`Validate against ${linked.operation} (${sc})`}
+                    onClick={() => runValidation('button')}
+                    className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  >
+                    {running ? <Loader2 size={12} aria-hidden="true" className="animate-spin" /> : <FileCheck2 size={12} aria-hidden="true" />}
+                    {running ? 'Validating…' : 'Validate'}
+                  </button>
+                  {chip && ChipIcon && (
+                    <button
+                      type="button"
+                      data-testid="body-validation-chip"
+                      aria-expanded={!!vTab?.open}
+                      title="Show or hide validation results"
+                      onClick={() => useValidationStore.getState().set(tabId, { open: !vTab?.open })}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium ${tone[chip.tone]}`}
+                    >
+                      <ChipIcon size={12} aria-hidden="true" />{chip.text}
+                    </button>
+                  )}
+                  <span className="ml-auto relative inline-flex">
+                    <button type="button" data-testid="body-schema-link" aria-haspopup="menu" aria-expanded={linkMenu} onClick={() => setLinkMenu((o) => !o)}
+                      title={opGone ? `Not in the WSDL any more: ${linked.operation}` : `Linked when imported from a WSDL: ${linked.operation}`}
+                      className={`inline-flex items-center gap-1.5 text-xs rounded px-1 hover:bg-hover ${opGone ? 'text-warning' : 'text-text-muted'}`}>
+                      {opGone ? <TriangleAlert size={14} aria-hidden="true" /> : <FileCode size={14} aria-hidden="true" />}WSDL <span className="font-mono text-text">{operationLabel(linked.operation, severalServices)}</span>
+                      {opGone && <span data-testid="body-schema-not-in-wsdl">· not in WSDL</span>}
+                    </button>
+                    {linkMenu && (
+                      <div role="menu" className="absolute right-0 top-full mt-1 z-20 min-w-48 rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm" onMouseLeave={() => setLinkMenu(false)}>
+                        <button type="button" role="menuitem" data-testid="body-schema-open-source" className="w-full text-left px-3 py-1.5 hover:bg-hover"
+                          onClick={() => { setLinkMenu(false); window.dispatchEvent(new CustomEvent('edit-group', { detail: { type: 'collection', id: activeRequest?.collectionId, name: useCollectionStore.getState().collections.find((c) => c._id === activeRequest?.collectionId)?.name ?? '', tab: 'wsdl' } })); }}>
+                          WSDL source…
+                        </button>
+                        {canEdit && (
+                          <button type="button" role="menuitem" data-testid="body-schema-refresh" className="w-full text-left px-3 py-1.5 hover:bg-hover"
+                            onClick={() => { setLinkMenu(false); if (activeRequest?.collectionId) useWsdlRefresh.getState().open(activeRequest.collectionId, linked.id); }}>
+                            Refresh WSDL…
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </span>
+                </>
+              );
+            })()}
 
             {(body.rawLanguage === 'json' || !body.rawLanguage) && (
               <button
@@ -125,7 +241,7 @@ export function BodyEditor() {
             <KeyValueEditor
               items={body.formData || []}
               onChange={(items) => updateActiveRequest({ body: { ...body, formData: items } })}
-              allowFiles={true}
+              allowFiles={allowFiles}
             />
           </div>
         )}
@@ -148,7 +264,7 @@ export function BodyEditor() {
               placeholder="Enter request body"
               value={body.raw || ''}
               onChange={(value) => updateActiveRequest({ body: { ...body, raw: value || '' } })}
-              onMount={setupVariableCompletion}
+              onMount={(ed: any, monaco: any) => { registerBodyEditor(ed, monaco); setEditorTab(tabId); setMounted((n) => n + 1); setupVariableCompletion(ed, monaco); }}
               options={{
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,
@@ -186,6 +302,7 @@ export function BodyEditor() {
           </div>
         )}
       </div>
+      {!controlled && linked && body.mode === 'raw' && body.rawLanguage === 'xml' && <ValidationPanel tabId={tabId} currentBody={rawNow} />}
     </div>
   );
 }

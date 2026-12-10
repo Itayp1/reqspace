@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { test, expect } from '../fixtures';
 import { type Page } from '@playwright/test';
 import { scene } from '../scene';
-import { registerUser } from '../helpers';
+import { registerUser, expectToast } from '../helpers';
 import { seedRequest } from './seed';
 
 test.describe('Response & Code Gen', () => {
@@ -538,5 +538,349 @@ test.describe('binary and PDF responses', () => {
     const dl = page.waitForEvent('download');
     await page.getByTitle('Save Response').click();
     await dl;
+  });
+});
+
+/** RESP-VALIDATE / SOAP-SAMPLE / SNAPSHOTS on a request imported from a WSDL (output, a declared fault, a one-way op). */
+test.describe('SOAP responses: validate, sample, save to request', () => {
+  const WSDL = `<?xml version="1.0"?>
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+  xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:q" targetNamespace="urn:q" name="QuoteSvc">
+  <wsdl:types><xs:schema targetNamespace="urn:q" elementFormDefault="qualified">
+    <xs:element name="GetQuote"><xs:complexType><xs:sequence><xs:element name="symbol" type="xs:string"/></xs:sequence></xs:complexType></xs:element>
+    <xs:element name="GetQuoteResponse"><xs:complexType><xs:sequence>
+      <xs:element name="price" type="xs:decimal"/>
+      <xs:element name="currency"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="USD"/><xs:enumeration value="EUR"/></xs:restriction></xs:simpleType></xs:element>
+    </xs:sequence></xs:complexType></xs:element>
+    <xs:element name="QuoteFault"><xs:complexType><xs:sequence><xs:element name="code" type="xs:int"/></xs:sequence></xs:complexType></xs:element>
+    <xs:element name="Ping"><xs:complexType/></xs:element>
+  </xs:schema></wsdl:types>
+  <wsdl:message name="In"><wsdl:part name="parameters" element="q:GetQuote"/></wsdl:message>
+  <wsdl:message name="Out"><wsdl:part name="parameters" element="q:GetQuoteResponse"/></wsdl:message>
+  <wsdl:message name="F"><wsdl:part name="detail" element="q:QuoteFault"/></wsdl:message>
+  <wsdl:message name="PingIn"><wsdl:part name="parameters" element="q:Ping"/></wsdl:message>
+  <wsdl:portType name="PT">
+    <wsdl:operation name="GetQuote"><wsdl:input message="q:In"/><wsdl:output message="q:Out"/><wsdl:fault name="QuoteFault" message="q:F"/></wsdl:operation>
+    <wsdl:operation name="Ping"><wsdl:input message="q:PingIn"/></wsdl:operation>
+  </wsdl:portType>
+  <wsdl:binding name="QuoteSoap" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="GetQuote"><soap:operation soapAction="urn:q#GetQuote"/><wsdl:input><soap:body use="literal"/></wsdl:input><wsdl:output><soap:body use="literal"/></wsdl:output><wsdl:fault name="QuoteFault"><soap:fault name="QuoteFault" use="literal"/></wsdl:fault></wsdl:operation>
+    <wsdl:operation name="Ping"><soap:operation soapAction="urn:q#Ping"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation>
+  </wsdl:binding>
+  <wsdl:service name="QuoteService"><wsdl:port name="QuoteSoap" binding="q:QuoteSoap"><soap:address location="https://mock.test/q"/></wsdl:port></wsdl:service>
+</wsdl:definitions>`;
+  const env = (inner: string) => `<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:q="urn:q"><soap:Body>${inner}</soap:Body></soap:Envelope>`;
+  const OK = env('<q:GetQuoteResponse><q:price>12.5</q:price><q:currency>USD</q:currency></q:GetQuoteResponse>');
+  const FAULT = env('<soap:Fault><faultcode>soap:Server</faultcode><faultstring>No such symbol</faultstring><detail><q:QuoteFault><q:code>7</q:code></q:QuoteFault></detail></soap:Fault>');
+
+  /** Mocks https://mock.test/q with `reply`, imports the WSDL, opens operation `op` (a saved request). */
+  async function open(page: Page, reply: () => { status?: number; contentType?: string; body: string }, headers?: { key: string; value: string; enabled: boolean }[], op = 'GetQuote', prefix = 'soapresp', wsdl = WSDL) {
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': '*' };
+    await page.route('https://mock.test/**', async (route) => {
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const r = reply();
+      return route.fulfill({ status: r.status ?? 200, contentType: r.contentType ?? 'text/xml; charset=utf-8', body: r.body, headers: cors });
+    });
+    await page.route(/\/api\//, async (route) => { try { const res = await route.fetch({ headers: { ...route.request().headers(), origin: new URL(page.url()).origin } }); await route.fulfill({ response: res }); } catch { /* page closed */ } });
+    await registerUser(page, prefix);
+    const wsList = await (await page.request.get('/api/workspaces')).json();
+    const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+    const imp = await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files: [{ id: 'f0', name: 'q.wsdl', content: wsdl }] } });
+    expect(imp.ok(), await imp.text()).toBeTruthy();
+    const { collectionId } = await imp.json();
+    const list = await (await page.request.get(`/api/collections/${collectionId}/requests`)).json();
+    const req = (Array.isArray(list) ? list : list.requests).find((r: any) => r.name === op);
+    if (headers) expect((await page.request.put(`/api/requests/${req._id}`, { data: { headers } })).ok()).toBeTruthy();
+    await page.reload();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap']) await page.getByTestId(`node-${n}`).click();
+    await page.getByTestId(`node-${op}`).click();
+    return { collectionId, requestId: req._id as string, wsId };
+  }
+  const send = async (page: Page) => { await page.getByTestId('request-send-btn').click(); await expect(page.getByTestId('response-status')).toBeVisible(); };
+  const chip = (page: Page) => page.getByTestId('response-validation-chip');
+  const panel = (page: Page) => page.getByTestId('response-validation-panel');
+
+  test('a valid output is "Valid" with the element it was checked against @electron', async ({ page }) => {
+    await open(page, () => ({ body: OK }));
+    await send(page);
+    await page.getByTestId('response-validate-btn').click();
+    await expect(panel(page).getByTestId('validation-summary')).toContainText('Valid against GetQuoteResponse', { timeout: 30000 });
+    await expect(chip(page)).toHaveText('Valid');
+    await expect(panel(page).getByTestId('validation-issue')).toHaveCount(0);
+  });
+
+  test('an invalid output lists the schema errors and the chip counts them', async ({ page }) => {
+    await open(page, () => ({ body: env('<q:GetQuoteResponse><q:price>abc</q:price><q:currency>GBP</q:currency></q:GetQuoteResponse>') }));
+    await send(page);
+    await page.getByTestId('response-validate-btn').click();
+    await expect(panel(page).getByTestId('validation-summary')).toContainText('Not valid', { timeout: 30000 });
+    await expect(chip(page)).toContainText('2 errors');
+    await expect(page.locator('[data-testid^="toast-"]'), 'UX P2-8: no toast over the panel controls').toHaveCount(0);
+    await expect(panel(page).getByTestId('validation-issue').first()).toHaveAttribute('data-code', 'xsd');
+    await expect(panel(page)).toContainText('GBP');
+    // UX P1-1: the markers show in the read-only response editor too.
+    await expect(page.locator('.monaco-editor .squiggly-error').first()).toBeAttached({ timeout: 10000 });
+  });
+
+  test('a declared fault with HTTP 500 is a "Valid fault"; an undeclared detail is a warning', async ({ page }) => {
+    let body = FAULT;
+    await open(page, () => ({ status: 500, body }));
+    await send(page);
+    await page.getByTestId('response-validate-btn').click();
+    await expect(chip(page)).toHaveText('Valid fault', { timeout: 30000 });
+    body = env('<soap:Fault><faultcode>soap:Server</faultcode><faultstring>x</faultstring><detail><q:Other/></detail></soap:Fault>');
+    await send(page);
+    await page.getByTestId('response-validate-btn').click();
+    await expect(chip(page)).toHaveText('Fault · 1 warning', { timeout: 30000 });
+    await expect(panel(page).getByTestId('validation-issue').first()).toHaveAttribute('data-code', 'undeclared-fault');
+  });
+
+  test('RV-2 / RV-6 a declared fault after another detail element is found and checked; a body starting with a comment is XML', async ({ page }) => {
+    let body = env('<soap:Fault><faultcode>soap:Server</faultcode><faultstring>x</faultstring><detail><t:Trace xmlns:t="urn:t">1</t:Trace><q:QuoteFault><q:code>oops</q:code></q:QuoteFault></detail></soap:Fault>');
+    await open(page, () => ({ status: 500, body }));
+    await send(page);
+    await page.getByTestId('response-validate-btn').click();
+    await expect(chip(page)).toContainText('1 error', { timeout: 30000 });
+    await expect(panel(page)).toContainText('oops');
+    body = `<!-- generated by the gateway -->\n${OK}`;
+    await send(page);
+    await page.getByTestId('response-validate-btn').click();
+    await expect(chip(page)).toHaveText('Valid', { timeout: 30000 });
+  });
+
+  test('an HTML error page is "Not checked"', async ({ page }) => {
+    await open(page, () => ({ status: 502, contentType: 'text/html', body: '<!DOCTYPE html><html><body>Bad gateway</body></html>' }));
+    await send(page);
+    await page.getByTestId('response-validate-btn').click();
+    await expect(chip(page)).toHaveText('Not checked', { timeout: 30000 });
+    await expect(panel(page).getByTestId('validation-summary')).toContainText('Not checked · the response is not XML');
+  });
+
+  test('a fault with HTTP 200 is a warning; the Alt+Shift+R shortcut runs the check', async ({ page }) => {
+    await open(page, () => ({ status: 200, body: FAULT }));
+    await send(page);
+    await page.getByTestId('response-status').click();
+    await page.keyboard.press('Alt+Shift+KeyR');
+    await expect(chip(page)).toHaveText('Fault · 1 warning', { timeout: 30000 });
+    await expect(panel(page)).toContainText('HTTP 200');
+  });
+
+  test('auto-validate: with the request setting on, every response is checked without a toast', async ({ page }) => {
+    await open(page, () => ({ body: OK }));
+    await page.getByTestId('req-tab-settings').click();
+    await page.getByTestId('req-setting-validateResponse').selectOption('true');
+    await send(page);
+    await expect(chip(page)).toHaveText('Valid', { timeout: 30000 });
+    await expect(page.getByTestId('toast-success').filter({ hasText: 'Valid response' })).toHaveCount(0);
+    await expect(panel(page)).toHaveCount(0);
+  });
+
+  test('a sample response is built from the WSDL, checks itself, switches to the fault and closes @electron', async ({ page }) => {
+    let sent = 0;
+    await open(page, () => { sent++; return { body: OK }; });
+    await page.getByTestId('response-sample-btn').click();
+    await expect(page.getByTestId('response-sample-banner')).toContainText('GetQuoteResponse');
+    await expect(page.getByTestId('response-sample-banner')).toHaveAttribute('role', 'note');
+    await expect(page.getByTestId('response-status')).toHaveText('Sample · 200');
+    await expect(chip(page)).toHaveText('Valid', { timeout: 30000 });
+    await page.getByTestId('response-sample-variant').selectOption({ label: 'Fault · QuoteFault' });
+    await expect(page.getByTestId('response-status')).toHaveText('Sample · 500');
+    await expect(chip(page)).toHaveText('Valid fault', { timeout: 30000 });
+    await page.getByTestId('response-sample-close').click();
+    await expect(page.getByTestId('response-sample-btn')).toBeVisible();
+    expect(sent).toBe(0);
+  });
+
+  test('UX P3 a sample has no time ("—", not "0 ms"); the generic fault sample is not a success chip', async ({ page }) => {
+    await open(page, () => ({ body: OK }), undefined, 'GetQuote', 'soapsamplep3');
+    await page.getByTestId('response-sample-btn').click();
+    await expect(chip(page)).toHaveText('Valid', { timeout: 30000 });
+    await expect(page.getByTestId('response-meta')).toHaveText(/^— ·/);
+    await expect(chip(page)).toHaveAttribute('data-tone', 'success');
+    await page.getByTestId('response-sample-variant').selectOption({ label: 'SOAP Fault (no detail)' });
+    await expect(page.getByTestId('response-status')).toHaveText('Sample · 500');
+    await expect(chip(page)).toHaveText('Valid fault', { timeout: 30000 });
+    await expect(chip(page)).toHaveAttribute('data-tone', 'info');
+  });
+
+  test('SM-1 a sample that fails its own schema check says so in the banner', async ({ page }) => {
+    // An abstract element in the output: no sample value can be valid without a substitute the builder does not pick.
+    const abstract = WSDL.replace('<xs:element name="price" type="xs:decimal"/>', '<xs:element ref="q:shape"/>')
+      .replace('<xs:element name="Ping">', '<xs:element name="shape" abstract="true" type="xs:string"/><xs:element name="Ping">');
+    await open(page, () => ({ body: OK }), undefined, 'GetQuote', 'soapsample', abstract);
+    await page.getByTestId('response-sample-btn').click();
+    await expect(chip(page)).toContainText('error', { timeout: 30000 });
+    await expect(page.getByTestId('response-sample-invalid')).toContainText('does not pass its own schema check');
+    await page.getByTestId('response-sample-variant').selectOption({ label: 'Fault · QuoteFault' });
+    await expect(chip(page)).toHaveText('Valid fault', { timeout: 30000 });
+    await expect(page.getByTestId('response-sample-invalid')).toHaveCount(0);
+  });
+
+  test('save a response to the request: listed under it, opens read-only with secrets masked, rename and delete @electron', async ({ page }) => {
+    await open(page, () => ({ body: OK }), [{ key: 'Authorization', value: 'Bearer s3cret', enabled: true }, { key: 'X-Trace', value: 't-1', enabled: true }]);
+    await send(page);
+    await page.getByTestId('response-save-snapshot').click();
+    const dlg = page.getByTestId('snapshot-dialog');
+    await expect(page.getByTestId('snapshot-name')).toHaveValue(/^200 OK · \d\d:\d\d$/);
+    await expect(page.getByTestId('snapshot-include-secrets')).not.toBeChecked();
+    await page.getByTestId('snapshot-name').fill('Happy path');
+    await page.getByTestId('snapshot-description-input').fill('USD quote');
+    await page.getByTestId('snapshot-save').click();
+    await expect(dlg).toHaveCount(0);
+    const toggle = page.getByTestId('snapshot-toggle');
+    await expect(page.getByTestId('snapshot-count')).toHaveText('1');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const node = page.getByTestId('snapshot-node');
+    await expect(node).toContainText('Happy path');
+    await expect(node).toContainText('200');
+    await node.click();
+    await expect(page.getByTestId('snapshot-banner')).toContainText('Happy path');
+    // UX P3: one date format with the WSDL tab ("Dec 10, 2026, 10:25 AM").
+    await expect(page.getByTestId('snapshot-banner')).toContainText(/Saved [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s?[AP]M/);
+    await expect(page.getByTestId('snapshot-description')).toHaveText('USD quote');
+    await expect(page.getByTestId('snapshot-compare')).toBeDisabled();
+    const headers = page.getByTestId('snapshot-request-headers');
+    await expect(headers).toContainText('••••••');
+    await expect(headers).not.toContainText('s3cret');
+    await expect(headers).toContainText('t-1');
+    // The saved response validates against the WSDL like a live one.
+    await page.getByTestId('response-validate-btn').click();
+    await expect(chip(page)).toHaveText('Valid', { timeout: 30000 });
+    // Rename, then delete (with a confirmation).
+    await node.click({ button: 'right' });
+    await page.getByTestId('snapshot-menu-rename').click();
+    await page.getByTestId('snapshot-name').fill('Renamed');
+    await page.getByTestId('snapshot-save').click();
+    await expect(node).toContainText('Renamed');
+    await node.click({ button: 'right' });
+    await page.getByTestId('snapshot-menu-delete').click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+    await expect(page.getByTestId('snapshot-node')).toHaveCount(0);
+    await expect(page.getByTestId('snapshot-toggle')).toHaveCount(0);
+  });
+
+  test('restore puts the saved request back as unsaved changes and keeps current values for masked secrets', async ({ page }) => {
+    const { requestId } = await open(page, () => ({ body: OK }), [{ key: 'Authorization', value: 'Bearer s3cret', enabled: true }]);
+    await send(page);
+    await page.getByTestId('response-save-snapshot').click();
+    await page.getByTestId('snapshot-save').click();
+    await expect(page.getByTestId('snapshot-count')).toHaveText('1');
+    // UX P2-12: the camera alone (count in the label) keeps the name readable; a ~24px hit area; the count shows when open.
+    const toggle = page.getByTestId('snapshot-toggle');
+    await expect(toggle).toHaveAttribute('aria-label', '1 saved response');
+    await expect(page.getByTestId('snapshot-count')).toBeHidden();
+    const box = (await toggle.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
+    await toggle.click();
+    await expect(page.getByTestId('snapshot-count')).toBeVisible();
+    await toggle.click();
+    // Change the URL and save it, then restore the snapshot.
+    await page.getByTestId('request-url-input').click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('https://mock.test/other');
+    await page.keyboard.press('ControlOrMeta+s');
+    await expect.poll(async () => (await (await page.request.get(`/api/requests/${requestId}`)).json()).url).toBe('https://mock.test/other');
+    await page.getByTestId('snapshot-toggle').click();
+    await page.getByTestId('snapshot-node').click({ button: 'right' });
+    await page.getByTestId('snapshot-menu-restore').click();
+    await expectToast(page, 'success', 'as unsaved changes');
+    await expect(page.getByTestId('request-url-input')).toContainText('https://mock.test/q');
+    await expect(page.getByTestId('dirty-indicator').first()).toBeVisible();
+    // Saving writes the restored request; the masked Authorization kept its current value.
+    await page.getByTestId('request-url-input').click();
+    await page.keyboard.press('ControlOrMeta+s');
+    await expect.poll(async () => (await (await page.request.get(`/api/requests/${requestId}`)).json()).url).toBe('https://mock.test/q');
+    const saved = await (await page.request.get(`/api/requests/${requestId}`)).json();
+    expect(saved.headers.find((h: any) => h.key === 'Authorization').value).toBe('Bearer s3cret');
+  });
+
+  test('the save dialog warns before saving a body over 512 KB and a binary body', async ({ page }) => {
+    let reply = { body: env(`<q:GetQuoteResponse><q:price>1</q:price><q:currency>${'U'.repeat(600 * 1024)}</q:currency></q:GetQuoteResponse>`), contentType: 'text/xml' };
+    await open(page, () => reply);
+    await send(page);
+    await page.getByTestId('response-save-snapshot').click();
+    // UX P2-13: the name is focused and selected (type to replace it), and Tab stays in the dialog.
+    const nameInput = page.getByTestId('snapshot-name');
+    await expect(nameInput).toBeFocused();
+    expect(await nameInput.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd, el.value.length])).toEqual([0, expect.any(Number), expect.any(Number)]);
+    expect(await nameInput.evaluate((el: HTMLInputElement) => el.selectionEnd === el.value.length && el.value.length > 0)).toBe(true);
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift+Tab');
+    expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="snapshot-dialog"]')), 'Shift+Tab stays in the dialog').toBe(true);
+    await page.getByTestId('snapshot-save').focus();
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="snapshot-dialog"]')), 'Tab from the last control wraps').toBe(true);
+    // SN-1: saved responses are published on share links as they are.
+    await expect(page.getByTestId('snapshot-share-notice')).toContainText('publish saved responses as they are');
+    const warn = page.getByTestId('snapshot-size-warning');
+    await expect(warn).toBeVisible();
+    await expect(warn).toHaveAttribute('role', 'alert');
+    await expect(warn).toContainText('first 512 KB');
+    await page.getByTestId('snapshot-cancel').click();
+    reply = { body: '\u0089PNG\r\n\u001a\n\u0000\u0000binary', contentType: 'image/png' };
+    await send(page);
+    await page.getByTestId('response-save-snapshot').click();
+    await expect(warn).toBeVisible();
+    await expect(warn).toContainText('binary');
+  });
+
+  test('a secret variable value written out in the body, a header or the URL is saved as {{name}}', async ({ page }) => {
+    const { collectionId, requestId, wsId } = await open(page, () => ({ body: OK }));
+    expect((await page.request.put(`/api/collections/${collectionId}`, { data: { variables: [{ key: 'apiKey', value: 'k-SECRET-123', type: 'secret', enabled: true }, { key: 'plain', value: 'p-VISIBLE-9', enabled: true }] } })).ok()).toBeTruthy();
+    expect((await page.request.put(`/api/requests/${requestId}`, { data: {
+      url: 'https://mock.test/q?k=k-SECRET-123',
+      headers: [{ key: 'X-Key', value: 'k-SECRET-123', enabled: true }, { key: 'X-Plain', value: 'p-VISIBLE-9', enabled: true }],
+      body: { mode: 'raw', rawLanguage: 'xml', raw: env('<q:GetQuote><q:symbol>k-SECRET-123</q:symbol></q:GetQuote>') },
+    } })).ok()).toBeTruthy();
+    await page.reload();
+    for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap', 'GetQuote']) await page.getByTestId(`node-${n}`).click();
+    await send(page);
+    await page.getByTestId('response-save-snapshot').click();
+    await page.getByTestId('snapshot-save').click();
+    await expect(page.getByTestId('snapshot-count')).toHaveText('1');
+    const [s] = await (await page.request.get(`/api/workspaces/${wsId}/snapshots`)).json();
+    const rec = await (await page.request.get(`/api/snapshots/${s._id}`)).json();
+    expect(JSON.stringify(rec.request)).not.toContain('k-SECRET-123');
+    expect(rec.request.body.raw).toContain('<q:symbol>{{apiKey}}</q:symbol>');
+    expect(rec.request.url).toBe('https://mock.test/q?k={{apiKey}}');
+    expect(rec.request.headers.find((h: any) => h.key === 'X-Key').value).toBe('{{apiKey}}');
+    expect(rec.request.headers.find((h: any) => h.key === 'X-Plain').value).toBe('p-VISIBLE-9');
+  });
+
+  test('duplicate and copy to workspace take the saved responses along', async ({ page }) => {
+    const { requestId, wsId } = await open(page, () => ({ body: OK }));
+    const payload = { name: 'Happy path', request: { method: 'POST', url: 'https://mock.test/q', headers: [] }, response: { status: 200, statusText: 'OK', headers: {}, body: OK, responseTime: 1, size: OK.length } };
+    expect((await page.request.post(`/api/requests/${requestId}/snapshots`, { data: payload })).status()).toBe(201);
+    await page.reload();
+    for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap']) await page.getByTestId(`node-${n}`).click();
+    const countOf = (name: string) => page.locator('[data-testid="node-container"]', { has: page.getByTestId(`node-${name}`) }).getByTestId('snapshot-count');
+    await expect(countOf('GetQuote')).toHaveText('1');
+    // Duplicate (tree menu)
+    const node = page.locator('[data-testid="node-container"]', { has: page.getByTestId('node-GetQuote') }).first();
+    await node.hover();
+    await node.getByTestId('action-menu-btn').click();
+    await page.getByTestId('action-menu-duplicate').click();
+    await expect(countOf('GetQuote (Copy)')).toHaveText('1');
+    // Copy to workspace (same workspace, the collection root)
+    await node.hover();
+    await node.getByTestId('action-menu-btn').click();
+    await page.getByTestId('action-menu-copy-to-workspace').click();
+    await page.getByTestId('copy-submit-btn').click();
+    await expect(page.getByTestId('copy-to-workspace-modal')).toBeHidden();
+    const list = await (await page.request.get(`/api/workspaces/${wsId}/snapshots`)).json();
+    expect(list.map((s: any) => s.name)).toEqual(['Happy path', 'Happy path', 'Happy path']);
+    expect(new Set(list.map((s: any) => s.requestId)).size).toBe(3);
+  });
+
+  test('the API refuses a 51st saved response for a request (409)', async ({ page }) => {
+    const { requestId } = await open(page, () => ({ body: OK }));
+    const payload = (i: number) => ({ name: `s${i}`, request: { method: 'POST', url: 'https://mock.test/q', headers: [] }, response: { status: 200, statusText: 'OK', headers: {}, body: OK, responseTime: 1, size: OK.length } });
+    for (let i = 0; i < 50; i++) expect((await page.request.post(`/api/requests/${requestId}/snapshots`, { data: payload(i) })).status()).toBe(201);
+    const over = await page.request.post(`/api/requests/${requestId}/snapshots`, { data: payload(51) });
+    expect(over.status()).toBe(409);
+    expect((await over.json()).code).toBe('SNAPSHOT_LIMIT');
   });
 });

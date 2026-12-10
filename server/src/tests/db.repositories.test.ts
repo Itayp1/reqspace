@@ -39,6 +39,11 @@ import { HistoryRepository } from '../repositories/HistoryRepository';
 import { AuditLogRepository } from '../repositories/AuditLogRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
+import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
+import { CascadeRepository } from '../repositories/CascadeRepository';
+import { SnapshotRepository, SNAPSHOT_MASK, MAX_SNAPSHOT_BODY_BYTES, type SnapshotInput } from '../repositories/SnapshotRepository';
+import { buildWsdlImport, VALIDATION_FORMAT } from '../utils/wsdlImport';
+import { generatedHash, keepValues, keepValuesDetail, keepHeaders, diffSchemas, reviewRequests, plannedByKey, generatedMark, plannedAsRequest } from '../utils/wsdlRefresh';
 
 beforeAll(async () => {
   sq = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
@@ -394,6 +399,240 @@ describe('CollectionRepository (SQL)', () => {
   it('deletes collection', async () => {
     await CollectionRepository.delete(colId);
     expect(await CollectionRepository.findById(colId)).toBeNull();
+  });
+});
+
+describe('ApiSchemaRepository (SQL)', () => {
+  const wsId = uuidv4();
+  const userId = uuidv4();
+  const mk = (collectionId: string) => ApiSchemaRepository.create({
+    collectionId, kind: 'wsdl', name: 'Quote', sourceUrl: 'https://x.test/q.wsdl?wsdl', files: '[]', validation: '{"root":"root.xsd"}', sha256: 'a'.repeat(64), sizeBytes: 2, createdBy: userId,
+  });
+
+  it('creates, reads and lists schemas without their documents', async () => {
+    const col = await CollectionRepository.create({ workspaceId: wsId, name: 'WSDL col', createdBy: userId });
+    const s = await mk(col.id);
+    expect((await ApiSchemaRepository.findById(s.id))!.validation).toBe('{"root":"root.xsd"}');
+    const list = await ApiSchemaRepository.findByCollection(col.id);
+    expect(list).toHaveLength(1);
+    expect((list[0] as any).files).toBeUndefined();
+    await ApiSchemaRepository.delete(s.id);
+    expect(await ApiSchemaRepository.findById(s.id)).toBeNull();
+  });
+
+  it('WSDL-REFRESH: lists sourceKind / refreshedAt / refreshedBy and a refresh replaces the documents', async () => {
+    const col = await CollectionRepository.create({ workspaceId: wsId, name: 'WSDL refresh col', createdBy: userId });
+    const s = await ApiSchemaRepository.create({ collectionId: col.id, kind: 'wsdl', name: 'Quote', sourceUrl: null, sourceKind: 'file', files: '[]', validation: '{"root":"root.xsd"}', sha256: 'a'.repeat(64), sizeBytes: 2, createdBy: userId } as any);
+    expect((await ApiSchemaRepository.findByCollection(col.id))[0]).toMatchObject({ sourceKind: 'file', refreshedAt: null, refreshedBy: null });
+    const at = new Date();
+    await (ApiSchemaRepository as any).update(s.id, { files: '[{"id":"f0"}]', validation: '{"root":"r2.xsd"}', sha256: 'b'.repeat(64), sizeBytes: 9, refreshedAt: at, refreshedBy: userId, sourceUrl: 'https://x.test/q?wsdl', sourceKind: 'url' });
+    const row = (await ApiSchemaRepository.findById(s.id))!;
+    expect(row).toMatchObject({ validation: '{"root":"r2.xsd"}', sha256: 'b'.repeat(64), sizeBytes: 9, refreshedBy: userId, sourceUrl: 'https://x.test/q?wsdl', sourceKind: 'url' });
+    expect(new Date((row as any).refreshedAt).getTime()).toBe(at.getTime());
+  });
+
+  it('is removed with its collection and with its workspace', async () => {
+    const c1 = await CollectionRepository.create({ workspaceId: wsId, name: 'c1', createdBy: userId });
+    const c2 = await CollectionRepository.create({ workspaceId: wsId, name: 'c2', createdBy: userId });
+    const s1 = await mk(c1.id);
+    const s2 = await mk(c2.id);
+    await CascadeRepository.deleteCollectionTree(c1.id);
+    expect(await ApiSchemaRepository.findById(s1.id)).toBeNull();
+    expect(await ApiSchemaRepository.findById(s2.id)).not.toBeNull();
+    await CascadeRepository.deleteWorkspaceTree(wsId);
+    expect(await ApiSchemaRepository.findById(s2.id)).toBeNull();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SnapshotRepository (SNAPSHOTS: a saved request + response under a request)
+// ─────────────────────────────────────────────────────────────────────────────
+describe('SnapshotRepository (SQL)', () => {
+  const wsId = uuidv4();
+  const input = (over: Partial<SnapshotInput> = {}): SnapshotInput => ({
+    name: '200 OK · 12:04',
+    request: {
+      method: 'POST', url: 'https://x.test/q?api_key=k1&page=2', resolvedUrl: 'https://x.test/q?api_key=k1&page=2',
+      headers: [{ key: 'Authorization', value: 'Bearer s3cret', enabled: true }, { key: 'X-Trace', value: 't-1', enabled: true }],
+      params: [{ key: 'token', value: '{{tok}}', enabled: true }, { key: 'password', value: 'p@ss', enabled: true }],
+      auth: { type: 'basic', basic: { username: 'u', password: 'pw' } },
+    },
+    response: { status: 200, statusText: 'OK', headers: { 'set-cookie': ['a=1', 'b=2'], 'content-type': 'text/xml' }, body: '<ok/>', responseTime: 12, size: 5 },
+    ...over,
+  });
+  let user: any;
+  beforeAll(async () => { user = await UserRepository.create({ name: '', email: `snap_${Date.now()}@x.test`, password: 'x' } as any); });
+
+  it('masks credentials unless asked to keep them; a kept value is sealed at rest', async () => {
+    const col = await CollectionRepository.create({ workspaceId: wsId, name: 'snaps', createdBy: user._id });
+    const req = await RequestRepository.create({ collectionId: col.id, name: 'Op', method: 'POST', url: 'https://x.test/q', createdBy: user._id } as any);
+    const where = { requestId: req._id, collectionId: col.id, workspaceId: wsId, createdBy: String(user._id) };
+    const masked = await SnapshotRepository.create(where, input());
+    expect(masked.request.headers!.find((h) => h.key === 'Authorization')!.value).toBe(SNAPSHOT_MASK);
+    expect(masked.request.headers!.find((h) => h.key === 'X-Trace')!.value).toBe('t-1');
+    expect(masked.request.params!.find((p) => p.key === 'token')!.value).toBe('{{tok}}'); // a variable stays as written
+    expect(masked.request.params!.find((p) => p.key === 'password')!.value).toBe(SNAPSHOT_MASK);
+    expect(masked.request.auth.basic.password).toBe(SNAPSHOT_MASK);
+    expect(masked.request.url).toBe(`https://x.test/q?api_key=${SNAPSHOT_MASK}&page=2`);
+    expect(masked.response.headers['set-cookie']).toEqual([SNAPSHOT_MASK, SNAPSHOT_MASK]);
+    expect(masked.secretsIncluded).toBe(false);
+    expect(masked.createdByName).toBe(user.email); // no name: the email
+
+    const prevKey = process.env.CERT_ENCRYPTION_KEY;
+    process.env.CERT_ENCRYPTION_KEY = '0123456789abcdef'.repeat(4);
+    const kept = await SnapshotRepository.create(where, input({ includeSecrets: true }));
+    expect(kept.request.auth.basic.password).toBe('pw');
+    expect(kept.secretsIncluded).toBe(true);
+    const [raw] = await sq.query('SELECT request FROM request_snapshots WHERE id = ?', { replacements: [kept.id], type: 'SELECT' as any }) as any[];
+    expect(String(raw.request)).not.toContain('pw"');
+    expect(String(raw.request)).not.toContain('s3cret');
+    if (prevKey === undefined) delete process.env.CERT_ENCRYPTION_KEY; else process.env.CERT_ENCRYPTION_KEY = prevKey;
+  });
+
+  it('caps the body at 512 KB, drops a binary body, lists newest first and counts per request', async () => {
+    const col = await CollectionRepository.create({ workspaceId: wsId, name: 'snaps2', createdBy: user._id });
+    const req = await RequestRepository.create({ collectionId: col.id, name: 'Op', method: 'GET', url: 'https://x.test', createdBy: user._id } as any);
+    const where = { requestId: req._id, collectionId: col.id, workspaceId: wsId, createdBy: String(user._id) };
+    const big = await SnapshotRepository.create(where, input({ response: { status: 200, statusText: 'OK', headers: {}, body: 'é'.repeat(300 * 1024), responseTime: 1, size: 600 * 1024 } }), { createdAt: new Date(Date.now() - 60000) });
+    expect(big.response.bodyTruncated).toBe(true);
+    expect(Buffer.byteLength(big.response.body!)).toBeLessThanOrEqual(MAX_SNAPSHOT_BODY_BYTES);
+    const bin = await SnapshotRepository.create(where, input({ response: { status: 200, statusText: 'OK', headers: {}, body: 'AAEC', isBase64: true, responseTime: 1, size: 3 } }));
+    expect(bin.response.body).toBeNull();
+    expect(bin.binary).toBe(true);
+    expect(await SnapshotRepository.countByRequest(req._id)).toBe(2);
+    const list = (await SnapshotRepository.listByWorkspace(wsId)).filter((s) => s.requestId === req._id);
+    expect(list.map((s) => s.id)).toEqual([bin.id, big.id]);
+    expect((list[0] as any).request).toBeUndefined(); // summaries carry no request/response
+  });
+
+  it('is removed with its request, folder, collection and workspace', async () => {
+    const col = await CollectionRepository.create({ workspaceId: wsId, name: 'snaps3', createdBy: user._id });
+    const folder = await FolderRepository.create({ collectionId: col.id, name: 'F' } as any);
+    const mk = async (folderId: string | null) => {
+      const r = await RequestRepository.create({ collectionId: col.id, folderId, name: 'R', method: 'GET', url: 'https://x.test', createdBy: user._id } as any);
+      const s = await SnapshotRepository.create({ requestId: r._id, collectionId: col.id, workspaceId: wsId, createdBy: String(user._id) }, input());
+      return { r, s };
+    };
+    const a = await mk(null);
+    await RequestRepository.delete(a.r._id);
+    expect(await SnapshotRepository.findById(a.s.id)).toBeNull();
+    const b = await mk(folder._id);
+    await CascadeRepository.deleteFolderTree(folder._id);
+    expect(await SnapshotRepository.findById(b.s.id)).toBeNull();
+    const c = await mk(null);
+    await CascadeRepository.deleteCollectionTree(col.id);
+    expect(await SnapshotRepository.findById(c.s.id)).toBeNull();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WSDL sample responses (SOAP-SAMPLE) and the output/fault metadata (RESP-VALIDATE)
+// ─────────────────────────────────────────────────────────────────────────────
+describe('WSDL output, faults and sample responses', () => {
+  const wsdl = (soap12 = false) => `<?xml version="1.0"?>
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/${soap12 ? 'soap12/' : 'soap/'}"
+  xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:q" targetNamespace="urn:q" name="QuoteSvc">
+  <wsdl:types><xs:schema targetNamespace="urn:q" elementFormDefault="qualified">
+    <xs:element name="GetQuote"><xs:complexType><xs:sequence><xs:element name="symbol" type="xs:string"/></xs:sequence></xs:complexType></xs:element>
+    <xs:element name="GetQuoteResponse"><xs:complexType><xs:sequence>
+      <xs:element name="price" type="xs:decimal"/><xs:element name="when" type="xs:dateTime"/><xs:element name="n" type="xs:int"/>
+      <xs:element name="currency"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="USD"/><xs:enumeration value="EUR"/></xs:restriction></xs:simpleType></xs:element>
+    </xs:sequence></xs:complexType></xs:element>
+    <xs:element name="QuoteFault"><xs:complexType><xs:sequence><xs:element name="code" type="xs:int"/></xs:sequence></xs:complexType></xs:element>
+    <xs:element name="Ping"><xs:complexType/></xs:element>
+  </xs:schema></wsdl:types>
+  <wsdl:message name="In"><wsdl:part name="parameters" element="q:GetQuote"/></wsdl:message>
+  <wsdl:message name="Out"><wsdl:part name="parameters" element="q:GetQuoteResponse"/></wsdl:message>
+  <wsdl:message name="F"><wsdl:part name="detail" element="q:QuoteFault"/></wsdl:message>
+  <wsdl:message name="PingIn"><wsdl:part name="parameters" element="q:Ping"/></wsdl:message>
+  <wsdl:portType name="PT">
+    <wsdl:operation name="GetQuote"><wsdl:input message="q:In"/><wsdl:output message="q:Out"/><wsdl:fault name="QuoteFault" message="q:F"/></wsdl:operation>
+    <wsdl:operation name="Ping"><wsdl:input message="q:PingIn"/></wsdl:operation>
+  </wsdl:portType>
+  <wsdl:binding name="QuoteSoap" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="GetQuote"><soap:operation soapAction="urn:q#GetQuote"/><wsdl:input><soap:body use="literal"/></wsdl:input><wsdl:output><soap:body use="literal"/></wsdl:output><wsdl:fault name="QuoteFault"><soap:fault name="QuoteFault" use="literal"/></wsdl:fault></wsdl:operation>
+    <wsdl:operation name="Ping"><soap:operation soapAction="urn:q#Ping"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation>
+  </wsdl:binding>
+  <wsdl:service name="QuoteService"><wsdl:port name="QuoteSoap" binding="q:QuoteSoap"><soap:address location="https://x.test/q"/></wsdl:port></wsdl:service>
+</wsdl:definitions>`;
+
+  it('records the output element, the declared faults and one-way operations', async () => {
+    const plan = await buildWsdlImport([{ id: 'f0', name: 'q.wsdl', content: wsdl() }], 'f0');
+    const set = plan.validation;
+    expect(set.format).toBe(VALIDATION_FORMAT);
+    const get = Object.entries(set.operations).find(([k]) => k.endsWith('#GetQuote'))![1];
+    expect(get.outputElement).toEqual({ ns: 'urn:q', local: 'GetQuoteResponse' });
+    expect(get.faults).toEqual([{ name: 'QuoteFault', element: { ns: 'urn:q', local: 'QuoteFault' } }]);
+    expect(get.oneWay).toBe(false);
+    expect(Object.entries(set.operations).find(([k]) => k.endsWith('#Ping'))![1].oneWay).toBe(true);
+  });
+
+  it('SM-2 output soap:body parts="" is an empty Body, and an output SwA mime:content part is not in the Body', async () => {
+    const at = (text: string) => buildWsdlImport([{ id: 'f0', name: 'q.wsdl', content: text }], 'f0').then((p) => Object.entries(p.validation.operations).find(([k]) => k.endsWith('#GetQuote'))![1]);
+    const OUT = '<wsdl:output><soap:body use="literal"/></wsdl:output>';
+    expect(wsdl()).toContain(OUT);
+    expect((await at(wsdl().replace(OUT, '<wsdl:output><soap:body use="literal" parts=""/></wsdl:output>'))).outputBodyParts).toBe(0);
+    const swa = wsdl().replace('<wsdl:part name="parameters" element="q:GetQuoteResponse"/>', '<wsdl:part name="parameters" element="q:GetQuoteResponse"/><wsdl:part name="file" type="xs:base64Binary"/>')
+      .replace(OUT, '<wsdl:output><mime:multipartRelated xmlns:mime="http://schemas.xmlsoap.org/wsdl/mime/"><mime:part><soap:body use="literal"/></mime:part><mime:part><mime:content part="file" type="application/octet-stream"/></mime:part></mime:multipartRelated></wsdl:output>');
+    const op = await at(swa);
+    expect(op.outputBodyParts).toBe(1);
+    expect(op.outputElement).toEqual({ ns: 'urn:q', local: 'GetQuoteResponse' });
+  });
+
+  it('SM-1 sample responses: typed required attributes (groups, base types, xml:lang), minOccurs 2, fixed, patterns, binary/list lengths, date facets, simpleContent chains, required lax xs:any', async () => {
+    const types = `<xs:import namespace="http://www.w3.org/XML/1998/namespace"/>
+      <xs:attributeGroup name="AG"><xs:attribute name="ver" type="xs:int" use="required"/></xs:attributeGroup>
+      <xs:complexType name="Base"><xs:sequence><xs:element name="a" type="xs:string"/></xs:sequence><xs:attribute name="baseId" type="xs:boolean" use="required"/></xs:complexType>
+      <xs:simpleType name="Zip"><xs:restriction base="xs:string"><xs:pattern value="[0-9]{5}"/></xs:restriction></xs:simpleType>
+      <xs:simpleType name="Guid"><xs:restriction base="xs:string"><xs:pattern value="[\\da-fA-F]{8}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{12}"/></xs:restriction></xs:simpleType>
+      <xs:simpleType name="H"><xs:restriction base="xs:hexBinary"><xs:length value="4"/></xs:restriction></xs:simpleType>
+      <xs:simpleType name="L"><xs:restriction><xs:simpleType><xs:list itemType="xs:int"/></xs:simpleType><xs:minLength value="2"/></xs:restriction></xs:simpleType>
+      <xs:simpleType name="D"><xs:restriction base="xs:date"><xs:minInclusive value="2030-01-01"/></xs:restriction></xs:simpleType>
+      <xs:complexType name="Amount"><xs:simpleContent><xs:extension base="xs:decimal"/></xs:simpleContent></xs:complexType>
+      <xs:complexType name="Money"><xs:simpleContent><xs:extension base="q:Amount"/></xs:simpleContent></xs:complexType>
+      <xs:element name="GetQuoteResponse"><xs:complexType><xs:complexContent><xs:extension base="q:Base"><xs:sequence>
+        <xs:element name="two" type="xs:int" minOccurs="2" maxOccurs="5"/><xs:element name="v" type="xs:string" fixed="1.0"/>
+        <xs:element name="zip" type="q:Zip"/><xs:element name="id" type="q:Guid"/><xs:element name="h" type="q:H"/><xs:element name="l" type="q:L"/>
+        <xs:element name="d" type="q:D"/><xs:element name="m" type="q:Money"/><xs:any namespace="##other" processContents="lax"/>
+      </xs:sequence><xs:attributeGroup ref="q:AG"/><xs:attribute name="at" type="xs:date" use="required"/><xs:attribute ref="xml:lang" use="required"/></xs:extension></xs:complexContent></xs:complexType></xs:element>`;
+    const text = wsdl().replace(/<xs:element name="GetQuoteResponse">[\s\S]*?<\/xs:complexType><\/xs:element>/, types);
+    expect(text).toContain('name="AG"');
+    const plan = await buildWsdlImport([{ id: 'f0', name: 'q.wsdl', content: text }], 'f0');
+    const body = plan.sample(Object.keys(plan.validation.operations).find((k) => k.endsWith('#GetQuote'))!, 'output')!.body;
+    expect(body).toMatch(/ ver="0"/);
+    expect(body).toMatch(/ baseId="false"/);
+    expect(body).toMatch(/ at="2026-01-01"/);
+    expect(body).toMatch(/ xml:lang="en"/);
+    expect(body.match(/:two>0</g)?.length).toBe(2);
+    expect(body).toMatch(/:v>1\.0</);
+    expect(body).toMatch(/:zip>00000</);
+    expect(body).toMatch(/:id>00000000-0000-0000-0000-000000000000</);
+    expect(body).toMatch(/:h>00000000</);
+    expect(body).toMatch(/:l>0 0</);
+    expect(body).toMatch(/:d>2030-01-01</);
+    expect(body).toMatch(/:m>0\.00</);
+    expect(body).toContain('anyElement');
+  });
+
+  it('builds an output sample with type-valid values, and SOAP 1.1 / 1.2 faults with status 500', async () => {
+    const plan = await buildWsdlImport([{ id: 'f0', name: 'q.wsdl', content: wsdl() }], 'f0');
+    const key = Object.keys(plan.validation.operations).find((k) => k.endsWith('#GetQuote'))!;
+    const out = plan.sample(key, 'output')!;
+    expect(out.status).toBe(200);
+    expect(out.body).toContain('GetQuoteResponse');
+    expect(out.body).not.toContain('?');
+    expect(out.body).toMatch(/<(\w+):price>-?\d+(\.\d+)?<\/\1:price>/);
+    expect(out.body).toMatch(/<\w+:when>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/);
+    expect(out.body).toMatch(/<(\w+):currency>USD<\/\1:currency>/);
+    const fault = plan.sample(key, 'fault:QuoteFault')!;
+    expect(fault.status).toBe(500);
+    expect(fault.body).toContain('<faultcode>soapenv:Server</faultcode>');
+    expect(fault.body).toMatch(/<detail>[\s\S]*QuoteFault[\s\S]*<\/detail>/);
+    expect(plan.sample(Object.keys(plan.validation.operations).find((k) => k.endsWith('#Ping'))!, 'output')).toBeNull();
+    const p12 = await buildWsdlImport([{ id: 'f0', name: 'q.wsdl', content: wsdl(true) }], 'f0');
+    const f12 = p12.sample(Object.keys(p12.validation.operations).find((k) => k.endsWith('#GetQuote'))!, 'fault')!;
+    expect(f12.body).toContain('http://www.w3.org/2003/05/soap-envelope');
+    expect(f12.body).toMatch(/<soapenv:Code>\s*<soapenv:Value>soapenv:Receiver<\/soapenv:Value>/);
   });
 });
 
@@ -1076,5 +1315,175 @@ describe('old workspaces.members JSON is upgraded at startup (SCALE-3d)', () => 
     await sq.close();
     await boot(file); // second production boot
     await expectUpgraded();
+  });
+});
+
+// WSDL-N3: the hand-written built-in schemas (wellKnownSchemas.ts) declare the same global components as the published
+// ones (soap-encoding, ws-addr ...), and compile alone and all together.
+describe('Built-in well-known WSDL schemas', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { DOMParser } = require('@xmldom/xmldom');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { validateXML } = require('../../../client/node_modules/xmllint-wasm/index-node.js');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { WELL_KNOWN_SCHEMAS } = require('../utils/wellKnownSchemas');
+  const XS = 'http://www.w3.org/2001/XMLSchema';
+  const ENC_TYPES = ['duration', 'dateTime', 'time', 'date', 'gYearMonth', 'gYear', 'gMonthDay', 'gDay', 'gMonth', 'boolean', 'base64Binary', 'hexBinary',
+    'float', 'double', 'anyURI', 'QName', 'NOTATION', 'string', 'normalizedString', 'token', 'language', 'Name', 'NMTOKEN', 'NCName', 'NMTOKENS', 'ID', 'IDREF',
+    'ENTITY', 'IDREFS', 'ENTITIES', 'decimal', 'integer', 'nonPositiveInteger', 'negativeInteger', 'long', 'int', 'short', 'byte', 'nonNegativeInteger',
+    'unsignedLong', 'unsignedInt', 'unsignedShort', 'unsignedByte', 'positiveInteger'];
+  const PINNED: Record<string, string[]> = {
+    'wk-xsd': ['element:schema'],
+    'wk-soap-encoding': ['attribute:root', 'attributeGroup:commonAttributes', 'simpleType:arrayCoordinate', 'attribute:arrayType', 'attribute:offset', 'attributeGroup:arrayAttributes',
+      'attribute:position', 'attributeGroup:arrayMemberAttributes', 'group:Array', 'element:Array', 'complexType:Array', 'element:Struct', 'group:Struct', 'complexType:Struct',
+      'simpleType:base64', ...ENC_TYPES.flatMap((t) => [`element:${t}`, `complexType:${t}`]), 'element:anyType'],
+    'wk-xml': ['attribute:lang', 'attribute:space', 'attribute:base', 'attribute:id', 'attributeGroup:specialAttrs'],
+    'wk-xmlmime': ['attribute:contentType', 'attribute:expectedContentTypes', 'complexType:base64Binary', 'complexType:hexBinary'],
+    'wk-ws-addr': ['element:EndpointReference', 'complexType:EndpointReferenceType', 'element:ReferenceParameters', 'complexType:ReferenceParametersType', 'element:Metadata',
+      'complexType:MetadataType', 'element:MessageID', 'element:RelatesTo', 'complexType:RelatesToType', 'simpleType:RelationshipTypeOpenEnum', 'simpleType:RelationshipType',
+      'element:ReplyTo', 'element:From', 'element:FaultTo', 'element:To', 'element:Action', 'complexType:AttributedURIType', 'attribute:IsReferenceParameter',
+      'simpleType:FaultCodesOpenEnumType', 'simpleType:FaultCodesType', 'element:RetryAfter', 'complexType:AttributedUnsignedLongType', 'element:ProblemHeaderQName',
+      'complexType:AttributedQNameType', 'element:ProblemIRI', 'element:ProblemAction', 'complexType:ProblemActionType'],
+    'wk-wsu': ['attribute:Id', 'attributeGroup:commonAtts', 'complexType:AttributedDateTime', 'complexType:AttributedURI', 'complexType:TimestampType', 'element:Timestamp', 'element:Expires', 'element:Created'],
+    'wk-wsse': ['complexType:AttributedString', 'complexType:PasswordString', 'complexType:EncodedString', 'complexType:UsernameTokenType', 'complexType:BinarySecurityTokenType',
+      'complexType:KeyIdentifierType', 'simpleType:tUsage', 'attribute:Usage', 'complexType:ReferenceType', 'complexType:EmbeddedType', 'complexType:SecurityTokenReferenceType',
+      'complexType:SecurityHeaderType', 'complexType:TransformationParametersType', 'element:UsernameToken', 'element:BinarySecurityToken', 'element:Reference', 'element:Embedded',
+      'element:KeyIdentifier', 'element:SecurityTokenReference', 'element:Security', 'element:TransformationParameters', 'element:Password', 'element:Nonce'],
+    'wk-xmldsig': ['simpleType:CryptoBinary', 'element:Signature', 'complexType:SignatureType', 'element:SignatureValue', 'complexType:SignatureValueType', 'element:SignedInfo',
+      'complexType:SignedInfoType', 'element:CanonicalizationMethod', 'complexType:CanonicalizationMethodType', 'element:SignatureMethod', 'complexType:SignatureMethodType',
+      'simpleType:HMACOutputLengthType', 'element:Reference', 'complexType:ReferenceType', 'element:Transforms', 'complexType:TransformsType', 'element:Transform',
+      'complexType:TransformType', 'element:DigestMethod', 'complexType:DigestMethodType', 'element:DigestValue', 'simpleType:DigestValueType', 'element:KeyInfo',
+      'complexType:KeyInfoType', 'element:KeyName', 'element:MgmtData', 'element:KeyValue', 'complexType:KeyValueType', 'element:RetrievalMethod', 'complexType:RetrievalMethodType',
+      'element:X509Data', 'complexType:X509DataType', 'complexType:X509IssuerSerialType', 'element:PGPData', 'complexType:PGPDataType', 'element:SPKIData', 'complexType:SPKIDataType',
+      'element:Object', 'complexType:ObjectType', 'element:Manifest', 'complexType:ManifestType', 'element:SignatureProperties', 'complexType:SignaturePropertiesType',
+      'element:SignatureProperty', 'complexType:SignaturePropertyType', 'element:DSAKeyValue', 'complexType:DSAKeyValueType', 'element:RSAKeyValue', 'complexType:RSAKeyValueType'],
+  };
+  // every built-in under its file name, imports of another built-in's URL pointed at that file
+  const files = WELL_KNOWN_SCHEMAS.map((s: any) => ({ fileName: s.name, contents: WELL_KNOWN_SCHEMAS.reduce((t: string, o: any) => o.urls.reduce((u: string, url: string) => u.split(`schemaLocation="${url}"`).join(`schemaLocation="${o.name}"`), t), s.content) }));
+  const compile = async (root: string) => validateXML({ xml: [{ fileName: 'x.xml', contents: '<x/>' }], schema: [{ fileName: 'root.xsd', contents: root }], preload: files })
+    .then((r: any) => r.errors.map((e: any) => e.rawMessage).filter((m: string) => !/No matching global declaration/.test(m)))
+    .catch((e: Error) => [e.message]);
+  const rootOf = (list: any[]) => `<xs:schema xmlns:xs="${XS}">${list.map((s) => `<xs:import namespace="${s.ns}" schemaLocation="${s.name}"/>`).join('')}</xs:schema>`;
+
+  it('declares the global components of the published schemas, no more and no fewer', () => {
+    expect(WELL_KNOWN_SCHEMAS.map((s: any) => s.id).sort()).toEqual(Object.keys(PINNED).sort());
+    for (const s of WELL_KNOWN_SCHEMAS) {
+      const root = new DOMParser().parseFromString(s.content, 'text/xml').documentElement;
+      const names: string[] = [];
+      for (let n = root.firstChild; n; n = n.nextSibling) if (n.nodeType === 1 && n.localName !== 'import') names.push(`${n.localName}:${n.getAttribute('name')}`);
+      expect(`${s.id}: ${names.sort().join(' ')}`).toBe(`${s.id}: ${[...PINNED[s.id]].sort().join(' ')}`);
+    }
+  });
+
+  it('compile alone and all together', async () => {
+    for (const s of WELL_KNOWN_SCHEMAS) expect(await compile(rootOf([s]))).toEqual([]);
+    expect(await compile(rootOf(WELL_KNOWN_SCHEMAS))).toEqual([]);
+  }, 60000);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WSDL-REFRESH helpers: edited detection, Keep existing values, Keep my headers
+// ─────────────────────────────────────────────────────────────────────────────
+describe('WSDL refresh helpers', () => {
+  const ENV = 'http://schemas.xmlsoap.org/soap/envelope/';
+  const sample = (inner: string, wrapper = 'GetQuote') => `<soapenv:Envelope xmlns:soapenv="${ENV}">\n  <soapenv:Header/>\n  <soapenv:Body>\n    <q:${wrapper} xmlns:q="urn:q">\n${inner}\n    </q:${wrapper}>\n  </soapenv:Body>\n</soapenv:Envelope>`;
+  const req = (raw: string, headers = [{ key: 'SOAPAction', value: '"a"', enabled: true }]) => ({ method: 'POST', url: 'http://x.test/q', headers, body: { mode: 'raw', raw } });
+
+  it('the generated hash ignores reformatting, not values, URL or any header (disabled, empty key, trailing spaces)', () => {
+    const base = generatedHash(req(sample('      <q:symbol>?</q:symbol>')));
+    expect(generatedHash(req(sample('<q:symbol>?</q:symbol>').replace(/\n\s*/g, '\r\n')))).toBe(base);
+    // RF-3: a disabled header, a header without a key and a trailing space are the user's: the request is edited.
+    expect(generatedHash(req(sample('      <q:symbol>?</q:symbol>'), [{ key: 'SOAPAction', value: '"a"', enabled: true }, { key: 'X-Off', value: '1', enabled: false }]))).not.toBe(base);
+    expect(generatedHash(req(sample('      <q:symbol>?</q:symbol>'), [{ key: 'SOAPAction', value: '"a"', enabled: true }, { key: '', value: 'note', enabled: true }]))).not.toBe(base);
+    expect(generatedHash(req(sample('      <q:symbol>?</q:symbol>'), [{ key: 'SOAPAction', value: '"a" ', enabled: true }]))).not.toBe(base);
+    expect(generatedHash(req(sample('      <q:symbol>MSFT</q:symbol>')))).not.toBe(base);
+    expect(generatedHash({ ...req(sample('      <q:symbol>?</q:symbol>')), url: 'http://y.test/q' })).not.toBe(base);
+    expect(generatedHash(req(sample('      <q:symbol>?</q:symbol>'), [{ key: 'SOAPAction', value: '"b"', enabled: true }]))).not.toBe(base);
+  });
+
+  it('Keep existing values copies values into elements that still exist (a renamed wrapper too), drops the rest', () => {
+    const old = sample('      <q:symbol>MSFT</q:symbol>\n      <q:exchange>NASDAQ</q:exchange>\n      <q:note>?</q:note>');
+    const fresh = sample('      <q:symbol>?<!--string--></q:symbol>\n      <!--Optional:-->\n      <q:currency>?</q:currency>\n      <q:note>n/a</q:note>', 'GetQuoteRequest');
+    const out = keepValues(old, fresh);
+    expect(out).toContain('<q:symbol>MSFT</q:symbol>');
+    expect(out).not.toContain('NASDAQ');
+    expect(out).toContain('<q:currency>?</q:currency>');
+    expect(out).toContain('<q:note>n/a</q:note>'); // "?" is not a value
+    expect(out).toContain('<!--Optional:-->');
+    expect(out).toContain('q:GetQuoteRequest');
+    expect(keepValues('<not xml', fresh)).toBe(fresh);
+    expect(keepValues(`<!DOCTYPE x [<!ENTITY e "MSFT">]>${old}`, fresh)).toBe(fresh);
+  });
+
+  it('Keep my headers updates SOAPAction / Content-Type and keeps the others', () => {
+    const out = keepHeaders([{ key: 'soapaction', value: '"old"', enabled: false }, { key: 'X-Trace', value: '1', enabled: true }], [{ key: 'Content-Type', value: 'text/xml; charset=utf-8', enabled: true }, { key: 'SOAPAction', value: '"new"', enabled: true }]);
+    expect(out).toEqual([{ key: 'soapaction', value: '"new"', enabled: true }, { key: 'X-Trace', value: '1', enabled: true }, { key: 'Content-Type', value: 'text/xml; charset=utf-8', enabled: true }]);
+  });
+  // RF-4 / RF-5: Header blocks, repeated elements, a namespace bump, SOAP 1.1 -> 1.2, a body that cannot be read
+  it('Keep existing values keeps Header blocks and repeated elements, survives a namespace bump and SOAP 1.2, and says when it cannot', () => {
+    const old = sample('      <q:symbol>MSFT</q:symbol>\n      <q:item>a</q:item>\n      <q:item>b</q:item>\n      <q:item>{{c}}</q:item>\n      <q:gone>x</q:gone>')
+      .replace('<soapenv:Header/>', '<soapenv:Header><wsse:Security xmlns:wsse="urn:wsse"><wsse:Password>{{pw}}</wsse:Password></wsse:Security></soapenv:Header>');
+    const fresh = sample('      <q:symbol>?</q:symbol>\n      <q:item>?</q:item>\n      <q:extra>?</q:extra>');
+    const out = keepValuesDetail(old, fresh);
+    expect(out.xml).toContain('<wsse:Password>{{pw}}</wsse:Password>');
+    expect(out.xml).toMatch(/<q:item>a<\/q:item>\s*<q:item>b<\/q:item>\s*<q:item>\{\{c\}\}<\/q:item>/);
+    expect(out.xml).toContain('<q:symbol>MSFT</q:symbol>');
+    expect(out.lost).toBe(false);
+    expect(out.dropped).toEqual(['gone']);
+    // targetNamespace bump: the elements are matched by local name.
+    const bumped = keepValues(old, fresh.replace(/urn:q/g, 'urn:q:v2'));
+    expect(bumped).toContain('>MSFT</q:symbol>');
+    // SOAP 1.1 -> 1.2: the envelope namespace does not count.
+    const v12 = keepValues(old, fresh.replace('http://schemas.xmlsoap.org/soap/envelope/', 'http://www.w3.org/2003/05/soap-envelope'));
+    expect(v12).toContain('>MSFT</q:symbol>');
+    expect(v12).toContain('http://www.w3.org/2003/05/soap-envelope');
+    // A body that is not well-formed (a {{variable}} in a tag): nothing kept, and it says so.
+    const bad = keepValuesDetail(old.replace('<q:symbol>', '<q:symbol {{attrs}}>'), fresh);
+    expect(bad).toMatchObject({ xml: fresh, lost: true });
+  });
+});
+
+// RF-1 / RF-2: refresh matches operations across a renamed port / service and overloads by their input
+describe('WSDL refresh matching', () => {
+  const XS = '<xs:schema targetNamespace="urn:t" elementFormDefault="qualified"><xs:element name="A"><xs:complexType><xs:sequence><xs:element name="a" type="xs:string"/></xs:sequence></xs:complexType></xs:element><xs:element name="B"><xs:complexType><xs:sequence><xs:element name="b" type="xs:string"/></xs:sequence></xs:complexType></xs:element></xs:schema>';
+  const W = (o: { svc?: string; port?: string; ops: [string, string][] }) => `<?xml version="1.0"?>
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:tns="urn:t" targetNamespace="urn:t">
+<wsdl:types>${XS}</wsdl:types>
+<wsdl:message name="InA"><wsdl:part name="p" element="tns:A"/></wsdl:message><wsdl:message name="InB"><wsdl:part name="p" element="tns:B"/></wsdl:message>
+<wsdl:portType name="PT">${o.ops.map(([n, x]) => `<wsdl:operation name="${n}"><wsdl:input name="${n}${x}" message="tns:In${x}"/></wsdl:operation>`).join('')}</wsdl:portType>
+<wsdl:binding name="Bd" type="tns:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>${o.ops.map(([n, x]) => `<wsdl:operation name="${n}"><soap:operation soapAction="urn:${n}${x}"/><wsdl:input name="${n}${x}"><soap:body use="literal"/></wsdl:input></wsdl:operation>`).join('')}</wsdl:binding>
+<wsdl:service name="${o.svc ?? 'S'}"><wsdl:port name="${o.port ?? 'BasicHttpBinding_IS'}" binding="tns:Bd"><soap:address location="http://h.test/s"/></wsdl:port></wsdl:service>
+</wsdl:definitions>`;
+  const imp = (text: string) => buildWsdlImport([{ id: 'f0', name: 's.wsdl', content: text }], 'f0');
+  const link = (plan: any, key: string, id: string) => {
+    const p = plannedByKey(plan).get(key)!;
+    const r = { _id: id, name: id, folderId: null, method: 'POST', url: p.url, headers: p.headers, body: { mode: 'raw', raw: p.body } };
+    return { ...r, settings: { schema: { id: 'sch', operation: key, generated: generatedMark(plannedAsRequest(p)) } } };
+  };
+  const run = (o: any, n: any, reqs: any[]) => {
+    const d = diffSchemas(o.validation, n.validation, plannedByKey(o), plannedByKey(n));
+    return { d, r: reviewRequests(reqs, 'sch', o.validation, n.validation, d, plannedByKey(o)) };
+  };
+
+  it('RF-1 a renamed port or service is not removed + added: the requests follow it', async () => {
+    const o = await imp(W({ ops: [['Get', 'A'], ['Put', 'B']] }));
+    for (const renamed of [W({ port: 'BasicHttpsBinding_IS', ops: [['Get', 'A'], ['Put', 'B']] }), W({ svc: 'S2', ops: [['Get', 'A'], ['Put', 'B']] })]) {
+      const n = await imp(renamed);
+      const { d, r } = run(o, n, [link(o, 'S/BasicHttpBinding_IS#Get', 'r1')]);
+      expect(d.operations.map((x) => x.status).sort()).toEqual(['same', 'same']);
+      expect(r[0]).toMatchObject({ status: 'same', newKey: Object.keys(n.validation.operations).find((k) => k.endsWith('#Get')) });
+    }
+  });
+
+  it('RF-2 overloads are matched by their input element, not their position', async () => {
+    const o = await imp(W({ ops: [['Get', 'A'], ['Get', 'B']] }));
+    const reqs = [link(o, 'S/BasicHttpBinding_IS#Get', 'rA'), link(o, 'S/BasicHttpBinding_IS#Get~2', 'rB')];
+    const inputOf = (plan: any, key: string | null) => key && plan.validation.operations[key].inputElement.local;
+    const swapped = await imp(W({ ops: [['Get', 'B'], ['Get', 'A']] }));
+    const s = run(o, swapped, reqs);
+    expect(s.r.map((x) => [x.id, x.status, inputOf(swapped, x.newKey)])).toEqual([['rA', 'same', 'A'], ['rB', 'same', 'B']]);
+    const onlyB = await imp(W({ ops: [['Get', 'B']] }));
+    const b = run(o, onlyB, reqs);
+    expect(b.r.map((x) => [x.id, x.status, inputOf(onlyB, x.newKey)])).toEqual([['rA', 'removed', null], ['rB', 'same', 'B']]);
   });
 });

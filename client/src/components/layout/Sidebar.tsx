@@ -28,6 +28,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
     return () => { window.removeEventListener('open-workspace-members', f); window.removeEventListener('reqspace:open-environments', openEnvs); };
   }, []);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [importTab, setImportTab] = useState<'wsdl' | undefined>();
   const [creatingWs, setCreatingWs] = useState(false);
   const [joiningByLink, setJoiningByLink] = useState(false);
   const [activeTab, setActiveTab] = useState<'collections' | 'history' | 'environments'>('collections');
@@ -46,7 +47,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
 
   // The home launchpad's Import button.
   useEffect(() => {
-    const h = () => { if (canImportRef.current) setShowImportModal(true); };
+    const h = (e: Event) => { if (canImportRef.current) { setImportTab((e as CustomEvent).detail?.tab); setShowImportModal(true); } };
     window.addEventListener('open-import', h);
     return () => window.removeEventListener('open-import', h);
   }, []);
@@ -204,7 +205,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
 
       {joiningByLink && <JoinWithLinkModal onClose={() => setJoiningByLink(false)} />}
       {showWorkspaceModal && <WorkspaceSettingsModal initialTab={wsModalTab} onClose={() => setShowWorkspaceModal(false)} />}
-      {showImportModal && <ImportModal initialFiles={droppedFiles} onClose={() => { setShowImportModal(false); setDroppedFiles(undefined); }} />}
+      {showImportModal && <ImportModal initialFiles={droppedFiles} initialTab={importTab} onClose={() => { setShowImportModal(false); setDroppedFiles(undefined); setImportTab(undefined); }} />}
     </nav>
   );
 }

@@ -14,6 +14,7 @@ export const ACTION_TEXT: Record<string, string> = {
   'collection.rename': 'renamed collection',
   'collection.import': 'imported collection',
   'collection.fork': 'forked collection',
+  'collection.fork_detach': 'detached a fork from its source',
   'folder.create': 'created folder',
   'folder.delete': 'deleted folder',
   'folder.update': 'edited folder',

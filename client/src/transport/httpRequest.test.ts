@@ -51,6 +51,18 @@ describe('response size cap (maxBytes)', () => {
     expect(r.oversized).toBeUndefined();
   });
 
+  it('decodes a UTF-16 body by its BOM (LE and BE), e.g. a WSDL saved as Unicode', async () => {
+    const text = '<?xml version="1.0" encoding="UTF-16"?><x>Grün</x>';
+    const le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]);
+    const be = Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(Buffer.from(text, 'utf16le')).swap16()]);
+    for (const body of [le, be]) {
+      const { srv, url } = await serve((res) => { res.setHeader('content-type', 'text/xml'); res.end(body); });
+      const r = await sendRequest({ url }, {});
+      srv.close();
+      expect(r.body).toBe(text);
+    }
+  });
+
   it('stops buffering past the cap and leaves the rest of the stream readable', async () => {
     const { srv, url } = await serve(async (res) => {
       for (let i = 0; i < 3; i++) { res.write(Buffer.alloc(600, 'a')); await new Promise((r) => setTimeout(r, 50)); } // separate TCP chunks

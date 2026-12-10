@@ -1,8 +1,9 @@
-import { test, expect } from '../fixtures';
-import { type Page } from '@playwright/test';
+import { test, expect, API_URL, registerApi } from '../fixtures';
+import { type Page, request as pwRequest, type APIRequestContext } from '@playwright/test';
 import http from 'http';
 import { type AddressInfo } from 'net';
 import { registerUser } from '../helpers';
+import { mockServer, scene } from '../scene';
 
 test.describe('URL, headers and body of a sent request', () => {
   interface Seen { method: string; url: string; headers: Record<string, string | string[] | undefined>; body: string }
@@ -229,4 +230,246 @@ test.describe('URL, headers and body of a sent request', () => {
     await expect(page.getByTestId('response-status')).toContainText('200');
   });
 
+});
+
+test.describe("request-body-wire", () => {
+// Bug: a raw body whose language is JSON (the editor's default, shown as "json")
+// was sent with no Content-Type header, so fetch() defaulted it to text/plain.
+// The language dropdown only sets the header when it is changed explicitly.
+test('a raw JSON body is sent with Content-Type application/json by default', async ({ page }) => {
+  await registerUser(page, 'rawjson');
+  await page.getByTestId('new-tab-btn').click();
+
+  await page.getByTestId('method-select').selectOption('POST');
+  await page.getByTestId('request-url-input').fill('http://localhost:12345/echo');
+  await page.getByTestId('req-tab-body').click();
+  await page.getByTestId('body-mode-raw').click();
+  await page.getByTestId('monaco-editor-container').locator('.monaco-editor').first().click();
+  await page.keyboard.type('{"test": "data"}');
+
+  await page.route('**/echo', (route) => route.fulfill({ status: 200, body: 'ok' }));
+  const sent = page.waitForRequest((r) => r.url().includes('/echo'));
+  await page.getByTestId('request-send-btn').click();
+  expect((await sent).headers()['content-type']).toBe('application/json');
+});
+
+
+const formBody = (rows: unknown[]) => ({
+  method: 'POST',
+  headers: [{ key: 'Content-Type', value: 'application/json', enabled: true }],
+  body: { mode: 'form-data', formData: rows },
+});
+
+// QA-50: a manual Content-Type header overrode the form-data mode, and empty form-data sent a boundary-only body.
+test('QA-50: form-data is sent as multipart even with a manual Content-Type header', async ({ page }) => {
+  const seen = await mockServer(page);
+  await scene(page, formBody([{ key: 'a', value: '1', enabled: true, type: 'text' }]));
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200');
+  expect(seen.at(-1)!.headers['content-type']).toMatch(/^multipart\/form-data; boundary=/);
+});
+
+test('QA-50: form-data with no rows sends no body', async ({ page }) => {
+  const seen = await mockServer(page);
+  await scene(page, formBody([]));
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200');
+  expect(seen.at(-1)!.body).toBeNull();
+});
+
+
+// QA-41: params saved on a request were not sent when the stored URL has no query string.
+test('QA-41: saved enabled params are sent when the URL has no query', async ({ page }) => {
+  const seen = await mockServer(page);
+  await scene(page, {
+    url: 'https://mock.test/params-only',
+    params: [{ key: 'p1', value: 'a', enabled: true }, { key: 'p2', value: 'b', enabled: true }, { key: 'off', value: 'x', enabled: false }],
+  });
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200');
+  expect(seen.at(-1)!.url).toBe('https://mock.test/params-only?p1=a&p2=b');
+});
+
+
+test.describe('Edge Cases', () => {
+  test('Strip JSON comments from request body', async ({ page }) => {
+    // Register and login
+    await registerUser(page, 'edge', 'Edge User');
+
+    // Mock the actual target — there is no server-side proxy relay, the
+    // browser transport does a direct fetch(url).
+    let requestBodyReceived: string | null = null;
+    await page.route('**/api', async (route) => {
+      requestBodyReceived = route.request().postData();
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true }),
+      });
+    });
+
+    // Create Request
+    await page.getByTestId('create-request-btn').click();
+    await page.getByTestId('method-select').selectOption('POST');
+    await page.getByTestId('request-url-input').fill('https://example.com/api');
+    
+    // Select Body tab
+    await page.getByTestId('req-tab-body').click();
+    await page.getByTestId('body-mode-raw').click();
+    
+    // Make sure JSON is selected
+    await page.getByTestId('body-raw-language-select').selectOption('json');
+
+    // Type JSON with comments in Monaco. Pasting (rather than typing
+    // character-by-character) avoids Monaco's auto-closing-bracket and
+    // auto-indent features mangling the text — typing a literal "{" or
+    // Enter triggers those and produces extra braces/indentation.
+    const jsonWithComments = `{
+      // This is a comment
+      "key": "value",
+      /* Block comment */
+      "number": 42
+    }`;
+    await page.getByTestId('monaco-editor-container').locator('.monaco-editor').first().click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.evaluate((text) => navigator.clipboard.writeText(text), jsonWithComments);
+    await page.keyboard.press('ControlOrMeta+V');
+
+    // Send request
+    await page.getByTestId('request-send-btn').click();
+
+    // Verify response arrives
+    await expect(page.getByTestId('response-body-viewer')).toContainText('success');
+
+    // Verify the stripped request body
+    expect(requestBodyReceived).not.toBeNull();
+    const parsedBody = JSON.parse(requestBodyReceived);
+    expect(parsedBody.key).toBe('value');
+    expect(parsedBody.number).toBe(42);
+    expect(requestBodyReceived).not.toContain('// This is a comment');
+    expect(requestBodyReceived).not.toContain('/* Block comment */');
+  });
+});
+});
+
+test.describe("request-api-validation", () => {
+test.describe('saving a request that was deleted', () => {
+  // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
+  test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
+
+  let seq = 0;
+  const uniq = (p: string) => `${p}_${Date.now()}_${seq++}_${Math.floor(Math.random() * 1e5)}`;
+  const ip = () => `10.${200 + (seq % 50)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
+
+  async function anon(): Promise<APIRequestContext> {
+    return pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
+  }
+
+  async function newUser(prefix: string) {
+    const email = `${uniq(prefix)}@example.com`;
+    const ctx = await anon();
+    const res = await registerApi(ctx, { name: 'QA User', email, password: 'password123' });
+    expect(res.status(), 'register').toBe(201);
+    const body = await res.json();
+    return { ctx, email, id: (body.user?.id ?? body.user?._id) as string };
+  }
+
+  async function newWorkspace(ctx: APIRequestContext, name = uniq('ws')) {
+    const res = await ctx.post('/api/workspaces', { data: { name } });
+    expect(res.ok(), 'create workspace').toBeTruthy();
+    const ws = await res.json();
+    return (ws.id ?? ws._id) as string;
+  }
+
+  test('[D6.3] saving a request that someone else deleted answers a clean 404', async () => {
+    const { ctx } = await newUser('d63');
+    const wsId = await newWorkspace(ctx);
+    const col = await (await ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
+    const colId = col.id ?? col._id;
+    const r = await (await ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'R', method: 'GET', url: 'http://x' } })).json();
+    const rid = r.id ?? r._id;
+    await ctx.delete(`/api/requests/${rid}`);
+    expect((await ctx.put(`/api/requests/${rid}`, { data: { name: 'again' } })).status()).toBe(404);
+  });
+});
+
+/**
+ * Q7.7: malformed ids (NUL byte) in the path used to reach the DB layer and be
+ * logged as internal 500s in Admin -> Errors. They must be rejected with a 4xx.
+ * The fperrors guard in fixtures.ts additionally fails the test if any 5xx
+ * group is recorded during it.
+ */
+test.describe('Q7.7 no internal 500s from malformed input', () => {
+  test('[Q7.7] NUL-byte ids on share/fork routes return 4xx, not 500', async () => {
+    const ctx = await pwRequest.newContext({
+      baseURL: API_URL,
+      extraHTTPHeaders: { 'X-Forwarded-For': `10.${240 + Math.floor(Math.random() * 10)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` },
+    });
+    const share = await ctx.get('/api/share/%00');
+    expect(share.status()).toBeGreaterThanOrEqual(400);
+    expect(share.status()).toBeLessThan(500);
+    const fork = await ctx.post('/api/collections/%00/fork', { data: { targetWorkspaceId: 'x' } });
+    expect(fork.status()).toBeGreaterThanOrEqual(400);
+    expect(fork.status()).toBeLessThan(500);
+  });
+});
+
+/**
+ * Embedded NUL characters inside JSON string values (ids in the body) used to
+ * reach raw SQL and surface as 500s (SQLITE_ERROR unrecognized token) on
+ * POST /collections/:id/fork and PUT /requests/:id. Every case below must be a 4xx.
+ */
+test.describe('Q7.7 fork / request update-delete never answer 5xx', () => {
+  test('[Q7.7] fork, PUT and DELETE request reject bad input with 4xx', async () => {
+    test.setTimeout(120000);
+    const idOf = (o: any) => (o.id ?? o._id) as string;
+    const ctx = await pwRequest.newContext({
+      baseURL: API_URL,
+      extraHTTPHeaders: { 'X-Forwarded-For': `10.${200 + Math.floor(Math.random() * 40)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` },
+    });
+    const email = `q77_${Date.now()}_${Math.floor(Math.random() * 1e5)}@example.com`;
+    expect((await registerApi(ctx, { name: 'Q77', email, password: 'password123' })).status()).toBe(201);
+    const personal = idOf((await (await ctx.get('/api/workspaces')).json()).find((w: any) => w.isPersonal));
+    const shared = idOf(await (await ctx.post('/api/workspaces', { data: { name: `q77sh${Date.now()}` } })).json());
+    const col = idOf(await (await ctx.post(`/api/workspaces/${shared}/collections`, { data: { name: 'c' } })).json());
+    const pcol = idOf(await (await ctx.post(`/api/workspaces/${personal}/collections`, { data: { name: 'pc' } })).json());
+    const req1 = idOf(await (await ctx.post(`/api/collections/${col}/requests`, { data: { name: 'r', method: 'GET', url: 'http://x' } })).json());
+
+    const NUL = String.fromCharCode(0);
+    const results: Array<[string, number]> = [];
+    const rec = async (label: string, p: Promise<{ status(): number }>) => { results.push([label, (await p).status()]); };
+    const fork = (b: any, id = col) => ctx.post(`/api/collections/${id}/fork`, { data: b });
+    const put = (id: string, b: any) => ctx.put(`/api/requests/${id}`, { data: b });
+
+    await rec('fork targetWorkspaceId NUL', fork({ targetWorkspaceId: NUL }));
+    await rec('fork copyEnvironmentId NUL', fork({ targetWorkspaceId: personal, copyEnvironmentId: NUL }));
+    await rec('fork name NUL', fork({ targetWorkspaceId: personal, name: `a${NUL}b` }));
+    await rec('fork empty body', fork({}));
+    await rec('fork wrong type', fork({ targetWorkspaceId: 5 }));
+    await rec('fork unknown workspace', fork({ targetWorkspaceId: 'nope' }));
+    await rec('fork unknown collection', fork({ targetWorkspaceId: personal }, 'nope'));
+    await rec('fork personal source', fork({ targetWorkspaceId: personal }, pcol));
+    await rec('put collectionId NUL', put(req1, { collectionId: NUL }));
+    await rec('put folderId NUL', put(req1, { folderId: NUL }));
+    await rec('put name NUL', put(req1, { name: `a${NUL}b` }));
+    await rec('put unknown collection', put(req1, { collectionId: 'nope' }));
+    await rec('put foreign-workspace collection', put(req1, { collectionId: pcol }));
+    await rec('put unknown folder', put(req1, { folderId: 'nope' }));
+    await rec('put unknown request', put('nope', { name: 'x' }));
+    await rec('put wrong type', put(req1, { params: 'x' }));
+    await rec('delete unknown request', ctx.delete('/api/requests/nope'));
+    await rec('delete NUL id', ctx.delete('/api/requests/a%00b'));
+    await rec('delete ok', ctx.delete(`/api/requests/${req1}`));
+    await rec('delete twice', ctx.delete(`/api/requests/${req1}`));
+
+    for (const [label, status] of results) {
+      expect(status, `${label} -> ${status}`).toBeLessThan(500);
+    }
+    // the NUL-bearing ones must be rejected outright
+    const byLabel = Object.fromEntries(results);
+    for (const l of ['fork targetWorkspaceId NUL', 'fork copyEnvironmentId NUL', 'put collectionId NUL', 'put folderId NUL']) {
+      expect(byLabel[l], l).toBe(400);
+    }
+  });
+});
 });

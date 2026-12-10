@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { cleanSettings } from './requestPayload';
+import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
+import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
+import { decodeResponseText } from '../transport/browser';
+import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml } from '../validation/soap';
 
 describe('cleanSettings', () => {
   it('saves connection passwords and tokens with the request', () => {
@@ -9,5 +13,544 @@ describe('cleanSettings', () => {
     }) as any;
     expect(out.connection.secrets).toEqual({ kafkaPassword: 'pw', wsToken: 'tok' });
     expect(out.connection.sioAuth).toBe('{"token":"a"}');
+  });
+});
+
+describe('cleanSettings keeps the WSDL link', () => {
+  it('saves settings.schema with the request', () => {
+    const out = cleanSettings({ settings: { schema: { id: 's1', operation: 'Port#Op' } } } as any) as any;
+    expect(out.schema).toEqual({ id: 's1', operation: 'Port#Op' });
+  });
+  it('saves the per-request response validation override', () => {
+    expect((cleanSettings({ settings: { validateResponse: true } } as any) as any).validateResponse).toBe(true);
+    expect('validateResponse' in cleanSettings({ settings: {} } as any)).toBe(false);
+  });
+});
+
+describe('SOAP response check (RESP-VALIDATE)', () => {
+  const op = { soapVersion: '1.1' as const, name: 'GetQuote', outputElement: { ns: 'urn:q', local: 'GetQuoteResponse' }, outputBodyParts: 1, faults: [{ name: 'QuoteFault', element: { ns: 'urn:q', local: 'QuoteFault' } }] };
+  const env = (inner: string, ns = 'http://schemas.xmlsoap.org/soap/envelope/') => `<s:Envelope xmlns:s="${ns}" xmlns:q="urn:q"><s:Body>${inner}</s:Body></s:Envelope>`;
+  it('finds the output payload and warns on a wrong Content-Type', () => {
+    const r = checkSoapResponse(env('<q:GetQuoteResponse/>'), op, 200, 'application/json');
+    expect(r.fatal).toBe(false);
+    expect(r.payload?.local).toBe('GetQuoteResponse');
+    expect(r.issues).toEqual([expect.objectContaining({ severity: 'warning', code: 'header' })]);
+  });
+  it('a SOAP 1.2 envelope for a 1.1 operation is an envelope error', () => {
+    const r = checkSoapResponse(env('<q:GetQuoteResponse/>', 'http://www.w3.org/2003/05/soap-envelope'), op, 200, 'text/xml');
+    expect(r.fatal).toBe(true);
+    expect(r.issues[0].code).toBe('envelope');
+  });
+  it('a wrong output element is an operation mismatch; two Body children are an error', () => {
+    expect(checkSoapResponse(env('<q:Other/>'), op, 200, 'text/xml').issues[0].code).toBe('operation-mismatch');
+    expect(checkSoapResponse(env('<q:GetQuoteResponse/><q:X/>'), op, 200, 'text/xml').issues[0].message).toMatch(/exactly one element/);
+  });
+  it('a Fault: declared detail is checked, structure is required, HTTP 200 is a warning', () => {
+    const ok = checkSoapResponse(env('<s:Fault><faultcode>s:Server</faultcode><faultstring>x</faultstring><detail><q:QuoteFault/></detail></s:Fault>'), op, 500, 'text/xml');
+    expect(ok.fault).toEqual({ name: 'QuoteFault' });
+    expect(ok.payload?.local).toBe('QuoteFault');
+    expect(ok.issues).toEqual([]);
+    const bad = checkSoapResponse(env('<s:Fault><faultstring>x</faultstring></s:Fault>'), op, 200, 'text/xml');
+    expect(bad.issues.map((i) => i.code)).toEqual(['fault', 'fault']);
+    expect(bad.issues[0].message).toMatch(/no faultcode/);
+    expect(bad.issues[1].severity).toBe('warning');
+    const und = checkSoapResponse(env('<s:Fault><faultcode>s:Server</faultcode><faultstring>x</faultstring><detail><q:Nope/></detail></s:Fault>'), op, 500, 'text/xml');
+    expect(und.issues[0]).toEqual(expect.objectContaining({ code: 'undeclared-fault', severity: 'warning' }));
+  });
+  it('RV-2 every child of detail is looked at: a declared fault after another element is found, further declared ones are checked too', () => {
+    const two = { ...op, faults: [...op.faults, { name: 'OtherFault', element: { ns: 'urn:q', local: 'OtherFault' } }] };
+    const r = checkSoapResponse(env('<s:Fault><faultcode>s:Server</faultcode><faultstring>x</faultstring><detail><x:Trace xmlns:x="urn:x"/><q:QuoteFault/><q:OtherFault/></detail></s:Fault>'), two, 500, 'text/xml');
+    expect(r.fault).toEqual({ name: 'QuoteFault' });
+    expect(r.payload?.local).toBe('QuoteFault');
+    expect(r.morePayloads?.map((p) => p.local)).toEqual(['OtherFault']);
+    expect(r.issues).toEqual([expect.objectContaining({ severity: 'info', code: 'undeclared-fault' })]);
+  });
+  it('RV-3 an rpc response wrapper with another name is a WS-I R2729 warning (literal) or a note (encoded), not an error', () => {
+    const rpc = { ...op, style: 'rpc' as const, outputElement: { ns: 'urn:q', local: 'GetQuoteResponse' } };
+    const lit = checkSoapResponse(env('<q:GetQuoteResult/>'), rpc, 200, 'text/xml');
+    expect(lit.issues).toEqual([expect.objectContaining({ severity: 'warning', code: 'operation-mismatch', message: expect.stringContaining('R2729') })]);
+    const enc = checkSoapResponse(env('<q:GetQuoteResult/>'), { ...rpc, outputUse: 'encoded' as const }, 200, 'text/xml');
+    expect(enc.issues.map((i) => i.severity)).toEqual(['info']);
+  });
+  it('RV-4 Fault structure: 1.1 faultcode qualified, order, duplicates, HTTP 500; 1.2 xml:lang, Code values, order, Sender 400', () => {
+    const f11 = (inner: string, status = 500) => checkSoapResponse(env(`<s:Fault>${inner}</s:Fault>`), op, status, 'text/xml').issues;
+    expect(f11('<faultstring>x</faultstring><faultcode>s:Server</faultcode>').map((i) => i.message).join()).toMatch(/order/);
+    expect(f11('<faultcode>s:Server</faultcode><faultstring>x</faultstring><faultstring>y</faultstring>').map((i) => i.message).join()).toMatch(/more than one faultstring/);
+    expect(f11('<faultcode>Server</faultcode><faultstring>x</faultstring>')).toEqual([expect.objectContaining({ severity: 'warning', message: expect.stringContaining('R1004') })]);
+    expect(f11('<faultcode>s:Server</faultcode><faultstring>x</faultstring>', 400)).toEqual([expect.objectContaining({ severity: 'warning', found: '400' })]);
+    const op12 = { ...op, soapVersion: '1.2' as const };
+    const E12 = 'http://www.w3.org/2003/05/soap-envelope';
+    const f12 = (inner: string, status: number) => checkSoapResponse(env(`<s:Fault>${inner}</s:Fault>`, E12), op12, status, 'application/soap+xml').issues;
+    const ok12 = '<s:Code><s:Value>s:Sender</s:Value></s:Code><s:Reason><s:Text xml:lang="en">x</s:Text></s:Reason>';
+    expect(f12(ok12, 400)).toEqual([]);
+    expect(f12(ok12, 500)).toEqual([expect.objectContaining({ severity: 'warning', expected: '400', found: '500' })]);
+    expect(f12(ok12.replace(' xml:lang="en"', ''), 400).map((i) => i.message).join()).toMatch(/xml:lang/);
+    expect(f12(ok12.replace('s:Sender', 's:Client'), 500).map((i) => i.message).join()).toMatch(/Sender, Receiver/);
+    expect(f12('<s:Reason><s:Text xml:lang="en">x</s:Text></s:Reason><s:Code><s:Value>s:Receiver</s:Value></s:Code>', 500).map((i) => i.message).join()).toMatch(/order/);
+  });
+  it('RV-5 / RV-7 one-way with HTTP 500 is not expected; an unknown output warns; a VersionMismatch is explained; no "without a SOAP Fault" next to a Fault', () => {
+    const one = { ...op, oneWay: true, outputElement: null };
+    expect(checkSoapResponse('', one, 500, '').issues[0]).toEqual(expect.objectContaining({ severity: 'warning', code: 'one-way' }));
+    expect(checkSoapResponse('', { ...op, outputElement: undefined, outputBodyParts: null }, 200, '').issues[0]).toEqual(expect.objectContaining({ severity: 'warning' }));
+    expect(checkSoapResponse('', { ...op, outputElement: null, outputBodyParts: 0 }, 200, '').issues).toEqual([]);
+    const vm = checkSoapResponse(env('<s:Fault><faultcode>s:VersionMismatch</faultcode><faultstring>x</faultstring></s:Fault>'), { ...op, soapVersion: '1.2' as const }, 500, 'text/xml');
+    expect(vm.issues.map((i) => i.message).join()).toMatch(/VersionMismatch.*SOAP 1\.2/);
+    const two = checkSoapResponse(env('<s:Fault><faultcode>s:Server</faultcode><faultstring>x</faultstring></s:Fault><q:X/>'), op, 500, 'text/xml');
+    expect(two.issues.map((i) => i.message).join()).not.toMatch(/without a SOAP Fault/);
+  });
+  it('RV-8 the Content-Type charset decides how a response is decoded', () => {
+    const latin1 = new Uint8Array([0x3c, 0x61, 0x3e, 0xe9, 0x3c, 0x2f, 0x61, 0x3e]); // <a>é</a> in ISO-8859-1
+    expect(decodeResponseText(latin1, 'text/xml; charset=ISO-8859-1')).toBe('<a>é</a>');
+    expect(decodeResponseText(new TextEncoder().encode('<a>é</a>'), 'text/xml')).toBe('<a>é</a>');
+    expect(decodeResponseText(new TextEncoder().encode('<a>é</a>'), 'text/xml; charset=no-such')).toBe('<a>é</a>');
+  });
+  it('one-way: an empty response is a note; an empty body for an output is an error; 500 without Fault is a note', () => {
+    expect(checkSoapResponse('', { ...op, oneWay: true, outputElement: null }, 202, '').issues[0]).toEqual(expect.objectContaining({ severity: 'info', code: 'one-way' }));
+    expect(checkSoapResponse('', op, 200, '').issues[0].severity).toBe('error');
+    expect(checkSoapResponse(env('<q:GetQuoteResponse/>'), op, 500, 'text/xml').issues[0]).toEqual(expect.objectContaining({ severity: 'info' }));
+  });
+});
+
+describe('Pretty view lines (prettyKeepsText)', () => {
+  it('is true when formatting only moved whitespace between tags', () => {
+    const raw = '<a xmlns="urn:x"><b>1</b><c d="2">t</c></a>';
+    expect(prettyKeepsText(raw, formatXml(raw))).toBe(true);
+  });
+  it('RV-1 an empty element stays one element in Pretty; blank content counts', () => {
+    const raw = '<a xmlns="urn:x"><b></b><c xsi:nil="true" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"></c><d>1</d></a>';
+    expect(formatXml(raw)).toContain('<b></b>');
+    expect(prettyKeepsText(raw, formatXml(raw))).toBe(true);
+    // A blank value inside a leaf element is text: Pretty must not be used when it changes.
+    expect(prettyKeepsText('<a><b> </b></a>', '<a>\n  <b>\n  </b>\n</a>')).toBe(false);
+  });
+  it('is false when formatting changed a text value (one spread over lines) or the XML does not parse', () => {
+    const raw = '<a><b>line one\n      line two</b></a>';
+    expect(formatXml(raw)).not.toBe(raw);
+    expect(prettyKeepsText(raw, formatXml(raw))).toBe(false);
+    expect(prettyKeepsText('<a>', '<a>')).toBe(false);
+  });
+});
+
+const XSD_A = '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:a"><xs:import namespace="urn:b" schemaLocation="types/b.xsd"/><xs:include schemaLocation="c.xsd"/></xs:schema>';
+const WSDL_A = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <wsdl:import namespace="urn:x" location="other.wsdl"/>
+  <wsdl:types><xs:schema targetNamespace="urn:t"><xs:import namespace="urn:a" schemaLocation="a.xsd"/><xs:import namespace="urn:ns-only"/></xs:schema></wsdl:types></wsdl:definitions>`;
+
+describe('WSDL bundle collection (pure parts)', () => {
+  it('N9: a relative import named like a built-in schema (xmldsig-core-schema.xsd) is neither missing nor listed, unless the user adds the file', async () => {
+    const main = '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:xs="http://www.w3.org/2001/XMLSchema"><wsdl:types><xs:schema><xs:import namespace="http://www.w3.org/2000/09/xmldsig#" schemaLocation="xsd/xmldsig-core-schema.xsd"/><xs:import namespace="urn:o" schemaLocation="other.xsd"/></xs:schema></wsdl:types></wsdl:definitions>';
+    expect(planWsdlBundle({ content: main }, []).rows.map((r) => r.location)).toEqual(['other.xsd']);
+    expect((await collectWsdlBundle({ text: main })).missing).toEqual(['other.xsd']);
+    const own = { name: 'xmldsig-core-schema.xsd', content: '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' };
+    expect(planWsdlBundle({ content: main }, [own]).rows.map((r) => r.location)).toEqual(['xsd/xmldsig-core-schema.xsd', 'other.xsd']);
+    expect((await collectWsdlBundle({ text: main, extras: [own] })).files.map((f) => f.name)).toContain('xmldsig-core-schema.xsd');
+  });
+
+  it('lists wsdl:import locations and xsd import/include schemaLocations, ignoring namespace-only imports', () => {
+    expect(listWsdlRefs(WSDL_A).sort()).toEqual(['a.xsd', 'other.wsdl']);
+    expect(listWsdlRefs(XSD_A).sort()).toEqual(['c.xsd', 'types/b.xsd']);
+  });
+
+  it('plans an upload: matches added files by file name, follows their imports, reports unused extras', () => {
+    const plan = planWsdlBundle({ content: WSDL_A }, [{ name: 'a.xsd', content: XSD_A }, { name: 'unrelated.xsd', content: '<x/>' }]);
+    expect(plan.rows).toEqual([
+      { location: 'other.wsdl' },
+      { location: 'a.xsd', extra: 'a.xsd' },
+      { location: 'types/b.xsd' },
+      { location: 'c.xsd' },
+    ]);
+    expect(plan.unused).toEqual(['unrelated.xsd']);
+  });
+
+  it('fetches relative imports of a URL import against the parent URL, de-duplicated and http(s) only', async () => {
+    const seen: string[] = [];
+    const docs: Record<string, string> = {
+      'https://h.test/svc/main.wsdl?wsdl': '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:xs="http://www.w3.org/2001/XMLSchema"><wsdl:types><xs:schema><xs:import schemaLocation="../t/a.xsd"/><xs:import schemaLocation="../t/b.xsd"/><xs:import schemaLocation="file:///etc/passwd"/></xs:schema></wsdl:types></wsdl:definitions>',
+      'https://h.test/t/a.xsd': '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:include schemaLocation="b.xsd"/></xs:schema>',
+      'https://h.test/t/b.xsd': '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>',
+    };
+    const out = await collectWsdlBundle({ url: 'https://h.test/svc/main.wsdl?wsdl', fetchText: async (u: string) => { seen.push(u); return docs[u]; } });
+    expect(seen).toEqual(['https://h.test/svc/main.wsdl?wsdl', 'https://h.test/t/a.xsd', 'https://h.test/t/b.xsd']);
+    expect(out.files.map((f) => f.name)).toEqual(['main.wsdl', 'a.xsd', 'b.xsd']);
+    expect(out.files.map((f) => f.id)).toEqual(['f0', 'f1', 'f2']);
+    expect(out.missing).toEqual(['file:///etc/passwd']);
+  });
+
+  it('decodes uploaded WSDL/XSD bytes: UTF-16 LE/BE by BOM, UTF-8 with or without BOM, Latin-1 by its declaration', () => {
+    const text = '<?xml version="1.0"?><x>Grün</x>';
+    const le = new Uint8Array([0xff, 0xfe, ...Array.from(text).flatMap((c) => [c.charCodeAt(0) & 0xff, c.charCodeAt(0) >> 8])]);
+    const be = new Uint8Array([0xfe, 0xff, ...Array.from(text).flatMap((c) => [c.charCodeAt(0) >> 8, c.charCodeAt(0) & 0xff])]);
+    expect(decodeXmlBytes(le)).toBe(text);
+    expect(decodeXmlBytes(be.buffer)).toBe(text);
+    expect(decodeXmlBytes(new TextEncoder().encode(text))).toBe(text);
+    expect(decodeXmlBytes(new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(text)])).replace(/^﻿/, '')).toBe(text);
+    const latin = '<?xml version="1.0" encoding="ISO-8859-1"?><x>Grün</x>';
+    expect(decodeXmlBytes(new Uint8Array(Array.from(latin).map((c) => c.charCodeAt(0))))).toBe(latin);
+  });
+
+  it('a bundle of exactly 50 files and exactly 4 MB is accepted', async () => {
+    const many = (n: number) => '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:xs="http://www.w3.org/2001/XMLSchema"><wsdl:types><xs:schema>' + Array.from({ length: n }, (_, i) => `<xs:import schemaLocation="f${i}.xsd"/>`).join('') + '</xs:schema></wsdl:types></wsdl:definitions>';
+    const xsdDoc = '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>';
+    const out = await collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText: async (u) => (u.endsWith('main.wsdl') ? many(49) : xsdDoc) });
+    expect(out.files).toHaveLength(50);
+    const main = many(1);
+    const pad = 4 * 1024 * 1024 - main.length - xsdDoc.length;
+    const big = await collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText: async (u) => (u.endsWith('main.wsdl') ? main + ' '.repeat(pad) : xsdDoc) });
+    expect(big.files).toHaveLength(2);
+    await expect(collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText: async (u) => (u.endsWith('main.wsdl') ? main + ' '.repeat(pad + 1) : xsdDoc) })).rejects.toThrow(/4 MB/);
+  });
+
+  it('follows a 3-level chain by URL: same names in other folders, query strings, a cycle and a diamond are fetched once each', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const docs: Record<string, string> = {
+      'https://h.test/svc?wsdl': `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" ${X}><wsdl:types><xs:schema><xs:import schemaLocation="svc?xsd=1"/><xs:import schemaLocation="v2/types.xsd"/></xs:schema></wsdl:types></wsdl:definitions>`,
+      'https://h.test/svc?xsd=1': `<xs:schema ${X}><xs:import schemaLocation="v1/types.xsd"/><xs:import schemaLocation="https://h.test/svc?xsd=1#self"/></xs:schema>`,
+      'https://h.test/v1/types.xsd': `<xs:schema ${X}><xs:import schemaLocation="../v2/types.xsd"/><xs:include schemaLocation="./inc/../types.xsd"/></xs:schema>`,
+      'https://h.test/v2/types.xsd': `<xs:schema ${X}><xs:import schemaLocation="../svc?xsd=1"/></xs:schema>`,
+    };
+    const seen: string[] = [];
+    const out = await collectWsdlBundle({ url: 'https://h.test/svc?wsdl', fetchText: async (u) => { seen.push(u); return docs[u]; } });
+    expect(seen).toEqual(['https://h.test/svc?wsdl', 'https://h.test/svc?xsd=1', 'https://h.test/v2/types.xsd', 'https://h.test/v1/types.xsd']);
+    expect(out.files.map((f) => f.name)).toEqual(['svc', 'svc', 'types.xsd', 'types.xsd']);
+    expect(out.missing).toEqual([]);
+  });
+
+  // WSDL-BYTES: the 4 MB cap counted characters, so 1.5 M CJK characters (4.5 MB as UTF-8) passed the client and hit
+  // the server's 5 MB body limit (413) once JSON-encoded.
+  it('counts the 4 MB cap in UTF-8 bytes, not characters', async () => {
+    const doc = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:annotation><xs:documentation>${'中'.repeat(1_500_000)}</xs:documentation></xs:annotation></xs:schema>`;
+    await expect(collectWsdlBundle({ url: 'https://h.test/big.wsdl', fetchText: async () => doc })).rejects.toThrow(/4 MB/);
+  });
+
+  it('refuses a bundle over 50 files or 4 MB', async () => {
+    const many = (n: number) => '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:xs="http://www.w3.org/2001/XMLSchema"><wsdl:types><xs:schema>' + Array.from({ length: n }, (_, i) => `<xs:import schemaLocation="f${i}.xsd"/>`).join('') + '</xs:schema></wsdl:types></wsdl:definitions>';
+    const fetchText = async (u: string) => (u.endsWith('main.wsdl') ? many(60) : '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>');
+    await expect(collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText })).rejects.toThrow(/50 files/);
+    await expect(collectWsdlBundle({ url: 'https://h.test/big.wsdl', fetchText: async () => 'x'.repeat(4 * 1024 * 1024 + 1) })).rejects.toThrow(/4 MB/);
+  });
+
+  it('matches Windows-style locations (..\\xsd\\a.xsd, C:\\wsdl\\b.xsd) to added files by name (m8)', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const main = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" ${X}><wsdl:types><xs:schema><xs:import schemaLocation="..\\xsd\\a.xsd"/><xs:import schemaLocation="C:\\wsdl\\b.xsd"/></xs:schema></wsdl:types></wsdl:definitions>`;
+    const extras = [{ name: 'a.xsd', content: `<xs:schema ${X}/>` }, { name: 'b.xsd', content: `<xs:schema ${X}/>` }];
+    expect(planWsdlBundle({ content: main }, extras).rows.map((r) => r.extra)).toEqual(['a.xsd', 'b.xsd']);
+    const out = await collectWsdlBundle({ text: main, extras });
+    expect(out.missing).toEqual([]);
+    expect(out.files.map((f) => f.name)).toEqual(['service.wsdl', 'a.xsd', 'b.xsd']);
+  });
+
+  // WSDL-m9: a pasted or uploaded WSDL made the app GET every absolute import it named, without asking.
+  it('a pasted / uploaded WSDL fetches absolute imports only when allowed; they are listed for the user (m9)', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const main = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" ${X}><wsdl:types><xs:schema><xs:import schemaLocation="http://10.0.0.5/admin.xsd"/><xs:import schemaLocation="http://www.w3.org/2001/xml.xsd"/></xs:schema></wsdl:types></wsdl:definitions>`;
+    expect(planWsdlBundle({ content: main }, []).remote).toEqual(['http://10.0.0.5/admin.xsd']);
+    const seen: string[] = [];
+    const fetchText = async (u: string) => { seen.push(u); return `<xs:schema ${X}/>`; };
+    const held = await collectWsdlBundle({ text: main, fetchText });
+    expect(seen).toEqual([]);
+    expect(held.remote).toEqual(['http://10.0.0.5/admin.xsd']);
+    const allowed = await collectWsdlBundle({ text: main, fetchText, allowHosts: ['10.0.0.5'] });
+    expect(seen).toEqual(['http://10.0.0.5/admin.xsd']);
+    expect(allowed.files.map((f) => f.url)).toEqual([undefined, 'http://10.0.0.5/admin.xsd']);
+  });
+
+  // WSDL-N13: allowing the hosts the user saw let a fetched file reach any further host; a URL import reached any host.
+  it('N13: only the hosts the user allowed are fetched (plus the WSDL URL host); new hosts found on the way are returned in remote', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const xsd = (imp: string) => `<xs:schema ${X}>${imp ? `<xs:import schemaLocation="${imp}"/>` : ''}</xs:schema>`;
+    const docs: Record<string, string> = {
+      'https://h.test/main.wsdl': `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" ${X}><wsdl:types>${xsd('a.xsd').replace('</xs:schema>', '<xs:import schemaLocation="https://a.test/a.xsd"/></xs:schema>')}</wsdl:types></wsdl:definitions>`,
+      'https://h.test/a.xsd': xsd(''),
+      'https://a.test/a.xsd': xsd('http://127.0.0.1:8080/b.xsd'),
+      'http://127.0.0.1:8080/b.xsd': xsd(''),
+    };
+    const seen: string[] = [];
+    const fetchText = async (u: string) => { seen.push(u); return docs[u]; };
+    const url = await collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText });
+    expect(seen).toEqual(['https://h.test/main.wsdl', 'https://h.test/a.xsd']);
+    expect(url.remote).toEqual(['https://a.test/a.xsd']);
+    seen.length = 0;
+    const more = await collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText, allowHosts: ['a.test'] });
+    expect(seen).not.toContain('http://127.0.0.1:8080/b.xsd');
+    expect(more.remote).toEqual(['http://127.0.0.1:8080/b.xsd']);
+    const pasted = await collectWsdlBundle({ text: docs['https://h.test/main.wsdl'].replace('a.xsd"/><xs:import', 'x"/><xs:import'), extras: [{ name: 'x', content: xsd('') }], fetchText, allowHosts: ['a.test'] });
+    expect(pasted.remote).toEqual(['http://127.0.0.1:8080/b.xsd']);
+  });
+
+  // WSDL-M5: one unreachable import (often a W3C/OASIS schema from an intranet) failed the whole URL import.
+  it('skips well-known schema URLs (the server has copies) and keeps going past a failed import, which an added file can replace', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const main = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" ${X}><wsdl:types><xs:schema>
+      <xs:import namespace="http://www.w3.org/XML/1998/namespace" schemaLocation="https://www.w3.org/2001/xml.xsd"/>
+      <xs:import namespace="http://schemas.xmlsoap.org/soap/encoding/" schemaLocation="http://schemas.xmlsoap.org/soap/encoding/"/>
+      <xs:import schemaLocation="gone.xsd"/><xs:import schemaLocation="ok.xsd"/></xs:schema></wsdl:types></wsdl:definitions>`;
+    const seen: string[] = [];
+    const fetchText = async (u: string) => {
+      seen.push(u);
+      if (u.endsWith('gone.xsd')) throw new Error(`Could not load ${u} (HTTP 404)`);
+      return u.endsWith('main.wsdl') ? main : `<xs:schema ${X}/>`;
+    };
+    const out = await collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText });
+    expect(seen).toEqual(['https://h.test/main.wsdl', 'https://h.test/gone.xsd', 'https://h.test/ok.xsd']);
+    expect(out.files.map((f) => f.url)).toEqual(['https://h.test/main.wsdl', 'https://h.test/ok.xsd']);
+    expect(out.failed).toEqual([{ location: 'https://h.test/gone.xsd', reason: 'Could not load https://h.test/gone.xsd (HTTP 404)' }]);
+
+    const fixed = await collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText, extras: [{ name: 'gone.xsd', content: `<xs:schema ${X}/>` }] });
+    expect(fixed.failed).toEqual([]);
+    expect(fixed.files.find((f) => f.name === 'gone.xsd')).toMatchObject({ url: 'https://h.test/gone.xsd' });
+  });
+});
+
+
+describe('WSDL validate: pure helpers', () => {
+  const S11 = 'http://schemas.xmlsoap.org/soap/envelope/';
+  const S12 = 'http://www.w3.org/2003/05/soap-envelope';
+  const env = (body: string, ns = S11, header = '') => `<soap:Envelope xmlns:soap="${ns}" xmlns:q="urn:quote">\n${header}  <soap:Body>\n${body}\n  </soap:Body>\n</soap:Envelope>`;
+  const op = { soapVersion: '1.1' as const, use: 'literal' as const, soapAction: 'urn:quote#GetQuote', inputElement: { ns: 'urn:quote', local: 'GetQuote' } };
+  const good = env('    <q:GetQuote><q:symbol>ACME</q:symbol></q:GetQuote>');
+
+  it('scans elements with line, column, resolved namespace and nesting', () => {
+    const els = scanElements('<a xmlns="urn:d" xmlns:p="urn:p">\n  <p:b x="1"/><!-- <c> -->\n  <![CDATA[<z>]]><d>t</d></a>');
+    expect(els.map((e) => [e.local, e.ns, e.line, e.depth])).toEqual([['a', 'urn:d', 1, 0], ['b', 'urn:p', 2, 1], ['d', 'urn:d', 3, 1]]);
+    expect(els[1].col).toBe(3);
+    expect(els[0].end).toBeGreaterThan(els[2].end - 1);
+  });
+
+  it('accepts a well-shaped SOAP 1.1 envelope and slices the payload with its line', () => {
+    const r = checkSoap(good, op, []);
+    expect(r.issues).toEqual([]);
+    expect(r.payload).toMatchObject({ local: 'GetQuote', ns: 'urn:quote', startLine: 3 });
+  });
+
+  it('flags the wrong envelope namespace for the port SOAP version', () => {
+    const r = checkSoap(env('<q:GetQuote/>', S12), op, []);
+    expect(r.fatal).toBe(true);
+    expect(r.issues[0]).toMatchObject({ severity: 'error', code: 'envelope', line: 1 });
+    expect(r.issues[0].message).toContain(S11);
+  });
+
+  it('flags a Body with no or several children and a Header after the Body', () => {
+    expect(checkSoap(env(''), op, []).issues[0]).toMatchObject({ code: 'envelope' });
+    expect(checkSoap(env('<q:GetQuote/><q:GetQuote/>'), op, []).issues[0]).toMatchObject({ code: 'envelope' });
+    const late = '<soap:Envelope xmlns:soap="' + S11 + '"><soap:Body><q:GetQuote xmlns:q="urn:quote"/></soap:Body><soap:Header/></soap:Envelope>';
+    expect(checkSoap(late, op, []).issues[0]).toMatchObject({ code: 'envelope' });
+  });
+
+  it('reports the operation element mismatch with expected and found; the payload still goes to the schema step (WSDL-M6)', () => {
+    const r = checkSoap(env('<GetQuote/>'), op, []);
+    expect(r.fatal).toBe(false);
+    expect(r.payload).toMatchObject({ local: 'GetQuote', ns: '' });
+    expect(r.issues[0]).toMatchObject({ code: 'operation-mismatch', message: 'Expected {urn:quote}GetQuote, found GetQuote with no namespace', expected: '{urn:quote}GetQuote', found: 'GetQuote' });
+  });
+
+  // WSDL-M7: an operation whose input message has no parts sends an empty Body; that was an error.
+  it('an empty Body is valid when the operation has no body parts, any child is then the error; unknown = warning', () => {
+    const none = { ...op, inputElement: null, bodyParts: 0 };
+    expect(checkSoap(env(''), none, []).issues).toEqual([]);
+    const child = checkSoap(env('<q:GetQuote/>'), none, []);
+    expect(child.issues[0]).toMatchObject({ severity: 'error', code: 'envelope', line: 3 });
+    expect(child.issues[0].message).toContain('empty Body');
+    expect(checkSoap(env(''), { ...op, inputElement: null, bodyParts: null }, []).issues[0]).toMatchObject({ severity: 'warning', code: 'envelope' });
+    expect(checkSoap(env(''), { ...op, bodyParts: 1 }, []).issues[0]).toMatchObject({ severity: 'error', code: 'envelope' });
+  });
+
+  it('decodes entity and character references in namespace declarations (m3)', () => {
+    const x = '<soap:Envelope xmlns:soap="' + S11 + '"><soap:Body><q:GetQuote xmlns:q="urn:x?a=1&amp;b=&#34;2&#x22;"/></soap:Body></soap:Envelope>';
+    const r = checkSoap(x, { ...op, inputElement: { ns: 'urn:x?a=1&b="2"', local: 'GetQuote' } }, []);
+    expect(r.issues).toEqual([]);
+    expect(buildXsdDocument(x, r.payload!)).toContain('xmlns:q="urn:x?a=1&amp;b=&#34;2&#x22;"');
+  });
+
+  it('m2: text in Envelope/Body is an error; a SOAP 1.1 trailer after Body a warning (1.2: error); several parts or a bare typed part are not validatable', () => {
+    const t1 = checkSoap('<soap:Envelope xmlns:soap="' + S11 + '">junk<soap:Body><q:GetQuote xmlns:q="urn:quote"/></soap:Body></soap:Envelope>', op, []);
+    expect(t1.issues[0]).toMatchObject({ severity: 'error', code: 'envelope' });
+    expect(t1.issues[0].message).toContain('text');
+    const t2 = checkSoap(env('stray <q:GetQuote/>'), op, []);
+    expect(t2.issues[0]).toMatchObject({ severity: 'error', code: 'envelope' });
+    const trailer = (ns: string) => '<soap:Envelope xmlns:soap="' + ns + '"><soap:Body><q:GetQuote xmlns:q="urn:quote"/></soap:Body><x:T xmlns:x="urn:x"/></soap:Envelope>';
+    const w11 = checkSoap(trailer(S11), op, []);
+    expect(w11.fatal).toBe(false);
+    expect(w11.issues[0]).toMatchObject({ severity: 'warning', code: 'envelope' });
+    expect(checkSoap(trailer(S12), { ...op, soapVersion: '1.2' }, []).issues[0]).toMatchObject({ severity: 'error', code: 'envelope' });
+    const two = checkSoap(env('<q:A/><q:B/>'), { ...op, inputElement: { ns: 'urn:quote', local: 'A' }, bodyParts: 2 }, []);
+    expect(two.fatal).toBe(true);
+    expect(two.issues.map((i) => [i.severity, i.code])).toEqual([['info', 'not-validatable']]);
+    const bare = checkSoap(env('<q:x>1</q:x>'), { ...op, inputElement: { ns: '', local: 'order' }, bare: true }, []);
+    expect(bare.issues.map((i) => [i.severity, i.code])).toEqual([['info', 'not-validatable']]);
+    expect(bare.fatal).toBe(true);
+    expect(bare.issues[0].message).toMatch(/WSDL 1\.1 §3\.5.*WS-I.*R2204/);
+  });
+
+  it('N8: an operation the import marked unvalidatable reports why (info), after the envelope and element checks', () => {
+    const why = 'The schema declares {urn:quote}GetQuote with another shape';
+    const r = checkSoap(good, { ...op, unvalidatable: why }, []);
+    expect(r.fatal).toBe(true);
+    expect(r.issues).toEqual([{ severity: 'info', code: 'not-validatable', message: why }]);
+    // another element is still the operation mismatch
+    expect(checkSoap(env('<q:Other/>'), { ...op, unvalidatable: why }, []).issues[0]).toMatchObject({ code: 'operation-mismatch' });
+  });
+
+  it('warns about a SOAPAction or Content-Type that does not fit the port', () => {
+    const r = checkSoap(good, op, [{ key: 'SOAPAction', value: '"urn:quote#Other"' }, { key: 'Content-Type', value: 'application/json' }]);
+    expect(r.fatal).toBe(false);
+    expect(r.issues.map((i) => [i.severity, i.code])).toEqual([['warning', 'header'], ['warning', 'header']]);
+    expect(checkSoap(good, op, [{ key: 'soapaction', value: '"urn:quote#GetQuote"' }, { key: 'content-type', value: 'text/xml; charset=utf-8' }]).issues).toEqual([]);
+    const v12 = { ...op, soapVersion: '1.2' as const };
+    const ok12 = checkSoap(env('<q:GetQuote/>', S12), v12, [{ key: 'Content-Type', value: 'application/soap+xml; charset=utf-8; action="urn:quote#GetQuote"' }]);
+    expect(ok12.issues).toEqual([]);
+  });
+
+  it('builds the XSD document so libxml lines equal editor lines, keeping in-scope prefixes', () => {
+    const r = checkSoap(good, op, []);
+    const doc = buildXsdDocument(good, r.payload!);
+    expect(doc.startsWith('\n\n<q:GetQuote')).toBe(true);
+    expect(doc.split('\n')).toHaveLength(3);
+    expect(doc).toContain('xmlns:q="urn:quote"');
+    expect(doc).not.toContain('soap:Body');
+  });
+
+  it('parses libxml schema messages into line, found and expected', () => {
+    const out = parseLibxmlErrors([
+      "file_0.xml:5: element qty: Schemas validity error : Element '{urn:quote}qty': This element is not expected. Expected is ( {urn:quote}symbol ).",
+      "file_0.xml:6: element symbol: Schemas validity error : Element '{urn:quote}symbol': [facet 'enumeration'] The value 'Z' is not an element of the set {'A', 'B'}.",
+      "file_0.xml:7: element a: Schemas validity error : Element '{urn:quote}a': 'x' is not a valid value of the atomic type 'xs:int'.",
+      'weird output without a location',
+    ].map((rawMessage) => ({ rawMessage })));
+    // No element scan: no prefix in scope, so the local name (UX P2-7).
+    expect(out[0]).toMatchObject({ severity: 'error', code: 'xsd', line: 5, found: 'qty', expected: 'symbol' });
+    expect(out[1]).toMatchObject({ line: 6, found: 'Z', expected: 'A, B' });
+    expect(out[2]).toMatchObject({ line: 7, found: 'x', expected: 'xs:int' });
+    expect(out[3]).toMatchObject({ code: 'xsd', message: 'weird output without a location' });
+    expect(out[3].line).toBeUndefined();
+  });
+
+  it('UX P2-7: messages are plain words with the prefixed name, not raw libxml text with {ns}local', () => {
+    const xml = '<q:GetQuote xmlns:q="urn:quote">\n<q:currency>GBP</q:currency>\n<q:qty>1</q:qty>\n<q:n>x</q:n>\n</q:GetQuote>';
+    const out = parseLibxmlErrors([
+      "p.xml:2: element currency: Schemas validity error : Element '{urn:quote}currency': [facet 'enumeration'] The value 'GBP' is not an element of the set {'USD', 'EUR'}.",
+      "p.xml:3: element qty: Schemas validity error : Element '{urn:quote}qty': This element is not expected. Expected is one of ( {urn:quote}symbol, {urn:quote}asOf ).",
+      "p.xml:4: element n: Schemas validity error : Element '{urn:quote}n': 'x' is not a valid value of the atomic type 'xs:int'.",
+      "p.xml:5: element GetQuote: Schemas validity error : Element '{urn:quote}GetQuote': Missing child element(s). Expected is ( {urn:quote}symbol ).",
+    ].map((rawMessage) => ({ rawMessage })), scanElements(xml), xml);
+    expect(out[0]).toMatchObject({ message: "Value 'GBP' is not allowed for q:currency (allowed: USD, EUR)", found: 'GBP', expected: 'USD, EUR' });
+    expect(out[1]).toMatchObject({ message: 'Element q:qty is not expected here (expected one of: q:symbol, q:asOf)', found: 'q:qty', expected: 'q:symbol, q:asOf' });
+    expect(out[2]).toMatchObject({ message: "'x' is not a valid xs:int for q:n", found: 'x', expected: 'xs:int' });
+    expect(out[3]).toMatchObject({ message: 'q:GetQuote is missing a required child (expected: q:symbol)', expected: 'q:symbol' });
+    for (const i of out) expect(i.message).not.toContain('{urn:quote}');
+  });
+
+  it('words facet violations as a plain expected / found (m12)', () => {
+    const m = (f: string) => parseLibxmlErrors([{ rawMessage: `p.xml:3: element e: Schemas validity error : Element 'e': ${f}` }])[0];
+    expect(m("[facet 'pattern'] The value 'ab' is not accepted by the pattern '[0-9]+'.")).toMatchObject({ found: 'ab', expected: 'a value matching the pattern [0-9]+' });
+    expect(m("[facet 'maxLength'] The value has a length of '3'; this exceeds the allowed maximum length of '2'.")).toMatchObject({ found: 'length 3', expected: 'at most 2 characters' });
+    expect(m("[facet 'minLength'] The value has a length of '1'; this underruns the allowed minimum length of '3'.")).toMatchObject({ found: 'length 1', expected: 'at least 3 characters' });
+    expect(m("[facet 'length'] The value has a length of '3'; this differs from the allowed length of '2'.")).toMatchObject({ found: 'length 3', expected: 'exactly 2 characters' });
+    // N14: the attribute form quotes the value
+    const a = parseLibxmlErrors([{ rawMessage: "p.xml:3: Schemas validity error : Element 'e', attribute 'code': [facet 'maxLength'] The value 'abcdef' has a length of '6'; this exceeds the allowed maximum length of '3'." }])[0];
+    expect(a).toMatchObject({ found: 'length 6 (abcdef)', expected: 'at most 3 characters' });
+    expect(m("[facet 'minInclusive'] The value '0' is less than the minimum value allowed ('1').")).toMatchObject({ found: '0', expected: '≥ 1' });
+    expect(m("[facet 'maxInclusive'] The value '9' is greater than the maximum value allowed ('5').")).toMatchObject({ found: '9', expected: '≤ 5' });
+    expect(m("[facet 'minExclusive'] The value '1' must be greater than '1'.")).toMatchObject({ found: '1', expected: '> 1' });
+    expect(m("[facet 'maxExclusive'] The value '5' must be less than '5'.")).toMatchObject({ found: '5', expected: '< 5' });
+    expect(m("[facet 'totalDigits'] The value '123' has more digits than are allowed ('2').")).toMatchObject({ found: '123', expected: 'at most 2 digits' });
+    expect(m("[facet 'fractionDigits'] The value '1.23' has more fractional digits than are allowed ('1').")).toMatchObject({ found: '1.23', expected: 'at most 1 fraction digit(s)' });
+  });
+
+  // WSDL-m10: any "<!DOCTYPE" in the body (in a comment, in CDATA) was blanked and warned about; xmllint failing to
+  // parse the payload was reported as "Validator failed to load".
+  it('blanks a DOCTYPE only in the prolog, keeping lines; comments and CDATA are left alone (m10)', () => {
+    const real = '<?xml version="1.0"?>\n<!-- note -->\n<!DOCTYPE e [\n<!ENTITY x "y">\n]>\n<e/>';
+    const out = blankPrologDoctype(real)!;
+    expect(out.split('\n')).toHaveLength(6);
+    expect(out).not.toContain('ENTITY');
+    expect(out.endsWith('\n<e/>')).toBe(true);
+    expect(blankPrologDoctype('<!-- <!DOCTYPE x> -->\n<e><![CDATA[<!DOCTYPE html>]]></e>')).toBeNull();
+    expect(blankPrologDoctype('<e/>')).toBeNull();
+  });
+
+  it('N5: comments and PIs inside the internal subset (with quotes, ] and >) do not end the DOCTYPE early or late', () => {
+    const t = `<?xml version="1.0"?>\n<!DOCTYPE r [\n<!-- it's ]> -->\n<?pi "]>" ?>\n<!ELEMENT r ANY>\n]>\n<r a="1"/>`;
+    const out = blankPrologDoctype(t)!;
+    expect(out.split('\n')).toHaveLength(7);
+    expect(out.replace(/\s+/g, ' ')).toBe('<?xml version="1.0"?> <r a="1"/>');
+  });
+
+  it('maps xmllint exits: schema compile failure, payload parser error, anything else (m10)', () => {
+    expect(classifyXmllintExit(1, "payload.xml:4: parser error : Opening and ending tag mismatch: a line 4 and b\n")).toEqual({ parseError: { line: 4, message: 'Opening and ending tag mismatch: a line 4 and b' } });
+    expect(classifyXmllintExit(5, "root.xsd:1: element import: Schemas parser error : bad\nWXS schema root.xsd failed to compile\n")).toEqual({ schemaError: 'root.xsd:1: element import: Schemas parser error : bad' });
+    expect(classifyXmllintExit(9, 'out of memory')).toEqual({ failure: 'out of memory' });
+  });
+
+  it('m11: a date/time value valid once trimmed is a whitespace warning; an MTOM xop:Include in binary content is a note', () => {
+    const out = parseLibxmlErrors([
+      "p.xml:2: element d: Schemas validity error : Element 'd': ' 2026-12-10 ' is not a valid value of the atomic type 'xs:date'.",
+      "p.xml:3: element t: Schemas validity error : Element 't': ' 2026-13-10 x' is not a valid value of the atomic type 'xs:date'.",
+      "p.xml:4: element f: Schemas validity error : Element 'f': Element content is not allowed, because the type definition is simple.",
+    ].map((rawMessage) => ({ rawMessage })), scanElements('<r>\n<d> 2026-12-10 </d>\n<t> 2026-13-10 x</t>\n<f><xop:Include xmlns:xop="http://www.w3.org/2004/08/xop/include" href="cid:1"/></f></r>'));
+    expect(out[0]).toMatchObject({ severity: 'warning', line: 2 });
+    expect(out[0].message).toContain('whitespace');
+    expect(out[1]).toMatchObject({ severity: 'error', line: 3 });
+    expect(out[2]).toMatchObject({ severity: 'info', line: 4 });
+    expect(out[2].message).toContain('xop:Include');
+    // a value with a newline in it continues the message on the next stderr lines
+    expect(splitXmllintErrors("p.xml:3: Schemas validity error : Element 't': '\n2026-12-10T10:00:00Z\n' is not a valid value of the atomic type 'xs:dateTime'.\np.xml fails to validate\n"))
+      .toEqual([{ rawMessage: "p.xml:3: Schemas validity error : Element 't': '\n2026-12-10T10:00:00Z\n' is not a valid value of the atomic type 'xs:dateTime'." }]);
+  });
+
+  // WSDL-m1: libxml gives the line where a start tag ENDS; same-named siblings on one line all got the first one's column.
+  it('m1: maps libxml lines to the element start (multi-line start tags) and tells same-named siblings on one line apart', () => {
+    const xml = '<r>\n<a\n  x="1"\n  y="2">5</a><a>q</a><a>z</a>\n</r>';
+    const out = parseLibxmlErrors([
+      "p.xml:4: Schemas validity error : Element 'a', attribute 'x': The attribute 'x' is not allowed.",
+      "p.xml:4: Schemas validity error : Element 'a': 'q' is not a valid value of the atomic type 'xs:int'.",
+      "p.xml:4: Schemas validity error : Element 'a': 'z' is not a valid value of the atomic type 'xs:int'.",
+    ].map((rawMessage) => ({ rawMessage })), scanElements(xml), xml);
+    expect(out.map((i) => [i.line, i.column])).toEqual([[2, 1], [4, 14], [4, 22]]);
+  });
+
+  it('m1: columns of lines changed by {{variable}} substitution map back to the raw text', () => {
+    const raw = '<a>\n  <b>{{host}}</b><c>{{x}}</c>\n</a>';
+    const { text: resolved, spans } = substituteWithMap(raw, (t) => t.replace('{{host}}', 'example.org'));
+    expect(resolved).toBe('<a>\n  <b>example.org</b><c>{{x}}</c>\n</a>');
+    const out = remapToRaw([
+      { severity: 'error', code: 'xsd', message: 'm', line: 2, column: 21, token: 'c' },
+      { severity: 'warning', code: 'unresolved-variable', message: 'v', line: 2, column: 24, token: '{{x}}' },
+      { severity: 'error', code: 'xsd', message: 'n', line: 2, column: 3 },
+    ], raw, resolved, spans);
+    expect(out.map((i) => [i.line, i.column])).toEqual([[2, 18], [2, 21], [2, 3]]);
+  });
+
+  it('N4: positions map back through {{variable}} substitution by offset (multi-line values, same-named siblings, inside a value)', () => {
+    const vars: Record<string, string> = { addr: 'l1\nl2\nl3', v: 'abcdef' };
+    const resolve = (s: string) => s.replace(/\{\{(\w+)\}\}/g, (m, k) => vars[k] ?? m);
+    const raw = '<a>\n  <b>{{addr}}</b>\n  <c>x</c><i>{{v}}</i><i>{{v}}</i>\n</a>';
+    const { text, spans } = substituteWithMap(raw, resolve);
+    expect(text).toBe(resolve(raw));
+    const lines = text.split('\n');
+    const at = (line: number, needle: string, nth = 0) => { let c = -1; for (let k = 0; k <= nth; k++) c = lines[line - 1].indexOf(needle, c + 1); return c + 1; };
+    const out = remapToRaw([
+      { severity: 'error', code: 'xsd', message: 'c', line: 5, column: at(5, '<c>'), token: 'c' },
+      { severity: 'error', code: 'xsd', message: 'second i', line: 5, column: at(5, '<i>', 1), token: 'i' },
+      { severity: 'error', code: 'xsd', message: 'inside addr', line: 3, column: 1 },
+      { severity: 'error', code: 'xsd', message: 'line only', line: 6 },
+    ], raw, text, spans);
+    const rawLines = raw.split('\n');
+    expect(out.map((i) => [i.line, i.column, i.token])).toEqual([
+      [3, rawLines[2].indexOf('<c>') + 1, 'c'],
+      [3, rawLines[2].lastIndexOf('<i>') + 1, 'i'],
+      [2, rawLines[1].indexOf('{{addr}}') + 1, '{{addr}}'],
+      [4, undefined, undefined],
+    ]);
+  });
+
+  it('reads line and column out of browser XML parser errors', () => {
+    expect(parseXmlParserError('error on line 6 at column 23: Opening and ending tag mismatch: symbol line 6 and symbl')).toMatchObject({ line: 6, column: 23 });
+    expect(parseXmlParserError('Line Number 4, Column 9: mismatched tag')).toMatchObject({ line: 4, column: 9 });
+    expect(parseXmlParserError('something else')).toMatchObject({ message: 'something else' });
+  });
+
+  it('lists unresolved variables with position', () => {
+    const out = unresolvedVarIssues('<a>\n  <b>{{ticker}}</b></a>');
+    expect(out).toEqual([expect.objectContaining({ severity: 'warning', code: 'unresolved-variable', line: 2, column: 6, token: '{{ticker}}' })]);
   });
 });

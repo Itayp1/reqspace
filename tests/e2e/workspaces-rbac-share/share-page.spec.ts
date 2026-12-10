@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '../fixtures';
-import { startNewRequest, registerUser, createCollectionUi, addViaMenu, openNodeMenu } from '../helpers';
-import { makeUser } from './invite-helpers';
+import { startNewRequest, registerUser, createCollectionUi, addViaMenu, openNodeMenu, selectWorkspace, expectWorkspaceListed, openNewWorkspace, apiAs, expectToast, treeNode } from '../helpers';
+import { makeUser, makeWorkspace } from './invite-helpers';
 
 /**
  * `SharedCollectionPage`, the public page a share link opens. `share.spec.ts`
@@ -55,7 +55,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
     await expect(anonPage.getByTestId('shared-collection-name')).toHaveText('Public Collection');
     await expect(anonPage.getByTestId('shared-request-name')).toHaveText('Public Request');
     await expect(anonPage.getByTestId('shared-request-url')).toHaveText('https://public.example.com/data');
-    await expect(anonPage.getByTestId('share-meta')).toContainText(/Shared.*read-only.*link expires/);
+    await expect(anonPage.getByTestId('share-meta')).toContainText(/Shared.*Changes you make stay in this tab.*link expires/);
 
     // The Play button runs the request from the recipient's own browser.
     await anonPage.getByTestId('shared-request-run-btn').click();
@@ -188,7 +188,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     const col = await (await u.ctx.post(`/api/workspaces/${idOf(ws)}/collections`, { data: { name: 'Coded' } })).json();
     for (const r of requests) expect((await u.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { method: 'GET', ...r } })).ok()).toBeTruthy();
     const link = await (await u.ctx.post(`/api/share/collection/${idOf(col)}`, { data: { expiresInDays: 7, ...share } })).json();
-    return { u, link };
+    return { u, link, col };
   }
 
   test('[SHARE-code] the page asks for the code, counts attempts from the server, warns before the last one, locks, and the creator unlocks', async ({ browser }) => {
@@ -339,7 +339,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await page.goto(`/share/${link.shortId}`);
     const meta = page.getByTestId('share-meta');
     await expect(meta).toContainText('Shared by');
-    await expect(meta).toContainText('read-only');
+    await expect(meta).toContainText('Changes you make stay in this tab');
     await expect(meta).toContainText('link expires');
     await expect(meta).not.toContainText(/\d:\d\d:\d\d/); // no seconds
     await expect(page.getByTestId('share-note')).toHaveText('Signup flow for the Acme QA team');
@@ -398,4 +398,477 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     expect(seen.ct).toMatch(/^application\/json/);
     expect(JSON.parse(seen.body!)).toEqual({ a: 1 });
   });
+  // The recipient edits a copy that lives in this tab (sessionStorage); the shared original and the server never change.
+  function echo(page: Page, host: string) {
+    const seen: { method: string; url: string; body?: string }[] = [];
+    return page.route(`https://${host}/**`, (route) => {
+      const r = route.request();
+      if (r.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+      seen.push({ method: r.method(), url: r.url(), body: r.postData() ?? undefined });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}', headers: { 'access-control-allow-origin': '*' } });
+    }).then(() => seen);
+  }
+
+  test('[SHARE-edit] a recipient edits the URL, method and body, sends the edit, keeps it on reload but not in a new tab; reset has undo; nothing is written to the server', async ({ browser }) => {
+    const { u, link } = await seed('shpe', [
+      { name: 'Users', url: 'https://echo.example.test/users/alice' },
+      { name: 'Form', method: 'POST', url: 'https://echo.example.test/form', body: { mode: 'urlencoded', urlencoded: [{ key: 'phoneNumber', value: '111', enabled: true }] } },
+    ], { accessCode: { enabled: false } });
+    const payload = async () => JSON.stringify(await (await u.ctx.get(`/api/share/${link.shortId}`)).json());
+    const original = await payload();
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    const seen = await echo(page, 'echo.example.test');
+    const writes: string[] = [];
+    page.on('request', r => { if (r.url().includes('/api/') && r.method() !== 'GET') writes.push(`${r.method()} ${r.url()}`); });
+    await page.goto(`/share/${link.shortId}`);
+    const row = (n: string) => page.getByTestId('shared-request-row').filter({ hasText: n });
+
+    // Collapsed by default; the chevron opens the editor.
+    await expect(row('Users').getByTestId('shared-request-edit-toggle')).toHaveAttribute('aria-expanded', 'false');
+    await expect(row('Users').getByTestId('shared-request-edited-badge')).toHaveCount(0);
+    await row('Users').getByTestId('shared-request-edit-toggle').click();
+    await expect(row('Users').getByTestId('shared-request-edit-toggle')).toHaveAttribute('aria-expanded', 'true');
+    await row('Users').getByTestId('shared-request-url-input').fill('https://echo.example.test/users/bob?x=1');
+    await expect(row('Users').getByTestId('shared-request-edited-badge')).toHaveText('Edited');
+    await expect(row('Users').getByTestId('shared-tab-changed-params')).toBeVisible(); // the URL's query is the Params table
+    await expect(page.getByTestId('share-edits-summary')).toContainText('1 request edited in this tab');
+    await row('Users').getByTestId('shared-request-method').click();
+    await page.getByTestId('shared-request-method-option-DELETE').click(); // the list opens in a portal
+    await row('Users').getByTestId('shared-request-url-input').press('Control+Enter'); // sends the edit
+    await expect(row('Users').getByTestId('shared-request-result')).toContainText('200', { timeout: 15000 });
+    expect(seen.at(-1)).toMatchObject({ method: 'DELETE', url: 'https://echo.example.test/users/bob?x=1' });
+
+    // Body: a form field of the second request.
+    await row('Form').getByTestId('shared-request-edit-toggle').click();
+    await row('Form').getByTestId('shared-tab-body').click();
+    await row('Form').getByLabel('Value, row 1').fill('555');
+    await expect(row('Form').getByTestId('shared-tab-changed-body')).toBeVisible();
+    await row('Form').getByTestId('shared-request-run-btn').click();
+    await expect(row('Form').getByTestId('shared-request-result')).toContainText('200', { timeout: 15000 });
+    expect(seen.at(-1)!.body).toBe('phoneNumber=555');
+
+    // A reload keeps the edits; a new tab has none; the server-side payload never changed.
+    await page.reload();
+    await expect(page.getByTestId('share-edits-summary')).toContainText('2 requests edited in this tab');
+    await expect(row('Users').getByTestId('shared-request-url')).toHaveText('https://echo.example.test/users/bob?x=1');
+    const tab2 = await ctx.newPage();
+    await tab2.goto(`/share/${link.shortId}`);
+    await expect(tab2.getByTestId('shared-request-edited-badge')).toHaveCount(0);
+    await expect(tab2.getByTestId('share-edits-summary')).toHaveCount(0);
+    await expect(tab2.getByTestId('shared-request-url').first()).toHaveText('https://echo.example.test/users/alice');
+
+    // Reset one: immediate, with an undo.
+    await row('Users').getByTestId('shared-request-edit-toggle').click();
+    await row('Users').getByTestId('shared-request-reset').click();
+    await expect(row('Users').getByTestId('shared-request-edited-badge')).toHaveCount(0);
+    await expect(row('Users').getByTestId('shared-request-url')).toHaveText('https://echo.example.test/users/alice');
+    await page.getByTestId('toast-info').getByRole('button', { name: 'Undo' }).click();
+    await expect(row('Users').getByTestId('shared-request-url')).toHaveText('https://echo.example.test/users/bob?x=1');
+    await expect(row('Users').getByTestId('shared-request-edited-badge')).toBeVisible();
+
+    // Reset all asks first.
+    await page.getByTestId('share-reset-all').click();
+    await expect(page.getByTestId('confirm-btn')).toBeVisible();
+    await expect(page.getByText('Your edits to 2 requests in this tab will be lost. Variable values you typed are kept.')).toBeVisible();
+    await page.getByTestId('confirm-btn').click();
+    await expect(page.getByTestId('shared-request-edited-badge')).toHaveCount(0);
+    expect(await page.evaluate((id) => sessionStorage.getItem(`reqspace.share.${id}.edits`), link.shortId)).toBeNull();
+
+    expect(writes).toEqual([]);
+    expect(await payload()).toBe(original);
+    await ctx.close();
+  });
+
+  test('[SHARE-view-hb] a recipient sees a request\'s headers and JSON body without opening anything, and the editor tabs show them too', async ({ browser }) => {
+    const { link } = await seed('shvhb', [
+      { name: 'Create', method: 'POST', url: 'https://echo.example.test/in', headers: [{ key: 'X-Trace', value: 'abc-123', enabled: true }, { key: 'Content-Type', value: 'application/json', enabled: true }], body: { mode: 'raw', rawLanguage: 'json', raw: '{"hello":"world"}' } },
+    ], { accessCode: { enabled: false } });
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(`/share/${link.shortId}`);
+    const row = page.getByTestId('shared-request-row').filter({ hasText: 'Create' });
+    // Collapsed: a read-only summary already shows both.
+    const summary = row.getByTestId('shared-request-summary');
+    await expect(summary).toContainText('X-Trace');
+    await expect(summary).toContainText('abc-123');
+    await expect(summary).toContainText('"hello"');
+    // Open: the Headers and Body tabs hold the real data.
+    await row.getByTestId('shared-request-edit-toggle').click();
+    await row.getByTestId('shared-tab-headers').click();
+    await expect(row.getByLabel('Key, row 1')).toHaveValue('X-Trace');
+    await expect(row.getByLabel('Value, row 1')).toHaveValue('abc-123');
+    await row.getByTestId('shared-tab-body').click();
+    await expect(row.getByTestId('body-mode-raw').locator('input')).toBeChecked();
+    const monaco = row.getByTestId('monaco-editor-container');
+    await expect(monaco).toContainText('{', { timeout: 15000 });
+    expect((await monaco.boundingBox())!.height).toBeGreaterThan(150); // not collapsed to a sliver
+    await expect(monaco).toContainText('hello'); // the pretty-printed second line is drawn
+    await expect(row.getByTestId('shared-request-summary')).toHaveCount(0);
+  });
+
+  test('[SHARE-snapshots] saved responses show under their request, read-only, with no secret values', async ({ browser }) => {
+    const { u, link, col } = await seed('shsnap', [{ name: 'Quote', url: 'https://api.example.test/q' }], { accessCode: { enabled: false } });
+    const reqId = idOf((await (await u.ctx.get(`/api/collections/${idOf(col)}/requests`)).json())[0]);
+    const saved = await u.ctx.post(`/api/requests/${reqId}/snapshots`, { data: {
+      name: 'Happy path', description: 'USD quote', includeSecrets: true,
+      request: { method: 'GET', url: 'https://api.example.test/q', headers: [{ key: 'Authorization', value: 'Bearer SNAP-S3CRET', enabled: true }, { key: 'X-Trace', value: 't-1', enabled: true }] },
+      response: { status: 200, statusText: 'OK', headers: { 'content-type': 'application/json', 'set-cookie': 'sid=SNAP-COOKIE' }, body: '{"price":12.5}', responseTime: 7, size: 14 },
+    } });
+    expect(saved.status(), await saved.text()).toBe(201);
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(`/share/${link.shortId}`);
+    const row = page.getByTestId('shared-request-row').filter({ hasText: 'Quote' });
+    const toggle = row.getByTestId('shared-snapshot-toggle');
+    await expect(toggle).toContainText('1');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    const node = row.getByTestId('shared-snapshot-node');
+    await expect(node).toContainText('Happy path');
+    await expect(node).toContainText('200');
+    await node.click();
+    const view = row.getByTestId('shared-snapshot-view');
+    await expect(view).toContainText('USD quote');
+    await expect(view.getByTestId('shared-snapshot-request-headers')).toContainText('t-1');
+    await expect(view.getByTestId('shared-snapshot-response-body')).toContainText('12.5');
+    await expect(view.getByRole('button', { name: /restore|send|save/i })).toHaveCount(0);
+    for (const s of ['SNAP-S3CRET', 'SNAP-COOKIE']) await expect(page.locator('body')).not.toContainText(s);
+
+    // UX P3: a snapshot whose default name already starts with the status ("200 OK · 10:22") does not say 200 twice.
+    expect((await u.ctx.post(`/api/requests/${reqId}/snapshots`, { data: {
+      name: '200 OK · 10:22', request: { method: 'GET', url: 'https://api.example.test/q', headers: [] },
+      response: { status: 200, statusText: 'OK', headers: {}, body: '{}', responseTime: 3, size: 2 },
+    } })).status()).toBe(201);
+    await page.reload();
+    await row.getByTestId('shared-snapshot-toggle').click();
+    const dflt = row.getByTestId('shared-snapshot-node').filter({ hasText: '200 OK · 10:22' });
+    await expect(dflt).toBeVisible();
+    expect((await dflt.innerText()).match(/200/g)).toHaveLength(1);
+  });
+
+  test('[SHARE-edit-vars] a variable added while editing is asked for and kept; a link secret is never shown; a changed original shows the stale banner', async ({ browser }) => {
+    const { u, link, col } = await seed('shpev', [
+      { name: 'Login', url: 'https://api.example.test/login?k={{apiKey}}' },
+    ], {
+      accessCode: { enabled: false },
+      variables: { mode: 'custom', items: [{ key: 'apiKey', value: 'S3CRET-VALUE', secret: true }], allowSecretKeys: ['apiKey'] },
+    });
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    const seen = await echo(page, 'api.example.test');
+    await page.goto(`/share/${link.shortId}`);
+    const row = page.getByTestId('shared-request-row').filter({ hasText: 'Login' });
+
+    // The link's secret: used, but there is nothing to reveal and it is masked everywhere on the page.
+    await expect(page.getByTestId('share-var-link-secret')).toHaveText('Set by the link · hidden');
+    await expect(page.getByRole('button', { name: /Show apiKey|Hide apiKey/ })).toHaveCount(0);
+    await expect(row.getByTestId('shared-resolved-url')).toContainText('k=••••');
+    expect(await page.evaluate(() => document.body.innerText + [...document.querySelectorAll('input')].map(i => i.value).join())).not.toContain('S3CRET-VALUE');
+
+    await row.getByTestId('shared-request-edit-toggle').click();
+    await row.getByTestId('shared-request-url-input').fill('https://api.example.test/login?k={{apiKey}}&u={{userId}}');
+    // The new name shows in the panel at once; the Variables tab points at it.
+    await expect(page.getByTestId('share-var-input-userId')).toHaveValue('');
+    await row.getByTestId('shared-tab-variables').click();
+    await expect(row.getByTestId('shared-request-vars')).toContainText('{{userId}}');
+    await expect(row.getByTestId('shared-request-vars')).toContainText('fill in');
+    await row.getByTestId('shared-var-goto-userId').click();
+    await expect(page.getByTestId('share-var-input-userId')).toBeFocused();
+
+    await row.getByTestId('shared-request-run-btn').click();
+    const modal = page.getByTestId('missing-variables-modal');
+    await expect(modal).toContainText('Fill in 1 value to send “Login”');
+    await expect(modal).not.toContainText('apiKey');
+    await modal.getByTestId('missing-var-value-userId').fill('42');
+    await modal.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(row.getByTestId('shared-request-result')).toContainText('200', { timeout: 15000 });
+    expect(seen.at(-1)!.url).toBe('https://api.example.test/login?k=S3CRET-VALUE&u=42'); // the secret still goes out
+    expect(JSON.parse((await page.evaluate((id) => sessionStorage.getItem(`reqspace.share.${id}.vars`), link.shortId))!)).toEqual({ userId: '42' });
+    await page.reload();
+    await expect(page.getByTestId('share-var-input-userId')).toHaveValue('42');
+    await page.getByTestId('share-vars-clear').click();
+    await expect(page.getByTestId('share-var-input-userId')).toHaveValue('');
+
+    // The owner changes the request after the recipient edited it.
+    const reqId = (await (await u.ctx.get(`/api/collections/${col.id ?? col._id}/requests`)).json())[0];
+    const id = (reqId.id ?? reqId._id) as string;
+    expect((await u.ctx.put(`/api/requests/${id}`, { data: { url: 'https://api.example.test/v2/login?k={{apiKey}}' } })).ok()).toBeTruthy();
+    await page.reload();
+    await row.getByTestId('shared-request-edit-toggle').click();
+    await expect(row.getByTestId('shared-request-stale')).toContainText('The person who shared this changed the request after you edited it.');
+    await row.getByRole('button', { name: 'Keep my version' }).click();
+    await expect(row.getByTestId('shared-request-stale')).toHaveCount(0);
+    await expect(row.getByTestId('shared-request-url-input')).toHaveValue('https://api.example.test/login?k={{apiKey}}&u={{userId}}');
+    expect((await u.ctx.put(`/api/requests/${id}`, { data: { url: 'https://api.example.test/v3/login?k={{apiKey}}' } })).ok()).toBeTruthy();
+    await page.reload();
+    await row.getByTestId('shared-request-edit-toggle').click();
+    await row.getByRole('button', { name: 'Use the new version' }).click();
+    await expect(row.getByTestId('shared-request-url-input')).toHaveValue('https://api.example.test/v3/login?k={{apiKey}}');
+    await expect(row.getByTestId('shared-request-edited-badge')).toHaveCount(0);
+    await ctx.close();
+  });
+});
+
+test.describe("smart-fork", () => {
+test.describe('Smart Fork (collection fork + auto-sync)', () => {
+  test('fork from a shared workspace into the personal workspace, switch workspaces, and see an unmodified item update live via socket', async ({ browser }) => {
+    const timestamp = Date.now();
+    const userName = `Fork User ${timestamp}`;
+    const wsAName = `Fork WS A ${timestamp}`;
+    // Every user gets this auto-created on signup — it's the only valid fork
+    // target (see routes/forks.ts's "shared → personal workspace" rule), so
+    // the test never has to create it.
+    const personalWsName = `${userName}'s Workspace`;
+    const sourceColName = `Fork Source ${timestamp}`;
+    const folderName = `Fork Folder ${timestamp}`;
+    const forkName = `Forked Col ${timestamp}`;
+
+    const context = await browser.newContext();
+    const pageA = await context.newPage();
+
+    // 1. Register (lands on the auto-created personal workspace)
+    await registerUser(pageA, 'forkuser', userName);
+    await expectWorkspaceListed(pageA, personalWsName);
+
+    // 2. Create a shared workspace A (becomes active) to hold the fork source
+    // — forking is not allowed to originate from the personal workspace.
+    await openNewWorkspace(pageA);
+    await pageA.getByTestId('prompt-input').fill(wsAName);
+    await pageA.getByTestId('prompt-submit').click();
+    await expectWorkspaceListed(pageA, wsAName);
+
+    // 3. Create the source collection + a folder inside it, in workspace A
+    await pageA.goto('/');
+    const newColBtn = pageA.getByTestId('new-collection-empty-btn');
+    if (await newColBtn.isVisible()) {
+      await newColBtn.click();
+    } else {
+      await pageA.getByTestId('new-collection-btn').click();
+    }
+    await pageA.getByTestId('prompt-input').fill(sourceColName);
+    await pageA.getByTestId('prompt-input').press('Enter');
+    await expect(pageA.getByTestId(`node-${sourceColName}`).first()).toBeVisible();
+
+    // Reload before interacting further: the tree occasionally renders a
+    // transient duplicate node right after an optimistic create (a pre-existing
+    // quirk unrelated to forking), which turns the next action-menu click
+    // ambiguous. A reload re-fetches the authoritative, de-duplicated tree.
+    await pageA.reload();
+    const sourceColNode = pageA.locator('[data-testid="node-container"]', { has: pageA.getByTestId(`node-${sourceColName}`) }).first();
+    await sourceColNode.getByTestId('action-menu-btn').click();
+    await pageA.getByTestId('action-menu-new-folder').click();
+    await pageA.getByTestId('prompt-input').fill(folderName);
+    await pageA.getByTestId('prompt-input').press('Enter');
+    await expect(pageA.getByTestId(`node-${folderName}`).first()).toBeVisible();
+    await pageA.reload();
+
+    // 4. Open a second tab (same session) on the personal workspace — the
+    // fixed fork target — so it can observe fork events live without ever
+    // calling the API directly.
+    const pageB = await context.newPage();
+    await pageB.goto('/');
+    await selectWorkspace(pageB, { label: personalWsName });
+
+    // 5. Fork the source collection from workspace A into the personal workspace
+    await sourceColNode.getByTestId('action-menu-btn').click();
+    await pageA.getByTestId('action-menu-fork-(auto-sync)').click();
+
+    await pageA.getByTestId('fork-name-input').fill(forkName);
+    await expect(pageA.getByTestId('fork-target-workspace')).toContainText(personalWsName);
+    await pageA.getByTestId('fork-submit-btn').click();
+
+    // Different active workspace (A) than the fixed target (personal) → toast fires
+    await expect(pageA.getByText(/Forked into/)).toBeVisible();
+
+    // 6. pageA itself can also switch over and see it
+    await selectWorkspace(pageA, { label: personalWsName });
+    await expect(pageA.getByTestId(`node-${forkName}`).first()).toBeVisible();
+
+    // 7. pageB, which never reloaded, sees the forked collection appear live
+    // (server emits collection:created to the target workspace's room)
+    await expect(pageB.getByTestId(`node-${forkName}`).first()).toBeVisible({ timeout: 15000 });
+    await pageB.getByTestId(`node-${forkName}`).first().click();
+    await expect(pageB.getByTestId(`node-${folderName}`).first()).toBeVisible();
+
+    // 8. Edit the source (still reachable from pageA, workspace A) — an item the
+    // fork owner never touched, so it should sync forward automatically.
+    await selectWorkspace(pageA, { label: wsAName });
+    const renamedFolderName = `${folderName} Renamed`;
+    // Re-expand the source collection (workspace switches collapse the tree)
+    await pageA.getByTestId(`node-${sourceColName}`).first().click();
+    await expect(pageA.getByTestId(`node-${folderName}`).first()).toBeVisible();
+    await pageA.getByTestId(`node-${folderName}`).first().hover();
+    const folderNode = pageA.locator('[data-testid="node-container"]', { has: pageA.getByTestId(`node-${folderName}`) }).first();
+    await folderNode.getByTestId('action-menu-btn').click();
+    await pageA.getByTestId('action-menu-rename').click();
+    await pageA.getByTestId('inline-rename-input').fill(renamedFolderName);
+    await pageA.keyboard.press('Enter');
+    await expect(pageA.getByTestId(`node-${renamedFolderName}`).first()).toBeVisible();
+
+    // 9. pageB (still on the personal workspace, still never reloaded) sees the
+    // rename land via the collection:fork-synced socket event — not a manual poll.
+    await expect(pageB.getByTestId(`node-${renamedFolderName}`).first()).toBeVisible({ timeout: 15000 });
+  });
+
+  test('the fork action is not offered from within the personal workspace itself', async ({ page }) => {
+    const timestamp = Date.now();
+    const userName = `Fork Guard User ${timestamp}`;
+    const colName = `Personal Col ${timestamp}`;
+
+    await registerUser(page, 'forkguard', userName);
+
+    const newColBtn = page.getByTestId('new-collection-empty-btn');
+    if (await newColBtn.isVisible()) {
+      await newColBtn.click();
+    } else {
+      await page.getByTestId('new-collection-btn').click();
+    }
+    await page.getByTestId('prompt-input').fill(colName);
+    await page.getByTestId('prompt-input').press('Enter');
+    await expect(page.getByTestId(`node-${colName}`).first()).toBeVisible();
+
+    await page.reload();
+    const colNode = page.locator('[data-testid="node-container"]', { has: page.getByTestId(`node-${colName}`) }).first();
+    await colNode.getByTestId('action-menu-btn').click();
+    await expect(page.getByTestId('action-menu-fork-(auto-sync)')).not.toBeVisible();
+  });
+
+  // ForkModal's copy-variables and copy-environment options; the assertions run after a reload in the target workspace.
+  const ts = Date.now();
+
+  async function register(page: Page, name: string, email: string) {
+    await registerUser(page, 'reg', name, email);
+  }
+
+  test('forking with copy-variables and copy-environment carries both across', async ({ browser }) => {
+    const ownerCtx = await browser.newContext();
+    const owner = await ownerCtx.newPage();
+    const email = `forkopts_${ts}@example.com`;
+    await register(owner, 'Fork Options', email);
+
+    // A shared (non-personal) workspace — the auto-sync fork is only offered
+    // from one of those.
+    await openNewWorkspace(owner);
+    await owner.getByTestId('prompt-input').fill(`Fork Source ${ts}`);
+    await owner.getByTestId('prompt-submit').click();
+    await expectWorkspaceListed(owner, `Fork Source ${ts}`);
+
+    await owner.getByTestId('new-collection-empty-btn').click();
+    await owner.getByTestId('prompt-input').fill('Forkable Collection');
+    await owner.getByTestId('prompt-input').press('Enter');
+    const col = owner.locator('[data-testid="node-container"]', { has: owner.getByTestId('node-Forkable Collection') });
+    await expect(col).toBeVisible();
+
+    // Give the collection a variable, so copy-variables has something to copy.
+    await col.hover();
+    await col.getByTestId('action-menu-btn').click();
+    await owner.getByTestId('action-menu-edit-settings').click();
+    await owner.getByTestId('group-edit-variables-tab').click();
+    await owner.getByTestId('group-add-var-btn').click();
+    await owner.getByTestId('group-var-key-0').fill('forkedVar');
+    await owner.getByTestId('group-var-val-0').fill('forked-value');
+    await owner.getByTestId('group-edit-save-btn').click();
+
+    // And an environment, for copy-environment.
+    await owner.getByTestId('tab-environments').click();
+    await owner.getByTestId('new-env-btn').click();
+    await owner.getByTestId('prompt-input').fill('Fork Env');
+    await owner.getByTestId('prompt-input').press('Enter');
+    await expect(owner.getByTestId('env-node-Fork Env')).toBeVisible();
+    await owner.getByTestId('tab-collections').click();
+
+    await col.hover();
+    await col.getByTestId('action-menu-btn').click();
+    await owner.getByTestId('action-menu-fork-(auto-sync)').click();
+
+    await expect(owner.getByTestId('fork-name-input')).toBeVisible();
+    await owner.getByTestId('fork-name-input').fill('Forked With Options');
+    // Both options, the two that nothing exercised before.
+    await owner.getByTestId('fork-copy-vars-checkbox').check();
+    await owner.getByTestId('fork-copy-env-select').selectOption({ label: 'Fork Env' });
+    await owner.getByTestId('fork-submit-btn').click();
+    await expect(owner.getByTestId('fork-name-input')).toBeHidden();
+
+    // The fork lands in the personal workspace, which signup auto-creates
+    // under this exact name (see routes/forks.ts's shared → personal rule).
+    // Reload first, so everything below is read back from the server.
+    const personal = "Fork Options's Workspace";
+    await owner.reload();
+    await expectWorkspaceListed(owner, personal);
+    await selectWorkspace(owner, { label: personal });
+
+    await expect(owner.getByTestId('node-Forked With Options')).toBeVisible();
+
+    // The copied collection variable came along.
+    const forked = owner.locator('[data-testid="node-container"]', { has: owner.getByTestId('node-Forked With Options') });
+    await forked.hover();
+    await forked.getByTestId('action-menu-btn').click();
+    await owner.getByTestId('action-menu-edit-settings').click();
+    await owner.getByTestId('group-edit-variables-tab').click();
+    await expect(owner.getByTestId('group-var-key-0')).toHaveValue('forkedVar');
+    await expect(owner.getByTestId('group-var-val-0')).toHaveValue('forked-value');
+    await owner.keyboard.press('Escape');
+
+    // And so did the environment, copied under the server's "(Fork)" suffix.
+    await owner.getByTestId('tab-environments').click();
+    await expect(owner.getByTestId('env-node-Fork Env (Fork)')).toBeVisible();
+
+    await ownerCtx.close();
+  });
+
+  // FORK-DETACH: the fork's source workspace is deleted while the fork owner has the fork open; the fork
+  // stays, loses its fork marker and menu action, and the owner gets a one-time notice. Then a manual detach.
+  test('a fork whose source workspace is deleted becomes a regular collection, with a notice; editors can detach a fork by hand', async ({ page }) => {
+    const t = Date.now();
+    const owner = await makeUser('fdui_o');
+    const sharedWs = await makeWorkspace(owner.ctx, `FD Shared ${t}`);
+    const email = await registerUser(page, 'fdui_f', `FD Forker ${t}`);
+    const forker = await apiAs(email);
+    expect((await owner.ctx.post(`/api/workspaces/${sharedWs}/members`, { data: { email, role: 'editor' } })).ok()).toBeTruthy();
+    const col = await (await owner.ctx.post(`/api/workspaces/${sharedWs}/collections`, { data: { name: `FD Src ${t}` } })).json();
+    const colId = col._id ?? col.id;
+    expect((await owner.ctx.post(`/api/collections/${colId}/requests`, { data: { method: 'GET', name: 'FD Req', url: 'http://x.test/fd' } })).ok()).toBeTruthy();
+    const personal = (await (await forker.get('/api/workspaces')).json()).find((w: any) => w.isPersonal);
+    const forkA = `FD Fork A ${t}`, forkB = `FD Fork B ${t}`;
+    for (const name of [forkA, forkB]) {
+      const res = await forker.post(`/api/collections/${colId}/fork`, { data: { targetWorkspaceId: personal._id ?? personal.id, name } });
+      expect(res.status(), await res.text()).toBe(201);
+    }
+
+    await page.reload();
+    await expect(page.getByTestId(`node-${forkA}`)).toBeVisible();
+    await expect(page.getByTestId(`fork-badge-${forkA}`)).toBeVisible();
+    // UX P3: an svg with aria-label needs role=img to be announced.
+    await expect(page.getByTestId(`fork-badge-${forkA}`)).toHaveAttribute('role', 'img');
+
+    // Manual detach of fork B from its menu.
+    await openNodeMenu(page, forkB);
+    await page.getByTestId('action-menu-detach-from-source').click();
+    // UX P1-5: it asks first; Cancel changes nothing.
+    await expect(page.getByRole('alertdialog')).toContainText(`Stop syncing "${forkB}" from its source?`);
+    await expect(page.getByRole('alertdialog')).toContainText("Your copy stays; this can't be undone.");
+    await page.getByTestId('confirm-cancel-btn').click();
+    await expect(page.getByTestId(`fork-badge-${forkB}`)).toBeVisible();
+    await openNodeMenu(page, forkB);
+    await page.getByTestId('action-menu-detach-from-source').click();
+    await page.getByTestId('confirm-btn').click();
+    await expectToast(page, 'success', /now a regular collection/);
+    await expect(page.getByTestId(`fork-badge-${forkB}`)).toBeHidden();
+
+    // The source workspace goes away: fork A stays, with its request, and the owner is told once.
+    expect((await owner.ctx.delete(`/api/workspaces/${sharedWs}`)).ok()).toBeTruthy();
+    await expectToast(page, 'info', /source of .* is no longer available/i);
+    await expect(page.getByTestId(`fork-badge-${forkA}`)).toBeHidden();
+    await treeNode(page, forkA).click();
+    await expect(page.getByTestId('node-FD Req').first()).toBeVisible();
+    await openNodeMenu(page, forkA);
+    await expect(page.getByTestId('action-menu-detach-from-source')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    // After a reload nothing points at the gone source: no fork marker on either collection.
+    await page.reload();
+    await expect(page.getByTestId(`node-${forkA}`)).toBeVisible();
+    await expect(page.getByTestId(`node-${forkB}`)).toBeVisible();
+    await expect(page.getByTestId(/^fork-badge-/)).toHaveCount(0);
+  });
+});
 });

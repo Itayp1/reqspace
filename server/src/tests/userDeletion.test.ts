@@ -272,7 +272,7 @@ describe('deleting a user', () => {
     const audit = await SqlAuditLog.findOne({ where: { action: 'admin.user.delete', targetId: u.id } });
     const details = JSON.parse(audit!.details!);
     expect(details).toMatchObject({ email: u.email, workspacesTransferred: 1, workspacesDeleted: 1, workspacesHandedOver: 1 });
-    expect(details.deleted).toEqual([{ _id: drop.id, name: 'Drop me', reason: 'chosen' }]);
+    expect(details.deleted).toEqual([{ _id: drop.id, name: 'Drop me', isPublic: false, reason: 'chosen' }]);
     expect(details.transferredToAdmin).toEqual([{ _id: keep.id, name: 'Keep me' }]);
     expect(details.handedOver[0]).toMatchObject({ _id: shared.id, newOwnerId: viewer.id });
     await expectNoOrphanMembers();

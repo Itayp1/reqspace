@@ -6,6 +6,7 @@ import { ResponseViewer } from '../components/response/ResponseViewer';
 import { EnvironmentTabEditor } from '../components/environment/EnvironmentTabEditor';
 import ProfileVariablesEditor from '../components/environment/ProfileVariablesEditor';
 import { useRequestStore } from '../store/requestStore';
+import { SnapshotRequestPane, SnapshotResponsePane } from '../components/response/SnapshotView';
 
 export default function AppScreen() {
   const { activeRequest, undo, redo } = useRequestStore();
@@ -13,6 +14,7 @@ export default function AppScreen() {
   const activeResponse = useRequestStore(st => (st.activeTabId ? st.responsesByTab[st.activeTabId] : null));
   const isEnvTab = activeRequest?.tabType === 'environment';
   const isConnTab = activeRequest?.tabType === 'connection';
+  const snapshotId = activeRequest?.tabType === 'snapshot' ? activeRequest.snapshotId : undefined;
   const rootRef = useRef<HTMLDivElement>(null);
   const [responseH, setResponseHState] = useState<number | null>(() => Number(localStorage.getItem('responseHeight')) || null);
   const setResponseH = (h: number | null) => {
@@ -122,7 +124,7 @@ export default function AppScreen() {
             activeRequest?.environmentId === 'profile-variables' ? <ProfileVariablesEditor /> : <EnvironmentTabEditor />
           ) : isConnTab ? (
             <ConnectionEditor key={activeRequest?.tabId} />
-          ) : <RequestEditor />}
+          ) : snapshotId ? <SnapshotRequestPane key={snapshotId} snapshotId={snapshotId} /> : <RequestEditor />}
         </div>
       </div>
       {!isEnvTab && !isConnTab && (
@@ -147,7 +149,7 @@ export default function AppScreen() {
             <div className="w-10 h-1 bg-text-muted/40 rounded-full" />
           </div>
           <div data-testid="response-pane" style={responseH == null || isMobile ? undefined : { flex: `0 0 ${responseH}px` }} className={`flex-[1_1_0%] flex min-h-[120px] bg-background ${activeRequest ? '' : 'hidden'} ${showRes ? '' : 'hidden'}`}>
-            <ResponseViewer />
+            {snapshotId ? <SnapshotResponsePane key={snapshotId} snapshotId={snapshotId} /> : <ResponseViewer />}
           </div>
         </>
       )}

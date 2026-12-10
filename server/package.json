@@ -11,7 +11,7 @@
     "test": "jest --runInBand",
     "test:db": "jest --runInBand --testPathPattern=db",
     "admin": "ts-node --transpile-only src/cli/admin.ts",
-    "migrate":"node dist/db/migrate.js",
+    "migrate": "node dist/db/migrate.js",
     "migrate:dev": "ts-node-dev --transpile-only src/db/migrate.ts",
     "seed:scale": "node scripts/seed-scale.js",
     "measure": "node scripts/measure.js"
@@ -47,6 +47,7 @@
   },
   "dependencies": {
     "@socket.io/redis-adapter": "^8.3.0",
+    "@xmldom/xmldom": "0.8.15",
     "bcryptjs": "^2.4.3",
     "compression": "^1.8.2",
     "cookie-parser": "^1.4.7",

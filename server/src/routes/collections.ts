@@ -3,6 +3,14 @@ import * as schemas from '../schemas/collections.schemas';
 import { Router, Response, NextFunction } from 'express';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { requireWorkspaceRole, getUserWorkspaceRole } from '../middleware/rbac';
+import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
+import { SnapshotRepository, MAX_SNAPSHOTS_PER_REQUEST } from '../repositories/SnapshotRepository';
+import { planFor, upgradedSchema, findOperation } from '../utils/wsdlSchemas';
+import { buildWsdlImport, sanitizeSourceUrl, WsdlImportError } from '../utils/wsdlImport';
+import { generatedMark, plannedAsRequest, plannedByKey, diffSchemas, reviewRequests, keepValuesDetail, keepHeaders, cachePreview, takePreview, dropPreview, type RequestReview } from '../utils/wsdlRefresh';
+import { getSequelize } from '../db/sequelize';
+import { SqlRequest, SqlRequestSnapshot } from '../db/sql-models';
+import type { PlannedRequest, QName, ValidationSet } from '../utils/wsdlImport';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
@@ -63,11 +71,11 @@ async function resolveWorkspaceId(kind: ItemKind, id: string): Promise<string | 
   return workspaceId;
 }
 
-function checkPermission(kind: ItemKind, minRole: UserRole) {
+function checkPermission(kind: ItemKind, minRole: UserRole, getId?: (req: AuthRequest) => Promise<string | undefined>) {
   return async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
-      const id = req.params.id || req.params.collectionId;
-      const workspaceId = await resolveWorkspaceId(kind, id);
+      const id = (getId ? await getId(req) : undefined) ?? (getId ? '' : req.params.id || req.params.collectionId);
+      const workspaceId = id ? await resolveWorkspaceId(kind, id) : null;
       if (!workspaceId) return res.status(404).json({ message: 'Item not found' });
       req.params.workspaceId = workspaceId;
       (req as any).resolvedWorkspaceId = workspaceId;
@@ -78,7 +86,7 @@ function checkPermission(kind: ItemKind, minRole: UserRole) {
 
       let effectiveRole: UserRole = wsRole as UserRole;
       if (kind === 'collection') {
-        const collectionId = req.params.id || req.params.collectionId;
+        const collectionId = id;
         const collection = await CollectionRepository.findById(collectionId);
         if (collection && Array.isArray(collection.roles) && collection.roles.length > 0) {
           const colEntry = collection.roles.find((r: any) => String(r.userId) === String(req.user!._id));
@@ -96,6 +104,20 @@ function checkPermission(kind: ItemKind, minRole: UserRole) {
       next(e);
     }
   };
+}
+
+/** The caller's role on a request (its workspace role, lowered by a collection role), or null when they cannot read it. */
+async function readableRole(req: AuthRequest, kind: 'request', id: string): Promise<UserRole | null> {
+  const workspaceId = await resolveWorkspaceId(kind, id);
+  if (!workspaceId) return null;
+  if (req.user?.isSuperAdmin) return 'owner';
+  let role = await getUserWorkspaceRole(String(req.user!._id), workspaceId) as UserRole | null;
+  if (!role) return null;
+  const r = await RequestRepository.findById(id);
+  const collection = r ? await CollectionRepository.findById(r.collectionId) : null;
+  const entry = Array.isArray(collection?.roles) ? collection!.roles.find((x: any) => String(x.userId) === String(req.user!._id)) : undefined;
+  if (entry && ROLE_RANK[entry.role as UserRole] < ROLE_RANK[role]) role = entry.role as UserRole;
+  return role;
 }
 
 router.use(authenticate);
@@ -134,8 +156,11 @@ function auditChange(req: AuthRequest, workspaceId: string, action: string, deta
 
 router.get('/workspaces/:workspaceId/tree', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
   const full = req.query.full === '1' || req.query.full === 'true';
-  const collections = await CollectionRepository.findByWorkspace(req.params.workspaceId, full ? undefined : { limit: 200 });
-  const ids = collections.map(c => c._id);
+  const found = await CollectionRepository.findByWorkspace(req.params.workspaceId, full ? undefined : { limit: 200 });
+  const ids = found.map(c => c._id);
+  // hasSchemas: the tree offers "New SOAP request…" without loading each collection's WSDL list first.
+  const withSchemas = await ApiSchemaRepository.collectionsWithSchemas(ids);
+  const collections = found.map(c => (withSchemas.has(String(c._id)) ? { ...c, hasSchemas: true } : c));
   let json: string;
   if (ids.length > 0 && full) {
     // Full mode: the requests' JSON columns go out as stored (no parse, no stringify again).
@@ -238,8 +263,10 @@ router.put('/collections/:id', validate(schemas.updateCollectionSchema), checkPe
 
 router.delete('/collections/:id', checkPermission('collection', 'editor'), async (req: AuthRequest, res: Response) => {
   // Folders, requests, share links and fork bookkeeping go with it.
-  await CascadeRepository.deleteCollectionTree(req.params.id);
+  const detachedForks = await CascadeRepository.deleteCollectionTree(req.params.id);
   workspaceIdCache.delete(`collection:${req.params.id}`);
+  // Its forks are kept as regular collections (FORK-DETACH); tell their owners.
+  if (detachedForks.length) await (await import('./forks')).announceForksDetached(detachedForks, 'source-deleted');
   logAudit(String(req.user!._id), 'collection.delete', { targetType: 'Workspace', targetId: String((req as any).resolvedWorkspaceId), details: { collectionId: req.params.id } });
   emitToWorkspace((req as any).resolvedWorkspaceId, 'collection:deleted', req.params.id);
   return res.json({ message: 'Collection deleted' });
@@ -376,8 +403,17 @@ router.post('/collections/:collectionId/requests', validate(schemas.createReques
     if (!folder || folder.collectionId !== req.params.collectionId) return res.status(400).json({ message: 'Folder must be in this collection' });
   }
   const defaultOrder = await RequestRepository.countInCollection(req.params.collectionId, req.body.folderId ?? null);
-  const { name, method, url, params, headers, auth, body, settings, preRequestScript, testScript, description, folderId, order } = req.body;
+  const { name, method, url, params, headers, auth, body, settings, preRequestScript, testScript, description, folderId, order, copySnapshotsFrom } = req.body;
+  // The saved responses of the source come along only when the caller can read it.
+  const snapshotSource = copySnapshotsFrom ? await readableRole(req, 'request', copySnapshotsFrom) : null;
+  if (copySnapshotsFrom && !snapshotSource) return res.status(404).json({ message: 'Source request not found' });
   const request = await RequestRepository.create({ name: name || 'New Request', method, url, params, headers, auth, body, settings, preRequestScript, testScript, description, folderId: folderId ?? null, collectionId: req.params.collectionId, order: order ?? defaultOrder, createdBy: String(req.user!._id) });
+  if (snapshotSource) {
+    const wsId = String((req as any).resolvedWorkspaceId);
+    // Like a fork: a viewer of the source gets the secrets masked.
+    const copies = await SnapshotRepository.copyToRequest(copySnapshotsFrom, { requestId: request._id, collectionId: req.params.collectionId, workspaceId: wsId }, { mask: snapshotSource === 'viewer' });
+    for (const s of copies) emitToWorkspace(wsId, 'snapshot:created', s);
+  }
   // targetId is the workspace, not the request: GET /workspaces/:id/activity
   // filters audit rows by targetId, so logging the request id here meant the
   // workspace Activity tab could never show this (or anything else). The
@@ -399,6 +435,492 @@ router.get('/requests/:id', checkPermission('request', 'viewer'), async (req: Au
   // the same author enrichment the POST/DELETE responses get.
   const updater = request.updatedBy ? await UserRepository.findById(request.updatedBy) : null;
   return res.json(await withCommentAuthors({ ...request, updatedByName: updater?.name }));
+});
+
+// Imported WSDL schemas of a collection (no documents), and the prepared validation set the client validates against.
+router.get('/collections/:id/schemas', checkPermission('collection', 'viewer'), async (req: AuthRequest, res: Response) => {
+  const list = await ApiSchemaRepository.findByCollection(req.params.id);
+  return res.json(list.map(({ _id, ...rest }) => rest));
+});
+
+const schemaCollection = async (req: AuthRequest) => (await ApiSchemaRepository.findById(req.params.id))?.collectionId;
+
+router.get('/schemas/:id/validation',
+  checkPermission('collection', 'viewer', schemaCollection),
+  async (req: AuthRequest, res: Response) => {
+    const stored = await ApiSchemaRepository.findById(req.params.id);
+    if (!stored) return res.status(404).json({ message: 'Schema not found' });
+    // A set stored before format 2 (no output/faults) is rebuilt from the stored files once.
+    const schema = await upgradedSchema(stored);
+    const etag = `"${schema.sha256}"`;
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'private, no-cache');
+    if (req.headers['if-none-match'] === etag) return res.status(304).end();
+    res.type('application/json').send(schema.validation);
+  });
+
+const qn = (q: QName | null | undefined) => (q ? { ns: q.ns, local: q.local } : null);
+
+// The operations of a stored WSDL, grouped by service and port, for the "New SOAP request" picker.
+router.get('/schemas/:id/operations', checkPermission('collection', 'viewer', schemaCollection), async (req: AuthRequest, res: Response) => {
+  const stored = await ApiSchemaRepository.findById(req.params.id);
+  if (!stored) return res.status(404).json({ message: 'Schema not found' });
+  const schema = await upgradedSchema(stored);
+  const set = JSON.parse(schema.validation) as ValidationSet;
+  const services: { name: string; ports: { name: string; soapVersion: string; address: string; operations: any[] }[] }[] = [];
+  for (const [key, op] of Object.entries(set.operations)) {
+    const [svcPort, opPart] = key.split('#');
+    const svcName = op.service ?? (svcPort.includes('/') ? svcPort.slice(0, svcPort.indexOf('/')) : '');
+    const portName = op.port ?? svcPort.slice(svcPort.indexOf('/') + 1);
+    let svc = services.find((s) => s.name === svcName);
+    if (!svc) services.push(svc = { name: svcName, ports: [] });
+    let port = svc.ports.find((p) => p.name === portName);
+    if (!port) svc.ports.push(port = { name: portName, soapVersion: op.soapVersion, address: op.address ?? '', operations: [] });
+    port.operations.push({
+      key, name: op.name ?? opPart.replace(/~\d+$/, ''), soapAction: op.soapAction, style: op.style, use: op.use,
+      input: qn(op.inputElement), output: qn(op.outputElement), oneWay: !!op.oneWay, faults: (op.faults ?? []).map((f) => f.name),
+    });
+  }
+  let files = 0;
+  try { files = JSON.parse(schema.files || '[]').length; } catch { /* no stored files */ }
+  return res.json({ id: schema.id, name: schema.name, services, files });
+});
+
+// New requests from WSDL operations: the same URL, headers and sample body the import creates, linked to the schema.
+router.post('/schemas/:id/requests', validate(schemas.createSoapRequestsSchema), checkPermission('collection', 'editor', schemaCollection), async (req: AuthRequest, res: Response) => {
+  const stored = await ApiSchemaRepository.findById(req.params.id);
+  if (!stored) return res.status(404).json({ message: 'Schema not found' });
+  const schema = await upgradedSchema(stored);
+  const collectionId = schema.collectionId;
+  const wsId = (req as any).resolvedWorkspaceId;
+  let plan;
+  try { plan = await planFor(schema); } catch (e: any) { return res.status(400).json({ message: `The stored WSDL could not be read again: ${e?.message ?? e}` }); }
+  const byKey = new Map<string, { svc: string; port: string; r: PlannedRequest }>();
+  for (const s of plan.services) for (const p of s.ports) for (const r of p.requests) byKey.set(r.operationKey, { svc: s.name, port: p.name, r });
+  const ops: { key: string; svc: string; port: string; r: PlannedRequest }[] = [];
+  for (const key of req.body.operations as string[]) {
+    const k = byKey.has(key) ? key : [...byKey.keys()].find((x) => x.endsWith(`/${key}`));
+    if (!k) return res.status(400).json({ message: `Operation ${key} is not in this WSDL` });
+    ops.push({ key: k, ...byKey.get(k)! });
+  }
+  const target: string | null | undefined = req.body.folderId;
+  const folders = await FolderRepository.findByCollection(collectionId);
+  if (target && target !== 'auto' && !folders.some((f) => f._id === target)) return res.status(400).json({ message: 'Folder must be in this collection' });
+  const newFolders: any[] = [];
+  const folderNamed = async (name: string, parent: string | null) => {
+    let f = folders.find((x) => (x.parentFolderId ?? null) === parent && x.name === name);
+    if (!f) {
+      f = await FolderRepository.create({ collectionId, name, parentFolderId: parent, order: await FolderRepository.countInCollection(collectionId, parent) });
+      folders.push(f);
+      newFolders.push(f);
+    }
+    return f._id;
+  };
+  const taken = new Map<string, Set<string>>(); // folder id -> request names in it
+  const namesIn = async (folderId: string | null) => {
+    const k = folderId ?? '';
+    if (!taken.has(k)) {
+      const list = folderId ? await RequestRepository.findByFolder(folderId) : (await RequestRepository.findByCollection(collectionId)).filter((r) => !r.folderId);
+      taken.set(k, new Set(list.map((r) => r.name)));
+    }
+    return taken.get(k)!;
+  };
+  const created: any[] = [];
+  for (const op of ops) {
+    const folderId = target === null ? null : target && target !== 'auto' ? target : await folderNamed(op.port, await folderNamed(op.svc, null));
+    const names = await namesIn(folderId);
+    // A second request for an operation is "GetQuote (2)", the next free number.
+    let name = ops.length === 1 && req.body.name ? req.body.name : op.r.name;
+    if (!(ops.length === 1 && req.body.name) && names.has(name)) {
+      let n = 2;
+      while (names.has(`${op.r.name} (${n})`)) n++;
+      name = `${op.r.name} (${n})`;
+    }
+    names.add(name);
+    const request = await RequestRepository.create({
+      name, collectionId, folderId, method: 'POST', url: op.r.url, headers: op.r.headers,
+      body: { mode: 'raw', raw: op.r.body, rawLanguage: 'xml' } as any,
+      settings: { schema: { id: schema.id, operation: op.key, generated: generatedMark(plannedAsRequest(op.r)) } } as any,
+      createdBy: String(req.user!._id), params: [], auth: { type: 'none' } as any, preRequestScript: '', testScript: '',
+      order: await RequestRepository.countInCollection(collectionId, folderId), comments: [], description: '',
+    });
+    created.push(request);
+  }
+  for (const f of newFolders) {
+    auditChange(req, wsId, 'folder.create', { folderId: f._id, name: f.name, collectionId });
+    emitToWorkspace(wsId, 'folder:created', f);
+  }
+  for (const r of created) {
+    auditChange(req, wsId, 'request.create', { requestId: r._id, requestName: r.name, collectionId, source: 'wsdl', operation: r.settings?.schema?.operation });
+    emitToWorkspace(wsId, 'request:created', r);
+  }
+  syncForksAsync(collectionId);
+  return res.status(201).json({ requests: created, folders: newFolders });
+});
+
+// A sample response of an operation (output, a declared fault, or a Fault without detail), built from the WSDL; nothing is sent.
+router.get('/schemas/:id/sample', checkPermission('collection', 'viewer', schemaCollection), async (req: AuthRequest, res: Response) => {
+  const stored = await ApiSchemaRepository.findById(req.params.id);
+  if (!stored) return res.status(404).json({ message: 'Schema not found' });
+  const schema = await upgradedSchema(stored);
+  const set = JSON.parse(schema.validation) as ValidationSet;
+  const found = findOperation(set, String(req.query.operation ?? ''));
+  if (!found) return res.status(404).json({ message: 'Operation not found in this WSDL' });
+  const [key, op] = found;
+  const message = String(req.query.message || 'output');
+  let plan;
+  try { plan = await planFor(schema); } catch (e: any) { return res.status(400).json({ message: `The stored WSDL could not be read again: ${e?.message ?? e}` }); }
+  const sample = plan.sample(key, message);
+  if (!sample) return res.status(404).json({ message: op.oneWay && message === 'output' ? `${op.name ?? 'This operation'} is one-way: the WSDL defines no response` : 'This operation has no such message' });
+  const variants = [
+    ...(op.oneWay ? [] : [{ value: 'output', label: `Output · ${op.outputElement?.local ?? 'empty Body'}` }]),
+    ...(op.faults ?? []).map((f) => ({ value: `fault:${f.name}`, label: `Fault · ${f.name}` })),
+    { value: 'fault', label: 'SOAP Fault (no detail)' },
+  ];
+  return res.json({
+    ...sample, message, operation: key, schemaName: schema.name, variants,
+    statusText: sample.status === 200 ? 'OK' : 'Internal Server Error',
+    contentType: op.soapVersion === '1.2' ? 'application/soap+xml; charset=utf-8' : 'text/xml; charset=utf-8',
+  });
+});
+
+// ── Refresh WSDL: an editor's machine fetches the WSDL again (the server never fetches), the server diffs it against
+// the stored copy, and an apply changes requests, folders and the stored WSDL in one transaction ──
+const displayName = async (id: string) => { const u = await UserRepository.findById(id); return u?.name || u?.email || 'Someone'; };
+async function schemaPayload(schemaId: string, collectionId: string) {
+  const s = (await ApiSchemaRepository.findByCollection(collectionId)).find((x) => x.id === schemaId);
+  if (!s) return null;
+  const { _id, ...rest } = s;
+  return { ...rest, refreshedByName: s.refreshedBy ? await displayName(s.refreshedBy) : null };
+}
+const emptySet: ValidationSet = { root: '', files: {}, operations: {} };
+const parseSet = (json: string): ValidationSet => { try { return JSON.parse(json); } catch { return emptySet; } };
+
+router.patch('/schemas/:id', validate(schemas.updateApiSchemaSchema), checkPermission('collection', 'editor', schemaCollection), async (req: AuthRequest, res: Response) => {
+  const stored = await ApiSchemaRepository.findById(req.params.id);
+  if (!stored) return res.status(404).json({ message: 'Schema not found' });
+  let sourceUrl: string | null = null;
+  if (req.body.sourceUrl) {
+    let protocol = '';
+    try { protocol = new URL(req.body.sourceUrl).protocol; } catch { /* not a URL */ }
+    if (protocol !== 'http:' && protocol !== 'https:') return res.status(400).json({ message: 'The source URL must be an http:// or https:// URL' });
+    sourceUrl = sanitizeSourceUrl(req.body.sourceUrl);
+  }
+  await ApiSchemaRepository.update(stored.id, { sourceUrl, ...(sourceUrl ? { sourceKind: 'url' } : {}) });
+  const wsId = (req as any).resolvedWorkspaceId;
+  auditChange(req, wsId, 'schema.update', { schemaId: stored.id, name: stored.name, collectionId: stored.collectionId, fields: ['sourceUrl'] });
+  const payload = await schemaPayload(stored.id, stored.collectionId);
+  emitToWorkspace(wsId, 'schema:updated', payload);
+  return res.json(payload);
+});
+
+router.post('/schemas/:id/refresh/preview', validate(schemas.refreshPreviewSchema), checkPermission('collection', 'editor', schemaCollection), async (req: AuthRequest, res: Response) => {
+  const found = await ApiSchemaRepository.findById(req.params.id);
+  if (!found) return res.status(404).json({ message: 'Schema not found' });
+  const stored = await upgradedSchema(found);
+  const { wsdl, files, main, sourceUrl, sourceKind } = req.body;
+  if (!wsdl && !files?.length) return res.status(400).json({ message: 'A WSDL document is required' });
+  let bundle = files?.length ? files : [{ id: 'f0', name: 'service.wsdl', content: wsdl }];
+  // A pasted / uploaded copy of a single document takes the stored main file's name, so the same WSDL is "up to date".
+  if (bundle.length === 1 && !bundle[0].url) {
+    let storedMain: { name?: string } | undefined;
+    try { storedMain = JSON.parse(stored.files || '[]')[0]; } catch { /* no stored files */ }
+    if (storedMain?.name) bundle = [{ ...bundle[0], name: storedMain.name }];
+  }
+  let plan;
+  try {
+    plan = await buildWsdlImport(bundle, main ?? bundle[0].id, { name: stored.name, sourceUrl });
+  } catch (error: any) {
+    // Nothing is stored or changed: the stored WSDL, Validate and every request stay as they are.
+    const message = error instanceof WsdlImportError ? error.message : 'Failed to parse WSDL: ' + error.message;
+    return res.status(400).json({ message, ...(error?.missingImports ? { missingImports: error.missingImports } : {}) });
+  }
+  const userId = String(req.user!._id);
+  const wsId = (req as any).resolvedWorkspaceId;
+  if (plan.sha256 === stored.sha256) {
+    // Already up to date: only "Last refreshed" moves.
+    await ApiSchemaRepository.update(stored.id, { refreshedAt: new Date(), refreshedBy: userId });
+    auditChange(req, wsId, 'schema.refresh', { schemaId: stored.id, name: stored.name, collectionId: stored.collectionId, same: true, sha256: stored.sha256 });
+    const payload = await schemaPayload(stored.id, stored.collectionId);
+    emitToWorkspace(wsId, 'schema:updated', { ...payload, refresh: { same: true, byUserId: userId } });
+    return res.json({ same: true, baseSha256: stored.sha256, newSha256: plan.sha256, files: plan.storedFiles.length, schema: payload });
+  }
+  const oldSet = parseSet(stored.validation);
+  const oldPlanned = plannedByKey(await planFor(stored).catch(() => null));
+  const newPlanned = plannedByKey(plan);
+  const diff = diffSchemas(oldSet, plan.validation, oldPlanned, newPlanned);
+  const requests = await RequestRepository.findByCollection(stored.collectionId);
+  const byId = new Map(requests.map((r) => [r._id, r]));
+  const reviewed = await Promise.all(reviewRequests(requests, stored.id, oldSet, plan.validation, diff, oldPlanned).map(async (r) => {
+    if (r.status === 'removed') return { ...r, ...await removalRisk(byId.get(r.id)!, r) };
+    const np = r.newKey ? newPlanned.get(r.newKey) : undefined;
+    if (!np || !r.edited || r.status !== 'changed') return r;
+    // What "Show body diff" compares: the request now, and what Overwrite makes of it (with and without its values).
+    const cur = byId.get(r.id)!;
+    const currentBody = cur.body?.mode === 'raw' ? String(cur.body.raw ?? '') : '';
+    const kept = keepValuesDetail(currentBody, np.body);
+    return { ...r, currentBody, generatedBody: np.body, keptBody: kept.xml, valuesLost: kept.lost, valuesDropped: kept.dropped };
+  }));
+  const counts = { changed: 0, added: 0, removed: 0, same: 0 };
+  for (const o of diff.operations) counts[o.status]++;
+  const entry = cachePreview({ schemaId: stored.id, userId, baseSha256: stored.sha256, plan, sourceUrl: plan.sourceUrl, sourceKind: sourceKind ?? (sourceUrl ? 'url' : 'file') });
+  return res.json({
+    previewId: entry.id, expiresAt: new Date(entry.expires).toISOString(), same: false,
+    baseSha256: stored.sha256, newSha256: plan.sha256, name: stored.name, sourceUrl: entry.sourceUrl, files: plan.storedFiles.length, sizeBytes: plan.sizeBytes,
+    counts, ports: diff.ports, operations: diff.operations, requests: reviewed, warnings: plan.warnings,
+  });
+});
+
+class RefreshConflict extends Error {}
+class RequestsChanged extends Error {}
+
+/** A request of a removed operation that holds the user's work (edits, scripts, snapshots) is deleted only when the
+ *  review confirms that one request; otherwise it is kept and marked "Not in WSDL". */
+async function removalRisk(cur: any, r: RequestReview) {
+  const scripts = !!(String(cur.preRequestScript ?? '').trim() || String(cur.testScript ?? '').trim());
+  const snapshots = await SnapshotRepository.countByRequest(cur._id);
+  return { scripts, snapshots, confirmDelete: r.edited || scripts || snapshots > 0 };
+}
+
+router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), checkPermission('collection', 'editor', schemaCollection), async (req: AuthRequest, res: Response) => {
+  const { previewId, baseSha256 } = req.body;
+  const decisions: Record<string, 'overwrite' | 'keep' | 'new' | 'delete'> = req.body.decisions ?? {};
+  const skipCreate: string[] = req.body.skipCreate ?? [];
+  // Owner decisions: removed operations are deleted by default; Overwrite keeps the user's values.
+  const opts = { keepValues: true, keepHeaders: true, createNew: true, endpoints: true, removed: 'delete' as 'delete' | 'mark' | 'obsolete', backup: true, ...(req.body.options ?? {}) };
+  const preview = takePreview(previewId, req.params.id, String(req.user!._id));
+  if (!preview) return res.status(409).json({ code: 'PREVIEW_EXPIRED', message: 'This review expired or was already applied. Check for changes again.' });
+  const stored = await ApiSchemaRepository.findById(req.params.id);
+  if (!stored) return res.status(404).json({ message: 'Schema not found' });
+  const stale = () => res.status(409).json({ code: 'SCHEMA_CHANGED', message: 'The stored WSDL changed since this review (it was refreshed again). Check for changes again.' });
+  if (stored.sha256 !== baseSha256 || preview.baseSha256 !== baseSha256) return stale();
+
+  const plan = preview.plan;
+  const collectionId = stored.collectionId;
+  const userId = String(req.user!._id);
+  const wsId = (req as any).resolvedWorkspaceId;
+  const oldSet = parseSet(stored.validation);
+  const oldPlanned = plannedByKey(await planFor(stored).catch(() => null));
+  const newPlanned = plannedByKey(plan);
+  const diff = diffSchemas(oldSet, plan.validation, oldPlanned, newPlanned);
+  // Read inside the transaction (below), so what is applied is what was reviewed.
+  let requests: Awaited<ReturnType<typeof RequestRepository.findByCollection>> = [];
+  let reviewed: RequestReview[] = [];
+  let byId = new Map<string, (typeof requests)[number]>();
+  const folders = await FolderRepository.findByCollection(collectionId);
+  const now = new Date();
+  const summary = { updated: 0, created: 0, kept: 0, removed: 0, removedMode: opts.removed, endpoints: 0, snapshots: 0, protected: 0, valuesNotKept: 0 };
+  const out = { updated: [] as any[], created: [] as any[], deleted: [] as string[], folders: [] as any[], snapshots: [] as any[] };
+
+  const orders = new Map<string, number>();
+  const nextOrder = (folderId: string | null) => {
+    const k = folderId ?? '';
+    if (!orders.has(k)) orders.set(k, requests.filter((r) => (r.folderId ?? null) === folderId).length);
+    const n = orders.get(k)!;
+    orders.set(k, n + 1);
+    return n;
+  };
+  const names = new Map<string, Set<string>>();
+  const uniqueName = (folderId: string | null, base: string) => {
+    const k = folderId ?? '';
+    if (!names.has(k)) names.set(k, new Set(requests.filter((r) => (r.folderId ?? null) === folderId).map((r) => r.name)));
+    const set = names.get(k)!;
+    let name = base;
+    for (let n = 2; set.has(name); n++) name = `${base} (${n})`;
+    set.add(name);
+    return name;
+  };
+  // Only a URL still equal to the old soap:address moves; {{variables}} and hand-typed URLs stay.
+  const movedUrl = (r: RequestReview, url: string): string | null => {
+    if (!opts.endpoints || !r.oldKey || !r.newKey) return null;
+    const o = oldSet.operations[r.oldKey]?.address, n = plan.validation.operations[r.newKey]?.address;
+    return o && n && o !== n && String(url ?? '').trim() === o ? n : null;
+  };
+  const newRequest = (name: string, folderId: string | null, operation: string, np: { url: string; headers: any[]; body: string }) => ({
+    name, collectionId, folderId, method: 'POST', url: np.url, headers: np.headers, body: { mode: 'raw', raw: np.body, rawLanguage: 'xml' } as any,
+    settings: { schema: { id: stored.id, operation, generated: generatedMark(plannedAsRequest(np as any)) } } as any,
+    createdBy: userId, params: [], auth: { type: 'none' } as any, preRequestScript: '', testScript: '', order: nextOrder(folderId), comments: [], description: '',
+  });
+  const backupName = `Before WSDL refresh · ${now.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
+  try {
+    await getSequelize().transaction(async (t) => {
+      // Locks the schema row (Postgres / MySQL; SQLite serialises writers): a second apply waits, then sees the new hash.
+      const fresh = await ApiSchemaRepository.findById(stored.id, t, true);
+      if (!fresh || fresh.sha256 !== baseSha256) throw new RefreshConflict();
+      requests = await RequestRepository.findByCollection(collectionId, t);
+      reviewed = reviewRequests(requests, stored.id, oldSet, plan.validation, diff, oldPlanned);
+      byId = new Map(requests.map((r) => [r._id, r]));
+      // RF-8: a teammate edited, added or deleted a request of this WSDL since the review.
+      if (req.body.requests) {
+        const sent = new Map<string, string | null>(req.body.requests.map((r: { id: string; updatedAt: string | null }) => [r.id, r.updatedAt]));
+        const version = (id: string) => { const d = byId.get(id)?.updatedAt; return d ? new Date(d).getTime() : null; };
+        const drift = reviewed.length !== sent.size || reviewed.some((r) => !sent.has(r.id) || version(r.id) !== (sent.get(r.id) ? new Date(sent.get(r.id)!).getTime() : null));
+        if (drift) throw new RequestsChanged();
+      }
+      const folderNamed = async (name: string, parent: string | null) => {
+        let f = folders.find((x) => (x.parentFolderId ?? null) === parent && x.name === name);
+        if (!f) {
+          f = await FolderRepository.create({ collectionId, name, parentFolderId: parent, order: folders.filter((x) => (x.parentFolderId ?? null) === parent).length }, t);
+          folders.push(f);
+          out.folders.push(f);
+        }
+        return f._id;
+      };
+      for (const r of reviewed) {
+        const cur = byId.get(r.id)!;
+        const link = cur.settings?.schema ?? {};
+        if (r.status === 'gone') continue;
+        if (r.status === 'removed') {
+          summary.removed++;
+          if (opts.removed === 'delete') {
+            if ((await removalRisk(cur, r)).confirmDelete && decisions[r.id] !== 'delete') { summary.protected++; continue; }
+            await RequestRepository.delete(cur._id, t); out.deleted.push(cur._id);
+          }
+          else if (opts.removed === 'obsolete') {
+            const obsolete = await folderNamed('Obsolete', null);
+            if (cur.folderId !== obsolete) out.updated.push(await RequestRepository.update(cur._id, { folderId: obsolete, order: nextOrder(obsolete) }, { transaction: t }));
+          }
+          continue; // mark: "Not in WSDL" is computed from the stored set
+        }
+        const np = r.newKey ? newPlanned.get(r.newKey) : undefined;
+        const moved = movedUrl(r, cur.url);
+        const url = moved ?? cur.url;
+        if (moved) summary.endpoints++;
+        const settings = (patch: object) => ({ ...(cur.settings ?? {}), schema: { ...link, id: stored.id, operation: r.newKey ?? link.operation, ...patch } });
+        if (r.status === 'changed' && np) {
+          const decision = !r.edited ? 'update' : decisions[r.id] ?? 'overwrite';
+          if (decision === 'update' || decision === 'overwrite') {
+            // The backup is saved even when the request already has 50 snapshots: it is what an overwrite can be undone from.
+            if (decision === 'overwrite' && opts.backup) {
+              const s = await SnapshotRepository.create({ requestId: cur._id, collectionId, workspaceId: wsId, createdBy: userId }, {
+                name: backupName, description: 'Saved before Refresh WSDL overwrote this request',
+                request: { method: cur.method, url: cur.url, params: cur.params, headers: cur.headers, auth: cur.auth, body: cur.body },
+                response: { status: 0, statusText: 'Not sent', headers: {}, body: '', responseTime: 0, size: 0 },
+              }, { transaction: t });
+              out.snapshots.push(s);
+              summary.snapshots++;
+            }
+            const raw = cur.body?.mode === 'raw' ? String(cur.body.raw ?? '') : '';
+            const kept = decision === 'overwrite' && opts.keepValues ? keepValuesDetail(raw, np.body) : null;
+            if (kept?.lost) summary.valuesNotKept++;
+            const body = kept ? kept.xml : np.body;
+            const headers = decision === 'overwrite' && opts.keepHeaders ? keepHeaders(cur.headers ?? [], np.headers) : np.headers;
+            // The mark is what was generated (with this URL): values the user keeps still count as edits next time.
+            out.updated.push(await RequestRepository.update(cur._id, {
+              method: 'POST', url, headers, body: { ...(cur.body ?? {}), mode: 'raw', raw: body, rawLanguage: 'xml' },
+              settings: settings({ generated: generatedMark(plannedAsRequest(np, url)) }),
+            }, { transaction: t }));
+            summary.updated++;
+            continue;
+          }
+          if (decision === 'new') {
+            out.created.push(await RequestRepository.create(newRequest(uniqueName(cur.folderId ?? null, `${cur.name} (updated)`), cur.folderId ?? null, r.newKey!, np), t));
+            summary.created++;
+          } else summary.kept++;
+        }
+        // Keep mine, Create new (the original), unchanged operations: the content stays; the link follows the new key and
+        // the URL the new address (an untouched request stays untouched: its mark moves with the URL).
+        const keyMoved = !!r.newKey && r.newKey !== link.operation;
+        if (moved || keyMoved) {
+          const patch = moved && !r.edited ? { generated: generatedMark({ method: cur.method, url, headers: cur.headers, body: cur.body }) } : {};
+          out.updated.push(await RequestRepository.update(cur._id, { url, settings: settings(patch) }, { transaction: t }));
+        }
+      }
+      if (opts.createNew) {
+        for (const op of diff.operations) {
+          if (op.status !== 'added' || skipCreate.includes(op.key)) continue;
+          const np = newPlanned.get(op.key);
+          if (!np) continue;
+          const folderId = await folderNamed(op.port, await folderNamed(op.service, null));
+          out.created.push(await RequestRepository.create(newRequest(uniqueName(folderId, np.name), folderId, op.key, np), t));
+          summary.created++;
+        }
+      }
+      await ApiSchemaRepository.update(stored.id, {
+        files: JSON.stringify(plan.storedFiles), validation: plan.validationJson, sha256: plan.sha256, sizeBytes: plan.sizeBytes,
+        refreshedAt: now, refreshedBy: userId, sourceKind: preview.sourceKind,
+        ...(req.body.saveSourceUrl && preview.sourceUrl ? { sourceUrl: preview.sourceUrl } : {}),
+      }, t);
+    });
+  } catch (e) {
+    if (e instanceof RefreshConflict) return stale();
+    if (e instanceof RequestsChanged) return res.status(409).json({ code: 'REQUESTS_CHANGED', message: 'Requests of this WSDL changed since this review (edited, added or deleted by someone). Check for changes again.' });
+    throw e;
+  }
+  dropPreview(previewId);
+
+  const byName = await displayName(userId);
+  const tag = { by: byName, byUserId: userId, schemaId: stored.id };
+  for (const f of out.folders) emitToWorkspace(wsId, 'folder:created', f);
+  for (const r of out.created) emitToWorkspace(wsId, 'request:created', r);
+  for (const r of out.updated) if (r) emitToWorkspace(wsId, 'request:updated', { ...r, _wsdlRefresh: tag });
+  for (const id of out.deleted) { workspaceIdCache.delete(`request:${id}`); emitToWorkspace(wsId, 'request:deleted', id); }
+  for (const s of out.snapshots) emitToWorkspace(wsId, 'snapshot:created', snapshotEvent(s));
+  const payload = await schemaPayload(stored.id, collectionId);
+  emitToWorkspace(wsId, 'schema:updated', { ...payload, refresh: { ...summary, byUserId: userId, by: byName } });
+  auditChange(req, wsId, 'schema.refresh', { schemaId: stored.id, name: stored.name, collectionId, baseSha256, sha256: plan.sha256, ...summary, sourceKind: preview.sourceKind });
+  syncForksAsync(collectionId);
+  return res.json({ summary, ...(summary.snapshots ? { backupName } : {}), schema: payload, created: out.created.map((r) => r._id), updated: out.updated.filter(Boolean).map((r) => r._id), deleted: out.deleted });
+});
+
+// ── Snapshots ("Save to request"): viewers read, editors write ──
+const snapshotCollection = async (req: AuthRequest) => (await SnapshotRepository.findById(req.params.id))?.collectionId;
+const snapshotEvent = (s: any) => { const { request: _r, response: _b, ...summary } = s; return summary; };
+
+router.get('/workspaces/:workspaceId/snapshots', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
+  return res.json(await SnapshotRepository.listByWorkspace(req.params.workspaceId));
+});
+
+router.get('/snapshots/:id', checkPermission('collection', 'viewer', snapshotCollection), async (req: AuthRequest, res: Response) => {
+  const s = await SnapshotRepository.findById(req.params.id);
+  if (!s) return res.status(404).json({ message: 'Snapshot not found' });
+  return res.json(s);
+});
+
+// The same guard as PATCH / DELETE: the collection role (a collection can narrow a workspace editor to viewer).
+const requestCollection = async (req: AuthRequest) => (await RequestRepository.findById(req.params.id))?.collectionId;
+class SnapshotLimit extends Error {}
+
+router.post('/requests/:id/snapshots', validate(schemas.createSnapshotSchema), checkPermission('collection', 'editor', requestCollection), async (req: AuthRequest, res: Response) => {
+  const request = await RequestRepository.findById(req.params.id);
+  if (!request) return res.status(404).json({ message: 'Request not found' });
+  const wsId = (req as any).resolvedWorkspaceId;
+  let s;
+  try {
+    // Count and insert in one transaction with the request row locked (Postgres / MySQL; SQLite serialises writers),
+    // so parallel saves cannot pass the cap.
+    s = await getSequelize().transaction(async (t) => {
+      await SqlRequest.findByPk(request._id, { transaction: t, lock: t.LOCK.UPDATE });
+      if (await SqlRequestSnapshot.count({ where: { requestId: request._id }, transaction: t }) >= MAX_SNAPSHOTS_PER_REQUEST) throw new SnapshotLimit();
+      return SnapshotRepository.create({ requestId: request._id, collectionId: request.collectionId, workspaceId: wsId, createdBy: String(req.user!._id) }, req.body, { transaction: t });
+    });
+  } catch (e) {
+    if (!(e instanceof SnapshotLimit)) throw e;
+    return res.status(409).json({ code: 'SNAPSHOT_LIMIT', limit: MAX_SNAPSHOTS_PER_REQUEST, message: `${request.name} already has ${MAX_SNAPSHOTS_PER_REQUEST} snapshots, the most a request keeps. Delete one to save another.` });
+  }
+  auditChange(req, wsId, 'snapshot.create', { snapshotId: s._id, name: s.name, requestId: request._id, requestName: request.name, collectionId: request.collectionId, secretsIncluded: s.secretsIncluded, isSample: s.isSample });
+  emitToWorkspace(wsId, 'snapshot:created', snapshotEvent(s));
+  return res.status(201).json(s);
+});
+
+router.patch('/snapshots/:id', validate(schemas.updateSnapshotSchema), checkPermission('collection', 'editor', snapshotCollection), async (req: AuthRequest, res: Response) => {
+  const s = await SnapshotRepository.update(req.params.id, req.body);
+  if (!s) return res.status(404).json({ message: 'Snapshot not found' });
+  const wsId = (req as any).resolvedWorkspaceId;
+  auditChange(req, wsId, 'snapshot.update', { snapshotId: s._id, name: s.name, requestId: s.requestId, collectionId: s.collectionId, fields: Object.keys(req.body) });
+  emitToWorkspace(wsId, 'snapshot:updated', snapshotEvent(s));
+  return res.json(s);
+});
+
+router.delete('/snapshots/:id', checkPermission('collection', 'editor', snapshotCollection), async (req: AuthRequest, res: Response) => {
+  const s = await SnapshotRepository.findById(req.params.id);
+  if (!s) return res.status(404).json({ message: 'Snapshot not found' });
+  await SnapshotRepository.delete(s._id);
+  const wsId = (req as any).resolvedWorkspaceId;
+  auditChange(req, wsId, 'snapshot.delete', { snapshotId: s._id, name: s.name, requestId: s.requestId, collectionId: s.collectionId });
+  emitToWorkspace(wsId, 'snapshot:deleted', { id: s._id, requestId: s.requestId, collectionId: s.collectionId });
+  return res.json({ message: 'Snapshot deleted' });
 });
 
 router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermission('request', 'editor'), async (req: AuthRequest, res: Response) => {

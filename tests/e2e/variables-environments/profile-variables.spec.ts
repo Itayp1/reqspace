@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { selectWorkspace, expectWorkspaceListed, registerUser, openNewWorkspace } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser, openNewWorkspace, apiAs, activeWorkspaceId } from '../helpers';
 
 /**
  * Profile variables are the user's own values (phone, email, ...) and must
@@ -99,5 +99,87 @@ test.describe('Profile variables across workspaces', () => {
     await expect(inA.getByPlaceholder('Value').nth(0)).toHaveValue(PHONE);
     await expect(inA.getByPlaceholder('New variable').nth(1)).toHaveValue('myemail');
     await expect(inA.getByPlaceholder('Value').nth(1)).toHaveValue('me@profile.example.com');
+  });
+});
+
+test.describe('viewer', () => {
+  // The viewer's direct API writes to shared environments are refused on purpose.
+  test.use({ allowFpErrors: [/server-auth|status code 403/] });
+  test('viewer of a shared workspace: own profile variables are editable and kept on the server; shared environments are read-only', async ({ page, browser }) => {
+    const ownerEmail = await registerUser(page, 'pvowner');
+    const wsId = await activeWorkspaceId(page);
+    const owner = await apiAs(ownerEmail);
+    const env = await (await owner.post(`/api/workspaces/${wsId}/environments`, {
+      data: { name: 'PV Shared', variables: [{ key: 'base', initialValue: 'b', currentValue: 'b', type: 'default', enabled: true }] },
+    })).json();
+    const envId = env.id ?? env._id;
+
+    const viewerPage = await browser.newPage();
+    const viewerEmail = await registerUser(viewerPage, 'pvviewer');
+    const ownWsId = await activeWorkspaceId(viewerPage);
+    expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+    await viewerPage.reload();
+    await selectWorkspace(viewerPage, wsId);
+
+    const openProfile = async (p: Page) => {
+      await p.getByTestId('tab-environments').click();
+      await p.getByTestId('env-profile-variables-btn').click();
+      const editor = p.getByTestId('profile-variables-editor');
+      await expect(editor).toBeVisible();
+      return editor;
+    };
+    const viewer = await apiAs(viewerEmail);
+    const serverVars = async () => ((await (await viewer.get('/api/user-profile-variables')).json()).variables as any[]).map((v) => [v.key, v.value]);
+
+    // Create
+    let editor = await openProfile(viewerPage);
+    await editor.getByRole('button', { name: 'Add Variable' }).click();
+    await editor.getByPlaceholder('New variable').last().fill('vphone');
+    await editor.getByPlaceholder('Value').last().fill('111');
+    await editor.getByRole('button', { name: 'Add Variable' }).click();
+    await editor.getByPlaceholder('New variable').last().fill('vmail');
+    await editor.getByPlaceholder('Value').last().fill('a@b.c');
+    await editor.getByRole('button', { name: 'Save' }).click();
+    await expect.poll(serverVars).toEqual([['vphone', '111'], ['vmail', 'a@b.c']]);
+    // Edit + delete
+    await editor.getByPlaceholder('Value').first().fill('222');
+    await editor.getByRole('button', { name: 'Remove variable' }).nth(1).click();
+    await editor.getByRole('button', { name: 'Save' }).click();
+    await expect.poll(serverVars).toEqual([['vphone', '222']]);
+
+    // Persisted: after reload, in the viewer's own workspace, and in another browser session.
+    await viewerPage.reload();
+    await selectWorkspace(viewerPage, ownWsId);
+    editor = await openProfile(viewerPage);
+    await expect(editor.getByPlaceholder('New variable')).toHaveCount(1);
+    await expect(editor.getByPlaceholder('Value').first()).toHaveValue('222');
+    const other = await browser.newPage();
+    await other.goto('/login');
+    await other.getByTestId('login-email').fill(viewerEmail);
+    await other.getByTestId('login-password').fill('password123');
+    await other.getByTestId('login-submit').click();
+    await expect((await openProfile(other)).getByPlaceholder('Value').first()).toHaveValue('222');
+    await other.close();
+
+    // Shared environments: the server refuses changes, and the UI does not offer them.
+    expect((await viewer.put(`/api/environments/${envId}`, { data: { name: 'x', variables: [] } })).status()).toBe(403);
+    expect((await viewer.delete(`/api/environments/${envId}`)).status()).toBe(403);
+    expect((await viewer.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'y', variables: [] } })).status()).toBe(403);
+    expect((await viewer.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [] } })).status()).toBe(403);
+    await selectWorkspace(viewerPage, wsId);
+    await viewerPage.getByTestId('tab-environments').click();
+    await expect(viewerPage.getByTestId('env-node-PV Shared')).toBeVisible();
+    await expect(viewerPage.getByTestId('new-env-btn')).toHaveCount(0);
+    await viewerPage.getByRole('button', { name: 'Actions for PV Shared' }).click();
+    await expect(viewerPage.getByRole('menuitem', { name: 'Rename' })).toHaveCount(0);
+    await expect(viewerPage.getByRole('menuitem', { name: 'Delete' })).toHaveCount(0);
+    await viewerPage.keyboard.press('Escape');
+    await viewerPage.getByTestId('env-node-PV Shared').click();
+    await expect(viewerPage.getByTestId('env-var-key-0')).toHaveValue('base');
+    await expect(viewerPage.getByTestId('env-save-btn')).toHaveCount(0);
+    await expect(viewerPage.getByTestId('add-env-var-btn')).toHaveCount(0);
+    await viewerPage.close();
+    await owner.dispose();
+    await viewer.dispose();
   });
 });

@@ -144,6 +144,11 @@ body {
   color: var(--color-text);
 }
 
+/* Code shows the characters as typed: JetBrains Mono would join -> != <= into ligatures (refresh diff, share page). */
+.font-mono, pre, code, kbd {
+  font-variant-ligatures: none;
+}
+
 /* ── Accessibility: Focus Rings ──────────────────────────────────── */
 
 /* Remove default outline only when we provide our own */
@@ -269,3 +274,8 @@ input.ui-switch[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
 @media (pointer: coarse) {
   input.ui-switch[type="checkbox"] { width: 2rem; height: 1.125rem; }
 }
+
+/* "Validate against WSDL": the line a result row jumped to */
+.wsdl-validate-flash { background: color-mix(in srgb, var(--color-warning) 28%, transparent); animation: wsdl-validate-flash 1.2s ease-out forwards; }
+@keyframes wsdl-validate-flash { to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .wsdl-validate-flash { animation: none; } }

@@ -2,15 +2,16 @@ import { Button } from '../ui/Button';
 import { Tabs } from '../ui/Tabs';
 import { FilePicker } from '../common/FilePicker';
 import { useEscape } from '../../hooks/useEscape';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
-import { X, UploadCloud, FileUp, Braces, Terminal, FileText, FileCode } from 'lucide-react';
+import { X, UploadCloud, FileUp, Braces, Terminal, FileText, FileCode, TriangleAlert, Info, CircleCheck, FilePlus } from 'lucide-react';
 import * as yaml from 'js-yaml';
 import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useToastStore } from '../../store/toastStore';
+import { collectWsdlBundle, planWsdlBundle, decodeXmlBytes, isLocalAddress } from '../../utils/wsdlBundle';
 
 // Follows an internal `#/a/b` reference. External refs are never fetched (no
 // SSRF, no hanging): they resolve to undefined and the caller falls back.
@@ -138,16 +139,43 @@ function isEnvironmentFile(parsed: any): boolean {
   return Array.isArray(parsed.values) || Array.isArray(parsed.variables);
 }
 
-export default function ImportModal({ onClose, initialFiles }: { onClose: () => void; initialFiles?: File[] }) {
+
+/** Compiles the imported schema set once (in the validator worker): the reason Validate cannot use it, else null. */
+async function wsdlSchemaProblem(schemaId?: string): Promise<string | null> {
+  if (!schemaId) return null;
+  try {
+    const set = await (await import('../../validation')).getValidationSet(schemaId);
+    if (!set) return null;
+    const r = await (await import('../../validation/xsdWorker')).runXsd({ root: set.root, files: set.files }, 'probe.xml', '<probe/>');
+    return r.schemaError ? `The schema of this WSDL could not be compiled, so Validate will not check request payloads: ${r.schemaError.replace(/^[^:]*:\d+: (?:element \w+: )?Schemas parser error : /, '')}` : null;
+  } catch {
+    return null; // the validator is not available here: Validate says so when it is used
+  }
+}
+
+export default function ImportModal({ onClose, initialFiles, initialTab }: { onClose: () => void; initialFiles?: File[]; initialTab?: 'wsdl' }) {
   useEscape(onClose);
   const { activeWorkspace } = useAuthStore();
-  const [activeTab, setActiveTab] = useState<'file' | 'openapi' | 'curl' | 'raw' | 'wsdl'>('file');
+  const [activeTab, setActiveTab] = useState<'file' | 'openapi' | 'curl' | 'raw' | 'wsdl'>(initialTab ?? 'file');
   const [rawData, setRawData] = useState('');
   const [openApiRaw, setOpenApiRaw] = useState('');
   const [wsdlUrl, setWsdlUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [wsdlText, setWsdlText] = useState('');
+  const [wsdlFileName, setWsdlFileName] = useState('');
+  // Files the user added for imports an uploaded / pasted WSDL could not resolve (matched by file name).
+  const [wsdlExtras, setWsdlExtras] = useState<{ name: string; content: string }[]>([]);
+  // Imports a URL import could not fetch; the user can add each as a file (matched by file name).
+  const [wsdlFailed, setWsdlFailed] = useState<{ location: string; reason: string }[]>([]);
+  // A pasted / uploaded WSDL's absolute imports are fetched only once the user allows it (they name arbitrary hosts).
+  const [wsdlAllowRemote, setWsdlAllowRemote] = useState(false);
+  // Absolute imports found while collecting (a URL import, or files fetched after the user allowed their hosts).
+  const [wsdlRemoteFound, setWsdlRemoteFound] = useState<string[]>([]);
+  const [wsdlResult, setWsdlResult] = useState<null | {
+    collectionId: string; name: string; requestCount: number; folderCount: number;
+    ports: { name: string; soapVersion: string }[]; warnings: { code: string; message: string }[];
+  }>(null);
   type ImportFormat = 'reqSpace' | 'openapi' | 'environment';
   // Every file picked or dropped, imported one after the other.
   const [fileQueue, setFileQueue] = useState<{ name: string; title: string; parsed: any; format: ImportFormat }[]>([]);
@@ -189,9 +217,31 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
   const handleWsdlFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setWsdlText(await file.text());
+    setWsdlText(decodeXmlBytes(await file.arrayBuffer()));
+    setWsdlFileName(file.name);
+    setWsdlExtras([]);
+    setWsdlAllowRemote(false);
+    setWsdlRemoteFound([]);
     setError('');
   };
+
+  const handleWsdlExtras = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    const read = await Promise.all(picked.map(async (f) => ({ name: f.name, content: decodeXmlBytes(await f.arrayBuffer()) })));
+    setWsdlExtras((prev) => [...prev.filter((p) => !read.some((r) => r.name === p.name)), ...read]);
+  };
+
+  // Relative imports of an uploaded / pasted WSDL cannot be fetched; the user adds those files. A URL import fetches them itself.
+  const wsdlPlan = useMemo(
+    () => (wsdlText.trim() ? planWsdlBundle({ content: wsdlText }, wsdlExtras) : null),
+    [wsdlText, wsdlExtras],
+  );
+  // Every absolute import waiting for the user's OK: one checkbox allows all of their hosts.
+  const wsdlRemote = useMemo(
+    () => Array.from(new Set([...(wsdlText.trim() ? wsdlPlan?.remote ?? [] : []), ...wsdlRemoteFound])),
+    [wsdlText, wsdlPlan, wsdlRemoteFound],
+  );
 
   const importReqSpaceCollection = async (json: any) => {
     if (!activeWorkspace) return;
@@ -397,17 +447,44 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
         });
       } else if (activeTab === 'wsdl') {
         if (!wsdlUrl.trim() && !wsdlText.trim()) { setError('Please enter a WSDL URL or provide a WSDL document.'); setLoading(false); return; }
-        let wsdl = wsdlText;
-        if (!wsdl.trim()) {
-          // Fetched from the user's own machine (not the server) so internal hosts work and the server is not a request relay.
-          const { getTransport, normalizeRequestUrl } = await import('../../transport');
-          const r = await getTransport().send({ method: 'GET', url: normalizeRequestUrl(wsdlUrl) });
-          if (r.status < 200 || r.status >= 300 || !r.body || r.isBase64) throw new Error(`Could not load the WSDL (HTTP ${r.status})`);
-          wsdl = r.body;
+        // Everything is fetched from the user's own machine (not the server) so internal hosts work and the server is not a request relay.
+        const useText = !!wsdlText.trim();
+        const otherHosts = (n: number) => `This WSDL imports ${n === 1 ? 'a file' : `${n} files`} from other hosts. Check "Fetch them from this machine" to load ${n === 1 ? 'it' : 'them'} from your machine, or add ${n === 1 ? 'it' : 'them'} as files.`;
+        if (wsdlRemote.length && !wsdlAllowRemote) {
+          setError(otherHosts(wsdlRemote.length));
+          setLoading(false);
+          return;
         }
-        await api.post(`/import/wsdl`, { wsdl, workspaceId: activeWorkspace._id });
+        const allowHosts = wsdlAllowRemote ? wsdlRemote.map((u) => { try { return new URL(u).host; } catch { return ''; } }) : [];
+        const { files, failed, remote } = await collectWsdlBundle(useText
+          ? { text: wsdlText, name: wsdlFileName || 'service.wsdl', extras: wsdlExtras, allowHosts }
+          : { url: wsdlUrl.trim(), extras: wsdlExtras, allowHosts });
+        setWsdlFailed(failed);
+        const failedMsg = failed.length ? `${failed.map((f) => f.reason).join('; ')}. Add ${failed.length === 1 ? 'that file' : 'those files'} below, or check the URL.` : '';
+        if (remote.length) {
+          // hosts the user has not seen yet (a URL import's other hosts, or reached through a fetched file): ask again
+          setWsdlRemoteFound((prev) => Array.from(new Set([...prev, ...remote])));
+          setWsdlAllowRemote(false);
+          throw new Error([failedMsg, otherHosts(remote.length)].filter(Boolean).join(' '));
+        }
+        if (failedMsg) throw new Error(failedMsg);
+        const res = await api.post(`/import/wsdl`, {
+          workspaceId: activeWorkspace._id,
+          main: 'f0',
+          files,
+          ...(!useText ? { sourceUrl: wsdlUrl.trim() } : {}),
+        });
         const { loadWorkspace } = useCollectionStore.getState();
         await loadWorkspace(activeWorkspace._id);
+        const d = res.data ?? {};
+        const unusable = await wsdlSchemaProblem(d.schemaId);
+        const warnings = [...(d.warnings ?? []), ...(unusable ? [{ code: 'schema-unusable', message: unusable }] : [])];
+        if (warnings.length) {
+          setWsdlResult({ collectionId: d.collectionId, name: d.name, requestCount: d.requestCount ?? 0, folderCount: d.folderCount ?? 0, ports: d.ports ?? [], warnings });
+          setLoading(false);
+          return;
+        }
+        useToastStore.getState().addToast('success', `Imported “${d.name}”: ${d.requestCount ?? 0} request${d.requestCount === 1 ? '' : 's'} in ${d.folderCount ?? 0} folder${d.folderCount === 1 ? '' : 's'}`);
       }
       onClose();
     } catch (err: any) {
@@ -423,8 +500,8 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
   const labelClass = 'text-xs font-medium text-text mb-1.5';
   // Icons show the input type: upload, pasted spec, shell command, HTTP text, SOAP document.
   const tabs = [
-    { id: 'file', label: 'Collection / Spec File', Icon: FileUp },
-    { id: 'openapi', label: 'OpenAPI / Swagger', Icon: Braces },
+    { id: 'file', label: 'File', Icon: FileUp },
+    { id: 'openapi', label: 'OpenAPI', Icon: Braces },
     { id: 'curl', label: 'cURL', Icon: Terminal },
     { id: 'raw', label: 'Raw HTTP', Icon: FileText },
     { id: 'wsdl', label: 'WSDL (SOAP)', Icon: FileCode },
@@ -549,7 +626,37 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
               />
             </div>
           )}
-          {activeTab === 'wsdl' && (
+          {activeTab === 'wsdl' && wsdlResult && (
+            <div className="flex-1 flex flex-col gap-3">
+              <div data-testid="import-wsdl-result" className="flex items-start gap-2.5">
+                <CircleCheck className="w-5 h-5 text-success shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold break-words">Imported “{wsdlResult.name}”</h3>
+                  <div className="text-xs text-text-muted mt-0.5">
+                    {wsdlResult.requestCount} request{wsdlResult.requestCount === 1 ? '' : 's'} in {wsdlResult.folderCount} folder{wsdlResult.folderCount === 1 ? '' : 's'}
+                    {wsdlResult.ports.length > 0 && <> · {wsdlResult.ports.map((p) => `${p.name} (SOAP ${p.soapVersion})`).join(', ')}</>}
+                  </div>
+                </div>
+              </div>
+              <div data-testid="import-wsdl-warnings" className="bg-warning-subtle border border-warning/40 rounded p-3 text-xs">
+                <h4 className="flex items-center gap-1.5 font-semibold text-text mb-2">
+                  <TriangleAlert className="w-3.5 h-3.5 text-warning" aria-hidden="true" />
+                  {wsdlResult.warnings.length} note{wsdlResult.warnings.length === 1 ? '' : 's'}
+                </h4>
+                <ul className="space-y-1.5">
+                  {wsdlResult.warnings.map((w, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      {w.code === 'encoded-binding'
+                        ? <TriangleAlert className="w-3.5 h-3.5 text-warning shrink-0 mt-0.5" aria-hidden="true" />
+                        : <Info className="w-3.5 h-3.5 text-info shrink-0 mt-0.5" aria-hidden="true" />}
+                      <span data-testid="import-wsdl-warning" className="min-w-0 break-words">{w.message}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+          {activeTab === 'wsdl' && !wsdlResult && (
             <div className="flex-1 flex flex-col">
               <label htmlFor="import-wsdl-input" className={labelClass}>WSDL URL</label>
               <input
@@ -559,9 +666,38 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
                 spellCheck={false}
                 className={`w-full ${inputClass}`}
                 value={wsdlUrl}
-                onChange={(e) => setWsdlUrl(e.target.value)}
+                onChange={(e) => { setWsdlUrl(e.target.value); setWsdlFailed([]); setWsdlRemoteFound([]); setWsdlAllowRemote(false); }}
                 placeholder='http://www.dneonline.com/calculator.asmx?wsdl'
               />
+              {!wsdlText.trim() && wsdlFailed.length > 0 && (
+                <div data-testid="import-wsdl-failed" className="mt-3 bg-warning-subtle border border-warning/40 rounded p-3 text-xs">
+                  <h4 className="flex items-center gap-1.5 font-semibold text-text">
+                    <TriangleAlert className="w-3.5 h-3.5 text-warning" aria-hidden="true" />
+                    {wsdlFailed.length === 1 ? '1 imported file could not be loaded' : `${wsdlFailed.length} imported files could not be loaded`}
+                  </h4>
+                  <p className="text-text-muted mt-1">Add each one as a file (matched by file name), then import again.</p>
+                  <ul className="mt-2 space-y-1">
+                    {wsdlFailed.map((f) => {
+                      const added = wsdlExtras.some((e) => e.name.toLowerCase() === (f.location.split(/[?#]/)[0].split('/').pop() || '').toLowerCase());
+                      return (
+                        <li key={f.location} data-testid="import-wsdl-missing-item" className="flex items-center justify-between gap-2">
+                          <span className="font-mono truncate" title={f.reason}>{f.location}</span>
+                          {added
+                            ? <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-success-subtle text-success"><CircleCheck className="w-3 h-3" aria-hidden="true" />Added</span>
+                            : <span className="shrink-0 px-1.5 py-0.5 rounded bg-warning-subtle border border-warning/40 text-warning">Missing</span>}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <div className="mt-2 flex items-center gap-2">
+                    <input id="import-wsdl-add-files" data-testid="import-wsdl-add-files" type="file" multiple accept=".wsdl,.xsd,.xml" tabIndex={-1} className="sr-only" aria-label="Add the files that could not be loaded" onChange={handleWsdlExtras} />
+                    <button type="button" data-testid="import-wsdl-add-files-btn" onClick={() => document.getElementById('import-wsdl-add-files')?.click()}
+                      className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                      <FilePlus className="w-3.5 h-3.5" aria-hidden="true" />Add files…
+                    </button>
+                  </div>
+                </div>
+              )}
               <label htmlFor="import-wsdl-file" className={`${labelClass} mt-3`}>Or upload / paste a WSDL document</label>
               <FilePicker id="import-wsdl-file" testId="import-wsdl-file" accept=".wsdl,.xml" label="WSDL file" onChange={handleWsdlFile} />
               <textarea
@@ -570,11 +706,78 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
                 spellCheck={false}
                 className={`h-24 resize-none ${inputClass}`}
                 value={wsdlText}
-                onChange={(e) => setWsdlText(e.target.value)}
+                onChange={(e) => { setWsdlText(e.target.value); setWsdlRemoteFound([]); }}
                 placeholder="<definitions ...>"
               />
+              {wsdlRemote.length > 0 && (
+                <div data-testid="import-wsdl-remote" className="mt-3 bg-warning-subtle border border-warning/40 rounded p-3 text-xs">
+                  <h4 className="flex items-center gap-1.5 font-semibold text-text">
+                    <TriangleAlert className="w-3.5 h-3.5 text-warning" aria-hidden="true" />
+                    This WSDL imports {wsdlRemote.length === 1 ? 'a file' : `${wsdlRemote.length} files`} from other hosts
+                  </h4>
+                  <ul className="mt-2 space-y-1">
+                    {wsdlRemote.map((u) => (
+                      <li key={u} className="font-mono truncate" title={u}>
+                        {u}{isLocalAddress(u) && <span className="ml-1.5 font-sans text-warning">(local or private network address)</span>}
+                      </li>
+                    ))}
+                  </ul>
+                  <label className="mt-2 flex items-center gap-2 text-text">
+                    <input type="checkbox" data-testid="import-wsdl-allow-remote" checked={wsdlAllowRemote} onChange={(e) => setWsdlAllowRemote(e.target.checked)} />
+                    Fetch them from this machine
+                  </label>
+                </div>
+              )}
+              {wsdlPlan && (wsdlPlan.rows.length > 0 || wsdlPlan.unused.length > 0) && (
+                <div data-testid="import-wsdl-missing" className="mt-3 bg-warning-subtle border border-warning/40 rounded p-3 text-xs">
+                  {(() => {
+                    const remaining = wsdlPlan.rows.filter((r) => !r.extra).length;
+                    return (
+                      <>
+                        <h4 className="flex items-center gap-1.5 font-semibold text-text">
+                          <TriangleAlert className="w-3.5 h-3.5 text-warning" aria-hidden="true" />
+                          {wsdlPlan.rows.length === 0
+                            ? 'Added files are not referenced'
+                            : remaining
+                              ? `${remaining} referenced file${remaining === 1 ? '' : 's'} not found`
+                              : 'All referenced files added'}
+                        </h4>
+                        <p className="text-text-muted mt-1">
+                          {remaining
+                            ? 'This WSDL imports these by relative path. Add them (matched by file name); the import needs every file it references.'
+                            : wsdlPlan.rows.length ? 'Every import is resolved. Ready to import.' : ''}
+                        </p>
+                        {wsdlPlan.rows.length > 0 && (
+                          <ul className="mt-2 space-y-1">
+                            {wsdlPlan.rows.map((r) => (
+                              <li key={r.location} data-testid="import-wsdl-missing-item" className="flex items-center justify-between gap-2">
+                                <span className="font-mono truncate" title={r.location}>{r.location}</span>
+                                {r.extra
+                                  ? <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-success-subtle text-success"><CircleCheck className="w-3 h-3" aria-hidden="true" />Added</span>
+                                  : <span className="shrink-0 px-1.5 py-0.5 rounded bg-warning-subtle border border-warning/40 text-warning">Missing</span>}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {wsdlPlan.unused.length > 0 && (
+                          <p data-testid="import-wsdl-extra" className="text-text-muted mt-2">
+                            {wsdlPlan.unused.length === 1 ? '1 added file is' : `${wsdlPlan.unused.length} added files are`} not referenced by any import and will be ignored: <span className="font-mono">{wsdlPlan.unused.join(', ')}</span>
+                          </p>
+                        )}
+                      </>
+                    );
+                  })()}
+                  <div className="mt-2 flex items-center gap-2">
+                    <input id="import-wsdl-add-files" data-testid="import-wsdl-add-files" type="file" multiple accept=".wsdl,.xsd,.xml" tabIndex={-1} className="sr-only" aria-label="Add referenced files" onChange={handleWsdlExtras} />
+                    <button type="button" data-testid="import-wsdl-add-files-btn" onClick={() => document.getElementById('import-wsdl-add-files')?.click()}
+                      className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                      <FilePlus className="w-3.5 h-3.5" aria-hidden="true" />Add files…
+                    </button>
+                  </div>
+                </div>
+              )}
               <p className="text-xs text-text-muted mt-3">
-                Creates a new collection with all SOAP operations parsed from the WSDL.
+                Creates a collection named after the WSDL, with a folder per port and a request per operation. Imported xsd/wsdl files are fetched and kept for validation.
               </p>
             </div>
           )}
@@ -582,25 +785,34 @@ export default function ImportModal({ onClose, initialFiles }: { onClose: () => 
 
         {/* Footer */}
         <div className="px-5 py-3 border-t border-border flex justify-end gap-2">
-          <Button
-            data-testid="import-cancel"
-            variant="secondary"
-            size="sm"
-            onClick={onClose}
-          >
-            Cancel
-          </Button>
-          <Button
-            data-testid="import-submit"
-            onClick={handleImport}
-            disabled={
-              loading || !!curlError || (activeTab === 'file' && fileQueue.some(f => !f.title.trim())) ||
-              (activeTab === 'file' ? fileQueue.length === 0 : activeTab === 'openapi' ? !openApiRaw.trim() : (activeTab === 'curl' || activeTab === 'raw') ? !rawData.trim() : !wsdlUrl.trim() && !wsdlText.trim())
-            }
-            size="sm"
-          >
-            {loading ? 'Importing…' : 'Import'}
-          </Button>
+          {activeTab === 'wsdl' && wsdlResult ? (
+            <>
+              <Button data-testid="import-done" variant="secondary" size="sm" onClick={() => { useToastStore.getState().addToast('success', `Imported “${wsdlResult.name}”: ${wsdlResult.requestCount} requests in ${wsdlResult.folderCount} folders`); onClose(); }}>Done</Button>
+              <Button data-testid="import-open-collection" size="sm" onClick={() => { useCollectionStore.getState().openCollection(wsdlResult.collectionId); onClose(); }}>Open collection</Button>
+            </>
+          ) : (
+            <>
+              <Button
+                data-testid="import-cancel"
+                variant="secondary"
+                size="sm"
+                onClick={onClose}
+              >
+                Cancel
+              </Button>
+              <Button
+                data-testid="import-submit"
+                onClick={handleImport}
+                disabled={
+                  loading || !!curlError || (activeTab === 'file' && fileQueue.some(f => !f.title.trim())) ||
+                  (activeTab === 'file' ? fileQueue.length === 0 : activeTab === 'openapi' ? !openApiRaw.trim() : (activeTab === 'curl' || activeTab === 'raw') ? !rawData.trim() : !wsdlUrl.trim() && !wsdlText.trim())
+                }
+                size="sm"
+              >
+                {loading ? 'Importing…' : 'Import'}
+              </Button>
+            </>
+          )}
         </div>
       </div>
     </ModalOverlay>

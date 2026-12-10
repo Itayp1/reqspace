@@ -12,9 +12,11 @@ import {
   SqlWorkspaceInvite,
   SqlWorkspaceInviteLink,
   SqlCollectionFork,
+  SqlApiSchema,
   SqlForkItemHash,
   SqlWorkspace,
   SqlWorkspaceMember,
+  SqlRequestSnapshot,
 } from '../db/sql-models';
 import { logAudit, withDbLock, SHARE_PURGE_LOCK_ID } from './AuditLogRepository';
 
@@ -48,19 +50,28 @@ async function folderSubtreeIds(rootFolderId: string): Promise<string[]> {
   return ids;
 }
 
-async function cleanupForkRows(collectionIds: string[], transaction?: Transaction): Promise<void> {
-  if (!collectionIds.length) return;
+/** A fork link removed because its source went away while the forked collection stays. */
+export type DetachedFork = { id: string; sourceCollectionId: string; forkedCollectionId: string; forkedByUserId: string };
+
+/**
+ * Removes the fork links of the given (deleted) collections. A fork whose source is deleted keeps its
+ * collection and becomes a regular one (FORK-DETACH); those surviving forks are returned for the notice.
+ */
+async function cleanupForkRows(collectionIds: string[], transaction?: Transaction): Promise<DetachedFork[]> {
+  if (!collectionIds.length) return [];
   const forks = await SqlCollectionFork.findAll({
     where: { [Op.or]: [{ sourceCollectionId: { [Op.in]: collectionIds } }, { forkedCollectionId: { [Op.in]: collectionIds } }] },
-    attributes: ['id'],
+    attributes: ['id', 'sourceCollectionId', 'forkedCollectionId', 'forkedByUserId'],
     raw: true,
     transaction,
-  }) as Array<{ id: string }>;
+  }) as unknown as DetachedFork[];
   const forkIds = forks.map(f => f.id);
   if (forkIds.length) {
     await SqlForkItemHash.destroy({ where: { forkId: { [Op.in]: forkIds } }, transaction });
     await SqlCollectionFork.destroy({ where: { id: { [Op.in]: forkIds } }, transaction });
   }
+  const gone = new Set(collectionIds);
+  return forks.filter(f => !gone.has(f.forkedCollectionId));
 }
 
 export const CascadeRepository = {
@@ -70,18 +81,23 @@ export const CascadeRepository = {
   async deleteFolderTree(folderId: string): Promise<string[]> {
     const ids = await folderSubtreeIds(folderId);
     if (!ids.length) return [];
+    const reqIds = (await SqlRequest.findAll({ where: { folderId: { [Op.in]: ids } }, attributes: ['id'], raw: true }) as Array<{ id: string }>).map(r => r.id);
+    if (reqIds.length) await SqlRequestSnapshot.destroy({ where: { requestId: { [Op.in]: reqIds } } });
     await SqlRequest.destroy({ where: { folderId: { [Op.in]: ids } } });
     await SqlFolder.destroy({ where: { id: { [Op.in]: ids } } });
     return ids;
   },
 
-  /** Removes a collection with its folders, requests, share links and fork bookkeeping. */
-  async deleteCollectionTree(collectionId: string): Promise<void> {
+  /** Removes a collection with its folders, requests, share links and fork bookkeeping. Returns the forks of it that were detached. */
+  async deleteCollectionTree(collectionId: string): Promise<DetachedFork[]> {
+    await SqlRequestSnapshot.destroy({ where: { collectionId } });
     await SqlRequest.destroy({ where: { collectionId } });
     await SqlFolder.destroy({ where: { collectionId } });
     await SqlSharedLink.destroy({ where: { collectionId } });
-    await cleanupForkRows([collectionId]);
+    await SqlApiSchema.destroy({ where: { collectionId } });
+    const detached = await cleanupForkRows([collectionId]);
     await SqlCollection.destroy({ where: { id: collectionId } });
+    return detached;
   },
 
   /**
@@ -108,14 +124,17 @@ export const CascadeRepository = {
     })) ?? 0;
   },
 
-  /** Removes a workspace and everything that belongs to it. */
-  async deleteWorkspaceTree(workspaceId: string, transaction?: Transaction): Promise<void> {
+  /** Removes a workspace and everything that belongs to it. Returns the forks of its collections (in other workspaces) that were detached. */
+  async deleteWorkspaceTree(workspaceId: string, transaction?: Transaction): Promise<DetachedFork[]> {
     const collections = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id'], raw: true, transaction }) as Array<{ id: string }>;
     const collectionIds = collections.map(c => c.id);
+    let detached: DetachedFork[] = [];
     if (collectionIds.length) {
+      await SqlRequestSnapshot.destroy({ where: { collectionId: { [Op.in]: collectionIds } }, transaction });
       await SqlRequest.destroy({ where: { collectionId: { [Op.in]: collectionIds } }, transaction });
       await SqlFolder.destroy({ where: { collectionId: { [Op.in]: collectionIds } }, transaction });
-      await cleanupForkRows(collectionIds, transaction);
+      await SqlApiSchema.destroy({ where: { collectionId: { [Op.in]: collectionIds } }, transaction });
+      detached = await cleanupForkRows(collectionIds, transaction);
     }
     await SqlSharedLink.destroy({ where: { workspaceId }, transaction });
     await SqlWorkspaceInvite.destroy({ where: { workspaceId }, transaction });
@@ -142,5 +161,6 @@ export const CascadeRepository = {
     await SqlHistory.destroy({ where: { workspaceId }, transaction });
     await SqlWorkspaceMember.destroy({ where: { workspaceId }, transaction });
     await SqlWorkspace.destroy({ where: { id: workspaceId }, transaction });
+    return detached;
   },
 };

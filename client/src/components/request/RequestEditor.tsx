@@ -16,6 +16,7 @@ import { ScriptEditor } from './ScriptEditor';
 import { AuthEditor } from './AuthEditor';
 import { CommentsEditor } from './CommentsEditor';
 import { useSettingsStore } from '../../store/settingsStore';
+import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
 
 const TABS = [
   'Params',
@@ -133,6 +134,12 @@ export function RequestEditor() {
   const [activeTab, setActiveTab] = useState<TabType>('Params');
   const globalSettings = useSettingsStore((s) => s.settings);
   const canEdit = useAuthStore((s) => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
+  // The tree's "Validate against WSDL" and the phone menu open the Body tab first.
+  useEffect(() => {
+    const h = (e: Event) => { const t = (e as CustomEvent).detail; if ((TABS as readonly string[]).includes(t)) setActiveTab(t); };
+    window.addEventListener('select-request-tab', h);
+    return () => window.removeEventListener('select-request-tab', h);
+  }, []);
 
   if (!activeRequest) {
     if (!canEdit) {
@@ -171,6 +178,8 @@ export function RequestEditor() {
           View only: you can send this request and comment, but changes are not saved.
         </div>
       )}
+
+      <RefreshedBanner tabId={activeRequest?.tabId} />
 
       {/* Tabs */}
       <Tabs ariaLabel="Request sections" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="px-4 bg-background"
@@ -250,9 +259,9 @@ export function RequestEditor() {
           const rs = activeRequest.settings || {};
           const set = (patch: Record<string, unknown>) => updateActiveRequest({ settings: { ...rs, ...patch } as any });
           const clear = (key: string) => { const next: any = { ...rs }; delete next[key]; updateActiveRequest({ settings: next }); };
-          const boolRow = (key: 'followRedirects' | 'verifySsl' | 'encodeUrl', label: string) => {
+          const boolRow = (key: 'followRedirects' | 'verifySsl' | 'encodeUrl' | 'validateResponse', label: string) => {
             const value = (rs as any)[key];
-            const global = (globalSettings as any)[key];
+            const global = key === 'validateResponse' ? globalSettings.validateResponses === true : (globalSettings as any)[key];
             return (
               <div className="flex items-center gap-3 text-sm">
                 <label htmlFor={`req-setting-${key}`} className="w-56 text-text">{label}</label>
@@ -277,6 +286,7 @@ export function RequestEditor() {
               {boolRow('followRedirects', 'Follow redirects')}
               {boolRow('verifySsl', 'Verify SSL certificates')}
               {boolRow('encodeUrl', 'Encode URL automatically')}
+              {rs.schema && boolRow('validateResponse', 'Validate responses against the WSDL')}
               <div className="flex items-center gap-3 text-sm">
                 <label htmlFor="req-setting-timeout" className="w-56 text-text">Request timeout (ms, 0 = none)</label>
                 <input
@@ -301,6 +311,35 @@ export function RequestEditor() {
           </div>
         )}
       </fieldset>
+    </div>
+  );
+}
+
+/** A teammate's WSDL refresh changed this request while it has unsaved edits: nothing changes here until "Load". */
+function RefreshedBanner({ tabId }: { tabId?: string }) {
+  const hit = useRefreshBanner((s) => (tabId ? s.byTab[tabId] : undefined));
+  if (!tabId || !hit) return null;
+  const load = () => {
+    const r = hit.request;
+    const fresh = { name: r.name, method: r.method, url: r.url, params: r.params ?? [], headers: r.headers ?? [], auth: r.auth, body: r.body, settings: r.settings ?? {},
+      preRequestScript: r.preRequestScript ?? '', testScript: r.testScript ?? '', description: r.description, updatedAt: r.updatedAt, isConflicted: false, isDirty: false };
+    const rs = useRequestStore.getState();
+    rs.updateTab(tabId, fresh);
+    if (rs.activeRequest?.tabId === tabId) rs.updateActiveRequest(fresh);
+    useRefreshBanner.getState().drop(tabId);
+  };
+  const keep = () => {
+    // Saving later goes through the usual conflict check (the stored version is newer).
+    const rs = useRequestStore.getState();
+    rs.updateTab(tabId, { isConflicted: true });
+    if (rs.activeRequest?.tabId === tabId) rs.updateActiveRequest({ isConflicted: true });
+    useRefreshBanner.getState().drop(tabId);
+  };
+  return (
+    <div data-testid="request-refreshed-banner" role="status" className="px-4 py-1.5 text-xs bg-info-subtle text-text border-b border-info/30 flex flex-wrap items-center gap-2">
+      <span className="mr-auto">{hit.by} refreshed the WSDL and updated this request. Your unsaved edits are still here.</span>
+      <button type="button" data-testid="request-refreshed-reload" onClick={load} className="h-7 px-2.5 rounded bg-primary-strong text-white">Load the updated request</button>
+      <button type="button" data-testid="request-refreshed-keep" onClick={keep} className="h-7 px-2.5 rounded border border-border hover:bg-hover">Keep my edits</button>
     </div>
   );
 }

@@ -15,6 +15,8 @@ export function EnvironmentTabEditor() {
   const { activeRequest, updateActiveRequest, markSaved } = useRequestStore();
   const { environments, globalEnvironment, setEnvironments, setGlobalEnvironment } = useEnvironmentStore();
   const { workspaces, activeWorkspace } = useAuthStore();
+  // Viewers can read shared environments but not change them (the server answers 403).
+  const canWrite = useAuthStore(s => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
   
   const envId = activeRequest?.environmentId;
   const isGlobal = envId === 'global';
@@ -155,7 +157,7 @@ export function EnvironmentTabEditor() {
     }
   };
 
-  useSaveShortcut(handleSave);
+  useSaveShortcut(() => { if (canWrite) handleSave(); });
 
   if (!env) return (
     <div className="p-4 flex flex-col items-start gap-3 text-text-muted" data-testid="env-not-found">
@@ -173,9 +175,11 @@ export function EnvironmentTabEditor() {
           onChange={e => { setName(e.target.value); markDirty(localVars, e.target.value); }}
           className="min-w-0 flex-1 basis-40 text-lg font-bold bg-transparent border-b border-transparent focus:border-primary focus-visible:outline-none"
           aria-label="Environment name"
-          readOnly={isGlobal}
+          readOnly={isGlobal || !canWrite}
         />
         <div className="flex flex-wrap items-center gap-2 min-w-0">
+          {/* UX P3: a viewer's values look like inputs; say they are read-only. */}
+          {!canWrite && <span data-testid="env-view-only" title="Your role in this workspace is viewer" className="text-xs text-text-muted px-1.5 py-0.5 rounded border border-border">View only</span>}
           {/* The active environment is picked in the top bar only; a second select here duplicated it (UX-051). */}
           {!isGlobal && workspaces.length > 1 && (
             <div className="flex items-center gap-2 border-r border-border pr-3">
@@ -209,7 +213,7 @@ export function EnvironmentTabEditor() {
             <Download className="w-4 h-4" aria-hidden="true" />
             Export
           </button>
-          <button
+          {canWrite && <button
             data-testid="env-save-btn"
             onClick={handleSave}
             disabled={saving || !activeRequest?.isDirty}
@@ -217,7 +221,7 @@ export function EnvironmentTabEditor() {
           >
             <Save className="w-4 h-4" aria-hidden="true" />
             {saving ? 'Saving…' : 'Save'}
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -241,14 +245,14 @@ export function EnvironmentTabEditor() {
               return (
                 <tr key={i} className="border-b border-border hover:bg-surface group max-lg:grid max-lg:grid-cols-[2rem_minmax(0,1fr)_auto_auto] max-lg:py-1">
                   <td className="p-2 text-center max-lg:row-span-3">
-                    <input type="checkbox" className="accent-primary" aria-label={`Enable ${v.key || 'variable'}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} />
+                    <input type="checkbox" className="accent-primary" disabled={!canWrite} aria-label={`Enable ${v.key || 'variable'}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} />
                   </td>
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:row-start-1">
-                    <VariableNameInput data-testid={`env-var-key-${i}`} value={v.key} onChange={val => handleUpdateVar(i, 'key', val)} getSuggestions={q => suggestVariableNames(q, localVars.filter((_, j) => j !== i).map(x => x.key), 'This environment', envId)} className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary" placeholder="New key" aria-label="Variable name" />
+                    <VariableNameInput data-testid={`env-var-key-${i}`} readOnly={!canWrite} value={v.key} onChange={val => handleUpdateVar(i, 'key', val)} getSuggestions={q => suggestVariableNames(q, localVars.filter((_, j) => j !== i).map(x => x.key), 'This environment', envId)} className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary" placeholder="New key" aria-label="Variable name" />
                   </td>
                   <td className="p-1 border-l border-border text-center max-lg:border-l-0 max-lg:col-start-3 max-lg:row-start-1 max-lg:self-center">
                     <button
-                      type="button" role="switch" aria-checked={v.isSecret}
+                      type="button" role="switch" aria-checked={v.isSecret} disabled={!canWrite}
                       aria-label={`Mask value of ${v.key || 'variable'}`}
                       onClick={() => {
                         handleUpdateVar(i, 'isSecret', !v.isSecret);
@@ -268,6 +272,7 @@ export function EnvironmentTabEditor() {
                       type={v.isSecret && !isRevealed ? 'password' : 'text'}
                       value={v.initialValue}
                       onChange={e => handleUpdateVar(i, 'initialValue', e.target.value)}
+                      readOnly={!canWrite}
                       className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
                       placeholder="Initial value"
                       aria-label="Initial value"
@@ -280,6 +285,7 @@ export function EnvironmentTabEditor() {
                       type={v.isSecret && !isRevealed ? 'password' : 'text'}
                       value={v.currentValue}
                       onChange={e => handleUpdateVar(i, 'currentValue', e.target.value)}
+                      readOnly={!canWrite}
                       className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
                       placeholder="(uses initial)"
                       aria-label="Current value"
@@ -297,9 +303,9 @@ export function EnvironmentTabEditor() {
                         {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                       </button>
                     )}
-                    <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="text-text-muted hover:text-danger p-0.5 opacity-0 max-lg:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
+                    {canWrite && <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="text-text-muted hover:text-danger p-0.5 opacity-0 max-lg:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
                       <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    </button>}
                   </td>
                 </tr>
               );
@@ -311,12 +317,12 @@ export function EnvironmentTabEditor() {
                 </td>
               </tr>
             )}
-            <tr data-testid="add-env-var-btn" className="hover:bg-surface cursor-pointer max-lg:block" onClick={handleAddVar}>
+            {canWrite && <tr data-testid="add-env-var-btn" className="hover:bg-surface cursor-pointer max-lg:block" onClick={handleAddVar}>
               <td className="p-2 max-lg:hidden"></td>
               <td className="p-2 border-l border-border text-text-muted max-lg:block max-lg:border-l-0" colSpan={5}>
                 <span className="inline-flex items-center gap-1"><Plus className="w-4 h-4" aria-hidden="true" />Add variable</span>
               </td>
-            </tr>
+            </tr>}
           </tbody>
         </table>
       </div>

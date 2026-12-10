@@ -77,9 +77,9 @@ test('the Workspaces tab renders and Manage Permissions adds, re-roles and remov
   await expect(row).toContainText('1 member');
 
   await page.getByTestId(`admin-manage-permissions-${wsName}`).click();
-  await page.getByPlaceholder('email@example.com or Username').fill(EMAIL);
+  await page.getByTestId('admin-perm-user-input').fill(EMAIL);
   await pickOption(page, 'admin-perm-invite-role', { value: 'editor' });
-  await page.getByRole('button', { name: 'Add Member' }).click();
+  await page.getByTestId('admin-perm-add-btn').click();
   // The invite is pending until the invitee's next request; then reopen the modal to see the membership.
   const check = await apiAs(EMAIL);
   await check.get('/api/workspaces');
@@ -101,6 +101,150 @@ test('the Workspaces tab renders and Manage Permissions adds, re-roles and remov
   expect(after.some((w: any) => w._id === ws._id)).toBe(false);
   await check.dispose();
   await page.getByTestId('admin-perm-close').click();
+});
+
+/** ADMIN-ADD-OWNER: adding a registered user as owner did nothing visible (the invite stayed pending, no feedback). */
+test('ADMIN-ADD-OWNER: Manage Permissions shows an added owner at once and says when an invite is pending', async ({ page }) => {
+  const ts = Date.now();
+  const EMAIL = `add_owner_${ts}@example.com`;
+  const anon = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': '10.251.0.12' } });
+  expect((await registerApi(anon, { name: `Add Owner ${ts}`, email: EMAIL, password: 'password123' })).status()).toBe(201);
+  await anon.dispose();
+  const admin = await apiAsAdmin();
+  const wsName = `Admin Add Owner WS ${ts}`;
+  await admin.post('/api/workspaces', { data: { name: wsName } });
+  await admin.dispose();
+
+  await openAdminTab(page, 'workspaces');
+  await page.getByTestId(`admin-manage-permissions-${wsName}`).click();
+  await page.getByTestId('admin-perm-user-input').fill(EMAIL);
+  await pickOption(page, 'admin-perm-invite-role', { value: 'owner' });
+  await page.getByTestId('admin-perm-add-btn').click();
+  const memberRow = page.locator('tr', { hasText: EMAIL });
+  await expect(memberRow).toBeVisible();
+  await expect(memberRow.locator('select')).toHaveValue('owner');
+
+  // An address nobody has registered yet stays a pending invite, and the dialog says so.
+  const PENDING = `nobody_${ts}@example.com`;
+  await page.getByTestId('admin-perm-user-input').fill(PENDING);
+  await page.getByTestId('admin-perm-add-btn').click();
+  await expect(page.getByTestId('admin-perm-pending')).toContainText(PENDING);
+  await page.getByTestId('admin-perm-close').click();
+});
+
+async function namedUser(ts: number, tag: string, name: string, ipTail: number) {
+  const email = `${tag}_${ts}@example.com`;
+  const anon = await playwrightRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': `10.252.0.${ipTail}` } });
+  expect((await registerApi(anon, { name, email, password: 'password123' })).status()).toBe(201);
+  await anon.dispose();
+  return email;
+}
+
+/** ADMIN-PEOPLE-SEARCH: Manage Permissions finds people by typing part of a name or email. */
+test('ADMIN-PEOPLE-SEARCH: Manage Permissions type-ahead picks a person, marks members, and offers an email invite', async ({ page }) => {
+  const ts = Date.now();
+  const name = `Zelda${ts} Finder`;
+  const email = await namedUser(ts, 'finder', name, 21);
+  const admin = await apiAsAdmin();
+  const wsName = `People Search WS ${ts}`;
+  await admin.post('/api/workspaces', { data: { name: wsName } });
+  await admin.dispose();
+
+  await openAdminTab(page, 'workspaces');
+  await page.getByTestId(`admin-manage-permissions-${wsName}`).click();
+  const input = page.getByTestId('admin-perm-user-input');
+  await expect(input).toHaveAttribute('role', 'combobox');
+  await expect(page.getByTestId('admin-perm-add-btn')).toBeDisabled();
+  await input.fill('Z');
+  await expect(page.getByText('Type at least 2 letters of a name or email.')).toBeVisible();
+  await input.fill(`Zelda${ts}`);
+  const option = page.getByTestId('admin-perm-user-option');
+  await expect(option).toHaveAttribute('data-email', email);
+  await input.press('ArrowDown');
+  await expect(input).toHaveAttribute('aria-activedescendant', /.+/);
+  await input.press('Enter');
+  await expect(page.getByTestId('admin-perm-selected-user')).toContainText(email);
+  await page.getByTestId('admin-perm-add-btn').click();
+  await expect(page.locator('tr', { hasText: email })).toBeVisible();
+
+  // Already a member: the row is shown, disabled, and cannot be picked.
+  await input.fill(`Zelda${ts}`);
+  await expect(option).toHaveAttribute('aria-disabled', 'true');
+  await expect(option).toContainText('Already a member');
+  await option.dispatchEvent('mousedown');
+  await expect(page.getByTestId('admin-perm-selected-user')).toHaveCount(0);
+
+  // A valid address nobody has registered: no match, but an invite by email is offered.
+  const unknown = `nobody_${ts}@example.com`;
+  await input.fill(unknown);
+  await expect(page.getByText(`No user matches '${unknown}'.`)).toBeVisible();
+  await page.getByTestId('admin-perm-invite-email-option').click();
+  await expect(page.getByTestId('admin-perm-selected-user')).toContainText(unknown);
+  await page.getByTestId('admin-perm-add-btn').click();
+  await expect(page.getByTestId('admin-perm-pending')).toContainText(unknown);
+  await page.getByRole('button', { name: `Cancel invitation for ${unknown}` }).click();
+  await expect(page.getByTestId('admin-perm-pending')).toHaveCount(0);
+  await page.getByTestId('admin-perm-close').click();
+});
+
+/** ADMIN-WS-SCOPE: personal workspaces are hidden by default; search and paging work. */
+test('ADMIN-WS-SCOPE: Workspaces shows team workspaces by default, personal ones on demand, with search and counts', async ({ page }) => {
+  const ts = Date.now();
+  const ownerName = `Scoper${ts} Owner`;
+  const email = await namedUser(ts, 'scoper', ownerName, 22);
+  const owner = await apiAs(email);
+  const teamName = `Scope Team ${ts}`;
+  expect((await owner.post('/api/workspaces', { data: { name: teamName } })).ok()).toBeTruthy();
+  const admin = await apiAsAdmin();
+  const personal = (await (await admin.get(`/api/admin/workspaces?scope=personal&q=${encodeURIComponent(email)}`)).json()).workspaces[0].name as string;
+  await admin.dispose();
+
+  await openAdminTab(page, 'workspaces');
+  const search = page.getByTestId('admin-workspace-search');
+  await search.fill(`scoper_${ts}`); // matches by owner email: 1 team + 1 personal
+  await expect(page.getByTestId('admin-workspace-scope-team')).toHaveAttribute('data-count', '1');
+  await expect(page.getByTestId('admin-workspace-scope-personal')).toHaveAttribute('data-count', '1');
+  await expect(page.getByTestId('admin-workspace-scope-all')).toHaveAttribute('data-count', '2');
+  await expect(page.getByTestId('admin-workspace-scope-team')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId(`admin-workspace-row-${teamName}`)).toBeVisible();
+  await expect(page.getByTestId(`admin-workspace-row-${personal}`)).toHaveCount(0);
+  await expect(page.getByTestId('admin-workspaces-hidden-note')).toContainText('1 personal workspace is hidden.');
+
+  await page.getByTestId('admin-workspaces-hidden-note').getByRole('button', { name: 'Show them' }).click();
+  await expect(page.getByTestId(`admin-workspace-row-${personal}`)).toBeVisible();
+  await expect(page.getByTestId(`admin-workspace-personal-badge-${personal}`)).toHaveText('Personal');
+
+  await page.getByTestId('admin-workspace-scope-personal').click();
+  await expect(page.getByTestId(`admin-workspace-row-${teamName}`)).toHaveCount(0);
+  await expect(page.getByTestId(`admin-workspace-row-${personal}`)).toContainText(`${ownerName} (personal)`);
+
+  // A search that only the other view matches says so.
+  await search.fill(teamName);
+  await expect(page.getByTestId('admin-workspaces-empty')).toContainText(`No personal workspace matches '${teamName}'. 1 team workspace matches.`);
+  await page.getByTestId('admin-workspaces-empty').getByRole('button', { name: 'Show them' }).click();
+  await expect(page.getByTestId(`admin-workspace-row-${teamName}`)).toBeVisible();
+  await search.fill(`nothing_${ts}_anywhere`);
+  await expect(page.getByTestId('admin-workspaces-empty')).toContainText(`No workspaces match 'nothing_${ts}_anywhere'.`);
+  await page.getByTestId('admin-workspaces-empty').getByRole('button', { name: 'Clear search' }).click();
+  await expect(search).toHaveValue('');
+  await owner.dispose();
+});
+
+test('ADMIN-WS-SCOPE: a workspace the admin creates is shown and highlighted even from the Personal view', async ({ page }) => {
+  const ts = Date.now();
+  await openAdminTab(page, 'workspaces');
+  await page.getByTestId('admin-workspace-scope-personal').click();
+  await page.getByTestId('admin-workspace-search').fill(`no_such_ws_${ts}`);
+  await expect(page.getByTestId('admin-workspaces-empty')).toBeVisible();
+  const name = `Fresh WS ${ts}`;
+  await page.getByTestId('admin-new-workspace-name').fill(name);
+  await page.getByTestId('admin-new-workspace-btn').click();
+  await expect(page.getByTestId('admin-perm-close')).toBeVisible(); // the members dialog still opens
+  const row = page.getByTestId(`admin-workspace-row-${name}`);
+  await expect(row).toBeVisible();
+  await expect(row).toHaveAttribute('data-new', 'true');
+  await expect(page.getByTestId('admin-workspace-scope-team')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('admin-workspace-search')).toHaveValue('');
 });
 
 test.describe('Q5.1 admin workspaces table', () => {

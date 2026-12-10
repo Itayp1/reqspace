@@ -1,5 +1,7 @@
-import { test, expect } from '../fixtures';
-import { registerUser } from '../helpers';
+import { test, expect, type Locator, type Page } from '../fixtures';
+import { registerUser, openNewWorkspace, treeNode, activeWorkspaceId } from '../helpers';
+import fs from 'fs';
+import path from 'path';
 
 test.describe('App shell', () => {
   test('an unknown path lands on the app (or login), not a blank page', async ({ page }) => {
@@ -191,4 +193,498 @@ test('UI-P1-8: request, layout and history screens use semantic status tokens', 
   await page.getByTestId('settings-btn').click();
   await expect(page.getByTestId('global-settings-close-btn')).toBeVisible();
   expect(await rawStatusClasses(page)).toEqual([]);
+});
+
+test.describe("keyboard-and-modals", () => {
+/** Ctrl+S saved only requests and environments; profile variables and workspace settings ignored it. */
+test('Ctrl+S saves profile variables', async ({ page }) => {
+  await registerUser(page, 'ctrls');
+  await page.getByTestId('tab-environments').click();
+  await page.getByTestId('env-profile-variables-btn').click();
+  const editor = page.getByTestId('profile-variables-editor');
+  await editor.getByRole('button', { name: 'Add Variable' }).click();
+  await editor.getByPlaceholder('New variable').last().fill('ctrlsvar');
+  await editor.getByPlaceholder('Value').last().fill('1');
+  await page.keyboard.press('Control+s');
+  await expect(page.getByText('Profile variables saved')).toBeVisible();
+});
+
+test('Ctrl+S saves Workspace Settings', async ({ page }) => {
+  await registerUser(page, 'ctrlsws');
+  await page.getByTestId('workspace-settings-btn').click();
+  await expect(page.getByText('Loading details…')).toBeHidden();
+  await page.getByLabel('Workspace Name').fill('Renamed by shortcut');
+  await page.keyboard.press('Control+s');
+  await expect(page.getByText('Workspace settings saved')).toBeVisible();
+});
+
+/** UX: creating a workspace is an inline name field (no dialog). */
+test('New Workspace is an inline name field, no dialog', async ({ page }) => {
+  await registerUser(page, 'uxprompt');
+  await openNewWorkspace(page);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const input = page.getByTestId('prompt-input');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveAccessibleName('Workspace name');
+  await input.fill('Inline WS');
+  await input.press('Enter');
+  await expect(page.getByTestId('workspace-select')).toHaveText('Inline WS');
+});
+
+test.describe('Modal and menu keyboard handling (source checks)', () => {
+  const ROOT = path.join(__dirname, '..', '..', '..');
+  const src = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+
+  test('[V3.4] ContextMenu closes on Escape, outside click and scroll, and clamps to the viewport', async () => {
+    const s = src('client/src/components/common/ContextMenu.tsx');
+    expect(s).toMatch(/key === 'Escape'/);
+    expect(s).toMatch(/mousedown|click/);
+    expect(s).toMatch(/scroll/);
+    expect(s).toMatch(/innerWidth|innerHeight/);
+  });
+
+  test('[V3.5] Confirm modal and inline name field: Enter confirms, Escape cancels, double submit is blocked', async () => {
+    const c = src('client/src/components/common/ConfirmModal.tsx');
+    expect(c).toMatch(/key === 'Escape'/);
+    expect(c).toMatch(/key === 'Enter'/);
+    expect(c).toMatch(/double/i);
+    const p = src('client/src/components/common/InlineNameInput.tsx');
+    expect(p).toMatch(/key === 'Escape'/);
+    expect(p).toMatch(/key === 'Enter'/);
+    expect(p).toMatch(/doneRef/);
+  });
+});
+
+/** UX-005: a modal opened from the top bar covers the sidebar, so the sidebar cannot be clicked behind it. */
+test('Global Settings modal covers the sidebar', async ({ page }) => {
+  await registerUser(page, 'uxcover');
+  await page.getByTestId('settings-btn').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  const box = await page.getByTestId('workspace-settings-btn').boundingBox();
+  const topElementIsSidebar = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('#sidebar-nav'), { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 });
+  expect(topElementIsSidebar).toBe(false);
+});
+
+/** UI-P0-1: on mobile, opening a modal from the drawer must close the drawer, so <main> is not left inert. */
+test('UI-P0-1: mobile drawer closes when a modal opens and main stays usable', async ({ page }) => {
+  await registerUser(page, 'uip01');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const menu = page.getByRole('button', { name: /navigation menu/ });
+  await menu.click();
+  await expect(menu).toHaveAttribute('aria-expanded', 'true');
+  await page.getByTestId('workspace-settings-btn').click();
+  await expect(page.getByLabel('Workspace Name')).toBeVisible();
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Escape');
+  await expect(page.getByLabel('Workspace Name')).toBeHidden();
+  await expect(page.locator('#main-content')).not.toHaveAttribute('inert', /.*/);
+  await page.getByTestId('settings-btn').click();
+});
+
+/** UI-SHEETS: below md a modal is a full-width bottom sheet (rounded top, capped at 90dvh); on desktop it stays centred. */
+test('UI-SHEETS: modal is a bottom sheet on mobile and centred on desktop', async ({ page }) => {
+  await registerUser(page, 'uisheets');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('create-request-btn').click();
+  await page.getByTestId('request-save-menu-btn').click();
+  await page.getByTestId('save-menu-save-as').click();
+  const sheet = page.locator('[data-modal-overlay] > *').first();
+  await expect(sheet).toBeVisible();
+  await expect.poll(async () => { const b = (await sheet.boundingBox())!; return Math.round(b.y + b.height); }).toBe(844);
+  const b = (await sheet.boundingBox())!;
+  expect(Math.round(b.width)).toBe(390);
+  expect(b.height).toBeLessThanOrEqual(844 * 0.9 + 1);
+  expect(await sheet.evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe('16px');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByTestId('request-save-menu-btn').click();
+  await page.getByTestId('save-menu-save-as').click();
+  const card = page.locator('[data-modal-overlay] > *').first();
+  await expect(card).toBeVisible();
+  const d = (await card.boundingBox())!;
+  expect(d.y + d.height).toBeLessThan(800 - 20);
+});
+});
+
+test.describe("tab-bar", () => {
+/**
+ * Drag `source` onto the left half of `target`, so the drop resolves to
+ * "before" it.
+ *
+ * This spec used to flake, and the cause was in the app, not here: handleDrop
+ * bailed out whenever dragOverTabId was null, and dragleave nulls it the
+ * moment the pointer crosses into any child of the tab. Both are fixed — the
+ * drop side now comes from the drop event itself — so a plain
+ * down / move / move / up is enough, and the order assertions that follow
+ * auto-retry while React settles.
+ */
+async function dragTabOnto(page: Page, source: Locator, target: Locator) {
+  // HTML5 drag-and-drop (draggable="true") needs the browser's drag events; raw mouse moves
+  // don't reliably fire them on every runner (CI's Chromium ignored them). dragTo dispatches them.
+  // Dropping near the target's left edge places the source before it.
+  const box = (await target.boundingBox())!;
+  await source.dragTo(target, { targetPosition: { x: 4, y: box.height / 2 } });
+}
+
+test.describe('Tab Operations', () => {
+  test('Drag and drop to reorder tabs', async ({ page }) => {
+    // 1. Register
+    await registerUser(page, 'tabs', 'Tab User');
+    
+    // Create first request tab and save into a new collection
+    await page.getByTestId('create-request-btn').click();
+    await page.getByTestId('request-url-input').fill('https://httpbin.org/get');
+    const createColBtn = page.getByTestId('new-collection-empty-btn');
+    if (await createColBtn.isVisible()) {
+      await createColBtn.click();
+      await page.getByTestId('prompt-input').fill('Tab Collection');
+      await page.getByTestId('prompt-input').press('Enter');
+      await expect(page.getByTestId('node-Tab Collection')).toBeVisible();
+    }
+    await page.getByTestId('request-save-btn').click();
+    await page.getByTestId('save-req-name-input').fill('Request 1');
+    await page.getByTestId('save-req-submit-btn').click();
+
+    // Create second request tab and save to same collection
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('request-url-input').fill('https://httpbin.org/post');
+    await page.getByTestId('request-save-btn').click();
+    await page.getByTestId('save-req-name-input').fill('Request 2');
+    await page.getByTestId('save-req-submit-btn').click();
+
+    // Close all tabs
+    let tabs = page.locator('[data-testid^="tab-"]:not([role="tab"])');
+    while(await tabs.count() > 0) {
+      await tabs.nth(0).hover();
+      await tabs.nth(0).getByTestId('close-tab-btn').click();
+      await page.waitForTimeout(200); // Wait for animation or state update
+    }
+
+    // Open them from sidebar
+    // Click the collection folder if it's closed? Actually saving might leave it open, but let's click the requests
+    if (await page.getByTestId('node-Request 1').isHidden()) {
+      await page.getByTestId('node-Tab Collection').click();
+    }
+    await expect(page.getByTestId('node-Request 1')).toBeVisible();
+    await page.getByTestId('node-Request 1').click();
+    await page.getByTestId('node-Request 2').click();
+
+    // Verify two tabs are open
+    tabs = page.locator('[data-testid^="tab-"]:not([role="tab"])');
+    await expect(tabs).toHaveCount(2);
+
+    // Verify order
+    await expect(tabs.nth(0)).toContainText('Request 1');
+    await expect(tabs.nth(1)).toContainText('Request 2');
+
+    // Drag second tab before first tab
+    await dragTabOnto(page, tabs.nth(1), tabs.nth(0));
+
+    // Verify order changed
+    await expect(tabs.nth(0)).toContainText('Request 2');
+    await expect(tabs.nth(1)).toContainText('Request 1');
+  });
+
+  test('drag-reorder only and content persistence', async ({ page }) => {
+    // Register to get a clean state
+    await registerUser(page, 'tabs2', 'Tab User2');
+    
+    // Create first request tab
+    await page.getByTestId('create-request-btn').click();
+    await page.getByTestId('request-url-input').fill('https://example.com/1');
+    await page.getByTestId('method-select').selectOption('POST');
+    
+    // Create second request tab
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('request-url-input').fill('https://example.com/2');
+    await page.getByTestId('method-select').selectOption('PUT');
+
+    // Verify two tabs are open
+    const tabs = page.locator('[data-testid^="tab-"]:not([role="tab"])');
+    await expect(tabs).toHaveCount(2);
+
+    // Switch back to first tab
+    await tabs.nth(0).click();
+
+    // Verify content persisted in first tab
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://example.com/1');
+    await expect(page.getByTestId('method-select')).toHaveValue('POST');
+    
+    // The tab should also have an unsaved indicator (isDirty)
+    await expect(tabs.nth(0).locator('[title="Unsaved changes"]')).toBeVisible();
+
+    // Switch to second tab
+    await tabs.nth(1).click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://example.com/2');
+    await expect(page.getByTestId('method-select')).toHaveValue('PUT');
+    await expect(tabs.nth(1).locator('[title="Unsaved changes"]')).toBeVisible();
+
+    // Drag second tab before first tab
+    await dragTabOnto(page, tabs.nth(1), tabs.nth(0));
+
+    // Verify order changed
+    // Click tab at index 0 which should now be the "second" tab (https://example.com/2)
+    await tabs.nth(0).click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://example.com/2');
+    await expect(page.getByTestId('method-select')).toHaveValue('PUT');
+    
+    // Switch to the now-second tab (which was tab1, https://example.com/1)
+    await tabs.nth(1).click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://example.com/1');
+    await expect(page.getByTestId('method-select')).toHaveValue('POST');
+  });
+});
+
+/**
+ * Tab housekeeping. The tab context menu used to close tabs with unsaved
+ * edits without asking; it now confirms first, like the x button.
+ */
+test.describe('Tab close and context menu', () => {
+  test.beforeEach(async ({ page }) => {
+    await registerUser(page, 'tabs_hist');
+  });
+
+  async function openTabs(page: import('@playwright/test').Page, urls: string[]) {
+    for (const url of urls) {
+      await page.getByTestId('new-tab-btn').click();
+      await page.getByTestId('request-url-input').fill(url);
+    }
+    // The url edits make every one of these tabs dirty; that's what the
+    // confirmations below are about. Mark them clean by reading their count.
+    await expect(page.locator('[data-testid^="tab-"]').filter({ has: page.getByTestId('close-tab-btn') })).toHaveCount(urls.length);
+  }
+
+  const tabs = (page: import('@playwright/test').Page) =>
+    page.locator('[data-testid^="tab-"]').filter({ has: page.getByTestId('close-tab-btn') });
+
+  test('closing a dirty tab asks first; Cancel keeps it, confirming closes it', async ({ page }) => {
+    await openTabs(page, ['https://one.example.test']);
+    await tabs(page).first().getByTestId('close-tab-btn').click();
+    await expect(page.getByRole('heading', { name: 'Unsaved Changes' })).toBeVisible();
+    await page.getByTestId('confirm-cancel-btn').click();
+    await expect(tabs(page)).toHaveCount(1);
+
+    await tabs(page).first().getByTestId('close-tab-btn').click();
+    await page.getByTestId('confirm-btn').click();
+    await expect(tabs(page)).toHaveCount(0);
+    await expect(page.getByTestId('create-request-btn')).toBeVisible();
+  });
+
+  test('the tab context menu closes others / to the right / to the left, confirming unsaved ones', async ({ page }) => {
+    await openTabs(page, ['https://a.example.test', 'https://b.example.test', 'https://c.example.test', 'https://d.example.test']);
+
+    // Close All to the Right of the 2nd tab -> a, b remain.
+    await tabs(page).nth(1).click({ button: 'right' });
+    await page.getByTestId('tab-menu-close-right').click();
+    await expect(page.getByRole('heading', { name: 'Unsaved Changes' })).toBeVisible();
+    await page.getByTestId('confirm-btn').click();
+    await expect(tabs(page)).toHaveCount(2);
+
+    // Close All to the Left of the 2nd tab -> only b remains.
+    await tabs(page).nth(1).click({ button: 'right' });
+    await page.getByTestId('tab-menu-close-left').click();
+    await page.getByTestId('confirm-btn').click();
+    await expect(tabs(page)).toHaveCount(1);
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://b.example.test');
+
+    // Close Other Tabs, cancelled, keeps everything.
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('request-url-input').fill('https://e.example.test');
+    await tabs(page).first().click({ button: 'right' });
+    await page.getByTestId('tab-menu-close-others').click();
+    await page.getByTestId('confirm-cancel-btn').click();
+    await expect(tabs(page)).toHaveCount(2);
+  });
+});
+
+/** UX (QA-68): the tab bar scrolls without a visible scrollbar; long tab names have a tooltip. */
+test('tab bar hides its scrollbar and tabs carry a title tooltip', async ({ page }) => {
+  await registerUser(page, 'uxtabs');
+  await page.getByTestId('new-tab-btn').click();
+  const bar = page.getByTestId('new-tab-btn').locator('xpath=ancestor::div[contains(@class,"scrollbar-hide")][1]');
+  await expect(bar).toHaveCSS('scrollbar-width', 'none');
+  await expect(bar.locator('span.truncate').first()).toHaveAttribute('title', /.+/);
+});
+
+test('request tab method label uses the theme method token', async ({ page }) => {
+  await registerUser(page, 'tab_method_color');
+  await page.getByTestId('new-tab-btn').click();
+  const label = page.locator('[data-testid^="tab-"]').filter({ has: page.getByTestId('close-tab-btn') }).first().getByText('GET', { exact: true });
+  const [actual, token] = await Promise.all([
+    label.evaluate(el => getComputedStyle(el).color),
+    page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--color-get)';
+      document.body.appendChild(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    }),
+  ]);
+  expect(actual).toBe(token);
+});
+
+test('Escape cancels a confirm dialog and keeps the dirty tab', async ({ page }) => {
+  await registerUser(page, 'esc_modals');
+  // A dirty-tab close prompts a ConfirmModal; Escape cancels it and keeps the tab.
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('request-url-input').fill('https://esc.example.test');
+  await page.getByTestId('close-tab-btn').first().click();
+  await expect(page.getByTestId('confirm-cancel-btn')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('confirm-cancel-btn')).toBeHidden();
+  await expect(page.getByTestId('close-tab-btn')).toHaveCount(1);
+});
+});
+
+test.describe("history-and-theme", () => {
+/** History housekeeping and the theme toggle. */
+test.describe('Tabs, history and theme', () => {
+  test.beforeEach(async ({ page }) => {
+    await registerUser(page, 'tabs_hist');
+  });
+
+  test('history: delete one entry, then clear all', async ({ page }) => {
+    await page.route('https://hist.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
+    for (const path of ['first', 'second']) {
+      await page.getByTestId('new-tab-btn').click();
+      await page.getByTestId('request-url-input').fill(`https://hist.example.test/${path}`);
+      const saved = page.waitForResponse(r => /\/history$/.test(r.url()) && r.request().method() === 'POST');
+      await page.getByTestId('request-send-btn').click();
+      await saved;
+    }
+    await page.getByTestId('tab-history').click();
+    const items = page.getByTestId('history-item');
+    await expect(items).toHaveCount(2);
+    // [UI-F08] path first, status chip, relative time, day group header
+    const row = items.filter({ hasText: '/first' });
+    expect((await row.innerText()).indexOf('/first')).toBeLessThan((await row.innerText()).indexOf('hist.example.test'));
+    await expect(row.getByTestId('history-status')).toHaveText('200');
+    await expect(row).toContainText('just now');
+    await expect(page.getByTestId('history-day')).toHaveText('Today');
+
+    const del = page.waitForResponse(r => /\/api\/history\//.test(r.url()) && r.request().method() === 'DELETE');
+    // The row's actions only show on hover.
+    await items.filter({ hasText: '/first' }).hover();
+    await items.filter({ hasText: '/first' }).getByTitle('Delete').click();
+    expect((await del).status()).toBe(200);
+    await expect(items).toHaveCount(1);
+    await expect(items.first()).toContainText('/second');
+
+    await page.getByTitle('Clear All').click();
+    await page.getByTestId('confirm-btn').click();
+    await expect(items).toHaveCount(0);
+    await page.reload();
+    await page.getByTestId('tab-history').click();
+    await expect(page.getByTestId('history-item')).toHaveCount(0);
+  });
+
+  test('turning off "Save Request History" stops logging new sends', async ({ page }) => {
+    await page.route('https://nohist.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
+    await page.getByTestId('tab-history').click();
+    // Controlled checkbox: it only flips once the confirmation is accepted.
+    await page.locator('#saveHistoryToggle').click();
+    await page.getByTestId('confirm-btn').click();
+    await expect(page.locator('#saveHistoryToggle')).not.toBeChecked();
+
+    let historyPosts = 0;
+    page.on('request', (r) => { if (/\/history$/.test(r.url()) && r.method() === 'POST') historyPosts++; });
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('request-url-input').fill('https://nohist.example.test/x');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    expect(historyPosts).toBe(0);
+    await expect(page.getByTestId('history-item')).toHaveCount(0);
+
+    // Back on, so the setting doesn't leak into anything else this user does.
+    await page.locator('#saveHistoryToggle').click();
+    await expect(page.locator('#saveHistoryToggle')).toBeChecked();
+  });
+
+  test('[UI-P1-1] design tokens: status colours switch with the theme and focus keeps the control radius', async ({ page }) => {
+    const html = page.locator('html');
+    const token = (name: string) => html.evaluate((el, n) => getComputedStyle(el).getPropertyValue(n).trim(), name);
+    await html.evaluate(el => el.classList.remove('dark'));
+    const lightDanger = await token('--color-danger');
+    expect(lightDanger).toBe('#c8190f');
+    expect(await token('--radius-lg')).toBe('8px');
+    await html.evaluate(el => el.classList.add('dark'));
+    expect(await token('--color-danger')).toBe('#f85149');
+    expect(await token('--color-surface-raised')).not.toBe(await html.evaluate(el => { el.classList.remove('dark'); return getComputedStyle(el).getPropertyValue('--color-surface-raised').trim(); }));
+    // a focused rounded control keeps its own radius (no global border-radius on :focus-visible)
+    const btn = page.getByTestId('settings-btn');
+    const before = await btn.evaluate(el => getComputedStyle(el).borderRadius);
+    await page.keyboard.press('Tab');
+    await btn.focus();
+    expect(await btn.evaluate(el => getComputedStyle(el).borderRadius)).toBe(before);
+  });
+
+  test('the theme toggle switches dark/light and the choice survives a reload', async ({ page }) => {
+    const html = page.locator('html');
+    const startsDark = await html.evaluate(el => el.classList.contains('dark'));
+    await page.getByRole('button', { name: startsDark ? 'Switch to light mode' : 'Switch to dark mode' }).click();
+    await expect.poll(() => html.evaluate(el => el.classList.contains('dark'))).toBe(!startsDark);
+    await page.reload();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await expect.poll(() => html.evaluate(el => el.classList.contains('dark'))).toBe(!startsDark);
+  });
+});
+
+test.describe('Theme follows the system and the editor', () => {
+  // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
+  test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
+
+  test('[UI-P1-2] Home "Recent" lists each request once with its name and opens the SAVED request (headers kept, variables unresolved)', async ({ page }) => {
+    await registerUser(page, 'p12');
+    const wsId = await activeWorkspaceId(page);
+    const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'RecentCol' } })).json();
+    await page.request.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'List widgets', method: 'GET', url: 'https://hist.example.test/{{pathVar}}', headers: [{ key: 'X-Keep', value: 'yes', enabled: true }] } });
+    await page.route('https://hist.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
+    await page.reload();
+    await treeNode(page, 'RecentCol').click();
+    await treeNode(page, 'List widgets').click();
+    for (let i = 0; i < 2; i++) {
+      const saved = page.waitForResponse(r => /\/history$/.test(r.url()) && r.request().method() === 'POST');
+      await page.getByTestId('request-send-btn').click();
+      await page.getByRole('button', { name: 'Run Anyway' }).click({ timeout: 1500 }).catch(() => {});
+      await saved;
+    }
+    await page.getByTestId('close-tab-btn').first().click();
+    const rows = page.getByTestId('launchpad-recent-row');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('List widgets');
+    await rows.first().click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://hist.example.test/{{pathVar}}');
+    await page.getByTestId('req-tab-headers').click();
+    await expect(page.getByTestId('kv-key-0')).toHaveValue('X-Keep');
+  });
+
+  test('[P5.2] first visit follows prefers-color-scheme (light and dark), then the choice persists', async ({ browser }) => {
+    for (const scheme of ['light', 'dark'] as const) {
+      const ctx = await browser.newContext({ colorScheme: scheme });
+      const page = await ctx.newPage();
+      await registerUser(page, 'p52');
+      const html = page.locator('html');
+      await expect.poll(() => html.evaluate((el) => el.classList.contains('dark'))).toBe(scheme === 'dark');
+      await page.reload();
+      await expect(page.getByTestId('workspace-select')).toBeVisible();
+      await expect.poll(() => html.evaluate((el) => el.classList.contains('dark'))).toBe(scheme === 'dark');
+      await ctx.close();
+    }
+  });
+
+  test('[P5.3] the Monaco editor follows the theme switch live', async ({ page }) => {
+    await registerUser(page, 'p53');
+    await page.getByTestId('create-request-btn').click();
+    await page.getByTestId('req-tab-pre-request-script').click();
+    const monaco = page.locator('.monaco-editor').first();
+    await expect(monaco).toBeVisible({ timeout: 20000 });
+    const html = page.locator('html');
+    const startsDark = await html.evaluate((el) => el.classList.contains('dark'));
+    const isDarkEditor = () => monaco.evaluate((el) => el.classList.contains('vs-dark'));
+    expect(await isDarkEditor()).toBe(startsDark);
+    await page.getByRole('button', { name: startsDark ? 'Switch to light mode' : 'Switch to dark mode' }).click();
+    await expect.poll(isDarkEditor).toBe(!startsDark);
+  });
+});
 });

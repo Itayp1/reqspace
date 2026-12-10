@@ -16,6 +16,8 @@ export default function EnvironmentSidebar() {
   const { applyEnvironmentUpserted, applyEnvironmentDeleted } = useEnvironmentStore.getState();
   const { openEnvironmentTab, closeEnvironmentTab } = useRequestStore();
   const { activeWorkspace } = useAuthStore();
+  // Viewers can read shared environments but not change them (the server answers 403).
+  const canWrite = useAuthStore(s => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
   const { showContextMenu } = useContextMenu();
   const [copyEnv, setCopyEnv] = useState<{ id: string, name: string } | null>(null);
 
@@ -79,7 +81,7 @@ export default function EnvironmentSidebar() {
       {/* Same header style as the Collections panel (UX-033). */}
       <div className="p-3 flex justify-between items-center border-b border-border font-semibold text-sm text-text">
         <span>Environments</span>
-        <button
+        {canWrite && <button
           data-testid="new-env-btn"
           className="p-1 pointer-coarse:p-2.5 hover:bg-hover rounded text-text-muted hover:text-text transition-colors"
           onClick={() => setCreating(true)}
@@ -87,7 +89,7 @@ export default function EnvironmentSidebar() {
           title="New environment"
         >
           <Plus size={16} aria-hidden="true" />
-        </button>
+        </button>}
       </div>
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
         {(
@@ -111,12 +113,12 @@ export default function EnvironmentSidebar() {
         </div>
         
           {environments.map(env => {
-            const menuOptions = [
+            const menuOptions = canWrite ? [
               { label: 'Rename', onClick: () => setRenamingId(env._id) },
               { label: 'Duplicate', onClick: () => handleDuplicate(env) },
               { label: 'Copy to Workspace', onClick: () => setCopyEnv({ id: env._id, name: env.name }) },
               { label: 'Delete', onClick: () => handleDelete(env._id), danger: true, separator: true },
-            ];
+            ] : [{ label: 'Copy to Workspace', onClick: () => setCopyEnv({ id: env._id, name: env.name }) }];
             if (renamingId === env._id) {
               return (
                 <div key={env._id} className="p-2 rounded bg-border flex items-center">
@@ -163,12 +165,12 @@ export default function EnvironmentSidebar() {
             <div data-testid="env-empty-state" className="text-center mt-6 px-4">
               <Layers size={28} className="mx-auto text-text-muted/50 mb-2" aria-hidden="true" />
               <p className="text-xs text-text-muted mb-3">No environments yet. Use one to switch values like base URLs and tokens.</p>
-              <button
+              {canWrite && <button
                 onClick={() => setCreating(true)}
                 className="inline-flex items-center gap-1 px-3 py-1.5 text-xs rounded bg-primary-strong hover:bg-primary-strong-hover text-white"
               >
                 <Plus size={12} aria-hidden="true" /> Create environment
-              </button>
+              </button>}
             </div>
           )}
           {creating && (

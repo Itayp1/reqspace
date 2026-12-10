@@ -1,21 +1,21 @@
 import { useState, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import api from '../api/axios';
-import { Play, Info, GitFork, Folder as FolderIcon, Lock, TriangleAlert, Eye, EyeOff } from 'lucide-react';
+import { Play, Info, GitFork, Folder as FolderIcon, Lock, TriangleAlert, Eye, EyeOff, ChevronRight, ChevronDown } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useToastStore } from '../store/toastStore';
 import { sendRequest, normalizeRequestUrl, EXTENSION_NOT_INSTALLED_ERROR } from '../transport';
 import { useExtensionStore } from '../store/extensionStore';
+import { Badge } from '../components/ui/Badge';
+import { SharedRequestEditor, METHOD_STYLE } from '../components/share/SharedRequestEditor';
+import { SharedSnapshots } from '../components/share/SharedSnapshots';
+import { useShareDrafts } from '../utils/shareDrafts';
+import { customConfirm } from '../utils/dialog';
 import { MissingVariablesModal } from '../components/collection/MissingVariablesModal';
 import {
   shareVarsKey, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, buildShareSend,
   type MissingVariable,
 } from '../utils/missingVariables';
-
-const METHOD_STYLE: Record<string, string> = {
-  GET: 'bg-get/15 text-get', POST: 'bg-post/15 text-post', PUT: 'bg-put/15 text-put',
-  PATCH: 'bg-patch/15 text-patch dark:bg-text/15 dark:text-text', DELETE: 'bg-delete/15 text-delete',
-};
 
 interface CodeGate { locked: boolean; attemptsUsed: number; maxAttempts: number; wrong?: boolean }
 interface LinkVar { key: string; value: string | null; secret: boolean }
@@ -24,12 +24,47 @@ const tokenKey = (id: string) => `reqspace.share.${id}.token`;
 const read = (k: string) => { try { return sessionStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string | null) => { try { v === null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch { /* private mode */ } };
 
+/** What the card shows while it is closed: the enabled headers and the body, read-only (the editor shows them as tabs). */
+function RequestSummary({ req }: { req: any }) {
+  const headers = (Array.isArray(req.headers) ? req.headers : []).filter((h: any) => h && h.key && h.enabled !== false);
+  const b = req.body ?? {};
+  const rows = (list: any) => (Array.isArray(list) ? list : []).filter((i: any) => i && i.key && i.enabled !== false).map((i: any) => `${i.key}: ${i.value ?? ''}`).join('\n');
+  const body = b.mode === 'raw' ? (b.raw ?? '')
+    : b.mode === 'urlencoded' ? rows(b.urlencoded)
+    : b.mode === 'form-data' ? rows(b.formData)
+    : b.mode === 'graphql' ? [b.graphql?.query, b.graphql?.variables].filter(Boolean).join('\n\n')
+    : '';
+  if (!headers.length && !body) return null;
+  const label = b.mode === 'raw' ? `Body (${b.rawLanguage || 'json'})` : `Body (${b.mode})`;
+  return (
+    <div data-testid="shared-request-summary" className="px-4 py-3 text-xs space-y-2 border-t border-border bg-surface">
+      {headers.length > 0 && (
+        <div data-testid="shared-summary-headers">
+          <div className="font-medium text-text mb-1">Headers ({headers.length})</div>
+          <dl className="font-mono text-text-muted grid grid-cols-[max-content_1fr] gap-x-3 break-all">
+            {headers.map((h: any, i: number) => <div key={i} className="contents"><dt className="text-text">{h.key}</dt><dd>{h.value}</dd></div>)}
+          </dl>
+        </div>
+      )}
+      {body && (
+        <div data-testid="shared-summary-body">
+          <div className="font-medium text-text mb-1">{label}</div>
+          <pre className="font-mono text-text-muted whitespace-pre-wrap break-all max-h-40 overflow-auto m-0">{body}</pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Names a request needs: every `{{name}}` in its URL, headers, auth and body (dynamic `{{$x}}` ones excluded). */
 function usedIn(req: any): { name: string; fields: string[] }[] {
   const parts: [string, unknown][] = [['URL', req.url], ['Headers', req.headers], ['Auth', req.auth], ['Body', req.body]];
+  // (the Params rows are part of the URL)
   const found = new Map<string, string[]>();
   for (const [field, v] of parts) {
-    for (const m of JSON.stringify(v ?? '').matchAll(/\{\{([^{}]+)\}\}/g)) {
+    // Rows switched off are not sent, so a name only they use is not needed.
+    const text = JSON.stringify(v ?? '', (_k, val) => (val && typeof val === 'object' && (val as any).enabled === false && 'key' in val ? undefined : val));
+    for (const m of text.matchAll(/\{\{([^{}]+)\}\}/g)) {
       const name = m[1].trim();
       if (name.startsWith('$')) continue;
       const f = found.get(name) ?? [];
@@ -52,6 +87,9 @@ function whenText(iso: string): string {
   const rel = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(days, 'day');
   return `${d.toLocaleDateString(undefined, { dateStyle: 'medium' })} (${rel})`;
 }
+
+const SECRET_NAME = /key|token|secret|password|auth/i;
+const MASK = '••••';
 
 function looksLikeCors(err: any): boolean {
   return !err?.response && /failed to fetch|networkerror|load failed|cors|network request failed/i.test(String(err?.message || ''));
@@ -95,21 +133,32 @@ export default function SharedCollectionPage() {
   // undefined. React warned about duplicate keys, and because all rows shared
   // the one `undefined` key, running a single request showed its result under
   // every row and disabled every Play button at once.
-  const [executing, setExecuting] = useState<number | null>(null);
-  const [results, setResults] = useState<Record<number, any>>({});
-  const [rowNotes, setRowNotes] = useState<Record<number, { kind: 'block' | 'cors'; text: string }>>({});
+  // Now keyed by the request's per-link `key` from the server (a position would move when the list changes).
+  const [executing, setExecuting] = useState<string | null>(null);
+  const [results, setResults] = useState<Record<string, any>>({});
+  const [rowNotes, setRowNotes] = useState<Record<string, { kind: 'block' | 'cors'; text: string }>>({});
+  const [openCards, setOpenCards] = useState<Record<string, boolean>>({});
   const { setShowDownloadModal } = useExtensionStore();
   const navigate = useNavigate();
   const { isAuthenticated, activeWorkspace } = useAuthStore();
   const [forking, setForking] = useState(false);
   const [session, setSession] = useState<Record<string, string>>(() => { try { return JSON.parse(read(shareVarsKey(shortId)) || '{}'); } catch { return {}; } });
-  const [pending, setPending] = useState<{ index: number; missing: MissingVariable[] } | null>(null);
+  const [pending, setPending] = useState<{ req: any; missing: MissingVariable[] } | null>(null);
   const [reveal, setReveal] = useState<Record<string, boolean>>({});
   const codeRef = useRef<HTMLInputElement>(null);
 
   const linkVars: LinkVar[] = data?.variables ?? [];
   const lookup = useMemo(() => makeShareLookup(session, linkVars), [session, data]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A secret the link supplies is never shown, not even on request; a name that looks secret is masked until revealed.
+  const linkSecret = (name: string) => !!linkVars.find(v => v.key === name)?.secret;
+  const isSecret = (name: string) => linkSecret(name) || SECRET_NAME.test(name);
+  /** For anything drawn on the page: a secret's value is shown as ••••. */
+  const maskedLookup = (name: string) => { const v = lookup(name); return v && isSecret(name) ? MASK : v; };
 
+  const requests: any[] = useMemo(() => (data?.requests ?? []).map((r: any, i: number) => ({ ...r, key: r.key ?? 'i' + i })), [data]);
+  const drafts = useShareDrafts(shortId, requests);
+
+  const clearMyValues = () => { setSession({}); write(shareVarsKey(shortId), null); };
   const setSessionValue = (name: string, value: string) => setSession(prev => {
     const next = { ...prev, [name]: value };
     if (!value) delete next[name];
@@ -166,8 +215,10 @@ export default function SharedCollectionPage() {
     setForking(false);
   };
 
-  const send = async (req: any, index: number, values: Record<string, string>) => {
+  const send = async (req: any, values: Record<string, string>) => {
+    const index = req.key as string;
     const look = makeShareLookup(values, linkVars);
+    const shown = (name: string) => { const v = look(name); return v && isSecret(name) ? MASK : v; };
     setRowNotes(n => { const { [index]: _gone, ...rest } = n; return rest; });
     const host = emptyHostVariable(req.url, look);
     if (host) {
@@ -175,12 +226,13 @@ export default function SharedCollectionPage() {
       return;
     }
     const target = substituteVars(req.url, look);
+    const shownTarget = substituteVars(req.url, shown); // what the messages quote: a secret never appears in them
     // The URL parser turns a bare number such as 828618 into an IP address, so judge the host as written.
     const rawHost = normalizeRequestUrl(target).replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^[^@/]*@/, '').split(/[/?#]/)[0].replace(/:\d+$/, '');
     const hostName = (() => { try { return new URL(normalizeRequestUrl(target)).hostname; } catch { return ''; } })();
     if (!(hostName && !/^\d+$/.test(rawHost) && (hostName === 'localhost' || hostName.includes('.') || hostName.includes(':')))) {
       const culprits = varsInHost(req.url).map(v => `{{${v}}}`).join(', ') || 'the URL';
-      setRowNotes(n => ({ ...n, [index]: { kind: 'block', text: `Nothing was sent: “${target}” is not a web address. Check ${culprits} under Variables. It should look like https://api.example.com.` } }));
+      setRowNotes(n => ({ ...n, [index]: { kind: 'block', text: `Nothing was sent: “${shownTarget}” is not a web address. Check ${culprits} under Variables. It should look like https://api.example.com.` } }));
       return;
     }
     setExecuting(index);
@@ -191,7 +243,7 @@ export default function SharedCollectionPage() {
       if ((err as any).code === EXTENSION_NOT_INSTALLED_ERROR) {
         setShowDownloadModal(true);
       } else if (looksLikeCors(err)) {
-        setRowNotes(n => ({ ...n, [index]: { kind: 'cors', text: `Couldn't get a response from ${hostName ? new URL(normalizeRequestUrl(target)).origin : target}. Either the server can't be reached from your browser, or it doesn't accept requests from other sites (CORS). The browser extension or the desktop app avoids the second problem.` } }));
+        setRowNotes(n => ({ ...n, [index]: { kind: 'cors', text: `Couldn't get a response from ${hostName ? new URL(normalizeRequestUrl(shownTarget)).origin : shownTarget}. Either the server can't be reached from your browser, or it doesn't accept requests from other sites (CORS). The browser extension or the desktop app avoids the second problem.` } }));
       } else {
         setResults(prev => ({ ...prev, [index]: err.response?.data || err.message }));
       }
@@ -199,13 +251,32 @@ export default function SharedCollectionPage() {
     setExecuting(null);
   };
 
-  const run = (req: any, index: number) => {
-    const rows: MissingVariable[] = usedIn(req).map(({ name, fields }) => {
-      const value = lookup(name) ?? '';
-      return { name, usedIn: fields, value, from: session[name] ? 'you' as const : 'link' as const };
-    }).sort((a, b) => Number(!!a.value) - Number(!!b.value));
-    if (rows.some(r => !r.value)) { setPending({ index, missing: rows }); return; }
-    send(req, index, session);
+  /** Sends the request as edited in this tab; a name it uses that has no value yet is asked for first. */
+  const run = (orig: any) => {
+    const req = drafts.effective(orig);
+    const rows: MissingVariable[] = usedIn(req)
+      .filter(({ name }) => !(linkSecret(name) && lookup(name) && !session[name])) // supplied by the link and hidden: nothing to ask or show
+      .map(({ name, fields }) => {
+        const value = lookup(name) ?? '';
+        return { name, usedIn: fields, value, from: session[name] ? 'you' as const : 'link' as const };
+      }).sort((a, b) => Number(!!a.value) - Number(!!b.value));
+    if (rows.some(r => !r.value)) { setPending({ req, missing: rows }); return; }
+    send(req, session);
+  };
+
+  const resetOne = (req: any) => {
+    const prev = drafts.reset(req);
+    if (prev) useToastStore.getState().addToast('info', `“${req.name}” reset to the original`, { label: 'Undo', run: () => drafts.restore(req, prev) });
+  };
+  const resetAll = async () => {
+    const n = drafts.editedCount;
+    if (!await customConfirm('Reset all requests?', `Your edits to ${n} request${n === 1 ? '' : 's'} in this tab will be lost. Variable values you typed are kept.`, 'Reset all')) return;
+    drafts.resetAll();
+  };
+  const focusVar = (name: string) => {
+    const card = Array.from(document.querySelectorAll<HTMLElement>('[data-var-name]')).find(el => el.dataset.varName === name);
+    card?.scrollIntoView?.({ block: 'center' });
+    card?.querySelector<HTMLElement>('input')?.focus();
   };
 
   if (error) {
@@ -263,28 +334,39 @@ export default function SharedCollectionPage() {
   const byOrder = (a: { order?: number }, b: { order?: number }) => (a.order ?? 0) - (b.order ?? 0);
   const folders: { key: number; name: string; parent: number | null; order?: number }[] = data.folders ?? [];
 
-  // The panel lists the link's variables, then any a request needs that nobody provided.
-  const used: string[] = data.usedVariables ?? [];
-  const toFillNames = [...linkVars.map(v => v.key), ...used.filter(u => !linkVars.some(v => v.key === u))].filter(n => !lookup(n));
-  const toFill = toFillNames.length;
-  const panelNames = [...linkVars.map(v => v.key), ...used.filter(u => !linkVars.some(v => v.key === u))];
+  // The panel lists the link's variables, then any name the requests need, as edited in this tab, that nobody provided.
+  const neededNames = [...new Set(requests.flatMap(r => usedIn(drafts.effective(r)).map(u => u.name)))];
+  const panelNames = [...linkVars.map(v => v.key), ...neededNames.filter(u => !linkVars.some(v => v.key === u))];
+  const toFill = panelNames.filter(n => !lookup(n)).length;
 
-  const renderRequest = (req: any, index: number) => {
+  const renderRequest = (orig: any) => {
+    const key: string = orig.key;
+    const req = drafts.effective(orig);
+    const edited = drafts.isEdited(orig);
+    const open = !!openCards[key];
+    const toggle = () => setOpenCards(o => ({ ...o, [key]: !o[key] }));
     const resolved = substituteVars(req.url, lookup);
+    const shownUrl = substituteVars(req.url, maskedLookup);
     const chips = splitVarChips(req.url);
-    const note = rowNotes[index];
+    const note = rowNotes[key];
+    const used = usedIn(req).map(({ name }) => ({ name, state: session[name] ? 'you' as const : lookup(name) ? 'link' as const : 'fill' as const }));
     return (
-      <div key={index} data-testid="shared-request-row" className="border border-border rounded-lg bg-surface overflow-hidden">
+      <div key={key} data-testid="shared-request-row" className="border border-border rounded-lg bg-surface overflow-hidden">
         {/* Only a row with a result needs the divider: otherwise it doubled the card's own bottom edge (UX-026). */}
-        <div className={'p-4 flex items-center justify-between bg-background' + (results[index] || note ? ' border-b border-border' : '')}>
+        <div className={'p-4 flex items-center justify-between bg-background' + (results[key] || note || open ? ' border-b border-border' : '')}>
           <div className="flex flex-1 items-center gap-3 min-w-0">
+            <button type="button" data-testid="shared-request-edit-toggle" aria-expanded={open} aria-label={`${open ? 'Close' : 'Edit'} ${req.name}`} title={open ? 'Close the editor' : 'Edit this request'} onClick={toggle}
+              className="shrink-0 p-1 pointer-coarse:p-2 -ml-1 rounded text-text-muted hover:text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">
+              {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+            </button>
             <span className={'text-xs font-bold px-2 py-1 rounded shrink-0 ' + (METHOD_STYLE[req.method] ?? 'bg-text-muted/20 text-text-muted')}>
               {req.method}
             </span>
             {/* Below sm the URL goes under the name, so neither is squeezed to a single letter (UX-024). */}
             <div className="flex flex-1 flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3 min-w-0">
-              <span data-testid="shared-request-name" title={req.name} className="font-medium truncate sm:shrink-0 sm:max-w-[65%]">{req.name}</span>
-              <span data-testid="shared-request-url" title={req.url} className="text-text-muted text-sm font-mono truncate sm:flex-1 sm:min-w-0">
+              <span data-testid="shared-request-name" title={req.name} onClick={toggle} className="font-medium truncate sm:shrink-0 sm:max-w-[65%] cursor-pointer">{req.name}</span>
+              {edited && <Badge tone="info" data-testid="shared-request-edited-badge" title="Your changes stay in this browser tab. The shared original is not changed." className="shrink-0 self-start sm:self-auto">Edited</Badge>}
+              <span data-testid="shared-request-url" title={shownUrl} className="text-text-muted text-sm font-mono truncate sm:flex-1 sm:min-w-0">
                 {chips.map((c, i) => c.type === 'text' ? <span key={i}>{c.value}</span> : (
                   <span key={i} data-testid="shared-var-chip" data-resolved={lookup(c.value) ? 'yes' : 'no'}
                     className={'px-1 rounded ' + (lookup(c.value) ? 'bg-primary/10 text-text' : 'bg-delete/10 text-delete')}>{`{{${c.value}}}`}</span>
@@ -295,17 +377,39 @@ export default function SharedCollectionPage() {
           <button
             data-testid="shared-request-run-btn"
             aria-label={`Run ${req.name}`}
-            onClick={() => run(req, index)}
-            disabled={executing === index}
+            onClick={() => run(orig)}
+            disabled={executing === key}
             className="inline-flex items-center gap-1.5 bg-primary-strong text-white p-2 pointer-coarse:p-3 rounded hover:bg-primary-strong-hover disabled:opacity-50 shrink-0 ml-3 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
           >
             <Play size={16} aria-hidden="true" /><span className="text-sm font-medium">Send</span>
           </button>
         </div>
 
+        {!open && <RequestSummary req={req} />}
+
+        {open && (
+          <SharedRequestEditor
+            draft={drafts.draftOf(orig)}
+            originalAuthType={orig.auth?.type ?? 'none'}
+            changed={drafts.sectionsChanged(orig)}
+            edited={edited}
+            stale={drafts.isStale(orig)}
+            used={used}
+            linkSecret={linkSecret}
+            sending={executing === key}
+            resolvedLookup={lookup}
+            onChange={d => drafts.save(orig, d)}
+            onSend={() => run(orig)}
+            onReset={() => resetOne(orig)}
+            onKeepMine={() => drafts.keepMine(orig)}
+            onUseNew={() => drafts.reset(orig)}
+            onFocusVar={focusVar}
+          />
+        )}
+
         {(chips.some(c => c.type === 'var') || isPrivateTarget(resolved)) && (
           <div className="px-4 py-2 text-xs space-y-1 border-b border-border">
-            {chips.some(c => c.type === 'var') && <div data-testid="shared-resolved-url" className="font-mono break-all text-text-muted"><span className="font-sans font-medium text-text">Will send to: </span>{resolved}</div>}
+            {chips.some(c => c.type === 'var') && <div data-testid="shared-resolved-url" className="font-mono break-all text-text-muted"><span className="font-sans font-medium text-text">Will send to: </span>{shownUrl}</div>}
             {isPrivateTarget(resolved) && <div data-testid="shared-private-warning" role="note" className="flex gap-2 text-text-muted"><Info size={14} className="shrink-0 mt-0.5" aria-hidden="true" />This sends from your computer to a local address.</div>}
           </div>
         )}
@@ -317,18 +421,20 @@ export default function SharedCollectionPage() {
               <div className="flex flex-wrap gap-2 text-text">
                 <button type="button" onClick={() => setShowDownloadModal(true)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Use the browser extension or desktop app</button>
                 {isAuthenticated && activeWorkspace
-                  ? <button type="button" onClick={forkToWorkspace} disabled={forking} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Fork to my workspace</button>
+                  ? <button type="button" onClick={forkToWorkspace} disabled={forking} title="Forks the shared version, not your edits." className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Fork to my workspace</button>
                   : <Link to="/login" className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Sign in to fork it</Link>}
               </div>
             )}
           </div>
         )}
 
-        {results[index] && (
+        {results[key] && (
           <div className="p-4 bg-surface" aria-live="polite">
-            <ResponseView result={results[index]} />
+            <ResponseView result={results[key]} />
           </div>
         )}
+
+        <SharedSnapshots shortId={shortId} snapshots={orig.snapshots ?? []} headers={authHeaders()} />
       </div>
     );
   };
@@ -337,10 +443,9 @@ export default function SharedCollectionPage() {
   // requests, each by their manual order; nested folders are indented (UX-023).
   const renderLevel = (parent: number | null, depth: number): ReactNode => {
     const subFolders = folders.filter(f => (f.parent ?? null) === parent).sort(byOrder);
-    const reqs = data.requests
-      .map((req: any, index: number) => ({ req, index }))
-      .filter(({ req }: any) => (req.folder ?? null) === parent)
-      .sort((a: any, b: any) => byOrder(a.req, b.req));
+    const reqs = requests
+      .filter((req: any) => (req.folder ?? null) === parent)
+      .sort(byOrder);
     return (
       <>
         {subFolders.map(f => (
@@ -352,7 +457,7 @@ export default function SharedCollectionPage() {
             <div className="space-y-4 ml-1 sm:ml-2 pl-3 sm:pl-4 border-l border-border">{renderLevel(f.key, depth + 1)}</div>
           </section>
         ))}
-        {reqs.map(({ req, index }: any) => renderRequest(req, index))}
+        {reqs.map((req: any) => renderRequest(req))}
       </>
     );
   };
@@ -363,8 +468,13 @@ export default function SharedCollectionPage() {
         <div className="mb-6">
           <h1 data-testid="shared-collection-name" className="text-2xl font-bold mb-1 break-words">{data.collection.name}</h1>
           <p data-testid="share-meta" className="text-sm text-text-muted">
-            {data.sharedBy ? <>Shared by {data.sharedBy} · </> : 'Shared · '}read-only · link expires {whenText(data.expiresAt)}
+            {data.sharedBy ? <>Shared by {data.sharedBy} · </> : 'Shared · '}Changes you make stay in this tab · link expires {whenText(data.expiresAt)}
           </p>
+          {drafts.editedCount > 0 && (
+            <p data-testid="share-edits-summary" role="status" className="mt-2 text-sm text-text-muted">
+              {drafts.editedCount} request{drafts.editedCount === 1 ? '' : 's'} edited in this tab · <button type="button" data-testid="share-reset-all" onClick={resetAll} className="underline text-text hover:text-primary-strong">Reset all</button>
+            </p>
+          )}
           {data.note && <p data-testid="share-note" className="mt-2 border-l-4 border-primary pl-3 text-sm break-words">{data.note}</p>}
           {data.collection.description && <p data-testid="share-description" className="mt-2 text-sm text-text-muted break-words">{data.collection.description}</p>}
           {isAuthenticated && activeWorkspace && (
@@ -372,6 +482,7 @@ export default function SharedCollectionPage() {
               data-testid="share-page-fork"
               onClick={forkToWorkspace}
               disabled={forking}
+              title="Forks the shared version, not your edits."
               className="mt-3 inline-flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
             >
               <GitFork size={16} aria-hidden="true" /> Fork to my workspace
@@ -382,15 +493,23 @@ export default function SharedCollectionPage() {
         {panelNames.length > 0 && (
           <fieldset data-testid="share-variables-panel" className="mb-6 border border-border rounded-lg p-3 bg-surface">
             <legend className="px-1 text-sm font-semibold" aria-live="polite" data-testid="share-variables-heading">Variables · {toFill ? `${toFill} to fill in` : 'all set'}</legend>
-            <p className="text-xs text-text-muted mb-2">Values from the link are filled in. Fill in the empty ones. What you type stays in this browser tab and is never sent to reqSpace.</p>
+            <p className="text-xs text-text-muted mb-2">Values from the link are filled in. Fill in the empty ones. What you type stays in this browser tab and is never sent to reqSpace.
+              {Object.keys(session).length > 0 && <button type="button" data-testid="share-vars-clear" onClick={clearMyValues} className="ml-2 underline text-text hover:text-primary-strong">Clear my values</button>}</p>
             <div className="grid gap-2 sm:grid-cols-2">
               {panelNames.map(name => {
                 const lv = linkVars.find(v => v.key === name);
-                const secret = !!lv?.secret || /key|token|secret|password|auth/i.test(name);
+                const secret = isSecret(name);
                 const shown = reveal[name] || !secret;
+                // A secret the link supplies is used but never shown: there is nothing to reveal .
+                const hiddenByLink = !!lv?.secret && !!lv.value && !session[name];
                 return (
-                  <div key={name} data-testid="share-var-card" className="flex flex-col gap-1">
+                  <div key={name} data-testid="share-var-card" data-var-name={name} className="flex flex-col gap-1">
                     <label htmlFor={`sv-${name}`} className="text-xs font-mono" translate="no">{name}<span className="font-sans text-text-muted">{session[name] ? ' · your value' : lv?.value ? ' · from the link' : ''}</span>{!lookup(name) && <span className="font-sans text-delete"> · fill in</span>}</label>
+                    {hiddenByLink ? (
+                      <div className="flex gap-1">
+                        <div data-testid="share-var-link-secret" data-name={name} className="flex-1 p-2 pointer-coarse:min-h-11 border border-border rounded bg-surface text-sm text-text-muted">Set by the link · hidden</div>
+                      </div>
+                    ) : (
                     <div className="flex gap-1">
                       <input id={`sv-${name}`} data-testid={`share-var-input-${name}`} type={shown ? 'text' : 'password'} autoComplete="off" data-1p-ignore data-lpignore="true" spellCheck={false}
                         value={session[name] ?? lv?.value ?? ''} onChange={e => setSessionValue(name, e.target.value)}
@@ -398,6 +517,7 @@ export default function SharedCollectionPage() {
                         className="w-full p-2 pointer-coarse:min-h-11 border border-border rounded bg-background font-mono text-sm" />
                       {secret && <button type="button" aria-label={`${shown ? 'Hide' : 'Show'} ${name}`} onClick={() => setReveal(r => ({ ...r, [name]: !r[name] }))} className="px-2 pointer-coarse:min-w-11 border border-border rounded hover:bg-hover">{shown ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}</button>}
                     </div>
+                    )}
                   </div>
                 );
               })}
@@ -416,15 +536,15 @@ export default function SharedCollectionPage() {
         <MissingVariablesModal
           mode="public"
           missing={pending.missing}
-          requestName={data.requests[pending.index]?.name}
+          requestName={pending.req.name}
           onSave={(values) => {
             const next = { ...session, ...values };
             setSession(next);
             write(shareVarsKey(shortId), JSON.stringify(next));
             const p = pending; setPending(null);
-            send(data.requests[p.index], p.index, next);
+            send(p.req, next);
           }}
-          onRunAnyway={() => { const p = pending; setPending(null); send(data.requests[p.index], p.index, session); }}
+          onRunAnyway={() => { const p = pending; setPending(null); send(p.req, session); }}
           onCancel={() => setPending(null)}
         />
       )}

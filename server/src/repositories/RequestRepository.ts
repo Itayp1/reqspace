@@ -1,4 +1,5 @@
-import { SqlRequest } from '../db/sql-models';
+import type { Transaction } from 'sequelize';
+import { SqlRequest, SqlRequestSnapshot } from '../db/sql-models';
 import { v4 as uuidv4 } from 'uuid';
 import { openRowSecrets } from '../utils/fieldSecrets';
 import { escapeLike, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
@@ -51,12 +52,12 @@ function sqlToRecord(r: SqlRequest): IRequestRecord {
 }
 
 export const RequestRepository = {
-  async findById(id: string): Promise<IRequestRecord | null> {
-    const r = await SqlRequest.findByPk(id); return r ? sqlToRecord(r) : null;
+  async findById(id: string, transaction?: Transaction): Promise<IRequestRecord | null> {
+    const r = await SqlRequest.findByPk(id, { transaction }); return r ? sqlToRecord(r) : null;
   },
 
-  async findByCollection(collectionId: string): Promise<IRequestRecord[]> {
-    return (await SqlRequest.findAll({ where: { collectionId }, order: [['order', 'ASC']] })).map(sqlToRecord);
+  async findByCollection(collectionId: string, transaction?: Transaction): Promise<IRequestRecord[]> {
+    return (await SqlRequest.findAll({ where: { collectionId }, order: [['order', 'ASC']], transaction })).map(sqlToRecord);
   },
 
   async findByFolder(folderId: string): Promise<IRequestRecord[]> {
@@ -115,7 +116,7 @@ export const RequestRepository = {
     return '[' + parts.join(',') + ']';
   },
 
-  async create(data: Partial<IRequestRecord> & { name: string; collectionId: string; createdBy: string }): Promise<IRequestRecord> {
+  async create(data: Partial<IRequestRecord> & { name: string; collectionId: string; createdBy: string }, transaction?: Transaction): Promise<IRequestRecord> {
     return sqlToRecord(await SqlRequest.create({
       id: uuidv4(), ...data,
       folderId: data.folderId ?? null,
@@ -129,12 +130,13 @@ export const RequestRepository = {
       testScript: data.testScript || '',
       description: data.description || '',
       order: data.order ?? 0,
-    }));
+    }, { transaction }));
   },
 
   // `silent` leaves updatedAt alone: a pure move isn't a content change, and bumping it
   // makes the owner's own open tab look conflicted with the server.
-  async update(id: string, data: Partial<IRequestRecord>, opts?: { silent?: boolean }): Promise<IRequestRecord | null> {
+  async update(id: string, data: Partial<IRequestRecord>, opts?: { silent?: boolean; transaction?: Transaction }): Promise<IRequestRecord | null> {
+    const transaction = opts?.transaction;
     const patch: any = { ...data };
     if (data.params !== undefined) patch.params = JSON.stringify(data.params);
     if (data.headers !== undefined) patch.headers = JSON.stringify(data.headers);
@@ -142,18 +144,25 @@ export const RequestRepository = {
     if (data.body !== undefined) patch.body = JSON.stringify(data.body);
     if (data.settings !== undefined) patch.settings = JSON.stringify(data.settings);
     if (data.comments !== undefined) patch.comments = JSON.stringify(data.comments);
-    await SqlRequest.update(patch, { where: { id }, silent: opts?.silent }); return this.findById(id);
+    await SqlRequest.update(patch, { where: { id }, silent: opts?.silent, transaction });
+    // Snapshots follow their request to another collection.
+    if (data.collectionId !== undefined) await SqlRequestSnapshot.update({ collectionId: data.collectionId }, { where: { requestId: id }, transaction });
+    return this.findById(id, transaction);
   },
 
-  async delete(id: string): Promise<void> {
-    await SqlRequest.destroy({ where: { id } });
+  async delete(id: string, transaction?: Transaction): Promise<void> {
+    await SqlRequestSnapshot.destroy({ where: { requestId: id }, transaction });
+    await SqlRequest.destroy({ where: { id }, transaction });
   },
 
   async deleteByCollection(collectionId: string): Promise<void> {
+    await SqlRequestSnapshot.destroy({ where: { collectionId } });
     await SqlRequest.destroy({ where: { collectionId } });
   },
 
   async deleteByFolder(folderId: string): Promise<void> {
+    const ids = (await SqlRequest.findAll({ where: { folderId }, attributes: ['id'], raw: true }) as Array<{ id: string }>).map(r => r.id);
+    if (ids.length) await SqlRequestSnapshot.destroy({ where: { requestId: ids } });
     await SqlRequest.destroy({ where: { folderId } });
   },
 

@@ -17,10 +17,12 @@ const AUTH_TYPES: Array<{ value: RequestAuth['type']; label: string }> = [
  * reuse the same editor for a collection's or folder's own auth — that's what
  * gives a request set to `inherit` something to inherit from.
  */
-export function AuthEditor({ value, onChange, hideInherit }: {
+export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
   value?: RequestAuth | null;
   onChange?: (auth: RequestAuth) => void;
   hideInherit?: boolean;
+  /** Offer only these types (the public share page cannot send OAuth 2.0). */
+  allowedTypes?: RequestAuth['type'][];
 } = {}) {
   const { activeRequest, updateActiveRequest } = useRequestStore();
   const [showToken, setShowToken] = useState(false);
@@ -39,7 +41,7 @@ export function AuthEditor({ value, onChange, hideInherit }: {
 
   // A collection has no parent to inherit from, so offering it there would be
   // a dead option.
-  const authTypes = hideInherit ? AUTH_TYPES.filter(t => t.value !== 'inherit') : AUTH_TYPES;
+  const authTypes = AUTH_TYPES.filter(t => !(hideInherit && t.value === 'inherit') && (!allowedTypes || allowedTypes.includes(t.value)));
 
   return (
     <div className="flex flex-col gap-4 p-1">

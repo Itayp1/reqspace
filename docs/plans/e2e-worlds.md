@@ -39,3 +39,12 @@ Only specs that touch GLOBAL state (admin settings, OAuth config, first-run, mig
 ## Open questions
 - Is a shared user per world OK, or keep register-per-file (isolated, slower)?
 - Postgres/mysql projects: same worlds, or sqlite only for the fast loop?
+
+## Current layout (after the test-file consolidation)
+Specs that used to be separate files are merged into the spec of their world sub-area; each old file lives on as a
+`test.describe('<old file name>')` block (file-level `test.use` / hooks moved inside it). Server jest and client vitest
+files were merged the same way where their mocks allow it. Examples: `variables-environments/environments-editor`
+(+ lifecycle), `variables-environments/variable-scopes` (+ popovers, resolution, missing-variables),
+`runner/runner-controls` (+ iterations, modal), `admin/admin-settings` (+ server-environment, system-backup,
+data-import-export), `workspaces-rbac-share/members-invites` (+ invite-links, workspace-switcher/lifecycle/activity),
+`platform/api-surface` (+ api-server, server-health), `oauth/oauth-custom-signin` (+ the other three oauth specs).

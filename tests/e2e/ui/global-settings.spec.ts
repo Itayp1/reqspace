@@ -1,6 +1,10 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
 import { registerUser } from '../helpers';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import { seedRequest } from '../requests/seed';
 
 /**
  * Global Settings had no coverage: the proxy fields' test ids existed but
@@ -362,4 +366,191 @@ test.describe('Settings API, shortcuts and certificates form', () => {
       await expect(page.getByTestId('tokens-empty')).toBeVisible();
     });
   });
+});
+
+test.describe("global-settings-certificates", () => {
+/**
+ * Client certificates (mTLS), desktop only.
+ *
+ * Certificates are the interesting case for persistence — the server seals
+ * the private key and passphrase and returns metadata only (SEC-8), so a
+ * reload is the only way to confirm the row is really stored, and the only
+ * thing that may come back is the hostname.
+ */
+test.describe('Certificates', () => {
+  test.describe.configure({ mode: 'serial' });
+  // The certificates form renders only when the preload bridge (window.electron) exists; the default Electron transport hides it.
+  test.use({ desktopTransport: 'real' } as any);
+
+  const ts = Date.now();
+
+  // A real throwaway self-signed pair: the server validates PEM and key/cert match.
+  const CERT_PEM = "-----BEGIN CERTIFICATE-----\r\nMIIBhzCCAS2gAwIBAgIUSC01PKBBLEzZ4okJFaSgUTfq454wCgYIKoZIzj0EAwIw\r\nGDEWMBQGA1UEAwwNcmVxc3BhY2UtdGVzdDAgFw0yNjEwMTYwOTM4NTBaGA8yMTI2\r\nMDkyMjA5Mzg1MFowGDEWMBQGA1UEAwwNcmVxc3BhY2UtdGVzdDBZMBMGByqGSM49\r\nAgEGCCqGSM49AwEHA0IABKTR0pLsVVpt/H4g2XcyGnYR4CKehPYxaTxALWy32T15\r\nQN2AGDqLgMknFCgGu1Z6Hvp5YQtlz6ZUYow90cP910CjUzBRMB0GA1UdDgQWBBRa\r\nFZjWtRBOs5BKsYxKZZZQhFcYsTAfBgNVHSMEGDAWgBRaFZjWtRBOs5BKsYxKZZZQ\r\nhFcYsTAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQC8VVrIpLt0\r\nG1bGJQSqK8SoqGJqrjYyLhhqX+8/drKmqQIgETNqoXOhtRdIH8ec/vv9o4hIC5bg\r\nzPI4mEPRkPc4dw8=\r\n-----END CERTIFICATE-----";
+  const KEY_PEM = "-----BEGIN PRIVATE KEY-----\r\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgnrQB7AqhdPqXamWJ\r\nv+LJM+oqmHIRWaB7Iylu9LrMLkChRANCAASk0dKS7FVabfx+INl3Mhp2EeAinoT2\r\nMWk8QC1st9k9eUDdgBg6i4DJJxQoBrtWeh76eWELZc+mVGKMPdHD/ddA\r\n-----END PRIVATE KEY-----";
+
+  test('a client certificate persists across a reload, and only metadata comes back', async ({ page }) => {
+    test.skip(process.env.REQSPACE_TARGET !== 'electron', 'client certificates UI is desktop-only');
+    await registerUser(page, 'cert', 'Cert User', `cert_${ts}@example.com`);
+
+    await page.getByTestId('settings-btn').click();
+    await expect(page.getByText('No client certificates configured.')).toBeVisible();
+
+    await page.getByTestId('cert-add-btn').click();
+    await page.getByTestId('cert-hostname-input').fill('secure.internal.example');
+    await page.getByTestId('cert-cert-input').fill(CERT_PEM);
+    await page.getByTestId('cert-key-input').fill(KEY_PEM);
+    await page.getByTestId('cert-passphrase-input').fill('cert-passphrase');
+
+    const postPromise = page.waitForResponse(
+      (r) => r.url().includes('/auth/certificates') && r.request().method() === 'POST'
+    );
+    await page.getByTestId('cert-save-btn').click();
+    const postRes = await postPromise;
+    expect(postRes.status()).toBe(201);
+
+    // SEC-8: the response is metadata only. Nothing secret may come back.
+    const body = await postRes.text();
+    expect(body).toContain('secure.internal.example');
+    expect(body).not.toContain('PRIVATE KEY');
+    expect(body).not.toContain('cert-passphrase');
+
+    await expect(page.getByTestId('cert-row')).toHaveCount(1);
+    await expect(page.getByTestId('cert-hostname')).toHaveText('secure.internal.example');
+
+    // The real check: it is on the server, not in this tab.
+    await page.reload();
+    await page.getByTestId('settings-btn').click();
+    await expect(page.getByTestId('cert-row')).toHaveCount(1);
+    await expect(page.getByTestId('cert-hostname')).toHaveText('secure.internal.example');
+
+    // Deleting removes it for good, not just from the open modal.
+    await page.getByTestId('cert-delete-btn').click();
+    await expect(page.getByTestId('cert-row')).toHaveCount(0);
+    await page.reload();
+    await page.getByTestId('settings-btn').click();
+    await expect(page.getByTestId('cert-row')).toHaveCount(0);
+    await expect(page.getByText('No client certificates configured.')).toBeVisible();
+  });
+
+  test('a certificate needs a hostname, a cert and a key', async ({ page }) => {
+    test.skip(process.env.REQSPACE_TARGET !== 'electron', 'client certificates UI is desktop-only');
+    await page.goto('/login');
+    await page.getByTestId('login-email').fill(`cert_${ts}@example.com`);
+    await page.getByTestId('login-password').fill('password123');
+    await page.getByTestId('login-submit').click();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+
+    await page.getByTestId('settings-btn').click();
+    await page.getByTestId('cert-add-btn').click();
+    await page.getByTestId('cert-hostname-input').fill('missing-the-rest.example');
+    await page.getByTestId('cert-save-btn').click();
+
+    // Rejected client-side, and the form stays open with the input intact.
+    await expect(page.getByText('Hostname, Cert, and Key are required')).toBeVisible();
+    await expect(page.getByTestId('cert-hostname-input')).toHaveValue('missing-the-rest.example');
+    await expect(page.getByTestId('cert-row')).toHaveCount(0);
+  });
+});
+});
+
+test.describe("extension-install-prompt", () => {
+const manifestVersion = JSON.parse(readFileSync(path.join(__dirname, '../../../extension/manifest.json'), 'utf8')).version as string;
+
+// A stand-in for the extension's content script that only answers the ping, with the given version.
+const fakeExtension = (version: string) => {
+  window.addEventListener('message', (e) => {
+    if (e.source === window && e.data?.source === 'reqspace-client' && e.data.type === 'REQSPACE_PING') {
+      window.postMessage({ source: 'reqspace-extension', type: 'REQSPACE_PONG', version }, '*');
+    }
+  });
+};
+
+/** Send a request to a server that answers without CORS headers: the browser blocks it. */
+async function failWithCors(page: import('@playwright/test').Page, tag: string, beforeSend?: () => Promise<void>) {
+  const srv = http.createServer((_q, r) => { r.end('ok'); });
+  await new Promise<void>((res) => srv.listen(0, '127.0.0.1', res));
+  await seedRequest(page, tag, `http://127.0.0.1:${(srv.address() as any).port}/x`);
+  await beforeSend?.();
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByRole('dialog', { name: /Install reqSpace Extension/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  return srv;
+}
+
+test.describe('Extension install prompt', () => {
+  // same allow list the prompt test had at file level in settings-certs-admin.spec.ts
+  test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
+
+
+  test('[UI-Q9] no banner on a fresh session; it appears only after a request fails because of CORS, and stays dismissed', async ({ page }) => {
+    const prompt = page.getByTestId('extension-install-prompt');
+    const srv = await failWithCors(page, 'extcors', async () => {
+      await page.waitForTimeout(2500); // past the 1500ms extension probe
+      await expect(prompt).toHaveCount(0);
+    });
+    srv.close();
+    await expect(prompt).toBeVisible({ timeout: 10000 });
+    await expect(prompt).toContainText('Extension not active');
+
+    // "How to install" opens the download instructions.
+    await prompt.getByRole('button', { name: 'How to install' }).click();
+    await expect(page.getByText(/Load unpacked|chrome:\/\/extensions/i).first()).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await prompt.getByLabel('Dismiss').click();
+    await expect(prompt).toBeHidden();
+
+    // The dismissal is remembered across reloads, so it isn't nagging.
+    await page.reload();
+    await page.waitForTimeout(2500); // past the 1500ms extension probe
+    await expect(prompt).toBeHidden();
+  });
+
+  test('the server publishes the extension version and a changelog', async ({ request }) => {
+    const res = await request.get('/extension/version.json');
+    expect(res.ok()).toBeTruthy();
+    const info = await res.json();
+    expect(info.version).toBe(manifestVersion);
+    expect(info.changelog[0]).toMatchObject({ version: manifestVersion });
+    expect(info.changelog[0].changes.length).toBeGreaterThan(0);
+  });
+
+  test('an older extension is told to update and sees what is new; dismissing is remembered', async ({ page }) => {
+    await page.addInitScript(fakeExtension, '1.0.0');
+    await registerUser(page, 'extold', 'Ext Old');
+    const banner = page.getByTestId('extension-update-prompt');
+    await expect(banner).toBeVisible({ timeout: 10000 });
+    await expect(banner).toContainText('Extension update available');
+    await expect(banner).toContainText(manifestVersion);
+    await expect(page.getByTestId('extension-update-changes')).toContainText("What's new");
+    await expect(page.getByTestId('extension-update-changes')).toContainText(/streamed/i);
+    // The 1.0.0 entry is what the user already has, so it is not listed as new.
+    await expect(page.getByTestId('extension-update-changes')).not.toContainText('First release');
+    await expect(page.getByTestId('extension-install-prompt')).toHaveCount(0);
+
+    await banner.getByLabel('Dismiss').click();
+    await expect(banner).toBeHidden();
+    await page.reload();
+    await page.waitForTimeout(2500);
+    await expect(banner).toBeHidden();
+  });
+
+  test('an up-to-date extension (or one that reports a non-numeric version) gets no update banner', async ({ page }) => {
+    await page.addInitScript(fakeExtension, manifestVersion);
+    await registerUser(page, 'extnew', 'Ext New');
+    await page.waitForTimeout(2500);
+    await expect(page.getByTestId('extension-update-prompt')).toHaveCount(0);
+    await expect(page.getByTestId('extension-install-prompt')).toHaveCount(0);
+  });
+  test('the install banner disappears once the extension becomes active, without a reload', async ({ page }) => {
+    const srv = await failWithCors(page, 'extlate');
+    srv.close();
+    const prompt = page.getByTestId('extension-install-prompt');
+    await expect(prompt).toBeVisible({ timeout: 10000 });
+
+    // The user adds the site in the extension popup: the content script is injected and answers.
+    await page.evaluate((v) => window.postMessage({ source: 'reqspace-extension', type: 'REQSPACE_PONG', version: v }, '*'), manifestVersion);
+    await expect(prompt).toBeHidden();
+  });
+});
 });

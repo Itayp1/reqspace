@@ -18,11 +18,11 @@ node scripts/run-server-e2e.js
 # Full Playwright suite
 npx playwright test
 
-# A single suite (these four files did not exist; these are the real paths)
-npx playwright test tests/e2e/requests.spec.ts           # core request journey
-npx playwright test tests/e2e/rbac.spec.ts               # viewer vs editor in the UI
-npx playwright test tests/e2e/socket-sync.spec.ts        # two-client realtime
-npx playwright test tests/e2e/api-authorization.spec.ts  # API-level authz
+# A single suite (one spec file per world sub-area; a merged file keeps each old file as a `test.describe('<old file name>')` block)
+npx playwright test tests/e2e/requests/request-persistence.spec.ts  # core request journey
+npx playwright test tests/e2e/workspaces-rbac-share/roles-permissions.spec.ts  # viewer vs editor in the UI
+npx playwright test tests/e2e/realtime/realtime-sync.spec.ts  # two-client realtime
+npx playwright test tests/e2e/platform/api-authorization.spec.ts  # API-level authz
 
 # Debug visually
 npx playwright test --ui

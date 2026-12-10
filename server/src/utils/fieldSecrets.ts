@@ -7,15 +7,20 @@ import { seal, open, isEncrypted, needsReseal } from './cryptoBox';
  * values are sealed on write and opened on read. Plaintext written by older versions still reads
  * fine and is sealed on the next save or by the boot pass (sealAtRest).
  */
-export type SecretJsonKind = 'variables' | 'auth' | 'settings' | 'shareVariables';
+export type SecretJsonKind = 'variables' | 'auth' | 'settings' | 'shareVariables' | 'snapshotRequest';
 
 const AUTH_SECRET_FIELDS: Record<string, string[]> = {
   bearer: ['token'],
   basic: ['password'],
   apikey: ['value'],
-  oauth2: ['token', 'accessToken', 'refreshToken', 'clientSecret'],
+  oauth2: ['token', 'accessToken', 'refreshToken', 'clientSecret', 'password', 'codeVerifier'],
   ntlm: ['password'],
+  header: ['value'],
 };
+
+/** Headers whose value is a credential (masked in snapshots unless the user keeps secrets, then sealed). */
+// By what the name holds, not a list: X-Amz-Security-Token, X-Auth, Ocp-Apim-Subscription-Key, x-token ...
+export const SECRET_HEADER = /(token|secret|key|auth|signature|password|cookie|session|credential)/i;
 
 // A variable keeps its value in all three fields (current and initial copies), so all three are secret.
 const VARIABLE_VALUE_FIELDS = ['value', 'initialValue', 'currentValue'];
@@ -33,6 +38,10 @@ function mapSecretStrings(kind: SecretJsonKind, data: any, fn: (v: string) => st
     for (const v of data) apply(v, 'value');
   } else if (kind === 'auth' && data && typeof data === 'object') {
     for (const [type, fields] of Object.entries(AUTH_SECRET_FIELDS)) for (const f of fields) apply(data[type], f);
+  } else if (kind === 'snapshotRequest' && data && typeof data === 'object') {
+    // A request snapshot: its auth block and the values of credential headers (when 'Include secret values' kept them).
+    for (const [type, fields] of Object.entries(AUTH_SECRET_FIELDS)) for (const f of fields) apply(data.auth?.[type], f);
+    for (const h of Array.isArray(data.headers) ? data.headers : []) if (h && SECRET_HEADER.test(String(h.key ?? ''))) apply(h, 'value');
   } else if (kind === 'settings' && data && typeof data === 'object') {
     apply(data, 'proxyPassword');
     // Connection tab (request settings): WebSocket token/password, Kafka password, Kafka mTLS private key.
@@ -131,6 +140,7 @@ export const SECRET_COLUMNS: Record<string, Record<string, SecretJsonKind>> = {
   local_variables: { variables: 'variables' },
   user_profile_variables: { variables: 'variables' },
   shared_links: { variables: 'shareVariables' },
+  request_snapshots: { request: 'snapshotRequest' },
 };
 
 /** Opens the secret columns of a row read with raw: true (those reads skip the model getters). */

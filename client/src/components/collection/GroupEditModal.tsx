@@ -8,15 +8,21 @@ import { ScriptEditor } from '../request/ScriptEditor';
 import { AuthEditor } from '../request/AuthEditor';
 import type { RequestAuth } from '../../store/requestStore';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
+import { useAuthStore } from '../../store/authStore';
+import { useCollectionSchemas, type StoredSchema } from './SoapOperationPicker';
+import { useWsdlRefresh } from './WsdlRefreshDialog';
+import { useToastStore } from '../../store/toastStore';
 
 interface GroupEditModalProps {
   type: 'collection' | 'folder';
   id: string;
   name: string;
+  /** Open on this tab (the Body tab's "Open WSDL source"). */
+  initialTab?: 'wsdl';
   onClose: () => void;
 }
 
-export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, onClose }) => {
+export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, initialTab, onClose }) => {
   // There's no flat top-level `folders` list — folders are keyed by direct
   // parent (a folder id for nested ones, else the collection id), so finding
   // one by id alone means searching every bucket.
@@ -27,7 +33,9 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
     : allFolders.find(f => f._id === id);
 
   const tabsFade = useScrollFade();
-  const [activeTab, setActiveTab] = useState<'variables' | 'auth' | 'prerequest' | 'test'>(type === 'collection' ? 'variables' : 'auth');
+  const [activeTab, setActiveTab] = useState<'variables' | 'auth' | 'prerequest' | 'test' | 'wsdl'>(initialTab ?? (type === 'collection' ? 'variables' : 'auth'));
+  const wsdls = useCollectionSchemas((s) => (type === 'collection' ? s.byCollection[id] : undefined));
+  useEffect(() => { if (type === 'collection') void useCollectionSchemas.getState().load(id); }, [type, id]);
   const [variables, setVariables] = useState<any[]>(type === 'collection' && item ? (item as any).variables || [] : []);
   const [preRequestScript, setPreRequestScript] = useState<string>(item?.preRequestScript || '');
   const [testScript, setTestScript] = useState<string>(item?.testScript || '');
@@ -126,6 +134,15 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           >
             Tests
           </button>
+          {(wsdls?.length ?? 0) > 0 && (
+            <button
+              data-testid="group-edit-wsdl-tab"
+              className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${activeTab === 'wsdl' ? 'border-primary text-primary-strong dark:text-primary' : 'border-transparent text-text-muted hover:text-text'}`}
+              onClick={() => setActiveTab('wsdl')}
+            >
+              WSDL
+            </button>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 flex flex-col min-h-0 bg-surface">
@@ -189,6 +206,12 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
             </div>
           )}
 
+          {activeTab === 'wsdl' && type === 'collection' && (
+            <div data-testid="collection-wsdl-sources" className="flex flex-col gap-3">
+              {(wsdls ?? []).map((s) => <WsdlSourceCard key={s.id} schema={s} collectionId={id} />)}
+            </div>
+          )}
+
           {activeTab === 'test' && (
             <div className="h-full flex flex-col gap-2">
               <p className="text-xs text-text-muted">Write JavaScript code to test the response of any request in this {type}.</p>
@@ -199,13 +222,75 @@ export const GroupEditModal: React.FC<GroupEditModalProps> = ({ type, id, name, 
           )}
         </div>
 
+        {activeTab === 'wsdl' ? (
+          // UX P3: what this tab changes (URL, refresh) applies at once: nothing to save here.
+          <div className="px-5 py-3 border-t border-border flex items-center justify-end gap-2 shrink-0">
+            <span className="mr-auto text-xs text-text-muted">Changes on this tab apply at once.</span>
+            <button data-testid="group-edit-close-btn" onClick={onClose} className="px-4 py-2 text-sm text-text border border-border hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Done</button>
+          </div>
+        ) : (
         <div className="px-5 py-3 border-t border-border flex justify-end gap-2 shrink-0">
           <button onClick={onClose} className="px-4 py-2 text-sm text-text hover:bg-surface rounded transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
           <button data-testid="group-edit-save-btn" onClick={handleSave} disabled={loading} className="px-4 py-2 text-sm bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium disabled:opacity-50 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background">
             {loading ? 'Saving…' : 'Save'}
           </button>
         </div>
+        )}
       </div>
     </ModalOverlay>
   );
 };
+
+const fmtWhen = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+/** One stored WSDL: where it comes from, when it was last refreshed, and (for editors) Refresh / Set URL. */
+function WsdlSourceCard({ schema, collectionId }: { schema: StoredSchema; collectionId: string }) {
+  const canEdit = useAuthStore((s) => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
+  const [editing, setEditing] = useState(false);
+  const [url, setUrl] = useState(schema.sourceUrl ?? '');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api.patch(`/schemas/${schema.id}`, { sourceUrl: url.trim() || null });
+      await useCollectionSchemas.getState().load(collectionId);
+      setEditing(false);
+    } catch (e: any) {
+      useToastStore.getState().addToast('error', e?.response?.data?.message || 'Could not save the URL');
+    } finally { setBusy(false); }
+  };
+  const kind = schema.sourceKind === 'url' ? 'URL' : schema.sourceKind === 'paste' ? 'Pasted' : 'File';
+  const ops = useCollectionSchemas((s) => s.opKeys[schema.id]?.length);
+  const files = useCollectionSchemas((s) => s.fileCounts[schema.id]);
+  const n = (k: number, w: string) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  return (
+    <section data-testid="wsdl-source-card" data-schema-id={schema.id} aria-label={`WSDL ${schema.name}`} className="rounded border border-border bg-background p-3 text-sm">
+      <div className="flex items-center gap-2">
+        <h3 className="font-semibold truncate">{schema.name}</h3>
+        <span className="text-2xs px-1.5 rounded bg-surface border border-border text-text-muted">{kind}</span>
+        {!canEdit && <span className="ml-auto text-xs text-text-muted">View only</span>}
+      </div>
+      {ops !== undefined && <p data-testid="wsdl-source-counts" className="mt-1 text-xs text-text-muted">{n(ops, 'operation')}{files !== undefined ? ` · ${n(files, 'file')}` : ''}</p>}
+      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+        <dt className="text-text-muted">Source</dt>
+        <dd data-testid="wsdl-source-url" className="font-mono truncate" title={schema.sourceUrl ?? undefined}>{schema.sourceUrl || <span className="font-sans text-text-muted">no URL · imported from a file or pasted</span>}</dd>
+        <dt className="text-text-muted">Last refreshed</dt>
+        <dd data-testid="wsdl-source-refreshed">{schema.refreshedAt ? fmtWhen(schema.refreshedAt) : 'Never'}</dd>
+      </dl>
+      {canEdit && editing && (
+        <div className="mt-2 flex gap-2">
+          <input data-testid="wsdl-source-url-input" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://host/service?wsdl" aria-label="WSDL source URL"
+            className="flex-1 h-8 px-2 rounded border border-border bg-background font-mono text-xs" />
+          <button type="button" data-testid="wsdl-source-url-save" disabled={busy} onClick={() => { void save(); }} className="h-8 px-3 rounded bg-primary-strong text-white text-xs disabled:opacity-50">Save</button>
+          <button type="button" onClick={() => setEditing(false)} className="h-8 px-3 rounded text-xs hover:bg-hover">Cancel</button>
+        </div>
+      )}
+      {canEdit && !editing && (
+        <div className="mt-2 flex gap-2">
+          <button type="button" data-testid="wsdl-source-edit-url" onClick={() => { setUrl(schema.sourceUrl ?? ''); setEditing(true); }} className="h-8 px-3 rounded border border-border text-xs hover:bg-hover">{schema.sourceUrl ? 'Change URL' : 'Set URL'}</button>
+          <button type="button" data-testid="wsdl-source-refresh" onClick={() => useWsdlRefresh.getState().open(collectionId, schema.id)} className="h-8 px-3 rounded bg-primary-strong text-white text-xs">Refresh WSDL…</button>
+        </div>
+      )}
+    </section>
+  );
+}

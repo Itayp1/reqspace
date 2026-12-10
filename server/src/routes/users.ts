@@ -3,6 +3,7 @@ import { Router, Response } from 'express';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { UserRepository } from '../repositories/UserRepository';
 import { MAX_SEARCH_LENGTH } from '../utils/escapeLike';
+import { SqlUser } from '../db/sql-models';
 
 const router = Router();
 
@@ -19,7 +20,11 @@ router.get('/search', authenticate, async (req: AuthRequest, res: Response) => {
   // already see every account in the admin panel.
   const global = /^(1|true|yes)$/i.test(process.env.USER_DIRECTORY_GLOBAL ?? '') || req.user!.isSuperAdmin;
   const users = await UserRepository.search(q, global ? undefined : await UserRepository.coMemberIds(String(req.user!._id)));
-  res.json(users);
+  if (!req.user!.isSuperAdmin || !users.length) return res.json(users);
+  // Only a super admin is told who else is one (the admin dialog marks them).
+  const admins = await SqlUser.findAll({ where: { id: users.map(u => u._id), isSuperAdmin: true }, attributes: ['id'], raw: true }) as any[];
+  const adminIds = new Set(admins.map(a => String(a.id)));
+  res.json(users.map(u => ({ ...u, isSuperAdmin: adminIds.has(String(u._id)) })));
 });
 
 export default router;

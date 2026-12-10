@@ -275,6 +275,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
               </label>
             </div>
 
+            <p data-testid="share-snapshots-notice" role="note" className="text-xs text-text-muted">Saved responses of these requests are published too, as they were saved: status, headers and body (credential headers and password / token values are masked).</p>
             <details>
               <summary className="text-xs text-text-muted cursor-pointer">What’s shared?</summary>
               <p data-testid="share-link-exposure" className="text-xs text-text-muted mt-1">
