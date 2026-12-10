@@ -4,7 +4,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import * as soap from 'soap';
-import { WELL_KNOWN_SCHEMAS, wellKnownByNs, wellKnownByUrl } from './wellKnownSchemas';
+import { WELL_KNOWN_SCHEMAS, wellKnownByFileName, wellKnownByNs, wellKnownByUrl } from './wellKnownSchemas';
 
 /**
  * WSDL 1.1 import. The client collects the WSDL and every file it imports (the server never fetches anything),
@@ -225,8 +225,9 @@ class Resolver {
     // Uploaded files carry no URL: match them by file name.
     const byName = this.byBase.get(basename(location).toLowerCase());
     if (byName) return byName;
-    // xml.xsd, soap encoding, WS-Security, xmldsig...: the built-in copy when the bundle does not have the file.
-    return wellKnownByUrl(abs)?.id ?? null;
+    // xml.xsd, soap encoding, WS-Security, xmldsig...: the built-in copy when the bundle does not have the file
+    // (by its URL, or by the published file name for a relative location).
+    return (wellKnownByUrl(abs) ?? (/^[a-z][a-z0-9+.-]+:\/\//i.test(location) ? undefined : wellKnownByFileName(basename(location))))?.id ?? null;
   }
 }
 
@@ -598,6 +599,14 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
     }
     walk();
   }
+  // A namespace-only import that nothing in the WSDL (nor a built-in) provides: libxml fails as soon as it is used.
+  const provided = new Set(Array.from(parsed.values()).flatMap(tnsOf));
+  const unprovided = new Set<string>();
+  for (const p of parsed.values()) {
+    for (const el of allDescendants(p.doc.documentElement, NS.xsd, 'import')) {
+      if (!attr(el, 'schemaLocation') && el.hasAttribute('namespace') && !provided.has(attr(el, 'namespace'))) unprovided.add(attr(el, 'namespace'));
+    }
+  }
   if (parsed.get(main.id)!.kind !== 'wsdl') throw new WsdlImportError('The main document is not a WSDL (its root element is <schema>)');
   if (missing.length) throw new WsdlImportError(`Import ${missing[0]} was not included in the upload`, missing);
   const reachable = order.map((id) => parsed.get(id)!);
@@ -756,6 +765,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   // ── services → ports → operations ──
   const warnings: ImportWarning[] = [];
   const note = (code: ImportWarning['code'], message: string) => { if (!warnings.some((w) => w.message === message)) warnings.push({ code, message }); };
+  for (const ns of unprovided) note('missing-component', `A schema imports the namespace ${ns || '(no namespace)'} without a schemaLocation, and no schema in the WSDL provides it: if a payload uses it, Validate reports the schema as unusable. Import the WSDL with that schema, or from its URL.`);
   if (!services.length) note('no-service', `The WSDL has no service (an abstract WSDL with ${portTypes.size} portType${portTypes.size === 1 ? '' : 's'} and ${bindings.size} binding${bindings.size === 1 ? '' : 's'}), so no requests were created. Import the WSDL that defines the service and its port addresses.`);
   for (const fx of fixups) {
     const found = xsd11Constructs(fx.doc.documentElement);

@@ -1533,6 +1533,21 @@ ${body}
         const same = await imported(dwsdl({ style: 'rpc', bodyNs: 'urn:r', types: '<xs:schema targetNamespace="urn:r"><xs:element name="Submit"><xs:complexType><xs:sequence><xs:element name="n" type="xs:int"/></xs:sequence></xs:complexType></xs:element></xs:schema>', parts: '<wsdl:part name="n" type="xs:int"/>' }));
         expect(Object.values(same.set.operations)[0]).not.toHaveProperty('unvalidatable');
       });
+
+      test('N9 upload: a relative well-known file name (xmldsig-core-schema.xsd) left out of the upload uses the built-in; a namespace-only import nothing provides is a warning', async () => {
+        const DSN = 'http://www.w3.org/2000/09/xmldsig#';
+        const types = `<xs:schema targetNamespace="urn:t" elementFormDefault="qualified" xmlns:ds="${DSN}"><xs:import namespace="${DSN}" schemaLocation="xsd/xmldsig-core-schema.xsd"/><xs:import namespace="urn:nowhere"/><xs:element name="Req"><xs:complexType><xs:sequence><xs:element ref="ds:KeyName"/></xs:sequence></xs:complexType></xs:element></xs:schema>`;
+        const { set, warnings } = await imported(docWsdl(types));
+        expect(await lint(set, `<t:Req xmlns:t="urn:t"><ds:KeyName xmlns:ds="${DSN}">k</ds:KeyName></t:Req>`)).toEqual([]);
+        expect(warnings.map((w) => w.message).join('\n')).toMatch(/urn:nowhere/);
+      });
+
+      test('N9 the Import dialog test-compiles the schema once and warns when Validate cannot use it', async ({ page }) => {
+        await openWsdl(page, 'wsdl_review_probe');
+        await page.getByTestId('import-wsdl-text').fill(docWsdl('<xs:schema targetNamespace="urn:t" xmlns:t="urn:t" elementFormDefault="qualified"><xs:element name="Req" type="t:Nope"/></xs:schema>'));
+        await page.getByTestId('import-submit').click();
+        await expect(page.getByTestId('import-wsdl-warning')).toContainText(/could not be compiled/, { timeout: 30_000 });
+      });
     });
   });
 

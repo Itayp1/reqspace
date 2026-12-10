@@ -139,6 +139,19 @@ function isEnvironmentFile(parsed: any): boolean {
   return Array.isArray(parsed.values) || Array.isArray(parsed.variables);
 }
 
+/** Compiles the imported schema set once (in the validator worker): the reason Validate cannot use it, else null. */
+async function wsdlSchemaProblem(schemaId?: string): Promise<string | null> {
+  if (!schemaId) return null;
+  try {
+    const set = await (await import('../../validation')).getValidationSet(schemaId);
+    if (!set) return null;
+    const r = await (await import('../../validation/xsdWorker')).runXsd({ root: set.root, files: set.files }, 'probe.xml', '<probe/>');
+    return r.schemaError ? `The schema of this WSDL could not be compiled, so Validate will not check request payloads: ${r.schemaError.replace(/^[^:]*:\d+: (?:element \w+: )?Schemas parser error : /, '')}` : null;
+  } catch {
+    return null; // the validator is not available here: Validate says so when it is used
+  }
+}
+
 export default function ImportModal({ onClose, initialFiles, initialTab }: { onClose: () => void; initialFiles?: File[]; initialTab?: 'wsdl' }) {
   useEscape(onClose);
   const { activeWorkspace } = useAuthStore();
@@ -446,8 +459,10 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
         const { loadWorkspace } = useCollectionStore.getState();
         await loadWorkspace(activeWorkspace._id);
         const d = res.data ?? {};
-        if (d.warnings?.length) {
-          setWsdlResult({ collectionId: d.collectionId, name: d.name, requestCount: d.requestCount ?? 0, folderCount: d.folderCount ?? 0, ports: d.ports ?? [], warnings: d.warnings });
+        const unusable = await wsdlSchemaProblem(d.schemaId);
+        const warnings = [...(d.warnings ?? []), ...(unusable ? [{ code: 'schema-unusable', message: unusable }] : [])];
+        if (warnings.length) {
+          setWsdlResult({ collectionId: d.collectionId, name: d.name, requestCount: d.requestCount ?? 0, folderCount: d.folderCount ?? 0, ports: d.ports ?? [], warnings });
           setLoading(false);
           return;
         }

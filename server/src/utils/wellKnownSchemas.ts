@@ -213,6 +213,12 @@ export function wellKnownByUrl(url: string): WellKnownSchema | undefined {
   return WELL_KNOWN_SCHEMAS.find((s) => s.urls.some((u) => norm(u) === n));
 }
 
+/** A relative schemaLocation whose file name is one of the published files (xmldsig-core-schema.xsd, xml.xsd ...). */
+export function wellKnownByFileName(name: string): WellKnownSchema | undefined {
+  const n = name.toLowerCase();
+  return n.endsWith('.xsd') ? WELL_KNOWN_SCHEMAS.find((s) => s.urls.some((u) => u.toLowerCase().endsWith(`/${n}`))) : undefined;
+}
+
 export function wellKnownByNs(ns: string): WellKnownSchema | undefined {
   return WELL_KNOWN_SCHEMAS.find((s) => s.ns === ns);
 }

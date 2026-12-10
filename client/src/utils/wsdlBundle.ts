@@ -49,6 +49,8 @@ const WELL_KNOWN_URLS = [
   'www.w3.org/tr/xmldsig-core/xmldsig-core-schema.xsd', 'www.w3.org/tr/xmldsig-core1/xmldsig-core-schema.xsd', 'www.w3.org/2000/09/xmldsig',
 ];
 export const isWellKnownSchemaUrl = (u: string) => WELL_KNOWN_URLS.includes(u.trim().replace(/^https?:\/\//i, '').replace(/[#/]+$/, '').toLowerCase());
+/** A relative location named like one of those files (xmldsig-core-schema.xsd): the server uses its copy unless the user adds the file. */
+const isWellKnownSchemaFile = (loc: string) => { const n = basenameOf(loc).toLowerCase(); return n.endsWith('.xsd') && WELL_KNOWN_URLS.some((u) => u.endsWith(`/${n}`)); };
 // Windows-style locations (..\\xsd\\types.xsd, C:\\wsdl\\types.xsd) name their file after the last \\ too.
 const basenameOf = (s: string) => { const b = (s.split(/[?#]/)[0].split(/[\\/]/).pop() || '').trim(); try { return decodeURIComponent(b); } catch { return b; } };
 
@@ -68,6 +70,7 @@ export function planWsdlBundle(main: { content: string; url?: string }, extras: 
       if (isHttp(loc)) { if (!isWellKnownSchemaUrl(loc) && !remote.includes(loc)) remote.push(loc); continue; }
       if (rows.some((r) => r.location === loc)) continue;
       const extra = extras.find((e) => e.name.toLowerCase() === basenameOf(loc).toLowerCase());
+      if (!extra && isWellKnownSchemaFile(loc)) continue;
       rows.push(extra ? { location: loc, extra: extra.name } : { location: loc });
       if (extra && !seenDocs.has(extra.name)) { seenDocs.add(extra.name); used.add(extra.name); queue.push(extra.content); }
     }
@@ -165,7 +168,7 @@ export async function collectWsdlBundle(input: CollectInput): Promise<{ files: B
         if (addedExtras.has(extra.name)) continue;
         addedExtras.add(extra.name);
         queue.push(add({ name: extra.name, content: extra.content }));
-      } else if (!missing.includes(loc)) missing.push(loc);
+      } else if (!missing.includes(loc) && !isWellKnownSchemaFile(loc)) missing.push(loc);
     }
   }
   return { files, missing, failed, remote };

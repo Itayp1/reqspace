@@ -82,6 +82,15 @@ const WSDL_A = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" 
   <wsdl:types><xs:schema targetNamespace="urn:t"><xs:import namespace="urn:a" schemaLocation="a.xsd"/><xs:import namespace="urn:ns-only"/></xs:schema></wsdl:types></wsdl:definitions>`;
 
 describe('WSDL bundle collection (pure parts)', () => {
+  it('N9: a relative import named like a built-in schema (xmldsig-core-schema.xsd) is neither missing nor listed, unless the user adds the file', async () => {
+    const main = '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:xs="http://www.w3.org/2001/XMLSchema"><wsdl:types><xs:schema><xs:import namespace="http://www.w3.org/2000/09/xmldsig#" schemaLocation="xsd/xmldsig-core-schema.xsd"/><xs:import namespace="urn:o" schemaLocation="other.xsd"/></xs:schema></wsdl:types></wsdl:definitions>';
+    expect(planWsdlBundle({ content: main }, []).rows.map((r) => r.location)).toEqual(['other.xsd']);
+    expect((await collectWsdlBundle({ text: main })).missing).toEqual(['other.xsd']);
+    const own = { name: 'xmldsig-core-schema.xsd', content: '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>' };
+    expect(planWsdlBundle({ content: main }, [own]).rows.map((r) => r.location)).toEqual(['xsd/xmldsig-core-schema.xsd', 'other.xsd']);
+    expect((await collectWsdlBundle({ text: main, extras: [own] })).files.map((f) => f.name)).toContain('xmldsig-core-schema.xsd');
+  });
+
   it('lists wsdl:import locations and xsd import/include schemaLocations, ignoring namespace-only imports', () => {
     expect(listWsdlRefs(WSDL_A).sort()).toEqual(['a.xsd', 'other.wsdl']);
     expect(listWsdlRefs(XSD_A).sort()).toEqual(['c.xsd', 'types/b.xsd']);
