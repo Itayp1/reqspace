@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { CircleCheck, CircleX, TriangleAlert, Info, Loader2, RotateCw, X, FileUp } from 'lucide-react';
 import { useValidationStore } from '../../validation/store';
 import { runValidation } from '../../validation/run';
@@ -45,12 +46,22 @@ export function ValidationPanel({ tabId, currentBody, kind = 'request', onRerun,
   const t = useValidationStore((s) => s.byTab[tabId]);
   const isResp = kind === 'response';
   const ctx: PanelCtx = { onRerun: onRerun ?? (() => runValidation('button')), shortcut: isResp ? 'validateResponse' : 'validate', extra: headerExtra };
+  // The request panel opens under the editor, often below the fold: bring it into view (and its summary into focus)
+  // when it opens, and keep it in view when the result arrives.
+  const secRef = useRef<HTMLElement | null>(null);
+  const open = !!t?.open;
+  useEffect(() => {
+    if (!open || isResp) return;
+    secRef.current?.scrollIntoView({ block: 'nearest' });
+    secRef.current?.querySelector<HTMLElement>('[data-testid="validation-summary"]')?.focus({ preventScroll: true });
+  }, [open, isResp]);
+  useEffect(() => { if (open && !isResp && t?.status) secRef.current?.scrollIntoView({ block: 'nearest' }); }, [open, isResp, t?.status, t?.result]);
   const close = () => { useValidationStore.getState().set(tabId, { open: false }); document.querySelector<HTMLElement>(`[data-testid="${isResp ? 'response-validate-btn' : 'body-validate-btn'}"]`)?.focus(); };
   if (!t || !t.open) return null;
   const r = t.result;
   const wsdlMeta = r ? `${r.schemaName} · ${r.operation}` : '';
   const shell = (children: React.ReactNode) => (
-    <section data-testid={isResp ? 'response-validation-panel' : 'validation-panel'} role="region" aria-label={isResp ? 'Response validation results' : 'Validation results'} className={`${isResp ? 'm-2' : 'mt-3'} border border-border rounded-md bg-background flex flex-col max-h-[40%] min-h-0 shrink-0`}>{children}</section>
+    <section ref={secRef} data-testid={isResp ? 'response-validation-panel' : 'validation-panel'} role="region" aria-label={isResp ? 'Response validation results' : 'Validation results'} className={`${isResp ? 'm-2' : 'mt-3'} border border-border rounded-md bg-background flex flex-col max-h-[40%] min-h-0 shrink-0`}>{children}</section>
   );
 
   if (t.status === 'loading') return shell(<Head ctx={ctx} Icon={Loader2} cls="text-text-muted" title="Loading validator…" meta="First run only, about a second" spin onClose={close} />);

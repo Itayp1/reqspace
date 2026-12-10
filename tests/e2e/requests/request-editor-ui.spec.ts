@@ -281,6 +281,16 @@ test.describe('WSDL validate', () => {
     await expect(issues(page)).toHaveCount(0);
   });
 
+  test('UX P1-2 at 1280x800 the Validate panel opens in view, with the summary focused', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open(page, VALID);
+    await page.getByTestId('body-validate-btn').click();
+    const summary = page.getByTestId('validation-summary');
+    await expect(summary).toContainText('Valid against', { timeout: 30000 });
+    await expect(summary).toBeInViewport({ ratio: 1 });
+    await expect(summary).toBeFocused();
+  });
+
   const body = (children: string) => env(`    <q:GetQuote>\n${children}\n    </q:GetQuote>`);
   const SYM = '      <q:symbol>ACME</q:symbol>';
   const QTY = '      <q:qty>5</q:qty>';
