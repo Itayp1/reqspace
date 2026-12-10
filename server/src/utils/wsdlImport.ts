@@ -663,7 +663,8 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
 
         const headers = soapVersion === '1.2'
           ? [{ key: 'Content-Type', value: `application/soap+xml; charset=utf-8${soapAction ? `; action="${soapAction}"` : ''}`, enabled: true }]
-          : [{ key: 'Content-Type', value: 'text/xml; charset=utf-8', enabled: true }, ...(soapAction ? [{ key: 'SOAPAction', value: `"${soapAction}"`, enabled: true }] : [])];
+          // SOAP 1.1 (WS-I BP R2744): the header is always sent, quoted, "" for an empty action.
+          : [{ key: 'Content-Type', value: 'text/xml; charset=utf-8', enabled: true }, { key: 'SOAPAction', value: `"${soapAction}"`, enabled: true }];
         const req: PlannedRequest = { name: opName, url, operationKey: key, headers, body: '' };
         pp.requests.push(req);
         const envNs = soapVersion === '1.2' ? NS.env12 : NS.env11;

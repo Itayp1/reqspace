@@ -1229,6 +1229,14 @@ ${body}
         expect(set.operations['SB/P#Op']).toMatchObject({ soapAction: 'ReqB', inputElement: { ns: 'urn:t', local: 'ReqB' } });
       });
 
+      test('M9 a SOAP 1.1 request always has a SOAPAction header ("" when the action is empty or missing)', async () => {
+        const types = '<xs:schema targetNamespace="urn:t" elementFormDefault="qualified"><xs:element name="Req" type="xs:int"/></xs:schema>';
+        for (const w of [docWsdl(types).replace('soapAction="urn:submit"', 'soapAction=""'), docWsdl(types).replace('<soap:operation soapAction="urn:submit"/>', '')]) {
+          const { reqs } = await imported(w);
+          expect(reqs[0].headers.find((h: any) => h.key === 'SOAPAction')).toMatchObject({ value: '""', enabled: true });
+        }
+      });
+
       test('M3 XSD 1.1 constructs are named in an import warning', async () => {
         const cases: [string, string][] = [
           ['xs:assert', '<xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/></xs:sequence><xs:assert test="a gt 0"/></xs:complexType></xs:element>'],
