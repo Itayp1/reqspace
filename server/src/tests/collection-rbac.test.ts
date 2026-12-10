@@ -132,6 +132,20 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     expect(JSON.stringify(stripped)).not.toContain('S3CRET');
   });
 
+  it('EXPORT-ROLE a workspace viewer gets no secrets in an export, whatever it asks for', async () => {
+    const viewer = await SqlUser.create({ name: 'Viewer', email: 'export-viewer@example.com', passwordHash: 'hash' });
+    const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Secrets', createdBy: editorUser.id, roles: '[]', variables: JSON.stringify([{ key: 'k', value: 'VARSECRET', isSecret: true }]) });
+    await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: viewer.id, role: 'viewer' }]);
+    await request(server).post(`/api/collections/${col.id}/requests`).set('Cookie', `token=${token}`)
+      .send({ name: 'r', method: 'GET', url: 'http://x.test', auth: { type: 'bearer', bearer: { token: 'AUTHSECRET' } } });
+    const exported = async (t: string) => JSON.stringify((await request(server).get(`/api/collections/${col.id}/export?includeSecrets=true`).set('Cookie', `token=${t}`)).body);
+
+    expect(await exported(token)).toContain('AUTHSECRET');
+    const seen = await exported(sign({ sub: viewer.id }, getJwtSecret() as string, { expiresIn: '1h' }));
+    expect(seen).not.toContain('AUTHSECRET');
+    expect(seen).not.toContain('VARSECRET');
+  });
+
   // SCALE-4c: edits inside collections land in the audit log, under the workspace, without bodies or secrets.
   describe('audit log of collection changes', () => {
     const auditFor = async (action: string, id: string) => {

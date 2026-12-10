@@ -1264,7 +1264,7 @@ export const CollectionExplorer: React.FC = () => {
       window.removeEventListener('share-collection', handleShareCollection);
       window.removeEventListener('fork-collection', handleForkCollection);
     };
-  }, [deleteFolder, deleteRequest, foldersByCollection, requestsByFolder, collections]);
+  }, [deleteFolder, deleteRequest, foldersByCollection, requestsByFolder, collections, canEdit]);
 
 
 
@@ -1281,7 +1281,8 @@ export const CollectionExplorer: React.FC = () => {
       a.download = `${name.replace(/\s+/g, '_')}.reqSpace_collection.json`;
       a.click();
       URL.revokeObjectURL(url);
-      useToastStore.getState().addToast('success', `Exported “${name}”`);
+      // The server leaves secrets out of a viewer's export.
+      useToastStore.getState().addToast('success', canEdit ? `Exported “${name}”` : `Exported “${name}” without secrets (view-only access)`);
     } catch (err: any) {
       useToastStore.getState().addToast('error', err?.response?.data?.message || 'Export failed');
     }

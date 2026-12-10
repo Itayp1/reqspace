@@ -807,6 +807,11 @@ test.describe('Copy to Workspace as a viewer', () => {
     const personal = list.find((w: any) => w.isPersonal);
     const cols = await (await vctx.get(`/api/workspaces/${personal.id ?? personal._id}/collections`)).json();
     expect(cols.length).toBeGreaterThan(0);
+
+    // [EXPORT-ROLE] the same viewer can export, and is told the secrets stayed behind.
+    await openNodeMenu(pageV, 'D103Col');
+    await pageV.getByTestId('action-menu-export').click();
+    await expect(pageV.getByText('Exported “D103Col” without secrets (view-only access)')).toBeVisible();
     await ctxV.close();
   });
 });

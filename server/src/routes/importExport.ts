@@ -6,7 +6,8 @@ import os from 'os';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { authenticate, AuthRequest } from '../middleware/auth';
-import { requireWorkspaceRole } from '../middleware/rbac';
+import { requireWorkspaceRole, getUserWorkspaceRole } from '../middleware/rbac';
+import { maskSecretVariables } from './environments';
 import { requireRoleOnCollection } from '../middleware/resolveWorkspace';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
@@ -26,7 +27,7 @@ const router = Router();
 router.use(authenticate);
 
 // Postman v2.1 export of the whole tree. Secrets (tokens, passwords, API key
-// values) come out as "STRIPPED" unless ?includeSecrets=true.
+// values) come out as "STRIPPED" unless ?includeSecrets=true. As with a fork, a viewer never gets them.
 router.get('/collections/:id/export',
   requireRoleOnCollection('viewer', (req) => req.params.id),
   async (req: AuthRequest, res: Response) => {
@@ -36,12 +37,14 @@ router.get('/collections/:id/export',
       FolderRepository.findByCollection(req.params.id),
       RequestRepository.findByCollection(req.params.id),
     ]);
-    const includeSecrets = req.query.includeSecrets === 'true';
+    const role = req.user!.isSuperAdmin ? null : await getUserWorkspaceRole(String(req.user!._id), collection.workspaceId);
+    const includeSecrets = req.query.includeSecrets === 'true' && role !== 'viewer';
     // Saved responses go out as Postman examples; without secrets they are masked like a snapshot saved without them.
     const snapshots = (await SnapshotRepository.listByCollections([req.params.id])).map(sn => (includeSecrets ? sn : {
       ...sn, request: maskRequest(sn.request), response: { ...sn.response, headers: maskResponseHeaders(sn.response.headers) },
     }));
-    res.json(toPostmanCollection(collection, folders, requests, { includeSecrets, snapshots }));
+    const shown = { ...collection, variables: maskSecretVariables(collection.variables, role ?? undefined) };
+    res.json(toPostmanCollection(shown, folders, requests, { includeSecrets, snapshots }));
   });
 
 // Imports a Postman / reqSpace v2.0 or v2.1 collection file with its whole
