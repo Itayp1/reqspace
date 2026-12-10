@@ -766,8 +766,12 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   const synthesized = new Map<string, { sig: string; name: string }>();
   const altBySig = new Map<string, string>(); // QName + parts -> root of the alt schema
   const alts: { name: string; replaces: string; root: string }[] = [];
+  // Global elements the WSDL's own schemas declare: an rpc wrapper of that QName is validated against it (a second
+  // declaration would stop the set from compiling).
+  const declared = new Set(fixups.flatMap((fx) => kids(fx.doc.documentElement, NS.xsd, 'element').map((e) => `{${attr(fx.doc.documentElement, 'targetNamespace')}}${attr(e, 'name')}`)));
   for (const r of rpcSchemas) {
     const key = `{${r.ns}}${r.local}`;
+    if (declared.has(key)) continue;
     const sig = JSON.stringify([r.bare ?? null, r.parts]);
     const prim = synthesized.get(key);
     if (prim && prim.sig === sig) continue;
@@ -779,13 +783,15 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
       operations[r.opKey].root = root;
     } else synthesized.set(key, { sig, name: r.name });
     const nss = new Set<string>();
+    let noNs = false; // a reference to a no-namespace component needs <xs:import/> unless the wrapper is in no namespace too
     const typeRef = (t: { ns: string; local: string }) => {
       if (t.ns && t.ns !== NS.xsd) nss.add(t.ns);
+      if (!t.ns) noNs = true;
       const pre = t.ns === NS.xsd ? 'xs' : t.ns ? `p${Array.from(nss).indexOf(t.ns)}` : '';
       return `${pre ? pre + ':' : ''}${t.local}`;
     };
     const lines = r.parts.map((p) => {
-      if (p.elementQ) { if (p.elementQ.ns) nss.add(p.elementQ.ns); return `<xs:element ref="${p.elementQ.ns ? `p${Array.from(nss).indexOf(p.elementQ.ns)}:` : ''}${p.elementQ.local}"/>`; }
+      if (p.elementQ) { if (p.elementQ.ns) nss.add(p.elementQ.ns); else noNs = true; return `<xs:element ref="${p.elementQ.ns ? `p${Array.from(nss).indexOf(p.elementQ.ns)}:` : ''}${p.elementQ.local}"/>`; }
       return `<xs:element name="${p.name}" type="${typeRef(p.typeQ!)}"/>`;
     });
     const element = r.bare
@@ -794,7 +800,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
     const nsList = Array.from(nss);
     const decl = nsList.map((n, i) => ` xmlns:p${i}="${xmlAttr(n)}"`).join('');
     // A schema may not xs:import its own namespace: those components join it through the ns-N wrapper include below.
-    const imports = nsList.filter((n) => n !== r.ns).map((n) => `<xs:import namespace="${xmlAttr(n)}"/>`).join('');
+    const imports = nsList.filter((n) => n !== r.ns).map((n) => `<xs:import namespace="${xmlAttr(n)}"/>`).join('') + (noNs && r.ns ? '<xs:import/>' : '');
     const content = `<?xml version="1.0"?><xs:schema xmlns:xs="${NS.xsd}"${decl}${r.ns ? ` targetNamespace="${xmlAttr(r.ns)}"` : ''}>${imports}${element}</xs:schema>`;
     schemaFiles.set(r.name, { content, tns: r.ns, includedOnly: false, alt: !!prim });
     const doc = parseXml(content, r.name);

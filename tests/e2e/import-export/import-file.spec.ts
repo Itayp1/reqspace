@@ -1313,6 +1313,14 @@ ${body}
         expect(codes((await imported(outOnly)).warnings)).toMatch(/Submit has no input/);
       });
 
+      test('m5 rpc wrapper: a part type in no namespace, and a schema that already declares the wrapper element', async () => {
+        const noNs = await imported(dwsdl({ style: 'rpc', bodyNs: 'urn:r', types: '<xs:schema><xs:simpleType name="Code"><xs:restriction base="xs:string"><xs:enumeration value="A"/></xs:restriction></xs:simpleType></xs:schema>', parts: '<wsdl:part name="code" type="Code"/>' }));
+        expect(await lint(noNs.set, '<r:Submit xmlns:r="urn:r"><code>A</code></r:Submit>')).toEqual([]);
+        expect((await lint(noNs.set, '<r:Submit xmlns:r="urn:r"><code>B</code></r:Submit>')).join()).toMatch(/not an element of the set/);
+        const declared = await imported(dwsdl({ style: 'rpc', bodyNs: 'urn:r', types: '<xs:schema targetNamespace="urn:r"><xs:element name="Submit"><xs:complexType><xs:sequence><xs:element name="n" type="xs:int"/></xs:sequence></xs:complexType></xs:element></xs:schema>', parts: '<wsdl:part name="n" type="xs:int"/>' }));
+        expect(await lint(declared.set, '<r:Submit xmlns:r="urn:r"><n>1</n></r:Submit>')).toEqual([]);
+      });
+
       test('M3 XSD 1.1 constructs are named in an import warning', async () => {
         const cases: [string, string][] = [
           ['xs:assert', '<xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/></xs:sequence><xs:assert test="a gt 0"/></xs:complexType></xs:element>'],
