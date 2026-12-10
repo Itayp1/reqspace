@@ -6,7 +6,8 @@ export type { ValidationIssue } from './soap';
 export interface ValidationSet {
   root: string;
   files: Record<string, string>;
-  operations: Record<string, OperationInfo & { style: 'document' | 'rpc' }>;
+  /** Keyed `service/port#operation`; sets stored before 1.10.20 use `port#operation`. */
+  operations: Record<string, OperationInfo & { style: 'document' | 'rpc'; root?: string }>;
 }
 
 export interface ValidationResult {
@@ -51,7 +52,8 @@ const stripDoctype = (text: string) => text.replace(/<!DOCTYPE[\s\S]*?(\[[\s\S]*
 
 export async function validateRequest(input: ValidateInput): Promise<ValidationResult> {
   const t0 = performance.now();
-  const [schemaName, operation] = input.schema.operation.split('#');
+  const [svcPort, operation] = input.schema.operation.split('#');
+  const schemaName = svcPort.slice(svcPort.indexOf('/') + 1);
   const done = (issues: ValidationIssue[], extra: Partial<ValidationResult> = {}): ValidationResult => ({
     valid: !issues.some((i) => i.severity === 'error'), engine: 'xsd', schemaName, operation,
     durationMs: Math.max(1, Math.round(performance.now() - t0)), issues, payloadChecked: false, ...extra,
@@ -77,7 +79,7 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
   }
 
   const set = await getValidationSet(input.schema.id);
-  const op = set?.operations[input.schema.operation];
+  const op = set?.operations[input.schema.operation] ?? set?.operations[`${schemaName}#${operation}`];
   if (!set || !op) {
     return done([{ severity: 'error', code: 'schema-missing', message: set ? `Operation ${operation} is not in the stored WSDL any more` : 'The WSDL this request was imported from is no longer stored with the collection' }], { schemaMissing: true, fatal: true });
   }
@@ -91,7 +93,7 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
   }
 
   const { runXsd } = await import('./xsdWorker');
-  const run = await runXsd(set, 'payload.xml', buildXsdDocument(text, soap.payload, soap.els));
+  const run = await runXsd({ root: op.root ?? set.root, files: set.files }, 'payload.xml', buildXsdDocument(text, soap.payload, soap.els));
   if (!run.valid) issues.push(...parseLibxmlErrors(run.errors, soap.els));
   return done(issues, { payloadChecked: true });
 }

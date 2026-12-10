@@ -563,7 +563,7 @@ paths:
 
       const reqs = await requestsOf(u, collectionId);
       const r12 = reqs.find((r) => r.url === 'http://example.test/quote12')!;
-      expect(r12.settings.schema).toEqual({ id: list[0].id, operation: 'QuoteSoap12#GetQuote' });
+      expect(r12.settings.schema).toEqual({ id: list[0].id, operation: 'QuoteService/QuoteSoap12#GetQuote' });
 
       const vres = await u.ctx.get(`/api/schemas/${list[0].id}/validation`);
       expect(vres.status()).toBe(200);
@@ -571,7 +571,7 @@ paths:
       const set = await vres.json();
       expect(set.root).toBe('root.xsd');
       expect(Object.keys(set.files).length).toBeGreaterThan(1);
-      expect(set.operations['QuoteSoap12#GetQuote']).toMatchObject({ soapVersion: '1.2', style: 'document', use: 'literal', inputElement: { ns: 'urn:quote', local: 'GetQuote' } });
+      expect(set.operations['QuoteService/QuoteSoap12#GetQuote']).toMatchObject({ soapVersion: '1.2', style: 'document', use: 'literal', inputElement: { ns: 'urn:quote', local: 'GetQuote' } });
       const again = await u.ctx.get(`/api/schemas/${list[0].id}/validation`, { headers: { 'If-None-Match': vres.headers()['etag'] } });
       expect(again.status()).toBe(304);
 
@@ -1153,6 +1153,31 @@ ${body}
           expect(Object.values(set.operations)[0], h).toMatchObject({ inputElement: { ns: 'urn:t', local: 'Req' } });
           expect(payloadOf(reqs[0].body.raw), h).toMatch(/^<ns\d:Req /);
         }
+      });
+
+      test('M2 operations are keyed service/port#operation; rpc wrappers of one QName with different parts get their own root', async () => {
+        const F06 = `<?xml version="1.0"?>
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:tns="urn:t" targetNamespace="urn:t">
+  <wsdl:types><xs:schema targetNamespace="urn:t"/></wsdl:types>
+  <wsdl:message name="InA"><wsdl:part name="a" type="xs:int"/></wsdl:message>
+  <wsdl:message name="InB"><wsdl:part name="b" type="xs:date"/></wsdl:message>
+  <wsdl:portType name="PTA"><wsdl:operation name="Get"><wsdl:input message="tns:InA"/></wsdl:operation></wsdl:portType>
+  <wsdl:portType name="PTB"><wsdl:operation name="Get"><wsdl:input message="tns:InB"/></wsdl:operation></wsdl:portType>
+  <wsdl:binding name="BA" type="tns:PTA"><soap:binding style="rpc" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="Get"><soap:operation soapAction="a"/><wsdl:input><soap:body use="literal" namespace="urn:t"/></wsdl:input></wsdl:operation></wsdl:binding>
+  <wsdl:binding name="BB" type="tns:PTB"><soap12:binding style="rpc" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="Get"><soap12:operation soapAction="b"/><wsdl:input><soap12:body use="literal" namespace="urn:t"/></wsdl:input></wsdl:operation></wsdl:binding>
+  <wsdl:service name="SA"><wsdl:port name="Soap" binding="tns:BA"><soap:address location="http://h.test/a"/></wsdl:port></wsdl:service>
+  <wsdl:service name="SB"><wsdl:port name="Soap" binding="tns:BB"><soap12:address location="http://h.test/b"/></wsdl:port></wsdl:service>
+</wsdl:definitions>`;
+        const { reqs, set } = await imported(F06);
+        expect(reqs.map((r: any) => r.settings?.schema?.operation).sort()).toEqual(['SA/Soap#Get', 'SB/Soap#Get']);
+        const a = set.operations['SA/Soap#Get'], b = set.operations['SB/Soap#Get'];
+        expect([a?.soapVersion, b?.soapVersion]).toEqual(['1.1', '1.2']);
+        const asA = { root: a.root ?? set.root, files: set.files }, asB = { root: b.root ?? set.root, files: set.files };
+        expect(await lint(asA, '<t:Get xmlns:t="urn:t"><a>1</a></t:Get>')).toEqual([]);
+        expect(await lint(asB, '<t:Get xmlns:t="urn:t"><b>2026-12-10</b></t:Get>')).toEqual([]);
+        expect((await lint(asB, '<t:Get xmlns:t="urn:t"><a>1</a></t:Get>')).join()).toMatch(/not expected/);
       });
     });
   });

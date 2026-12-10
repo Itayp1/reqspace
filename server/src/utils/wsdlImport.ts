@@ -47,7 +47,8 @@ export interface ImportWarning { code: 'encoded-binding' | 'http-binding'; messa
 export interface ValidationSet {
   root: string;
   files: Record<string, string>;
-  operations: Record<string, { soapVersion: '1.1' | '1.2'; style: 'document' | 'rpc'; use: 'literal' | 'encoded'; soapAction: string; inputElement: { ns: string; local: string } | null }>;
+  /** Keyed `service/port#operation` (sets stored before 1.10.20 use `port#operation`). `root`: this operation's own root schema. */
+  operations: Record<string, { soapVersion: '1.1' | '1.2'; style: 'document' | 'rpc'; use: 'literal' | 'encoded'; soapAction: string; inputElement: { ns: string; local: string } | null; root?: string }>;
 }
 
 export interface WsdlImportPlan {
@@ -434,7 +435,8 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   const mainDefs = parsed.get(main.id)!.doc.documentElement;
 
   // ── schema files: inline <types> schemas, plus every bundled xsd, under flat virtual names ──
-  const schemaFiles = new Map<string, { content: string; tns: string; includedOnly: boolean }>();
+  // `alt`: an rpc wrapper whose QName another operation already declares with other parts; used by that operation's own root only.
+  const schemaFiles = new Map<string, { content: string; tns: string; includedOnly: boolean; alt?: boolean }>();
   const virtualOf = new Map<string, string>(); // bundle file id -> virtual name
   const fixups: { name: string; from: BundleFile; doc: El }[] = [];
   let inlineN = 0;
@@ -501,7 +503,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   const plannedServices: PlannedService[] = [];
   const encodedByBinding = new Map<string, number>();
   // rpc/literal wrappers, and document/literal parts given by type= (`bare`: the part element itself, in no namespace)
-  const rpcSchemas: { name: string; ns: string; local: string; bare?: { ns: string; local: string }; parts: { name: string; typeQ?: { ns: string; local: string }; elementQ?: { ns: string; local: string } }[] }[] = [];
+  const rpcSchemas: { name: string; opKey: string; ns: string; local: string; bare?: { ns: string; local: string }; parts: { name: string; typeQ?: { ns: string; local: string }; elementQ?: { ns: string; local: string } }[] }[] = [];
   const planned: { svc: PlannedService; port: PlannedPort; req: PlannedRequest; render: (sb: SampleBuilder) => string }[] = [];
 
   for (const svc of services) {
@@ -542,7 +544,9 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
             .filter((h) => messages.get(localOf(attr(h, 'message'))) === msg).map((h) => attr(h, 'part'));
           parts = parts.filter((p) => !inHeader.includes(attr(p, 'name')));
         }
-        const key = `${portName}#${opName}`;
+        // Port names are unique per service only, and an overloaded operation repeats its name.
+        let key = `${ps.name}/${portName}#${opName}`;
+        for (let n = 2; operations[key]; n++) key = `${ps.name}/${portName}#${opName}~${n}`;
         const partInfo = parts.map((p) => ({
           el: p,
           name: attr(p, 'name'),
@@ -556,11 +560,11 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         else if (partInfo[0]?.elementQ) inputElement = partInfo[0].elementQ;
         else if (partInfo[0]?.typeQ && use !== 'encoded') {
           inputElement = { ns: '', local: partInfo[0].name };
-          rpcSchemas.push({ name: `doc-${rpcSchemas.length + 1}-${safeName(opName)}.xsd`, ns: '', local: partInfo[0].name, bare: partInfo[0].typeQ, parts: [] });
+          rpcSchemas.push({ name: `doc-${rpcSchemas.length + 1}-${safeName(opName)}.xsd`, opKey: key, ns: '', local: partInfo[0].name, bare: partInfo[0].typeQ, parts: [] });
         }
         operations[key] = { soapVersion, style, use: use === 'encoded' ? 'encoded' : 'literal', soapAction, inputElement };
         if (style === 'rpc' && use !== 'encoded') {
-          rpcSchemas.push({ name: `rpc-${rpcSchemas.length + 1}-${safeName(opName)}.xsd`, ns: namespace, local: opName, parts: partInfo.map((p) => ({ name: p.name, typeQ: p.typeQ, elementQ: p.elementQ })) });
+          rpcSchemas.push({ name: `rpc-${rpcSchemas.length + 1}-${safeName(opName)}.xsd`, opKey: key, ns: namespace, local: opName, parts: partInfo.map((p) => ({ name: p.name, typeQ: p.typeQ, elementQ: p.elementQ })) });
         }
         if (use === 'encoded') encodedByBinding.set(attr(binding, 'name'), (encodedByBinding.get(attr(binding, 'name')) ?? 0) + 1);
 
@@ -595,12 +599,23 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
 
   // ── rpc/literal (and document parts given by type=): synthesize one schema per operation so the body element can be
   // validated. The same element twice (a SOAP 1.1 and a 1.2 binding of one operation) is declared once: a duplicate
-  // global declaration would stop the whole set from compiling. ──
-  const synthesized = new Set<string>();
+  // global declaration would stop the whole set from compiling. The same QName with other parts (overloads, two
+  // services) becomes an `alt` schema that only the operation's own root (root-N.xsd) loads instead of the first one. ──
+  const synthesized = new Map<string, { sig: string; name: string }>();
+  const altBySig = new Map<string, string>(); // QName + parts -> root of the alt schema
+  const alts: { name: string; replaces: string; root: string }[] = [];
   for (const r of rpcSchemas) {
     const key = `{${r.ns}}${r.local}`;
-    if (synthesized.has(key)) continue;
-    synthesized.add(key);
+    const sig = JSON.stringify([r.bare ?? null, r.parts]);
+    const prim = synthesized.get(key);
+    if (prim && prim.sig === sig) continue;
+    if (prim && altBySig.has(key + sig)) { operations[r.opKey].root = altBySig.get(key + sig); continue; }
+    if (prim) {
+      const root = `root-${alts.length + 2}.xsd`;
+      alts.push({ name: r.name, replaces: prim.name, root });
+      altBySig.set(key + sig, root);
+      operations[r.opKey].root = root;
+    } else synthesized.set(key, { sig, name: r.name });
     const nss = new Set<string>();
     const typeRef = (t: { ns: string; local: string }) => {
       if (t.ns && t.ns !== NS.xsd) nss.add(t.ns);
@@ -619,7 +634,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
     // A schema may not xs:import its own namespace: those components join it through the ns-N wrapper include below.
     const imports = nsList.filter((n) => n !== r.ns).map((n) => `<xs:import namespace="${n}"/>`).join('');
     const content = `<?xml version="1.0"?><xs:schema xmlns:xs="${NS.xsd}"${decl}${r.ns ? ` targetNamespace="${r.ns}"` : ''}>${imports}${element}</xs:schema>`;
-    schemaFiles.set(r.name, { content, tns: r.ns, includedOnly: false });
+    schemaFiles.set(r.name, { content, tns: r.ns, includedOnly: false, alt: !!prim });
     const doc = parseXml(content, r.name);
     rewrite({ name: r.name, from: main, doc });
   }
@@ -628,7 +643,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   // namespace, so each such namespace gets a wrapper that includes all of them, and every import of it points there ──
   const xmlAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const byNs = new Map<string, string[]>();
-  for (const [name, s] of schemaFiles) if (!s.includedOnly && s.tns) byNs.set(s.tns, [...(byNs.get(s.tns) ?? []), name]);
+  for (const [name, s] of schemaFiles) if (!s.includedOnly && !s.alt && s.tns) byNs.set(s.tns, [...(byNs.get(s.tns) ?? []), name]);
   const wrapperOf = new Map<string, string>();
   for (const [ns, names] of byNs) {
     if (names.length < 2) continue;
@@ -649,25 +664,41 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
     }
   }
 
-  // ── root.xsd imports every schema document once per namespace ──
-  const seenNs = new Set<string>();
-  const imports: string[] = [];
-  for (const [name, s] of schemaFiles) {
-    if (s.includedOnly) continue;
-    // root.xsd has no targetNamespace, so it may not xs:import a no-namespace schema; it includes each one instead.
-    if (!s.tns) { imports.push(`<xs:include schemaLocation="${name}"/>`); continue; }
-    if (seenNs.has(s.tns)) continue;
-    seenNs.add(s.tns);
-    imports.push(`<xs:import namespace="${xmlAttr(s.tns)}" schemaLocation="${wrapperOf.get(name) ?? name}"/>`);
-  }
-  const rootXsd = `<?xml version="1.0"?>\n<xs:schema xmlns:xs="${NS.xsd}">\n  ${imports.join('\n  ')}\n</xs:schema>`;
-  const validation: ValidationSet = { root: 'root.xsd', files: { 'root.xsd': rootXsd }, operations };
+  // ── root.xsd imports every schema document once per namespace; root-N.xsd does the same with one alt schema swapped in ──
+  const buildRoot = (swap?: { from: string; to: string; wrapper: string }): string => {
+    const seenNs = new Set<string>();
+    const imports: string[] = [];
+    for (const [name0, s] of Array.from(schemaFiles)) {
+      if (s.includedOnly || s.alt || /^ns-/.test(name0)) continue;
+      const name = swap && name0 === swap.from ? swap.to : name0;
+      // root.xsd has no targetNamespace, so it may not xs:import a no-namespace schema; it includes each one instead.
+      if (!s.tns) { imports.push(`<xs:include schemaLocation="${name}"/>`); continue; }
+      if (seenNs.has(s.tns)) continue;
+      seenNs.add(s.tns);
+      const swapped = !!swap && (name0 === swap.from || (!!wrapperOf.get(swap.from) && wrapperOf.get(swap.from) === wrapperOf.get(name0)));
+      const line = `<xs:import namespace="${xmlAttr(s.tns)}" schemaLocation="${swapped && swap!.wrapper ? swap!.wrapper : wrapperOf.get(name0) ?? name}"/>`;
+      // first, so libxml loads the swapped namespace from here and skips the other imports of it
+      if (swapped) imports.unshift(line); else imports.push(line);
+    }
+    return `<?xml version="1.0"?>\n<xs:schema xmlns:xs="${NS.xsd}">\n  ${imports.join('\n  ')}\n</xs:schema>`;
+  };
+  const validation: ValidationSet = { root: 'root.xsd', files: { 'root.xsd': buildRoot() }, operations };
+  alts.forEach((a, i) => {
+    const s = schemaFiles.get(a.replaces)!;
+    let wrapper = '';
+    if (wrapperOf.has(a.replaces)) {
+      wrapper = `ns-alt-${i + 1}.xsd`;
+      const members = byNs.get(s.tns)!.map((n) => (n === a.replaces ? a.name : n));
+      schemaFiles.set(wrapper, { content: `<?xml version="1.0"?>\n<xs:schema xmlns:xs="${NS.xsd}" targetNamespace="${xmlAttr(s.tns)}">${members.map((n) => `<xs:include schemaLocation="${n}"/>`).join('')}</xs:schema>`, tns: s.tns, includedOnly: false, alt: true });
+    }
+    validation.files[a.root] = buildRoot({ from: a.replaces, to: a.name, wrapper });
+  });
   // The files are decoded text and reach xmllint as UTF-8: an encoding="UTF-16"/"ISO-8859-1" declaration would misread them.
   const asUtf8 = (t: string) => t.replace(/^﻿?(\s*<\?xml\b[^>]*?)\s+encoding\s*=\s*(["'])[^"']*\2/, '$1');
   for (const [name, s] of schemaFiles) validation.files[name] = asUtf8(s.content);
 
   // ── request bodies ──
-  const sb = new SampleBuilder(Array.from(schemaFiles.values()).map((s) => s.content));
+  const sb = new SampleBuilder(Array.from(schemaFiles.values()).filter((s) => !s.alt).map((s) => s.content));
   for (const p of planned) {
     sb.reset();
     p.req.body = p.render(sb);

@@ -20,7 +20,7 @@ export async function runValidation(source: 'button' | 'menu' | 'shortcut' = 'bu
   const store = useValidationStore.getState();
   if (store.byTab[tabId]?.running) return;
   const toast = useToastStore.getState().addToast;
-  const target = link.operation;
+  const target = link.operation.replace(/^[^#/]*\//, ''); // port#operation (the key also names the service)
   const raw: string = req.body?.mode === 'raw' ? (req.body.raw ?? '') : '';
   const envState = useEnvironmentStore.getState();
   const envName = envState.environments.find((e) => e._id === envState.activeEnvironmentId)?.name;
