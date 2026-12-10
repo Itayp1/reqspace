@@ -659,9 +659,9 @@ test.describe('ENV-PERSIST-ALL: Persist all current values', () => {
 
   test('the confirm lists at most 5 names, then "+k more"', async ({ page }) => {
     await registerUser(page, 'persistmany');
-    await seedEnv(page, ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7'].map(k => ev(k, 'i', 'c')));
+    await seedEnv(page, ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7'].map(k => ev(k, 'i', 'c', k === 'v1' || k === 'v7' ? { isSecret: true, type: 'secret' } : {})));
     await page.getByTestId('env-persist-all-btn').click();
-    await expect(page.locator('#confirm-modal-description')).toContainText('for 7 variables (v1, v2, v3, v4, v5, +2 more)? ');
+    await expect(page.locator('#confirm-modal-description')).toContainText('for 7 variables (v1, v2, v3, v4, v5, +2 more; including 2 secrets)? ');
     await page.getByTestId('confirm-cancel-btn').click();
   });
 

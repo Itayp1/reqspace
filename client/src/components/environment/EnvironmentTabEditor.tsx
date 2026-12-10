@@ -86,7 +86,7 @@ export function EnvironmentTabEditor() {
     if (n > 5) names.push(`+${n - 5} more`);
     const secrets = toPersist.filter(v => v.isSecret).length;
     const ok = await customConfirm('Persist all current values',
-      `Copy the current value into the initial value for ${n} variable${n === 1 ? '' : 's'} (${names.join(', ')}${secrets ? `; including ${secrets} secret` : ''})? ` +
+      `Copy the current value into the initial value for ${n} variable${n === 1 ? '' : 's'} (${names.join(', ')}${secrets ? `; including ${secrets} secret${secrets === 1 ? '' : 's'}` : ''})? ` +
       'The initial value is the fallback used when a current value is empty. Both values are saved to the workspace; ' +
       'secret values stay hidden from viewers. Save the environment to keep the change.',
       'Persist all');
