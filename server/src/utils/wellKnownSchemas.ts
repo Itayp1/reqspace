@@ -45,7 +45,7 @@ const SOAP_ENC = `${head(ENC_NS, ` xmlns:tns="${ENC_NS}"`)}
   <xs:group name="Struct"><xs:sequence><xs:any namespace="##any" minOccurs="0" maxOccurs="unbounded" processContents="lax"/></xs:sequence></xs:group>
   <xs:complexType name="Struct"><xs:group ref="tns:Struct" minOccurs="0"/><xs:attributeGroup ref="tns:commonAttributes"/></xs:complexType>
   <xs:simpleType name="base64"><xs:restriction base="xs:base64Binary"/></xs:simpleType>
-  <xs:element name="base64" type="tns:base64Binary"/>
+  <xs:element name="NOTATION" type="tns:NOTATION"/><xs:complexType name="NOTATION"><xs:simpleContent><xs:extension base="xs:QName"><xs:attributeGroup ref="tns:commonAttributes"/></xs:extension></xs:simpleContent></xs:complexType>
 ${ENC_SIMPLE.map((t) => `  <xs:element name="${t}" type="tns:${t}"/><xs:complexType name="${t}"><xs:simpleContent><xs:extension base="xs:${t}"><xs:attributeGroup ref="tns:commonAttributes"/></xs:extension></xs:simpleContent></xs:complexType>`).join('\n')}
   <xs:element name="anyType"/>
 </xs:schema>`;
@@ -80,6 +80,9 @@ const WSA = `${head(WSA_NS, ` xmlns:tns="${WSA_NS}" elementFormDefault="qualifie
   <xs:element name="Action" type="tns:AttributedURIType"/>
   ${attributed('AttributedURIType', 'xs:anyURI')}
   <xs:attribute name="IsReferenceParameter" type="xs:boolean"/>
+  <xs:simpleType name="FaultCodesOpenEnumType"><xs:union memberTypes="tns:FaultCodesType xs:QName"/></xs:simpleType>
+  <xs:simpleType name="FaultCodesType"><xs:restriction base="xs:QName">${['InvalidAddressingHeader', 'InvalidAddress', 'InvalidEPR', 'InvalidCardinality', 'MissingAddressInEPR', 'DuplicateMessageID', 'ActionMismatch',
+    'MessageAddressingHeaderRequired', 'DestinationUnreachable', 'ActionNotSupported', 'EndpointUnavailable'].map((v) => `<xs:enumeration value="tns:${v}"/>`).join('')}</xs:restriction></xs:simpleType>
   <xs:element name="RetryAfter" type="tns:AttributedUnsignedLongType"/>
   ${attributed('AttributedUnsignedLongType', 'xs:unsignedLong')}
   <xs:element name="ProblemHeaderQName" type="tns:AttributedQNameType"/>

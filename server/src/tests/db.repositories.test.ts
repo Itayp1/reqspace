@@ -1258,3 +1258,66 @@ describe('old workspaces.members JSON is upgraded at startup (SCALE-3d)', () => 
     await expectUpgraded();
   });
 });
+
+// WSDL-N3: the hand-written built-in schemas (wellKnownSchemas.ts) declare the same global components as the published
+// ones (soap-encoding, ws-addr ...), and compile alone and all together.
+describe('Built-in well-known WSDL schemas', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { DOMParser } = require('@xmldom/xmldom');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { validateXML } = require('../../../client/node_modules/xmllint-wasm/index-node.js');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { WELL_KNOWN_SCHEMAS } = require('../utils/wellKnownSchemas');
+  const XS = 'http://www.w3.org/2001/XMLSchema';
+  const ENC_TYPES = ['duration', 'dateTime', 'time', 'date', 'gYearMonth', 'gYear', 'gMonthDay', 'gDay', 'gMonth', 'boolean', 'base64Binary', 'hexBinary',
+    'float', 'double', 'anyURI', 'QName', 'NOTATION', 'string', 'normalizedString', 'token', 'language', 'Name', 'NMTOKEN', 'NCName', 'NMTOKENS', 'ID', 'IDREF',
+    'ENTITY', 'IDREFS', 'ENTITIES', 'decimal', 'integer', 'nonPositiveInteger', 'negativeInteger', 'long', 'int', 'short', 'byte', 'nonNegativeInteger',
+    'unsignedLong', 'unsignedInt', 'unsignedShort', 'unsignedByte', 'positiveInteger'];
+  const PINNED: Record<string, string[]> = {
+    'wk-xsd': ['element:schema'],
+    'wk-soap-encoding': ['attribute:root', 'attributeGroup:commonAttributes', 'simpleType:arrayCoordinate', 'attribute:arrayType', 'attribute:offset', 'attributeGroup:arrayAttributes',
+      'attribute:position', 'attributeGroup:arrayMemberAttributes', 'group:Array', 'element:Array', 'complexType:Array', 'element:Struct', 'group:Struct', 'complexType:Struct',
+      'simpleType:base64', ...ENC_TYPES.flatMap((t) => [`element:${t}`, `complexType:${t}`]), 'element:anyType'],
+    'wk-xml': ['attribute:lang', 'attribute:space', 'attribute:base', 'attribute:id', 'attributeGroup:specialAttrs'],
+    'wk-xmlmime': ['attribute:contentType', 'attribute:expectedContentTypes', 'complexType:base64Binary', 'complexType:hexBinary'],
+    'wk-ws-addr': ['element:EndpointReference', 'complexType:EndpointReferenceType', 'element:ReferenceParameters', 'complexType:ReferenceParametersType', 'element:Metadata',
+      'complexType:MetadataType', 'element:MessageID', 'element:RelatesTo', 'complexType:RelatesToType', 'simpleType:RelationshipTypeOpenEnum', 'simpleType:RelationshipType',
+      'element:ReplyTo', 'element:From', 'element:FaultTo', 'element:To', 'element:Action', 'complexType:AttributedURIType', 'attribute:IsReferenceParameter',
+      'simpleType:FaultCodesOpenEnumType', 'simpleType:FaultCodesType', 'element:RetryAfter', 'complexType:AttributedUnsignedLongType', 'element:ProblemHeaderQName',
+      'complexType:AttributedQNameType', 'element:ProblemIRI', 'element:ProblemAction', 'complexType:ProblemActionType'],
+    'wk-wsu': ['attribute:Id', 'attributeGroup:commonAtts', 'complexType:AttributedDateTime', 'complexType:AttributedURI', 'complexType:TimestampType', 'element:Timestamp', 'element:Expires', 'element:Created'],
+    'wk-wsse': ['complexType:AttributedString', 'complexType:PasswordString', 'complexType:EncodedString', 'complexType:UsernameTokenType', 'complexType:BinarySecurityTokenType',
+      'complexType:KeyIdentifierType', 'simpleType:tUsage', 'attribute:Usage', 'complexType:ReferenceType', 'complexType:EmbeddedType', 'complexType:SecurityTokenReferenceType',
+      'complexType:SecurityHeaderType', 'complexType:TransformationParametersType', 'element:UsernameToken', 'element:BinarySecurityToken', 'element:Reference', 'element:Embedded',
+      'element:KeyIdentifier', 'element:SecurityTokenReference', 'element:Security', 'element:TransformationParameters', 'element:Password', 'element:Nonce'],
+    'wk-xmldsig': ['simpleType:CryptoBinary', 'element:Signature', 'complexType:SignatureType', 'element:SignatureValue', 'complexType:SignatureValueType', 'element:SignedInfo',
+      'complexType:SignedInfoType', 'element:CanonicalizationMethod', 'complexType:CanonicalizationMethodType', 'element:SignatureMethod', 'complexType:SignatureMethodType',
+      'simpleType:HMACOutputLengthType', 'element:Reference', 'complexType:ReferenceType', 'element:Transforms', 'complexType:TransformsType', 'element:Transform',
+      'complexType:TransformType', 'element:DigestMethod', 'complexType:DigestMethodType', 'element:DigestValue', 'simpleType:DigestValueType', 'element:KeyInfo',
+      'complexType:KeyInfoType', 'element:KeyName', 'element:MgmtData', 'element:KeyValue', 'complexType:KeyValueType', 'element:RetrievalMethod', 'complexType:RetrievalMethodType',
+      'element:X509Data', 'complexType:X509DataType', 'complexType:X509IssuerSerialType', 'element:PGPData', 'complexType:PGPDataType', 'element:SPKIData', 'complexType:SPKIDataType',
+      'element:Object', 'complexType:ObjectType', 'element:Manifest', 'complexType:ManifestType', 'element:SignatureProperties', 'complexType:SignaturePropertiesType',
+      'element:SignatureProperty', 'complexType:SignaturePropertyType', 'element:DSAKeyValue', 'complexType:DSAKeyValueType', 'element:RSAKeyValue', 'complexType:RSAKeyValueType'],
+  };
+  // every built-in under its file name, imports of another built-in's URL pointed at that file
+  const files = WELL_KNOWN_SCHEMAS.map((s: any) => ({ fileName: s.name, contents: WELL_KNOWN_SCHEMAS.reduce((t: string, o: any) => o.urls.reduce((u: string, url: string) => u.split(`schemaLocation="${url}"`).join(`schemaLocation="${o.name}"`), t), s.content) }));
+  const compile = async (root: string) => validateXML({ xml: [{ fileName: 'x.xml', contents: '<x/>' }], schema: [{ fileName: 'root.xsd', contents: root }], preload: files })
+    .then((r: any) => r.errors.map((e: any) => e.rawMessage).filter((m: string) => !/No matching global declaration/.test(m)))
+    .catch((e: Error) => [e.message]);
+  const rootOf = (list: any[]) => `<xs:schema xmlns:xs="${XS}">${list.map((s) => `<xs:import namespace="${s.ns}" schemaLocation="${s.name}"/>`).join('')}</xs:schema>`;
+
+  it('declares the global components of the published schemas, no more and no fewer', () => {
+    expect(WELL_KNOWN_SCHEMAS.map((s: any) => s.id).sort()).toEqual(Object.keys(PINNED).sort());
+    for (const s of WELL_KNOWN_SCHEMAS) {
+      const root = new DOMParser().parseFromString(s.content, 'text/xml').documentElement;
+      const names: string[] = [];
+      for (let n = root.firstChild; n; n = n.nextSibling) if (n.nodeType === 1 && n.localName !== 'import') names.push(`${n.localName}:${n.getAttribute('name')}`);
+      expect(`${s.id}: ${names.sort().join(' ')}`).toBe(`${s.id}: ${[...PINNED[s.id]].sort().join(' ')}`);
+    }
+  });
+
+  it('compile alone and all together', async () => {
+    for (const s of WELL_KNOWN_SCHEMAS) expect(await compile(rootOf([s]))).toEqual([]);
+    expect(await compile(rootOf(WELL_KNOWN_SCHEMAS))).toEqual([]);
+  }, 60000);
+});
