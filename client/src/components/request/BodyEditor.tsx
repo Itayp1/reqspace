@@ -13,6 +13,7 @@ import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { ValidationPanel } from './ValidationPanel';
 import { useValidationStore, chipOf } from '../../validation/store';
 import { runValidation } from '../../validation/run';
+import { getValidationSet } from '../../validation';
 import { registerBodyEditor, setEditorTab, applyMarkers, clearMarkers } from '../../validation/editorBridge';
 
 const CONTENT_TYPE_MAP: Record<string, string> = {
@@ -27,6 +28,13 @@ const CONTENT_TYPE_MAP: Record<string, string> = {
  * Drives the active request's body by default. Pass `value`/`onChange` to edit a body that lives elsewhere
  * (the public share page keeps it in the recipient's tab); `allowFiles={false}` hides the File type for form-data.
  */
+/** `service/port#operation~2` as "Port · Operation (2)", with "Service · " first when the WSDL has several services. */
+function schemaLinkLabel(key: string, withService: boolean): string {
+  const slash = key.indexOf('/');
+  const [port, op = ''] = key.slice(slash + 1).split('#');
+  return `${withService && slash > 0 ? `${key.slice(0, slash)} · ` : ''}${port} · ${op.replace(/~(\d+)$/, ' ($1)')}`;
+}
+
 export function BodyEditor({ value, onChange, allowFiles = true }: {
   value?: RequestBody | null;
   onChange?: (body: RequestBody) => void;
@@ -43,6 +51,13 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
   const rawNow = activeRequest?.body?.raw ?? '';
   const stale = !!vTab?.result && rawNow !== vTab.bodyAtRun;
   // Underlines belong to the text they were computed for: gone on the first edit, back when switching to a tab with a fresh result.
+  // The WSDL has several services: the link names the service too (port names are unique per service only).
+  const [severalServices, setSeveralServices] = useState(false);
+  useEffect(() => {
+    let live = true;
+    if (linked?.id) getValidationSet(linked.id).then((set) => { if (live) setSeveralServices(new Set(Object.keys(set?.operations ?? {}).filter((k) => k.includes('/')).map((k) => k.split('/')[0])).size > 1); }).catch(() => {});
+    return () => { live = false; };
+  }, [linked?.id]);
   useEffect(() => {
     setEditorTab(tabId);
     if (vTab?.result && !stale && vTab.status !== 'loadfail') applyMarkers(vTab.result.issues); else clearMarkers();
@@ -160,8 +175,8 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
                       <ChipIcon size={12} aria-hidden="true" />{chip.text}
                     </button>
                   )}
-                  <span data-testid="body-schema-link" title="Linked when imported from a WSDL" className="ml-auto inline-flex items-center gap-1.5 text-xs text-text-muted">
-                    <FileCode size={14} aria-hidden="true" />WSDL <span className="font-mono text-text">{linked.operation}</span>
+                  <span data-testid="body-schema-link" title={`Linked when imported from a WSDL: ${linked.operation}`} className="ml-auto inline-flex items-center gap-1.5 text-xs text-text-muted">
+                    <FileCode size={14} aria-hidden="true" />WSDL <span className="font-mono text-text">{schemaLinkLabel(linked.operation, severalServices)}</span>
                   </span>
                 </>
               );

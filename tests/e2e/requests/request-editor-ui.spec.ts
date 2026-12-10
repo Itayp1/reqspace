@@ -261,7 +261,7 @@ test.describe('WSDL validate', () => {
     await page.reload();
     await expect(page.getByTestId('workspace-select')).toBeVisible();
     for (const n of nodes) await page.getByTestId(`node-${n}`).click();
-    await page.getByTestId(`node-${op}`).click();
+    await page.getByTestId(`node-${op}`).first().click();
     await page.getByTestId('req-tab-body').click();
     await expect(page.getByTestId('body-validate-btn')).toBeVisible();
     return { collectionId, requestId: req._id as string };
@@ -270,7 +270,10 @@ test.describe('WSDL validate', () => {
 
   test('Validate on a correct body reports valid, with a chip and a success toast @electron', async ({ page }) => {
     await open(page, VALID);
-    await expect(page.getByTestId('body-schema-link')).toContainText('QuoteSoap#GetQuote');
+    // one service: Port · Operation (the full key in the tooltip)
+    await expect(page.getByTestId('body-schema-link')).toContainText('QuoteSoap · GetQuote');
+    await expect(page.getByTestId('body-schema-link')).not.toContainText('QuoteService');
+    await expect(page.getByTestId('body-schema-link')).toHaveAttribute('title', /QuoteService\/QuoteSoap#GetQuote/);
     await page.getByTestId('body-validate-btn').click();
     await expect(page.getByTestId('validation-summary')).toContainText('Valid against QuoteSoap#GetQuote', { timeout: 30000 });
     await expect(page.getByTestId('body-validation-chip')).toContainText('Valid');
@@ -393,6 +396,23 @@ test.describe('WSDL validate', () => {
     const first = issues(page).first();
     await expect(first).toHaveAttribute('data-code', 'not-validatable');
     await expect(first).toContainText('{urn:q}Missing');
+  });
+
+  // WSDL-UI: the Body tab named the operation by its raw key (service/port#operation~2).
+  test('the schema link names Service · Port · Operation only when the WSDL has several services, never the raw ~2 key', async ({ page }) => {
+    const twoSvc = WSDL
+      .replace('<wsdl:operation name="Legacy"><wsdl:input message="q:RpcIn"/></wsdl:operation></wsdl:portType>', '<wsdl:operation name="Legacy"><wsdl:input message="q:RpcIn"/></wsdl:operation><wsdl:operation name="GetQuote"><wsdl:input name="Again" message="q:In"/></wsdl:operation></wsdl:portType>')
+      .replace('</wsdl:binding>', '<wsdl:operation name="GetQuote"><soap:operation soapAction="urn:q#GetQuote"/><wsdl:input name="Again"><soap:body use="literal"/></wsdl:input></wsdl:operation></wsdl:binding>')
+      .replace('</wsdl:definitions>', '<wsdl:service name="Backup"><wsdl:port name="QuoteSoap" binding="q:QuoteSoap"><soap:address location="http://example.test/b"/></wsdl:port></wsdl:service></wsdl:definitions>');
+    await open(page, VALID, 'GetQuote', [], [{ id: 'f0', name: 'q.wsdl', content: twoSvc }]);
+    const link = page.getByTestId('body-schema-link');
+    await expect(link).toContainText('QuoteService · QuoteSoap · GetQuote');
+    // the overload (key ...#GetQuote~2) in the same port
+    await page.getByTestId('node-GetQuote').nth(1).click();
+    await page.getByTestId('req-tab-body').click();
+    await expect(link).toHaveAttribute('title', /QuoteService\/QuoteSoap#GetQuote~2/);
+    await expect(link).toContainText('QuoteService · QuoteSoap · GetQuote (2)');
+    await expect(link).not.toContainText('~');
   });
 
   // WSDL-N16: a request linked before 1.10.20 names its operation port#operation; the set is keyed service/port#operation now.
