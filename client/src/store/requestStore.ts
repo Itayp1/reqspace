@@ -178,6 +178,14 @@ const fingerprint = (r: ActiveRequest) => {
 
 const historyMap: Record<string, { undo: ActiveRequest[], redo: ActiveRequest[], lastPush: number }> = {};
 
+// Undo/redo bring back the edited content only. The server version (updatedAt), conflict flag and
+// comments stay current: an undo step from before a save carried the pre-save updatedAt, so the next
+// save saw the user's own save as "a newer version on the server" (SAVE-FALSE-CONFLICT).
+const withCurrentSync = (snap: ActiveRequest, cur: ActiveRequest, saved?: string): ActiveRequest => {
+  const r = { ...snap, updatedAt: cur.updatedAt, isConflicted: cur.isConflicted, comments: cur.comments };
+  return { ...r, isDirty: saved === undefined || fingerprint(r) !== saved };
+};
+
 // SEC-4: never let credentials sit in localStorage. Auth secrets (bearer
 // token, basic password, apikey value, oauth2 secrets) and
 // sensitive header values are stripped before every persist — only the auth
@@ -279,9 +287,9 @@ export const useRequestStore = create<RequestStore>()(
         const hist = historyMap[state.activeTabId];
         if (!hist || hist.undo.length === 0) return state;
 
-        const prev = hist.undo.pop()!;
+        const prev = withCurrentSync(hist.undo.pop()!, state.activeRequest, savedMap[state.activeTabId]);
         hist.redo.push(state.activeRequest);
-        
+
         const nextTabs = state.tabs.map(t => t.tabId === state.activeTabId ? prev : t);
         return { activeRequest: prev, tabs: nextTabs };
       }),
@@ -291,9 +299,9 @@ export const useRequestStore = create<RequestStore>()(
         const hist = historyMap[state.activeTabId];
         if (!hist || hist.redo.length === 0) return state;
 
-        const next = hist.redo.pop()!;
+        const next = withCurrentSync(hist.redo.pop()!, state.activeRequest, savedMap[state.activeTabId]);
         hist.undo.push(state.activeRequest);
-        
+
         const nextTabs = state.tabs.map(t => t.tabId === state.activeTabId ? next : t);
         return { activeRequest: next, tabs: nextTabs };
       }),

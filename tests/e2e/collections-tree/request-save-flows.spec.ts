@@ -208,6 +208,39 @@ test('renaming a dirty request keeps the orange dirty dot (no conflict dot)', as
   await expect(page.getByTestId('dirty-indicator')).toBeVisible();
 });
 
+// SAVE-FALSE-CONFLICT: Ctrl+Z after a save restored the tab's pre-save server version along with
+// the text, so the user's next save of their own request asked "A newer version exists on the server".
+test('undo after a save does not make the next save conflict with that save', async ({ page }) => {
+  await registerUser(page, 'undosave');
+  await createCollectionUi(page, 'UndoCol');
+  await addViaMenu(page, 'UndoCol', 'new-request', 'UndoReq');
+  await treeNode(page, 'UndoReq').click();
+  const url = page.getByTestId('request-url-input');
+  const save = async () => {
+    const put = page.waitForResponse(r => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'PUT');
+    await page.keyboard.press('Control+s');
+    expect((await put).status()).toBe(200);
+    await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+    return (await (await put).json())._id as string;
+  };
+  await url.fill('{{host}}/a');
+  const id = await save();
+  await page.waitForTimeout(600); // past the undo-coalescing window, so the next edit starts an undo step
+  await url.click();
+  await page.keyboard.type('/{{id}}');
+  await save();
+  await page.waitForTimeout(600);
+  await page.keyboard.press('Control+z'); // back to '{{host}}/a', a state from before the last save
+  await expect(url).toHaveValue('{{host}}/a');
+  await url.click();
+  await page.keyboard.type('/{{other}}');
+  await page.keyboard.press('Control+s');
+  // Saved straight away: no "newer version on the server" prompt about our own earlier save.
+  await expect.poll(async () => (await (await page.request.get(`/api/requests/${id}`)).json()).url).toBe('{{host}}/a/{{other}}');
+  await expect(page.getByText('Conflict Detected')).toHaveCount(0);
+  await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+});
+
 // The unsaved-changes dot must reflect a real difference from the saved state, not "an edit happened".
 test('request tab: type then delete a header value leaves the tab clean', async ({ page }) => {
   await registerUser(page, 'dirtyreq');
