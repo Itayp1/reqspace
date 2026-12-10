@@ -839,6 +839,23 @@ test.describe('Admin dump import / export (API)', () => {
     expect(cols.length).toBe(1);
   });
 
+  test('[STREAM-EXPORT] a dump longer than one page keeps every request and is compressed', async () => {
+    const admin = await apiAsAdmin();
+    const u = await newUser('stream-exp');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Many');
+    await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'r0', method: 'GET', url: 'https://example.com' } });
+    const dump = await (await admin.get(`/api/admin/export/${u.wsId}`)).json();
+    dump.requests = Array.from({ length: 250 }, (_, i) => ({ ...dump.requests[0], id: `stream-${i}`, name: `r${i}` }));
+    const target = await newUser('stream-imp');
+    const imported = await admin.post(`/api/admin/import/${target.wsId}?mode=append`, { data: dump });
+    expect(imported.ok(), await imported.text()).toBeTruthy();
+
+    const res = await admin.get(`/api/admin/export/${target.wsId}`);
+    expect(res.headers()['content-encoding']).toMatch(/gzip|br/);
+    const names = (await res.json()).requests.map((r: any) => r.name);
+    expect(names.sort()).toEqual(dump.requests.map((r: any) => r.name).sort());
+  });
+
   test('[L5.5] workspace dump does not contain secret variable values in plaintext by default', async () => {
     const admin = await apiAsAdmin();
     const u = await newUser('l55');

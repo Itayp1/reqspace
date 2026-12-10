@@ -606,45 +606,79 @@ router.post('/system/import', validate(schemas.systemImportSchema), async (req: 
   } catch (e) { return transferErr(res, e); } finally { if (path) await rm(path, { force: true }); }
 });
 
-router.get('/export/:workspaceId', async (req: AuthRequest, res: Response) => {
-  const workspaceId = req.params.workspaceId;
-  const workspace = await WorkspaceRepository.findById(workspaceId);
-  const open = (table: string) => (r: any) => openRowSecrets(table, r);
-  const collections = (await SqlCollection.findAll({ where: { workspaceId }, raw: true })).map(open('collections'));
-  const collectionIds = collections.map(c => c.id);
-  const folders = collectionIds.length > 0 ? (await SqlFolder.findAll({ where: { collectionId: collectionIds }, raw: true })).map(open('folders')) : [];
-  const requests = collectionIds.length > 0 ? (await SqlRequest.findAll({ where: { collectionId: collectionIds }, raw: true })).map(open('requests')) : [];
-  let environments: any[] = (await SqlEnvironment.findAll({ where: { workspaceId }, raw: true })).map(open('environments'));
+// Secret variables leave the server blank unless the admin explicitly asks
+// for them: a dump is a file that gets copied, mailed and left in Downloads.
+function withoutSecretValues(env: any) {
+  let vars: any;
+  try { vars = JSON.parse(env.variables); } catch { return env; }
+  if (!Array.isArray(vars)) return env;
+  const stripped = vars.map((v: any) => (v && (v.isSecret === true || v.type === 'secret'))
+    ? { ...v, value: '', initialValue: '', currentValue: '' }
+    : v);
+  return { ...env, variables: JSON.stringify(stripped) };
+}
 
-  // Secret variables leave the server blank unless the admin explicitly asks
-  // for them: a dump is a file that gets copied, mailed and left in Downloads.
-  const includeSecrets = req.query.includeSecrets === 'true';
-  if (!includeSecrets) {
-    environments = environments.map(env => {
-      let vars: any;
-      try { vars = JSON.parse(env.variables); } catch { return env; }
-      if (!Array.isArray(vars)) return env;
-      const stripped = vars.map((v: any) => (v && (v.isSecret === true || v.type === 'secret'))
-        ? { ...v, value: '', initialValue: '', currentValue: '' }
-        : v);
-      return { ...env, variables: JSON.stringify(stripped) };
-    });
+const EXPORT_PAGE = 100;
+
+// The dump is written a page of rows (and one attached file) at a time, so its size is not held in memory.
+async function* workspaceDump(workspaceId: string, includeSecrets: boolean) {
+  const hashes = new Set<string>();
+  const collectionIds: string[] = [];
+  yield `{"workspace":${JSON.stringify(await WorkspaceRepository.findById(workspaceId))}`;
+
+  // The ids first, in the order the database lists them; then the rows themselves, page by page.
+  async function* section(name: string, model: any, where: any, each: (row: any) => any) {
+    const ids: string[] = (await model.findAll({ attributes: ['id'], where, raw: true })).map((r: any) => r.id);
+    yield `,"${name}":[`;
+    let sep = '';
+    for (let i = 0; i < ids.length; i += EXPORT_PAGE) {
+      const page = ids.slice(i, i + EXPORT_PAGE);
+      const rows = new Map((await model.findAll({ where: { id: page }, raw: true })).map((r: any) => [r.id, r]));
+      for (const id of page) {
+        const row = rows.get(id);
+        if (!row) continue; // deleted while exporting
+        yield sep + JSON.stringify(each(openRowSecrets(name, row as any)));
+        sep = ',';
+      }
+    }
+    yield ']';
   }
+
+  yield* section('collections', SqlCollection, { workspaceId }, (r) => { collectionIds.push(r.id); return r; });
+  yield* section('folders', SqlFolder, { collectionId: collectionIds }, (r) => r);
+  yield* section('requests', SqlRequest, { collectionId: collectionIds }, (r) => {
+    for (const hash of bodyHashes(parseBody(r.body))) hashes.add(hash);
+    return r;
+  });
+  yield* section('environments', SqlEnvironment, { workspaceId }, (r) => (includeSecrets ? r : withoutSecretValues(r)));
 
   // Attached files travel once each, by sha256.
-  const files: Record<string, { contentType: string; data: string }> = {};
-  for (const hash of new Set(requests.flatMap((r: any) => bodyHashes(parseBody(r.body))))) {
+  yield ',"files":{';
+  let sep = '';
+  for (const hash of hashes) {
     const file = await FileRepository.get(workspaceId, hash);
-    if (file) files[hash] = { contentType: file.contentType, data: file.data.toString('base64') };
+    if (!file) continue;
+    yield `${sep}${JSON.stringify(hash)}:${JSON.stringify({ contentType: file.contentType, data: file.data.toString('base64') })}`;
+    sep = ',';
   }
+  yield '}}';
+}
 
-  const dump = { workspace, collections, folders, requests, environments, files };
+router.get('/export/:workspaceId', async (req: AuthRequest, res: Response) => {
+  const workspaceId = req.params.workspaceId;
+  const includeSecrets = req.query.includeSecrets === 'true';
   await logAudit(req.user!._id as any, includeSecrets ? 'admin.export.secrets' : 'admin.export', { ip: req.ip, targetId: workspaceId as any });
   // The client triggers this via `window.location.href` (not fetch+blob) —
   // without Content-Disposition: attachment, the browser just navigates to
   // and renders the JSON instead of downloading it, abandoning the SPA.
   res.setHeader('Content-Disposition', `attachment; filename="reqspace-export-${workspaceId}.json"`);
-  return res.json(dump);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    await pipeline(Readable.from(workspaceDump(workspaceId, includeSecrets)), res);
+  } catch (e) {
+    // The status is already sent: pipeline cut the connection, so the download fails instead of looking whole.
+    console.error('Workspace export failed:', (e as Error).message);
+  }
 });
 
 const parseBody = (body: unknown): any => { try { return typeof body === 'string' ? JSON.parse(body) : body; } catch { return null; } };
