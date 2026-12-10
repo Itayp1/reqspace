@@ -1,5 +1,7 @@
 import { test, expect } from '../fixtures';
-import { startNewRequest, registerUser } from '../helpers';
+import { startNewRequest, registerUser, pickOption, apiAs, selectWorkspace, activeWorkspaceId, createCollectionUi, addViaMenu, treeNode, openNodeMenu } from '../helpers';
+import { type Page } from '@playwright/test';
+import { mockServer, scene, envVar } from '../scene';
 
 /**
  * Variable scopes below the environment level had no e2e coverage:
@@ -133,4 +135,597 @@ test.describe('Variable Scopes', () => {
     await page.getByTestId('request-send-btn').click();
     expect((await sent).url()).toContain('v=from-profile');
   });
+});
+
+test.describe("variable-popovers", () => {
+test.describe('variable hover tooltip', () => {
+  test.use({ viewport: { width: 1800, height: 900 } });
+
+  test('hovering a {{variable}} in the URL shows its value and source', async ({ page }) => {
+    const email = await registerUser(page, 'varhover');
+    const wsId = await activeWorkspaceId(page);
+    const api = await apiAs(email);
+    const mkVar = (key: string, value: string, extra = {}) => ({ key, initialValue: value, currentValue: value, isSecret: false, enabled: true, ...extra });
+    expect((await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Hover Env', variables: [mkVar('host', 'env-host.test'), mkVar('ak', 'sekret', { isSecret: true }), mkVar('pl', 'only-env')] } })).ok()).toBeTruthy();
+    expect((await api.put('/api/user-profile-variables', { data: { variables: [{ key: 'host', value: 'profile-host.test', enabled: true, type: 'default' }] } })).ok()).toBeTruthy();
+    const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Hover Col' } })).json();
+    const made = await api.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'Hover Req', method: 'GET', url: 'https://{{host}}/{{pl}}/{{ak}}/{{$timestamp}}/{{no}}' } });
+    expect(made.ok()).toBeTruthy();
+
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-node-Hover Env').click();
+    await pickOption(page, 'env-select', 'Hover Env');
+    await page.getByTestId('tab-collections').click();
+    await page.getByTestId('node-Hover Col').click();
+    await page.getByTestId('node-Hover Req').click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue(/\{\{host\}\}/);
+
+    // The extension banner slides in late and shifts the layout; wait for it so positions are stable.
+    await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
+    const tip = page.getByTestId('variable-hover');
+    const hover = async (name: string) => {
+      const box = (await page.locator(`[data-var="${name}"]`).first().boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    };
+
+    await hover('pl');
+    await expect(tip).toContainText('pl');
+    await expect(page.getByTestId('variable-hover-value')).toHaveText('only-env');
+    await expect(page.getByTestId('variable-hover-source')).toHaveText(/Environment Hover Env/);
+
+    // The profile value wins over the environment one, and the tooltip says so.
+    await hover('host');
+    await expect(page.getByTestId('variable-hover-value')).toHaveText('profile-host.test');
+    await expect(page.getByTestId('variable-hover-source')).toContainText('Source: Profile');
+    await expect(page.getByTestId('variable-hover-source')).toContainText('overrides Environment Hover Env');
+
+    await hover('ak');
+    await expect(page.getByTestId('variable-hover-value')).toHaveText('••••');
+
+    await hover('$timestamp');
+    await expect(page.getByTestId('variable-hover-source')).toHaveText('Dynamic value');
+    await hover('no');
+    await expect(page.getByTestId('variable-hover-source')).toHaveText('Not defined in any scope');
+
+    await page.mouse.move(5, 5);
+    await expect(tip).toHaveCount(0);
+  });
+});
+
+
+/**
+ * Right-clicking a {{variable}} shows which scope its value comes from and lets the user edit it there.
+ * Precedence: profile > environment > global, so a name defined in several scopes shows the winner
+ * and lists the shadowed values.
+ */
+test('right-click on a variable shows its source scope and edits it in that scope', async ({ page }) => {
+  await registerUser(page, 'varctx');
+  const wsId = (await (await page.request.get('/api/workspaces')).json()).find((w: any) => w.isPersonal)._id;
+  const v = (key: string, value: string) => ({ key, initialValue: value, currentValue: value, enabled: true, type: 'default' });
+
+  const env = await (await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Staging', variables: [v('host', 'env-host'), v('both', 'env-both')] } })).json();
+  await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [v('both', 'global-both')] } });
+  await page.reload();
+  await expect(page.getByTestId('workspace-select')).toBeVisible();
+  await pickOption(page, 'env-select', { value: env._id });
+
+  await page.getByTestId('create-request-btn').click();
+  const url = page.getByTestId('request-url-input');
+  await url.fill('{{host}}');
+  await url.click({ button: 'right', position: { x: 20, y: 10 } });
+
+  const pop = page.getByTestId('variable-popover');
+  await expect(pop).toBeVisible();
+  await expect(page.getByTestId('variable-popover-source')).toContainText('Environment');
+  await page.getByTestId('variable-popover-input').fill('edited-host');
+  await page.getByTestId('variable-popover-save').click();
+
+  const saved = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
+  const staging = saved.find((e: any) => e._id === env._id);
+  expect(staging.variables.find((x: any) => x.key === 'host').currentValue).toBe('edited-host');
+
+  // a name defined in two scopes: the environment wins and the global value is listed as shadowed
+  await url.fill('{{both}}');
+  await url.click({ button: 'right', position: { x: 20, y: 10 } });
+  await expect(page.getByTestId('variable-popover-source')).toContainText('Environment');
+  await expect(page.getByTestId('variable-popover-shadowed')).toContainText('Global');
+  await expect(page.getByTestId('variable-popover-shadowed')).toContainText('global-both');
+});
+
+/** PASTE1: the right-click menu of a URL/header field offered only the variables ("Insert <name>"); Paste comes first and inserts the clipboard. */
+test('[PASTE1] right-click menu in the URL field starts with Paste, which inserts the clipboard text', async ({ page }) => {
+  await registerUser(page, 'ctxpaste');
+  await page.getByTestId('create-request-btn').click();
+  const url = page.getByTestId('request-url-input');
+  await url.fill('https://a.test/');
+  await page.evaluate(() => navigator.clipboard.writeText('pasted-part'));
+  await url.click({ button: 'right', position: { x: 20, y: 10 } });
+  const items = page.getByTestId('context-menu-item');
+  await expect(items.first()).toHaveText('Paste');
+  await items.first().click();
+  await expect(url).toHaveValue(/pasted-part/);
+
+  // The rest of the standard edit actions follow, then the variables.
+  await url.click({ button: 'right', position: { x: 20, y: 10 } });
+  await expect(items.nth(1)).toHaveText('Cut');
+  await expect(items.nth(2)).toHaveText('Copy');
+  await expect(items.nth(3)).toHaveText('Select all');
+  await expect(items.nth(4)).toHaveText('Clear');
+  await items.nth(2).click(); // Copy with no selection copies the whole URL
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await url.inputValue());
+  await url.click({ button: 'right', position: { x: 20, y: 10 } });
+  await items.nth(4).click();
+  await expect(url).toHaveValue('');
+});
+
+test('variable name field suggests current-env names, then other sources, then system variables', async ({ page }) => {
+  const email = await registerUser(page, 'keysug');
+  const wsId = await activeWorkspaceId(page);
+  const api = await apiAs(email);
+  const mk = (key: string) => ({ key, initialValue: 'v', currentValue: 'v', isSecret: false, enabled: true });
+  expect((await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Env A', variables: [mk('tokenA'), mk('editedKey')] } })).ok()).toBeTruthy();
+  expect((await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Env B', variables: [mk('tokenB')] } })).ok()).toBeTruthy();
+  expect((await api.put('/api/user-profile-variables', { data: { variables: [{ key: 'tokenProfile', value: 'x', enabled: true, type: 'default' }] } })).ok()).toBeTruthy();
+  await page.reload();
+  await page.getByTestId('tab-environments').click();
+  await page.getByTestId('env-node-Env A').click();
+
+  const options = page.getByTestId('var-name-option');
+  const key1 = page.getByTestId('env-var-key-1');
+  await key1.fill('');
+  await expect(page.getByRole('listbox', { name: 'Variable name suggestions' })).toBeVisible();
+
+  // Typing narrows; own row is excluded, current env first, then other sources, then dynamic.
+  await key1.fill('token');
+  await expect(options).toHaveText([/tokenA.*This environment/, /tokenProfile.*Profile/, /tokenB.*Env B/]);
+  await key1.fill('time');
+  await expect(options.first()).toContainText('$timestamp');
+  await expect(options.first()).toContainText('Dynamic');
+
+  // Enter with nothing highlighted keeps the typed free name; the list is not hijacking it.
+  await key1.fill('myNewKey');
+  await expect(options).toHaveCount(0);
+  await key1.press('Enter');
+  await expect(key1).toHaveValue('myNewKey');
+
+  // Keyboard pick.
+  await key1.fill('tokenB');
+  await key1.fill('token');
+  await key1.press('ArrowDown');
+  await key1.press('Enter');
+  await expect(key1).toHaveValue('tokenA');
+  await expect(options).toHaveCount(0);
+
+  // Mouse pick, and Escape closes without clearing.
+  await key1.fill('tokenP');
+  await options.first().click();
+  await expect(key1).toHaveValue('tokenProfile');
+  await key1.fill('tok');
+  await key1.press('Escape');
+  await expect(options).toHaveCount(0);
+  await expect(key1).toHaveValue('tok');
+
+  // A freshly added row shows the list on focus.
+  await page.getByTestId('add-env-var-btn').click();
+  await expect(page.getByTestId('env-var-key-2')).toBeFocused();
+  await expect(options.first()).toContainText('tokenA');
+  await page.getByTestId('env-var-key-2').press('Escape');
+});
+
+test.describe('Environment quick look: copy and inline edit', () => {
+  test('owner edits a value inline (persists); viewer can copy but not edit', async ({ page, browser }) => {
+    const ownerEmail = await registerUser(page, 'qlowner');
+    const wsId = await activeWorkspaceId(page);
+    const owner = await apiAs(ownerEmail);
+    const created = await owner.post(`/api/workspaces/${wsId}/environments`, {
+      data: { name: 'QL Env', variables: [{ key: 'api_host', initialValue: 'old-value', currentValue: 'old-value', enabled: true }] },
+    });
+    expect(created.ok()).toBeTruthy();
+    const envId = (await created.json())._id;
+
+    const viewerPage = await browser.newPage();
+    const viewerEmail = await registerUser(viewerPage, 'qlviewer');
+    expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+
+    // Owner
+    await page.reload();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await pickOption(page, 'env-select', { value: envId });
+    await page.getByRole('button', { name: 'Environment quick look and edit' }).click();
+    await expect(page.getByRole('button', { name: 'Copy api_host value' })).toBeVisible();
+    await page.getByRole('button', { name: 'Edit api_host value' }).click();
+    const input = page.getByLabel('Value of api_host');
+    await input.fill('new-value');
+    await input.press('Enter');
+    await expect(page.getByRole('dialog', { name: 'Environment variables quick look' })).toContainText('new-value');
+
+    await page.reload();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await page.getByRole('button', { name: 'Environment quick look and edit' }).click();
+    await expect(page.getByRole('dialog', { name: 'Environment variables quick look' })).toContainText('new-value');
+
+    // Viewer: same workspace and environment, copy yes, edit no.
+    await viewerPage.reload();
+    await expect(viewerPage.getByTestId('workspace-select')).toBeVisible();
+    await selectWorkspace(viewerPage, wsId);
+    await pickOption(viewerPage, 'env-select', { value: envId });
+    await viewerPage.getByRole('button', { name: 'Environment quick look and edit' }).click();
+    await expect(viewerPage.getByRole('button', { name: 'Copy api_host value' })).toBeVisible();
+    await expect(viewerPage.getByRole('button', { name: 'Edit api_host value' })).toHaveCount(0);
+    await viewerPage.close();
+  });
+});
+
+test('unresolved variable is not error-red: dashed underline plus tooltip', async ({ page }) => {
+  await registerUser(page, 'requx');
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('request-url-input').fill('{{nope}}/x');
+  const span = page.locator('span', { hasText: '{{nope}}' }).first();
+  await expect(span).toHaveClass(/decoration-dashed/);
+  await expect(span).not.toHaveClass(/text-red-500/);
+  await expect(page.getByTestId('request-url-input')).toHaveAttribute('title', /Undefined variable: nope/);
+});
+
+test.describe('{{ autocomplete in the URL', () => {
+  /** Fresh account, landed on a new empty request tab. */
+  async function newRequestPage(page: Page, prefix = 'dfail') {
+    const email = await registerUser(page, prefix);
+    // Sending jar cookies is off by default.
+    await page.request.put('/api/auth/settings', { data: { sendCookies: true } });
+    await page.reload();
+    await page.getByTestId('create-request-btn').click();
+    await expect(page.getByTestId('request-url-input')).toBeVisible();
+    return email;
+  }
+
+  async function personalWorkspaceId(page: Page): Promise<string> {
+    const wss = await (await page.request.get('/api/workspaces')).json();
+    const list = Array.isArray(wss) ? wss : wss.workspaces;
+    const ws = list.find((w: any) => w.isPersonal) ?? list[0];
+    return ws.id ?? ws._id;
+  }
+
+  async function createEnv(page: Page, name: string, vars: Record<string, string>) {
+    const wsId = await personalWorkspaceId(page);
+    const res = await page.request.post(`/api/workspaces/${wsId}/environments`, {
+      data: { name, variables: Object.entries(vars).map(([key, v]) => ({ key, initialValue: v, currentValue: v, enabled: true, type: 'default' })) },
+    });
+    expect(res.ok(), 'create env').toBeTruthy();
+    await page.reload();
+    await pickOption(page, 'env-select', name);
+    await ensureRequestTab(page);
+  }
+
+  /** After a reload: make sure an empty request tab is open. */
+  async function ensureRequestTab(page: Page) {
+    const url = page.getByTestId('request-url-input');
+    await page.waitForTimeout(1500);
+    if (!(await url.isVisible().catch(() => false))) {
+      const cr = page.getByTestId('create-request-btn');
+      if (await cr.isVisible().catch(() => false)) await cr.click();
+      else await page.getByTestId('new-tab-btn').click();
+    }
+    await expect(url).toBeVisible();
+  }
+
+  test('[D1.11] {{ autocomplete: ArrowDown + Enter inserts the variable', async ({ page }) => {
+    await newRequestPage(page);
+    await createEnv(page, 'AutoEnv', { baseUrl: 'http://x', other: 'y' });
+    const input = page.getByTestId('request-url-input');
+    await input.click();
+    await input.fill('');
+    await input.pressSequentially('{{');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(input).toHaveValue(/^\{\{\w+\}\}$/);
+  });
+});
+});
+
+test.describe("variable-resolution", () => {
+test.describe('Variable resolution on send', () => {
+  test('[G1.1] {{var}} from the selected environment resolves in URL, header, raw body and bearer auth', async ({ page }) => {
+    const seen = await mockServer(page);
+    await scene(page, {
+      method: 'POST',
+      url: 'https://mock.test/x?h={{hostv}}',
+      headers: [{ key: 'X-H', value: '{{hostv}}', enabled: true }],
+      body: { mode: 'raw', raw: 'b={{hostv}}', rawLanguage: 'text' },
+      auth: { type: 'bearer', bearer: { token: '{{hostv}}' } },
+    }, [envVar('hostv', 'v-one')]);
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    const s = seen.at(-1)!;
+    expect(s.url).toContain('h=v-one');
+    expect(s.headers['x-h']).toBe('v-one');
+    expect(s.body).toBe('b=v-one');
+    expect(s.headers['authorization']).toBe('Bearer v-one');
+  });
+
+  test('[G8.3] a dynamic variable inside an environment value is resolved on send', async ({ page }) => {
+    const seen = await mockServer(page);
+    await scene(page, { url: 'https://mock.test/x?u={{dyn}}' }, [envVar('dyn', 'envguid-{{$guid}}')]);
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    const u = decodeURIComponent(seen.at(-1)!.url);
+    expect(u).toMatch(/u=envguid-[0-9a-f-]{36}/);
+  });
+
+  test('dynamic variables resolve to fresh values when the request is sent', async ({ page }) => {
+    await registerUser(page, 'shell_dyn');
+    const seen: string[] = [];
+    await page.route('https://dyn.example.test/**', (route) => {
+      seen.push(route.request().url());
+      return route.fulfill({ status: 200, body: 'ok' });
+    });
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('request-url-input').fill('https://dyn.example.test/item?id={{$guid}}&n={{$randomInt}}&t={{$timestamp}}');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    expect(seen).toHaveLength(1);
+    const url = new URL(seen[0]);
+    expect(url.searchParams.get('id')).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(url.searchParams.get('n')).toMatch(/^\d+$/);
+    expect(Number(url.searchParams.get('t'))).toBeGreaterThan(1_700_000_000);
+  });
+});
+});
+
+test.describe("missing-variables", () => {
+async function openMissingModal(page: Page, names: string | string[]) {
+  const list = ([] as string[]).concat(names);
+  const name = list[0];
+  await page.route('https://mvt.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
+  await createCollectionUi(page, 'MVT Col');
+  await addViaMenu(page, 'MVT Col', 'new-request', 'One');
+  await treeNode(page, 'One').click();
+  await page.getByTestId('request-url-input').fill(`https://mvt.example.test/${list.map((n) => `{{${n}}}`).join('/')}`);
+  await page.getByTestId('request-save-btn').click();
+  await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+  await openNodeMenu(page, 'MVT Col');
+  await page.getByTestId('action-menu-run-collection').click();
+  await page.getByTestId('collection-runner-run-btn').click();
+  const dialog = page.getByTestId('missing-variables-modal');
+  await expect(dialog).toContainText(name);
+  return dialog;
+}
+
+test('missing variable scope defaults to Personal', async ({ page }) => {
+  await registerUser(page, 'mvt1');
+  const dialog = await openMissingModal(page, 'seg');
+  await expect(dialog.getByLabel('Scope for seg')).toHaveValue('profile');
+});
+
+test('missing variable can be created in a chosen environment', async ({ page }) => {
+  const email = await registerUser(page, 'mvt2');
+  const wsId = await activeWorkspaceId(page);
+  const api = await apiAs(email);
+  for (const name of ['Alpha', 'Beta']) {
+    const res = await api.post(`/api/workspaces/${wsId}/environments`, { data: { name, variables: [] } });
+    expect(res.ok()).toBeTruthy();
+  }
+  await page.reload();
+  await expect(page.getByTestId('workspace-select')).toBeVisible();
+
+  const dialog = await openMissingModal(page, 'seg');
+  await dialog.getByLabel('Scope for seg').selectOption('environment');
+  await dialog.getByLabel('Environment for seg').selectOption({ label: 'Beta' });
+  await page.getByTestId('missing-var-value-seg').fill('v1');
+  await page.getByTestId('missing-variables-create').click();
+  await expect(dialog).toHaveCount(0);
+
+  const envs = await (await api.get(`/api/workspaces/${wsId}/environments`)).json();
+  const keys = (n: string) => envs.find((e: any) => e.name === n).variables.map((v: any) => v.key);
+  expect(keys('Beta')).toContain('seg');
+  expect(keys('Alpha')).not.toContain('seg');
+  await api.dispose();
+});
+
+test('missing variable can be created in the global environment', async ({ page }) => {
+  const email = await registerUser(page, 'mvt3');
+  const wsId = await activeWorkspaceId(page);
+  const dialog = await openMissingModal(page, 'seg');
+  await dialog.getByLabel('Scope for seg').selectOption('global');
+  await page.getByTestId('missing-var-value-seg').fill('g1');
+  await page.getByTestId('missing-variables-create').click();
+  await expect(dialog).toHaveCount(0);
+
+  const api = await apiAs(email);
+  const g = await (await api.get(`/api/workspaces/${wsId}/global-environment`)).json();
+  expect(g.variables.map((v: any) => v.key)).toContain('seg');
+  await api.dispose();
+});
+
+test('viewer: missing-variable modal offers Personal only', async ({ page, browser }) => {
+  const ownerEmail = await registerUser(page, 'mvowner');
+  const wsId = await activeWorkspaceId(page);
+  const owner = await apiAs(ownerEmail);
+  expect((await owner.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'MV Env', variables: [] } })).ok()).toBeTruthy();
+  const col = await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'MVV Col' } })).json();
+  const made = await owner.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'MVV Req', method: 'GET', url: 'https://mvv.example.test/{{viewerVar}}' } });
+  expect(made.ok()).toBeTruthy();
+
+  const viewerPage = await browser.newPage();
+  const viewerEmail = await registerUser(viewerPage, 'mvviewer');
+  expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+  await viewerPage.reload();
+  await expect(viewerPage.getByTestId('workspace-select')).toBeVisible();
+  await selectWorkspace(viewerPage, wsId);
+
+  await viewerPage.route('https://mvv.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
+  await viewerPage.getByTestId('node-MVV Col').click();
+  await viewerPage.getByTestId('node-MVV Req').click();
+  await viewerPage.getByTestId('request-send-btn').click();
+
+  const scope = viewerPage.getByLabel('Scope for viewerVar');
+  await expect(scope).toHaveValue('profile');
+  for (const s of ['environment', 'collection', 'global']) {
+    await expect(scope.locator(`option[value="${s}"]`)).toBeDisabled();
+  }
+  await expect(viewerPage.getByTestId('missing-variables-modal')).toContainText('view-only access');
+  await viewerPage.close();
+});
+
+test('editor: the missing-variable modal can still save into a shared environment', async ({ page, browser }) => {
+  const ownerEmail = await registerUser(page, 'mveowner');
+  const wsId = await activeWorkspaceId(page);
+  const owner = await apiAs(ownerEmail);
+  const env = await (await owner.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'MVE Env', variables: [] } })).json();
+  const col = await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'MVE Col' } })).json();
+  expect((await owner.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'MVE Req', method: 'GET', url: 'https://mve.example.test/{{edVar}}' } })).ok()).toBeTruthy();
+
+  const editorPage = await browser.newPage();
+  const editorEmail = await registerUser(editorPage, 'mveditor');
+  expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: editorEmail, role: 'editor' } })).ok()).toBeTruthy();
+  await editorPage.reload();
+  await selectWorkspace(editorPage, wsId);
+  await editorPage.route('https://mve.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
+  await editorPage.getByTestId('node-MVE Col').click();
+  await editorPage.getByTestId('node-MVE Req').click();
+  await editorPage.getByTestId('request-send-btn').click();
+  const dialog = editorPage.getByTestId('missing-variables-modal');
+  await expect(dialog).not.toContainText('view-only access');
+  await dialog.getByLabel('Scope for edVar').selectOption('environment');
+  await editorPage.getByTestId('missing-var-value-edVar').fill('e1');
+  await editorPage.getByTestId('missing-variables-create').click();
+  await expect(dialog).toHaveCount(0);
+  const envs = await (await owner.get(`/api/workspaces/${wsId}/environments`)).json();
+  expect(envs.find((e: any) => (e.id ?? e._id) === (env.id ?? env._id)).variables.map((v: any) => v.key)).toEqual(['edVar']);
+  await editorPage.close();
+  await owner.dispose();
+});
+
+test('viewer: a value entered in the missing-variable modal is saved to the profile on the server, sent, and not asked again', async ({ page, browser }) => {
+  const ownerEmail = await registerUser(page, 'mvpowner');
+  const wsId = await activeWorkspaceId(page);
+  const owner = await apiAs(ownerEmail);
+  const env = await (await owner.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'MVP Env', variables: [] } })).json();
+  const col = await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'MVP Col' } })).json();
+  expect((await owner.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'MVP Req', method: 'GET', url: 'https://mvp.example.test/{{viewerToken}}' } })).ok()).toBeTruthy();
+
+  const viewerPage = await browser.newPage();
+  const viewerEmail = await registerUser(viewerPage, 'mvpviewer');
+  const viewer = await apiAs(viewerEmail);
+  // An existing profile variable must survive the modal's save.
+  expect((await viewer.put('/api/user-profile-variables', { data: { variables: [{ key: 'keepMe', value: 'k1' }] } })).ok()).toBeTruthy();
+  expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+  await viewerPage.reload();
+  await selectWorkspace(viewerPage, wsId);
+
+  const sent: string[] = [];
+  await viewerPage.route('https://mvp.example.test/**', (route) => { sent.push(route.request().url()); return route.fulfill({ status: 200, body: 'ok' }); });
+  await viewerPage.getByTestId('node-MVP Col').click();
+  await viewerPage.getByTestId('node-MVP Req').click();
+  await viewerPage.getByTestId('request-send-btn').click();
+  const dialog = viewerPage.getByTestId('missing-variables-modal');
+  await expect(dialog.getByLabel('Scope for viewerToken')).toHaveValue('profile');
+  await viewerPage.getByTestId('missing-var-value-viewerToken').fill('tok123');
+  await viewerPage.getByTestId('missing-variables-create').click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => sent).toEqual(['https://mvp.example.test/tok123']);
+
+  const profile = await (await viewer.get('/api/user-profile-variables')).json();
+  expect(profile.variables.map((v: any) => [v.key, v.value])).toEqual([['keepMe', 'k1'], ['viewerToken', 'tok123']]);
+  const envs = await (await owner.get(`/api/workspaces/${wsId}/environments`)).json();
+  expect(envs.find((e: any) => (e.id ?? e._id) === (env.id ?? env._id)).variables).toEqual([]);
+
+  await viewerPage.getByTestId('request-send-btn').click();
+  await expect.poll(() => sent.length).toBe(2);
+  await expect(dialog).toHaveCount(0);
+
+  // A fresh session (another browser) has it from the server too.
+  const other = await browser.newPage();
+  await other.goto('/login');
+  await other.getByTestId('login-email').fill(viewerEmail);
+  await other.getByTestId('login-password').fill('password123');
+  await other.getByTestId('login-submit').click();
+  await other.getByTestId('tab-environments').click();
+  await other.getByTestId('env-profile-variables-btn').click();
+  const editor = other.getByTestId('profile-variables-editor');
+  await expect(editor.getByPlaceholder('New variable').nth(1)).toHaveValue('viewerToken');
+  await expect(editor.getByPlaceholder('Value').nth(1)).toHaveValue('tok123');
+  await other.close();
+  await viewerPage.close();
+  await owner.dispose();
+  await viewer.dispose();
+});
+
+test.describe('missing-variable modal UX', () => {
+  test('sending a request with an undefined {{variable}} asks about it, and Run Anyway is remembered', async ({ page }) => {
+    await registerUser(page, 'missingvar');
+    let hits = 0;
+    await page.route('https://mv.example.test/**', (route) => { hits++; return route.fulfill({ status: 200, body: 'ok' }); });
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('request-url-input').fill('https://mv.example.test/{{phoneNumber}}');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('missing-variables-modal')).toBeVisible();
+    await expect(page.getByTestId('missing-var-phoneNumber')).toBeVisible();
+    await page.getByRole('button', { name: 'Run Anyway' }).click();
+    await expect.poll(() => hits).toBe(1);
+    await page.getByTestId('request-send-btn').click();
+    await expect.poll(() => hits).toBe(2);
+    await expect(page.getByTestId('missing-variables-modal')).toHaveCount(0);
+  });
+});
+
+test('[I3.6] a URL with an unresolved {{variable}} is flagged in the console', async ({ page }) => {
+  await mockServer(page);
+  await scene(page, { url: 'https://mock.test/x/{{nope_undefined}}' });
+  await page.getByTestId('console-toggle-btn').click();
+  await page.getByTestId('request-send-btn').click();
+  await page.getByRole('button', { name: 'Run Anyway' }).click();
+  await expect(page.getByTestId('console-unresolved-var').first()).toBeVisible();
+});
+
+test('QA-Q5: a variable defined in an inactive environment offers to activate it and run', async ({ page }) => {
+  const email = await registerUser(page, 'mvt5');
+  const wsId = await activeWorkspaceId(page);
+  const api = await apiAs(email);
+  const env = await (await api.post(`/api/workspaces/${wsId}/environments`, {
+    data: { name: 'Staging', variables: [{ key: 'seg', initialValue: 'v', currentValue: 'v', type: 'default', enabled: true }] },
+  })).json();
+  await page.reload();
+  await expect(page.getByTestId('workspace-select')).toBeVisible();
+  await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', '');
+
+  const dialog = await openMissingModal(page, 'seg');
+  await expect(dialog.getByTestId('missing-var-activate-env')).toContainText('Use Staging and send');
+  await expect(dialog.getByTestId('missing-variables-create')).toHaveCount(0); // the create form is collapsed behind the recommendation
+  await dialog.getByTestId('missing-var-activate-env').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', env.id ?? env._id);
+  await api.dispose();
+});
+
+test('[UI-F05] one recommendation names the environment that defines ALL missing variables; one click activates it with no second dialog', async ({ page }) => {
+  const email = await registerUser(page, 'mvf5');
+  const wsId = await activeWorkspaceId(page);
+  const api = await apiAs(email);
+  const v = (key: string) => ({ key, initialValue: 'v', currentValue: 'v', type: 'default', enabled: true });
+  await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Local', variables: [v('baseUrl')] } });
+  const staging = await (await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Staging', variables: [v('baseUrl'), v('cursor')] } })).json();
+  await page.reload();
+  await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', '');
+
+  const dialog = await openMissingModal(page, ['baseUrl', 'cursor']);
+  await expect(dialog.getByTestId('missing-var-activate-env')).toHaveText(/Use Staging and send/);
+  await expect(dialog).toContainText('Staging defines both variables');
+  await expect(dialog).toContainText('Also possible: Local defines baseUrl only');
+  await dialog.getByText('Or create these variables yourself').click();
+  await expect(dialog.getByTestId('missing-variables-create')).toBeVisible();
+  await dialog.getByText('Or create these variables yourself').click();
+  await dialog.getByTestId('missing-var-activate-env').click();
+  await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', staging.id ?? staging._id);
+  await expect(page.getByTestId('missing-variables-modal')).toHaveCount(0);
+  await api.dispose();
+});
+
+test('[UI-P1-1] with no environment defining the variables there is no Details toggle; the form and Create & Run stay reachable', async ({ page }) => {
+  await registerUser(page, 'mvp11');
+  const dialog = await openMissingModal(page, ['nobodyDefinesThis']);
+  await expect(dialog.locator('summary')).toHaveCount(0);
+  await expect(dialog.locator('details')).toHaveCount(0);
+  await expect(dialog.getByTestId('missing-variables-create')).toBeVisible();
+});
 });
