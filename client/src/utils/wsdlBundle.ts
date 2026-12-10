@@ -56,21 +56,23 @@ const basenameOf = (s: string) => { const b = (s.split(/[?#]/)[0].split(/[\\/]/)
  * What an uploaded / pasted WSDL still needs: every relative reference, followed through the files the user added
  * (matched by file name). Absolute http(s) references are fetched at import time and are not listed.
  */
-export function planWsdlBundle(main: { content: string; url?: string }, extras: { name: string; content: string }[]): { rows: { location: string; extra?: string }[]; unused: string[] } {
+export function planWsdlBundle(main: { content: string; url?: string }, extras: { name: string; content: string }[]): { rows: { location: string; extra?: string }[]; unused: string[]; remote: string[] } {
   const rows: { location: string; extra?: string }[] = [];
+  const remote: string[] = [];
   const used = new Set<string>();
   const seenDocs = new Set<string>();
   const queue = [main.content];
   while (queue.length) {
     const content = queue.shift()!;
     for (const loc of listWsdlRefs(content)) {
-      if (isHttp(loc) || rows.some((r) => r.location === loc)) continue;
+      if (isHttp(loc)) { if (!isWellKnownSchemaUrl(loc) && !remote.includes(loc)) remote.push(loc); continue; }
+      if (rows.some((r) => r.location === loc)) continue;
       const extra = extras.find((e) => e.name.toLowerCase() === basenameOf(loc).toLowerCase());
       rows.push(extra ? { location: loc, extra: extra.name } : { location: loc });
       if (extra && !seenDocs.has(extra.name)) { seenDocs.add(extra.name); used.add(extra.name); queue.push(extra.content); }
     }
   }
-  return { rows, unused: extras.filter((e) => !used.has(e.name)).map((e) => e.name) };
+  return { rows, unused: extras.filter((e) => !used.has(e.name)).map((e) => e.name), remote };
 }
 
 async function defaultFetchText(url: string): Promise<string> {
@@ -96,17 +98,20 @@ export interface CollectInput {
   name?: string;
   extras?: { name: string; content: string }[];
   fetchText?: (url: string) => Promise<string>;
+  /** Pasted / uploaded document: fetch its absolute http(s) imports (the user agreed). Without it they are only listed in `remote`. */
+  allowRemote?: boolean;
 }
 
 /**
  * `failed`: imports that could not be fetched. The rest is still collected; a file the user adds with the same
  * name takes the place of one (it keeps the import's URL so the server resolves it).
  */
-export async function collectWsdlBundle(input: CollectInput): Promise<{ files: BundleFile[]; missing: string[]; failed: { location: string; reason: string }[] }> {
+export async function collectWsdlBundle(input: CollectInput): Promise<{ files: BundleFile[]; missing: string[]; failed: { location: string; reason: string }[]; remote: string[] }> {
   const fetchText = input.fetchText ?? defaultFetchText;
   const files: BundleFile[] = [];
   const missing: string[] = [];
   const failed: { location: string; reason: string }[] = [];
+  const remote: string[] = [];
   let bytes = 0;
   const add = (f: Omit<BundleFile, 'id'>): BundleFile => {
     if (files.length >= MAX_BUNDLE_FILES) throw new Error(`The WSDL imports more than ${MAX_BUNDLE_FILES} files`);
@@ -139,6 +144,8 @@ export async function collectWsdlBundle(input: CollectInput): Promise<{ files: B
       if (abs && isHttp(abs)) {
         abs = strip(abs);
         if (byUrl.has(abs) || isWellKnownSchemaUrl(abs)) continue;
+        // A document the user pasted or uploaded names its own hosts: no request goes out until the user allows it.
+        if (!input.url && !input.allowRemote) { if (!remote.includes(abs)) remote.push(abs); continue; }
         byUrl.add(abs);
         const name = basenameOf(new URL(abs).pathname) || `file${files.length}.xsd`;
         let content: string;
@@ -161,5 +168,5 @@ export async function collectWsdlBundle(input: CollectInput): Promise<{ files: B
       } else if (!missing.includes(loc)) missing.push(loc);
     }
   }
-  return { files, missing, failed };
+  return { files, missing, failed, remote };
 }

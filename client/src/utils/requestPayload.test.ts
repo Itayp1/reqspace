@@ -121,6 +121,21 @@ describe('WSDL bundle collection (pure parts)', () => {
     expect(out.files.map((f) => f.name)).toEqual(['service.wsdl', 'a.xsd', 'b.xsd']);
   });
 
+  // WSDL-m9: a pasted or uploaded WSDL made the app GET every absolute import it named, without asking.
+  it('a pasted / uploaded WSDL fetches absolute imports only when allowed; they are listed for the user (m9)', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const main = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" ${X}><wsdl:types><xs:schema><xs:import schemaLocation="http://10.0.0.5/admin.xsd"/><xs:import schemaLocation="http://www.w3.org/2001/xml.xsd"/></xs:schema></wsdl:types></wsdl:definitions>`;
+    expect(planWsdlBundle({ content: main }, []).remote).toEqual(['http://10.0.0.5/admin.xsd']);
+    const seen: string[] = [];
+    const fetchText = async (u: string) => { seen.push(u); return `<xs:schema ${X}/>`; };
+    const held = await collectWsdlBundle({ text: main, fetchText });
+    expect(seen).toEqual([]);
+    expect(held.remote).toEqual(['http://10.0.0.5/admin.xsd']);
+    const allowed = await collectWsdlBundle({ text: main, fetchText, allowRemote: true });
+    expect(seen).toEqual(['http://10.0.0.5/admin.xsd']);
+    expect(allowed.files.map((f) => f.url)).toEqual([undefined, 'http://10.0.0.5/admin.xsd']);
+  });
+
   // WSDL-M5: one unreachable import (often a W3C/OASIS schema from an intranet) failed the whole URL import.
   it('skips well-known schema URLs (the server has copies) and keeps going past a failed import, which an added file can replace', async () => {
     const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';

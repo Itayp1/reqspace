@@ -1029,6 +1029,21 @@ ${body}
       await expectToast(page, 'success', 'Imported “Deep”');
     });
 
+    // WSDL-m9: a pasted / uploaded WSDL made the app GET any absolute import (internal hosts too) without asking.
+    test('paste: absolute imports are listed and fetched only after the user allows it', async ({ page }) => {
+      const hits = await serve(page, DEEP_SITE);
+      await openWsdl(page, 'wsdl_deep_remote');
+      await page.getByTestId('import-wsdl-text').fill(dwsdl({ types: IMPORT_A('https://deep.example.test/svc/xsd/a.xsd?v=1') }));
+      await expect(page.getByTestId('import-wsdl-remote')).toContainText('https://deep.example.test/svc/xsd/a.xsd?v=1');
+      await page.getByTestId('import-submit').click();
+      await expect(page.getByTestId('import-error')).toContainText('other hosts');
+      expect(hits).toEqual([]);
+      await page.getByTestId('import-wsdl-allow-remote').check();
+      await page.getByTestId('import-submit').click();
+      await expectToast(page, 'success', 'Imported “Deep”');
+      expect(hits).toContain('https://deep.example.test/svc/xsd/a.xsd?v=1');
+    });
+
     test('paste: a pasted WSDL with a relative chain asks for the files and imports once they are added', async ({ page }) => {
       await openWsdl(page, 'wsdl_deep_paste');
       await page.getByTestId('import-wsdl-text').fill(dwsdl({ types: IMPORT_A('a.xsd') }));
