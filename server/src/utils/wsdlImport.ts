@@ -536,6 +536,12 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         const msg = inMsgEl ? messages.get(localOf(attr(inMsgEl, 'message'))) : undefined;
         let parts = msg ? kids(msg, NS.wsdl, 'part') : [];
         if (partsAttr) { const want = partsAttr.split(/\s+/); parts = parts.filter((p) => want.includes(attr(p, 'name'))); }
+        else if (bin) {
+          // Without parts=, the body is every part not bound to a soap:header of this same message.
+          const inHeader = [...kids(bin, NS.soap11, 'header'), ...kids(bin, NS.soap12, 'header')]
+            .filter((h) => messages.get(localOf(attr(h, 'message'))) === msg).map((h) => attr(h, 'part'));
+          parts = parts.filter((p) => !inHeader.includes(attr(p, 'name')));
+        }
         const key = `${portName}#${opName}`;
         const partInfo = parts.map((p) => ({
           el: p,

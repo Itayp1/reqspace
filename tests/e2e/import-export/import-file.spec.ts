@@ -1143,6 +1143,17 @@ ${body}
         expect(body.match(/<ns\d:Req\b/g)).toHaveLength(1);
         expect(await lint(rec.set, body.replace('?<!-- xs:string -->', 'x'))).toEqual([]);
       });
+
+      const AUTH_REQ = '<xs:schema targetNamespace="urn:t" elementFormDefault="qualified"><xs:element name="Auth"><xs:complexType><xs:sequence><xs:element name="token" type="xs:string"/></xs:sequence></xs:complexType></xs:element><xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/></xs:sequence></xs:complexType></xs:element></xs:schema>';
+      test('M1 a part bound by soap:header / soap12:header is not the body element (soap:body without parts=)', async () => {
+        for (const [h, extra] of [['soap:header', ''], ['soap12:header', ' xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/"']]) {
+          const w = docWsdl(AUTH_REQ, '<wsdl:part name="hdr" xmlns:t="urn:t" element="t:Auth"/><wsdl:part name="body" xmlns:t="urn:t" element="t:Req"/>')
+            .replace('<wsdl:input><soap:body', `<wsdl:input><${h}${extra} message="tns:In" part="hdr" use="literal"/><soap:body`);
+          const { reqs, set } = await imported(w);
+          expect(Object.values(set.operations)[0], h).toMatchObject({ inputElement: { ns: 'urn:t', local: 'Req' } });
+          expect(payloadOf(reqs[0].body.raw), h).toMatch(/^<ns\d:Req /);
+        }
+      });
     });
   });
 
