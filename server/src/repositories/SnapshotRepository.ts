@@ -39,7 +39,7 @@ export interface SnapshotRequestData {
 export interface SnapshotInput {
   name: string; description?: string; isSample?: boolean; includeSecrets?: boolean;
   request: SnapshotRequestData;
-  response: { status: number; statusText: string; headers: Record<string, string | string[]>; body: string; isBase64?: boolean; responseTime: number; size: number };
+  response: { status: number; statusText: string; headers: Record<string, string | string[]>; body: string; isBase64?: boolean; bodyTruncated?: boolean; responseTime: number; size: number };
 }
 
 export interface ISnapshotSummary {
@@ -91,7 +91,8 @@ export function sanitizeSnapshot(input: SnapshotInput) {
   };
   const binary = !!input.response.isBase64;
   let body: string | null = binary ? null : String(input.response.body ?? '');
-  let bodyTruncated = false;
+  // An imported example that was already cut stays marked as cut.
+  let bodyTruncated = !binary && !!input.response.bodyTruncated;
   if (body !== null && Buffer.byteLength(body) > MAX_SNAPSHOT_BODY_BYTES) {
     body = Buffer.from(body).subarray(0, MAX_SNAPSHOT_BODY_BYTES).toString('utf8').replace(/�$/, '');
     bodyTruncated = true;

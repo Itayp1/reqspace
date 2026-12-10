@@ -360,6 +360,51 @@ paths:
     expect(rec.request.headers).toEqual([expect.objectContaining({ key: 'X-From', value: 'example' })]);
   });
 
+  test('[PM-EXAMPLES] exported examples have the Postman v2.1 shape (url host/path, preview language, cookie, id) and a cut body stays marked cut', async () => {
+    const u = await newUser('pmex');
+    const col = await (await u.ctx.post(`/api/workspaces/${u.wsId}/collections`, { data: { name: 'PmEx' } })).json();
+    const r = await (await u.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'User', method: 'GET', url: '{{baseUrl}}/users/{{id}}?page=1', params: [{ key: 'page', value: '1', enabled: true }] } })).json();
+    const snap = (url: string, ct: string, body: string, name: string) => u.ctx.post(`/api/requests/${idOf(r)}/snapshots`, { data: {
+      name, request: { method: 'GET', url, params: [] },
+      response: { status: 200, statusText: 'OK', headers: { 'Content-Type': ct }, body, responseTime: 5, size: Buffer.byteLength(body) },
+    } });
+    expect((await snap('{{baseUrl}}/users/{{id}}?page=1', 'application/json; charset=utf-8', '{"a":1}', 'json')).status()).toBe(201);
+    expect((await snap('https://api.test:8443/a/{{id}}', 'text/xml', '<a/>', 'xml')).status()).toBe(201);
+    expect((await snap('https://api.test/p', 'text/plain', 'y'.repeat(600 * 1024), 'cut')).status()).toBe(201);
+    // The "header" auth type has no Postman name: it goes out as an API key in a header.
+    const hdrAuth = { type: 'header', header: { key: 'X-Api-Key', value: 'HDR-AUTH-SECRET' } };
+    const h = await (await u.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Hdr', method: 'GET', url: 'https://h.test/a', auth: hdrAuth } })).json();
+    expect((await u.ctx.post(`/api/requests/${idOf(h)}/snapshots`, { data: { name: 'hdr', request: { method: 'GET', url: 'https://h.test/a', auth: hdrAuth },
+      response: { status: 204, statusText: 'No Content', headers: {}, body: '', responseTime: 1, size: 0 } } })).status()).toBe(201);
+
+    const exported = await (await u.ctx.get(`/api/collections/${idOf(col)}/export`)).json();
+    // Valid against Postman's official Collection v2.1.0 schema (draft-07), vendored from schema.postman.com.
+    const Ajv = require(path.join(__dirname, '../../../client/node_modules/ajv'));
+    const ajv = new Ajv({ strict: false, allErrors: true });
+    const validate = ajv.compile(JSON.parse(fs.readFileSync(path.join(__dirname, '../fixtures/postman-collection-v2.1.0.schema.json'), 'utf8')));
+    expect(validate(exported) ? [] : validate.errors.map((e: any) => `${e.instancePath} ${e.message}`)).toEqual([]);
+    const hdrItem = exported.item.find((i: any) => i.name === 'Hdr');
+    for (const a of [hdrItem.request.auth, hdrItem.response[0].originalRequest.auth]) {
+      expect(a.type).toBe('apikey');
+      expect(Object.fromEntries(a.apikey.map((p: any) => [p.key, p.value]))).toEqual({ key: 'X-Api-Key', value: 'STRIPPED', in: 'header' });
+    }
+    // Postman (and newman / postman-collection) build the URL from host/path/query, not from raw.
+    expect(exported.item.find((i: any) => i.name === 'User').request.url).toMatchObject({ raw: '{{baseUrl}}/users/{{id}}?page=1', host: ['{{baseUrl}}'], path: ['users', '{{id}}'] });
+    const byName = Object.fromEntries(exported.item.find((i: any) => i.name === 'User').response.map((e: any) => [e.name, e]));
+    expect(byName.json).toMatchObject({ _postman_previewlanguage: 'json', cookie: [], id: expect.any(String) });
+    expect(byName.json.originalRequest.url).toMatchObject({ host: ['{{baseUrl}}'], path: ['users', '{{id}}'] });
+    expect(byName.xml._postman_previewlanguage).toBe('xml');
+    expect(byName.xml.originalRequest.url).toMatchObject({ protocol: 'https', host: ['api', 'test'], port: '8443', path: ['a', '{{id}}'] });
+    expect(byName.cut._postman_previewlanguage).toBe('text');
+
+    // A reqSpace export imported back keeps the cut body marked as cut, with its real size.
+    const imp = await u.ctx.post('/api/collections/import', { data: { workspaceId: u.wsId, collection: exported } });
+    expect(imp.ok(), await imp.text()).toBeTruthy();
+    const newReq = (await (await u.ctx.get(`/api/collections/${(await imp.json()).collectionId}/requests`)).json()).find((x: any) => x.name === 'User');
+    const cut = (await (await u.ctx.get(`/api/workspaces/${u.wsId}/snapshots`)).json()).find((s: any) => s.requestId === idOf(newReq) && s.name === 'cut');
+    expect(cut).toMatchObject({ bodyTruncated: true, responseSize: 600 * 1024 });
+  });
+
   test('[L1.10] import dialog accepts multiple files', async ({ page }) => {
     const u = await newUser('l110');
     await loginUi(page, u.email);

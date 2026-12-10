@@ -31,7 +31,7 @@ export interface ParsedRequest {
 export interface ParsedExample {
   name: string; description?: string; isSample?: boolean;
   request: { method: string; url: string; params: KV[]; headers: KV[]; auth: AuthShape; body: any };
-  response: { status: number; statusText: string; headers: Record<string, string | string[]>; body: string; isBase64?: boolean; responseTime: number; size: number };
+  response: { status: number; statusText: string; headers: Record<string, string | string[]>; body: string; isBase64?: boolean; bodyTruncated?: boolean; responseTime: number; size: number };
 }
 
 export interface ParsedFolder {
@@ -213,7 +213,7 @@ function parseBody(raw: any): any {
   }
 }
 
-/** Postman examples -> saved responses. reqSpace exports add `_reqspace` (description, sample, binary); the body cap is the repository's. */
+/** Postman examples -> saved responses. reqSpace exports add `_reqspace` (description, sample, binary, truncated); the body cap is the repository's. */
 function parseExamples(list: unknown): ParsedExample[] {
   if (!Array.isArray(list)) return [];
   return list.filter((e: any) => e && typeof e === 'object').slice(0, MAX_EXAMPLES_PER_REQUEST).map((e: any) => {
@@ -233,7 +233,7 @@ function parseExamples(list: unknown): ParsedExample[] {
       request: { method: clip((str(o.method) || 'GET').toUpperCase(), 20), url, params, headers: headerList(o.header), auth: parseAuth(o.auth, 'none'), body: parseBody(o.body) },
       response: {
         status: Math.min(999, Math.max(0, Math.trunc(Number(e.code) || 0))), statusText: clip(str(e.status), 200), headers, body,
-        isBase64: !!meta.binary, responseTime: Math.max(0, Number(e.responseTime) || 0), size: Math.max(0, Number(meta.size) || Buffer.byteLength(body)),
+        isBase64: !!meta.binary, bodyTruncated: !!meta.truncated, responseTime: Math.max(0, Number(e.responseTime) || 0), size: Math.max(0, Number(meta.size) || Buffer.byteLength(body)),
       },
     };
   });
@@ -324,7 +324,9 @@ export function exportAuth(auth: AuthShape | undefined, includeSecrets: boolean)
     case 'apikey': return { type: 'apikey', apikey: kvOut({ key: auth.apikey?.key, value: secret(auth.apikey?.value), in: auth.apikey?.in || 'header' }) };
     case 'oauth2': return { type: 'oauth2', oauth2: kvOut({ accessToken: secret(auth.oauth2?.token), clientId: auth.oauth2?.clientId, clientSecret: secret(auth.oauth2?.clientSecret), authUrl: auth.oauth2?.authUrl, accessTokenUrl: auth.oauth2?.accessTokenUrl, scope: auth.oauth2?.scope }) };
     case 'ntlm': return { type: 'ntlm', ntlm: kvOut({ username: auth.ntlm?.username, password: secret(auth.ntlm?.password), domain: auth.ntlm?.domain, workstation: auth.ntlm?.workstation }) };
-    default: return { type: auth.type };
+    // Postman has no "header" auth type (its schema refuses unknown types): the same header as an API key.
+    case 'header': return { type: 'apikey', apikey: kvOut({ key: auth.header?.key, value: secret(auth.header?.value), in: 'header' }) };
+    default: return { type: 'noauth' };
   }
 }
 
@@ -362,15 +364,19 @@ function bodyOut(body: any) {
   }
 }
 
+/** Split like Postman does: Postman, newman and postman-collection build the URL from host/path/query, not raw, so {{baseUrl}}/x needs them too (and {{vars}} stay unencoded). */
 function urlOut(url: string, params: any[] | undefined) {
   const out: any = { raw: url || '' };
-  try {
-    const parsed = new URL(url);
-    out.protocol = parsed.protocol.replace(':', '');
-    out.host = parsed.hostname.split('.');
-    if (parsed.port) out.port = parsed.port;
-    out.path = parsed.pathname.split('/').filter(Boolean);
-  } catch { /* {{baseUrl}}/path and friends: raw only */ }
+  const m = /^(?:([^:/?#{}]+):\/\/)?([^/?#]*)([^?#]*)(?:\?[^#]*)?(?:#(.*))?$/.exec(url || '');
+  if (m && m[2]) {
+    if (m[1]) out.protocol = m[1];
+    const host = m[2].replace(/^.*@/, '');
+    const port = /:(\d+|\{\{[^}]+\}\})$/.exec(host);
+    out.host = (port ? host.slice(0, port.index) : host).split(/\.(?![^{]*\}\})/);
+    if (port) out.port = port[1];
+    if (m[3]) out.path = m[3].replace(/^\//, '').split('/');
+    if (m[4]) out.hash = m[4];
+  }
   const query = kvItemsOut(params);
   if (query.length) out.query = query;
   return out;
@@ -386,11 +392,19 @@ function exampleOut(s: any, includeSecrets: boolean) {
   if (body) originalRequest.body = body;
   const header: any[] = [];
   for (const [key, v] of Object.entries(s.response?.headers ?? {})) for (const value of Array.isArray(v) ? v : [v]) header.push({ key, value: String(value) });
-  const out: any = { name: s.name, originalRequest, status: s.response?.statusText ?? '', code: s.response?.status ?? 0, header, body: s.response?.body ?? '', responseTime: s.response?.responseTime ?? 0 };
+  const ct = String(header.find(h => h.key.toLowerCase() === 'content-type')?.value ?? '').toLowerCase();
+  const out: any = {
+    ...(s._id ? { id: String(s._id) } : {}),
+    name: s.name, originalRequest, status: s.response?.statusText ?? '', code: s.response?.status ?? 0,
+    // Postman picks the example's pretty-print mode from this.
+    _postman_previewlanguage: ['json', 'xml', 'html', 'javascript'].find(l => ct.includes(l)) ?? 'text',
+    header, cookie: [], body: s.response?.body ?? '', responseTime: s.response?.responseTime ?? 0,
+  };
   const meta: any = {};
   if (s.description) meta.description = s.description;
   if (s.isSample) meta.isSample = true;
   if (s.response?.binary) { meta.binary = true; meta.size = s.response.size; }
+  if (s.response?.bodyTruncated) { meta.truncated = true; meta.size = s.response.size; }
   if (Object.keys(meta).length) out._reqspace = meta;
   return out;
 }
