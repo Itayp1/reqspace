@@ -354,7 +354,7 @@ export function UrlBar() {
       // pm.request changes made by the pre-request script (F1.2)
       const mods = diffRequestMods(origRequest, preResult?.requestMods);
       const urlTemplate = mods.url ?? activeRequest.url;
-      let resolvedUrl = resolveAllVariables(urlTemplate, colId, undefined, localVariables);
+      let resolvedUrl = resolveAllVariables(urlTemplate, colId, undefined, localVariables, { url: true });
       // Saved params the URL does not carry (no "?") would otherwise never be sent.
       if (!urlTemplate.includes('?')) {
         resolvedUrl = buildUrlWithParams(resolvedUrl, (activeRequest.params || []).map((p) => ({

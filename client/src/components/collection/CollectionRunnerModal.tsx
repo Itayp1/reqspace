@@ -258,7 +258,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           }
           const reqMethod = mods.method || req.method || 'GET';
 
-          const resolvedUrl = resolveAllVariables(mods.url ?? (req.url || ''), collectionId, iterationData, localVariables);
+          const resolvedUrl = resolveAllVariables(mods.url ?? (req.url || ''), collectionId, iterationData, localVariables, { url: true });
           const reqHeaders = req.headers?.reduce((acc: any, h: any) => {
             if (h.key && h.enabled) acc[h.key] = resolveAllVariables(h.value, collectionId, iterationData, localVariables);
             return acc;

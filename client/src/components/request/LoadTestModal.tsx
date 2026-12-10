@@ -56,7 +56,7 @@ async function buildIterationRequest(req: ActiveRequest) {
   }
 
   const auth = resolveInheritedAuth(req.auth, folderChainClosestFirst(req.folderId, allFolders), collection);
-  const applied = applyRequestAuth({ auth, headers, url: resolve(req.url), resolve });
+  const applied = applyRequestAuth({ auth, headers, url: resolveAllVariables(req.url, colId, undefined, undefined, { url: true }), resolve });
   headers = applied.headers;
   const url = applied.url;
 

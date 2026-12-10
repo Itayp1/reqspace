@@ -146,6 +146,8 @@ export interface ResolveOptions {
   keep?: (name: string) => boolean;
   /** Replaces the default warning (browser console + app Console) for cycles and too-deep nesting. */
   onWarn?: (message: string) => void;
+  /** The text is a URL: `:name` segments of its path are variables too. */
+  url?: boolean;
 }
 
 export function resolveAllVariables(text: string, collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>, opts: ResolveOptions = {}): string {
@@ -155,13 +157,10 @@ export function resolveAllVariables(text: string, collectionId?: string, iterati
   const expand = (s: string) => expandVariables(s, (n) => envVars.get(n), { keep: opts.keep, onWarn: opts.onWarn ?? warnVariable });
   let result = expand(text);
 
-  // Support ReqSpace-style path variables like :id in URLs
-  result = result.replace(/(^|[^a-zA-Z0-9_]):([a-zA-Z0-9_]+)/g, (match, prefix, varName) => {
-    if (envVars.has(varName)) {
-      return prefix + expand(envVars.get(varName)!);
-    }
-    return match;
-  });
+  if (!opts.url) return result;
 
-  return result;
+  // ReqSpace-style path variables like /:id, in the path only (not the host:port, query or fragment).
+  const [, origin, path, rest] = /^((?:[a-z][a-z0-9+.-]*:\/\/)?[^/?#]*)([^?#]*)([\s\S]*)$/i.exec(result)!;
+  return origin + path.replace(/(^|[^a-zA-Z0-9_]):([a-zA-Z0-9_]+)/g, (match, prefix, varName) =>
+    envVars.has(varName) ? prefix + expand(envVars.get(varName)!) : match) + rest;
 }

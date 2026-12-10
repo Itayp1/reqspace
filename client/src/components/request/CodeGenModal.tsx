@@ -41,7 +41,7 @@ function generateCode(language: Language, req: ReturnType<typeof useRequestStore
   const applied = applyRequestAuth({
     auth: resolveInheritedAuth(req.auth, folderChainClosestFirst(req.folderId, allFolders), collection),
     headers: baseHeaders,
-    url: resolve(req.url || ''),
+    url: resolveAllVariables(req.url || '', collectionId, undefined, undefined, { url: true }),
     resolve,
   });
 

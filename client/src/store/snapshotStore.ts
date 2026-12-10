@@ -64,11 +64,11 @@ useAuthStore.subscribe((st) => {
 });
 
 /** `{{vars}}` resolved, except secret ones (they stay written as `{{name}}`). */
-export function resolveNonSecret(text: string, collectionId?: string): string {
+export function resolveNonSecret(text: string, collectionId?: string, url = false): string {
   const col = collectionId ? (useCollectionStore.getState().collections.find((c) => c._id === collectionId) as any) : null;
   const colSecret = new Set<string>((col?.variables ?? []).filter((v: any) => v.type === 'secret' || v.isSecret).map((v: any) => v.key));
   // keep applies at every nesting level, so a secret inside another variable's value stays {{name}} too.
-  return resolveAllVariables(text || '', collectionId, undefined, undefined, { keep: (n) => colSecret.has(n) || !!resolveWithSource(n, collectionId)[0]?.secret });
+  return resolveAllVariables(text || '', collectionId, undefined, undefined, { url, keep: (n) => colSecret.has(n) || !!resolveWithSource(n, collectionId)[0]?.secret });
 }
 
 const byteLength = (s: string) => new Blob([s]).size;
@@ -119,7 +119,7 @@ export async function saveSnapshot(req: ActiveRequest, res: ResponseData, opts: 
   for (const [k, v] of Object.entries(res.headers || {})) headers[k] = Array.isArray(v) ? v.map(String) : String(v);
   const created = await api.post(`/requests/${req._id}/snapshots`, {
     name: opts.name, ...(opts.description ? { description: opts.description } : {}), includeSecrets: opts.includeSecrets, isSample: !!opts.isSample,
-    request: { method: p.method, url: p.url, resolvedUrl: resolveNonSecret(p.url, req.collectionId), params: p.params, headers: p.headers, auth: p.auth, body: p.body },
+    request: { method: p.method, url: p.url, resolvedUrl: resolveNonSecret(p.url, req.collectionId, true), params: p.params, headers: p.headers, auth: p.auth, body: p.body },
     response: { status: res.status, statusText: res.statusText || '', headers, body, isBase64: !!res.isBase64, responseTime: Math.max(0, res.responseTime || 0), size: Math.max(0, res.size || 0) },
   });
   useSnapshotStore.getState().upsert(created.data);

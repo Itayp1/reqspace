@@ -917,3 +917,17 @@ test('[UI-P1-1] with no environment defining the variables there is no Details t
   await expect(dialog.getByTestId('missing-variables-create')).toBeVisible();
 });
 });
+
+test('[BUG-7] :name is a path variable in the URL path only, never in headers, query or body', async ({ page }) => {
+  const seen = await mockServer(page);
+  await scene(page, {
+    method: 'POST', url: 'https://mock.test/users/:id?q=a:id',
+    headers: [{ key: 'X-Tag', value: 'urn :id', enabled: true }],
+    body: { mode: 'raw', rawLanguage: 'json', raw: '{"a": :id, "t": "x :id"}' },
+  }, [envVar('id', '42')]);
+  await page.getByTestId('request-send-btn').click();
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].url).toBe('https://mock.test/users/42?q=a:id');
+  expect(seen[0].headers['x-tag']).toBe('urn :id');
+  expect(seen[0].body).toBe('{"a": :id, "t": "x :id"}');
+});
