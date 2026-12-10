@@ -250,6 +250,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
     await loadWorkspace(activeWorkspace._id);
     if (res.data?.collectionId) openCollection(res.data.collectionId);
     useToastStore.getState().addToast('success', `Imported ${res.data?.requests ?? 0} request(s) in ${res.data?.folders ?? 0} folder(s)`);
+    // A WSDL document of the file that could not be imported (its requests lose the link).
+    if (res.data?.warnings?.length) useToastStore.getState().addToast('warning', res.data.warnings.join('\n'));
   };
 
   const importReqSpaceEnvironment = async (json: any) => {

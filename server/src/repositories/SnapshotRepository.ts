@@ -97,7 +97,30 @@ function record(row: SqlRequestSnapshot, names: Map<string, string>): ISnapshotR
 
 const SUMMARY_ATTRS = ['id', 'requestId', 'collectionId', 'workspaceId', 'name', 'description', 'responseStatus', 'responseStatusText', 'isSample', 'secretsIncluded', 'bodyTruncated', 'binary', 'responseTime', 'responseSize', 'createdBy', 'createdAt', 'updatedAt'];
 
+type SnapshotOwner = { requestId: string; collectionId: string; workspaceId: string; createdBy: string };
+function toRow(where: SnapshotOwner, input: SnapshotInput) {
+  const s = sanitizeSnapshot(input);
+  const row = {
+    id: uuidv4(), ...where,
+    name: String(input.name).trim().slice(0, 120) || 'Snapshot', description: input.description?.trim() || null,
+    request: JSON.stringify(s.request),
+    responseStatus: Math.trunc(Number(input.response.status) || 0), responseStatusText: String(input.response.statusText ?? '').slice(0, 200),
+    responseHeaders: JSON.stringify(s.responseHeaders), responseBody: s.responseBody,
+    responseTime: Math.max(0, Math.round(Number(input.response.responseTime) || 0)), responseSize: Math.max(0, Math.round(Number(input.response.size) || 0)),
+    bodyTruncated: s.bodyTruncated, binary: s.binary, isSample: !!input.isSample, secretsIncluded: s.secretsIncluded,
+  };
+  return { s, row };
+}
+
 export const SnapshotRepository = {
+  /** Collection file import (no attached files there). createdAt keeps the file's order. */
+  async bulkCreate(items: { where: SnapshotOwner; input: SnapshotInput }[], transaction: Transaction): Promise<void> {
+    const now = Date.now();
+    for (let i = 0; i < items.length; i += 500) {
+      await SqlRequestSnapshot.bulkCreate(items.slice(i, i + 500).map((x, n) => ({ ...toRow(x.where, x.input).row, createdAt: new Date(now + i + n) })), { transaction });
+    }
+  },
+
   async listByWorkspace(workspaceId: string): Promise<ISnapshotSummary[]> {
     const rows = await SqlRequestSnapshot.findAll({ where: { workspaceId }, attributes: SUMMARY_ATTRS, order: [['createdAt', 'DESC']], raw: true }) as any[];
     const names = await authorNames(rows.map((r) => r.createdBy));
@@ -121,18 +144,9 @@ export const SnapshotRepository = {
     return SqlRequestSnapshot.count({ where: { requestId } });
   },
 
-  async create(where: { requestId: string; collectionId: string; workspaceId: string; createdBy: string }, input: SnapshotInput, opts: { createdAt?: Date; transaction?: Transaction } = {}): Promise<ISnapshotRecord> {
-    const s = sanitizeSnapshot(input);
-    const row = await SqlRequestSnapshot.create({
-      id: uuidv4(), ...where,
-      name: String(input.name).trim().slice(0, 120) || 'Snapshot', description: input.description?.trim() || null,
-      request: JSON.stringify(s.request),
-      responseStatus: Math.trunc(Number(input.response.status) || 0), responseStatusText: String(input.response.statusText ?? '').slice(0, 200),
-      responseHeaders: JSON.stringify(s.responseHeaders), responseBody: s.responseBody,
-      responseTime: Math.max(0, Math.round(Number(input.response.responseTime) || 0)), responseSize: Math.max(0, Math.round(Number(input.response.size) || 0)),
-      bodyTruncated: s.bodyTruncated, binary: s.binary, isSample: !!input.isSample, secretsIncluded: s.secretsIncluded,
-      ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
-    }, { transaction: opts.transaction });
+  async create(where: SnapshotOwner, input: SnapshotInput, opts: { createdAt?: Date; transaction?: Transaction } = {}): Promise<ISnapshotRecord> {
+    const { s, row: values } = toRow(where, input);
+    const row = await SqlRequestSnapshot.create({ ...values, ...(opts.createdAt ? { createdAt: opts.createdAt } : {}) }, { transaction: opts.transaction });
     // A saved response keeps its attached files alive; a hash this workspace does not hold is not kept.
     if (bodyHashes(s.request.body).length) {
       const have = await FileRepository.existing(where.workspaceId, bodyHashes(s.request.body), opts.transaction);

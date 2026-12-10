@@ -28,6 +28,16 @@ export const importWsdlSchema = z.object({
   files: z.array(wsdlBundleFileSchema).min(1).max(50).optional(),
 }).strict();
 
+/** One entry of a collection file's `_reqspace.schemas`. Unknown fields (an `id`) are dropped, never used. */
+export const collectionFileSchemaSchema = z.object({
+  key: z.string().min(1).max(64),
+  kind: z.literal('wsdl'),
+  name: z.string().min(1).max(255),
+  sourceUrl: z.string().max(4000).nullish(),
+  sourceKind: z.enum(['url', 'file', 'paste']).nullish(),
+  files: z.array(wsdlBundleFileSchema).min(1).max(50),
+});
+
 export const importCollectionSchema = z.object({
   workspaceId: z.string(),
   collection: z.any()

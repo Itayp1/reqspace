@@ -25,6 +25,7 @@ import adminRouter from './routes/admin';
 import usersRouter from './routes/users';
 import shareRouter from './routes/share';
 import importExportRouter from './routes/importExport';
+import { hasNul } from './middleware/validate';
 import userProfileVariablesRouter from './routes/userProfileVariables';
 import forksRouter from './routes/forks';
 import filesRouter from './routes/files';
@@ -291,7 +292,9 @@ app.use(compression());
 const MAX_BODY_SIZE = process.env.MAX_BODY_SIZE || '5mb';
 const jsonBody = express.json({ limit: MAX_BODY_SIZE });
 // A workspace import is a whole export file: that route streams it to disk itself, after the admin check.
-app.use((req, res, next) => (/^\/api\/admin\/import\//i.test(req.path) ? next() : jsonBody(req, res, next)));
+// A collection file may embed WSDL documents: that route parses it itself, after authentication, with a higher limit.
+const ownBody = (req: express.Request) => /^\/api\/admin\/import\//i.test(req.path) || (req.method === 'POST' && /^\/api\/collections\/import\/?$/i.test(req.path));
+app.use((req, res, next) => (ownBody(req) ? next() : jsonBody(req, res, next)));
 app.use(express.urlencoded({ extended: true, limit: MAX_BODY_SIZE }));
 // JWT_SECRET is needed to sign any login: until it exists the API answers 503 (except the setup helpers).
 checkEnvSecrets();
@@ -328,13 +331,6 @@ app.use('/api', (req, res, next) => {
 
 // Same for NUL characters inside JSON string values (ids, names, ...): embedded in a
 // query they break the SQL (500). No legitimate payload contains one.
-function hasNul(v: any, depth = 0): boolean {
-  if (typeof v === 'string') return v.includes(String.fromCharCode(0));
-  if (Buffer.isBuffer(v)) return false; // a raw upload: scanning its bytes one by one is slow and never JSON
-  if (!v || typeof v !== 'object' || depth > 20) return false;
-  for (const k of Object.keys(v)) { if (k.includes(String.fromCharCode(0)) || hasNul(v[k], depth + 1)) return true; }
-  return false;
-}
 app.use('/api', (req, res, next) => {
   // A binary response's text legitimately contains NUL; keep the history entry instead of refusing it
   // (Postgres cannot store NUL in text either).

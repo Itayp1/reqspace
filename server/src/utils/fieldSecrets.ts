@@ -53,7 +53,8 @@ export function maskSecretText(text: string, mask = SNAPSHOT_MASK): string {
 export const stripUserinfo = (url: string): string => String(url ?? '').replace(/^([a-z][\w+.-]*:\/\/)[^/?#@]*@/i, '$1');
 
 const decodeSafe = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
-const maskQuery = (url: string, mask: string): string => url.replace(/([?&])([^=&#"'<>\s]+)=([^&#"'<>\s]*)/g, (m, sep, k, v) => (SECRET_FIELD.test(decodeSafe(k)) && v && !isVar(v) ? `${sep}${k}=${mask}` : m));
+// `&amp;` and the stop at a backslash are for documents: XML text, and a `\"` of the JSON that stores it.
+const maskQuery = (url: string, mask: string): string => url.replace(/([?&](?:amp;)?)([^=&#"'<>\s\\]+)=([^&#"'<>\s\\]*)/g, (m, sep, k, v) => (SECRET_FIELD.test(decodeSafe(k)) && v && !isVar(v) ? `${sep}${k}=${mask}` : m));
 const maskUrl = (url: string, mask: string) => maskQuery(stripUserinfo(url), mask);
 /** URLs written inside a document (a WSDL and its imports): the same two rules. */
 const maskUrlsInText = (text: string) => maskQuery(text.replace(/([a-z][\w+.-]*:\/\/)[^/?#@\s"'<>\\]+@/gi, '$1'), '');
