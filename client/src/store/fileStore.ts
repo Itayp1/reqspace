@@ -44,6 +44,12 @@ export const useFileStore = create<FileState>((set) => ({
 const patch = (id: string, p: Partial<LocalFile>) =>
   useFileStore.setState((s) => (s.local[id] ? { local: { ...s.local, [id]: { ...s.local[id], ...p } } } : s));
 
+// Uploads the server has not confirmed, kept across reloads: the persisted tab still has their sha256.
+const PENDING_KEY = 'reqspace-pending-uploads';
+const pending = (): string[] => { try { return JSON.parse(localStorage.getItem(PENDING_KEY) || '[]'); } catch { return []; } };
+const setPending = (key: string, on: boolean) =>
+  localStorage.setItem(PENDING_KEY, JSON.stringify([...pending().filter((k) => k !== key), ...(on ? [key] : [])]));
+
 const uploads = new Set<Promise<void>>();
 /** Save waits for these, so the saved request never points at a file the server does not have yet. */
 export const waitForUploads = () => Promise.all([...uploads]);
@@ -53,10 +59,13 @@ function upload(id: string): Promise<void> {
   const ws = workspaceId();
   if (!entry?.sha256 || !ws) return Promise.resolve();
   patch(id, { state: 'uploading', progress: 0 });
+  const key = `${ws}/${entry.sha256}`;
+  setPending(key, true);
   const run = api.put(`/workspaces/${ws}/files/${entry.sha256}`, entry.file, {
     headers: { 'Content-Type': 'application/octet-stream', 'X-File-Type': entry.file.type || 'application/octet-stream' },
     onUploadProgress: (e) => patch(id, { progress: Math.min(99, Math.round((e.loaded / (e.total || entry.file.size || 1)) * 100)) }),
   }).then((res) => {
+    setPending(key, false);
     patch(id, { state: 'saved', progress: 100 });
     useFileStore.setState((s) => ({ limits: { ...s.limits, usedBytes: res.data?.usedBytes ?? s.limits.usedBytes } }));
   }).catch((err) => {
@@ -87,7 +96,9 @@ export async function attachFile(file: File, savedElsewhere: number): Promise<Fi
 /** The saved copy's hash, unless the server refused this file or never got it. */
 export function savedHash(ref: FileRef): string | undefined {
   const entry = ref.fileId ? useFileStore.getState().local[ref.fileId] : undefined;
-  return entry && (entry.state === 'quota' || entry.state === 'failed') ? undefined : ref.sha256;
+  if (entry) return entry.state === 'quota' || entry.state === 'failed' ? undefined : ref.sha256;
+  // Picked in this tab before a reload (only such refs have a fileId) and never confirmed.
+  return ref.fileId && pending().includes(`${workspaceId()}/${ref.sha256}`) ? undefined : ref.sha256;
 }
 
 const downloaded = new Map<string, Blob>();
@@ -97,15 +108,16 @@ export async function fileBytes(ref: FileRef): Promise<Blob | null> {
   const entry = ref.fileId ? useFileStore.getState().local[ref.fileId] : undefined;
   if (entry) return entry.file;
   const ws = workspaceId();
-  if (!ref.sha256 || !ws) return null;
-  const key = `${ws}/${ref.sha256}`;
+  const hash = savedHash(ref);
+  if (!hash || !ws) return null;
+  const key = `${ws}/${hash}`;
   let blob = downloaded.get(key);
   if (!blob) {
-    const data = (await api.get(`/workspaces/${ws}/files/${ref.sha256}`, { responseType: 'blob' })).data as Blob;
+    const data = (await api.get(`/workspaces/${ws}/files/${hash}`, { responseType: 'blob' })).data as Blob;
     blob = data.slice(0, data.size, ref.contentType || 'application/octet-stream');
     downloaded.set(key, blob);
   }
   return blob;
 }
 
-export const hasFile = (ref: FileRef) => !!(ref.sha256 || (ref.fileId && useFileStore.getState().local[ref.fileId]));
+export const hasFile = (ref: FileRef) => !!(savedHash(ref) || (ref.fileId && useFileStore.getState().local[ref.fileId]));

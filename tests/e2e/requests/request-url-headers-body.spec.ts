@@ -262,6 +262,21 @@ test.describe('URL, headers and body of a sent request', () => {
     expect(hitsOn('/formbig')).toHaveLength(1);
   });
 
+  test('[FILE-RELOAD] a reload during the upload leaves the file marked not saved, and the request still saves', async ({ page }) => {
+    await fileRow(page, '/formreload');
+    // The upload never reaches the server: the tab is reloaded while it is still in flight.
+    await page.route('**/files/*', (route) => { if (route.request().method() !== 'PUT') return route.continue(); });
+    await page.locator('input[type=file]').first().setInputFiles({ name: 'late.txt', mimeType: 'text/plain', buffer: Buffer.from('never-uploaded') });
+    await expect(page.getByTestId('kv-file-state-0')).toContainText('Saving');
+    await page.waitForFunction(() => Object.values(localStorage).some((v) => v.includes('late.txt'))); // the tab is persisted
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.reload();
+    await page.getByTestId('req-tab-body').click();
+    await expect(page.getByTestId('kv-file-missing-0')).toContainText('This file was not saved. Choose it again to send it.');
+    await saveAndReopen(page, 'ReloadFileReq');
+    await expect(page.getByTestId('kv-file-missing-0')).toBeVisible();
+  });
+
   test('[FILE-ATTACH] binary body: the file is the whole body, Content-Type from the file unless set in Headers', async ({ page }) => {
     await fileRow(page, '/binary');
     await page.getByTestId('body-mode-binary').click();

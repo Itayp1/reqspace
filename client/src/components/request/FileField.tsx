@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { Download, File as FileIcon, MoreVertical, RefreshCw, X } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
-import { useFileStore, attachFile, retryUpload, fileBytes, type FileRef, type SaveState } from '../../store/fileStore';
+import { useFileStore, attachFile, retryUpload, fileBytes, type FileRef, type SaveState, savedHash } from '../../store/fileStore';
 import type { BinaryFile, RequestBody } from '../../store/requestStore';
 import { useToastStore } from '../../store/toastStore';
 
@@ -15,7 +15,7 @@ export function useCanEditFiles() {
 
 type ViewState = SaveState | 'missing';
 const viewState = (ref: FileRef, local: ReturnType<typeof useFileStore.getState>['local']): ViewState =>
-  (ref.fileId && local[ref.fileId]?.state) || (ref.sha256 ? 'saved' : 'missing');
+  (ref.fileId && local[ref.fileId]?.state) || (savedHash(ref) ? 'saved' : 'missing');
 
 /** How many of the body's files are (being) saved, not counting `except`. */
 export function savedFileCount(body: RequestBody | undefined, except?: FileRef): number {

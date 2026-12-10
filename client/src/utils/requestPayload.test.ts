@@ -1,6 +1,9 @@
 import { sha256Js } from './sha256';
 import { describe, it, expect, vi } from 'vitest';
 import { cleanSettings, cleanBody } from './requestPayload';
+import api from '../api/axios';
+import { useAuthStore } from '../store/authStore';
+import { attachFile, savedHash, hasFile, useFileStore } from '../store/fileStore';
 import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from './objectToJson';
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
@@ -948,6 +951,25 @@ describe('attached files (FILE-ATTACH)', () => {
   });
   it('keeps no binary file once another body type is saved', () => {
     expect(cleanBody({ mode: 'none', binary: { filename: 'a.txt', sha256 } })).toEqual({ mode: 'none' });
+  });
+});
+
+describe('a reload during an upload (FILE-RELOAD)', () => {
+  it('does not treat the file as saved until the server has it', async () => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'ws1' } as never });
+    let finish: (v: unknown) => void = () => {};
+    const put = vi.spyOn(api, 'put').mockReturnValue(new Promise((r) => { finish = r; }) as never);
+    const ref = await attachFile(new File(['abc'], 'a.txt'), 0);
+    const { local } = useFileStore.getState();
+    useFileStore.setState({ local: {} }); // reload: the tab keeps the ref, the picked file is gone
+    expect(savedHash(ref)).toBeUndefined();
+    expect(hasFile(ref)).toBe(false);
+    useFileStore.setState({ local });
+    finish({ data: {} });
+    await new Promise((r) => setTimeout(r));
+    useFileStore.setState({ local: {} });
+    expect(savedHash(ref)).toBe(ref.sha256);
+    put.mockRestore();
   });
 });
 
