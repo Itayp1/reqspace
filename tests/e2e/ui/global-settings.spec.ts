@@ -339,13 +339,18 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await page.getByTestId('settings-btn').click();
     await page.getByTestId('settings-tab-tokens').click();
     await expect(page.getByTestId('tokens-empty')).toBeVisible();
-    const origin = new URL(page.url()).origin;
+    // reqspace.env gets the server's base URL (PUBLIC_URL here), the same one SKILL.md is filled in with
+    const origin = new URL(API_URL).origin;
     const fileText = async (dl: Promise<import('@playwright/test').Download>) => {
       const d = await dl;
       return { name: d.suggestedFilename(), text: readFileSync((await d.path())!, 'utf8'), raw: readFileSync((await d.path())!) };
     };
 
-    // The skill is available any time (no secret inside)
+    // The skill is available any time (no secret inside); the box says the secret is in reqspace.env
+    await expect(page.getByTestId('token-skill-box')).toHaveText(
+      "Download the skill (no secret inside) and unzip it into your agent's skills folder, e.g. .claude/skills/. "
+      + 'When you create a token, download its reqspace.env and put it in that reqspace folder. '
+      + 'reqspace.env holds your token: keep it private and out of git.');
     const skillDl = page.waitForEvent('download');
     await page.getByTestId('token-skill-download-btn').click();
     const skill = await fileText(skillDl);
@@ -365,6 +370,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await page.getByTestId('token-create-btn').click();
     const first = await page.getByTestId('token-value').inputValue();
     await expect(page.getByTestId('token-reveal')).toContainText('same folder as the skill');
+    await expect(page.getByTestId('token-env-download-btn')).toHaveText('Download reqspace.env');
     const envDl = page.waitForEvent('download');
     await page.getByTestId('token-env-download-btn').click();
     const env = await fileText(envDl);
@@ -374,6 +380,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     expect(env.text).toContain(`REQSPACE_TOKEN=${first}\n`);
     await page.getByTestId('token-saved-btn').click();
     await expect(page.getByTestId('token-row').locator('td').nth(2)).toHaveText('Never');
+    await expect(page.getByTestId('token-row').locator('td').nth(3)).toHaveText('Not used yet');
 
     // Regenerate: confirm text, same re-auth, keeps "Never" by default, new value shown once, old one revoked
     await page.getByTestId('token-rotate-btn').click();
@@ -382,7 +389,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await expect(dlg.getByTestId('token-rotate-days-select')).toHaveValue('never');
     await dlg.getByTestId('token-rotate-password-input').fill('wrong-password');
     await dlg.getByTestId('token-rotate-confirm-btn').click();
-    await expect(dlg.getByTestId('token-rotate-error')).toContainText('password');
+    await expect(dlg.getByTestId('token-rotate-error')).toHaveText('Enter your current password');
     await dlg.getByTestId('token-rotate-password-input').fill('password123');
     await dlg.getByTestId('token-rotate-confirm-btn').click();
     await expect(dlg).toHaveCount(0);
@@ -391,7 +398,9 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     expect(second).not.toBe(first);
     const env2Dl = page.waitForEvent('download');
     await page.getByTestId('token-env-download-btn').click();
-    expect((await fileText(env2Dl)).text).toContain(`REQSPACE_TOKEN=${second}\n`);
+    const env2 = (await fileText(env2Dl)).text;
+    expect(env2).toContain(`REQSPACE_URL=${origin}\n`);
+    expect(env2).toContain(`REQSPACE_TOKEN=${second}\n`);
     await page.getByTestId('token-saved-btn').click();
     await expect(page.getByTestId('token-row')).toHaveCount(1);
     await expect(page.getByTestId('token-row-name')).toHaveText('ci agent');

@@ -471,7 +471,7 @@ test.describe('Access tokens (agents)', () => {
     for (const data of [{}, { currentPassword: 'wrong-password' }]) {
       const res = await u.ctx.post(`/api/auth/access-tokens/${old.id}/rotate`, { data });
       expect(res.status()).toBe(403);
-      expect((await res.json()).code).toBe('REAUTH_REQUIRED');
+      expect(await res.json()).toMatchObject({ code: 'REAUTH_REQUIRED', message: 'Enter your current password' });
     }
     // a token cannot rotate tokens, and nobody else can rotate yours
     expect((await oldAgent.post(`/api/auth/access-tokens/${old.id}/rotate`, { data: { currentPassword: 'password123' } })).status()).toBe(403);
@@ -481,7 +481,10 @@ test.describe('Access tokens (agents)', () => {
     const rot = await u.ctx.post(`/api/auth/access-tokens/${old.id}/rotate`, { data: { currentPassword: 'password123' } });
     expect(rot.status()).toBe(201);
     const next = await rot.json();
-    expect(next).toMatchObject({ name: 'ci', expiresAt: null });
+    // baseUrl: the server's own URL (PUBLIC_URL), the same one SKILL.md gets, for the client-made reqspace.env
+    const baseUrl = new URL(API_URL).origin;
+    expect(old.baseUrl).toBe(baseUrl);
+    expect(next).toMatchObject({ name: 'ci', expiresAt: null, baseUrl });
     expect(next.token).toMatch(/^rqs_/);
     expect(next.token).not.toBe(old.token);
     const gone = await oldAgent.get('/api/auth/me');
@@ -525,6 +528,9 @@ test.describe('Access tokens (agents)', () => {
     const origin = new URL(API_URL).origin;
     expect(skill).toContain(`${origin}/api/docs/`);
     expect(skill).toContain('REQSPACE_TOKEN');
+    // environment variables are {key, initialValue, currentValue}: a bare "value" shows as empty in the editor
+    expect(skill).toContain('"initialValue":"https://api.dev.example.com"');
+    expect(skill).not.toMatch(/"variables":\[\{"key":"[^"]+","value"/);
     expect(files['reqspace/.env.example']).toContain(`REQSPACE_URL=${origin}`);
     expect(files['reqspace/.env.example']).toMatch(/^REQSPACE_TOKEN=$/m);
     expect(JSON.stringify(files)).not.toContain(t.token);

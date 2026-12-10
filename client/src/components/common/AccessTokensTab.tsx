@@ -18,6 +18,7 @@ const durationOf = (t: TokenRow) => {
   return EXPIRY.some(([v]) => v === d) ? d : '30';
 };
 const ENV_FILE = 'reqspace.env';
+interface Created { name: string; token: string; baseUrl?: string }
 const NEVER_WARNING = 'A token that never expires works until you revoke it or change your password. Prefer a short expiry.';
 
 function saveFile(data: Blob, filename: string) {
@@ -40,7 +41,7 @@ function ExpirySelect({ id, testId, value, onChange }: { id: string; testId: str
     </div>
   );
 }
-const fmt = (d: string | null) => (d ? new Date(d).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never');
+const fmt = (d: string | null, none = 'Never') => (d ? new Date(d).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : none);
 
 /** Agent access tokens. `onReveal(true)` while a new token value is on screen, so the parent can block closing. */
 export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => void }) {
@@ -50,7 +51,8 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
   const [days, setDays] = useState('30');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [created, setCreated] = useState<{ name: string; token: string } | null>(null);
+  /** baseUrl: the server's own URL (as in SKILL.md), for reqspace.env. */
+  const [created, setCreated] = useState<Created | null>(null);
   const [toRevoke, setToRevoke] = useState<TokenRow | null>(null);
   const [toRotate, setToRotate] = useState<TokenRow | null>(null);
   const [password, setPassword] = useState('');
@@ -77,7 +79,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
     setBusy(true); setError('');
     try {
       const res = await api.post('/auth/access-tokens', { name: name.trim(), expiresInDays: toDays(days), ...(needsPassword && { currentPassword: password }) });
-      setCreated({ name: res.data.name, token: res.data.token });
+      setCreated({ name: res.data.name, token: res.data.token, baseUrl: res.data.baseUrl });
       setName('');
       setPassword('');
       await load();
@@ -106,7 +108,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
 
   // Made in the browser from the value on screen: the server never stores or serves it.
   // Named reqspace.env: browsers rename a download whose name starts with a dot (".env" becomes "env.txt").
-  const downloadEnv = () => saveFile(new Blob([`REQSPACE_URL=${window.location.origin}\nREQSPACE_TOKEN=${created!.token}\n`], { type: 'application/octet-stream' }), ENV_FILE);
+  const downloadEnv = () => saveFile(new Blob([`REQSPACE_URL=${created!.baseUrl || window.location.origin}\nREQSPACE_TOKEN=${created!.token}\n`], { type: 'application/octet-stream' }), ENV_FILE);
 
   const revoke = async () => {
     const t = toRevoke!;
@@ -129,9 +131,10 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
       </p>
 
       <div className="flex items-start gap-3 bg-surface p-4 rounded border border-border">
-        <p className="flex-1 text-xs text-text-muted">
-          <span className="font-medium text-text">Agent skill.</span> Teaches Claude Code and other agents to use this server's API.
-          Unzip it into your agent's skills folder (for example <code dir="ltr">.claude/skills/</code>), then put the token's <code dir="ltr">{ENV_FILE}</code> file in the same <code dir="ltr">reqspace</code> folder. It contains no secret.
+        <p className="flex-1 text-xs text-text-muted" data-testid="token-skill-box">
+          Download the skill (no secret inside) and unzip it into your agent's skills folder, e.g. <code dir="ltr">.claude/skills/</code>.{' '}
+          When you create a token, download its <code dir="ltr">{ENV_FILE}</code> and put it in that <code dir="ltr">reqspace</code> folder.{' '}
+          <code dir="ltr">{ENV_FILE}</code> holds your token: keep it private and out of git.
         </p>
         <button type="button" data-testid="token-skill-download-btn" onClick={downloadSkill} className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-border rounded hover:bg-hover shrink-0">
           <Download size={14} aria-hidden="true" /> Download skill
@@ -153,7 +156,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
           </p>
           <div className="flex justify-between gap-2">
             <button type="button" data-testid="token-env-download-btn" onClick={downloadEnv} className="flex items-center gap-1.5 px-3 py-1 text-xs border border-border rounded hover:bg-hover">
-              <Download size={14} aria-hidden="true" /> Download .env
+              <Download size={14} aria-hidden="true" /> Download {ENV_FILE}
             </button>
             <button type="button" data-testid="token-saved-btn" onClick={() => setCreated(null)} className="px-3 py-1 text-xs bg-primary-strong hover:bg-primary-strong-hover text-white rounded font-medium">I saved it</button>
           </div>
@@ -201,7 +204,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
                   <td className="py-2 pr-2 font-medium" data-testid="token-row-name">{t.name}</td>
                   <td className="pr-2">{fmt(t.createdAt)}</td>
                   <td className="pr-2">{fmt(t.expiresAt)}</td>
-                  <td className="pr-2">{fmt(t.lastUsedAt)}</td>
+                  <td className="pr-2">{fmt(t.lastUsedAt, 'Not used yet')}</td>
                   <td className="text-right whitespace-nowrap">
                     <button type="button" data-testid="token-rotate-btn" aria-label={`Regenerate ${t.name}`} title="Regenerate" onClick={() => setToRotate(t)} className="p-1.5 hover:bg-hover rounded"><RefreshCw size={14} aria-hidden="true" /></button>
                     <button type="button" data-testid="token-revoke-btn" aria-label={`Revoke ${t.name}`} onClick={() => setToRevoke(t)} className="p-1.5 text-danger hover:bg-danger-subtle rounded"><Trash2 size={14} aria-hidden="true" /></button>
@@ -228,7 +231,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
 
 /** Regenerate: a new token with the same name; the server revokes the old one in the same call. */
 function RotateDialog({ token, needsPassword, onCancel, onDone }: {
-  token: TokenRow; needsPassword: boolean; onCancel: () => void; onDone: (created: { name: string; token: string }) => void;
+  token: TokenRow; needsPassword: boolean; onCancel: () => void; onDone: (created: Created) => void;
 }) {
   const [days, setDays] = useState(() => durationOf(token));
   const [password, setPassword] = useState('');
@@ -242,7 +245,7 @@ function RotateDialog({ token, needsPassword, onCancel, onDone }: {
     setBusy(true); setError('');
     try {
       const res = await api.post(`/auth/access-tokens/${token.id}/rotate`, { expiresInDays: toDays(days), ...(needsPassword && { currentPassword: password }) });
-      onDone({ name: res.data.name, token: res.data.token });
+      onDone({ name: res.data.name, token: res.data.token, baseUrl: res.data.baseUrl });
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to regenerate token');
       setBusy(false);

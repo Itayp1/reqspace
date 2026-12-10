@@ -91,11 +91,14 @@ Ask before deleting anything (`DELETE /api/requests/:id`, `/api/folders/:id`, `/
 rq "$REQSPACE_URL/api/workspaces/$WS/environments"                  # environments with their variables
 rq "$REQSPACE_URL/api/workspaces/$WS/global-environment"            # the workspace's global variables
 rq -X POST "$REQSPACE_URL/api/workspaces/$WS/environments" \
-  -d '{"name":"dev","variables":[{"key":"baseUrl","value":"https://api.dev.example.com","enabled":true}]}'
+  -d '{"name":"dev","variables":[{"key":"baseUrl","initialValue":"https://api.dev.example.com","currentValue":"https://api.dev.example.com","enabled":true}]}'
 # PUT replaces the whole variables list: GET it, change it, send all of it back
-rq -X PUT "$REQSPACE_URL/api/environments/$ENV" -d '{"variables":[{"key":"baseUrl","value":"https://api.example.com","enabled":true}]}'
+rq -X PUT "$REQSPACE_URL/api/environments/$ENV" \
+  -d '{"variables":[{"key":"baseUrl","initialValue":"https://api.example.com","currentValue":"https://api.example.com","enabled":true}]}'
 ```
 
+A variable is `{key, initialValue, currentValue, enabled}` (add `"isSecret":true` for a secret). Set `initialValue` and
+`currentValue` to the same value: the editor shows them, and a variable with only a `value` field looks empty there.
 Secret variable values may come back masked for viewers; do not write a masked value back.
 
 ### Run a saved request

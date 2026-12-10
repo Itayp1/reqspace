@@ -351,13 +351,13 @@ const tokenView = (t: any) => ({ id: t.id, name: t.name, createdAt: t.createdAt,
  * A token outlives the session, so creating (or regenerating) one needs proof it is really the user: the current
  * password, or for an account without one (SSO) a sign-in in the last REAUTH_WINDOW_SEC. Answers and returns false when not.
  */
-async function tokenReauth(req: AuthRequest, res: Response): Promise<boolean> {
+async function tokenReauth(req: AuthRequest, res: Response, pwMessage = 'Enter your current password to create a token'): Promise<boolean> {
   const user = req.user!;
   if (user.isSuperAdmin) { res.status(403).json({ message: 'Access tokens cannot be used by super admins', code: 'TOKEN_SUPERADMIN_FORBIDDEN' }); return false; }
   if (user.passwordHash) {
     const pw = req.body.currentPassword;
     if (typeof pw !== 'string' || !pw || !(await bcrypt.compare(pw, user.passwordHash))) {
-      res.status(403).json({ message: 'Enter your current password to create a token', code: 'REAUTH_REQUIRED' });
+      res.status(403).json({ message: pwMessage, code: 'REAUTH_REQUIRED' });
       return false;
     }
   } else if (Math.floor(Date.now() / 1000) - (req.authTime ?? 0) > REAUTH_WINDOW_SEC) {
@@ -365,6 +365,15 @@ async function tokenReauth(req: AuthRequest, res: Response): Promise<boolean> {
     return false;
   }
   return true;
+}
+
+/**
+ * This server's base URL for agents: PUBLIC_URL when set, else the Host the request came to (never a URL from the
+ * query: a crafted link must not aim the agent elsewhere). SKILL.md and the client-made reqspace.env both use it.
+ */
+function serverBaseUrl(req: Request): string {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol).split(',')[0].trim() === 'https' ? 'https' : 'http';
+  return publicUrl() || `${proto}://${req.get('host')}`;
 }
 
 router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
@@ -383,7 +392,7 @@ router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authent
   const { token, row } = created;
   await logAudit(user._id as any, 'auth.access_token.create', { ip: req.ip, details: { id: row.id, expiresInDays: req.body.expiresInDays } });
   // The only time the value is shown.
-  return res.status(201).json({ ...tokenView(row), token });
+  return res.status(201).json({ ...tokenView(row), token, baseUrl: serverBaseUrl(req) });
 });
 
 router.get('/access-tokens', authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
@@ -394,19 +403,17 @@ router.get('/access-tokens', authenticate, cookieSessionOnly, async (req: AuthRe
 // Regenerate: a new token with the same name; the old one is revoked in the same transaction. The new value is shown once.
 router.post('/access-tokens/:id/rotate', validate(schemas.rotateAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
   const user = req.user!;
-  if (!(await tokenReauth(req, res))) return;
+  if (!(await tokenReauth(req, res, 'Enter your current password'))) return;
   const rotated = await AccessTokenRepository.rotate(String(user._id), req.params.id, req.body.expiresInDays);
   if (!rotated) return res.status(404).json({ message: 'Access token not found' });
   const { token, row } = rotated;
   await logAudit(user._id as any, 'auth.access_token.rotate', { ip: req.ip, details: { oldId: req.params.id, id: row.id, expiresInDays: req.body.expiresInDays } });
-  return res.status(201).json({ ...tokenView(row), token });
+  return res.status(201).json({ ...tokenView(row), token, baseUrl: serverBaseUrl(req) });
 });
 
 // The agent skill (reqspace/SKILL.md + .env.example) for this server. No secret inside: the token goes in a .env the user makes.
 router.get('/agent-skill.zip', authenticate, (req: AuthRequest, res: Response) => {
-  // PUBLIC_URL when set; else the Host the request came to (never a URL from the query: a crafted link must not aim the agent elsewhere)
-  const proto = String(req.headers['x-forwarded-proto'] || req.protocol).split(',')[0].trim() === 'https' ? 'https' : 'http';
-  const origin = publicUrl() || `${proto}://${req.get('host')}`;
+  const origin = serverBaseUrl(req);
   res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="reqspace-skill.zip"', 'Cache-Control': 'no-store' });
   return res.send(zipFiles([
     { name: 'reqspace/SKILL.md', data: Buffer.from(agentSkillTemplate().split('{{REQSPACE_URL}}').join(origin)) },
