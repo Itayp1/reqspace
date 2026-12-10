@@ -194,7 +194,7 @@ const InlineCreateRow = ({
 // server would answer 403 "Requires editor role").
 const EDITOR_ONLY_ACTIONS = new Set([
   'New Folder', 'Rename', 'Edit settings', 'Duplicate', 'Move to…', 'Delete',
-  'New SOAP request…', 'Restore', 'Duplicate as request', 'Detach from source',
+  'New SOAP request…', 'Restore', 'Duplicate as request', 'Detach from source', 'Refresh WSDL…',
 ]);
 
 // Mounting thousands of rows in one commit froze the UI for 1-2 s (opening a big collection, clearing the filter).
@@ -739,6 +739,7 @@ const CollectionNodeImpl = ({
   const [isDragOver, setIsDragOver] = useState(false);
   const [forkSyncError, setForkSyncError] = useState<string | null>(null);
   const [isFork, setIsFork] = useState(false);
+  const [askDetach, setAskDetach] = useState(false);
   const { showContextMenu } = useContextMenu();
   const { activeWorkspace } = useAuthStore();
   const canEdit = useCanEdit();
@@ -875,7 +876,7 @@ const CollectionNodeImpl = ({
       window.dispatchEvent(event);
     }}] : []),
     // Stops auto-sync for good: the fork keeps everything and becomes a regular collection.
-    ...(isFork ? [{ label: 'Detach from source', onClick: () => { void detachFromSource(); } }] : []),
+    ...(isFork ? [{ label: 'Detach from source', onClick: () => setAskDetach(true) }] : []),
     { label: 'Run collection', separator: true, onClick: () => {
       const event = new CustomEvent('run-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
@@ -901,6 +902,11 @@ const CollectionNodeImpl = ({
 
   return (
     <div className="select-none">
+      {askDetach && createPortal(
+        <ConfirmModal title="Detach from source" confirmLabel="Detach" message={`Stop syncing "${collection.name}" from its source? Your copy stays; this can't be undone.`}
+          onCancel={() => setAskDetach(false)} onConfirm={() => { setAskDetach(false); void detachFromSource(); }} />,
+        document.body,
+      )}
       <div
         data-testid="node-container"
         data-node-id={collection._id}

@@ -288,6 +288,14 @@ test.describe('Viewer demotion and tree menu', () => {
       const wsId = await makeWorkspace(owner.ctx);
       expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).status()).toBe(201);
       await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'ViewerCol' } });
+      // UX P1-3: a WSDL collection: no Refresh WSDL… for a viewer either.
+      const wsdl = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:v" targetNamespace="urn:v" name="ViewerWsdl">
+        <wsdl:types><xs:schema targetNamespace="urn:v"><xs:element name="Ping" type="xs:string"/></xs:schema></wsdl:types>
+        <wsdl:message name="In"><wsdl:part name="p" element="q:Ping"/></wsdl:message>
+        <wsdl:portType name="PT"><wsdl:operation name="Ping"><wsdl:input message="q:In"/></wsdl:operation></wsdl:portType>
+        <wsdl:binding name="B" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/><wsdl:operation name="Ping"><soap:operation soapAction="urn:Ping"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation></wsdl:binding>
+        <wsdl:service name="S"><wsdl:port name="P" binding="q:B"><soap:address location="http://v.test/s"/></wsdl:port></wsdl:service></wsdl:definitions>`;
+      expect((await owner.ctx.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files: [{ id: 'f0', name: 'v.wsdl', content: wsdl }] } })).ok()).toBeTruthy();
       await page.reload();
       await selectWorkspace(page, wsId);
       await expect(page.getByTestId('node-ViewerCol')).toBeVisible();
@@ -295,6 +303,13 @@ test.describe('Viewer demotion and tree menu', () => {
       for (const re of [/new request/i, /new folder/i, /rename/i, /delete/i, /duplicate/i]) {
         await expect(menuItem(page, re), String(re)).toHaveCount(0);
       }
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('node-ViewerWsdl')).toBeVisible();
+      await page.getByTestId('node-ViewerWsdl').click();
+      await openNodeMenu(page, 'ViewerWsdl');
+      await expect(menuItem(page, /new folder/i)).toHaveCount(0);
+      await expect(menuItem(page, /refresh wsdl/i)).toHaveCount(0);
+      await expect(menuItem(page, /run collection/i)).toHaveCount(1);
     });
   });
 

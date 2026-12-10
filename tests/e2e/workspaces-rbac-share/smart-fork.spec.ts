@@ -234,6 +234,14 @@ test.describe('Smart Fork (collection fork + auto-sync)', () => {
     // Manual detach of fork B from its menu.
     await openNodeMenu(page, forkB);
     await page.getByTestId('action-menu-detach-from-source').click();
+    // UX P1-5: it asks first; Cancel changes nothing.
+    await expect(page.getByRole('alertdialog')).toContainText(`Stop syncing "${forkB}" from its source?`);
+    await expect(page.getByRole('alertdialog')).toContainText("Your copy stays; this can't be undone.");
+    await page.getByTestId('confirm-cancel-btn').click();
+    await expect(page.getByTestId(`fork-badge-${forkB}`)).toBeVisible();
+    await openNodeMenu(page, forkB);
+    await page.getByTestId('action-menu-detach-from-source').click();
+    await page.getByTestId('confirm-btn').click();
     await expectToast(page, 'success', /now a regular collection/);
     await expect(page.getByTestId(`fork-badge-${forkB}`)).toBeHidden();
 
