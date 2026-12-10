@@ -15,7 +15,15 @@ jest.mock('../db/connect', () => ({ connectDb: jest.fn() }));
 import {
   initSqlModels, SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlAccessToken, SqlWorkspaceMember,
 } from '../db/sql-models';
-import { buildDump, encryptDump, decryptDump, previewImport, applyImport, TransferError } from '../utils/systemTransfer';
+import {
+  buildDump, decryptDump, previewImport, applyImport, TransferError, SystemDump, exportRecords, encryptRecords, openBackup,
+} from '../utils/systemTransfer';
+import { FileRepository, sha256Of } from '../repositories/FileRepository';
+import crypto from 'crypto';
+import zlib from 'zlib';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { open } from '../utils/cryptoBox';
 
@@ -33,6 +41,32 @@ async function seed() {
   await SqlRequest.create({ id: ids.req, collectionId: ids.col, folderId: ids.child, name: 'Req', method: 'GET', url: 'http://a', createdBy: ids.bob } as any);
   await SqlEnvironment.create({ id: ids.env, workspaceId: ids.ws, name: 'Env', variables: JSON.stringify([{ key: 'k', currentValue: 'secret-v', type: 'secret' }]), createdBy: ids.bob } as any);
 }
+
+/** The version 1 file as servers up to now wrote it: files of this shape must keep restoring. */
+async function encryptDump(dump: SystemDump, password: string): Promise<Buffer> {
+  const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
+  const key = crypto.scryptSync(password, salt, 32, { N: 1 << 15, r: 8, p: 1, maxmem: 128 * 1024 * 1024 });
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const data = Buffer.concat([cipher.update(zlib.gzipSync(JSON.stringify(dump))), cipher.final()]);
+  return Buffer.from(JSON.stringify({
+    format: 'reqspace-system-export', version: 1, kdf: 'scrypt', salt: salt.toString('base64'), iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'), data: data.toString('base64'),
+  }));
+}
+
+const tmpFiles: string[] = [];
+function onDisk(data: Buffer): string {
+  const file = path.join(os.tmpdir(), `rs-transfer-test-${uuidv4()}`);
+  fs.writeFileSync(file, data);
+  tmpFiles.push(file);
+  return file;
+}
+async function streamed(password: string): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const c of encryptRecords(exportRecords({ includeHistory: false }), password)) chunks.push(c);
+  return Buffer.concat(chunks);
+}
+afterAll(() => tmpFiles.forEach((f) => fs.rmSync(f, { force: true })));
 
 beforeAll(async () => {
   sq = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
@@ -155,5 +189,50 @@ describe('system transfer', () => {
     dump.tables.users = dump.tables.users.filter((u: any) => !u.isSuperAdmin);
     await expect(applyImport(dump, { mode: 'replace', applyConfig: false })).rejects.toBeInstanceOf(TransferError);
     expect(await SqlUser.count()).toBe(2); // nothing was touched
+  });
+
+  it('[STREAM-BACKUP] the streamed file carries attached files and restores them with refs and the usage counter', async () => {
+    const data = Buffer.from([0, 1, 2, 255, 10, 13]), sha256 = sha256Of(data);
+    await FileRepository.put(ids.ws, sha256, data, 'application/x-test', ids.bob);
+    await SqlRequest.update({ body: JSON.stringify({ mode: 'binary', binary: { filename: 'a.bin', sha256 } }) }, { where: { id: ids.req } });
+    const file = await streamed('pw-12345');
+    expect(file.subarray(0, file.indexOf(10)).toString()).toContain('"version":2');
+    const source = await openBackup(onDisk(file), 'pw-12345');
+    expect((await previewImport(source, 'replace')).counts.users).toBe(await SqlUser.count());
+
+    const requests = await SqlRequest.count();
+    await FileRepository.deleteByWorkspace(ids.ws);
+    await applyImport(source, { mode: 'replace', applyConfig: false });
+    expect(await SqlRequest.count()).toBe(requests);
+    expect((await FileRepository.get(ids.ws, sha256))?.data.equals(data)).toBe(true);
+    expect([...await FileRepository.refHashes('request', ids.req)]).toEqual([sha256]);
+    expect(await FileRepository.usedBytes(ids.ws)).toBe(data.length);
+    // A merge over the same data keeps one copy and the same count.
+    await applyImport(source, { mode: 'merge', applyConfig: false, onConflict: 'overwrite' });
+    expect(await FileRepository.usedBytes(ids.ws)).toBe(data.length);
+  });
+
+  it('[STREAM-BACKUP] a wrong password, a changed tag or a cut file is refused and nothing changes', async () => {
+    const file = await streamed('pw-12345');
+    await expect(previewImport(await openBackup(onDisk(file), 'nope-nope'), 'replace')).rejects.toMatchObject({ status: 422 });
+    const tampered = Buffer.from(file);
+    tampered[tampered.length - 1] ^= 1; // only the tag: everything decrypts and parses, then must not be committed
+    const before = await SqlUser.count();
+    await SqlCollection.create({ id: uuidv4(), workspaceId: ids.ws, name: 'Later', createdBy: ids.bob } as any);
+    for (const bad of [tampered, file.subarray(0, file.length - 40)]) {
+      await expect(applyImport(await openBackup(onDisk(bad), 'pw-12345'), { mode: 'replace', applyConfig: false })).rejects.toMatchObject({ status: 422 });
+    }
+    expect(await SqlUser.count()).toBe(before);
+    expect(await SqlCollection.count({ where: { name: 'Later' } })).toBe(1);
+  });
+
+  it('[STREAM-BACKUP] a version 1 file from an older server still restores', async () => {
+    const dump = await buildDump({ includeHistory: false });
+    delete dump.blobs;
+    const users = await SqlUser.count(), folders = await SqlFolder.count();
+    const source = await openBackup(onDisk(await encryptDump(dump, 'pw-12345')), 'pw-12345');
+    await applyImport(source, { mode: 'replace', applyConfig: false });
+    expect(await SqlUser.count()).toBe(users);
+    expect(await SqlFolder.count()).toBe(folders);
   });
 });

@@ -22,7 +22,7 @@ async function errorText(e: any, fallback: string) {
 
 interface AccountConflict { email: string; existingIsSuperAdmin: boolean; backupIsSuperAdmin: boolean }
 interface Preview {
-  createdAt?: string; counts: Record<string, number>; includesHistory: boolean; hasConfig: boolean; emailConflicts: number;
+  uploadId?: string; createdAt?: string; counts: Record<string, number>; includesHistory: boolean; hasConfig: boolean; emailConflicts: number;
   accountConflicts: AccountConflict[]; accountConflictsTotal: number; itemConflicts: Record<string, number>;
 }
 
@@ -80,7 +80,14 @@ export function SystemBackupPanel() {
     if (!(await customConfirm(mode === 'replace' ? 'Replace everything?' : 'Merge backup?', warning))) return;
     setBusy(true);
     try {
-      await send(`/admin/system/import?mode=${mode}&applyConfig=${applyConfig}${hasConflicts ? `&onConflict=${onConflict}` : ''}`);
+      const path = `/admin/system/import?mode=${mode}&applyConfig=${applyConfig}${hasConflicts ? `&onConflict=${onConflict}` : ''}`;
+      try {
+        // The preview already uploaded the file; send it again only if the server no longer has it.
+        await api.post(`${path}&uploadId=${preview!.uploadId}`, undefined, { headers: { 'x-transfer-password': pwHeader(importPw) } });
+      } catch (e: any) {
+        if (e?.response?.status !== 410) throw e;
+        await send(path);
+      }
       toast('success', 'Import complete. Reloading…');
       setTimeout(() => window.location.reload(), 1200);
     } catch (e) {

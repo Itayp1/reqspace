@@ -599,13 +599,27 @@ test.describe('Full system backup (admin)', () => {
     const admin = await apiAsAdmin();
     const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } });
     expect(exp.status()).toBe(200);
-    const envelope = JSON.parse((await exp.body()).toString());
-    envelope.tag = Buffer.from(envelope.tag, 'base64').subarray(0, 4).toString('base64');
+    // The tag is the last 16 bytes of the file: leave 4 of them.
+    const shortened = (await exp.body()).subarray(0, -12);
     const res = await admin.post('/api/admin/system/import/preview?mode=merge', {
-      data: Buffer.from(JSON.stringify(envelope)),
+      data: shortened,
       headers: { 'content-type': 'application/octet-stream', 'x-transfer-password': pw('backup-pass-1') },
     });
     expect(res.status()).toBe(422);
+  });
+
+  test('[STREAM-BACKUP] the previewed file is imported by its upload id without being sent again', async () => {
+    const admin = await apiAsAdmin();
+    const file = await (await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } })).body();
+    const headers = { 'content-type': 'application/octet-stream', 'x-transfer-password': pw('backup-pass-1') };
+    const prev = await admin.post('/api/admin/system/import/preview?mode=merge', { data: file, headers });
+    expect(prev.status()).toBe(200);
+    const { uploadId } = await prev.json();
+    const url = `/api/admin/system/import?mode=merge&onConflict=keep&uploadId=${uploadId}`;
+    const done = await admin.post(url, { headers });
+    expect(done.status(), await done.text()).toBe(200);
+    expect((await done.json()).skipped.users).toBeGreaterThan(0);
+    expect((await admin.post(url, { headers })).status()).toBe(410); // dropped after the import
   });
 
   test('export needs a password of at least 8 characters and an admin', async ({ request }) => {
@@ -667,6 +681,16 @@ test.describe('Full system backup (admin)', () => {
     await page.getByTestId('system-import-btn').click();
     await expect(page.getByRole('alertdialog')).toContainText('Overwrite');
     await page.getByTestId('confirm-cancel-btn').click();
+
+    // The import names the file the preview uploaded instead of sending it a second time.
+    await page.getByTestId('system-import-on-conflict-keep').check();
+    await page.getByTestId('system-import-btn').click();
+    const imported = page.waitForResponse((r) => r.url().includes('/api/admin/system/import?'));
+    await page.getByTestId('confirm-btn').click();
+    const response = await imported;
+    expect(response.status()).toBe(200);
+    expect(response.url()).toContain('uploadId=');
+    expect(response.request().postDataBuffer()?.length ?? 0).toBe(0);
   });
 });
 });

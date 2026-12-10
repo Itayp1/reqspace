@@ -139,4 +139,6 @@ export const systemExportSchema = z.object({
   includeHistory: z.boolean().optional(),
 });
 /** The import body is the raw encrypted file (read by express.raw), not JSON. */
-export const systemImportSchema = z.instanceof(Buffer);
+
+// The body is the backup file itself, streamed to disk by the route: there is nothing to parse here.
+export const systemImportSchema = z.any();
