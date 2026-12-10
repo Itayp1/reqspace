@@ -4,7 +4,7 @@ import type { Sequelize } from 'sequelize';
 import { Umzug, SequelizeStorage } from 'umzug';
 import { DbConfig } from './dbConfig';
 import { initSequelize } from './sequelize';
-import { initSqlModels, SqlWorkspaceMember, SqlFileBlobData } from './sql-models';
+import { initSqlModels, SqlWorkspaceMember, SqlFileBlob, SqlFileBlobData } from './sql-models';
 import { dropWorkspaceMembersColumn } from './migrations/029-drop-workspace-members-json';
 
 const LOCK_TABLE = 'reqspace_migration_lock';
@@ -64,9 +64,11 @@ export async function connectDb(config: DbConfig): Promise<void> {
     if (process.env.NODE_ENV !== 'production') await dropWorkspaceMembersColumn(sq.getQueryInterface());
     // workspace_members is only created here, never altered: Sequelize's SQLite alter breaks a composite primary
     // key once the table holds rows ("workspaceId must be unique"), i.e. on the second dev start. Models have no
-    // foreign keys, so the order does not matter.
+    // foreign keys, so the order does not matter. file_blobs likewise: its unique (workspaceId, sha256) index
+    // comes back from the alter as two single-column uniques, and the next start fails.
     const alter = process.env.NODE_ENV !== 'production';
-    for (const m of Object.values(sq.models)) await m.sync(alter && m !== SqlWorkspaceMember && m !== SqlFileBlobData ? { alter: true } : {});
+    const createOnly: unknown[] = [SqlWorkspaceMember, SqlFileBlob, SqlFileBlobData];
+    for (const m of Object.values(sq.models)) await m.sync(alter && !createOnly.includes(m) ? { alter: true } : {});
     console.log('✅ SQL tables synced');
 
     // Runs after sync(), not before: a brand-new table is created above already

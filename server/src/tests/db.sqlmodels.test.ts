@@ -29,6 +29,7 @@ jest.mock('../db/connect', () => ({
 }));
 
 import {
+  SqlFileBlob,
   SqlUser, SqlWorkspace, SqlCollection,
   SqlFolder, SqlRequest, SqlEnvironment,
   SqlGlobalEnvironment, SqlHistory, SqlAuditLog,
@@ -534,6 +535,16 @@ describe('startup indexes (SCALE-6)', () => {
     const { connectDb } = jest.requireActual('../db/connect.ts');
     await connectDb({ type: 'sqlite', storagePath: file } as any);
     expect(await duplicates()).toEqual([]);
+  }, 30_000);
+
+  it('starts again once files are attached (FILE-BOOT)', async () => {
+    const { connectDb } = jest.requireActual('../db/connect.ts');
+    // Two files in one workspace and the same file in two: unique only as a pair.
+    for (const [ws, sha] of [['w1', 'a'], ['w1', 'b'], ['w2', 'a']]) {
+      await SqlFileBlob.create({ id: uuidv4(), workspaceId: ws, sha256: sha.repeat(64), sizeBytes: 1, contentType: 'text/plain', createdBy: 'u' });
+    }
+    await connectDb({ type: 'sqlite', storagePath: file } as any);
+    expect(await SqlFileBlob.count()).toBe(3);
   }, 30_000);
 
   it('migration 031 adds the share-link variable columns to a table that lacks them, and is idempotent', async () => {
