@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useRequestStore, type ActiveRequest } from '../../store/requestStore';
+import { useAuthStore } from '../../store/authStore';
+import { useSaveCloseStore } from '../../hooks/useSaveAndClose';
 import { useSettingsStore, getMaxOpenTabs } from '../../store/settingsStore';
 import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '../../utils/shortcuts';
 import { Plus, X, Settings, Plug, AlertTriangle, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
@@ -242,12 +244,25 @@ export const RequestTabBar: React.FC = () => {
     return tabs.map((t, i) => (pred(i, pivot) ? t.tabId : undefined)).filter((id): id is string => !!id);
   };
 
+  // A saved response has nothing to save. An environment's edits live in its editor, so only the shown one can save.
+  const canSaveTab = (tab: ActiveRequest) => {
+    const { activeWorkspace, user } = useAuthStore.getState();
+    if (activeWorkspace && !['editor', 'owner'].includes(activeWorkspace.myRole) && !user?.isSuperAdmin) return false;
+    if (tab.tabType === 'snapshot') return false;
+    if (tab.tabType === 'environment') return tab.tabId === activeTabId && tab.environmentId !== 'profile-variables';
+    return true;
+  };
+
   const closeOne = async (tab: ActiveRequest) => {
     if (tab.isDirty) {
-      const { customConfirm } = await import('../../utils/dialog');
-      if (!(await customConfirm('Unsaved Changes', 'You have unsaved changes. Are you sure you want to close this tab without saving?', 'Close anyway'))) {
-        return false;
+      const { unsavedChoice } = await import('../../utils/dialog');
+      const choice = await unsavedChoice(tab.name, canSaveTab(tab));
+      if (choice === 'save') {
+        // The tab's own editor runs the normal save and closes the tab only if it went through.
+        selectTab(tab.tabId!);
+        useSaveCloseStore.setState({ tabId: tab.tabId! });
       }
+      if (choice !== 'discard') return false;
     }
     closeTab(tab.tabId!);
     return true;

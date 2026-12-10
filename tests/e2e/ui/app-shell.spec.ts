@@ -477,6 +477,40 @@ test.describe('Tab close and context menu', () => {
     await expect(page.getByTestId('create-request-btn')).toBeVisible();
   });
 
+  // UI-SAVE-CLOSE: the dialog only offered to throw the changes away.
+  test('[UI-SAVE-CLOSE] a dirty tab can be saved and closed; Enter saves, a new request asks where first', async ({ page }) => {
+    const { colId, reqId } = await scene(page);
+    const urlBox = page.getByTestId('request-url-input');
+    await urlBox.fill('https://mock.test/changed');
+    const tab = tabs(page).filter({ hasText: 'Req' });
+    await tab.getByTestId('close-tab-btn').click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('"Req" has changes that are not saved.');
+    await expect(dialog.getByTestId('confirm-btn')).toHaveText('Close without saving');
+    await expect(dialog.getByTestId('confirm-save-btn')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(tab).toHaveCount(0);
+    expect((await (await page.request.get(`/api/requests/${reqId}`)).json()).url).toBe('https://mock.test/changed');
+
+    // Never saved: the Save dialog opens; cancelling it keeps the tab, saving closes it.
+    await page.getByTestId('new-tab-btn').click();
+    await urlBox.fill('https://mock.test/new');
+    const fresh = tabs(page).filter({ hasText: 'New Request' });
+    await fresh.getByTestId('close-tab-btn').click();
+    await dialog.getByTestId('confirm-save-btn').click();
+    await page.getByRole('dialog', { name: 'Save Request' }).getByRole('button', { name: 'Close' }).click();
+    await expect(fresh).toHaveCount(1);
+    await fresh.getByTestId('close-tab-btn').click();
+    await dialog.getByTestId('confirm-save-btn').click();
+    const save = page.getByRole('dialog', { name: 'Save Request' });
+    await save.getByTestId('save-req-name-input').fill('Saved on close');
+    await save.getByRole('button', { name: 'Col', exact: true }).click();
+    await save.getByTestId('save-req-submit-btn').click();
+    await expect(tabs(page).filter({ hasText: 'Saved on close' })).toHaveCount(0);
+    const rows = await (await page.request.get(`/api/collections/${colId}/requests`)).json();
+    expect(rows.map((r: any) => r.name)).toContain('Saved on close');
+  });
+
   test('the tab context menu closes others / to the right / to the left, confirming unsaved ones', async ({ page }) => {
     await openTabs(page, ['https://a.example.test', 'https://b.example.test', 'https://c.example.test', 'https://d.example.test']);
 

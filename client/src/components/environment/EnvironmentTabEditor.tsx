@@ -6,6 +6,7 @@ import { Button } from '../ui/Button';
 import { Lock, Eye, EyeOff, Trash2, Download, Save, Plus, ArrowLeftToLine } from 'lucide-react';
 import { useToastStore } from '../../store/toastStore';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
+import { useSaveAndClose } from '../../hooks/useSaveAndClose';
 import api from '../../api/axios';
 import { VariableNameInput } from '../common/VariableNameInput';
 import { suggestVariableNames } from '../../utils/variables';
@@ -144,9 +145,10 @@ export function EnvironmentTabEditor() {
     setRevealedIndices(newSet);
   };
 
-  const handleSave = async () => {
-    if (!env) return;
-    if (isGlobal && !activeWorkspace) return;
+  /** Resolves true only when the server has the changes. */
+  const handleSave = async (): Promise<boolean> => {
+    if (!env) return false;
+    if (isGlobal && !activeWorkspace) return false;
     setSaving(true);
     // The global env is a separate table/endpoint keyed by workspace, not a row in the regular environments table —
     // PUT /environments/:id would 404 since that id never exists there.
@@ -166,13 +168,13 @@ export function EnvironmentTabEditor() {
         const choice = await conflictChoice(`A newer version of this environment exists on the server, updated by ${who}${when}. Do you want to overwrite it?`,
           envConflictDiff(cur, { name, variables: localVars }, isGlobal));
         if (choice === 'load') {
-          if (await confirmDiscardEdits()) { loadServerVersion(cur); return; }
+          if (await confirmDiscardEdits()) { loadServerVersion(cur); return false; }
         }
         if (choice !== 'overwrite') {
           // Cancel: the tab stays marked; its banner offers the server version later.
           updateActiveRequest({ isConflicted: true });
           if (tabId) useConflictBanner.getState().put(tabId, { by: who, server: cur });
-          return;
+          return false;
         }
         res = await put(cur.version);
       }
@@ -190,9 +192,11 @@ export function EnvironmentTabEditor() {
       updateActiveRequest(isGlobal ? { isConflicted: false } : { name, isDirty: false, isConflicted: false });
       markSaved();
       useToastStore.getState().addToast('success', 'Environment saved');
+      return true;
     } catch (e) {
       console.error(e);
       useToastStore.getState().addToast('error', 'Failed to save environment');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -242,6 +246,7 @@ export function EnvironmentTabEditor() {
   };
 
   useSaveShortcut(() => { if (canWrite) handleSave(); });
+  useSaveAndClose(tabId, handleSave);
 
   if (!env) return (
     <div className="p-4 flex flex-col items-start gap-3 text-text-muted" data-testid="env-not-found">
