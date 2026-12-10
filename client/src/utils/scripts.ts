@@ -1,6 +1,6 @@
 import SandboxWorker from '../sandbox/worker?worker';
 import { useEnvironmentStore } from '../store/environmentStore';
-import { useCollectionStore } from '../store/collectionStore';
+import { storedScopes, collectionWrites } from './variables';
 import { useConsoleStore } from '../store/consoleStore';
 import { sendRequest } from '../transport';
 
@@ -18,21 +18,46 @@ interface ScriptResult {
 }
 
 function serializeVariables(collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>) {
-  const { environments, activeEnvironmentId, globalEnvironment } = useEnvironmentStore.getState();
-  const activeEnv = environments.find((e: any) => e._id === activeEnvironmentId);
-  const { collections } = useCollectionStore.getState();
-  const col = collections.find((c: any) => c._id === collectionId);
-  
-  const envVars = activeEnv?.variables.reduce((acc: any, v: any) => ({...acc, [v.key]: v.currentValue}), {}) || {};
-  const globVars = globalEnvironment?.variables.reduce((acc: any, v: any) => ({...acc, [v.key]: v.currentValue}), {}) || {};
-  const collVars: Record<string, any> = {};
-  const localVars: Record<string, any> = {};
-
-  if (col) col.variables?.forEach((v: any) => collVars[v.key] = v.value);
-  if (localVariables) localVariables.forEach((val: any, key: any) => localVars[key] = val);
-
-  return { environment: envVars, globals: globVars, collection: collVars, data: { ...(iterationData || {}) }, local: localVars };
+  const { global, environment, collection, profile } = storedScopes(collectionId, localVariables);
+  return { environment, globals: global, collection, profile, data: { ...(iterationData || {}) }, local: Object.fromEntries(localVariables || []) };
 }
+
+/** The Postman request definition given to pm.sendRequest (a URL or {url, method, header, body}) as a transport request. */
+function scriptRequest(request: any) {
+  if (typeof request === 'string') return { method: 'GET', url: request, headers: {} };
+  const headers: Record<string, string> = {};
+  const given = request.header ?? request.headers ?? {};
+  const rows = typeof given === 'string'
+    ? given.split('\n').filter((l) => l.includes(':')).map((l) => ({ key: l.slice(0, l.indexOf(':')).trim(), value: l.slice(l.indexOf(':') + 1).trim() }))
+    : Array.isArray(given) ? given : Object.entries(given).map(([key, value]) => ({ key, value }));
+  for (const h of rows as any[]) if (h?.key && !h.disabled) headers[h.key] = String(h.value ?? '');
+  const contentType = (value: string) => {
+    if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) headers['Content-Type'] = value;
+  };
+  const on = (list: any[] | undefined) => (list || []).filter((i) => i?.key && !i.disabled);
+
+  const def = request.body;
+  let body: any = typeof def === 'string' ? def : undefined;
+  if (def?.mode === 'raw') {
+    body = typeof def.raw === 'string' ? def.raw : JSON.stringify(def.raw);
+    if (def.options?.raw?.language === 'json') contentType('application/json');
+  } else if (def?.mode === 'urlencoded') {
+    body = new URLSearchParams(on(def.urlencoded).map((i) => [i.key, String(i.value ?? '')])).toString();
+    contentType('application/x-www-form-urlencoded');
+  } else if (def?.mode === 'formdata') {
+    // A script has no files to attach: text rows only.
+    body = { _isFormData: true, items: on(def.formdata).filter((i) => i.type !== 'file').map((i) => ({ type: 'text', key: i.key, value: String(i.value ?? '') })) };
+  } else if (def?.mode === 'graphql') {
+    let variables = def.graphql?.variables;
+    if (typeof variables === 'string') try { variables = JSON.parse(variables); } catch { /* sent as text */ }
+    body = JSON.stringify({ query: def.graphql?.query, variables });
+    contentType('application/json');
+  }
+  return { method: request.method || 'GET', url: request.url, headers, body };
+}
+
+/** How long a script may run without finishing. The time pm.sendRequest waits for a response does not count. */
+const SCRIPT_TIMEOUT_MS = 10_000;
 
 async function executeInSandbox(phase: 'pre-request' | 'test', script: string, options: {
   collectionId?: string;
@@ -40,17 +65,42 @@ async function executeInSandbox(phase: 'pre-request' | 'test', script: string, o
   localVariables?: Map<string, string>;
   response?: any;
   request?: SandboxRequest;
+  /** Cancel: the worker is terminated, even in the middle of a loop. */
+  signal?: AbortSignal;
 }): Promise<ScriptResult> {
   if (!script || !script.trim()) return { testResults: [] };
   
   return new Promise<ScriptResult>((resolve) => {
     let requestCount = 0;
+    let pendingRequests = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
     const worker = new SandboxWorker();
+    const { signal } = options;
+
+    const stop = () => {
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+      worker.terminate();
+    };
+    const fail = (error: string) => {
+      stop();
+      resolve({ testResults: [{ name: 'Script Execution', passed: false, error }] });
+    };
+    const cancel = () => fail('Canceled');
+    const armTimeout = () => {
+      timer = setTimeout(() => {
+        const error = `Script timed out after ${SCRIPT_TIMEOUT_MS / 1000} seconds`;
+        useConsoleStore.getState().addLog({ type: 'error', message: error });
+        fail(error);
+      }, SCRIPT_TIMEOUT_MS);
+    };
     
     worker.onmessage = (e) => {
       const msg = e.data;
       if (msg.type === 'result') {
-        worker.terminate();
+        stop();
         
         const headerWrites: Record<string, string> = {};
         const removedHeaders: string[] = [];
@@ -104,12 +154,11 @@ async function executeInSandbox(phase: 'pre-request' | 'test', script: string, o
              }
            } else if (w.scope === 'data' && w.action === 'unset') {
              if (options.iterationData) delete options.iterationData[w.key];
-           } else if ((w.scope === 'local' || w.scope === 'collection') && w.action === 'set') {
-             options.localVariables?.set(w.key, String(w.value));
-           } else if ((w.scope === 'local' || w.scope === 'collection') && w.action === 'unset') {
-             options.localVariables?.delete(w.key);
-           } else if ((w.scope === 'local' || w.scope === 'collection') && w.action === 'clear') {
-             options.localVariables?.clear();
+           } else if ((w.scope === 'local' || w.scope === 'collection') && options.localVariables) {
+             const map = w.scope === 'local' ? options.localVariables : collectionWrites(options.localVariables);
+             if (w.action === 'set') map.set(w.key, String(w.value));
+             else if (w.action === 'unset') map.delete(w.key);
+             else if (w.action === 'clear') map.clear();
            }
         });
         
@@ -126,9 +175,8 @@ async function executeInSandbox(phase: 'pre-request' | 'test', script: string, o
            requestMods: msg.requestMods
         });
       } else if (msg.type === 'error') {
-        worker.terminate();
         useConsoleStore.getState().addLog({ type: 'error', message: msg.error });
-        resolve({ testResults: [{ name: 'Script Execution', passed: false, error: msg.error }] });
+        fail(msg.error);
       } else if (msg.type === 'sendRequest') {
         const { id, request } = msg;
         requestCount++;
@@ -136,9 +184,11 @@ async function executeInSandbox(phase: 'pre-request' | 'test', script: string, o
           worker.postMessage({ type: 'sendRequestResult', id, error: 'Request limit exceeded (10 max)' });
           return;
         }
-        const url = typeof request === 'string' ? request : request.url;
-        const method = request.method || 'GET';
-        sendRequest({ method, url, headers: request.header || {} })
+        pendingRequests++;
+        clearTimeout(timer);
+        const settled = () => { if (--pendingRequests === 0 && !done) armTimeout(); };
+        sendRequest({ ...scriptRequest(request), signal })
+          .finally(settled)
           .then((res: any) => {
             worker.postMessage({ type: 'sendRequestResult', id, response: { ...res, code: res.status } });
           })
@@ -148,10 +198,7 @@ async function executeInSandbox(phase: 'pre-request' | 'test', script: string, o
       }
     };
     
-    worker.onerror = (err) => {
-      worker.terminate();
-      resolve({ testResults: [{ name: 'Script Execution', passed: false, error: err.message }] });
-    };
+    worker.onerror = (err) => fail(err.message);
     
     const variables = serializeVariables(options.collectionId, options.iterationData, options.localVariables);
     
@@ -166,18 +213,21 @@ async function executeInSandbox(phase: 'pre-request' | 'test', script: string, o
       };
     }
     
+    if (signal?.aborted) return cancel();
+    signal?.addEventListener('abort', cancel, { once: true });
+    armTimeout();
     worker.postMessage({ type: 'run', phase, script, request: options.request, response: serializedResponse, variables });
   });
 }
 
-export async function runPreRequestScript(script?: string, collectionId?: string, iterationData?: Record<string, any>, localVariables = new Map<string, string>(), request?: SandboxRequest) {
+export async function runPreRequestScript(script?: string, collectionId?: string, iterationData?: Record<string, any>, localVariables = new Map<string, string>(), request?: SandboxRequest, signal?: AbortSignal) {
   if (!script || !script.trim()) return undefined;
-  return executeInSandbox('pre-request', script, { collectionId, iterationData, localVariables, request });
+  return executeInSandbox('pre-request', script, { collectionId, iterationData, localVariables, request, signal });
 }
 
-export async function runTestScript(script?: string, response?: any, collectionId?: string, iterationData?: Record<string, any>, localVariables = new Map<string, string>(), request?: SandboxRequest) {
+export async function runTestScript(script?: string, response?: any, collectionId?: string, iterationData?: Record<string, any>, localVariables = new Map<string, string>(), request?: SandboxRequest, signal?: AbortSignal) {
   if (!script || !script.trim()) return undefined;
-  return executeInSandbox('test', script, { collectionId, iterationData, localVariables, response, request });
+  return executeInSandbox('test', script, { collectionId, iterationData, localVariables, response, request, signal });
 }
 
 type ReqShape = SandboxRequest;

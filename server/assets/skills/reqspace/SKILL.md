@@ -107,7 +107,8 @@ The reqSpace server stores requests; it does not send them for you. To run one:
 
 1. `GET /api/requests/:id` for the method, URL, headers, params and body.
 2. Get the variables from the environment the user names (or the global environment) and replace each
-   `{{name}}` in the URL, headers and body. Ask which environment to use when it is not clear.
+   `{{name}}` in the URL, headers and body. Ask which environment to use when it is not clear. A name defined in
+   several places takes the first of: personal (profile) variables, environment, collection variables, global.
 3. Send it yourself with `curl` and show the status, the important headers and the body.
    Do not send the reqSpace token to the target API, and confirm with the user before a request that changes
    data (POST/PUT/PATCH/DELETE) on a real system.

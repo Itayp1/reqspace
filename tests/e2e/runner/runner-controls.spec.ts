@@ -109,6 +109,24 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       expect(json.results[0].status).toBe(200);
     });
 
+    test('[BUG-4] after setNextRequest each result stays on its own request row', async ({ page }) => {
+      const u = await newUser('bug4');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [
+        { name: 'ReqA', url: 'http://runner-test.local/a', testScript: "reqSpace.setNextRequest('ReqC');" },
+        { name: 'ReqB', url: 'http://runner-test.local/b' },
+        { name: 'ReqC', url: 'http://runner-test.local/c' }]);
+      await page.route('http://runner-test.local/*', (r) => r.fulfill({ status: r.request().url().endsWith('/c') ? 201 : 200, body: 'ok' }));
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-iterations').fill('2');
+      await page.getByTestId('collection-runner-run-btn').click();
+      const rows = page.getByTestId('collection-runner-row');
+      await expect(rows).toHaveCount(6);
+      await expect(page.getByTestId('collection-runner-export-btn')).toBeVisible();
+      await expect(rows.nth(5)).toContainText('201');
+      for (const i of [2, 5]) await expect(rows.nth(i)).toContainText('201');
+      for (const i of [1, 4]) await expect(rows.nth(i)).not.toContainText(/20[01]/);
+    });
+
     test('[J2.1] with 3 iterations the runner lists a row per iteration', async ({ page }) => {
       const u = await newUser('j21');
       await mkCollection(u.ctx, u.wsId, 'RunCol', [{ name: 'A', url: 'http://runner-test.local/a' }]);

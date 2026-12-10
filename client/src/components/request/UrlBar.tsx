@@ -166,8 +166,8 @@ export function UrlBar() {
     activeRequest,
     updateActiveRequest,
     setResponseForTab,
-    setIsLoading,
-    isLoading,
+    setSending,
+    sendingTabs,
     markSaved,
   } = useRequestStore();
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
@@ -193,6 +193,7 @@ export function UrlBar() {
   const [isViewerForkModalOpen, setIsViewerForkModalOpen] = useState(false);
 
   const isDirty = !!activeRequest?.isDirty;
+  const sending = sendingTabs[activeRequest?.tabId ?? ''];
 
   useEffect(() => {
     if (!isSaveMenuOpen) return;
@@ -242,7 +243,8 @@ export function UrlBar() {
   // Ask once about names no scope defines; "Run Anyway" is remembered for the session.
   const [missing, setMissing] = useState<MissingVariable[] | null>(null);
   const handleSend = () => {
-    if (!activeRequest) return;
+    // One Send per tab at a time (the shortcut reaches here while Cancel is showing).
+    if (!activeRequest || useRequestStore.getState().sendingTabs[activeRequest.tabId!]) return;
     // A file row with nothing to send stops the Send; sending without the file would look like success.
     const missingKey = missingFileKey(activeRequest.body);
     if (missingKey !== null) {
@@ -281,6 +283,7 @@ export function UrlBar() {
     // Set once the request is fully built, so a failed send can still be logged.
     let sentSnapshot: Record<string, unknown> | null = null;
     let historyRecorded = false;
+    const abortController = new AbortController();
     // The URL after variable resolution, for error messages.
     let sentUrl = activeRequest.url;
     const recordHistory = (payload: Record<string, unknown>) => {
@@ -293,7 +296,7 @@ export function UrlBar() {
         .catch(err => console.error('Failed to save history', err));
     };
     try {
-      setIsLoading(true);
+      setSending(tabId, abortController);
 
       const { collections, foldersByCollection } = useCollectionStore.getState();
       // There's no flat top-level folders list — each bucket is keyed by
@@ -345,13 +348,13 @@ export function UrlBar() {
         body: rawBodyMode === 'raw' ? ((activeRequest.body as any)?.raw ?? '') : undefined,
         id: activeRequest._id, name: activeRequest.name, bodyDef: activeRequest.body, auth: activeRequest.auth,
       };
-      const preResult = await runPreRequestScript(preScripts.join('\n\n'), colId, undefined, localVariables, origRequest);
+      const preResult = await runPreRequestScript(preScripts.join('\n\n'), colId, undefined, localVariables, origRequest, abortController.signal);
 
       // 2. Resolve all variables in URL, headers, and body
       // pm.request changes made by the pre-request script (F1.2)
       const mods = diffRequestMods(origRequest, preResult?.requestMods);
       const urlTemplate = mods.url ?? activeRequest.url;
-      let resolvedUrl = resolveAllVariables(urlTemplate, colId, undefined, localVariables);
+      let resolvedUrl = resolveAllVariables(urlTemplate, colId, undefined, localVariables, { url: true });
       // Saved params the URL does not carry (no "?") would otherwise never be sent.
       if (!urlTemplate.includes('?')) {
         resolvedUrl = buildUrlWithParams(resolvedUrl, (activeRequest.params || []).map((p) => ({
@@ -472,9 +475,6 @@ export function UrlBar() {
         });
       }
 
-      const abortController = new AbortController();
-      (window as any).__abortController = abortController;
-
       if (activeRequest.settings?.encodeUrl === true) {
         try { finalUrl = new URL(finalUrl).href; } catch { /* not an absolute URL: send as typed */ }
       }
@@ -545,7 +545,7 @@ export function UrlBar() {
       }, colId, undefined, localVariables, {
         ...origRequest, url: reqPayload.url, method: reqPayload.method, headers: reqPayload.headers,
         body: typeof requestBody === 'string' ? requestBody : undefined,
-      });
+      }, abortController.signal);
 
       const testResults = [
         ...(preResult?.testResults || []),
@@ -647,7 +647,7 @@ export function UrlBar() {
         responseBody: errorBody,
       });
     } finally {
-      setIsLoading(false);
+      setSending(tabId, null);
     }
   };
 
@@ -1042,14 +1042,9 @@ export function UrlBar() {
 
         {/* Send Button */}
         <div className="flex gap-1">
-          {isLoading ? (
+          {sending ? (
             <button
-              onClick={() => {
-                if ((window as any).__abortController) {
-                  (window as any).__abortController.abort();
-                  (window as any).__abortController = null;
-                }
-              }}
+              onClick={() => sending.abort()}
               className="bg-danger text-white hover:opacity-90 flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-1"
             >
               <Activity size={16} className="opacity-0" />

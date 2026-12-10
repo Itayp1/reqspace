@@ -246,7 +246,7 @@ export const ConnectionEditor: React.FC = () => {
 
   const connect = () => {
     if (connected) return;
-    const url = resolve(rawUrl);
+    const url = resolveAllVariables(rawUrl, activeRequest?.collectionId, undefined, undefined, { url: true });
 
     if (protocol === 'WS' && (conn.wsAuthType && conn.wsAuthType !== 'none' || conn.wsVerifySsl === false)) {
       const api = desktop();

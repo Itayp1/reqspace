@@ -640,3 +640,64 @@ test.describe('Pre-request and test scripts: variables, pm.request, pm.response'
     });
   });
 }
+
+test('[BUG-2] pm.sendRequest sends its body and header lists', async ({ page }) => {
+  const seen = await mockServer(page);
+  await scene(page, {
+    preRequestScript: [
+      "pm.sendRequest({ url: 'https://mock.test/raw', method: 'POST', header: [{ key: 'X-List', value: 'a' }, { key: 'X-Off', value: 'b', disabled: true }], body: { mode: 'raw', raw: '{\"a\":1}', options: { raw: { language: 'json' } } } }, function () {});",
+      "pm.sendRequest({ url: 'https://mock.test/form', method: 'POST', headers: { 'X-Obj': 'o' }, body: { mode: 'urlencoded', urlencoded: [{ key: 'k', value: 'v w' }, { key: 'off', value: '1', disabled: true }] } }, function () {});",
+    ].join('\n'),
+  });
+  await page.getByTestId('request-send-btn').click();
+  await expect.poll(() => seen.length).toBe(3);
+  const raw = seen.find((r) => r.url.endsWith('/raw'))!;
+  expect(raw.body).toBe('{"a":1}');
+  expect(raw.headers).toMatchObject({ 'x-list': 'a', 'content-type': 'application/json' });
+  expect(raw.headers).not.toHaveProperty('x-off');
+  const form = seen.find((r) => r.url.endsWith('/form'))!;
+  expect(form.body).toBe('k=v+w');
+  expect(form.headers).toMatchObject({ 'x-obj': 'o', 'content-type': 'application/x-www-form-urlencoded' });
+});
+
+test('[BUG-8] scripts see the same variable values as {{var}}', async ({ page }) => {
+  const seen = await mockServer(page);
+  const keys = ['blank', 'off', 'both', 'prof'];
+  const { colId } = await scene(page, {
+    url: 'https://mock.test/x',
+    headers: keys.map((k) => ({ key: `X-Tpl-${k}`, value: `{{${k}}}`, enabled: true })),
+    preRequestScript: "['blank','off','both','prof'].forEach(function (k) { pm.request.addHeader({ key: 'X-Pm-' + k, value: String(pm.variables.get(k)) }); }); pm.request.addHeader({ key: 'X-Env-blank', value: String(pm.environment.get('blank')) }); pm.request.addHeader({ key: 'X-Env-off', value: String(pm.environment.has('off')) });",
+  }, [
+    { key: 'blank', initialValue: 'init', currentValue: '', enabled: true },
+    { key: 'off', initialValue: 'no', currentValue: 'no', enabled: false },
+    envVar('off2', '1'), envVar('both', 'from-env'), envVar('prof', 'from-env'),
+  ]);
+  const origin = { origin: new URL(page.url()).origin };
+  expect((await page.request.put(`/api/collections/${colId}`, { data: { variables: [{ key: 'both', value: 'from-col', enabled: true }] }, headers: origin })).ok()).toBeTruthy();
+  expect((await page.request.put('/api/user-profile-variables', { data: { variables: [{ key: 'prof', value: 'from-profile', enabled: true }] }, headers: origin })).ok()).toBeTruthy();
+  await page.reload();
+  await page.getByTestId('node-Col').click();
+  await page.getByTestId('node-Req').click();
+  await page.waitForLoadState('networkidle');
+  await page.getByTestId('request-send-btn').click();
+  await expect.poll(() => seen.length).toBe(1);
+  const h = seen[0].headers;
+  expect([h['x-tpl-blank'], h['x-tpl-both'], h['x-tpl-prof']]).toEqual(['init', 'from-env', 'from-profile']);
+  expect([h['x-pm-blank'], h['x-pm-both'], h['x-pm-prof']]).toEqual(['init', 'from-env', 'from-profile']);
+  expect([h['x-pm-off'], h['x-env-blank'], h['x-env-off']]).toEqual(['undefined', 'init', 'false']);
+});
+
+test('[BUG-10] an endless pre-request script can be canceled, and otherwise times out', async ({ page }) => {
+  test.setTimeout(60_000);
+  const seen = await mockServer(page);
+  await scene(page, { preRequestScript: 'while (true) {}' });
+  await page.getByTestId('request-send-btn').click();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByTestId('response-status')).toContainText('Canceled');
+  expect(seen).toHaveLength(0);
+
+  // Left alone, the script is terminated and the request goes out.
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20_000 });
+  expect(seen).toHaveLength(1);
+});

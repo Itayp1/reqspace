@@ -165,7 +165,8 @@ interface RequestStore {
   // tab before it completed. `activeResponse` mirrors the active tab's entry
   // here for existing readers (ResponseViewer etc).
   responsesByTab: Record<string, ResponseData | null>;
-  isLoading: boolean;
+  /** Tabs with a Send in flight, each with what cancels it. */
+  sendingTabs: Record<string, AbortController>;
 
   /** Opens (or selects) a tab. Returns false when the tab limit held it back for the limit dialog. */
   setActiveRequest: (req: ActiveRequest | null, opts?: OpenTabOptions) => boolean;
@@ -179,7 +180,7 @@ interface RequestStore {
   updateTab: (tabId: string, updates: Partial<ActiveRequest>) => void;
   setActiveResponse: (res: ResponseData | null) => void;
   setResponseForTab: (tabId: string, res: ResponseData | null) => void;
-  setIsLoading: (loading: boolean) => void;
+  setSending: (tabId: string, controller: AbortController | null) => void;
   /** Marks the active tab clean. `pending`: a save is in flight, so the last-saved reference waits for confirmSaved. */
   markSaved: (pending?: boolean) => void;
   /** The server stored `saved`: it becomes the tab's last-saved reference; `updates` (updatedAt, ...) are applied. */
@@ -350,7 +351,7 @@ export const useRequestStore = create<RequestStore>()(
       activeRequest: null,
       activeResponse: null,
       responsesByTab: {},
-      isLoading: false,
+      sendingTabs: {},
 
       tabLimit: null,
 
@@ -544,7 +545,12 @@ export const useRequestStore = create<RequestStore>()(
         };
       }),
 
-      setIsLoading: (isLoading) => set({ isLoading }),
+      setSending: (tabId, controller) => set((state) => {
+        const sendingTabs = { ...state.sendingTabs };
+        if (controller) sendingTabs[tabId] = controller;
+        else delete sendingTabs[tabId];
+        return { sendingTabs };
+      }),
 
       markSaved: (pending) => set((state) => {
         if (!pending && state.activeTabId && state.activeRequest) savedMap[state.activeTabId] = fingerprint(state.activeRequest);

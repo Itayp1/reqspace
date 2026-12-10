@@ -5,7 +5,7 @@ import CryptoJS from 'crypto-js';
 import Ajv from 'ajv';
 import * as uuidLib from 'uuid';
 import { buildRequest, buildResponse, requestMods } from './pmApi';
-import { expandVariables } from '../utils/dynamicVars';
+import { expandVariables, SCOPE_ORDER } from '../utils/dynamicVars';
 
 // Untrusted scripts (imported collections) run here, same-origin with the app: take away every way to reach the
 // network, on the global and on its prototypes, so a script cannot call /api with the user's cookie or exfiltrate data.
@@ -87,14 +87,15 @@ self.onmessage = async (e) => {
 
     // In-run copies so a get() after a set()/unset() in the same script sees
     // the change (the real stores are only updated by the host afterwards).
-    // shortcut: collection and local writes both persist in the host's one runner map, so the next script sees them in both scopes; split the map if that matters.
     const envState: Record<string, any> = { ...(variables?.environment || {}) };
     const globState: Record<string, any> = { ...(variables?.globals || {}) };
     const localState: Record<string, any> = { ...(variables?.local || {}) };
-    const collState: Record<string, any> = { ...(variables?.collection || {}), ...(variables?.local || {}) };
+    const collState: Record<string, any> = { ...(variables?.collection || {}) };
     const dataState: Record<string, any> = { ...(variables?.data || {}) };
-    // Postman precedence, narrowest first.
-    const chain = [localState, dataState, envState, collState, globState];
+    const profileState: Record<string, any> = variables?.profile || {};
+    // The same precedence as {{var}} on Send, strongest first.
+    const byScope = { profile: profileState, environment: envState, collection: collState, global: globState };
+    const chain = [localState, dataState, ...SCOPE_ORDER.map((s) => byScope[s])];
     const has = (s: Record<string, any>, k: string) => Object.prototype.hasOwnProperty.call(s, k);
     const replaceDeep = (v: any, lookup: (k: string) => { found: boolean; value?: any }): any => {
       if (typeof v === 'string') {

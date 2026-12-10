@@ -212,7 +212,6 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     }
     setResults(allRuns);
 
-    let globalIdx = 0;
     const localVariables = new Map<string, string>(); // Persist across the entire runner session
     const collection = useCollectionStore.getState().collections.find(c => c._id === collectionId);
     let folders: Folder[] = [];
@@ -233,10 +232,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         }
         const req: any = runList[i];
         const startTime = Date.now();
-        // Captured per request: the setResults updaters below run after this
-        // loop has moved on and incremented globalIdx, so reading the variable
-        // there wrote every result into the next row and dropped the last one.
-        const rowIdx = globalIdx;
+        // The row of this request in this iteration (setNextRequest jumps `i`), captured because the
+        // setResults updaters below run after the loop has moved on.
+        const rowIdx = iter * runList.length + i;
 
         try {
           let nextReqName: string | null | undefined = undefined;
@@ -254,13 +252,13 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           let preRes: Awaited<ReturnType<typeof runPreRequestScript>>;
           if (preScripts.length > 0) {
             const orig = runnerRequest(req);
-            preRes = await runPreRequestScript(preScripts.join('\n\n'), collectionId, iterationData, localVariables, orig);
+            preRes = await runPreRequestScript(preScripts.join('\n\n'), collectionId, iterationData, localVariables, orig, abortController.signal);
             if (preRes && preRes.nextRequest !== undefined) nextReqName = preRes.nextRequest;
             mods = diffRequestMods(orig, preRes?.requestMods);
           }
           const reqMethod = mods.method || req.method || 'GET';
 
-          const resolvedUrl = resolveAllVariables(mods.url ?? (req.url || ''), collectionId, iterationData, localVariables);
+          const resolvedUrl = resolveAllVariables(mods.url ?? (req.url || ''), collectionId, iterationData, localVariables, { url: true });
           const reqHeaders = req.headers?.reduce((acc: any, h: any) => {
             if (h.key && h.enabled) acc[h.key] = resolveAllVariables(h.value, collectionId, iterationData, localVariables);
             return acc;
@@ -344,7 +342,12 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             }, collectionId, iterationData, localVariables, {
               ...runnerRequest(req), url: appliedAuth.url, method: reqMethod, headers: appliedAuth.headers,
               body: typeof requestBody === 'string' ? requestBody : undefined,
-            });
+            }, abortController.signal);
+            // Stopped during the script: the row stays without a status, as for a stop mid-request.
+            if (stopRequestedRef.current) {
+              setIsRunning(false);
+              return;
+            }
             
             if (scriptReturn?.nextRequest !== undefined) {
               nextReqName = scriptReturn.nextRequest;
@@ -408,8 +411,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           }));
         }
 
-        globalIdx++;
-        if (delayMs > 0 && globalIdx < allRuns.length) {
+        // `i` already points before the next request here, also after setNextRequest.
+        if (delayMs > 0 && (i + 1 < runList.length || iter + 1 < iterations)) {
           await new Promise<void>(resolve => {
             const timer = setTimeout(resolve, delayMs);
             abortController.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
