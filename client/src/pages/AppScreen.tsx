@@ -6,6 +6,7 @@ import { ResponseViewer } from '../components/response/ResponseViewer';
 import { EnvironmentTabEditor } from '../components/environment/EnvironmentTabEditor';
 import ProfileVariablesEditor from '../components/environment/ProfileVariablesEditor';
 import { useRequestStore } from '../store/requestStore';
+import { matchesShortcut } from '../utils/shortcuts';
 import { SnapshotRequestPane, SnapshotResponsePane } from '../components/response/SnapshotView';
 
 export default function AppScreen() {
@@ -55,16 +56,12 @@ export default function AppScreen() {
       // Wait, if it bubbles from an input, we shouldn't prevent default if it's text.
       // Let's just allow it, but we can also trigger our undo. It's safer to only trigger if the target is NOT an input/textarea.
       // Actually, since all our params are inputs, we DO want Ctrl+Z to undo adding rows, changing auth types, etc.
-      if ((e.ctrlKey || e.metaKey) && (e.key ?? "").toLowerCase() === 'z') {
-        if (e.shiftKey) {
-          e.preventDefault();
-          redo();
-        } else {
-          e.preventDefault();
-          undo();
-        }
+      // matchesShortcut also matches by key code, so a non-Latin layout (Hebrew Z gives 'ז') works.
+      if (matchesShortcut(e, 'ctrl+z')) {
+        e.preventDefault();
+        undo();
       }
-      if ((e.ctrlKey || e.metaKey) && (e.key ?? "").toLowerCase() === 'y') {
+      if (matchesShortcut(e, 'ctrl+shift+z') || matchesShortcut(e, 'ctrl+y')) {
         e.preventDefault();
         redo();
       }

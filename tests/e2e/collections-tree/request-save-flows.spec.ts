@@ -241,6 +241,30 @@ test('undo after a save does not make the next save conflict with that save', as
   await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
 });
 
+// HEBREW-UNDO: with a Hebrew layout Z gives e.key 'ז' and Y gives 'ט'; request undo/redo checked e.key only.
+test('HEBREW-UNDO: Ctrl+Z / Ctrl+Y undo and redo a request edit on a Hebrew keyboard layout', async ({ page }) => {
+  await registerUser(page, 'hebundo');
+  await createCollectionUi(page, 'HebCol');
+  await addViaMenu(page, 'HebCol', 'new-request', 'HebReq');
+  await treeNode(page, 'HebReq').click();
+  const url = page.getByTestId('request-url-input');
+  await url.fill('{{host}}/a');
+  await page.waitForTimeout(600); // past the undo-coalescing window
+  await url.click();
+  await page.keyboard.type('/b');
+  await expect(url).toHaveValue('{{host}}/a/b');
+  await page.waitForTimeout(600);
+  const press = (key: string, code: string) => page.evaluate(([key, code]) => {
+    const ev = new KeyboardEvent('keydown', { key, code, ctrlKey: true, bubbles: true, cancelable: true });
+    (document.activeElement ?? document.body).dispatchEvent(ev);
+    return ev.defaultPrevented;
+  }, [key, code]);
+  expect(await press('ז', 'KeyZ')).toBe(true);
+  await expect(url).toHaveValue('{{host}}/a');
+  expect(await press('ט', 'KeyY')).toBe(true);
+  await expect(url).toHaveValue('{{host}}/a/b');
+});
+
 // The unsaved-changes dot must reflect a real difference from the saved state, not "an edit happened".
 test('request tab: type then delete a header value leaves the tab clean', async ({ page }) => {
   await registerUser(page, 'dirtyreq');
