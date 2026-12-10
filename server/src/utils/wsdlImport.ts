@@ -160,12 +160,19 @@ function classify(file: BundleFile): Parsed {
 
 interface SchemaDoc { doc: El; root: El; tns: string; qualified: boolean }
 
+// A sample body is a starting point, not a document: deep or wide schemas (8 levels of 8 children = 16 M elements)
+// and recursive element refs are cut here so the import stays fast.
+const SAMPLE_MAX_ELEMENTS = 2000;
+const SAMPLE_MAX_BYTES = 200 * 1024;
+const SAMPLE_MAX_DEPTH = 12;
+
 class SampleBuilder {
   private elements = new Map<string, { node: El; sd: SchemaDoc }>();
   private complex = new Map<string, { node: El; sd: SchemaDoc }>();
   private simple = new Set<string>();
   private groups = new Map<string, { node: El; sd: SchemaDoc }>();
   private prefixes = new Map<string, string>();
+  private budget = { n: 0, bytes: 0, cut: false };
   constructor(schemaTexts: string[]) {
     for (const t of schemaTexts) {
       let doc: El;
@@ -181,6 +188,9 @@ class SampleBuilder {
       }
     }
   }
+
+  /** Each body renders with its own prefix numbering and size budget. */
+  reset(): void { this.prefixes = new Map(); this.budget = { n: 0, bytes: 0, cut: false }; }
 
   hasElement(ns: string, local: string): boolean { return this.elements.has(`{${ns}}${local}`); }
 
@@ -201,7 +211,7 @@ class SampleBuilder {
   renderGlobal(ns: string, local: string, indent: string): string {
     const e = this.elements.get(`{${ns}}${local}`);
     if (!e) return `${indent}<${this.tag(ns, local)}>?</${this.tag(ns, local)}>`;
-    return this.renderDecl(e.node, e.sd, indent, 0, [], true);
+    return this.renderDecl(e.node, e.sd, indent, 0, [`e:{${ns}}${local}`], true);
   }
 
   /** Renders a part given by `type` as an unqualified wrapper element. */
@@ -217,11 +227,20 @@ class SampleBuilder {
   }
 
   private renderDecl(node: El, sd: SchemaDoc, indent: string, depth: number, stack: string[], qualifiedOverride?: boolean): string {
+    const b = this.budget;
+    if (b.cut) return '';
+    if (++b.n > SAMPLE_MAX_ELEMENTS || b.bytes > SAMPLE_MAX_BYTES) { b.cut = true; return `${indent}<!-- truncated: the sample body stops here (schema too large to expand) -->`; }
+    b.bytes += indent.length + 40;
+    const optional = attr(node, 'minOccurs') === '0';
     let decl = node, dsd = sd;
     if (attr(node, 'ref')) {
       const q = resolveQName(node, attr(node, 'ref'));
       const g = this.elements.get(`{${q.ns}}${q.local}`);
       if (!g) return `${indent}<${this.tag(q.ns, q.local)}>?</${this.tag(q.ns, q.local)}>`;
+      // A recursive element ref: an optional one is left out, a required one stays empty.
+      const ek = `e:{${q.ns}}${q.local}`;
+      if (stack.includes(ek) || depth > SAMPLE_MAX_DEPTH) return optional ? '' : `${indent}<${this.tag(q.ns, q.local)}/>`;
+      stack = [...stack, ek];
       decl = g.node; dsd = g.sd; qualifiedOverride = true;
     }
     const name = attr(decl, 'name');
@@ -237,12 +256,12 @@ class SampleBuilder {
       const key = `{${q.ns}}${q.local}`;
       const ct = q.ns === NS.xsd ? undefined : this.complex.get(key);
       if (ct) {
-        if (stack.includes(key) || depth > 8) children = [];
+        if (stack.includes(key) || depth > SAMPLE_MAX_DEPTH) { if (optional) return ''; children = []; }
         else { nextStack = [...stack, key]; children = this.childrenOfComplex(ct.node, ct.sd, nextStack); }
       }
     } else {
       const inline = kid(decl, NS.xsd, 'complexType');
-      if (inline) children = this.childrenOfComplex(inline, dsd, stack);
+      if (inline) children = depth > SAMPLE_MAX_DEPTH ? [] : this.childrenOfComplex(inline, dsd, stack);
       else if (!kid(decl, NS.xsd, 'simpleType')) leafType = 'xsd:anyType';
     }
     if (children === null) return `${indent}<${tag}>?<!-- ${leafType || 'xsd:string'} --></${tag}>`;
@@ -251,7 +270,7 @@ class SampleBuilder {
   }
 
   private renderParticles(list: { node: El; sd: SchemaDoc }[], indent: string, depth: number, stack: string[]): string {
-    return list.map((c) => this.renderDecl(c.node, c.sd, indent, depth, stack)).join('\n');
+    return list.map((c) => this.renderDecl(c.node, c.sd, indent, depth, stack)).filter(Boolean).join('\n');
   }
 
   /** The element declarations a complexType contains, in order, with the first branch of every choice. */
@@ -644,8 +663,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   // ── request bodies ──
   const sb = new SampleBuilder(Array.from(schemaFiles.values()).map((s) => s.content));
   for (const p of planned) {
-    // each body renders with its own prefix numbering
-    (sb as any).prefixes = new Map();
+    sb.reset();
     p.req.body = p.render(sb);
   }
 

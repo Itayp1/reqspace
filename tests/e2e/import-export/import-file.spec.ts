@@ -1098,6 +1098,52 @@ ${body}
       expect((await res.json()).message).toContain('DTDs are not allowed in WSDL/XSD');
       await u.ctx.dispose();
     });
+
+    // ── WSDL-REVIEW: findings of the WSDL standards review of 1.10.19 ──
+    test.describe('WSDL-REVIEW', () => {
+      /** Imports `files` (single WSDL text allowed); returns the requests and the stored validation set. */
+      async function imported(files: string | { id: string; name: string; url?: string; content: string }[]) {
+        const u = await newUser('wsdl_review');
+        const list = typeof files === 'string' ? [{ id: 'f0', name: 'r.wsdl', content: files }] : files;
+        const res = await importBundle(u, { main: 'f0', files: list });
+        const json = await res.json();
+        expect(res.status(), JSON.stringify(json)).toBe(200);
+        const reqs = await requestsOf(u, json.collectionId);
+        const [schema] = await (await u.ctx.get(`/api/collections/${json.collectionId}/schemas`)).json();
+        const set = await (await u.ctx.get(`/api/schemas/${schema.id}/validation`)).json();
+        await u.ctx.dispose();
+        return { reqs, set, warnings: (json.warnings ?? []) as { code: string; message: string }[] };
+      }
+      /** xmllint over `payload` (no envelope) against the set; a set that does not compile is an error too. */
+      async function lint(set: { root: string; files: Record<string, string> }, payload: string) {
+        const r = await validateXML({
+          xml: [{ fileName: 'payload.xml', contents: payload }],
+          schema: [{ fileName: set.root, contents: set.files[set.root] }],
+          preload: Object.entries(set.files).filter(([n]) => n !== set.root).map(([fileName, contents]) => ({ fileName, contents })),
+        }).catch((e: Error) => ({ valid: false, errors: [{ rawMessage: `schema did not compile: ${e.message}` }] }));
+        return (r.errors as { rawMessage: string }[]).map((e) => e.rawMessage);
+      }
+      /** The payload element of a generated envelope. */
+      const payloadOf = (raw: string) => raw.replace(/^[\s\S]*?<soapenv:Body>\s*/, '').replace(/\s*<\/soapenv:Body>[\s\S]*$/, '');
+      /** document/literal WSDL whose single part is element t:Req (urn:t) unless `part` says otherwise. */
+      const docWsdl = (types: string, part = '<wsdl:part name="p" xmlns:t="urn:t" element="t:Req"/>') => dwsdl({ types, parts: part });
+
+      test('B2 the sample body of 8 levels x 8 children is capped and says so; a recursive element ref terminates', async () => {
+        const levels = Array.from({ length: 8 }, (_, i) => `<xs:complexType name="T${i}"><xs:sequence>${Array.from({ length: 8 }, (_, k) => `<xs:element name="e${k}" type="${i < 7 ? `tns:T${i + 1}` : 'xs:string'}"/>`).join('')}</xs:sequence></xs:complexType>`).join('');
+        const t0 = Date.now();
+        const big = await imported(docWsdl(`<xs:schema targetNamespace="urn:t" xmlns:tns="urn:t" elementFormDefault="qualified"><xs:element name="Req" type="tns:T0"/>${levels}</xs:schema>`));
+        expect(Date.now() - t0).toBeLessThan(15000);
+        const raw = big.reqs[0].body.raw as string;
+        expect(raw.length).toBeLessThan(300 * 1024);
+        expect(raw).toContain('<!-- truncated');
+        expect(raw).toMatch(/<\/soapenv:Envelope>$/);
+
+        const rec = await imported(docWsdl('<xs:schema targetNamespace="urn:t" xmlns:tns="urn:t" elementFormDefault="qualified"><xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="name" type="xs:string"/><xs:element ref="tns:Req" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType></xs:element></xs:schema>'));
+        const body = payloadOf(rec.reqs[0].body.raw);
+        expect(body.match(/<ns\d:Req\b/g)).toHaveLength(1);
+        expect(await lint(rec.set, body.replace('?<!-- xs:string -->', 'x'))).toEqual([]);
+      });
+    });
   });
 
   test.describe('SEC10 - WSDL import does not follow external imports', () => {
