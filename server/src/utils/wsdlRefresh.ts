@@ -296,7 +296,10 @@ export function reviewRequests(requests: LinkedRequest[], schemaId: string, oldS
     if (edited && !editedParts.length) editedParts = ['request'];
     if (!edited) editedParts = [];
     const oldAddress = oldKey ? oldSet.operations[oldKey]?.address : undefined;
-    out.push({ id: r._id, name: r.name, folderId: r.folderId ?? null, method: r.method, operation: link.operation, oldKey, newKey, status, edited, editedParts, urlIsOldAddress: !!oldAddress && String(r.url ?? '').trim() === oldAddress });
+    const newAddress = newKey ? newSet.operations[newKey]?.address : undefined;
+    // Only a URL that will move counts: the old address, and the new WSDL has another one.
+    const urlIsOldAddress = !!oldAddress && String(r.url ?? '').trim() === oldAddress && !!newAddress && newAddress !== oldAddress;
+    out.push({ id: r._id, name: r.name, folderId: r.folderId ?? null, method: r.method, operation: link.operation, oldKey, newKey, status, edited, editedParts, urlIsOldAddress });
   }
   return out;
 }
@@ -310,16 +313,18 @@ const previews = new Map<string, CachedPreview>();
 
 export function cachePreview(p: Omit<CachedPreview, 'id' | 'expires'>): CachedPreview {
   const now = Date.now();
-  for (const [k, v] of previews) if (v.expires < now) previews.delete(k);
+  // A new review of the same schema by the same user replaces the earlier one (one user cannot push out the others').
+  for (const [k, v] of previews) if (v.expires < now || (v.userId === p.userId && v.schemaId === p.schemaId)) previews.delete(k);
   while (previews.size >= MAX_PREVIEWS) previews.delete(previews.keys().next().value as string);
   const entry = { ...p, id: randomUUID(), expires: now + PREVIEW_TTL_MS };
   previews.set(entry.id, entry);
   return entry;
 }
 
-export function takePreview(id: string, schemaId: string): CachedPreview | null {
+/** The review `id` of this schema, made by this user. */
+export function takePreview(id: string, schemaId: string, userId: string): CachedPreview | null {
   const p = previews.get(id);
-  if (!p || p.schemaId !== schemaId || p.expires < Date.now()) return null;
+  if (!p || p.schemaId !== schemaId || p.userId !== userId || p.expires < Date.now()) return null;
   return p;
 }
 

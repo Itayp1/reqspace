@@ -684,7 +684,7 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
   const skipCreate: string[] = req.body.skipCreate ?? [];
   // Owner decisions: removed operations are deleted by default; Overwrite keeps the user's values.
   const opts = { keepValues: true, keepHeaders: true, createNew: true, endpoints: true, removed: 'delete' as 'delete' | 'mark' | 'obsolete', backup: true, ...(req.body.options ?? {}) };
-  const preview = takePreview(previewId, req.params.id);
+  const preview = takePreview(previewId, req.params.id, String(req.user!._id));
   if (!preview) return res.status(409).json({ code: 'PREVIEW_EXPIRED', message: 'This review expired or was already applied. Check for changes again.' });
   const stored = await ApiSchemaRepository.findById(req.params.id);
   if (!stored) return res.status(404).json({ message: 'Schema not found' });
@@ -776,7 +776,8 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
         if (r.status === 'changed' && np) {
           const decision = !r.edited ? 'update' : decisions[r.id] ?? 'overwrite';
           if (decision === 'update' || decision === 'overwrite') {
-            if (decision === 'overwrite' && opts.backup && await SnapshotRepository.countByRequest(cur._id) < MAX_SNAPSHOTS_PER_REQUEST) {
+            // The backup is saved even when the request already has 50 snapshots: it is what an overwrite can be undone from.
+            if (decision === 'overwrite' && opts.backup) {
               const s = await SnapshotRepository.create({ requestId: cur._id, collectionId, workspaceId: wsId, createdBy: userId }, {
                 name: backupName, description: 'Saved before Refresh WSDL overwrote this request',
                 request: { method: cur.method, url: cur.url, params: cur.params, headers: cur.headers, auth: cur.auth, body: cur.body },
@@ -838,7 +839,7 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
   for (const f of out.folders) emitToWorkspace(wsId, 'folder:created', f);
   for (const r of out.created) emitToWorkspace(wsId, 'request:created', r);
   for (const r of out.updated) if (r) emitToWorkspace(wsId, 'request:updated', { ...r, _wsdlRefresh: tag });
-  for (const id of out.deleted) emitToWorkspace(wsId, 'request:deleted', id);
+  for (const id of out.deleted) { workspaceIdCache.delete(`request:${id}`); emitToWorkspace(wsId, 'request:deleted', id); }
   for (const s of out.snapshots) emitToWorkspace(wsId, 'snapshot:created', snapshotEvent(s));
   const payload = await schemaPayload(stored.id, collectionId);
   emitToWorkspace(wsId, 'schema:updated', { ...payload, refresh: { ...summary, byUserId: userId, by: byName } });

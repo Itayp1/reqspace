@@ -6,7 +6,7 @@ import { DialogPanel } from '../ui/Dialog';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useEscape } from '../../hooks/useEscape';
 import { useToastStore } from '../../store/toastStore';
-import { collectWsdlBundle, decodeXmlBytes } from '../../utils/wsdlBundle';
+import { collectWsdlBundle, decodeXmlBytes, isLocalAddress } from '../../utils/wsdlBundle';
 import { useCollectionSchemas } from './SoapOperationPicker';
 
 /** Opens "Refresh WSDL…" for a collection (and a schema of it, when known). Mounted once in App. */
@@ -207,6 +207,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
                 <input type="checkbox" data-testid="wsdl-refresh-save-url" checked={saveUrl} onChange={(e) => setSaveUrl(e.target.checked)} />
                 Save this URL as the source of the WSDL
               </label>
+              {isLocalAddress(effUrl.trim()) && <p data-testid="wsdl-refresh-local-url" role="note" className="text-xs text-warning">This is a local or private network address: it is fetched from this machine.</p>}
               <p className="text-xs text-text-muted">Fetched from this machine, like Import: the server never fetches it.</p>
             </>)}
             {effMode === 'file' && (
@@ -219,7 +220,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
             {remote.length > 0 && (
               <div className="bg-warning-subtle border border-warning/40 rounded p-3 text-xs">
                 <p className="font-semibold">This WSDL imports {remote.length === 1 ? 'a file' : `${remote.length} files`} from other hosts</p>
-                <ul className="mt-1">{remote.map((u) => <li key={u} className="font-mono truncate" title={u}>{u}</li>)}</ul>
+                <ul className="mt-1">{remote.map((u) => <li key={u} className="font-mono truncate" title={u}>{u}{isLocalAddress(u) && <span className="ml-1.5 font-sans text-warning">(local or private network address)</span>}</li>)}</ul>
                 <label className="mt-2 flex items-center gap-2"><input type="checkbox" data-testid="wsdl-refresh-allow-remote" checked={allowRemote} onChange={(e) => setAllowRemote(e.target.checked)} />Fetch them from this machine</label>
               </div>
             )}

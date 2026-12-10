@@ -1861,6 +1861,23 @@ ${body}
       await u.ctx.dispose();
     });
 
+    test('RF-9 the backup is saved even at 50 snapshots; UX P2-15 an endpoint is not "updated" when the address did not change', async () => {
+      const { u, collectionId, schemaId, ids } = await setup('wsdl_refresh_rf9');
+      const edited = (await requestsOf(u, collectionId)).find((r) => r._id === ids.edited);
+      for (let i = 0; i < 50; i++) {
+        const s = await u.ctx.post(`/api/requests/${ids.edited}/snapshots`, { data: { name: `s${i}`, request: { method: 'POST', url: edited.url }, response: { status: 200, statusText: 'OK', headers: {}, body: '', responseTime: 1, size: 0 } } });
+        expect(s.status(), await s.text()).toBe(201);
+      }
+      const p = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl({ quoteAction: 'urn:v3/GetQuote' })) })).json();
+      const rq = (id: string) => p.requests.find((r: any) => r.id === id);
+      expect(rq(ids.ping), 'same address: nothing to move').toMatchObject({ status: 'same', urlIsOldAddress: false });
+      const a = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256 } })).json();
+      expect(a.summary).toMatchObject({ snapshots: 1, endpoints: 0 });
+      const snaps = (await (await u.ctx.get(`/api/workspaces/${u.wsId}/snapshots`)).json()) as any[];
+      expect(snaps.filter((s) => s.requestId === ids.edited && /^Before WSDL refresh/.test(s.name))).toHaveLength(1);
+      await u.ctx.dispose();
+    });
+
     test('errors change nothing (invalid XML, WSDL 2.0, missing import); the same WSDL only sets Last refreshed; PATCH sets a clean source URL', async () => {
       const u = await newUser('wsdl_refresh_err');
       const { collectionId, schemaId } = await (await importBundle(u, { main: 'f0', files: [{ id: 'f0', name: 'q.wsdl', content: refreshWsdl() }] })).json();
@@ -1926,6 +1943,12 @@ ${body}
       await expect(dlg.getByTestId('wsdl-refresh-mode-url')).toBeChecked();
       await expect(dlg.getByTestId('wsdl-refresh-url')).toHaveValue(SRC);
       await expect(dlg.getByTestId('wsdl-refresh-schema'), 'one WSDL: no picker').toHaveCount(0);
+      // RF-11: a local / private address is pointed out, like Import.
+      await expect(dlg.getByTestId('wsdl-refresh-local-url')).toHaveCount(0);
+      await dlg.getByTestId('wsdl-refresh-url').fill('http://192.168.1.5/svc?wsdl');
+      await expect(dlg.getByTestId('wsdl-refresh-local-url')).toContainText('local or private network address');
+      await dlg.getByTestId('wsdl-refresh-url').fill(SRC);
+      await expect(dlg.getByTestId('wsdl-refresh-local-url')).toHaveCount(0);
       await dlg.getByTestId('wsdl-refresh-check').click();
       await expect(dlg.getByTestId('wsdl-refresh-filter-changed')).toContainText('1');
       expect(hits.some((h) => h.startsWith('https://wsdl-refresh.example.test/svc/q.wsdl')), 'fetched from the browser').toBe(true);

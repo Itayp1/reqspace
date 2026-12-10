@@ -178,3 +178,11 @@ export async function collectWsdlBundle(input: CollectInput): Promise<{ files: B
   }
   return { files, missing, failed, remote };
 }
+
+/** Loopback, link-local and private-range hosts (and .local names): pointed out before anything is fetched from them. */
+export function isLocalAddress(u: string): boolean {
+  let h = '';
+  try { h = new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, ''); } catch { return false; }
+  return h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '::1' || (h.includes(':') && /^(f[cd]|fe80:)/.test(h))
+    || /^(127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h);
+}

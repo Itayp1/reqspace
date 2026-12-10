@@ -11,7 +11,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useToastStore } from '../../store/toastStore';
-import { collectWsdlBundle, planWsdlBundle, decodeXmlBytes } from '../../utils/wsdlBundle';
+import { collectWsdlBundle, planWsdlBundle, decodeXmlBytes, isLocalAddress } from '../../utils/wsdlBundle';
 
 // Follows an internal `#/a/b` reference. External refs are never fetched (no
 // SSRF, no hanging): they resolve to undefined and the caller falls back.
@@ -139,13 +139,6 @@ function isEnvironmentFile(parsed: any): boolean {
   return Array.isArray(parsed.values) || Array.isArray(parsed.variables);
 }
 
-/** Loopback, link-local and private-range hosts (and .local names): pointed out before anything is fetched from them. */
-function isLocalAddress(u: string): boolean {
-  let h = '';
-  try { h = new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, ''); } catch { return false; }
-  return h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '::1' || (h.includes(':') && /^(f[cd]|fe80:)/.test(h))
-    || /^(127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h);
-}
 
 /** Compiles the imported schema set once (in the validator worker): the reason Validate cannot use it, else null. */
 async function wsdlSchemaProblem(schemaId?: string): Promise<string | null> {
