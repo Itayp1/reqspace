@@ -279,7 +279,7 @@ export function SavedResponsesPanel({ requestId, requestName }: { requestId: str
   const modals = createPortal(<>
     {edit && <SnapshotDialog edit={edit} onClose={() => setEdit(null)} />}
     {del && (
-      <ConfirmModal title="Delete saved response" message={`Delete "${del.name}"? This cannot be undone.`}
+      <ConfirmModal title="Delete saved response" message={<>Delete "<bdi className="font-semibold text-text">{del.name}</bdi>"? This cannot be undone.</>}
         onCancel={() => setDel(null)}
         onConfirm={async () => {
           const s = del; setDel(null);

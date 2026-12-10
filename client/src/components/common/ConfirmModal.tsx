@@ -4,7 +4,7 @@ import { ModalOverlay, CONFIRM_Z } from './ModalOverlay';
 
 interface ConfirmModalProps {
   title: string;
-  message: string;
+  message: React.ReactNode;
   confirmLabel?: string;
   children?: React.ReactNode;
   /** A third choice between Cancel and the confirm button (e.g. a conflict's "Load server version"). */

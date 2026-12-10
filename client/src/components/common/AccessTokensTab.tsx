@@ -222,7 +222,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
       )}
 
       {toRevoke && (
-        <ConfirmModal title="Revoke access token" message={`Agents using “${toRevoke.name}” will stop working immediately. This cannot be undone.`}
+        <ConfirmModal title="Revoke access token" message={<>Agents using “<bdi className="font-semibold text-text">{toRevoke.name}</bdi>” will stop working immediately. This cannot be undone.</>}
           confirmLabel="Revoke" onConfirm={revoke} onCancel={() => setToRevoke(null)} />
       )}
     </div>

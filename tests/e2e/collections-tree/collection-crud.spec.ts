@@ -811,3 +811,15 @@ test.describe('Copy to Workspace as a viewer', () => {
   });
 });
 });
+
+// UI-BDI-DIALOG: a Hebrew name inside an English sentence reordered the quotes and the question mark.
+test('UI-BDI-DIALOG: the delete dialog isolates the collection name', async ({ page }) => {
+  await registerUser(page, 'bdi');
+  const name = 'לקוחות 2';
+  await createCollectionUi(page, name);
+  await openNodeMenu(page, name);
+  await page.getByTestId('action-menu-delete').click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.locator('bdi')).toHaveText(name);
+  await expect(dialog).toContainText(`Delete "${name}"? All folders and requests inside will be permanently removed.`);
+});

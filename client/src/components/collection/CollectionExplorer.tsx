@@ -37,7 +37,7 @@ const isTouch = () => !!window.matchMedia?.('(pointer: coarse)').matches;
 interface ConfirmConfig {
   isOpen: boolean;
   title: string;
-  message: string;
+  message: React.ReactNode;
   onConfirm: () => void;
 }
 
@@ -826,7 +826,7 @@ const CollectionNodeImpl = ({
   return (
     <div className="select-none">
       {askDetach && createPortal(
-        <ConfirmModal title="Detach from source" confirmLabel="Detach" message={`Stop syncing "${collection.name}" from its source? Your copy stays; this can't be undone.`}
+        <ConfirmModal title="Detach from source" confirmLabel="Detach" message={<>Stop syncing "<bdi className="font-semibold text-text">{collection.name}</bdi>" from its source? Your copy stays; this can't be undone.</>}
           onCancel={() => setAskDetach(false)} onConfirm={() => { setAskDetach(false); void detachFromSource(); }} />,
         document.body,
       )}
@@ -1192,7 +1192,7 @@ export const CollectionExplorer: React.FC = () => {
       setConfirmConfig({
         isOpen: true,
         title: 'Delete Folder',
-        message: `Are you sure you want to delete folder "${ev.detail.name}"?`,
+        message: <>Are you sure you want to delete folder "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"?</>,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); deleteFolder(ev.detail.id); },
       });
     };
@@ -1201,7 +1201,7 @@ export const CollectionExplorer: React.FC = () => {
       setConfirmConfig({
         isOpen: true,
         title: 'Delete request',
-        message: `Are you sure you want to delete request "${ev.detail.name}"?`,
+        message: <>Are you sure you want to delete request "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"?</>,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); deleteRequest(ev.detail.id); },
       });
     };
@@ -1291,7 +1291,7 @@ export const CollectionExplorer: React.FC = () => {
     setConfirmConfig({
       isOpen: true,
       title: 'Delete Collection',
-      message: `Delete "${name}"? All folders and requests inside will be permanently removed.`,
+      message: <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? All folders and requests inside will be permanently removed.</>,
       onConfirm: () => {
         setConfirmConfig(c => ({ ...c, isOpen: false }));
         deleteCollection(id);

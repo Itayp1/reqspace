@@ -2,6 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { useToastStore } from '../../store/toastStore';
 import { X } from 'lucide-react';
 
+/** A quoted name inside a toast keeps its own direction, so a Hebrew name does not scramble the sentence. The text is unchanged. */
+const isolateQuoted = (message: string) =>
+  message.split(/(?<=["“])([^"“”\n]+)(?=["”])/).map((part, i) => (i % 2 ? <bdi key={i}>{part}</bdi> : part));
+
 export const ToastContainer: React.FC = () => {
   const { toasts, removeToast } = useToastStore();
   // Below md a bottom sheet owns the bottom edge (its action buttons), so toasts move to the top while one is open.
@@ -31,7 +35,7 @@ export const ToastContainer: React.FC = () => {
         >
           <span className="text-sm break-words min-w-0">
             {toast.title && <strong className="block">{toast.title}</strong>}
-            {toast.message}
+            {isolateQuoted(String(toast.message))}
           </span>
           {toast.action && (
             <button onClick={() => { toast.action!.run(); removeToast(toast.id); }}

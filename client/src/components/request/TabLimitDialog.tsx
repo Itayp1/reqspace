@@ -104,7 +104,7 @@ function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
           <h2 id="tab-limit-title" className="text-lg font-semibold">Tab limit reached</h2>
           <p className="mt-1.5 text-sm text-text-muted leading-relaxed">
             You have <b className="text-text">{total}</b> tabs open and the limit is <b className="text-text">{max}</b>.{' '}
-            Close {need === 1 ? 'a tab' : <><b className="text-text">{need}</b> tabs</>} to open <b className="text-text">“{pendingName}”</b>.
+            Close {need === 1 ? 'a tab' : <><b className="text-text">{need}</b> tabs</>} to open <b className="text-text">“<bdi>{pendingName}</bdi>”</b>.
             {need > 1 && <><br />You have more tabs open than the limit (it was lowered, or the tabs were open before).</>}
           </p>
         </header>

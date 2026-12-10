@@ -196,7 +196,7 @@ export default function AdminPage() {
   const handleRevoke = (id: string) => runUserAction(() => api.post(`/admin/users/${id}/revoke`), 'Super admin role revoked');
   // Suspending signs the user out at once, so it asks first; reactivating is harmless and stays one click.
   const handleSuspend = async (id: string, suspend: boolean, name?: string) => {
-    if (suspend && !(await customConfirm('Suspend user', `Suspend ${name || 'this user'}? They are signed out at once and cannot sign in until reactivated.`, 'Suspend'))) return;
+    if (suspend && !(await customConfirm('Suspend user', <>Suspend <bdi className="font-semibold text-text">{name || 'this user'}</bdi>? They are signed out at once and cannot sign in until reactivated.</>, 'Suspend'))) return;
     runUserAction(() => api.post(`/admin/users/${id}/suspend`, { suspended: suspend }), suspend ? 'User suspended' : 'User reactivated');
   };
   const handleUserDeleted = async () => {

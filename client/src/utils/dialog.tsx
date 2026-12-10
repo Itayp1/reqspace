@@ -20,7 +20,7 @@ function mountDialog(render: (close: () => void) => React.ReactNode) {
   });
 }
 
-export async function customConfirm(title: string, message: string, confirmLabel: string = 'Confirm'): Promise<boolean> {
+export async function customConfirm(title: string, message: React.ReactNode, confirmLabel: string = 'Confirm'): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     let result = false;
     mountDialog((close) => (
