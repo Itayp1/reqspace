@@ -50,7 +50,10 @@ export async function getValidationSet(id: string): Promise<ValidationSet | null
 
 /** An operation by its key; an old `port#operation` key (before 1.10.20) also finds `service/port#operation`. */
 export function findOperation(set: ValidationSet, key: string): ValidationSet['operations'][string] | undefined {
-  return set.operations[key] ?? Object.entries(set.operations).find(([k]) => k.endsWith(`/${key}`))?.[1];
+  if (set.operations[key]) return set.operations[key];
+  // an old port#operation key: only when exactly one service/port#operation ends in it (two services can share a port name)
+  const hits = Object.entries(set.operations).filter(([k]) => k.endsWith(`/${key}`));
+  return hits.length === 1 ? hits[0][1] : undefined;
 }
 
 export interface ResponseValidationResult extends ValidationResult {

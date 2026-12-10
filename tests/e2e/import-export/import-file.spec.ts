@@ -1571,6 +1571,30 @@ ${body}
         expect(nope.warnings.map((w) => w.message).join('\n')).toMatch(/nope/);
       });
 
+      test('N16 a set stored before 1.10.20 (port#operation keys) is rebuilt from its stored files when it is read', async () => {
+        const dbPath = process.env.REQSPACE_E2E_DB_PATH;
+        test.skip(!dbPath || !fs.existsSync(dbPath) || (process.env.DB_TYPE || 'sqlite') !== 'sqlite', 'needs the e2e SQLite file');
+        const u = await newUser('wsdl_review_old');
+        const res = await importBundle(u, { main: 'f0', files: [{ id: 'f0', name: 'r.wsdl', content: docWsdl('<xs:schema targetNamespace="urn:t" elementFormDefault="qualified"><xs:element name="Req" type="xs:int"/></xs:schema>') }] });
+        const { collectionId } = await res.json();
+        const [schema] = await (await u.ctx.get(`/api/collections/${collectionId}/schemas`)).json();
+        // what 1.10.19 stored: operations keyed port#operation
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const Database = require(path.join(__dirname, '..', '..', '..', 'server', 'node_modules', 'better-sqlite3'));
+        const db = new Database(dbPath!);
+        try {
+          const row = db.prepare('SELECT validation FROM api_schemas WHERE id = ?').get(schema.id);
+          const v = JSON.parse(row.validation);
+          v.operations = Object.fromEntries(Object.entries(v.operations).map(([k, o]) => [k.replace(/^[^/]*\//, ''), o]));
+          delete v.format;
+          db.prepare('UPDATE api_schemas SET validation = ?, sha256 = ? WHERE id = ?').run(JSON.stringify(v), 'b'.repeat(64), schema.id);
+        } finally { db.close(); }
+        const got = await u.ctx.get(`/api/schemas/${schema.id}/validation`);
+        expect(Object.keys((await got.json()).operations)).toEqual(['S/P#Submit']);
+        expect(got.headers().etag).not.toBe(`"${'b'.repeat(64)}"`);
+        await u.ctx.dispose();
+      });
+
       test('N9 the Import dialog test-compiles the schema once and warns when Validate cannot use it', async ({ page }) => {
         await openWsdl(page, 'wsdl_review_probe');
         await page.getByTestId('import-wsdl-text').fill(docWsdl('<xs:schema targetNamespace="urn:t" xmlns:t="urn:t" elementFormDefault="qualified"><xs:element name="Req" type="t:Nope"/></xs:schema>'));

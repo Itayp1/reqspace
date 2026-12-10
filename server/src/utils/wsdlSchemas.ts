@@ -40,6 +40,6 @@ export async function upgradedSchema(schema: IApiSchemaRecord): Promise<IApiSche
 /** An operation by its key; an old `port#operation` key (before 1.10.20) also finds `service/port#operation`. */
 export function findOperation(set: ValidationSet, key: string): [string, OperationMeta] | null {
   if (set.operations[key]) return [key, set.operations[key]];
-  const hit = Object.entries(set.operations).find(([k]) => k.endsWith(`/${key}`));
-  return hit ?? null;
+  const hits = Object.entries(set.operations).filter(([k]) => k.endsWith(`/${key}`));
+  return hits.length === 1 ? hits[0] : null; // two services can share a port name: only a unique match
 }

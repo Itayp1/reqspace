@@ -395,6 +395,20 @@ test.describe('WSDL validate', () => {
     await expect(first).toContainText('{urn:q}Missing');
   });
 
+  // WSDL-N16: a request linked before 1.10.20 names its operation port#operation; the set is keyed service/port#operation now.
+  test('a request linked with an old port#operation key validates against the service/port#operation set', async ({ page }) => {
+    const { requestId } = await open(page, VALID);
+    const put = await page.request.put(`/api/requests/${requestId}`, { data: { settings: { schema: { id: (await (await page.request.get(`/api/requests/${requestId}`)).json()).settings.schema.id, operation: 'QuoteSoap#GetQuote' } } } });
+    expect(put.ok(), await put.text()).toBeTruthy();
+    await page.reload();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap']) await page.getByTestId(`node-${n}`).click();
+    await page.getByTestId('node-GetQuote').click();
+    await page.getByTestId('req-tab-body').click();
+    await page.getByTestId('body-validate-btn').click();
+    await expect(page.getByTestId('validation-summary')).toContainText('Valid against QuoteSoap#GetQuote', { timeout: 30000 });
+  });
+
   // WSDL-N12: the DOCTYPE warning did not say that SOAP forbids it.
   test('a DOCTYPE in the body is a warning that SOAP forbids it', async ({ page }) => {
     await open(page, '<!DOCTYPE soap:Envelope>\n' + VALID);
