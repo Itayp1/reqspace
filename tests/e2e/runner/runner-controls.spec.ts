@@ -121,10 +121,40 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await page.getByTestId('collection-runner-run-btn').click();
       const dl = page.waitForEvent('download');
       await page.getByTestId('collection-runner-export-btn').click();
+      await page.getByRole('menuitem', { name: 'JSON' }).click();
       const file = await (await dl).path();
       const json = JSON.parse(fs.readFileSync(file!, 'utf8'));
       expect(json.results.length).toBe(1);
       expect(json.results[0].status).toBe(200);
+    });
+
+    test('[REPORT-EXPORT] results export as HTML and JUnit XML, with test results and escaped names', async ({ page }) => {
+      const u = await newUser('report');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [
+        { name: '<img src=x>', url: 'http://runner-test.local/a', testScript: "pm.test('is teapot', () => pm.response.to.have.status(418));" }]);
+      await page.route('http://runner-test.local/*', (r) => r.fulfill({ status: 200, body: 'ok' }));
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-run-btn').click();
+      const download = async (item: RegExp) => {
+        await page.getByTestId('collection-runner-export-btn').click();
+        const dl = page.waitForEvent('download');
+        await page.getByRole('menuitem', { name: item }).click();
+        const d = await dl;
+        return { name: d.suggestedFilename(), text: fs.readFileSync((await d.path())!, 'utf8') };
+      };
+      const html = await download(/HTML report/);
+      expect(html.name).toBe('RunCol-run-report.html');
+      expect(html.text).toContain('&lt;img src=x&gt;');
+      expect(html.text).not.toContain('<img');
+      const junit = await download(/JUnit XML/);
+      expect(junit.name).toBe('RunCol-run-junit.xml');
+      expect(junit.text).toContain('<testcase name="is teapot"');
+      expect(junit.text).toContain('<failure message=');
+      // Escape closes the menu only, not the runner.
+      await page.getByTestId('collection-runner-export-btn').click();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toBeHidden();
+      await expect(page.getByTestId('collection-runner-modal')).toBeVisible();
     });
 
     test('[BUG-4] after setNextRequest each result stays on its own request row', async ({ page }) => {

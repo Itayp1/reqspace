@@ -19,24 +19,13 @@ import { useSettingsStore } from '../../store/settingsStore';
 import { notifyHistoryUpdated } from '../../utils/historySync';
 import { findMissingVariables, type MissingVariable } from '../../utils/missingVariables';
 import { MissingVariablesModal } from './MissingVariablesModal';
+import { RunExportMenu } from './RunExportMenu';
+import { formatReport, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunResult, type RunTest } from '../../utils/runReport';
 
 interface CollectionRunnerModalProps {
   collectionId: string;
   collectionName: string;
   onClose: () => void;
-}
-
-interface RunResult {
-  requestId: string;
-  name: string;
-  method: string;
-  url?: string;
-  iteration?: number;
-  status?: number;
-  statusText?: string;
-  time?: number;
-  passed?: boolean;
-  error?: string;
 }
 
 const MAX_ITERATIONS = 1000;
@@ -125,18 +114,13 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     setDataInputKey(k => k + 1);
   };
 
-  const exportResults = () => {
-    const payload = {
-      collection: collectionName,
-      exportedAt: new Date().toISOString(),
-      iterations,
-      results,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
+  const exportResults = (kind: ReportKind) => {
+    const report = { collection: collectionName, exportedAt: new Date().toISOString(), iterations, results };
+    const type = { html: 'text/html', junit: 'application/xml', json: 'application/json' }[kind];
+    const url = URL.createObjectURL(new Blob([formatReport(report, kind)], { type }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${collectionName.replace(/[^\w.-]+/g, '_') || 'collection'}-run-results.json`;
+    a.download = reportFileName(collectionName, kind);
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -257,7 +241,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             { responseBody: (res.size || 0) > 512 * 1024 ? `[Response body not saved to history: ${((res.size || 0) / (1024 * 1024)).toFixed(1)} MB, over the 512 KB limit]` : responseBody, responseStatus: statusCode, responseStatusText: res.statusText || '', responseHeaders: res.headers || {}, responseTime: duration, responseSize: res.size || 0 },
           );
 
-          let testPassed = statusCode >= 200 && statusCode < 400;
+          const preTests: RunTest[] = preRes?.testResults || [];
+          let testResults: RunTest[] = [];
           if (scripts.test) {
             const scriptReturn = await runTestScript(scripts.test, {
               status: statusCode,
@@ -279,11 +264,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               nextReqName = scriptReturn.nextRequest;
             }
 
-            const testResults = scriptReturn?.testResults || [];
-            if (testResults && testResults.length > 0) {
-              testPassed = testResults.every(tr => tr.passed);
-            }
+            testResults = scriptReturn?.testResults || [];
           }
+          const testPassed = requestPassed(statusCode, testResults, preTests);
 
           setResults(prev => prev.map((item, idx) => {
             if (idx === rowIdx) {
@@ -293,6 +276,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                 statusText: res.statusText || 'OK',
                 time: duration,
                 passed: testPassed,
+                tests: [...preTests, ...testResults],
               };
             }
             return item;
@@ -300,12 +284,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
 
           if (nextReqName === null) {
             break; // Stop iteration
-          } else if (typeof nextReqName === 'string') {
-            const targetIdx = runList.findIndex(r => r.name === nextReqName || r._id === nextReqName);
-            if (targetIdx !== -1) {
-              i = targetIdx - 1; // will be incremented by loop
-            }
           }
+          i = jumpIndex(runList, i, nextReqName); // will be incremented by loop
         } catch (err: any) {
           if (stopRequestedRef.current) {
             // Stopped mid-request: leave the row as it was (no status) and end the run.
@@ -605,7 +585,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-3 border-t border-border flex justify-end gap-2">
+        <div className="relative sm:static p-3 border-t border-border flex flex-wrap justify-end gap-2">
           {results.length > 0 && !isRunning && (
             <button
               data-testid="collection-runner-reset-btn"
@@ -615,15 +595,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               Clear results
             </button>
           )}
-          {completedCount > 0 && (
-            <button
-              data-testid="collection-runner-export-btn"
-              onClick={exportResults}
-              className="px-4 py-1.5 text-xs rounded border border-border text-text-muted hover:bg-surface"
-            >
-              Export results
-            </button>
-          )}
+          {completedCount > 0 && <RunExportMenu onPick={exportResults} />}
           <button
             onClick={onClose}
             className="px-4 py-1.5 text-xs rounded border border-border text-text-muted hover:bg-surface"
