@@ -1,5 +1,5 @@
 import api from '../api/axios';
-import { buildXsdDocument, checkSoap, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, type OperationInfo, type ValidationIssue } from './soap';
+import { blankPrologDoctype, buildXsdDocument, checkSoap, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, type OperationInfo, type ValidationIssue } from './soap';
 
 export type { ValidationIssue } from './soap';
 
@@ -48,8 +48,6 @@ export async function getValidationSet(id: string): Promise<ValidationSet | null
   return set;
 }
 
-const stripDoctype = (text: string) => text.replace(/<!DOCTYPE[\s\S]*?(\[[\s\S]*?\]\s*)?>/i, (m) => m.replace(/[^\n]/g, ' '));
-
 export async function validateRequest(input: ValidateInput): Promise<ValidationResult> {
   const t0 = performance.now();
   const [svcPort, operation] = input.schema.operation.split('#');
@@ -62,8 +60,9 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
   const issues: ValidationIssue[] = [];
   // A DOCTYPE is never expanded: it is blanked before anything parses the text.
   let text = input.body;
-  if (/<!DOCTYPE/i.test(text)) {
-    text = stripDoctype(text);
+  const blanked = blankPrologDoctype(text);
+  if (blanked !== null) {
+    text = blanked;
     issues.push({ severity: 'warning', code: 'envelope', message: 'The DOCTYPE declaration was ignored: entities are never expanded' });
   }
   issues.push(...unresolvedVarIssues(text, input.envName));
@@ -94,6 +93,10 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
 
   const { runXsd } = await import('./xsdWorker');
   const run = await runXsd({ root: op.root ?? set.root, files: set.files }, 'payload.xml', buildXsdDocument(text, soap.payload, soap.els));
+  if (run.parseError) {
+    issues.push({ severity: 'error', code: 'not-well-formed', message: `The payload is not well-formed XML: ${run.parseError.message}`, line: run.parseError.line });
+    return done(issues);
+  }
   if (run.schemaError) {
     // Not the request's fault: the stored schema set itself does not compile (XSD 1.1, a broken or missing import).
     issues.push({ severity: 'warning', code: 'schema-unusable', message: `The schema could not be compiled, so the payload was not checked: ${run.schemaError.replace(/^[^:]*:\d+: (?:element \w+: )?Schemas parser error : /, '')}` });

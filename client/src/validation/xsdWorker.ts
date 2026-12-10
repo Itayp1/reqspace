@@ -13,7 +13,19 @@ const INITIAL_PAGES = 256;
 const MAX_PAGES = 1024;
 
 /** `schemaError`: the schema set did not compile, so nothing was validated (the first compiler message). */
-export interface XsdRun { valid: boolean; errors: { rawMessage: string }[]; stderr: string; schemaError?: string }
+export interface XsdRun { valid: boolean; errors: { rawMessage: string }[]; stderr: string; schemaError?: string; parseError?: { line?: number; message: string } }
+
+/**
+ * A failed xmllint run (exit code other than 0, 3, 4): the schema set did not compile, the payload did not parse
+ * ("payload.xml:4: parser error : ..."), or the validator itself failed.
+ */
+export function classifyXmllintExit(exitCode: number, stderr: string): { schemaError: string } | { parseError: { line?: number; message: string } } | { failure: string } {
+  const text = String(stderr ?? '').trim();
+  if (/Schemas parser error|failed to compile|Failed to parse the XML resource/i.test(text)) return { schemaError: text.split('\n')[0] };
+  const p = /^[^:\n]*\.xml:(\d+): parser error : (.*)$/m.exec(text);
+  if (p) return { parseError: { line: Number(p[1]), message: p[2].trim() } };
+  return { failure: (text || String(exitCode)).split('\n')[0] };
+}
 
 /** One worker per run (the library's wasm module keeps its output between runs); terminated afterwards. */
 export async function runXsd(schema: { root: string; files: Record<string, string> }, xmlName: string, xml: string): Promise<XsdRun> {
@@ -36,8 +48,11 @@ export async function runXsd(schema: { root: string; files: Record<string, strin
         // xmllint exit codes: 0 valid, 3 and 4 = validation errors; anything else is a failure to run or to compile the schema.
         if (d.exitCode === 0) resolve({ valid: true, errors: [], stderr: d.stderr });
         else if (d.exitCode === 3 || d.exitCode === 4) resolve({ valid: false, errors: lines(d.stderr), stderr: d.stderr });
-        else if (/Schemas parser error|failed to compile|Failed to parse the XML resource/i.test(d.stderr)) resolve({ valid: false, errors: [], stderr: d.stderr, schemaError: String(d.stderr).trim().split('\n')[0] });
-        else reject(new ValidatorUnavailable('load', `The XML validator stopped (${String(d.stderr || d.exitCode).trim().split('\n')[0]})`));
+        else {
+          const c = classifyXmllintExit(d.exitCode, d.stderr);
+          if ('failure' in c) reject(new ValidatorUnavailable('load', `The XML validator stopped (${c.failure})`));
+          else resolve({ valid: false, errors: [], stderr: d.stderr, ...c });
+        }
       });
     };
     worker.postMessage({

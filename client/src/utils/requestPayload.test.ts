@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { cleanSettings } from './requestPayload';
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
-import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues } from '../validation/soap';
+import { classifyXmllintExit } from '../validation/xsdWorker';
+import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype } from '../validation/soap';
 
 describe('cleanSettings', () => {
   it('saves connection passwords and tokens with the request', () => {
@@ -249,6 +250,24 @@ describe('WSDL validate: pure helpers', () => {
     expect(m("[facet 'maxExclusive'] The value '5' must be less than '5'.")).toMatchObject({ found: '5', expected: '< 5' });
     expect(m("[facet 'totalDigits'] The value '123' has more digits than are allowed ('2').")).toMatchObject({ found: '123', expected: 'at most 2 digits' });
     expect(m("[facet 'fractionDigits'] The value '1.23' has more fractional digits than are allowed ('1').")).toMatchObject({ found: '1.23', expected: 'at most 1 fraction digit(s)' });
+  });
+
+  // WSDL-m10: any "<!DOCTYPE" in the body (in a comment, in CDATA) was blanked and warned about; xmllint failing to
+  // parse the payload was reported as "Validator failed to load".
+  it('blanks a DOCTYPE only in the prolog, keeping lines; comments and CDATA are left alone (m10)', () => {
+    const real = '<?xml version="1.0"?>\n<!-- note -->\n<!DOCTYPE e [\n<!ENTITY x "y">\n]>\n<e/>';
+    const out = blankPrologDoctype(real)!;
+    expect(out.split('\n')).toHaveLength(6);
+    expect(out).not.toContain('ENTITY');
+    expect(out.endsWith('\n<e/>')).toBe(true);
+    expect(blankPrologDoctype('<!-- <!DOCTYPE x> -->\n<e><![CDATA[<!DOCTYPE html>]]></e>')).toBeNull();
+    expect(blankPrologDoctype('<e/>')).toBeNull();
+  });
+
+  it('maps xmllint exits: schema compile failure, payload parser error, anything else (m10)', () => {
+    expect(classifyXmllintExit(1, "payload.xml:4: parser error : Opening and ending tag mismatch: a line 4 and b\n")).toEqual({ parseError: { line: 4, message: 'Opening and ending tag mismatch: a line 4 and b' } });
+    expect(classifyXmllintExit(5, "root.xsd:1: element import: Schemas parser error : bad\nWXS schema root.xsd failed to compile\n")).toEqual({ schemaError: 'root.xsd:1: element import: Schemas parser error : bad' });
+    expect(classifyXmllintExit(9, 'out of memory')).toEqual({ failure: 'out of memory' });
   });
 
   it('reads line and column out of browser XML parser errors', () => {

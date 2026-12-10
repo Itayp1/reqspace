@@ -255,6 +255,27 @@ export function parseXmlParserError(text: string): { message: string; line?: num
   return { message: t.split('\n')[0] || 'not well-formed' };
 }
 
+/**
+ * The text with its DOCTYPE blanked (newlines kept, so lines do not move), or null when it has none. Only the prolog
+ * counts (after the XML declaration, comments and PIs): "<!DOCTYPE" in a comment or CDATA section is just text.
+ */
+export function blankPrologDoctype(text: string): string | null {
+  let i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  for (;;) {
+    while (i < text.length && /\s/.test(text[i])) i++;
+    const end = text.startsWith('<?', i) ? text.indexOf('?>', i) + 2 : text.startsWith('<!--', i) ? text.indexOf('-->', i) + 3 : -1;
+    if (end <= 1) break;
+    i = end;
+  }
+  if (!text.startsWith('<!DOCTYPE', i)) return null;
+  let j = i + 9, depth = 0, q = '';
+  for (; j < text.length; j++) {
+    const c = text[j];
+    if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '[') depth++; else if (c === ']') depth--; else if (c === '>' && depth <= 0) break;
+  }
+  return text.slice(0, i) + text.slice(i, j + 1).replace(/[^\n]/g, ' ') + text.slice(j + 1);
+}
+
 /** `{{name}}` left in the resolved text: validated as written, flagged so the user knows. */
 export function unresolvedVarIssues(text: string, envName?: string): ValidationIssue[] {
   const out: ValidationIssue[] = [];
