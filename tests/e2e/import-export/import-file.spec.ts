@@ -302,6 +302,64 @@ paths:
     expect(names.length).toBe(2);
   });
 
+  test('[SNAPSHOTS-EXPORT] export writes saved responses as Postman examples (item.response[]) and import restores them', async () => {
+    const u = await newUser('snapexp');
+    const col = await (await u.ctx.post(`/api/workspaces/${u.wsId}/collections`, { data: { name: 'SnapExp' } })).json();
+    const r = await (await u.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Quote', method: 'POST', url: 'https://x.test/q' } })).json();
+    const saved = await u.ctx.post(`/api/requests/${idOf(r)}/snapshots`, { data: {
+      name: 'Happy path', description: 'USD', includeSecrets: true,
+      request: { method: 'POST', url: 'https://x.test/q', headers: [{ key: 'Authorization', value: 'Bearer EXP-SECRET', enabled: true }, { key: 'X-Trace', value: 't-1', enabled: true }], body: { mode: 'raw', raw: '<a/>', rawLanguage: 'xml' } },
+      response: { status: 201, statusText: 'Created', headers: { 'content-type': 'application/json' }, body: '{"price":12.5}', responseTime: 9, size: 14 },
+    } });
+    expect(saved.status(), await saved.text()).toBe(201);
+
+    const exported = await (await u.ctx.get(`/api/collections/${idOf(col)}/export`)).json();
+    expect(exported.item[0].response).toHaveLength(1);
+    const [ex] = exported.item[0].response;
+    expect(ex).toMatchObject({ name: 'Happy path', code: 201, status: 'Created', body: '{"price":12.5}' });
+    expect(ex.header).toEqual([{ key: 'content-type', value: 'application/json' }]);
+    expect(ex.originalRequest.method).toBe('POST');
+    expect(ex.originalRequest.url.raw).toBe('https://x.test/q');
+    expect(ex.originalRequest.header.find((h: any) => h.key === 'X-Trace').value).toBe('t-1');
+    expect(JSON.stringify(exported)).not.toContain('EXP-SECRET'); // export without secrets masks them
+
+    const imp = await u.ctx.post('/api/collections/import', { data: { workspaceId: u.wsId, collection: exported } });
+    expect(imp.ok(), await imp.text()).toBeTruthy();
+    const newReq = (await (await u.ctx.get(`/api/collections/${(await imp.json()).collectionId}/requests`)).json())[0];
+    const list = (await (await u.ctx.get(`/api/workspaces/${u.wsId}/snapshots`)).json()).filter((s: any) => s.requestId === idOf(newReq));
+    expect(list).toHaveLength(1);
+    const rec = await (await u.ctx.get(`/api/snapshots/${idOf(list[0])}`)).json();
+    expect(rec).toMatchObject({ name: 'Happy path', description: 'USD', status: 201, statusText: 'Created', secretsIncluded: false });
+    expect(rec.response.body).toBe('{"price":12.5}');
+    expect(rec.response.headers['content-type']).toBe('application/json');
+    expect(rec.request.headers.find((h: any) => h.key === 'X-Trace').value).toBe('t-1');
+    expect(rec.request.body.raw).toBe('<a/>');
+  });
+
+  test('[SNAPSHOTS-POSTMAN] Postman examples import as saved responses: at most 50 per request, bodies cut at 512 KB', async () => {
+    const u = await newUser('snappm');
+    const big = 'x'.repeat(600 * 1024);
+    const example = (i: number) => ({
+      name: `Example ${i}`, code: 200, status: 'OK',
+      header: [{ key: 'Content-Type', value: 'text/plain' }],
+      body: i === 0 ? big : `body ${i}`,
+      originalRequest: { method: 'GET', url: { raw: 'https://pm.test/x?a=1' }, header: [{ key: 'X-From', value: 'example' }] },
+    });
+    const collection = { info: { name: 'PM Examples', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
+      item: [{ name: 'Get X', request: { method: 'GET', url: 'https://pm.test/x' }, response: Array.from({ length: 52 }, (_, i) => example(i)) }] };
+    const imp = await u.ctx.post('/api/collections/import', { data: { workspaceId: u.wsId, collection } });
+    expect(imp.ok(), await imp.text()).toBeTruthy();
+    const list = await (await u.ctx.get(`/api/workspaces/${u.wsId}/snapshots`)).json();
+    expect(list).toHaveLength(50);
+    const first = list.find((s: any) => s.name === 'Example 0');
+    expect(first.bodyTruncated).toBe(true);
+    const rec = await (await u.ctx.get(`/api/snapshots/${idOf(first)}`)).json();
+    expect(Buffer.byteLength(rec.response.body)).toBe(512 * 1024);
+    expect(rec.response.headers['Content-Type']).toBe('text/plain');
+    expect(rec.request.url).toBe('https://pm.test/x?a=1');
+    expect(rec.request.headers).toEqual([expect.objectContaining({ key: 'X-From', value: 'example' })]);
+  });
+
   test('[L1.10] import dialog accepts multiple files', async ({ page }) => {
     const u = await newUser('l110');
     await loginUi(page, u.email);

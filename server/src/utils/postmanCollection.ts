@@ -23,6 +23,15 @@ export interface ParsedRequest {
   preRequestScript: string;
   testScript: string;
   description: string;
+  /** Postman examples (item.response[]), restored as saved responses (snapshots). */
+  examples: ParsedExample[];
+}
+
+/** A saved response in the shape SnapshotRepository.create takes. */
+export interface ParsedExample {
+  name: string; description?: string; isSample?: boolean;
+  request: { method: string; url: string; params: KV[]; headers: KV[]; auth: AuthShape; body: any };
+  response: { status: number; statusText: string; headers: Record<string, string | string[]>; body: string; isBase64?: boolean; responseTime: number; size: number };
 }
 
 export interface ParsedFolder {
@@ -48,6 +57,8 @@ export interface ParsedCollection {
 const RAW_LANGUAGES = new Set(['json', 'text', 'xml', 'html', 'javascript']);
 const GENERATED_AUTH_HEADER = 'Generated from Auth tab';
 export const MAX_IMPORT_ITEMS = 5000;
+/** A request keeps at most 50 saved responses (SnapshotRepository's limit); later examples are left out. */
+export const MAX_EXAMPLES_PER_REQUEST = 50;
 
 function str(v: unknown): string {
   if (v == null) return '';
@@ -202,6 +213,32 @@ function parseBody(raw: any): any {
   }
 }
 
+/** Postman examples -> saved responses. reqSpace exports add `_reqspace` (description, sample, binary); the body cap is the repository's. */
+function parseExamples(list: unknown): ParsedExample[] {
+  if (!Array.isArray(list)) return [];
+  return list.filter((e: any) => e && typeof e === 'object').slice(0, MAX_EXAMPLES_PER_REQUEST).map((e: any) => {
+    const o = typeof e.originalRequest === 'string' ? { url: e.originalRequest } : (e.originalRequest && typeof e.originalRequest === 'object' ? e.originalRequest : {});
+    const meta = e._reqspace && typeof e._reqspace === 'object' ? e._reqspace : {};
+    const { url, params } = parseUrl(o.url);
+    const headers: Record<string, string | string[]> = {};
+    for (const h of headerList(e.header)) {
+      const prev = headers[h.key];
+      headers[h.key] = prev === undefined ? h.value : [...(Array.isArray(prev) ? prev : [prev]), h.value];
+    }
+    const body = typeof e.body === 'string' ? e.body : '';
+    return {
+      name: clip(str(e.name) || 'Example', 120),
+      ...(meta.description ? { description: clip(description(meta.description), 2000) } : {}),
+      isSample: !!meta.isSample,
+      request: { method: clip((str(o.method) || 'GET').toUpperCase(), 20), url, params, headers: headerList(o.header), auth: parseAuth(o.auth, 'none'), body: parseBody(o.body) },
+      response: {
+        status: Math.min(999, Math.max(0, Math.trunc(Number(e.code) || 0))), statusText: clip(str(e.status), 200), headers, body,
+        isBase64: !!meta.binary, responseTime: Math.max(0, Number(e.responseTime) || 0), size: Math.max(0, Number(meta.size) || Buffer.byteLength(body)),
+      },
+    };
+  });
+}
+
 function parseItems(items: unknown, counter: { n: number }): Array<ParsedFolder | ParsedRequest> {
   if (!Array.isArray(items)) return [];
   const out: Array<ParsedFolder | ParsedRequest> = [];
@@ -240,6 +277,7 @@ function parseItems(items: unknown, counter: { n: number }): Array<ParsedFolder 
       preRequestScript: scriptOf(node.event, 'prerequest'),
       testScript: scriptOf(node.event, 'test'),
       description: description(r.description ?? node.description),
+      examples: parseExamples(node.response),
     });
   }
   return out;
@@ -338,11 +376,30 @@ function urlOut(url: string, params: any[] | undefined) {
   return out;
 }
 
+/** A saved response as a Postman example. `s` is a snapshot record, its secrets already masked unless they are exported. */
+function exampleOut(s: any, includeSecrets: boolean) {
+  const q = s.request ?? {};
+  const originalRequest: any = { method: q.method || 'GET', header: kvItemsOut(q.headers), url: urlOut(q.url || '', q.params) };
+  const auth = exportAuth(q.auth, includeSecrets);
+  if (auth) originalRequest.auth = auth;
+  const body = bodyOut(q.body);
+  if (body) originalRequest.body = body;
+  const header: any[] = [];
+  for (const [key, v] of Object.entries(s.response?.headers ?? {})) for (const value of Array.isArray(v) ? v : [v]) header.push({ key, value: String(value) });
+  const out: any = { name: s.name, originalRequest, status: s.response?.statusText ?? '', code: s.response?.status ?? 0, header, body: s.response?.body ?? '', responseTime: s.response?.responseTime ?? 0 };
+  const meta: any = {};
+  if (s.description) meta.description = s.description;
+  if (s.isSample) meta.isSample = true;
+  if (s.response?.binary) { meta.binary = true; meta.size = s.response.size; }
+  if (Object.keys(meta).length) out._reqspace = meta;
+  return out;
+}
+
 export function toPostmanCollection(
   collection: any,
   folders: any[],
   requests: any[],
-  opts: { includeSecrets: boolean },
+  opts: { includeSecrets: boolean; snapshots?: any[] },
 ) {
   const byParent = (parentFolderId: string | null) => {
     const items: any[] = [];
@@ -369,6 +426,9 @@ export function toPostmanCollection(
       const node: any = { name: r.name, request };
       const ev = eventsOut(r.preRequestScript, r.testScript);
       if (ev) node.event = ev;
+      // Saved responses become Postman examples.
+      const examples = (opts.snapshots ?? []).filter(sn => sn.requestId === r._id).map(sn => exampleOut(sn, opts.includeSecrets));
+      if (examples.length) node.response = examples;
       items.push(node);
     }
     return items;

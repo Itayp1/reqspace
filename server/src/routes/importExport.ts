@@ -13,6 +13,7 @@ import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
+import { SnapshotRepository, maskRequest, maskResponseHeaders, type SnapshotInput } from '../repositories/SnapshotRepository';
 import { buildWsdlImport, WsdlImportError } from '../utils/wsdlImport';
 import { noteRouteError } from '../utils/errorReporter';
 import { parseCurl } from '../utils/curlParser';
@@ -35,7 +36,11 @@ router.get('/collections/:id/export',
       RequestRepository.findByCollection(req.params.id),
     ]);
     const includeSecrets = req.query.includeSecrets === 'true';
-    res.json(toPostmanCollection(collection, folders, requests, { includeSecrets }));
+    // Saved responses go out as Postman examples; without secrets they are masked like a snapshot saved without them.
+    const snapshots = (await SnapshotRepository.listByCollections([req.params.id])).map(sn => (includeSecrets ? sn : {
+      ...sn, request: maskRequest(sn.request), response: { ...sn.response, headers: maskResponseHeaders(sn.response.headers) },
+    }));
+    res.json(toPostmanCollection(collection, folders, requests, { includeSecrets, snapshots }));
   });
 
 // Imports a Postman / reqSpace v2.0 or v2.1 collection file with its whole
@@ -75,6 +80,7 @@ router.post('/collections/import',
 
     let folderCount = 0;
     let requestCount = 0;
+    let snapshotCount = 0;
     const createLevel = async (items: ParsedCollection['items'], parentFolderId: string | null) => {
       let folderOrder = 0;
       let requestOrder = 0;
@@ -93,7 +99,7 @@ router.post('/collections/import',
           folderCount++;
           await createLevel(node.items, folder._id);
         } else {
-          await RequestRepository.create({
+          const created = await RequestRepository.create({
             collectionId: newCol._id,
             folderId: parentFolderId,
             name: node.name,
@@ -110,13 +116,18 @@ router.post('/collections/import',
             order: requestOrder++,
           });
           requestCount++;
+          // Postman examples come back as saved responses (secrets masked, body capped at 512 KB, binary bodies dropped).
+          for (const ex of node.examples) {
+            await SnapshotRepository.create({ requestId: created._id, collectionId: newCol._id, workspaceId, createdBy: userId }, ex as SnapshotInput);
+            snapshotCount++;
+          }
         }
       }
     };
     await createLevel(parsed.items, null);
 
     // One summary event for the whole import, not one per folder/request.
-    logAudit(userId, 'collection.import', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: newCol._id, name: newCol.name, folders: folderCount, requests: requestCount } }).catch(() => {});
+    logAudit(userId, 'collection.import', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: newCol._id, name: newCol.name, folders: folderCount, requests: requestCount, snapshots: snapshotCount } }).catch(() => {});
     emitToWorkspace(workspaceId, 'collection:created', newCol);
     res.json({ collectionId: newCol._id, collection: newCol, folders: folderCount, requests: requestCount });
   });
