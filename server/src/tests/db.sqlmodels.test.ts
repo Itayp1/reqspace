@@ -565,3 +565,65 @@ describe('startup indexes (SCALE-6)', () => {
     expect(links.length).toBe(1);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MYSQL-BODY-TEXT: MySQL TEXT stops at 64 KB
+// ─────────────────────────────────────────────────────────────────────────────
+describe('columns holding user content are LONGTEXT on MySQL', () => {
+  const WIDE: Record<string, string[]> = {
+    requests: ['url', 'params', 'headers', 'auth', 'body', 'settings', 'preRequestScript', 'testScript', 'description', 'comments'],
+    history: ['url', 'requestData', 'responseData'],
+    collections: ['description', 'variables', 'auth', 'preRequestScript', 'testScript'],
+    folders: ['description', 'auth', 'preRequestScript', 'testScript'],
+    workspaces: ['description'],
+    environments: ['variables'],
+    global_environments: ['variables'],
+    local_variables: ['variables'],
+    user_profile_variables: ['variables'],
+    shared_links: ['variables'],
+    users: ['clientCertificates'],
+    request_snapshots: ['description'],
+  };
+
+  it('a new MySQL database gets LONGTEXT, with no DEFAULT (MySQL rejects one there)', () => {
+    const sqlite = sq;
+    sq = new Sequelize('x', 'x', 'x', { dialect: 'mysql', logging: false });
+    try {
+      initSqlModels();
+      const generator = (sq.getQueryInterface() as any).queryGenerator;
+      for (const [table, columns] of Object.entries(WIDE)) {
+        const model = Object.values(sq.models).find((m) => m.getTableName() === table)!;
+        const sql = generator.attributesToSQL(model.getAttributes(), { context: 'createTable' });
+        for (const column of columns) {
+          expect(`${table}.${column} ${sql[column]}`).toContain(`${column} LONGTEXT`);
+          expect(`${table}.${column} ${sql[column]}`).not.toContain('DEFAULT');
+        }
+      }
+    } finally {
+      sq = sqlite;
+      initSqlModels();
+    }
+  });
+
+  it('migration 037 widens an existing MySQL database, keeping NOT NULL, and does nothing elsewhere', async () => {
+    const { up } = require('../db/migrations/037-longtext-user-content');
+    const run = async (dialect: string, type: string) => {
+      const queries: string[] = [];
+      await up({
+        context: {
+          sequelize: { getDialect: () => dialect, query: async (q: string) => { queries.push(q); } },
+          describeTable: async (t: string) => Object.fromEntries(WIDE[t].map((c) => [c, { type, allowNull: c !== 'body' }])),
+        },
+      });
+      return queries;
+    };
+    const mysql = await run('mysql', 'TEXT');
+    expect(mysql).toHaveLength(Object.keys(WIDE).length); // one ALTER (one table rebuild) per table
+    for (const [table, columns] of Object.entries(WIDE)) {
+      const alter = mysql.find((q) => q.startsWith(`ALTER TABLE \`${table}\` `))!;
+      for (const c of columns) expect(alter).toContain(`MODIFY \`${c}\` LONGTEXT ${c === 'body' ? 'NOT NULL' : 'NULL'}`);
+    }
+    expect(await run('mysql', 'LONGTEXT')).toEqual([]);
+    for (const dialect of ['sqlite', 'postgres', 'mssql']) expect(await run(dialect, 'TEXT')).toEqual([]);
+  });
+});
