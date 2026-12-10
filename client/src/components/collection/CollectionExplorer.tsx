@@ -28,6 +28,7 @@ import { useSampleStore } from '../../store/sampleStore';
 import { SoapOperationPicker, useCollectionSchemas, notInWsdl } from './SoapOperationPicker';
 import { useWsdlRefresh } from './WsdlRefreshDialog';
 import { operationLabel, severalServices } from '../../validation';
+import { exportCollection } from '../../utils/exportFiles';
 
 // The hover "+" on folder rows is hidden on touch, so there the ⋮ menu offers "New Request".
 const isTouch = () => !!window.matchMedia?.('(pointer: coarse)').matches;
@@ -1211,7 +1212,7 @@ export const CollectionExplorer: React.FC = () => {
     };
     const handleExportCollection = (e: Event) => {
       const ev = e as CustomEvent;
-      void exportCollection(ev.detail.id, ev.detail.name);
+      void exportCollection(ev.detail.id, ev.detail.name, canEdit);
     };
     const handleRunCollection = (e: Event) => {
       const ev = e as CustomEvent;
@@ -1271,23 +1272,6 @@ export const CollectionExplorer: React.FC = () => {
   // The server serialises the whole tree (FEAT-10), so an export no longer
   // depends on which folders the sidebar happens to have loaded, and it
   // round-trips through Import > File.
-  const exportCollection = async (id: string, name: string) => {
-    try {
-      const res = await api.get(`/collections/${id}/export`, { params: { includeSecrets: 'true' } });
-      const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${name.replace(/\s+/g, '_')}.reqSpace_collection.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      // The server leaves secrets out of a viewer's export.
-      useToastStore.getState().addToast('success', canEdit ? `Exported “${name}”` : `Exported “${name}” without secrets (view-only access)`);
-    } catch (err: any) {
-      useToastStore.getState().addToast('error', err?.response?.data?.message || 'Export failed');
-    }
-  };
-
   const handleCollectionDelete = (id: string, name: string) => {
     setConfirmConfig({
       isOpen: true,

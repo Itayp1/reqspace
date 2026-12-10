@@ -128,6 +128,25 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       expect(json.results[0].status).toBe(200);
     });
 
+    test('[CLI-PANEL] the runner shows how to run the collection from the command line', async ({ page }) => {
+      const u = await newUser('clipanel');
+      await mkCollection(u.ctx, u.wsId, 'CliCol', [{ name: 'A', url: 'http://runner-test.local/a' }]);
+      await loginAndOpenRunner(page, u.email, 'CliCol');
+      const link = page.getByTestId('collection-runner-cli-btn');
+      await expect(link).toHaveAttribute('aria-expanded', 'false');
+      await link.click();
+      const panel = page.getByTestId('collection-runner-cli-panel');
+      await expect(panel).toContainText('Run this collection without the browser');
+      await expect(page.getByTestId('collection-runner-cli-command')).toContainText('reqspace run collection.json -e environment.json --reporter junit --out results.xml');
+      await expect(panel.getByRole('button', { name: 'Export environment' })).toBeDisabled();
+      const dl = page.waitForEvent('download');
+      await panel.getByRole('button', { name: 'Export collection' }).click();
+      const file = fs.readFileSync((await (await dl).path())!, 'utf8');
+      expect(JSON.parse(file).info.name).toBe('CliCol');
+      await link.click();
+      await expect(panel).toBeHidden();
+    });
+
     test('[REPORT-EXPORT] results export as HTML and JUnit XML, with test results and escaped names', async ({ page }) => {
       const u = await newUser('report');
       await mkCollection(u.ctx, u.wsId, 'RunCol', [

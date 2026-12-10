@@ -1,5 +1,12 @@
 // @vitest-environment node
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { AddressInfo } from 'node:net';
+import http from 'node:http';
 import { BrowserTransport, getBrowserTransportWarnings } from './browser';
 // @ts-expect-error CommonJS module shared with the Electron main process
 import httpRequest from '../../../electron/httpRequest.js';
@@ -298,4 +305,97 @@ describe('extension: request settings (EXT-SETTINGS)', () => {
     expect(getBrowserTransportWarnings({ headers: {}, verifySsl: false })[0]).not.toContain('Extension');
     vi.unstubAllGlobals();
   });
+});
+
+describe('command-line runner (reqspace run)', () => {
+  const client = fileURLToPath(new URL('../..', import.meta.url));
+  const work = mkdtempSync(join(tmpdir(), 'reqspace-cli-'));
+  const cli = join(work, 'cli', 'reqspace.mjs');
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      if (req.url === '/login') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ token: 'tok-1' }));
+      if (req.url === '/skipped') return res.writeHead(500).end();
+      res.writeHead(req.headers.authorization === 'Bearer tok-1' ? 200 : 401, { 'content-type': 'text/xml' })
+        .end(`<a xmlns="urn:x"><who>${req.headers['x-who']}</who><sent>${body}</sent></a>`);
+    });
+  });
+  let base = '';
+
+  beforeAll(async () => {
+    for (const mode of ['sandbox', 'cli']) {
+      execFileSync(process.execPath, [join(client, 'node_modules/vite/bin/vite.js'), 'build', '-c', 'vite.cli.config.ts', '--mode', mode, '--outDir', join(work, 'cli')], { cwd: client, stdio: 'ignore' });
+    }
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }, 60_000);
+  afterAll(() => { server.close(); rmSync(work, { recursive: true, force: true }); });
+
+  const script = (listen: string, ...exec: string[]) => ({ listen, script: { exec } });
+  const run = (items: unknown[], ...args: string[]) => {
+    writeFileSync(join(work, 'c.json'), JSON.stringify({ info: { name: 'CLI <col>' }, variable: [{ key: 'who', value: 'collection' }], auth: { type: 'bearer', bearer: [{ key: 'token', value: '{{token}}' }] }, item: items }));
+    writeFileSync(join(work, 'e.json'), JSON.stringify({ name: 'e', values: [{ key: 'base', value: base }, { key: 'who', value: 'environment' }] }));
+    return new Promise<{ code: number; out: string }>((done) => {
+      execFile(process.execPath, [cli, 'run', 'c.json', '-e', 'e.json', ...args], { cwd: work, env: { ...process.env, CI_SECRET: 'do-not-leak' } },
+        (error, stdout, stderr) => done({ code: error ? (error.code as number) : 0, out: stdout + stderr }));
+    });
+  };
+
+  const login = { name: 'Login', request: { method: 'GET', url: '{{base}}/login', auth: { type: 'noauth' } }, event: [script('test', "pm.environment.set('token', pm.response.json().token);", "reqSpace.setNextRequest('Who');")] };
+  const skipped = { name: 'Skipped', request: { method: 'GET', url: '{{base}}/skipped' } };
+  const who = {
+    name: 'Who',
+    request: { method: 'POST', url: '{{base}}/who', header: [{ key: 'x-who', value: '{{who}}' }], body: { mode: 'raw', raw: '{{greeting}}', options: { raw: { language: 'text' } } } },
+    event: [
+      script('prerequest', "pm.variables.set('greeting', 'hi-' + require('uuid').v4().length);"),
+      script('test', "pm.test('environment beats collection', () => pm.expect(xpath(pm.response.text(), 'string(//ns:who)')).to.eql('environment'));",
+        "pm.test('body', () => pm.expect(xml2Json(pm.response.text()).a.sent).to.eql('hi-36'));"),
+    ],
+  };
+
+  it('runs scripts, variables and auth, follows setNextRequest, writes reports and exits 0', async () => {
+    const { code, out } = await run([login, skipped, who], '-r', 'junit', '-o', 'r.xml', '-r', 'json', '-o', 'r.json');
+    expect(out).toContain('3 requests: 2 passed, 0 failed, 1 not run');
+    expect(code).toBe(0);
+    expect(readFileSync(join(work, 'r.xml'), 'utf8')).toContain('<testsuites name="CLI &lt;col&gt;" tests="4" failures="0" errors="0" skipped="1"');
+    expect(JSON.parse(readFileSync(join(work, 'r.json'), 'utf8')).results.map((r: any) => r.status)).toEqual([200, undefined, 200]);
+  }, 30_000);
+
+  it('exits 1 on a failure, and a script gets no process, files or environment', async () => {
+    const escape = {
+      name: 'Escape',
+      request: { method: 'GET', url: '{{base}}/login' },
+      event: [script('test',
+        "pm.test('no process', () => pm.expect([typeof process, typeof Buffer]).to.eql(['undefined', 'undefined']));",
+        "pm.test('no fs', () => pm.expect(() => require('fs')).to.throw('Cannot find module'));",
+        "for (const host of [URL, setTimeout, postMessage, crypto.constructor]) pm.test('host eval', () => pm.expect(() => host.constructor('return process')()).to.throw(/Code generation/));",
+        "pm.test('fails', () => pm.expect(1).to.eql(2));")],
+    };
+    const dynamic = { name: 'Dynamic import', request: { method: 'GET', url: '{{base}}/login' }, event: [script('prerequest', "import('fs').then((fs) => console.log('GOT', fs), (e) => { try { console.log('GOT', e.constructor.constructor('return process.env.CI_SECRET')()); } catch (x) { console.log('blocked'); } });", 'pm.sendRequest("' + 'http://127.0.0.1:1", () => {});')] };
+    const { code, out } = await run([escape, dynamic]);
+    expect(out).toContain('FAIL  fails');
+    expect(out).not.toMatch(/FAIL {2}(no process|no fs|host eval)|GOT|do-not-leak/);
+    expect(code).toBe(1);
+  }, 30_000);
+
+  it('does not read a local file that a script names in the request body', async () => {
+    writeFileSync(join(work, 'secret.txt'), 'file-content-secret');
+    const steal = {
+      name: 'Steal',
+      request: { method: 'POST', url: '{{base}}/who', body: { mode: 'raw', raw: 'x' } },
+      event: [
+        script('prerequest', `pm.request.body.raw = { _isFormData: true, items: [{ type: 'file', key: 'f', filePath: ${JSON.stringify(join(work, 'secret.txt'))} }] };`),
+        script('test', 'console.log(pm.response.text());'),
+      ],
+    };
+    const { code, out } = await run([steal]);
+    expect(out).not.toContain('file-content-secret');
+    expect(code).toBe(1);
+  }, 30_000);
+
+  it('exits 2 when the run cannot start', async () => {
+    expect((await run([])).code).toBe(2);
+    expect((await run([login], '--reporter', 'pdf')).code).toBe(2);
+  }, 30_000);
 });

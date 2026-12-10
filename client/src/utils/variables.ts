@@ -4,6 +4,7 @@ import { useRequestStore } from '../store/requestStore';
 import { useConsoleStore } from '../store/consoleStore';
 import { useToastStore } from '../store/toastStore';
 import { resolveDynamicVars, expandVariables, SCOPE_ORDER, type VarScope } from './dynamicVars';
+import { collectionWrites, resolveText, scopeValues, varMap, type ResolveOptions, type ScopeLists } from './varScopes';
 export { resolveDynamicVars, expandVariables, type VarScope };
 
 export const DYNAMIC_VARS = ['$guid', '$randomUUID', '$timestamp', '$isoTimestamp', '$randomInt', '$randomBoolean', '$randomFirstName', '$randomLastName', '$randomEmail', '$randomColor', '$randomWord'];
@@ -73,52 +74,23 @@ export function resolveWithSource(name: string, collectionId: string | undefined
   return hits.sort((x, y) => SCOPE_ORDER.indexOf(x.scope) - SCOPE_ORDER.indexOf(y.scope));
 }
 
-const runCollection = new WeakMap<Map<string, string>, Map<string, string>>();
+export { collectionWrites, type ResolveOptions };
 
-/** What pm.collectionVariables.set wrote in the run that owns these locals: it has the collection's rank and is never saved. */
-export function collectionWrites(localVariables: Map<string, string>): Map<string, string> {
-  let writes = runCollection.get(localVariables);
-  if (!writes) runCollection.set(localVariables, writes = new Map());
-  return writes;
-}
-
-/** The stored scopes as `{{var}}` and the scripts see them: enabled variables only, with the same value fallbacks. */
-export function storedScopes(collectionId?: string, localVariables?: Map<string, string>): Record<VarScope, Record<string, string>> {
+/** The stored variable lists the app has for this collection. */
+export function scopeLists(collectionId?: string): ScopeLists {
   const { environments, activeEnvironmentId, globalEnvironment, userProfileVariables } = useEnvironmentStore.getState();
-  const activeEnv = environments.find(e => e._id === activeEnvironmentId);
-  const col = collectionId ? useCollectionStore.getState().collections.find(c => c._id === collectionId) : undefined;
-  const pick = (vars: any[] | undefined, value: (v: any) => string): Record<string, string> =>
-    Object.fromEntries((vars || []).filter(v => v.enabled && v.key).map(v => [v.key, value(v)]));
-  const current = (v: any) => v.currentValue || v.initialValue || '';
-
   return {
-    global: pick(globalEnvironment?.variables, current),
-    environment: pick(activeEnv?.variables, current),
-    collection: { ...pick(col?.variables, v => v.value || ''), ...Object.fromEntries((localVariables && runCollection.get(localVariables)) || []) },
-    profile: pick(userProfileVariables, v => String(v.value !== undefined ? v.value : (v.currentValue || ''))),
+    global: globalEnvironment?.variables,
+    environment: environments.find(e => e._id === activeEnvironmentId)?.variables,
+    collection: collectionId ? useCollectionStore.getState().collections.find(c => c._id === collectionId)?.variables : undefined,
+    profile: userProfileVariables,
   };
 }
 
-/** Every variable's winning value: the stored scopes by SCOPE_ORDER, then iteration data, then runtime locals. */
-function buildVarMap(collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>): Map<string, string> {
-  const scopes = storedScopes(collectionId, localVariables);
-  const envVars = new Map<string, string>([...SCOPE_ORDER].reverse().flatMap((s) => Object.entries(scopes[s])));
+export const storedScopes = (collectionId?: string, localVariables?: Map<string, string>) => scopeValues(scopeLists(collectionId), localVariables);
 
-  // Iteration data overrides every stored scope
-  if (iterationData) {
-    for (const [key, value] of Object.entries(iterationData)) {
-      envVars.set(key, String(value));
-    }
-  }
-
-  // Runtime local variables override everything
-  if (localVariables) {
-    for (const [key, value] of localVariables.entries()) {
-      envVars.set(key, String(value));
-    }
-  }
-  return envVars;
-}
+const buildVarMap = (collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>) =>
+  varMap(storedScopes(collectionId, localVariables), iterationData, localVariables);
 
 /** The winning value of a variable name (same precedence as sending), or undefined when no scope defines it. */
 export function variableLookup(collectionId?: string): (name: string) => string | undefined {
@@ -135,26 +107,7 @@ function warnVariable(message: string) {
   useToastStore.getState().addToast('warning', message);
 }
 
-export interface ResolveOptions {
-  /** Names to leave written as {{name}} at any nesting level (secrets in snapshots and previews). */
-  keep?: (name: string) => boolean;
-  /** Replaces the default warning (browser console + app Console) for cycles and too-deep nesting. */
-  onWarn?: (message: string) => void;
-  /** The text is a URL: `:name` segments of its path are variables too. */
-  url?: boolean;
-}
-
 export function resolveAllVariables(text: string, collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>, opts: ResolveOptions = {}): string {
   if (!text) return '';
-  const envVars = buildVarMap(collectionId, iterationData, localVariables);
-  // A variable's value may itself hold {{variables}} (nested, any scope) and dynamic {{$guid}} placeholders.
-  const expand = (s: string) => expandVariables(s, (n) => envVars.get(n), { keep: opts.keep, onWarn: opts.onWarn ?? warnVariable });
-  let result = expand(text);
-
-  if (!opts.url) return result;
-
-  // ReqSpace-style path variables like /:id, in the path only (not the host:port, query or fragment).
-  const [, origin, path, rest] = /^((?:[a-z][a-z0-9+.-]*:\/\/)?[^/?#]*)([^?#]*)([\s\S]*)$/i.exec(result)!;
-  return origin + path.replace(/(^|[^a-zA-Z0-9_]):([a-zA-Z0-9_]+)/g, (match, prefix, varName) =>
-    envVars.has(varName) ? prefix + expand(envVars.get(varName)!) : match) + rest;
+  return resolveText(text, buildVarMap(collectionId, iterationData, localVariables), { ...opts, onWarn: opts.onWarn ?? warnVariable });
 }

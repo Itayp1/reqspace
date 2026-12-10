@@ -144,6 +144,82 @@ Super admins open the Admin Dashboard with tabs for Users, Workspaces, Logs, Err
 
 Importing Insomnia, HAR and Bruno files, exporting OpenAPI, gRPC and MQTT connections, and NTLM authentication. The browser extension supports Chromium browsers only.
 
+## ⌨️ Command-line runner
+
+`reqspace run` runs a collection without the browser, for CI. It uses the same code as the app for variables, authentication, scripts (the `pm` API) and reports.
+
+### Get it
+
+With Docker (the image holds the command; use the tag of your server version):
+
+```bash
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work itayp/reqspace:VERSION \
+  reqspace run collection.json -e environment.json --reporter junit --out results.xml
+```
+
+From the repository (Node 22 or newer):
+
+```bash
+cd client && pnpm install && pnpm run build:cli && cd ..
+node client/dist-cli/reqspace.mjs run collection.json -e environment.json --reporter junit --out results.xml
+```
+
+`client/dist-cli/` holds three files that need only Node; copy them together.
+
+### Use it
+
+Export the collection (collection menu > Export) and the environment (environment tab > Export), or read them from a server with an [access token](#api-and-health-check):
+
+```bash
+reqspace run collection.json -e environment.json
+REQSPACE_TOKEN=... reqspace run --server https://reqspace.example.com --collection "Payments" --workspace "Team" -e Staging
+```
+
+| Flag | Meaning |
+|---|---|
+| `-e`, `--environment <file>` | Environment file. With `--server`, also the name or id of an environment on the server. |
+| `-g`, `--globals <file>` | Globals file (same format as an environment file). |
+| `--env-var name=value` | Set an environment variable; repeatable. Use it to pass CI secrets. |
+| `-d`, `--data <file>` | Iteration data, `.json` (array of objects) or `.csv`. |
+| `-n`, `--iterations <n>` | 1-1000. Default: the number of data rows, otherwise 1. |
+| `--delay <ms>` | Pause between requests. |
+| `--timeout <ms>` | Time limit per request. Default: none. |
+| `-k`, `--insecure` | Do not verify TLS certificates (they are verified by default). |
+| `-r`, `--reporter <kind>` | `junit`, `html` or `json`; repeatable. |
+| `-o`, `--out <file>` | Report file, one per `--reporter`, in the same order. |
+| `--server <url>`, `--collection <name\|id>`, `--workspace <name\|id>` | Read the collection from a server. `--workspace` is needed only when the name is in several workspaces. |
+| `--token <token>` | Access token. Prefer the `REQSPACE_TOKEN` environment variable: arguments show in process lists and logs. |
+
+Exit code: `0` every request passed, `1` a request or one of its tests failed, `2` the run could not start (bad arguments, unreadable file, server or token problem, empty collection).
+
+GitHub Actions:
+
+```yaml
+      - name: API tests
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work -e API_KEY itayp/reqspace:VERSION \
+            sh -c 'reqspace run tests/collection.json -e tests/environment.json --env-var apiKey="$API_KEY" -r junit -o results.xml'
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+```
+
+### Differences from the app
+
+- Requests run folder by folder in the order of the collection file (folders first), which can differ from an order you arranged by dragging between folders and requests.
+- No files: a request with a file field or a binary body fails. No cookie jar, client certificates or proxy.
+- Variables a script sets last for the run only; nothing is written back to the files or the server.
+- With `--server`, a token of a viewer gets the collection without its secrets.
+
+### Running scripts you did not write
+
+Each script runs in a separate Node process with an empty environment, under Node's permission model (it cannot read your files, write files, or start processes), inside a `vm` context without `process` or `require`. A body that names a local file is refused. This limits what a script can do; it is not a hardened sandbox:
+
+- `vm` alone is not a security boundary. A script that escapes it is still held by the process limits above, but it runs as the same user and can signal other processes, including the runner.
+- On Node 22 and 24 the permission model does not restrict the network.
+- Requests and `pm.sendRequest` reach whatever the CI machine can reach, with the variables of the run, including secrets.
+
+Run collections you do not trust in a throwaway container without secrets.
+
 ## 🛠️ Tech Stack
 
 - **Frontend:** React, TypeScript, TailwindCSS, Zustand (State Management), Vite/Rolldown

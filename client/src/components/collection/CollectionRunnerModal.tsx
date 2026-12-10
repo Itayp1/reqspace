@@ -20,46 +20,14 @@ import { notifyHistoryUpdated } from '../../utils/historySync';
 import { findMissingVariables, type MissingVariable } from '../../utils/missingVariables';
 import { MissingVariablesModal } from './MissingVariablesModal';
 import { RunExportMenu } from './RunExportMenu';
+import { RunnerCliPanel } from './RunnerCliPanel';
+import { MAX_ITERATIONS, parseDataFile } from '../../utils/dataFile';
 import { formatReport, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunResult, type RunTest } from '../../utils/runReport';
 
 interface CollectionRunnerModalProps {
   collectionId: string;
   collectionName: string;
   onClose: () => void;
-}
-
-const MAX_ITERATIONS = 1000;
-
-/** RFC 4180 CSV: quoted fields (commas, newlines, "" escapes), CRLF/LF, BOM, blank lines. */
-export function parseCsv(input: string): Record<string, string>[] {
-  const text = input.replace(/^\uFEFF/, '');
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = '';
-  let inQuotes = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') { field += '"'; i++; } else inQuotes = false;
-      } else field += ch;
-    } else if (ch === '"') inQuotes = true;
-    else if (ch === ',') { row.push(field); field = ''; }
-    else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && text[i + 1] === '\n') i++;
-      row.push(field); field = '';
-      rows.push(row); row = [];
-    } else field += ch;
-  }
-  if (field !== '' || row.length > 0) { row.push(field); rows.push(row); }
-  const nonEmpty = rows.filter(r => r.some(c => c.trim() !== ''));
-  if (nonEmpty.length === 0) return [];
-  const headers = nonEmpty[0].map(h => h.trim());
-  return nonEmpty.slice(1).map(values => {
-    const obj: Record<string, string> = {};
-    headers.forEach((h, i) => { obj[h] = values[i] ?? ''; });
-    return obj;
-  });
 }
 
 export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
@@ -95,6 +63,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // Requests the user un-ticked; everything else (including later additions) runs.
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
   const abortRef = useRef<AbortController | null>(null);
+  const [showCli, setShowCli] = useState(false);
 
   const iterations = Number(iterationsText);
   const iterationsValid = /^\d+$/.test(iterationsText.trim()) && iterations >= 1 && iterations <= MAX_ITERATIONS;
@@ -422,22 +391,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                 reader.onerror = () => setDataFileError('Could not read the data file');
                 reader.onload = () => {
                   try {
-                    const text = reader.result as string;
-                    const lower = file.name.toLowerCase();
-                    let parsed: unknown;
-                    if (lower.endsWith('.json')) {
-                      parsed = JSON.parse(text);
-                      if (!Array.isArray(parsed) || !parsed.every(row => row && typeof row === 'object' && !Array.isArray(row))) {
-                        throw new Error('JSON data file must be an array of objects');
-                      }
-                    } else if (lower.endsWith('.csv')) {
-                      parsed = parseCsv(text);
-                    } else {
-                      throw new Error('Unsupported data file type (use .json or .csv)');
-                    }
-                    const rows = parsed as Record<string, any>[];
-                    if (rows.length === 0) throw new Error('Data file has no rows');
-                    if (rows.length > MAX_ITERATIONS) throw new Error(`Data file has more than ${MAX_ITERATIONS} rows`);
+                    const rows = parseDataFile(file.name, reader.result as string);
                     setDataArray(rows);
                     setDataFileName(file.name);
                     setIterationsText(String(rows.length));
@@ -584,8 +538,20 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           )}
         </div>
 
+        {showCli && <RunnerCliPanel id="collection-runner-cli" collectionId={collectionId} collectionName={collectionName} />}
+
         {/* Footer */}
         <div className="relative sm:static p-3 border-t border-border flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            data-testid="collection-runner-cli-btn"
+            aria-expanded={showCli}
+            aria-controls={showCli ? 'collection-runner-cli' : undefined}
+            onClick={() => setShowCli(v => !v)}
+            className="mr-auto py-1.5 text-xs underline text-primary-strong dark:text-primary"
+          >
+            Run in CI from the command line
+          </button>
           {results.length > 0 && !isRunning && (
             <button
               data-testid="collection-runner-reset-btn"

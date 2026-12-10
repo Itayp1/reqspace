@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { exportEnvironment } from '../../utils/exportFiles';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
@@ -203,29 +204,7 @@ export function EnvironmentTabEditor() {
   };
 
   const handleExport = () => {
-    if (!env) return;
-    // Postman's environment format, so the file opens there and comes back
-    // through Import > File here.
-    const exportable = {
-      name: env.name || 'Globals',
-      values: (localVars || []).filter(v => v.key).map(v => ({
-        key: v.key,
-        // Same precedence as resolution: an empty current value falls back to the initial one.
-        value: v.currentValue || v.initialValue || v.value || '',
-        type: v.isSecret ? 'secret' : 'default',
-        enabled: v.enabled !== false,
-      })),
-      _postman_variable_scope: 'environment',
-      _reqSpace_variable_scope: 'environment',
-    };
-    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(exportable, null, 2));
-    const downloadAnchorNode = document.createElement('a');
-    downloadAnchorNode.setAttribute("href", dataStr);
-    downloadAnchorNode.setAttribute("download", `${env.name}.reqspace_environment.json`);
-    document.body.appendChild(downloadAnchorNode);
-    downloadAnchorNode.click();
-    downloadAnchorNode.remove();
-    void import('../../store/toastStore').then(({ useToastStore }) => useToastStore.getState().addToast('success', `Exported “${env.name || 'Globals'}”`));
+    if (env) exportEnvironment(env.name, localVars || []);
   };
 
   const handleCopyToWorkspace = async () => {

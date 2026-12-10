@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseCsv } from './CollectionRunnerModal';
+import { parseCsv } from '../../utils/dataFile';
 import { jumpIndex, reportFileName, requestPassed, toHtml, toJUnit, type RunReport } from '../../utils/runReport';
 
 describe('parseCsv', () => {

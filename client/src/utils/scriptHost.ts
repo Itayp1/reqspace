@@ -1,0 +1,232 @@
+/**
+ * The host side of the script sandbox: runs sandbox/worker.ts in whatever isolation the caller provides
+ * (a Web Worker in the app, a separate process in the command-line runner), serves pm.sendRequest and
+ * applies what the script wrote. No stores or DOM.
+ */
+import { collectionWrites, scopeValues, type ScopeLists } from './varScopes';
+
+/** What pm.request is built from. bodyDef/auth are the stored definitions (urlencoded, form-data, bearer...). */
+export type SandboxRequest = { url: string; method: string; headers: Record<string, string>; body?: any; id?: string; name?: string; bodyDef?: any; auth?: any };
+
+export interface ScriptResult {
+  nextRequest?: string;
+  testResults: Array<{ name: string; passed: boolean; error?: string }>;
+  visualizerData?: { template: string; data?: any };
+  headerWrites?: Record<string, string>;
+  removedHeaders?: string[];
+  /** Final state of pm.request after the script ran (pre-request only). */
+  requestMods?: { url?: string; method?: string; headers?: Record<string, string>; body?: any };
+}
+
+/** The parts of a Web Worker the host uses. */
+export interface ScriptWorker {
+  postMessage: (message: any) => void;
+  terminate: () => void;
+  onmessage: ((e: { data: any }) => void) | null;
+  onerror: ((e: any) => void) | null;
+}
+
+export interface ScriptHost {
+  createWorker: () => ScriptWorker;
+  /** Performs a pm.sendRequest. */
+  send: (request: any) => Promise<any>;
+  log: (level: string, message: string) => void;
+  /** The stored scopes the script reads. */
+  scopes: () => ScopeLists;
+  /** A scope's variable list, or undefined when there is none to write to (no active environment). */
+  readScope: (scope: 'environment' | 'global') => any[] | undefined;
+  writeScope: (scope: 'environment' | 'global', variables: any[]) => void;
+}
+
+export interface ScriptOptions {
+  iterationData?: Record<string, any>;
+  localVariables?: Map<string, string>;
+  response?: any;
+  request?: SandboxRequest;
+  /** Cancel: the worker is terminated, even in the middle of a loop. */
+  signal?: AbortSignal;
+}
+
+/** The Postman request definition given to pm.sendRequest (a URL or {url, method, header, body}) as a transport request. */
+function sendRequestPayload(request: any) {
+  if (typeof request === 'string') return { method: 'GET', url: request, headers: {} };
+  const headers: Record<string, string> = {};
+  const given = request.header ?? request.headers ?? {};
+  const rows = typeof given === 'string'
+    ? given.split('\n').filter((l) => l.includes(':')).map((l) => ({ key: l.slice(0, l.indexOf(':')).trim(), value: l.slice(l.indexOf(':') + 1).trim() }))
+    : Array.isArray(given) ? given : Object.entries(given).map(([key, value]) => ({ key, value }));
+  for (const h of rows as any[]) if (h?.key && !h.disabled) headers[h.key] = String(h.value ?? '');
+  const contentType = (value: string) => {
+    if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) headers['Content-Type'] = value;
+  };
+  const on = (list: any[] | undefined) => (list || []).filter((i) => i?.key && !i.disabled);
+
+  const def = request.body;
+  let body: any = typeof def === 'string' ? def : undefined;
+  if (def?.mode === 'raw') {
+    body = typeof def.raw === 'string' ? def.raw : JSON.stringify(def.raw);
+    if (def.options?.raw?.language === 'json') contentType('application/json');
+  } else if (def?.mode === 'urlencoded') {
+    body = new URLSearchParams(on(def.urlencoded).map((i) => [i.key, String(i.value ?? '')])).toString();
+    contentType('application/x-www-form-urlencoded');
+  } else if (def?.mode === 'formdata') {
+    // A script has no files to attach: text rows only.
+    body = { _isFormData: true, items: on(def.formdata).filter((i) => i.type !== 'file').map((i) => ({ type: 'text', key: i.key, value: String(i.value ?? '') })) };
+  } else if (def?.mode === 'graphql') {
+    let variables = def.graphql?.variables;
+    if (typeof variables === 'string') try { variables = JSON.parse(variables); } catch { /* sent as text */ }
+    body = JSON.stringify({ query: def.graphql?.query, variables });
+    contentType('application/json');
+  }
+  return { method: request.method || 'GET', url: request.url, headers, body };
+}
+
+/** One environment or globals write on the variable list. */
+function writtenVariables(vars: any[], w: { action: string; key: string; value: any }): any[] {
+  if (w.action === 'clear') return [];
+  if (w.action === 'unset') return vars.filter((v) => v.key !== w.key);
+  if (vars.some((v) => v.key === w.key)) return vars.map((v) => (v.key === w.key ? { ...v, currentValue: w.value } : v));
+  return [...vars, { key: w.key, initialValue: String(w.value), currentValue: String(w.value), isSecret: false, enabled: true }];
+}
+
+/** How long a script may run without finishing. The time pm.sendRequest waits for a response does not count. */
+const SCRIPT_TIMEOUT_MS = 10_000;
+
+export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'test', script: string, options: ScriptOptions): Promise<ScriptResult> {
+  if (!script || !script.trim()) return { testResults: [] };
+
+  return new Promise<ScriptResult>((resolve) => {
+    let requestCount = 0;
+    let pendingRequests = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    const worker = host.createWorker();
+    const { signal } = options;
+
+    const stop = () => {
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+      worker.terminate();
+    };
+    const fail = (error: string) => {
+      stop();
+      resolve({ testResults: [{ name: 'Script Execution', passed: false, error }] });
+    };
+    const cancel = () => fail('Canceled');
+    const armTimeout = () => {
+      timer = setTimeout(() => {
+        const error = `Script timed out after ${SCRIPT_TIMEOUT_MS / 1000} seconds`;
+        host.log('error', error);
+        fail(error);
+      }, SCRIPT_TIMEOUT_MS);
+    };
+
+    worker.onmessage = (e) => {
+      const msg = e.data;
+      if (msg.type === 'result') {
+        stop();
+
+        const headerWrites: Record<string, string> = {};
+        const removedHeaders: string[] = [];
+
+        msg.variableWrites?.forEach((w: any) => {
+          if (w.scope === 'environment' || w.scope === 'globals') {
+            const scope = w.scope === 'globals' ? 'global' : 'environment';
+            const vars = host.readScope(scope);
+            if (vars) host.writeScope(scope, writtenVariables(vars, w));
+          } else if (w.scope === 'header') {
+            if (w.action === 'set') {
+              headerWrites[String(w.key).toLowerCase()] = String(w.value);
+            } else if (w.action === 'remove') {
+              removedHeaders.push(w.key);
+            }
+          } else if (w.scope === 'data' && w.action === 'unset') {
+            if (options.iterationData) delete options.iterationData[w.key];
+          } else if ((w.scope === 'local' || w.scope === 'collection') && options.localVariables) {
+            const map = w.scope === 'local' ? options.localVariables : collectionWrites(options.localVariables);
+            if (w.action === 'set') map.set(w.key, String(w.value));
+            else if (w.action === 'unset') map.delete(w.key);
+            else if (w.action === 'clear') map.clear();
+          }
+        });
+
+        msg.consoleLines?.forEach((c: any) => host.log(c.level, c.args.map((a: any) => String(a)).join(' ')));
+
+        resolve({
+          // setNextRequest: captured here, nothing to write.
+          nextRequest: msg.variableWrites?.find((w: any) => w.scope === 'reqSpace' && w.key === 'nextRequest')?.value,
+          testResults: msg.testResults || [],
+          visualizerData: msg.visualizer,
+          headerWrites,
+          removedHeaders,
+          requestMods: msg.requestMods,
+        });
+      } else if (msg.type === 'error') {
+        host.log('error', msg.error);
+        fail(msg.error);
+      } else if (msg.type === 'sendRequest') {
+        const { id, request } = msg;
+        requestCount++;
+        if (requestCount > 10) {
+          worker.postMessage({ type: 'sendRequestResult', id, error: 'Request limit exceeded (10 max)' });
+          return;
+        }
+        pendingRequests++;
+        clearTimeout(timer);
+        const settled = () => { if (--pendingRequests === 0 && !done) armTimeout(); };
+        new Promise((send) => send(host.send({ ...sendRequestPayload(request), signal })))
+          .finally(settled)
+          .then((res: any) => {
+            if (!done) worker.postMessage({ type: 'sendRequestResult', id, response: { ...res, code: res.status } });
+          })
+          .catch((err: any) => {
+            if (!done) worker.postMessage({ type: 'sendRequestResult', id, error: err.message });
+          });
+      }
+    };
+
+    worker.onerror = (err) => fail(err.message);
+
+    const { global, environment, collection, profile } = scopeValues(host.scopes(), options.localVariables);
+    const variables = { environment, globals: global, collection, profile, data: { ...(options.iterationData || {}) }, local: Object.fromEntries(options.localVariables || []) };
+
+    let serializedResponse = undefined;
+    if (options.response) {
+      serializedResponse = {
+        code: options.response.status,
+        status: options.response.statusText,
+        responseTime: options.response.time,
+        headers: options.response.headers,
+        body: options.response.body,
+      };
+    }
+
+    if (signal?.aborted) return cancel();
+    signal?.addEventListener('abort', cancel, { once: true });
+    armTimeout();
+    worker.postMessage({ type: 'run', phase, script, request: options.request, response: serializedResponse, variables });
+  });
+}
+
+type ReqShape = SandboxRequest;
+
+/** Returns only the parts of pm.request a pre-request script actually changed. */
+export function diffRequestMods(original: ReqShape, mods?: Partial<ReqShape>): { url?: string; method?: string; headers?: Record<string, string>; removedHeaders?: string[]; body?: any } {
+  const out: { url?: string; method?: string; headers?: Record<string, string>; removedHeaders?: string[]; body?: any } = {};
+  if (!mods) return out;
+  if (typeof mods.url === 'string' && mods.url !== original.url) out.url = mods.url;
+  if (typeof mods.method === 'string' && mods.method !== original.method) out.method = mods.method;
+  if (mods.headers) {
+    const changed: Record<string, string> = {};
+    for (const [k, v] of Object.entries(mods.headers)) {
+      if (original.headers[k] !== v) changed[k] = String(v);
+    }
+    if (Object.keys(changed).length) out.headers = changed;
+    const kept = new Set(Object.keys(mods.headers).map((k) => k.toLowerCase()));
+    const removed = Object.keys(original.headers).filter((k) => !kept.has(k.toLowerCase()));
+    if (removed.length) out.removedHeaders = removed;
+  }
+  if (mods.body !== undefined && mods.body !== original.body) out.body = mods.body;
+  return out;
+}

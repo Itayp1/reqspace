@@ -8,3 +8,4 @@ server/dist
 .git
 .gitignore
 npm-debug.log
+client/dist-cli
