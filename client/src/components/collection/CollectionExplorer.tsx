@@ -670,22 +670,6 @@ const FolderNode = React.memo(FolderNodeImpl);
 
 // ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ Collection Node ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
 
-// A workspace with hundreds of collections mounts a node for each, and each asks for its fork status.
-// Unthrottled, those requests fill the browser's connection pool and a drag, duplicate or save made
-// meanwhile waits behind them, so at most two are in flight at a time.
-const FORK_STATUS_CONCURRENCY = 2;
-let forkStatusActive = 0;
-const forkStatusWaiting: Array<() => void> = [];
-function limitForkStatus<T>(task: () => Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const run = () => {
-      forkStatusActive++;
-      task().then(resolve, reject).finally(() => { forkStatusActive--; forkStatusWaiting.shift()?.(); });
-    };
-    if (forkStatusActive < FORK_STATUS_CONCURRENCY) run(); else forkStatusWaiting.push(run);
-  });
-}
-
 const CollectionNodeImpl = ({
   collection,
   isOpen,
@@ -702,9 +686,8 @@ const CollectionNodeImpl = ({
   const [isRenaming, setIsRenaming] = useState(false);
   const [creating, setCreating] = useState<'request' | 'folder' | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
-  const [forkSyncError, setForkSyncError] = useState<string | null>(null);
-  const [isFork, setIsFork] = useState(false);
   const [askDetach, setAskDetach] = useState(false);
+  const { isFork, forkSyncError } = collection;
   const { showContextMenu } = useContextMenu();
   const { activeWorkspace } = useAuthStore();
   const canEdit = useCanEdit();
@@ -739,28 +722,10 @@ const CollectionNodeImpl = ({
     }
   }, [isOpen, collection._id, loadCollectionChildren]);
 
-  // Fetched once per node, not on every open/close — this is a cheap, single
-  // indexed lookup, and a broken fork sync previously had zero UI signal
-  // (only a console.error on the server).
-  useEffect(() => {
-    let cancelled = false;
-    limitForkStatus(() => cancelled ? Promise.resolve(null) : api.get(`/collections/${collection._id}/fork-status`))
-      .then(res => { if (!cancelled && res) { setForkSyncError(res.data?.lastSyncError ?? null); setIsFork(!!res.data?.isFork); } })
-      .catch(() => {});
-    // The server detached this fork (source gone, access lost, or detached in another tab): it is a regular collection now.
-    const onDetached = (e: Event) => {
-      if ((e as CustomEvent).detail?.collectionId !== collection._id) return;
-      setIsFork(false);
-      setForkSyncError(null);
-    };
-    window.addEventListener('fork-detached', onDetached);
-    return () => { cancelled = true; window.removeEventListener('fork-detached', onDetached); };
-  }, [collection._id]);
-
   const detachFromSource = async () => {
     try {
       await api.delete(`/collections/${collection._id}/fork`);
-      window.dispatchEvent(new CustomEvent('fork-detached', { detail: { collectionId: collection._id } }));
+      useCollectionStore.getState().applyForkDetached(collection._id);
       useToastStore.getState().addToast('success', `"${collection.name}" is now a regular collection`);
     } catch {
       useToastStore.getState().addToast('error', 'Could not detach the fork from its source');

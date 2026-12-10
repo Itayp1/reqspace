@@ -268,6 +268,22 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     expect(stillOld!.variables).toEqual([{ key: 'v1', value: '1' }]);
   });
 
+  it('marks forks in the tree payload, with the last sync error, and drops the mark on detach', async () => {
+    const { col } = await makeSourceCollection();
+    const forkedColId = await doFork(col._id);
+    const forked = (await CollectionRepository.findById(forkedColId))!;
+    const row = async () => (await request(server).get(`/api/workspaces/${forked.workspaceId}/tree?full=1`).set('Cookie', `token=${token}`))
+      .body.collections.find((c: any) => c._id === forkedColId);
+
+    expect(await row()).toMatchObject({ isFork: true });
+    await SqlCollectionFork.update({ lastSyncError: 'boom' }, { where: { forkedCollectionId: forkedColId } });
+    expect(await row()).toMatchObject({ isFork: true, forkSyncError: 'boom' });
+    // The source disappears without its cascade: the tree read detaches the fork, as fork-status does.
+    await SqlCollectionFork.update({ sourceCollectionId: 'gone' }, { where: { forkedCollectionId: forkedColId } });
+    expect(await row()).not.toHaveProperty('isFork');
+    expect(await SqlCollectionFork.findOne({ where: { forkedCollectionId: forkedColId } })).toBeNull();
+  });
+
   // FORK-DETACH safety net: access lost by a path that does no detach itself (here a raw membership delete)
   // is caught on the next sync and on the next fork-status read; the fork stays, unlinked.
   it('lazily detaches a fork whose owner can no longer read the source, on sync and on fork-status', async () => {

@@ -31,6 +31,9 @@ export interface CollectionItem {
 
 export interface Collection extends CollectionItem {
   variables: any[];
+  /** Sent by the tree: this collection is synced from a source, and why that last failed. */
+  isFork?: boolean;
+  forkSyncError?: string | null;
   workspaceId?: string;
   preRequestScript?: string;
   testScript?: string;
@@ -99,6 +102,7 @@ interface CollectionStore {
 
   // Socket reducers
   applyCollectionUpserted: (collection: Collection) => void;
+  applyForkDetached: (id: string) => void;
   applyCollectionDeleted: (id: string) => void;
   applyFolderUpserted: (folder: Folder) => void;
   applyFolderDeleted: (id: string) => void;
@@ -277,6 +281,9 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       ? { collections: state.collections.map(col => col._id === c._id ? { ...col, ...c } : col) }
       : { collections: [...state.collections, c] };
   }),
+  applyForkDetached: (id) => set((state) => ({
+    collections: state.collections.map(c => (c._id === id ? { ...c, isFork: false, forkSyncError: null } : c)),
+  })),
   applyCollectionDeleted: (id) => set((state) => {
     const nextF = { ...state.foldersByCollection };
     delete nextF[id];

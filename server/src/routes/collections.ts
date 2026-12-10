@@ -160,8 +160,12 @@ router.get('/workspaces/:workspaceId/tree', requireWorkspaceRole('viewer'), asyn
   const found = await CollectionRepository.findByWorkspace(req.params.workspaceId, full ? undefined : { limit: 200 });
   const ids = found.map(c => c._id);
   // hasSchemas: the tree offers "New SOAP request…" without loading each collection's WSDL list first.
-  const withSchemas = await ApiSchemaRepository.collectionsWithSchemas(ids);
-  const collections = found.map(c => (withSchemas.has(String(c._id)) ? { ...c, hasSchemas: true } : c));
+  const [withSchemas, forks] = await Promise.all([
+    ApiSchemaRepository.collectionsWithSchemas(ids),
+    // Lazy import: forks.ts imports from this file's module graph.
+    import('./forks').then(m => m.forkStateForTree(req.params.workspaceId, ids.map(String))),
+  ]);
+  const collections = found.map(c => ({ ...c, ...(withSchemas.has(String(c._id)) ? { hasSchemas: true } : {}), ...forks.get(String(c._id)) }));
   let json: string;
   if (ids.length > 0 && full) {
     // Full mode: the requests' JSON columns go out as stored (no parse, no stringify again).
