@@ -128,6 +128,7 @@ export class BrowserTransport implements Transport {
             formData.append(item.key, item.value);
           }
         }
+        headers.delete('content-type'); // a manual one has no boundary
         fetchOptions.body = formData;
       } else {
         fetchOptions.body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);

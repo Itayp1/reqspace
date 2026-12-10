@@ -392,3 +392,69 @@ test.describe('proxy settings and mTLS', () => {
     });
   });
 });
+
+// FORMDATA-NATIVE: the {_isFormData, items} body must leave the Desktop and Extension transports as real multipart.
+test.describe('form-data in the desktop and extension transports', () => {
+  const ROOT = path.join(__dirname, '..', '..', '..');
+  const FILE = Buffer.from([0, 255, 13, 10, 34, 7]);
+  const BODY = {
+    _isFormData: true,
+    items: [
+      { type: 'text', key: 'שם', value: 'ערך "x"' },
+      { type: 'text', key: 'a"b\nc', value: 'q' },
+      { type: 'file', key: 'f', filename: 'קובץ "1".bin', content: FILE.toString('base64') },
+    ],
+  };
+  // A manual multipart header has no boundary, so the transport must replace it.
+  const HEADERS = { 'content-type': 'multipart/form-data' };
+
+  async function echo() {
+    const got: { type: string; body: Buffer }[] = [];
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => { got.push({ type: String(req.headers['content-type']), body: Buffer.concat(chunks) }); res.end('ok'); });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    return { got, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/up`, close: () => server.close() };
+  }
+
+  async function expectMultipart(sent: { type: string; body: Buffer }) {
+    expect(sent.type).toMatch(/^multipart\/form-data; boundary=/);
+    expect(sent.body.toString('utf8')).toContain('name="a%22b%0D%0Ac"');
+    const form = await new Response(new Uint8Array(sent.body), { headers: { 'content-type': sent.type } }).formData();
+    expect(form.get('שם')).toBe('ערך "x"');
+    const file = form.get('f') as File;
+    expect(file.name).toBe('קובץ "1".bin');
+    expect(Buffer.from(await file.arrayBuffer())).toEqual(FILE);
+  }
+
+  test('[FORMDATA-NATIVE] desktop transport sends multipart/form-data', async () => {
+    const { sendRequest } = require(path.join(ROOT, 'electron', 'httpRequest.js'));
+    const s = await echo();
+    try {
+      await sendRequest({ method: 'POST', url: s.url, headers: { ...HEADERS }, body: BODY });
+      await expectMultipart(s.got[0]);
+    } finally { s.close(); }
+  });
+
+  test('[FORMDATA-NATIVE] extension background sends multipart/form-data', async ({ baseURL }) => {
+    const origin = new URL(baseURL!).origin;
+    const noop = { addListener() {} };
+    const chromeStub = {
+      runtime: { onMessage: noop, onInstalled: noop, onStartup: noop },
+      storage: { local: { get: async () => ({ originAllowlist: [origin] }) }, session: { get: async () => ({}), set: async () => {} }, onChanged: noop },
+      scripting: { unregisterContentScripts: async () => {}, registerContentScripts: async () => {} },
+      tabs: { query: async () => [] },
+      declarativeNetRequest: { getSessionRules: async () => [], updateSessionRules: async () => {} },
+    };
+    const ctx: any = vm.createContext({ chrome: chromeStub, URL, Headers, FormData, Blob, fetch, AbortController, TextDecoder, atob, console });
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'extension', 'background.js'), 'utf8'), ctx);
+    const s = await echo();
+    try {
+      const res = await ctx.handleRequest({ method: 'POST', url: s.url, headers: { ...HEADERS }, body: BODY }, origin);
+      expect(res.error).toBeUndefined();
+      await expectMultipart(s.got[0]);
+    } finally { s.close(); }
+  });
+});

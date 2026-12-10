@@ -233,7 +233,17 @@ async function handleRequest(payload, origin, requestId, port) {
       signal: controller.signal
     };
     if (body && method !== 'GET' && method !== 'HEAD') {
-      init.body = body;
+      if (body._isFormData) {
+        const form = new FormData();
+        for (const i of body.items) {
+          if (i.type === 'file') form.append(i.key, new Blob([Uint8Array.from(atob(i.content || ''), (c) => c.charCodeAt(0))]), i.filename);
+          else form.append(i.key, String(i.value ?? ''));
+        }
+        fetchHeaders.delete('content-type'); // fetch() sets it with the boundary
+        init.body = form;
+      } else {
+        init.body = body;
+      }
     }
     
     proxyAcquired = await acquireProxy(localProxy);

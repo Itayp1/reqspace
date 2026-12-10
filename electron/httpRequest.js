@@ -137,8 +137,20 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   }
 
   let bodyBuf;
-  const b = payload.body;
+  let b = payload.body;
   if (b != null && method !== 'GET' && method !== 'HEAD') {
+    if (b._isFormData) {
+      // Node's own FormData encoder: same multipart bytes and escaping as the browser.
+      const form = new FormData();
+      for (const i of b.items) {
+        if (i.type === 'file') form.append(i.key, new Blob([Buffer.from(i.content || '', 'base64')]), i.filename);
+        else form.append(i.key, String(i.value ?? ''));
+      }
+      const encoded = new Response(form);
+      b = Buffer.from(await encoded.arrayBuffer());
+      for (const k of Object.keys(headers)) if (/^content-(type|length)$/i.test(k)) delete headers[k];
+      headers['Content-Type'] = encoded.headers.get('content-type');
+    }
     bodyBuf = Buffer.isBuffer(b) ? b : typeof b === 'string' ? Buffer.from(b) : b && b.base64 ? Buffer.from(b.base64, 'base64') : Buffer.from(JSON.stringify(b));
     if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-length')) headers['Content-Length'] = bodyBuf.length;
   }

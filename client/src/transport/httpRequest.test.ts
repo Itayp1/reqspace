@@ -1,4 +1,6 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
+import { BrowserTransport } from './browser';
 // @ts-expect-error CommonJS module shared with the Electron main process
 import httpRequest from '../../../electron/httpRequest.js';
 
@@ -88,5 +90,21 @@ describe('response size cap (maxBytes)', () => {
     r.oversized.res.destroy();
     srv.closeAllConnections();
     srv.close();
+  });
+});
+
+describe('browser form-data Content-Type (FORMDATA-NATIVE)', () => {
+  it('drops a manual Content-Type, which would carry no boundary (runner, load test, share page keep it)', async () => {
+    const types: string[] = [];
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const srv = require('http').createServer((q: any, res: any) => { types.push(q.headers['content-type']); q.resume(); q.on('end', () => res.end()); });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    await new BrowserTransport().send({
+      method: 'POST', url: `http://127.0.0.1:${srv.address().port}/`,
+      headers: { 'content-type': 'multipart/form-data' },
+      body: { _isFormData: true, items: [{ type: 'text', key: 'a', value: '1' }] },
+    });
+    srv.close();
+    expect(types[0]).toMatch(/^multipart\/form-data; boundary=/);
   });
 });
