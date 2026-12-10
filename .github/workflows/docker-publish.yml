@@ -9,6 +9,7 @@ jobs:
   # Tests run separately via test.yml on every push; flaky E2E must not block publishing.
   build-and-push:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     
     steps:
       - name: Checkout Code
