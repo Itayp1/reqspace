@@ -1296,6 +1296,23 @@ ${body}
         expect(Object.values(two.set.operations)[0]).not.toHaveProperty('bare');
       });
 
+      test('m6 warnings: abstract WSDL, missing binding / portType / operation, undeclared part element, output-only operation', async () => {
+        const codes = (ws: { code: string; message: string }[]) => ws.map((w) => w.message).join('\n');
+        const abstract = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' }).replace(/<wsdl:binding[\s\S]*<\/wsdl:service>/, '');
+        expect(codes((await imported(abstract)).warnings)).toMatch(/no service/);
+        const noBinding = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' }).replace('binding="tns:B"', 'binding="tns:Nope"');
+        expect(codes((await imported(noBinding)).warnings)).toMatch(/binding \{urn:main\}Nope, which is not in the WSDL/);
+        const noPt = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' }).replace('type="tns:PT"', 'type="tns:Gone"');
+        expect(codes((await imported(noPt)).warnings)).toMatch(/portType \{urn:main\}Gone, which is not in the WSDL/);
+        const noOp = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' }).replace('<wsdl:operation name="Submit"><wsdl:input', '<wsdl:operation name="Other"><wsdl:input');
+        expect(codes((await imported(noOp)).warnings)).toMatch(/operation Submit is not in portType/);
+        const undeclared = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' });
+        expect(codes((await imported(undeclared)).warnings)).toMatch(/element \{urn:a\}Order, which no schema declares/);
+        const outOnly = dwsdl({ types: '<xs:schema targetNamespace="urn:a" elementFormDefault="qualified"><xs:element name="Order" type="xs:int"/></xs:schema>' })
+          .replace('<wsdl:operation name="Submit"><wsdl:input message="tns:In"/></wsdl:operation>', '<wsdl:operation name="Submit"><wsdl:output message="tns:In"/></wsdl:operation>');
+        expect(codes((await imported(outOnly)).warnings)).toMatch(/Submit has no input/);
+      });
+
       test('M3 XSD 1.1 constructs are named in an import warning', async () => {
         const cases: [string, string][] = [
           ['xs:assert', '<xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/></xs:sequence><xs:assert test="a gt 0"/></xs:complexType></xs:element>'],

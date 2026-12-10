@@ -43,7 +43,7 @@ export interface PlannedRequest {
 }
 export interface PlannedPort { name: string; requests: PlannedRequest[] }
 export interface PlannedService { name: string; ports: PlannedPort[] }
-export interface ImportWarning { code: 'encoded-binding' | 'http-binding' | 'xsd11'; message: string }
+export interface ImportWarning { code: 'encoded-binding' | 'http-binding' | 'xsd11' | 'no-service' | 'missing-component' | 'output-only'; message: string }
 
 export interface ValidationSet {
   root: string;
@@ -626,6 +626,8 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
 
   // ── services → ports → operations ──
   const warnings: ImportWarning[] = [];
+  const note = (code: ImportWarning['code'], message: string) => { if (!warnings.some((w) => w.message === message)) warnings.push({ code, message }); };
+  if (!services.length) note('no-service', `The WSDL has no service (an abstract WSDL with ${portTypes.size} portType${portTypes.size === 1 ? '' : 's'} and ${bindings.size} binding${bindings.size === 1 ? '' : 's'}), so no requests were created. Import the WSDL that defines the service and its port addresses.`);
   for (const fx of fixups) {
     const found = xsd11Constructs(fx.doc.documentElement);
     if (found.length) warnings.push({ code: 'xsd11', message: `${fx.from.name}${fx.name.startsWith('inline-') ? ' (inline schema)' : ''} uses XSD 1.1 (${found.join(', ')}), which the validator does not support (XSD 1.0 only). The requests were imported; Validate may report their payload as not checked.` });
@@ -635,6 +637,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   const encodedByBinding = new Map<string, number>();
   // rpc/literal wrappers, and document/literal parts given by type= (`bare`: the part element itself, in no namespace)
   const rpcSchemas: { name: string; opKey: string; ns: string; local: string; bare?: { ns: string; local: string }; parts: { name: string; typeQ?: { ns: string; local: string }; elementQ?: { ns: string; local: string } }[] }[] = [];
+  const partElements: [{ ns: string; local: string }, string][] = [];
   const planned: { svc: PlannedService; port: PlannedPort; req: PlannedRequest; render: (sb: SampleBuilder) => string }[] = [];
 
   for (const svc of services) {
@@ -644,7 +647,12 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
       const portName = attr(port, 'name');
       const binding = lookup(bindings, port, attr(port, 'binding'));
       const soapBinding = binding && (kid(binding, NS.soap11, 'binding') ?? kid(binding, NS.soap12, 'binding'));
-      if (!binding || !soapBinding) {
+      if (!binding) {
+        const q = resolveQName(port, attr(port, 'binding'));
+        warnings.push({ code: 'missing-component', message: `Port ${portName} refers to binding {${q.ns}}${q.local}, which is not in the WSDL; the port was skipped.` });
+        continue;
+      }
+      if (!soapBinding) {
         const httpish = binding && kid(binding, NS.http, 'binding');
         warnings.push({ code: 'http-binding', message: `Port ${portName} uses ${httpish ? 'an HTTP' : 'a non-SOAP'} binding and was skipped. Only SOAP 1.1 and 1.2 bindings are imported.` });
         continue;
@@ -654,6 +662,10 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
       const address = kid(port, sns, 'address');
       const url = (address && attr(address, 'location')) || sanitizeSourceUrl(opts.sourceUrl)?.split('?')[0] || '';
       const pt = lookup(portTypes, binding, attr(binding, 'type'));
+      if (!pt) {
+        const q = resolveQName(binding, attr(binding, 'type'));
+        note('missing-component', `Binding ${attr(binding, 'name')} refers to portType {${q.ns}}${q.local}, which is not in the WSDL: the body of its operations is not known.`);
+      }
       const pp: PlannedPort = { name: portName, requests: [] };
       ps.ports.push(pp);
       for (const bop of kids(binding, NS.wsdl, 'operation')) {
@@ -666,6 +678,8 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         const sbody = bin && (kid(bin, sns, 'body') ?? allDescendants(bin, sns, 'body')[0]);
         const { use, namespace, parts: partsAttr } = sbody ? bodyNs(sbody) : { use: 'literal', namespace: '', parts: '' };
         const ptOp = pt && kids(pt, NS.wsdl, 'operation').find((o) => attr(o, 'name') === opName);
+        if (pt && !ptOp) note('missing-component', `Binding ${attr(binding, 'name')}: operation ${opName} is not in portType ${attr(pt, 'name')}, so its body is not known.`);
+        if (ptOp && !kid(ptOp, NS.wsdl, 'input')) note('output-only', `Operation ${opName} has no input (it is output-only): its request was created with an empty Body.`);
         const inMsgEl = ptOp && kid(ptOp, NS.wsdl, 'input');
         const msg = inMsgEl ? lookup(messages, inMsgEl, attr(inMsgEl, 'message')) : undefined;
         let parts = msg ? kids(msg, NS.wsdl, 'part') : [];
@@ -679,6 +693,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         // Port names are unique per service only, and an overloaded operation repeats its name.
         let key = `${ps.name}/${portName}#${opName}`;
         for (let n = 2; operations[key]; n++) key = `${ps.name}/${portName}#${opName}~${n}`;
+        for (const p of parts) if (attr(p, 'element')) partElements.push([resolveQName(p, attr(p, 'element')), `Part ${attr(p, 'name')} of message ${attr(msg, 'name')}`]);
         const partInfo = parts.map((p) => ({
           el: p,
           name: attr(p, 'name'),
@@ -845,6 +860,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
 
   // ── request bodies ──
   const sb = new SampleBuilder(Array.from(schemaFiles.values()).filter((s) => !s.alt).map((s) => s.content));
+  for (const [q, where] of partElements) if (!sb.hasElement(q.ns, q.local)) note('missing-component', `${where} refers to element {${q.ns}}${q.local}, which no schema declares: its body cannot be validated.`);
   for (const p of planned) {
     sb.reset();
     p.req.body = p.render(sb);
