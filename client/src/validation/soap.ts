@@ -26,7 +26,8 @@ export interface El {
   name: string; prefix: string; local: string; ns: string;
   attrs: { name: string; value: string }[];
   start: number; startEnd: number; end: number;
-  line: number; col: number; depth: number; parent: number; selfClose: boolean;
+  /** endLine: the line the start tag ends on (libxml reports that one). */
+  line: number; col: number; endLine: number; depth: number; parent: number; selfClose: boolean;
   /** In-scope namespace declarations ('' = default namespace). */
   scope: Record<string, string>;
 }
@@ -82,7 +83,7 @@ export function scanElements(xml: string): El[] {
     const { line, col } = where(i);
     els.push({
       name, prefix, local: colon > 0 ? name.slice(colon + 1) : name, ns: scope[prefix] ?? '', attrs,
-      start: i, startEnd: j + 1, end: j + 1, line, col, depth: stack.length, parent, selfClose, scope,
+      start: i, startEnd: j + 1, end: j + 1, line, col, endLine: where(Math.min(j, len - 1)).line, depth: stack.length, parent, selfClose, scope,
     });
     if (!selfClose) stack.push(els.length - 1);
     i = j + 1;
@@ -238,8 +239,9 @@ const DATE_LIKE: Record<string, RegExp> = {
 const XOP_NS = 'http://www.w3.org/2004/08/xop/include';
 
 /** libxml schema messages ("file_0.xml:5: element x: Schemas validity error : Element '{ns}x': ...") into issues. */
-export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[]): ValidationIssue[] {
+export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[], xml?: string): ValidationIssue[] {
   const out: ValidationIssue[] = [];
+  const used = new Set<number>();
   for (const { rawMessage } of errors) {
     const m = /^[^:]*:(\d+): (?:element [^:]*: )?Schemas (?:validity|parser) error : (.*)$/s.exec(rawMessage.trim());
     if (!m) { if (rawMessage.trim()) out.push({ severity: 'error', code: 'xsd', message: rawMessage.trim() }); continue; }
@@ -278,9 +280,16 @@ export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[]):
     }
     if (els && elemQ) {
       const local = elemQ.replace(/^\{[^}]*\}/, '');
-      const idx = els.findIndex((x) => x.line === issue.line && x.local === local);
+      // libxml gives the line the start tag ends on; several same-named elements can share it: prefer the one with the
+      // attribute or the text the message quotes, then the first one no earlier message took.
+      let cands = els.map((x, k) => (x.local === local && x.line <= issue.line! && issue.line! <= x.endLine ? k : -1)).filter((k) => k >= 0);
+      const narrow = (f: (k: number) => boolean) => { const n = cands.filter(f); if (n.length) cands = n; };
+      if (e?.[2]) narrow((k) => els[k].attrs.some((a) => a.name === e[2] || a.name.endsWith(`:${e[2]}`)));
+      else if (xml && issue.found !== undefined && cands.length > 1) narrow((k) => { const x = els[k]; return !x.selfClose && xml.slice(x.startEnd, xml.lastIndexOf('<', x.end - 1)) === issue.found; });
+      const idx = cands.find((k) => !used.has(k)) ?? cands[0] ?? -1;
+      if (idx >= 0 && !e?.[2]) used.add(idx);
       if (idx >= 0) {
-        issue.column = els[idx].col; issue.path = pathOf(els, idx); issue.token = els[idx].name;
+        issue.line = els[idx].line; issue.column = els[idx].col; issue.path = pathOf(els, idx); issue.token = els[idx].name;
         // MTOM/XOP: <xop:Include href="cid:..."/> stands for base64 content sent as an attachment.
         if (/Element content is not allowed, because the type definition is simple/.test(issue.message) && els.some((c) => c.parent === idx && c.local === 'Include' && c.ns === XOP_NS)) {
           issue.severity = 'info';
@@ -291,6 +300,24 @@ export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[]):
     out.push(issue);
   }
   return out;
+}
+
+/**
+ * Issues are found in the text after {{variable}} substitution; the editor shows the raw text. On a line the
+ * substitution changed, the column is looked up again by its token in the raw line, or dropped (whole-line marker).
+ */
+export function remapToRaw(issues: ValidationIssue[], raw: string, resolved: string): ValidationIssue[] {
+  if (raw === resolved) return issues;
+  const r = raw.split('\n'), v = resolved.split('\n');
+  return issues.map((i) => {
+    if (!i.line || i.column === undefined || r[i.line - 1] === v[i.line - 1]) return i;
+    const line = r[i.line - 1] ?? '';
+    if (i.token) {
+      const at = i.code === 'unresolved-variable' ? line.indexOf(i.token) : line.search(new RegExp(`<${i.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s/>]`));
+      if (at >= 0) return { ...i, column: at + 1 };
+    }
+    return { ...i, column: undefined, token: undefined };
+  });
 }
 
 /** Line and column out of a browser XML parser error (Chrome: "error on line 6 at column 23: ...", Firefox: "Line Number 4, Column 9"). */

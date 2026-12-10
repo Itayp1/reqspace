@@ -6,6 +6,7 @@ import { validateRequest, type ValidationResult } from './index';
 import { applyMarkers, clearMarkers, editorTab } from './editorBridge';
 import { useValidationStore } from './store';
 import { ValidatorUnavailable } from './xsdWorker';
+import { remapToRaw } from './soap';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
@@ -32,6 +33,7 @@ export async function runValidation(source: 'button' | 'menu' | 'shortcut' = 'bu
   let result: ValidationResult;
   try {
     result = await validateRequest({ body, headers, schema: link, envName });
+    result = { ...result, issues: remapToRaw(result.issues, raw, body) };
   } catch (e) {
     const kind = e instanceof ValidatorUnavailable ? e.kind : 'load';
     const message = e instanceof Error ? e.message : String(e);

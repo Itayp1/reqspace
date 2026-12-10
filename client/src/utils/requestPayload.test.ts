@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { cleanSettings } from './requestPayload';
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
-import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype } from '../validation/soap';
+import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw } from '../validation/soap';
 
 describe('cleanSettings', () => {
   it('saves connection passwords and tokens with the request', () => {
@@ -303,6 +303,28 @@ describe('WSDL validate: pure helpers', () => {
     // a value with a newline in it continues the message on the next stderr lines
     expect(splitXmllintErrors("p.xml:3: Schemas validity error : Element 't': '\n2026-12-10T10:00:00Z\n' is not a valid value of the atomic type 'xs:dateTime'.\np.xml fails to validate\n"))
       .toEqual([{ rawMessage: "p.xml:3: Schemas validity error : Element 't': '\n2026-12-10T10:00:00Z\n' is not a valid value of the atomic type 'xs:dateTime'." }]);
+  });
+
+  // WSDL-m1: libxml gives the line where a start tag ENDS; same-named siblings on one line all got the first one's column.
+  it('m1: maps libxml lines to the element start (multi-line start tags) and tells same-named siblings on one line apart', () => {
+    const xml = '<r>\n<a\n  x="1"\n  y="2">5</a><a>q</a><a>z</a>\n</r>';
+    const out = parseLibxmlErrors([
+      "p.xml:4: Schemas validity error : Element 'a', attribute 'x': The attribute 'x' is not allowed.",
+      "p.xml:4: Schemas validity error : Element 'a': 'q' is not a valid value of the atomic type 'xs:int'.",
+      "p.xml:4: Schemas validity error : Element 'a': 'z' is not a valid value of the atomic type 'xs:int'.",
+    ].map((rawMessage) => ({ rawMessage })), scanElements(xml), xml);
+    expect(out.map((i) => [i.line, i.column])).toEqual([[2, 1], [4, 14], [4, 22]]);
+  });
+
+  it('m1: columns of lines changed by {{variable}} substitution are re-found in the raw text or dropped', () => {
+    const raw = '<a>\n  <b>{{host}}</b><c>{{x}}</c>\n</a>';
+    const resolved = '<a>\n  <b>example.org</b><c>{{x}}</c>\n</a>';
+    const out = remapToRaw([
+      { severity: 'error', code: 'xsd', message: 'm', line: 2, column: 21, token: 'c' },
+      { severity: 'warning', code: 'unresolved-variable', message: 'v', line: 2, column: 24, token: '{{x}}' },
+      { severity: 'error', code: 'xsd', message: 'n', line: 2, column: 3 },
+    ], raw, resolved);
+    expect(out.map((i) => [i.line, i.column])).toEqual([[2, 18], [2, 21], [2, undefined]]);
   });
 
   it('reads line and column out of browser XML parser errors', () => {

@@ -104,6 +104,6 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
   }
   // After an operation mismatch, an element the schema does not declare at all is that same error again.
   const mismatch = issues.some((i) => i.code === 'operation-mismatch');
-  if (!run.valid) issues.push(...parseLibxmlErrors(run.errors, soap.els).filter((i) => !(mismatch && /No matching global declaration available for the validation root/.test(i.message))));
+  if (!run.valid) issues.push(...parseLibxmlErrors(run.errors, soap.els, text).filter((i) => !(mismatch && /No matching global declaration available for the validation root/.test(i.message))));
   return done(issues, { payloadChecked: true });
 }
