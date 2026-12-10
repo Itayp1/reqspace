@@ -7,7 +7,7 @@ import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
 import { SnapshotRepository, MAX_SNAPSHOTS_PER_REQUEST } from '../repositories/SnapshotRepository';
 import { planFor, upgradedSchema, findOperation } from '../utils/wsdlSchemas';
 import { buildWsdlImport, sanitizeSourceUrl, WsdlImportError } from '../utils/wsdlImport';
-import { generatedMark, plannedAsRequest, plannedByKey, diffSchemas, reviewRequests, keepValues, keepHeaders, newKeyFor, cachePreview, takePreview, dropPreview, type RequestReview } from '../utils/wsdlRefresh';
+import { generatedMark, plannedAsRequest, plannedByKey, diffSchemas, reviewRequests, keepValuesDetail, keepHeaders, cachePreview, takePreview, dropPreview, type RequestReview } from '../utils/wsdlRefresh';
 import { getSequelize } from '../db/sequelize';
 import type { PlannedRequest, QName, ValidationSet } from '../utils/wsdlImport';
 import { CollectionRepository } from '../repositories/CollectionRepository';
@@ -648,14 +648,16 @@ router.post('/schemas/:id/refresh/preview', validate(schemas.refreshPreviewSchem
   const diff = diffSchemas(oldSet, plan.validation, oldPlanned, newPlanned);
   const requests = await RequestRepository.findByCollection(stored.collectionId);
   const byId = new Map(requests.map((r) => [r._id, r]));
-  const reviewed = reviewRequests(requests, stored.id, oldSet, plan.validation, diff, oldPlanned).map((r) => {
+  const reviewed = await Promise.all(reviewRequests(requests, stored.id, oldSet, plan.validation, diff, oldPlanned).map(async (r) => {
+    if (r.status === 'removed') return { ...r, ...await removalRisk(byId.get(r.id)!, r) };
     const np = r.newKey ? newPlanned.get(r.newKey) : undefined;
     if (!np || !r.edited || r.status !== 'changed') return r;
     // What "Show body diff" compares: the request now, and what Overwrite makes of it (with and without its values).
     const cur = byId.get(r.id)!;
     const currentBody = cur.body?.mode === 'raw' ? String(cur.body.raw ?? '') : '';
-    return { ...r, currentBody, generatedBody: np.body, keptBody: keepValues(currentBody, np.body) };
-  });
+    const kept = keepValuesDetail(currentBody, np.body);
+    return { ...r, currentBody, generatedBody: np.body, keptBody: kept.xml, valuesLost: kept.lost, valuesDropped: kept.dropped };
+  }));
   const counts = { changed: 0, added: 0, removed: 0, same: 0 };
   for (const o of diff.operations) counts[o.status]++;
   const entry = cachePreview({ schemaId: stored.id, userId, baseSha256: stored.sha256, plan, sourceUrl: plan.sourceUrl, sourceKind: sourceKind ?? (sourceUrl ? 'url' : 'file') });
@@ -668,9 +670,17 @@ router.post('/schemas/:id/refresh/preview', validate(schemas.refreshPreviewSchem
 
 class RefreshConflict extends Error {}
 
+/** A request of a removed operation that holds the user's work (edits, scripts, snapshots) is deleted only when the
+ *  review confirms that one request; otherwise it is kept and marked "Not in WSDL". */
+async function removalRisk(cur: any, r: RequestReview) {
+  const scripts = !!(String(cur.preRequestScript ?? '').trim() || String(cur.testScript ?? '').trim());
+  const snapshots = await SnapshotRepository.countByRequest(cur._id);
+  return { scripts, snapshots, confirmDelete: r.edited || scripts || snapshots > 0 };
+}
+
 router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), checkPermission('collection', 'editor', schemaCollection), async (req: AuthRequest, res: Response) => {
   const { previewId, baseSha256 } = req.body;
-  const decisions: Record<string, 'overwrite' | 'keep' | 'new'> = req.body.decisions ?? {};
+  const decisions: Record<string, 'overwrite' | 'keep' | 'new' | 'delete'> = req.body.decisions ?? {};
   const skipCreate: string[] = req.body.skipCreate ?? [];
   // Owner decisions: removed operations are deleted by default; Overwrite keeps the user's values.
   const opts = { keepValues: true, keepHeaders: true, createNew: true, endpoints: true, removed: 'delete' as 'delete' | 'mark' | 'obsolete', backup: true, ...(req.body.options ?? {}) };
@@ -694,7 +704,7 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
   const folders = await FolderRepository.findByCollection(collectionId);
   const byId = new Map(requests.map((r) => [r._id, r]));
   const now = new Date();
-  const summary = { updated: 0, created: 0, kept: 0, removed: 0, removedMode: opts.removed, endpoints: 0, snapshots: 0 };
+  const summary = { updated: 0, created: 0, kept: 0, removed: 0, removedMode: opts.removed, endpoints: 0, snapshots: 0, protected: 0, valuesNotKept: 0 };
   const out = { updated: [] as any[], created: [] as any[], deleted: [] as string[], folders: [] as any[], snapshots: [] as any[] };
 
   const orders = new Map<string, number>();
@@ -730,7 +740,8 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
 
   try {
     await getSequelize().transaction(async (t) => {
-      const fresh = await ApiSchemaRepository.findById(stored.id, t);
+      // Locks the schema row (Postgres / MySQL; SQLite serialises writers): a second apply waits, then sees the new hash.
+      const fresh = await ApiSchemaRepository.findById(stored.id, t, true);
       if (!fresh || fresh.sha256 !== baseSha256) throw new RefreshConflict();
       const folderNamed = async (name: string, parent: string | null) => {
         let f = folders.find((x) => (x.parentFolderId ?? null) === parent && x.name === name);
@@ -747,7 +758,10 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
         if (r.status === 'gone') continue;
         if (r.status === 'removed') {
           summary.removed++;
-          if (opts.removed === 'delete') { await RequestRepository.delete(cur._id, t); out.deleted.push(cur._id); }
+          if (opts.removed === 'delete') {
+            if ((await removalRisk(cur, r)).confirmDelete && decisions[r.id] !== 'delete') { summary.protected++; continue; }
+            await RequestRepository.delete(cur._id, t); out.deleted.push(cur._id);
+          }
           else if (opts.removed === 'obsolete') {
             const obsolete = await folderNamed('Obsolete', null);
             if (cur.folderId !== obsolete) out.updated.push(await RequestRepository.update(cur._id, { folderId: obsolete, order: nextOrder(obsolete) }, { transaction: t }));
@@ -772,7 +786,9 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
               summary.snapshots++;
             }
             const raw = cur.body?.mode === 'raw' ? String(cur.body.raw ?? '') : '';
-            const body = decision === 'overwrite' && opts.keepValues ? keepValues(raw, np.body) : np.body;
+            const kept = decision === 'overwrite' && opts.keepValues ? keepValuesDetail(raw, np.body) : null;
+            if (kept?.lost) summary.valuesNotKept++;
+            const body = kept ? kept.xml : np.body;
             const headers = decision === 'overwrite' && opts.keepHeaders ? keepHeaders(cur.headers ?? [], np.headers) : np.headers;
             // The mark is what was generated (with this URL): values the user keeps still count as edits next time.
             out.updated.push(await RequestRepository.update(cur._id, {

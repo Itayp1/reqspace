@@ -43,7 +43,7 @@ import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
 import { CascadeRepository } from '../repositories/CascadeRepository';
 import { SnapshotRepository, SNAPSHOT_MASK, MAX_SNAPSHOT_BODY_BYTES, type SnapshotInput } from '../repositories/SnapshotRepository';
 import { buildWsdlImport, VALIDATION_FORMAT } from '../utils/wsdlImport';
-import { generatedHash, keepValues, keepHeaders } from '../utils/wsdlRefresh';
+import { generatedHash, keepValues, keepValuesDetail, keepHeaders, diffSchemas, reviewRequests, plannedByKey, generatedMark, plannedAsRequest } from '../utils/wsdlRefresh';
 
 beforeAll(async () => {
   sq = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
@@ -1342,10 +1342,13 @@ describe('WSDL refresh helpers', () => {
   const sample = (inner: string, wrapper = 'GetQuote') => `<soapenv:Envelope xmlns:soapenv="${ENV}">\n  <soapenv:Header/>\n  <soapenv:Body>\n    <q:${wrapper} xmlns:q="urn:q">\n${inner}\n    </q:${wrapper}>\n  </soapenv:Body>\n</soapenv:Envelope>`;
   const req = (raw: string, headers = [{ key: 'SOAPAction', value: '"a"', enabled: true }]) => ({ method: 'POST', url: 'http://x.test/q', headers, body: { mode: 'raw', raw } });
 
-  it('the generated hash ignores reformatting and disabled headers, not values, URL or enabled headers', () => {
+  it('the generated hash ignores reformatting, not values, URL or any header (disabled, empty key, trailing spaces)', () => {
     const base = generatedHash(req(sample('      <q:symbol>?</q:symbol>')));
     expect(generatedHash(req(sample('<q:symbol>?</q:symbol>').replace(/\n\s*/g, '\r\n')))).toBe(base);
-    expect(generatedHash(req(sample('      <q:symbol>?</q:symbol>'), [{ key: 'SOAPAction', value: '"a"', enabled: true }, { key: 'X-Off', value: '1', enabled: false }]))).toBe(base);
+    // RF-3: a disabled header, a header without a key and a trailing space are the user's: the request is edited.
+    expect(generatedHash(req(sample('      <q:symbol>?</q:symbol>'), [{ key: 'SOAPAction', value: '"a"', enabled: true }, { key: 'X-Off', value: '1', enabled: false }]))).not.toBe(base);
+    expect(generatedHash(req(sample('      <q:symbol>?</q:symbol>'), [{ key: 'SOAPAction', value: '"a"', enabled: true }, { key: '', value: 'note', enabled: true }]))).not.toBe(base);
+    expect(generatedHash(req(sample('      <q:symbol>?</q:symbol>'), [{ key: 'SOAPAction', value: '"a" ', enabled: true }]))).not.toBe(base);
     expect(generatedHash(req(sample('      <q:symbol>MSFT</q:symbol>')))).not.toBe(base);
     expect(generatedHash({ ...req(sample('      <q:symbol>?</q:symbol>')), url: 'http://y.test/q' })).not.toBe(base);
     expect(generatedHash(req(sample('      <q:symbol>?</q:symbol>'), [{ key: 'SOAPAction', value: '"b"', enabled: true }]))).not.toBe(base);
@@ -1368,5 +1371,72 @@ describe('WSDL refresh helpers', () => {
   it('Keep my headers updates SOAPAction / Content-Type and keeps the others', () => {
     const out = keepHeaders([{ key: 'soapaction', value: '"old"', enabled: false }, { key: 'X-Trace', value: '1', enabled: true }], [{ key: 'Content-Type', value: 'text/xml; charset=utf-8', enabled: true }, { key: 'SOAPAction', value: '"new"', enabled: true }]);
     expect(out).toEqual([{ key: 'soapaction', value: '"new"', enabled: true }, { key: 'X-Trace', value: '1', enabled: true }, { key: 'Content-Type', value: 'text/xml; charset=utf-8', enabled: true }]);
+  });
+  // RF-4 / RF-5: Header blocks, repeated elements, a namespace bump, SOAP 1.1 -> 1.2, a body that cannot be read
+  it('Keep existing values keeps Header blocks and repeated elements, survives a namespace bump and SOAP 1.2, and says when it cannot', () => {
+    const old = sample('      <q:symbol>MSFT</q:symbol>\n      <q:item>a</q:item>\n      <q:item>b</q:item>\n      <q:item>{{c}}</q:item>\n      <q:gone>x</q:gone>')
+      .replace('<soapenv:Header/>', '<soapenv:Header><wsse:Security xmlns:wsse="urn:wsse"><wsse:Password>{{pw}}</wsse:Password></wsse:Security></soapenv:Header>');
+    const fresh = sample('      <q:symbol>?</q:symbol>\n      <q:item>?</q:item>\n      <q:extra>?</q:extra>');
+    const out = keepValuesDetail(old, fresh);
+    expect(out.xml).toContain('<wsse:Password>{{pw}}</wsse:Password>');
+    expect(out.xml).toMatch(/<q:item>a<\/q:item>\s*<q:item>b<\/q:item>\s*<q:item>\{\{c\}\}<\/q:item>/);
+    expect(out.xml).toContain('<q:symbol>MSFT</q:symbol>');
+    expect(out.lost).toBe(false);
+    expect(out.dropped).toEqual(['gone']);
+    // targetNamespace bump: the elements are matched by local name.
+    const bumped = keepValues(old, fresh.replace(/urn:q/g, 'urn:q:v2'));
+    expect(bumped).toContain('>MSFT</q:symbol>');
+    // SOAP 1.1 -> 1.2: the envelope namespace does not count.
+    const v12 = keepValues(old, fresh.replace('http://schemas.xmlsoap.org/soap/envelope/', 'http://www.w3.org/2003/05/soap-envelope'));
+    expect(v12).toContain('>MSFT</q:symbol>');
+    expect(v12).toContain('http://www.w3.org/2003/05/soap-envelope');
+    // A body that is not well-formed (a {{variable}} in a tag): nothing kept, and it says so.
+    const bad = keepValuesDetail(old.replace('<q:symbol>', '<q:symbol {{attrs}}>'), fresh);
+    expect(bad).toMatchObject({ xml: fresh, lost: true });
+  });
+});
+
+// RF-1 / RF-2: refresh matches operations across a renamed port / service and overloads by their input
+describe('WSDL refresh matching', () => {
+  const XS = '<xs:schema targetNamespace="urn:t" elementFormDefault="qualified"><xs:element name="A"><xs:complexType><xs:sequence><xs:element name="a" type="xs:string"/></xs:sequence></xs:complexType></xs:element><xs:element name="B"><xs:complexType><xs:sequence><xs:element name="b" type="xs:string"/></xs:sequence></xs:complexType></xs:element></xs:schema>';
+  const W = (o: { svc?: string; port?: string; ops: [string, string][] }) => `<?xml version="1.0"?>
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:tns="urn:t" targetNamespace="urn:t">
+<wsdl:types>${XS}</wsdl:types>
+<wsdl:message name="InA"><wsdl:part name="p" element="tns:A"/></wsdl:message><wsdl:message name="InB"><wsdl:part name="p" element="tns:B"/></wsdl:message>
+<wsdl:portType name="PT">${o.ops.map(([n, x]) => `<wsdl:operation name="${n}"><wsdl:input name="${n}${x}" message="tns:In${x}"/></wsdl:operation>`).join('')}</wsdl:portType>
+<wsdl:binding name="Bd" type="tns:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>${o.ops.map(([n, x]) => `<wsdl:operation name="${n}"><soap:operation soapAction="urn:${n}${x}"/><wsdl:input name="${n}${x}"><soap:body use="literal"/></wsdl:input></wsdl:operation>`).join('')}</wsdl:binding>
+<wsdl:service name="${o.svc ?? 'S'}"><wsdl:port name="${o.port ?? 'BasicHttpBinding_IS'}" binding="tns:Bd"><soap:address location="http://h.test/s"/></wsdl:port></wsdl:service>
+</wsdl:definitions>`;
+  const imp = (text: string) => buildWsdlImport([{ id: 'f0', name: 's.wsdl', content: text }], 'f0');
+  const link = (plan: any, key: string, id: string) => {
+    const p = plannedByKey(plan).get(key)!;
+    const r = { _id: id, name: id, folderId: null, method: 'POST', url: p.url, headers: p.headers, body: { mode: 'raw', raw: p.body } };
+    return { ...r, settings: { schema: { id: 'sch', operation: key, generated: generatedMark(plannedAsRequest(p)) } } };
+  };
+  const run = (o: any, n: any, reqs: any[]) => {
+    const d = diffSchemas(o.validation, n.validation, plannedByKey(o), plannedByKey(n));
+    return { d, r: reviewRequests(reqs, 'sch', o.validation, n.validation, d, plannedByKey(o)) };
+  };
+
+  it('RF-1 a renamed port or service is not removed + added: the requests follow it', async () => {
+    const o = await imp(W({ ops: [['Get', 'A'], ['Put', 'B']] }));
+    for (const renamed of [W({ port: 'BasicHttpsBinding_IS', ops: [['Get', 'A'], ['Put', 'B']] }), W({ svc: 'S2', ops: [['Get', 'A'], ['Put', 'B']] })]) {
+      const n = await imp(renamed);
+      const { d, r } = run(o, n, [link(o, 'S/BasicHttpBinding_IS#Get', 'r1')]);
+      expect(d.operations.map((x) => x.status).sort()).toEqual(['same', 'same']);
+      expect(r[0]).toMatchObject({ status: 'same', newKey: Object.keys(n.validation.operations).find((k) => k.endsWith('#Get')) });
+    }
+  });
+
+  it('RF-2 overloads are matched by their input element, not their position', async () => {
+    const o = await imp(W({ ops: [['Get', 'A'], ['Get', 'B']] }));
+    const reqs = [link(o, 'S/BasicHttpBinding_IS#Get', 'rA'), link(o, 'S/BasicHttpBinding_IS#Get~2', 'rB')];
+    const inputOf = (plan: any, key: string | null) => key && plan.validation.operations[key].inputElement.local;
+    const swapped = await imp(W({ ops: [['Get', 'B'], ['Get', 'A']] }));
+    const s = run(o, swapped, reqs);
+    expect(s.r.map((x) => [x.id, x.status, inputOf(swapped, x.newKey)])).toEqual([['rA', 'same', 'A'], ['rB', 'same', 'B']]);
+    const onlyB = await imp(W({ ops: [['Get', 'B']] }));
+    const b = run(o, onlyB, reqs);
+    expect(b.r.map((x) => [x.id, x.status, inputOf(onlyB, x.newKey)])).toEqual([['rA', 'removed', null], ['rB', 'same', 'B']]);
   });
 });

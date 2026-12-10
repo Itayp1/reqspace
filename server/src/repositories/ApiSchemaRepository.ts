@@ -40,8 +40,9 @@ export const ApiSchemaRepository = {
     return { ...summary(row), files: row.files, validation: row.validation };
   },
 
-  async findById(id: string, transaction?: Transaction): Promise<IApiSchemaRecord | null> {
-    const row = await SqlApiSchema.findByPk(id, { transaction });
+  /** `lock`: SELECT ... FOR UPDATE inside the transaction (ignored by SQLite, which serialises writers). */
+  async findById(id: string, transaction?: Transaction, lock = false): Promise<IApiSchemaRecord | null> {
+    const row = await SqlApiSchema.findByPk(id, { transaction, ...(lock && transaction ? { lock: transaction.LOCK.UPDATE } : {}) });
     return row ? { ...summary(row), files: row.files, validation: row.validation } : null;
   },
 

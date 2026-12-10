@@ -27,9 +27,13 @@ type Mode = 'url' | 'file' | 'paste';
 type Decision = 'overwrite' | 'keep' | 'new';
 type Filter = 'all' | 'changed' | 'added' | 'removed' | 'same';
 interface OpChange { kind: string; label: string; from?: string; to?: string; text?: string }
-interface OpDiff { key: string; oldKey: string | null; service: string; port: string; name: string; status: 'changed' | 'added' | 'removed' | 'same'; changes: OpChange[] }
+interface OpDiff { key: string; oldKey: string | null; service: string; port: string; name: string; status: 'changed' | 'added' | 'removed' | 'same'; changes: OpChange[]; renamedFrom?: string }
 interface PortDiff { service: string; port: string; oldAddress: string | null; newAddress: string | null; addressChanged: boolean }
-interface ReqReview { id: string; name: string; operation: string; oldKey: string | null; newKey: string | null; status: OpDiff['status'] | 'gone'; edited: boolean; editedParts: string[]; urlIsOldAddress: boolean; currentBody?: string; generatedBody?: string; keptBody?: string }
+interface ReqReview { id: string; name: string; operation: string; oldKey: string | null; newKey: string | null; status: OpDiff['status'] | 'gone'; edited: boolean; editedParts: string[]; urlIsOldAddress: boolean; currentBody?: string; generatedBody?: string; keptBody?: string;
+  /** Removed operations: what the request holds; confirmDelete: Delete needs this request confirmed. */
+  scripts?: boolean; snapshots?: number; confirmDelete?: boolean;
+  /** Overwrite keeping values: the body could not be read (nothing kept) / elements with values that have no place. */
+  valuesLost?: boolean; valuesDropped?: string[] }
 interface Preview { previewId: string; baseSha256: string; name: string; sourceUrl: string | null; counts: Record<Filter, number>; ports: PortDiff[]; operations: OpDiff[]; requests: ReqReview[]; warnings: { message: string }[] }
 interface Options { keepValues: boolean; keepHeaders: boolean; createNew: boolean; endpoints: boolean; removed: 'delete' | 'mark' | 'obsolete'; backup: boolean }
 
@@ -39,11 +43,11 @@ const btn = 'h-8 px-3 inline-flex items-center gap-1.5 rounded text-sm outline-n
 const NOTHING_CHANGED = 'Nothing was changed: the stored WSDL, Validate and your requests are as they were.';
 
 /** What Apply will do, counted the way the server applies it. */
-function planOf(p: Preview, dec: Record<string, Decision>, o: Options, skip: Set<string>) {
-  const n = { updated: 0, created: 0, kept: 0, removed: 0, endpoints: 0, snapshots: 0 };
+function planOf(p: Preview, dec: Record<string, Decision>, o: Options, skip: Set<string>, confirmed: Set<string>) {
+  const n = { updated: 0, created: 0, kept: 0, removed: 0, protected: 0, endpoints: 0, snapshots: 0 };
   for (const r of p.requests) {
     if (r.status === 'gone') continue;
-    if (r.status === 'removed') { n.removed++; continue; }
+    if (r.status === 'removed') { n.removed++; if (o.removed === 'delete' && r.confirmDelete && !confirmed.has(r.id)) n.protected++; continue; }
     if (o.endpoints && r.urlIsOldAddress) n.endpoints++;
     if (r.status !== 'changed') continue;
     const d = r.edited ? dec[r.id] ?? 'overwrite' : 'update';
@@ -85,6 +89,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
   const [dec, setDec] = useState<Record<string, Decision>>({});
   const [diffOpen, setDiffOpen] = useState<Record<string, boolean>>({});
   const [skip, setSkip] = useState<Set<string>>(new Set());
+  const [confirmed, setConfirmed] = useState<Set<string>>(new Set());
   const [opts, setOpts] = useState<Options>({ keepValues: true, keepHeaders: true, createNew: true, endpoints: true, removed: 'delete', backup: true });
   const [result, setResult] = useState<ReturnType<typeof planOf> & { removedMode: Options['removed'] } | null>(null);
   useEscape(() => { if (!busy) onClose(); });
@@ -118,7 +123,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
         return;
       }
       setPreview(res.data);
-      setDec({}); setSkip(new Set()); setFilter('all');
+      setDec({}); setSkip(new Set()); setConfirmed(new Set()); setFilter('all');
       setStep('review');
     } catch (e: any) {
       const d = e?.response?.data;
@@ -127,14 +132,15 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
     } finally { setBusy(false); }
   };
 
-  const plan = useMemo(() => (preview ? planOf(preview, dec, opts, skip) : null), [preview, dec, opts, skip]);
+  const plan = useMemo(() => (preview ? planOf(preview, dec, opts, skip, confirmed) : null), [preview, dec, opts, skip, confirmed]);
 
   const apply = async () => {
     if (!preview || !schema || !plan) return;
     setError(''); setBusy(true);
     try {
-      const decisions: Record<string, Decision> = {};
+      const decisions: Record<string, Decision | 'delete'> = {};
       for (const r of preview.requests) if (r.edited && r.status === 'changed') decisions[r.id] = dec[r.id] ?? 'overwrite';
+      for (const id of confirmed) decisions[id] = 'delete';
       const res = await api.post(`/schemas/${schema.id}/refresh/apply`, {
         previewId: preview.previewId, baseSha256: preview.baseSha256, decisions, options: opts, skipCreate: [...skip],
         saveSourceUrl: effMode === 'url' && saveUrl,
@@ -258,6 +264,7 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
                     <div className="flex items-center gap-2">
                       <span className={`text-2xs uppercase font-semibold px-1.5 rounded ${o.status === 'changed' ? 'bg-warning-subtle text-warning' : o.status === 'added' ? 'bg-success-subtle text-success' : o.status === 'removed' ? 'bg-danger-subtle text-danger' : 'bg-surface text-text-muted'}`}>{o.status}</span>
                       <span className="font-mono text-[13px]">{o.name}</span><span className="text-xs text-text-muted truncate">{o.service} / {o.port}</span>
+                      {o.renamedFrom && <span data-testid="wsdl-refresh-renamed" className="text-xs text-text-muted truncate">(was {o.renamedFrom.replace('/', ' / ')}: its requests follow it)</span>}
                       {o.status === 'added' && (
                         <label className="ml-auto inline-flex items-center gap-1.5 text-xs">
                           <input type="checkbox" data-testid="wsdl-refresh-create-op" disabled={!opts.createNew} checked={opts.createNew && !skip.has(o.key)}
@@ -276,9 +283,16 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
                           <li key={r.id} data-testid="wsdl-refresh-request" data-request-id={r.id} className="rounded bg-surface px-2 py-1.5 text-xs">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-medium text-text">{r.name}</span>
-                              {o.status === 'removed' ? (
-                                <span className={opts.removed === 'delete' ? 'text-danger' : 'text-text-muted'}>{opts.removed === 'delete' ? 'Will be deleted with its snapshots; cannot be undone' : opts.removed === 'mark' ? 'Kept, marked “Not in WSDL”' : 'Moved to “Obsolete”'}</span>
-                              ) : o.status !== 'changed' ? (
+                              {o.status === 'removed' ? (opts.removed === 'delete' && r.confirmDelete ? (<>
+                                <span className={confirmed.has(r.id) ? 'text-danger' : 'text-text-muted'}>{confirmed.has(r.id) ? 'Will be deleted with its snapshots; cannot be undone' : 'Holds your work: kept, marked “Not in WSDL”'}
+                                  {' '}({[r.edited && 'edited', r.scripts && 'scripts', r.snapshots ? plural(r.snapshots, 'snapshot') : ''].filter(Boolean).join(', ')})</span>
+                                <label className="ml-auto inline-flex items-center gap-1.5 text-danger">
+                                  <input type="checkbox" data-testid="wsdl-refresh-confirm-delete" checked={confirmed.has(r.id)}
+                                    onChange={(e) => setConfirmed((c) => { const n = new Set(c); if (e.target.checked) n.add(r.id); else n.delete(r.id); return n; })} />Delete it anyway
+                                </label>
+                              </>) : (
+                                <span className={opts.removed === 'delete' ? 'text-danger' : 'text-text-muted'}>{opts.removed === 'delete' ? 'Will be deleted; cannot be undone' : opts.removed === 'mark' ? 'Kept, marked “Not in WSDL”' : 'Moved to “Obsolete”'}</span>
+                              )) : o.status !== 'changed' ? (
                                 <span className="text-text-muted">{r.urlIsOldAddress && opts.endpoints ? 'Endpoint URL updated' : 'No change'}</span>
                               ) : !r.edited ? (
                                 <span data-testid="wsdl-refresh-auto" className="text-text-muted">Not edited since import · updated automatically</span>
@@ -290,6 +304,11 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
                                       className={`px-2 h-6 ${(dec[r.id] ?? 'overwrite') === d ? 'bg-primary-strong text-white' : 'hover:bg-hover'}`}>{label}</button>
                                   ))}
                                 </span>
+                                {opts.keepValues && (dec[r.id] ?? 'overwrite') === 'overwrite' && (r.valuesLost || !!r.valuesDropped?.length) && (
+                                  <span data-testid="wsdl-refresh-values-warning" className="basis-full text-warning">
+                                    {r.valuesLost ? 'Values could not be kept: the body is not well-formed XML, so Overwrite puts the new sample in its place.' : `Not kept (no place in the new sample): ${r.valuesDropped!.join(', ')}`}
+                                  </span>
+                                )}
                                 <button type="button" data-testid="wsdl-refresh-show-diff" aria-expanded={!!diffOpen[r.id]} onClick={() => setDiffOpen((x) => ({ ...x, [r.id]: !x[r.id] }))} className="underline text-text-muted hover:text-text">{diffOpen[r.id] ? 'Hide' : 'Show'} body diff</button>
                               </>)}
                             </div>
@@ -328,13 +347,14 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
                   <option value="delete">Delete</option><option value="mark">Keep, mark “Not in WSDL”</option><option value="obsolete">Move to “Obsolete” folder</option>
                 </select>
               </label>
-              {opts.removed === 'delete' && plan.removed > 0 && <p className="text-danger inline-flex items-center gap-1.5"><TriangleAlert size={14} aria-hidden="true" />Deleted requests and their snapshots cannot be restored.</p>}
+              {opts.removed === 'delete' && plan.removed > plan.protected && <p className="text-danger inline-flex items-center gap-1.5"><TriangleAlert size={14} aria-hidden="true" />Deleted requests and their snapshots cannot be restored.</p>}
+              {opts.removed === 'delete' && plan.protected > 0 && <p className="text-text-muted">{plural(plan.protected, 'request')} with edits, scripts or snapshots {plan.protected === 1 ? 'is' : 'are'} kept and marked “Not in WSDL” unless you check “Delete it anyway”.</p>}
             </section>
           </div>
           {errorBox}
           <div className="px-4 py-3 border-t border-border flex flex-wrap items-center gap-2">
             <span data-testid="wsdl-refresh-summary-line" aria-live="polite" className="text-xs text-text-muted mr-auto">
-              {[`${plan.updated} updated`, `${plan.created} created`, `${plan.kept} kept`, ...(plan.removed ? [`${plan.removed} ${REMOVED_LABEL[opts.removed]}`] : []),
+              {[`${plan.updated} updated`, `${plan.created} created`, `${plan.kept} kept`, ...(plan.removed - plan.protected ? [`${plan.removed - plan.protected} ${REMOVED_LABEL[opts.removed]}`] : []), ...(plan.protected ? [`${plan.protected} ${REMOVED_LABEL.mark}`] : []),
                 ...(plan.endpoints ? [plural(plan.endpoints, 'endpoint URL')] : []), ...(plan.snapshots ? [plural(plan.snapshots, 'snapshot')] : []), 'schema replaced'].join(' · ')}
             </span>
             <button type="button" onClick={() => { setStep('source'); setError(''); }} disabled={busy} className={`${btn} hover:bg-hover`}>Back</button>
@@ -350,7 +370,9 @@ function WsdlRefreshDialog({ collectionId, schemaId: initial, onClose }: { colle
             <p className="font-semibold inline-flex items-center gap-2"><CircleCheck size={18} className="text-success" aria-hidden="true" />The collection now matches the new WSDL.</p>
             <ul className="list-disc pl-5 text-[13px]">
               <li>{plural(result.updated, 'request')} updated, {result.created} created, {result.kept} kept as they were</li>
-              {result.removed > 0 && <li>{plural(result.removed, 'request')} of removed operations {REMOVED_LABEL[result.removedMode]}</li>}
+              {result.removed - result.protected > 0 && <li>{plural(result.removed - result.protected, 'request')} of removed operations {REMOVED_LABEL[result.removedMode]}</li>}
+              {result.protected > 0 && <li>{plural(result.protected, 'request')} of removed operations kept (edits, scripts or snapshots), {REMOVED_LABEL.mark}</li>}
+              {(result as any).valuesNotKept > 0 && <li className="text-warning">{plural((result as any).valuesNotKept, 'request')} overwritten without its values (the body was not well-formed XML)</li>}
               {result.endpoints > 0 && <li>{plural(result.endpoints, 'endpoint URL')} set to the new address</li>}
               {result.snapshots > 0 && <li>{plural(result.snapshots, 'snapshot')} saved (named “Before WSDL refresh · …”)</li>}
               <li>Validate now uses the new schema · members see the changes live</li>

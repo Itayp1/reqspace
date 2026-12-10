@@ -1667,7 +1667,7 @@ ${body}
     const OLD_ADDR = 'http://legacy.example.test/q';
     const NEW_ADDR = 'https://api.example.test/v2/q';
     /** v1: GetQuote, GetLegacy, Ping at OLD_ADDR. v2 (all on): GetQuote changed, GetLegacy removed, Subscribe added, Ping unchanged. */
-    const refreshWsdl = (o: { address?: string; quoteAction?: string; legacy?: boolean; subscribe?: boolean; currency?: boolean } = {}) => {
+    const refreshWsdl = (o: { address?: string; quoteAction?: string; legacy?: boolean; subscribe?: boolean; currency?: boolean; port?: string } = {}) => {
       const legacy = o.legacy ?? true;
       const op = (name: string, action: string, msg: string) => ({
         pt: `<wsdl:operation name="${name}"><wsdl:input message="q:${msg}"/></wsdl:operation>`,
@@ -1688,7 +1688,7 @@ ${body}
   <wsdl:message name="SIn"><wsdl:part name="parameters" element="q:Subscribe"/></wsdl:message>
   <wsdl:portType name="PT">${ops.map((x) => x.pt).join('')}</wsdl:portType>
   <wsdl:binding name="B" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>${ops.map((x) => x.b).join('')}</wsdl:binding>
-  <wsdl:service name="S"><wsdl:port name="P" binding="q:B"><soap:address location="${o.address ?? OLD_ADDR}"/></wsdl:port></wsdl:service>
+  <wsdl:service name="S"><wsdl:port name="${o.port ?? 'P'}" binding="q:B"><soap:address location="${o.address ?? OLD_ADDR}"/></wsdl:port></wsdl:service>
 </wsdl:definitions>`;
     };
     const V2 = { address: NEW_ADDR, quoteAction: 'urn:v2/GetQuote', legacy: false, subscribe: true, currency: true };
@@ -1819,6 +1819,45 @@ ${body}
       const reqs2 = await requestsOf(u, collectionId);
       expect(reqs2.find((r) => r._id === ids.edited).body.raw, 'Keep mine').toBe(editedBefore.body.raw);
       expect((await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: 'no-such-preview', baseSha256: p2.baseSha256 } })).status()).toBe(409);
+      await u.ctx.dispose();
+    });
+
+    test('RF-1 a renamed port keeps every request; a removed operation whose request has a script is kept unless the review confirms it', async () => {
+      const { u, collectionId, schemaId, ids } = await setup('wsdl_refresh_rf1');
+      const count = (await requestsOf(u, collectionId)).length;
+      // WCF BasicHttpBinding_I... -> BasicHttpsBinding_I...: nothing removed, nothing added, nothing deleted.
+      const p = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl({ port: 'P_https' })) })).json();
+      expect(p.counts).toEqual({ changed: 0, added: 0, removed: 0, same: 3 });
+      const a = await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256 } });
+      expect(a.status(), await a.text()).toBe(200);
+      const reqs = await requestsOf(u, collectionId);
+      expect(reqs.length).toBe(count);
+      expect(reqs.find((r) => r._id === ids.plain).settings.schema.operation).toBe('S/P_https#GetQuote');
+      // GetLegacy removed: its request has a test script, so the default Delete keeps it unless the review confirms it.
+      expect((await u.ctx.put(`/api/requests/${ids.legacy}`, { data: { testScript: 'pm.test("mine", () => {});' } })).status()).toBe(200);
+      const p2 = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl({ port: 'P_https', legacy: false })) })).json();
+      expect(p2.requests.find((r: any) => r.id === ids.legacy)).toMatchObject({ status: 'removed', scripts: true, confirmDelete: true });
+      const b = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p2.previewId, baseSha256: p2.baseSha256 } })).json();
+      expect(b.summary).toMatchObject({ removed: 1, protected: 1 });
+      expect((await requestsOf(u, collectionId)).find((r) => r._id === ids.legacy), 'not confirmed: kept').toBeTruthy();
+      await u.ctx.dispose();
+    });
+
+    test('RF-1 a removed operation: a confirmed request with a snapshot is deleted, a plain one by default', async () => {
+      const { u, collectionId, schemaId, ids } = await setup('wsdl_refresh_rf1b');
+      const add = await u.ctx.post(`/api/schemas/${schemaId}/requests`, { data: { operations: ['S/P#GetLegacy'], folderId: 'auto' } });
+      expect(add.status(), await add.text()).toBe(201);
+      const second = (await requestsOf(u, collectionId)).find((r) => r.name === 'GetLegacy (2)');
+      const snap = await u.ctx.post(`/api/requests/${second._id}/snapshots`, { data: { name: 'kept', request: { method: 'POST', url: second.url, headers: [], body: second.body }, response: { status: 200, statusText: 'OK', headers: {}, body: '', responseTime: 1, size: 0 } } });
+      expect(snap.status(), await snap.text()).toBe(201);
+      const p = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl({ legacy: false })) })).json();
+      expect(p.requests.find((r: any) => r.id === second._id)).toMatchObject({ snapshots: 1, confirmDelete: true });
+      expect(p.requests.find((r: any) => r.id === ids.legacy)).toMatchObject({ confirmDelete: false });
+      const a = await (await u.ctx.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256, decisions: { [second._id]: 'delete' } } })).json();
+      expect(a.summary).toMatchObject({ removed: 2, protected: 0 });
+      const after = await requestsOf(u, collectionId);
+      expect(after.find((r) => r._id === ids.legacy), 'plain unedited request: the default Delete').toBeUndefined();
+      expect(after.find((r) => r._id === second._id), 'confirmed').toBeUndefined();
       await u.ctx.dispose();
     });
 

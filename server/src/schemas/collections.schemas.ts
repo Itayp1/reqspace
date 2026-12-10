@@ -148,7 +148,8 @@ export const refreshPreviewSchema = z.object({
 export const refreshApplySchema = z.object({
   previewId: z.string().min(1).max(64),
   baseSha256: z.string().min(1).max(64),
-  decisions: z.record(z.string().max(36), z.enum(['overwrite', 'keep', 'new'])).optional(),
+  /** Edited requests of changed operations: overwrite / keep / new; requests of removed operations that hold work: delete. */
+  decisions: z.record(z.string().max(36), z.enum(['overwrite', 'keep', 'new', 'delete'])).optional(),
   options: z.object({
     keepValues: z.boolean().optional(), keepHeaders: z.boolean().optional(), createNew: z.boolean().optional(),
     endpoints: z.boolean().optional(), removed: z.enum(['delete', 'mark', 'obsolete']).optional(), backup: z.boolean().optional(),
