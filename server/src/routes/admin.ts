@@ -1,6 +1,6 @@
 import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/admin.schemas';
-import express, { Router, Response } from 'express';
+import { Router, Response } from 'express';
 import { authenticate, AuthRequest, requireSuperAdmin, createPersonalWorkspace } from '../middleware/auth';
 import { invalidateCache, disconnectUserSockets, closeUserTransports, emitToUser, emitToWorkspace, emitWorkspaceDeleted } from '../socketUtils';
 import { UserRepository } from '../repositories/UserRepository';
@@ -23,12 +23,13 @@ import { join } from 'path';
 import { createWriteStream } from 'fs';
 import { rm } from 'fs/promises';
 import { Readable, Transform } from 'stream';
-import { pipeline } from 'stream/promises';
+import { pipeline, finished } from 'stream/promises';
 import { systemConfigCache } from '../utils/cache';
 import { likeAnyColumn, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
 import { isPrivateOrReservedHost, SsrfBlockedError } from '../utils/ssrf';
 import { Op, fn, col, literal } from 'sequelize';
-import { FileRepository, FileQuotaError, bodyHashes, withoutHashes, maxFileBytes, sha256Of } from '../repositories/FileRepository';
+import { FileRepository, bodyHashes } from '../repositories/FileRepository';
+import { importWorkspaceFile } from '../utils/workspaceImport';
 import { OAUTH_PROVIDERS, OAUTH_HOST_FIELD, configKey, missingOAuthFields } from '../utils/oauthProviders';
 import { testRedis } from '../utils/redisAdapter';
 import { buildServerEnvironment } from '../utils/serverEnvironment';
@@ -540,13 +541,16 @@ router.post('/system/export', validate(schemas.systemExportSchema), async (req: 
 const UPLOAD_TTL_MS = 30 * 60 * 1000;
 const uploads = new Map<string, { path: string; userId: string; timer: NodeJS.Timeout }>();
 
+const DEFAULT_IMPORT_LIMIT = '4gb';
 const importLimit = () => {
-  const m = /^\s*([\d.]+)\s*(b|kb|mb|gb)?\s*$/i.exec(process.env.SYSTEM_IMPORT_MAX_SIZE || '500mb');
-  return m ? Number(m[1]) * 1024 ** ['b', 'kb', 'mb', 'gb'].indexOf((m[2] || 'b').toLowerCase()) : 500 * 1024 ** 2;
+  const parse = (v: string) => /^\s*([\d.]+)\s*(b|kb|mb|gb)?\s*$/i.exec(v);
+  const text = parse(process.env.SYSTEM_IMPORT_MAX_SIZE || '') ? process.env.SYSTEM_IMPORT_MAX_SIZE!.trim() : DEFAULT_IMPORT_LIMIT;
+  const m = parse(text)!;
+  return { text, bytes: Number(m[1]) * 1024 ** ['b', 'kb', 'mb', 'gb'].indexOf((m[2] || 'b').toLowerCase()) };
 };
 
 async function receiveBackup(req: AuthRequest): Promise<string> {
-  const limit = importLimit();
+  const { text, bytes: limit } = importLimit();
   const path = join(os.tmpdir(), `reqspace-restore-${crypto.randomUUID()}`);
   let size = 0;
   try {
@@ -554,11 +558,12 @@ async function receiveBackup(req: AuthRequest): Promise<string> {
     await pipeline(req, new Transform({
       transform(c, _enc, cb) { size += c.length; cb(null, size <= limit ? c : undefined); },
     }), createWriteStream(path, { mode: 0o600 }));
-    if (size > limit) throw new TransferError('The file is larger than this server accepts (SYSTEM_IMPORT_MAX_SIZE).', 413);
-    if (!size) throw new TransferError('A file and its password are required.');
+    if (size > limit) throw new TransferError(`The file is larger than this server accepts (${text}). Raise SYSTEM_IMPORT_MAX_SIZE to import it.`, 413);
+    if (!size) throw new TransferError('A file is required.');
     return path;
   } catch (e) {
     await rm(path, { force: true });
+    if ((e as NodeJS.ErrnoException).code === 'ENOSPC') throw new TransferError('The server has no disk space left in its temp folder for this file.', 507);
     throw e;
   }
 }
@@ -683,11 +688,9 @@ router.get('/export/:workspaceId', async (req: AuthRequest, res: Response) => {
 
 const parseBody = (body: unknown): any => { try { return typeof body === 'string' ? JSON.parse(body) : body; } catch { return null; } };
 
-// This route parses its own body (see index.ts): a dump with attached files is bigger than the API's usual limit.
-const dumpBody = express.json({ limit: process.env.SYSTEM_IMPORT_MAX_SIZE || '500mb' });
-router.post('/import/:workspaceId', dumpBody, validate(schemas.importDumpSchema), async (req: AuthRequest, res: Response) => {
+// The body is the export file itself: written to disk like a system backup, then read in pieces (see index.ts).
+router.post('/import/:workspaceId', validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
   const workspaceId = req.params.workspaceId;
-  const dump = req.body;
 
   // Importing into a workspace that already has data needs an explicit choice,
   // otherwise every collection and environment silently doubles.
@@ -695,6 +698,7 @@ router.post('/import/:workspaceId', dumpBody, validate(schemas.importDumpSchema)
   const oldEnvironments = await SqlEnvironment.findAll({ where: { workspaceId }, attributes: ['id'], raw: true }) as Array<{ id: string }>;
   const mode = req.query.mode;
   if (oldCollections.length + oldEnvironments.length > 0 && mode !== 'append' && mode !== 'overwrite') {
+    await finished(req.resume()); // read the file away, so the client gets the answer instead of a reset
     return res.status(409).json({
       code: 'WORKSPACE_NOT_EMPTY',
       message: 'Workspace is not empty. Retry with ?mode=append to add to it or ?mode=overwrite to replace its collections and environments.',
@@ -702,86 +706,12 @@ router.post('/import/:workspaceId', dumpBody, validate(schemas.importDumpSchema)
       environments: oldEnvironments.length,
     });
   }
-  const crypto = await import('crypto');
-  const uuidv4 = crypto.randomUUID;
 
-  const idMap = new Map<string, string>();
-
-  // Files first, each in its own short transaction: what cannot be stored (too big, over quota, damaged) leaves its row
-  // marked not saved, and the garbage collector removes anything a failed import leaves behind.
-  for (const [hash, file] of Object.entries<any>(dump.files ?? {})) {
-    const data = Buffer.from(String(file?.data ?? ''), 'base64');
-    if (data.length > maxFileBytes() || sha256Of(data) !== hash) continue;
-    await FileRepository.put(workspaceId, hash, data, String(file.contentType || 'application/octet-stream'), String(req.user!._id))
-      .catch((e) => { if (!(e instanceof FileQuotaError)) throw e; });
-  }
-  const wanted: string[] = (dump.requests ?? []).flatMap((r: any) => bodyHashes(parseBody(r.body)));
-  const stored = await FileRepository.existing(workspaceId, wanted);
-  const unsaved = new Set(wanted.filter((h) => !stored.has(h)));
-
+  let path: string | undefined;
   try {
-   await SqlCollection.sequelize!.transaction(async (t) => {
-    if (dump.collections) {
-      const mapped = dump.collections.map((c: any) => {
-        const newId = uuidv4();
-        idMap.set(c.id, newId);
-        return { ...c, workspaceId, id: newId };
-      });
-      await SqlCollection.bulkCreate(mapped, { transaction: t });
-    }
-    
-    if (dump.folders) {
-      const mapped = dump.folders.map((f: any) => {
-        const newId = uuidv4();
-        idMap.set(f.id, newId);
-        return { 
-          ...f, 
-          id: newId,
-          collectionId: idMap.get(f.collectionId) || f.collectionId,
-          parentFolderId: f.parentFolderId ? (idMap.get(f.parentFolderId) || f.parentFolderId) : null
-        };
-      });
-      // Check for dangling parentFolderIds
-      for (const f of mapped) {
-        if (f.parentFolderId && !mapped.find((x: any) => x.id === f.parentFolderId)) {
-          throw new Error('Dangling parentFolderId');
-        }
-      }
-      await SqlFolder.bulkCreate(mapped, { transaction: t });
-    }
-    
-    if (dump.requests) {
-      const mapped = dump.requests.map((r: any) => {
-        const newId = uuidv4();
-        idMap.set(r.id, newId);
-        return { 
-          ...r, 
-          id: newId,
-          collectionId: idMap.get(r.collectionId) || r.collectionId,
-          folderId: r.folderId ? (idMap.get(r.folderId) || r.folderId) : null
-        };
-      });
-      for (const r of mapped) {
-        const body = parseBody(r.body);
-        if (!bodyHashes(body).length) continue;
-        const kept = withoutHashes(body, unsaved);
-        r.body = JSON.stringify(kept);
-        await FileRepository.setRefs(workspaceId, 'request', r.id, kept, t);
-      }
-      await SqlRequest.bulkCreate(mapped, { transaction: t });
-    }
-    
-    if (dump.environments) {
-      const mapped = dump.environments.map((e: any) => {
-        const newId = uuidv4();
-        return { ...e, workspaceId, id: newId };
-      });
-      await SqlEnvironment.bulkCreate(mapped, { transaction: t });
-    }
-   });
-  } catch (err) {
-    return res.status(400).json({ message: 'Import failed due to constraints', error: String(err) });
-  }
+    path = await receiveBackup(req);
+    await importWorkspaceFile(path, workspaceId, String(req.user!._id));
+  } catch (e) { return transferErr(res, e); } finally { if (path) await rm(path, { force: true }); }
 
   // Replace: the dump is already in, so a failed import never loses the old data.
   if (mode === 'overwrite') {

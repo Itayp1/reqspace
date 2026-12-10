@@ -1028,30 +1028,26 @@ export default function AdminPage() {
                       const workspaceId = useAuthStore.getState().activeWorkspace?._id;
                       if (!workspaceId) return useToastStore.getState().addToast('error', 'No active workspace selected.');
                       
-                      const reader = new FileReader();
-                      reader.onload = async (event) => {
+                      // The file goes up as it is: an export can be too big to read and parse in the browser.
+                      const send = (query = '') => api.post(`/admin/import/${workspaceId}${query}`, file, { headers: { 'Content-Type': 'application/json' } });
+                      try {
+                        if (!(await customConfirm('Confirm Import', 'This will import the dumped collections and environments into the current workspace. If the workspace already has data, you will be asked next whether to add to it or replace it. Proceed?'))) return;
                         try {
-                          const dump = JSON.parse(event.target?.result as string);
-                          if (!(await customConfirm('Confirm Import', 'This will import the dumped collections and environments into the current workspace. If the workspace already has data, you will be asked next whether to add to it or replace it. Proceed?'))) return;
-                          
-                          try {
-                            await api.post(`/admin/import/${workspaceId}`, dump);
-                          } catch (err: any) {
-                            if (err.response?.data?.code !== 'WORKSPACE_NOT_EMPTY') throw err;
-                            // The workspace already has data: ask whether to add to it or replace it.
-                            let mode: 'append' | 'overwrite';
-                            if (await customConfirm('Workspace is not empty', 'This workspace already has collections or environments. Add the imported data next to them? (Cancel to choose another option)')) mode = 'append';
-                            else if (await customConfirm('Replace workspace data', 'Delete the existing collections and environments and replace them with the imported data?')) mode = 'overwrite';
-                            else return;
-                            await api.post(`/admin/import/${workspaceId}?mode=${mode}`, dump);
-                          }
-                          useToastStore.getState().addToast('success', 'Import successful! Reloading…');
-                          setTimeout(() => window.location.reload(), 1500);
+                          await send();
                         } catch (err: any) {
-                          useToastStore.getState().addToast('error', 'Import failed: ' + (err.response?.data?.message || err.message));
+                          if (err.response?.data?.code !== 'WORKSPACE_NOT_EMPTY') throw err;
+                          // The workspace already has data: ask whether to add to it or replace it.
+                          let mode: 'append' | 'overwrite';
+                          if (await customConfirm('Workspace is not empty', 'This workspace already has collections or environments. Add the imported data next to them? (Cancel to choose another option)')) mode = 'append';
+                          else if (await customConfirm('Replace workspace data', 'Delete the existing collections and environments and replace them with the imported data?')) mode = 'overwrite';
+                          else return;
+                          await send(`?mode=${mode}`);
                         }
-                      };
-                      reader.readAsText(file);
+                        useToastStore.getState().addToast('success', 'Import successful! Reloading…');
+                        setTimeout(() => window.location.reload(), 1500);
+                      } catch (err: any) {
+                        useToastStore.getState().addToast('error', 'Import failed: ' + (err.response?.data?.message || err.message));
+                      }
                     }}
                 />
               </div>
