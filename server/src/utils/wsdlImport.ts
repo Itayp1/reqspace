@@ -232,7 +232,7 @@ const SAMPLE_MAX_DEPTH = 12;
 class SampleBuilder {
   private elements = new Map<string, { node: El; sd: SchemaDoc }>();
   private complex = new Map<string, { node: El; sd: SchemaDoc }>();
-  private simple = new Set<string>();
+  private simple = new Map<string, El>();
   private groups = new Map<string, { node: El; sd: SchemaDoc }>();
   private prefixes = new Map<string, string>();
   private budget = { n: 0, bytes: 0, cut: false };
@@ -246,7 +246,7 @@ class SampleBuilder {
         const key = `{${sd.tns}}${attr(c, 'name')}`;
         if (c.localName === 'element') this.elements.set(key, { node: c, sd });
         else if (c.localName === 'complexType') this.complex.set(key, { node: c, sd });
-        else if (c.localName === 'simpleType') this.simple.add(key);
+        else if (c.localName === 'simpleType') this.simple.set(key, c);
         else if (c.localName === 'group') this.groups.set(key, { node: c, sd });
       }
     }
@@ -289,7 +289,35 @@ class SampleBuilder {
     return `${indent}<${name}>?<!-- ${typeAttr || 'xsd:anyType'} --></${name}>`;
   }
 
+  /** The first enumeration value of a simple type (inline or named), if it has one. */
+  private firstEnum(st: El | undefined, hops = 0): string | undefined {
+    const r = st && kid(st, NS.xsd, 'restriction');
+    if (!r) return undefined;
+    const e = kid(r, NS.xsd, 'enumeration');
+    if (e) return attr(e, 'value');
+    const base = attr(r, 'base') && resolveQName(r, attr(r, 'base'));
+    return base && hops < 5 ? this.firstEnum(this.simple.get(`{${base.ns}}${base.local}`), hops + 1) : undefined;
+  }
+
+  /** ` name="value"` for every required attribute of a complex type (fixed, default or first enum value, else ?). */
+  private requiredAttrs(ct: El): string {
+    const holders = [ct, ...kids(ct, NS.xsd).filter((c) => c.localName === 'simpleContent' || c.localName === 'complexContent').flatMap((c) => kids(c, NS.xsd))];
+    let out = '';
+    for (const h of holders) {
+      for (const a of kids(h, NS.xsd, 'attribute')) {
+        if (attr(a, 'use') !== 'required') continue;
+        let name = attr(a, 'name');
+        if (attr(a, 'ref')) { const q = resolveQName(a, attr(a, 'ref')); name = this.tag(q.ns, q.local); }
+        const t = attr(a, 'type') ? resolveQName(a, attr(a, 'type')) : null;
+        const value = attr(a, 'fixed') || attr(a, 'default') || this.firstEnum(kid(a, NS.xsd, 'simpleType') ?? (t ? this.simple.get(`{${t.ns}}${t.local}`) : undefined)) || '?';
+        if (name) out += ` ${name}="${xmlAttr(value)}"`;
+      }
+    }
+    return out;
+  }
+
   private renderDecl(node: El, sd: SchemaDoc, indent: string, depth: number, stack: string[], qualifiedOverride?: boolean): string {
+    if (attr(node, 'maxOccurs') === '0') return '';
     const b = this.budget;
     if (b.cut) return '';
     if (++b.n > SAMPLE_MAX_ELEMENTS || b.bytes > SAMPLE_MAX_BYTES) { b.cut = true; return `${indent}<!-- truncated: the sample body stops here (schema too large to expand) -->`; }
@@ -314,22 +342,32 @@ class SampleBuilder {
     let children: El[] | null = null;
     let leafType = typeAttr;
     let nextStack = stack;
+    let ctNode: El | null = null;
+    let enumValue: string | undefined;
     if (typeAttr) {
       const q = resolveQName(decl, typeAttr);
       const key = `{${q.ns}}${q.local}`;
       const ct = q.ns === NS.xsd ? undefined : this.complex.get(key);
       if (ct) {
+        ctNode = ct.node;
         if (stack.includes(key) || depth > SAMPLE_MAX_DEPTH) { if (optional) return ''; children = []; }
         else { nextStack = [...stack, key]; children = this.childrenOfComplex(ct.node, ct.sd, nextStack); }
-      }
+      } else enumValue = this.firstEnum(this.simple.get(key));
     } else {
       const inline = kid(decl, NS.xsd, 'complexType');
-      if (inline) children = depth > SAMPLE_MAX_DEPTH ? [] : this.childrenOfComplex(inline, dsd, stack);
+      if (inline) { ctNode = inline; children = depth > SAMPLE_MAX_DEPTH ? [] : this.childrenOfComplex(inline, dsd, stack); }
       else if (!kid(decl, NS.xsd, 'simpleType')) leafType = 'xsd:anyType';
+      else enumValue = this.firstEnum(kid(decl, NS.xsd, 'simpleType'));
     }
-    if (children === null) return `${indent}<${tag}>?<!-- ${leafType || 'xsd:string'} --></${tag}>`;
+    const attrs = ctNode ? this.requiredAttrs(ctNode) : '';
+    const simpleContent = ctNode && kid(ctNode, NS.xsd, 'simpleContent');
+    if (simpleContent) {
+      const d = kids(simpleContent, NS.xsd).find((c) => c.localName === 'extension' || c.localName === 'restriction');
+      return `${indent}<${tag}${attrs}>${this.firstEnum(d && d.localName === 'restriction' ? d : undefined) ?? `?<!-- ${(d && attr(d, 'base')) || 'xsd:string'} -->`}</${tag}>`;
+    }
+    if (children === null) return `${indent}<${tag}>${enumValue ?? `?<!-- ${leafType || 'xsd:string'} -->`}</${tag}>`;
     const body = this.renderParticles(children.map((c) => ({ node: c.node, sd: c.sd })), indent + '  ', depth + 1, nextStack);
-    return body ? `${indent}<${tag}>\n${body}\n${indent}</${tag}>` : `${indent}<${tag}/>`;
+    return body ? `${indent}<${tag}${attrs}>\n${body}\n${indent}</${tag}>` : `${indent}<${tag}${attrs}/>`;
   }
 
   private renderParticles(list: { node: El; sd: SchemaDoc }[], indent: string, depth: number, stack: string[]): string {
@@ -672,6 +710,11 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         const req: PlannedRequest = { name: opName, url, operationKey: key, headers, body: '' };
         pp.requests.push(req);
         const envNs = soapVersion === '1.2' ? NS.env12 : NS.env11;
+        // soap:header parts get a stub in <soapenv:Header>
+        const headerParts = (bin ? allDescendants(bin, sns, 'header') : []).map((h: El) => {
+          const m = lookup(messages, h, attr(h, 'message'));
+          return m && kids(m, NS.wsdl, 'part').find((p) => attr(p, 'name') === attr(h, 'part'));
+        }).filter(Boolean) as El[];
         const render = (sb: SampleBuilder): string => {
           const ind = '    ';
           let payload = '';
@@ -688,7 +731,13 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
           // Declare every namespace the payload used on its first start tag so the body is well-formed on its own.
           const decls = sb.usedNamespaces().map(([p, n]) => ` xmlns:${p}="${xmlAttr(n)}"`).join('');
           payload = payload.replace(/^(\s*<[^\s>/]+)/, `$1${decls}`);
-          return `<soapenv:Envelope xmlns:soapenv="${envNs}">\n  <soapenv:Header/>\n  <soapenv:Body>${payload ? '\n' + payload : ''}\n  </soapenv:Body>\n</soapenv:Envelope>`;
+          const header = headerParts.map((p) => {
+            const el = attr(p, 'element') ? resolveQName(p, attr(p, 'element')) : null;
+            const t = attr(p, 'type') ? resolveQName(p, attr(p, 'type')) : null;
+            const out = el ? sb.renderGlobal(el.ns, el.local, ind) : sb.renderTyped(attr(p, 'name'), t, attr(p, 'type'), ind);
+            return out.replace(/^(\s*<[^\s>/]+)/, `$1${sb.usedNamespaces().filter(([, n]) => out.includes(`<${sb.prefixFor(n)}:`)).map(([px, n]) => ` xmlns:${px}="${xmlAttr(n)}"`).join('')}`);
+          }).join('\n');
+          return `<soapenv:Envelope xmlns:soapenv="${envNs}">\n  ${header ? `<soapenv:Header>\n${header}\n  </soapenv:Header>` : '<soapenv:Header/>'}\n  <soapenv:Body>${payload ? '\n' + payload : ''}\n  </soapenv:Body>\n</soapenv:Envelope>`;
         };
         planned.push({ svc: ps, port: pp, req, render });
       }

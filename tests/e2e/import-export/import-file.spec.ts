@@ -1264,6 +1264,30 @@ ${body}
         expect(await lint(set, ORDER('1', 'NEW'))).toEqual([]);
       });
 
+      test('m7 sample body: soap:header stubs, required attributes, first enum value, simpleContent, maxOccurs=0 left out', async () => {
+        const types = `<xs:schema targetNamespace="urn:t" elementFormDefault="qualified">
+  <xs:element name="Auth"><xs:complexType><xs:sequence><xs:element name="token" type="xs:string"/></xs:sequence></xs:complexType></xs:element>
+  <xs:simpleType name="Kind"><xs:restriction base="xs:string"><xs:enumeration value="X"/><xs:enumeration value="Y"/></xs:restriction></xs:simpleType>
+  <xs:element name="Req"><xs:complexType><xs:sequence>
+    <xs:element name="kind" xmlns:t="urn:t" type="t:Kind"/>
+    <xs:element name="mode"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="FAST"/></xs:restriction></xs:simpleType></xs:element>
+    <xs:element name="gone" type="xs:string" maxOccurs="0" minOccurs="0"/>
+    <xs:element name="money"><xs:complexType><xs:simpleContent><xs:extension base="xs:decimal"><xs:attribute name="currency" type="xs:string" use="required"/></xs:extension></xs:simpleContent></xs:complexType></xs:element>
+  </xs:sequence><xs:attribute name="id" type="xs:int" use="required"/><xs:attribute name="opt" type="xs:int"/></xs:complexType></xs:element>
+</xs:schema>`;
+        const w = docWsdl(types, '<wsdl:part name="hdr" xmlns:t="urn:t" element="t:Auth"/><wsdl:part name="body" xmlns:t="urn:t" element="t:Req"/>')
+          .replace('<wsdl:input><soap:body', '<wsdl:input><soap:header message="tns:In" part="hdr" use="literal"/><soap:body');
+        const raw = (await imported(w)).reqs[0].body.raw as string;
+        expect(raw).toMatch(/<soapenv:Header>\s*<(ns\d):Auth xmlns:\1="urn:t">\s*<\1:token>/);
+        const body = payloadOf(raw);
+        expect(body).toMatch(/^<(ns\d):Req xmlns:\1="urn:t" id="\?"/);
+        expect(body).not.toContain(' opt=');
+        expect(body).toMatch(/:kind>X</);
+        expect(body).toMatch(/:mode>FAST</);
+        expect(body).not.toContain(':gone');
+        expect(body).toMatch(/<(ns\d):money currency="\?">\?<!-- xs:decimal --><\/\1:money>/);
+      });
+
       test('M3 XSD 1.1 constructs are named in an import warning', async () => {
         const cases: [string, string][] = [
           ['xs:assert', '<xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/></xs:sequence><xs:assert test="a gt 0"/></xs:complexType></xs:element>'],
