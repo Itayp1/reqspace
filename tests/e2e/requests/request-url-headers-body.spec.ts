@@ -287,6 +287,8 @@ test.describe('URL, headers and body of a sent request', () => {
     await page.getByTestId('body-binary-input').setInputFiles({ name: 'data.csv', mimeType: 'text/csv', buffer: Buffer.from('x,y\n1,2') });
     await expect(page.getByTestId('body-binary-state')).toHaveText('Saved with the request');
     await expect(page.getByTestId('body-binary-type')).toHaveText('Content-Type: text/csv · from the file');
+    // UI-FILE-LAYOUT: the line wraps between words.
+    await expect(page.getByTestId('body-binary-type')).toHaveCSS('word-break', 'normal');
     await saveAndReopen(page, 'BinaryReq');
     await expect(page.getByTestId('body-binary-card')).toContainText('data.csv');
     await send(page);
