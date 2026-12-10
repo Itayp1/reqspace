@@ -176,6 +176,17 @@ describe('WSDL validate: pure helpers', () => {
     expect(r.issues[0]).toMatchObject({ code: 'operation-mismatch', message: 'Expected {urn:quote}GetQuote, found GetQuote with no namespace', expected: '{urn:quote}GetQuote', found: 'GetQuote' });
   });
 
+  // WSDL-M7: an operation whose input message has no parts sends an empty Body; that was an error.
+  it('an empty Body is valid when the operation has no body parts, any child is then the error; unknown = warning', () => {
+    const none = { ...op, inputElement: null, bodyParts: 0 };
+    expect(checkSoap(env(''), none, []).issues).toEqual([]);
+    const child = checkSoap(env('<q:GetQuote/>'), none, []);
+    expect(child.issues[0]).toMatchObject({ severity: 'error', code: 'envelope', line: 3 });
+    expect(child.issues[0].message).toContain('empty Body');
+    expect(checkSoap(env(''), { ...op, inputElement: null, bodyParts: null }, []).issues[0]).toMatchObject({ severity: 'warning', code: 'envelope' });
+    expect(checkSoap(env(''), { ...op, bodyParts: 1 }, []).issues[0]).toMatchObject({ severity: 'error', code: 'envelope' });
+  });
+
   it('warns about a SOAPAction or Content-Type that does not fit the port', () => {
     const r = checkSoap(good, op, [{ key: 'SOAPAction', value: '"urn:quote#Other"' }, { key: 'Content-Type', value: 'application/json' }]);
     expect(r.fatal).toBe(false);

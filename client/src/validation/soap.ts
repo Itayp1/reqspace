@@ -97,6 +97,8 @@ export interface OperationInfo {
   use: 'literal' | 'encoded';
   soapAction: string;
   inputElement: { ns: string; local: string } | null;
+  /** Elements the Body carries: 0 = an empty Body (input message without parts), null/absent = not known. */
+  bodyParts?: number | null;
 }
 
 export interface PayloadSlice { index: number; start: number; startEnd: number; end: number; startLine: number; local: string; ns: string }
@@ -136,6 +138,14 @@ export function checkSoap(xml: string, op: OperationInfo, headers: { key: string
   }
   if (body < 0) return fail('Envelope has no Body', root);
   const inBody = kids(body);
+  if (op.bodyParts === 0) {
+    if (inBody.length) return fail(`This operation takes an empty Body (its input message has no body parts), found ${els[inBody[0]].name}`, els[inBody[0]], { token: els[inBody[0]].name });
+    return { issues, fatal: true, els };
+  }
+  if (inBody.length === 0 && op.bodyParts == null && !op.inputElement) {
+    issues.push({ severity: 'warning', code: 'envelope', message: 'Body is empty; the WSDL does not say what this operation expects in it', ...at(els[body]) });
+    return { issues, fatal: true, els };
+  }
   if (inBody.length !== 1) {
     return fail(inBody.length === 0 ? `Body is empty: it must contain ${op.inputElement ? qname(op.inputElement.ns, op.inputElement.local) : 'the operation element'}` : `Body must contain exactly one element, found ${inBody.length}`, els[inBody.length ? inBody[1] : body]);
   }

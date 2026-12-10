@@ -1204,6 +1204,15 @@ ${body}
         expect((await lint(asB, '<t:Get xmlns:t="urn:t"><a>1</a></t:Get>')).join()).toMatch(/not expected/);
       });
 
+      test('M7 bodyParts: 0 for an empty input message, 1 for a document part and for an rpc wrapper', async () => {
+        const empty = await imported(docWsdl('<xs:schema targetNamespace="urn:t"/>', ''));
+        expect(Object.values(empty.set.operations)[0]).toMatchObject({ bodyParts: 0, inputElement: null });
+        const doc = await imported(docWsdl('<xs:schema targetNamespace="urn:t" elementFormDefault="qualified"><xs:element name="Req" type="xs:int"/></xs:schema>'));
+        expect(Object.values(doc.set.operations)[0]).toMatchObject({ bodyParts: 1 });
+        const rpc = await imported(dwsdl({ style: 'rpc', bodyNs: 'urn:r', parts: '' }));
+        expect(Object.values(rpc.set.operations)[0]).toMatchObject({ bodyParts: 1, inputElement: { ns: 'urn:r', local: 'Submit' } });
+      });
+
       test('M3 XSD 1.1 constructs are named in an import warning', async () => {
         const cases: [string, string][] = [
           ['xs:assert', '<xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/></xs:sequence><xs:assert test="a gt 0"/></xs:complexType></xs:element>'],
