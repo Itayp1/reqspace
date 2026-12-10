@@ -97,6 +97,90 @@ test('viewer: missing-variable modal offers Personal only', async ({ page, brows
   await viewerPage.close();
 });
 
+test('editor: the missing-variable modal can still save into a shared environment', async ({ page, browser }) => {
+  const ownerEmail = await registerUser(page, 'mveowner');
+  const wsId = await activeWorkspaceId(page);
+  const owner = await apiAs(ownerEmail);
+  const env = await (await owner.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'MVE Env', variables: [] } })).json();
+  const col = await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'MVE Col' } })).json();
+  expect((await owner.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'MVE Req', method: 'GET', url: 'https://mve.example.test/{{edVar}}' } })).ok()).toBeTruthy();
+
+  const editorPage = await browser.newPage();
+  const editorEmail = await registerUser(editorPage, 'mveditor');
+  expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: editorEmail, role: 'editor' } })).ok()).toBeTruthy();
+  await editorPage.reload();
+  await selectWorkspace(editorPage, wsId);
+  await editorPage.route('https://mve.example.test/**', (route) => route.fulfill({ status: 200, body: 'ok' }));
+  await editorPage.getByTestId('node-MVE Col').click();
+  await editorPage.getByTestId('node-MVE Req').click();
+  await editorPage.getByTestId('request-send-btn').click();
+  const dialog = editorPage.getByTestId('missing-variables-modal');
+  await expect(dialog).not.toContainText('view-only access');
+  await dialog.getByLabel('Scope for edVar').selectOption('environment');
+  await editorPage.getByTestId('missing-var-value-edVar').fill('e1');
+  await editorPage.getByTestId('missing-variables-create').click();
+  await expect(dialog).toHaveCount(0);
+  const envs = await (await owner.get(`/api/workspaces/${wsId}/environments`)).json();
+  expect(envs.find((e: any) => (e.id ?? e._id) === (env.id ?? env._id)).variables.map((v: any) => v.key)).toEqual(['edVar']);
+  await editorPage.close();
+  await owner.dispose();
+});
+
+test('viewer: a value entered in the missing-variable modal is saved to the profile on the server, sent, and not asked again', async ({ page, browser }) => {
+  const ownerEmail = await registerUser(page, 'mvpowner');
+  const wsId = await activeWorkspaceId(page);
+  const owner = await apiAs(ownerEmail);
+  const env = await (await owner.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'MVP Env', variables: [] } })).json();
+  const col = await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'MVP Col' } })).json();
+  expect((await owner.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'MVP Req', method: 'GET', url: 'https://mvp.example.test/{{viewerToken}}' } })).ok()).toBeTruthy();
+
+  const viewerPage = await browser.newPage();
+  const viewerEmail = await registerUser(viewerPage, 'mvpviewer');
+  const viewer = await apiAs(viewerEmail);
+  // An existing profile variable must survive the modal's save.
+  expect((await viewer.put('/api/user-profile-variables', { data: { variables: [{ key: 'keepMe', value: 'k1' }] } })).ok()).toBeTruthy();
+  expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+  await viewerPage.reload();
+  await selectWorkspace(viewerPage, wsId);
+
+  const sent: string[] = [];
+  await viewerPage.route('https://mvp.example.test/**', (route) => { sent.push(route.request().url()); return route.fulfill({ status: 200, body: 'ok' }); });
+  await viewerPage.getByTestId('node-MVP Col').click();
+  await viewerPage.getByTestId('node-MVP Req').click();
+  await viewerPage.getByTestId('request-send-btn').click();
+  const dialog = viewerPage.getByTestId('missing-variables-modal');
+  await expect(dialog.getByLabel('Scope for viewerToken')).toHaveValue('profile');
+  await viewerPage.getByTestId('missing-var-value-viewerToken').fill('tok123');
+  await viewerPage.getByTestId('missing-variables-create').click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => sent).toEqual(['https://mvp.example.test/tok123']);
+
+  const profile = await (await viewer.get('/api/user-profile-variables')).json();
+  expect(profile.variables.map((v: any) => [v.key, v.value])).toEqual([['keepMe', 'k1'], ['viewerToken', 'tok123']]);
+  const envs = await (await owner.get(`/api/workspaces/${wsId}/environments`)).json();
+  expect(envs.find((e: any) => (e.id ?? e._id) === (env.id ?? env._id)).variables).toEqual([]);
+
+  await viewerPage.getByTestId('request-send-btn').click();
+  await expect.poll(() => sent.length).toBe(2);
+  await expect(dialog).toHaveCount(0);
+
+  // A fresh session (another browser) has it from the server too.
+  const other = await browser.newPage();
+  await other.goto('/login');
+  await other.getByTestId('login-email').fill(viewerEmail);
+  await other.getByTestId('login-password').fill('password123');
+  await other.getByTestId('login-submit').click();
+  await other.getByTestId('tab-environments').click();
+  await other.getByTestId('env-profile-variables-btn').click();
+  const editor = other.getByTestId('profile-variables-editor');
+  await expect(editor.getByPlaceholder('New variable').nth(1)).toHaveValue('viewerToken');
+  await expect(editor.getByPlaceholder('Value').nth(1)).toHaveValue('tok123');
+  await other.close();
+  await viewerPage.close();
+  await owner.dispose();
+  await viewer.dispose();
+});
+
 test.describe('missing-variable modal UX', () => {
   test('sending a request with an undefined {{variable}} asks about it, and Run Anyway is remembered', async ({ page }) => {
     await registerUser(page, 'missingvar');

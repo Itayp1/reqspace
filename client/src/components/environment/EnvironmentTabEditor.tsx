@@ -15,6 +15,8 @@ export function EnvironmentTabEditor() {
   const { activeRequest, updateActiveRequest, markSaved } = useRequestStore();
   const { environments, globalEnvironment, setEnvironments, setGlobalEnvironment } = useEnvironmentStore();
   const { workspaces, activeWorkspace } = useAuthStore();
+  // Viewers can read shared environments but not change them (the server answers 403).
+  const canWrite = useAuthStore(s => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
   
   const envId = activeRequest?.environmentId;
   const isGlobal = envId === 'global';
@@ -155,7 +157,7 @@ export function EnvironmentTabEditor() {
     }
   };
 
-  useSaveShortcut(handleSave);
+  useSaveShortcut(() => { if (canWrite) handleSave(); });
 
   if (!env) return (
     <div className="p-4 flex flex-col items-start gap-3 text-text-muted" data-testid="env-not-found">
@@ -173,7 +175,7 @@ export function EnvironmentTabEditor() {
           onChange={e => { setName(e.target.value); markDirty(localVars, e.target.value); }}
           className="min-w-0 flex-1 basis-40 text-lg font-bold bg-transparent border-b border-transparent focus:border-primary focus-visible:outline-none"
           aria-label="Environment name"
-          readOnly={isGlobal}
+          readOnly={isGlobal || !canWrite}
         />
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           {/* The active environment is picked in the top bar only; a second select here duplicated it (UX-051). */}
@@ -209,7 +211,7 @@ export function EnvironmentTabEditor() {
             <Download className="w-4 h-4" aria-hidden="true" />
             Export
           </button>
-          <button
+          {canWrite && <button
             data-testid="env-save-btn"
             onClick={handleSave}
             disabled={saving || !activeRequest?.isDirty}
@@ -217,7 +219,7 @@ export function EnvironmentTabEditor() {
           >
             <Save className="w-4 h-4" aria-hidden="true" />
             {saving ? 'Saving…' : 'Save'}
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -297,9 +299,9 @@ export function EnvironmentTabEditor() {
                         {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                       </button>
                     )}
-                    <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="text-text-muted hover:text-danger p-0.5 opacity-0 max-lg:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
+                    {canWrite && <button onClick={() => handleRemoveVar(i)} aria-label="Remove variable" title="Remove variable" className="text-text-muted hover:text-danger p-0.5 opacity-0 max-lg:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity">
                       <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    </button>}
                   </td>
                 </tr>
               );
@@ -311,12 +313,12 @@ export function EnvironmentTabEditor() {
                 </td>
               </tr>
             )}
-            <tr data-testid="add-env-var-btn" className="hover:bg-surface cursor-pointer max-lg:block" onClick={handleAddVar}>
+            {canWrite && <tr data-testid="add-env-var-btn" className="hover:bg-surface cursor-pointer max-lg:block" onClick={handleAddVar}>
               <td className="p-2 max-lg:hidden"></td>
               <td className="p-2 border-l border-border text-text-muted max-lg:block max-lg:border-l-0" colSpan={5}>
                 <span className="inline-flex items-center gap-1"><Plus className="w-4 h-4" aria-hidden="true" />Add variable</span>
               </td>
-            </tr>
+            </tr>}
           </tbody>
         </table>
       </div>
