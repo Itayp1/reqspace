@@ -386,6 +386,9 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
         <div role="note" data-testid="response-sample-banner" className="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-border bg-surface text-xs">
           <FlaskConical size={14} className="text-text-muted" aria-hidden="true" />
           <span className="min-w-0">Sample response. Built from {sample.element ?? 'the WSDL'} in {sample.schemaName}; nothing is sent.</span>
+          {validation?.result && !validation.running && !validation.result.valid && (
+            <span data-testid="response-sample-invalid" className="min-w-0 text-warning">This sample does not pass its own schema check: some values must be filled in by hand.</span>
+          )}
           {sample.variants.length > 1 && (
             <select data-testid="response-sample-variant" aria-label="Sample message" value={sampleState?.variant ?? 'output'}
               onChange={(e) => void useSampleStore.getState().show(tabId, link!, e.target.value)}

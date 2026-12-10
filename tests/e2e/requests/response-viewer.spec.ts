@@ -574,7 +574,7 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
   const FAULT = env('<soap:Fault><faultcode>soap:Server</faultcode><faultstring>No such symbol</faultstring><detail><q:QuoteFault><q:code>7</q:code></q:QuoteFault></detail></soap:Fault>');
 
   /** Mocks https://mock.test/q with `reply`, imports the WSDL, opens operation `op` (a saved request). */
-  async function open(page: Page, reply: () => { status?: number; contentType?: string; body: string }, headers?: { key: string; value: string; enabled: boolean }[], op = 'GetQuote', prefix = 'soapresp') {
+  async function open(page: Page, reply: () => { status?: number; contentType?: string; body: string }, headers?: { key: string; value: string; enabled: boolean }[], op = 'GetQuote', prefix = 'soapresp', wsdl = WSDL) {
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': '*' };
     await page.route('https://mock.test/**', async (route) => {
       if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
@@ -585,7 +585,7 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await registerUser(page, prefix);
     const wsList = await (await page.request.get('/api/workspaces')).json();
     const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
-    const imp = await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files: [{ id: 'f0', name: 'q.wsdl', content: WSDL }] } });
+    const imp = await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files: [{ id: 'f0', name: 'q.wsdl', content: wsdl }] } });
     expect(imp.ok(), await imp.text()).toBeTruthy();
     const { collectionId } = await imp.json();
     const list = await (await page.request.get(`/api/collections/${collectionId}/requests`)).json();
@@ -687,6 +687,19 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await page.getByTestId('response-sample-close').click();
     await expect(page.getByTestId('response-sample-btn')).toBeVisible();
     expect(sent).toBe(0);
+  });
+
+  test('SM-1 a sample that fails its own schema check says so in the banner', async ({ page }) => {
+    // An abstract element in the output: no sample value can be valid without a substitute the builder does not pick.
+    const abstract = WSDL.replace('<xs:element name="price" type="xs:decimal"/>', '<xs:element ref="q:shape"/>')
+      .replace('<xs:element name="Ping">', '<xs:element name="shape" abstract="true" type="xs:string"/><xs:element name="Ping">');
+    await open(page, () => ({ body: OK }), undefined, 'GetQuote', 'soapsample', abstract);
+    await page.getByTestId('response-sample-btn').click();
+    await expect(chip(page)).toContainText('error', { timeout: 30000 });
+    await expect(page.getByTestId('response-sample-invalid')).toContainText('does not pass its own schema check');
+    await page.getByTestId('response-sample-variant').selectOption({ label: 'Fault · QuoteFault' });
+    await expect(chip(page)).toHaveText('Valid fault', { timeout: 30000 });
+    await expect(page.getByTestId('response-sample-invalid')).toHaveCount(0);
   });
 
   test('save a response to the request: listed under it, opens read-only with secrets masked, rename and delete @electron', async ({ page }) => {

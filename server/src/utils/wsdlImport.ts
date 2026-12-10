@@ -263,11 +263,55 @@ const SAMPLE_MAX_BYTES = 20 * 1024;
 const SAMPLE_TOTAL_BYTES = 2 * 1024 * 1024;
 const SAMPLE_MAX_DEPTH = 12;
 
+const XML_NS = 'http://www.w3.org/XML/1998/namespace';
+
+/** Whether `v` matches an XSD pattern (best effort: an XSD regex the JS engine cannot read counts as a match). */
+function matchesPattern(pattern: string, v: string): boolean {
+  try { return new RegExp(`^(?:${pattern})$`, 'u').test(v); } catch { return true; }
+}
+
+/**
+ * A value for a simple XSD pattern: literals, escapes (\d \w \s), classes ([0-9a-f], [\da-fA-F]) and quantifiers
+ * ({n} {n,m} + * ?). null for anything else (groups, alternatives), or when the result does not match.
+ */
+export function patternValue(pattern: string): string | null {
+  let out = '';
+  for (let i = 0; i < pattern.length;) {
+    let unit: string;
+    const c = pattern[i];
+    if (c === '\\') {
+      const e = pattern[i + 1];
+      unit = e === 'd' ? '0' : e === 'w' ? 'a' : e === 's' ? ' ' : /[A-Za-z]/.test(e ?? '') ? '' : e ?? '';
+      if (unit === '') return null;
+      i += 2;
+    } else if (c === '[') {
+      const end = pattern.indexOf(']', i + 1);
+      if (end < 0) return null;
+      const body = pattern.slice(i + 1, end);
+      if (body.startsWith('^')) return null;
+      unit = body.startsWith('\\d') ? '0' : body.startsWith('\\w') ? 'a' : body[0] === '\\' ? body[1] : body[0];
+      i = end + 1;
+    } else if ('()|'.includes(c)) return null;
+    else if (c === '.') { unit = 'a'; i++; }
+    else { unit = c; i++; }
+    let n = 1;
+    const q = pattern.slice(i).match(/^(\{(\d+)(,(\d*))?\}|[+*?])/);
+    if (q) {
+      i += q[0].length;
+      n = q[0] === '+' ? 1 : q[0] === '*' || q[0] === '?' ? 0 : Number(q[2]);
+    }
+    out += unit.repeat(n);
+  }
+  return matchesPattern(pattern, out) ? out : null;
+}
+
 class SampleBuilder {
   private elements = new Map<string, { node: El; sd: SchemaDoc }>();
   private complex = new Map<string, { node: El; sd: SchemaDoc }>();
   private simple = new Map<string, El>();
   private groups = new Map<string, { node: El; sd: SchemaDoc }>();
+  private attrGroups = new Map<string, El>();
+  private attributes = new Map<string, El>();
   private prefixes = new Map<string, string>();
   private budget = { n: 0, bytes: 0, cut: false };
   constructor(schemaTexts: string[]) {
@@ -282,6 +326,8 @@ class SampleBuilder {
         else if (c.localName === 'complexType') this.complex.set(key, { node: c, sd });
         else if (c.localName === 'simpleType') this.simple.set(key, c);
         else if (c.localName === 'group') this.groups.set(key, { node: c, sd });
+        else if (c.localName === 'attributeGroup') this.attrGroups.set(key, c);
+        else if (c.localName === 'attribute') this.attributes.set(key, c);
       }
     }
   }
@@ -329,12 +375,26 @@ class SampleBuilder {
     if (e) return attr(e, 'value');
     let v = attr(r, 'base') ? this.valueOfType(r, attr(r, 'base'), hops + 1) : this.simpleValue(kid(r, NS.xsd, 'simpleType'), hops + 1);
     const facet = (n: string) => { const f = kid(r, NS.xsd, n); return f ? attr(f, 'value') : ''; };
+    const pattern = facet('pattern');
+    if (pattern) { const m = patternValue(pattern); if (m !== null && !matchesPattern(pattern, v)) v = m; }
+    const kind = this.baseKind(st);
+    const len = Number(facet('length') || 0), minLen = Number(facet('minLength') || 0), maxLen = Number(facet('maxLength') || 0);
+    // Length counts octets of binary values and items of lists, not characters.
+    if (kind === 'list' || kind === 'hexBinary' || kind === 'base64Binary') {
+      const n = len || Math.max(minLen, Math.min(maxLen || 1, 1));
+      if (kind === 'list') { const item = v.split(/\s+/)[0] || '0'; return Array(Math.max(1, n)).fill(item).join(' '); }
+      return kind === 'hexBinary' ? '00'.repeat(n) : Buffer.alloc(n).toString('base64');
+    }
+    // Dates, times and durations: a min / max facet is a value of the type itself.
+    if (!/^-?\d+(\.\d+)?$/.test(v)) {
+      if (facet('minInclusive') && v < facet('minInclusive')) v = facet('minInclusive');
+      if (facet('maxInclusive') && v > facet('maxInclusive')) v = facet('maxInclusive');
+    }
     const num = /^-?\d+(\.\d+)?$/.test(v);
     if (num && facet('minInclusive') && Number(v) < Number(facet('minInclusive'))) v = facet('minInclusive');
     if (num && facet('minExclusive') && Number(v) <= Number(facet('minExclusive'))) v = String(Math.floor(Number(facet('minExclusive'))) + 1);
     if (num && facet('maxInclusive') && Number(v) > Number(facet('maxInclusive'))) v = facet('maxInclusive');
     if (num && facet('maxExclusive') && Number(v) >= Number(facet('maxExclusive'))) v = String(Math.ceil(Number(facet('maxExclusive'))) - 1);
-    const len = Number(facet('length') || 0), minLen = Number(facet('minLength') || 0), maxLen = Number(facet('maxLength') || 0);
     if (len) v = v.padEnd(len, 'x').slice(0, len);
     if (minLen && v.length < minLen) v = v.padEnd(minLen, 'x');
     if (maxLen && v.length > maxLen) v = v.slice(0, maxLen);
@@ -345,7 +405,25 @@ class SampleBuilder {
   private valueOfType(el: El, typeAttr: string, hops = 0): string {
     const q = resolveQName(el, typeAttr);
     if (q.ns === NS.xsd) return this.builtinValue(q.local);
-    return this.simpleValue(this.simple.get(`{${q.ns}}${q.local}`), hops);
+    const st = this.simple.get(`{${q.ns}}${q.local}`);
+    if (st) return this.simpleValue(st, hops);
+    // A complex type with simple content (Money extends Amount extends xs:decimal): the value of its base.
+    const ct = this.complex.get(`{${q.ns}}${q.local}`);
+    const d = ct && kid(ct.node, NS.xsd, 'simpleContent') && kids(kid(ct.node, NS.xsd, 'simpleContent')!, NS.xsd).find((c) => c.localName === 'extension' || c.localName === 'restriction');
+    if (d && hops < 8) { const en = d.localName === 'restriction' ? this.firstEnum(d) : undefined; return en ?? (attr(d, 'base') ? this.valueOfType(d, attr(d, 'base'), hops + 1) : 'string'); }
+    return 'string';
+  }
+
+  /** What a simple type is underneath: `list`, or the built-in type its restrictions start from. */
+  private baseKind(st: El | undefined, hops = 0): string {
+    if (!st || hops > 8) return '';
+    if (kid(st, NS.xsd, 'list')) return 'list';
+    const r = kid(st, NS.xsd, 'restriction');
+    if (!r) return '';
+    if (!attr(r, 'base')) return this.baseKind(kid(r, NS.xsd, 'simpleType'), hops + 1);
+    const q = resolveQName(r, attr(r, 'base'));
+    if (q.ns === NS.xsd) return /^(NMTOKENS|IDREFS|ENTITIES)$/.test(q.local) ? 'list' : q.local;
+    return this.baseKind(this.simple.get(`{${q.ns}}${q.local}`), hops + 1);
   }
 
   /** The text of a leaf: a type-valid value (typed mode) or `?` with the type in a comment. */
@@ -368,6 +446,7 @@ class SampleBuilder {
   usedNamespaces(): [string, string][] { return Array.from(this.prefixes.entries()).map(([ns, p]) => [p, ns]); }
 
   private tag(ns: string, local: string): string {
+    if (ns === XML_NS) return `xml:${local}`; // bound by XML itself, never declared
     const p = this.prefixFor(ns);
     return p ? `${p}:${local}` : local;
   }
@@ -406,18 +485,47 @@ class SampleBuilder {
     return base && hops < 5 ? this.firstEnum(this.simple.get(`{${base.ns}}${base.local}`), hops + 1) : undefined;
   }
 
-  /** ` name="value"` for every required attribute of a complex type (fixed, default or first enum value, else ?). */
-  private requiredAttrs(ct: El): string {
+  /** ` name="value"` for every required attribute of a complex type, its attribute groups and its base types: fixed,
+   *  default or first enum value, else a type-valid value (typed mode) or ?. */
+  private requiredAttrs(ct: El, seen = new Set<string>(), hops = 0): string {
+    if (hops > 8) return '';
     const holders = [ct, ...kids(ct, NS.xsd).filter((c) => c.localName === 'simpleContent' || c.localName === 'complexContent').flatMap((c) => kids(c, NS.xsd))];
     let out = '';
+    const one = (a: El) => {
+      if (attr(a, 'use') !== 'required') return;
+      let decl = a, name = attr(a, 'name'), xmlNs = false;
+      if (attr(a, 'ref')) {
+        const ref = attr(a, 'ref');
+        const q = ref.startsWith('xml:') ? { ns: XML_NS, local: ref.slice(4) } : resolveQName(a, ref); // `xml` is bound by XML itself
+        name = this.tag(q.ns, q.local);
+        xmlNs = q.ns === XML_NS;
+        decl = this.attributes.get(`{${q.ns}}${q.local}`) ?? a;
+      }
+      if (!name || seen.has(name)) return;
+      seen.add(name);
+      const typeAttr = attr(decl, 'type');
+      const t = typeAttr ? resolveQName(decl, typeAttr) : null;
+      const inline = kid(decl, NS.xsd, 'simpleType');
+      let value = attr(a, 'fixed') || attr(decl, 'fixed') || attr(a, 'default') || attr(decl, 'default') || this.firstEnum(inline ?? (t ? this.simple.get(`{${t.ns}}${t.local}`) : undefined));
+      if (!value) value = !this.typed ? '?' : xmlNs && name === 'xml:lang' ? 'en' : inline ? this.simpleValue(inline) : typeAttr ? this.valueOfType(decl, typeAttr) : 'string';
+      out += ` ${name}="${xmlAttr(value)}"`;
+    };
+    const group = (g: El, depth: number) => {
+      for (const c of kids(g, NS.xsd)) {
+        if (c.localName === 'attribute') one(c);
+        else if (c.localName === 'attributeGroup' && attr(c, 'ref') && depth < 8) {
+          const q = resolveQName(c, attr(c, 'ref'));
+          const ag = this.attrGroups.get(`{${q.ns}}${q.local}`);
+          if (ag) group(ag, depth + 1);
+        }
+      }
+    };
     for (const h of holders) {
-      for (const a of kids(h, NS.xsd, 'attribute')) {
-        if (attr(a, 'use') !== 'required') continue;
-        let name = attr(a, 'name');
-        if (attr(a, 'ref')) { const q = resolveQName(a, attr(a, 'ref')); name = this.tag(q.ns, q.local); }
-        const t = attr(a, 'type') ? resolveQName(a, attr(a, 'type')) : null;
-        const value = attr(a, 'fixed') || attr(a, 'default') || this.firstEnum(kid(a, NS.xsd, 'simpleType') ?? (t ? this.simple.get(`{${t.ns}}${t.local}`) : undefined)) || '?';
-        if (name) out += ` ${name}="${xmlAttr(value)}"`;
+      group(h, 0);
+      if ((h.localName === 'extension' || h.localName === 'restriction') && attr(h, 'base')) {
+        const q = resolveQName(h, attr(h, 'base'));
+        const base = this.complex.get(`{${q.ns}}${q.local}`);
+        if (base) out += this.requiredAttrs(base.node, seen, hops + 1);
       }
     }
     return out;
@@ -425,6 +533,11 @@ class SampleBuilder {
 
   private renderDecl(node: El, sd: SchemaDoc, indent: string, depth: number, stack: string[], qualifiedOverride?: boolean): string {
     if (attr(node, 'maxOccurs') === '0') return '';
+    if (node.localName === 'any') {
+      const nsList = (attr(node, 'namespace') || '##any').trim().split(/\s+/);
+      const ns = nsList[0] === '##local' ? '' : nsList[0] === '##targetNamespace' ? sd.tns : nsList[0].startsWith('##') ? 'urn:example:any' : nsList[0];
+      return ns ? `${indent}<any:anyElement xmlns:any="${xmlAttr(ns)}"/>` : `${indent}<anyElement/>`;
+    }
     const b = this.budget;
     if (b.cut) return '';
     if (++b.n > SAMPLE_MAX_ELEMENTS || b.bytes > SAMPLE_MAX_BYTES) { b.cut = true; return `${indent}<!-- truncated: the sample body stops here (schema too large to expand) -->`; }
@@ -472,8 +585,9 @@ class SampleBuilder {
       const d = kids(simpleContent, NS.xsd).find((c) => c.localName === 'extension' || c.localName === 'restriction');
       return `${indent}<${tag}${attrs}>${this.firstEnum(d && d.localName === 'restriction' ? d : undefined) ?? this.leaf(d, (d && attr(d, 'base')) || '')}</${tag}>`;
     }
+    const fixed = this.typed ? attr(decl, 'fixed') || (attr(node, 'ref') ? '' : '') : '';
     if (children === null) {
-      const text = enumValue ?? (typeAttr ? this.leaf(decl, leafType) : this.typed ? this.leaf(decl, '', kid(decl, NS.xsd, 'simpleType')) : `?<!-- ${leafType || 'xsd:string'} -->`);
+      const text = fixed ? xmlText(fixed) : enumValue ?? (typeAttr ? this.leaf(decl, leafType) : this.typed ? this.leaf(decl, '', kid(decl, NS.xsd, 'simpleType')) : `?<!-- ${leafType || 'xsd:string'} -->`);
       return `${indent}<${tag}>${text}</${tag}>`;
     }
     const body = this.renderParticles(children.map((c) => ({ node: c.node, sd: c.sd })), indent + '  ', depth + 1, nextStack);
@@ -481,7 +595,9 @@ class SampleBuilder {
   }
 
   private renderParticles(list: { node: El; sd: SchemaDoc }[], indent: string, depth: number, stack: string[]): string {
-    return list.map((c) => this.renderDecl(c.node, c.sd, indent, depth, stack)).filter(Boolean).join('\n');
+    // minOccurs="2" (or more) needs that many: rendered up to 10 times.
+    const times = (c: El) => Math.max(1, Math.min(10, Number(attr(c, 'minOccurs') || 1) || 1));
+    return list.flatMap((c) => Array.from({ length: times(c.node) }, () => this.renderDecl(c.node, c.sd, indent, depth, stack))).filter(Boolean).join('\n');
   }
 
   /** The element declarations a complexType contains, in order, with the first branch of every choice. */
@@ -520,6 +636,8 @@ class SampleBuilder {
     const use = node.localName === 'choice' ? list.slice(0, 1) : list;
     for (const c of use) {
       if (c.localName === 'element') out.push({ node: c, sd });
+      // A required xs:any (DataSet style) needs some element: one nobody declares, so lax / skip accept it.
+      else if (c.localName === 'any' && attr(c, 'minOccurs') !== '0' && attr(c, 'processContents') && attr(c, 'processContents') !== 'strict') out.push({ node: c, sd });
       else if (['sequence', 'choice', 'all', 'group'].includes(c.localName)) out.push(...this.particles(c, sd, stack));
     }
     return out;

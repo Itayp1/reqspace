@@ -579,6 +579,41 @@ describe('WSDL output, faults and sample responses', () => {
     expect(op.outputElement).toEqual({ ns: 'urn:q', local: 'GetQuoteResponse' });
   });
 
+  it('SM-1 sample responses: typed required attributes (groups, base types, xml:lang), minOccurs 2, fixed, patterns, binary/list lengths, date facets, simpleContent chains, required lax xs:any', async () => {
+    const types = `<xs:import namespace="http://www.w3.org/XML/1998/namespace"/>
+      <xs:attributeGroup name="AG"><xs:attribute name="ver" type="xs:int" use="required"/></xs:attributeGroup>
+      <xs:complexType name="Base"><xs:sequence><xs:element name="a" type="xs:string"/></xs:sequence><xs:attribute name="baseId" type="xs:boolean" use="required"/></xs:complexType>
+      <xs:simpleType name="Zip"><xs:restriction base="xs:string"><xs:pattern value="[0-9]{5}"/></xs:restriction></xs:simpleType>
+      <xs:simpleType name="Guid"><xs:restriction base="xs:string"><xs:pattern value="[\\da-fA-F]{8}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{12}"/></xs:restriction></xs:simpleType>
+      <xs:simpleType name="H"><xs:restriction base="xs:hexBinary"><xs:length value="4"/></xs:restriction></xs:simpleType>
+      <xs:simpleType name="L"><xs:restriction><xs:simpleType><xs:list itemType="xs:int"/></xs:simpleType><xs:minLength value="2"/></xs:restriction></xs:simpleType>
+      <xs:simpleType name="D"><xs:restriction base="xs:date"><xs:minInclusive value="2030-01-01"/></xs:restriction></xs:simpleType>
+      <xs:complexType name="Amount"><xs:simpleContent><xs:extension base="xs:decimal"/></xs:simpleContent></xs:complexType>
+      <xs:complexType name="Money"><xs:simpleContent><xs:extension base="q:Amount"/></xs:simpleContent></xs:complexType>
+      <xs:element name="GetQuoteResponse"><xs:complexType><xs:complexContent><xs:extension base="q:Base"><xs:sequence>
+        <xs:element name="two" type="xs:int" minOccurs="2" maxOccurs="5"/><xs:element name="v" type="xs:string" fixed="1.0"/>
+        <xs:element name="zip" type="q:Zip"/><xs:element name="id" type="q:Guid"/><xs:element name="h" type="q:H"/><xs:element name="l" type="q:L"/>
+        <xs:element name="d" type="q:D"/><xs:element name="m" type="q:Money"/><xs:any namespace="##other" processContents="lax"/>
+      </xs:sequence><xs:attributeGroup ref="q:AG"/><xs:attribute name="at" type="xs:date" use="required"/><xs:attribute ref="xml:lang" use="required"/></xs:extension></xs:complexContent></xs:complexType></xs:element>`;
+    const text = wsdl().replace(/<xs:element name="GetQuoteResponse">[\s\S]*?<\/xs:complexType><\/xs:element>/, types);
+    expect(text).toContain('name="AG"');
+    const plan = await buildWsdlImport([{ id: 'f0', name: 'q.wsdl', content: text }], 'f0');
+    const body = plan.sample(Object.keys(plan.validation.operations).find((k) => k.endsWith('#GetQuote'))!, 'output')!.body;
+    expect(body).toMatch(/ ver="0"/);
+    expect(body).toMatch(/ baseId="false"/);
+    expect(body).toMatch(/ at="2026-01-01"/);
+    expect(body).toMatch(/ xml:lang="en"/);
+    expect(body.match(/:two>0</g)?.length).toBe(2);
+    expect(body).toMatch(/:v>1\.0</);
+    expect(body).toMatch(/:zip>00000</);
+    expect(body).toMatch(/:id>00000000-0000-0000-0000-000000000000</);
+    expect(body).toMatch(/:h>00000000</);
+    expect(body).toMatch(/:l>0 0</);
+    expect(body).toMatch(/:d>2030-01-01</);
+    expect(body).toMatch(/:m>0\.00</);
+    expect(body).toContain('anyElement');
+  });
+
   it('builds an output sample with type-valid values, and SOAP 1.1 / 1.2 faults with status 500', async () => {
     const plan = await buildWsdlImport([{ id: 'f0', name: 'q.wsdl', content: wsdl() }], 'f0');
     const key = Object.keys(plan.validation.operations).find((k) => k.endsWith('#GetQuote'))!;
