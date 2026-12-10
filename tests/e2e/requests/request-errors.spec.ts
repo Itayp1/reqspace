@@ -81,6 +81,37 @@ test.describe('unreachable and canceled requests', () => {
     release();
   });
 
+  test('[BUG-6] Send and Cancel belong to the tab that sent', async ({ page }) => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+    await page.route('https://slow.test/**', async (route) => {
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      await gate;
+      await route.fulfill({ status: 200, body: 'late', headers: cors }).catch(() => {});
+    });
+    await scene(page, { url: 'https://slow.test/first' });
+    const cancel = page.getByRole('button', { name: 'Cancel' });
+    await send(page);
+    await expect(cancel).toBeVisible();
+
+    // A second tab is not "sending": it has its own Send.
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('request-url-input').fill('https://slow.test/second');
+    await expect(page.getByTestId('request-send-btn')).toBeVisible();
+    await send(page);
+    await expect(cancel).toBeVisible();
+
+    // Cancel on the first tab cancels the first request only.
+    await page.getByRole('tab', { name: /Req/ }).first().click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://slow.test/first');
+    await cancel.click();
+    await expect(status(page)).toContainText('Canceled');
+    release();
+    await page.getByRole('tab', { name: /New Request/ }).click();
+    await expect(status(page)).toContainText('200');
+  });
+
 });
 
 // QA-66/QA-109: an undefined {{variable}} was reported as a generic network/CORS error without naming it.

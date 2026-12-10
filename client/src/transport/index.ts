@@ -69,8 +69,10 @@ export function sendRequest(req: TransportRequest): Promise<TransportResponse> {
       }
     }
   } catch { /* unparseable URL: let the transport report it */ }
-  const sent = getTransport().send({ ...req, url, headers });
   const { signal } = req;
+  // Canceled while the request was being built (a pre-request script): nothing leaves the app.
+  if (signal?.aborted) return Promise.reject(Object.assign(new Error('canceled'), { name: 'CanceledError' }));
+  const sent = getTransport().send({ ...req, url, headers });
   if (!signal) return sent;
   // Transports that can't cancel natively (extension, Electron) still stop
   // being waited on as soon as the caller aborts.
@@ -78,8 +80,7 @@ export function sendRequest(req: TransportRequest): Promise<TransportResponse> {
     sent,
     new Promise<never>((_, reject) => {
       const abort = () => reject(Object.assign(new Error('canceled'), { name: 'CanceledError' }));
-      if (signal.aborted) abort();
-      else signal.addEventListener('abort', abort, { once: true });
+      signal.addEventListener('abort', abort, { once: true });
     }),
   ]);
 }

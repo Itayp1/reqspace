@@ -51,7 +51,7 @@ const savedResponses = new WeakSet<object>();
  */
 export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: ResponseData; schema?: { id: string; operation: string } } }> = ({ snapshot }) => {
   const store = useRequestStore();
-  const isLoading = snapshot ? false : store.isLoading;
+  const isLoading = snapshot ? false : !!store.sendingTabs[store.activeTabId ?? ''];
   const activeRequest = snapshot ? null : store.activeRequest;
   const tabId = activeRequest?.tabId ?? '';
   const sampleState = useSampleStore((s) => (tabId ? s.byTab[tabId] : undefined));
