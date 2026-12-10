@@ -572,6 +572,9 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                 onMount={(ed: any, monaco: any) => { responseEditor.register(ed, monaco); responseEditor.setTab(vKey); setEditorMounted((n) => n + 1); }}
                 options={{
                   readOnly: true,
+                  // Monaco hides markers in a read-only editor by default ('editable'): validation issues must show.
+                  renderValidationDecorations: 'on',
+                  stickyScroll: { enabled: false },
                   minimap: { enabled: false },
                   wordWrap: wordWrap ? 'on' : 'off',
                   formatOnPaste: true,

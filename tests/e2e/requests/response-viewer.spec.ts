@@ -618,6 +618,8 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await expect(chip(page)).toContainText('2 errors');
     await expect(panel(page).getByTestId('validation-issue').first()).toHaveAttribute('data-code', 'xsd');
     await expect(panel(page)).toContainText('GBP');
+    // UX P1-1: the markers show in the read-only response editor too.
+    await expect(page.locator('.monaco-editor .squiggly-error').first()).toBeAttached({ timeout: 10000 });
   });
 
   test('a declared fault with HTTP 500 is a "Valid fault"; an undeclared detail is a warning', async ({ page }) => {
