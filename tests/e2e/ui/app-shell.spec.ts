@@ -506,6 +506,8 @@ test.describe('Tab close and context menu', () => {
     await save.getByTestId('save-req-name-input').fill('Saved on close');
     await save.getByRole('button', { name: 'Col', exact: true }).click();
     await save.getByTestId('save-req-submit-btn').click();
+    // The tab closes only after the save lands (it is still called "New Request" until then).
+    await expect(fresh).toHaveCount(0);
     await expect(tabs(page).filter({ hasText: 'Saved on close' })).toHaveCount(0);
     const rows = await (await page.request.get(`/api/collections/${colId}/requests`)).json();
     expect(rows.map((r: any) => r.name)).toContain('Saved on close');

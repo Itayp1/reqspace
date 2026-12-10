@@ -82,8 +82,8 @@ test.describe('Script Execution', () => {
     await page.keyboard.press('ControlOrMeta+V');
     await page.getByTestId('request-send-btn').click();
     await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 10000 });
-    await page.getByTestId('response-tab-tests').click();
-    await expect(page.getByText('xpath', { exact: true })).toBeVisible();
+    await page.getByTestId('response-tab-test_results').click();
+    await expect(page.getByTestId('test-result-name').filter({ hasText: 'xpath' })).toBeVisible();
     await expect(page.getByText('FAIL', { exact: true })).toHaveCount(0);
   });
 
