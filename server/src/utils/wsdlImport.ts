@@ -49,7 +49,7 @@ export interface ValidationSet {
   root: string;
   files: Record<string, string>;
   /** Keyed `service/port#operation` (sets stored before 1.10.20 use `port#operation`). `root`: this operation's own root schema. */
-  operations: Record<string, { soapVersion: '1.1' | '1.2'; style: 'document' | 'rpc'; use: 'literal' | 'encoded'; soapAction: string; inputElement: { ns: string; local: string } | null; bodyParts: number | null; root?: string }>;
+  operations: Record<string, { soapVersion: '1.1' | '1.2'; style: 'document' | 'rpc'; use: 'literal' | 'encoded'; soapAction: string; inputElement: { ns: string; local: string } | null; bodyParts: number | null; bare?: boolean; root?: string }>;
 }
 
 export interface WsdlImportPlan {
@@ -697,7 +697,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         // Elements in the Body: rpc always has its wrapper; document has one per body part (0 = an empty Body, which is
         // legal: an input message without parts, or no input at all); null when the input message is not found.
         const bodyParts = style === 'rpc' ? 1 : !ptOp ? null : !inMsgEl ? 0 : msg ? partInfo.length : null;
-        operations[key] = { soapVersion, style, use: use === 'encoded' ? 'encoded' : 'literal', soapAction, inputElement, bodyParts };
+        operations[key] = { soapVersion, style, use: use === 'encoded' ? 'encoded' : 'literal', soapAction, inputElement, bodyParts, ...(style !== 'rpc' && !partInfo[0]?.elementQ && partInfo[0]?.typeQ ? { bare: true } : {}) };
         if (style === 'rpc' && use !== 'encoded') {
           rpcSchemas.push({ name: `rpc-${rpcSchemas.length + 1}-${safeName(opName)}.xsd`, opKey: key, ns: namespace, local: opName, parts: partInfo.map((p) => ({ name: p.name, typeQ: p.typeQ, elementQ: p.elementQ })) });
         }

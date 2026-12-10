@@ -5,7 +5,7 @@ export const SOAP11_NS = 'http://schemas.xmlsoap.org/soap/envelope/';
 export const SOAP12_NS = 'http://www.w3.org/2003/05/soap-envelope';
 
 export type Severity = 'error' | 'warning' | 'info';
-export type IssueCode = 'not-well-formed' | 'envelope' | 'operation-mismatch' | 'xsd' | 'header' | 'unresolved-variable' | 'encoded-binding' | 'schema-missing' | 'schema-unusable';
+export type IssueCode = 'not-well-formed' | 'envelope' | 'operation-mismatch' | 'xsd' | 'header' | 'unresolved-variable' | 'encoded-binding' | 'schema-missing' | 'schema-unusable' | 'not-validatable';
 
 export interface ValidationIssue {
   severity: Severity;
@@ -103,6 +103,8 @@ export interface OperationInfo {
   inputElement: { ns: string; local: string } | null;
   /** Elements the Body carries: 0 = an empty Body (input message without parts), null/absent = not known. */
   bodyParts?: number | null;
+  /** document/literal part given by type=: the Body content is that type (no element declares it). */
+  bare?: boolean;
 }
 
 export interface PayloadSlice { index: number; start: number; startEnd: number; end: number; startLine: number; local: string; ns: string }
@@ -126,10 +128,25 @@ export function checkSoap(xml: string, op: OperationInfo, headers: { key: string
     return fail(`Envelope is in ${root.ns ? `namespace ${root.ns}` : 'no namespace'}; a SOAP ${op.soapVersion} port needs ${want}`, root, { expected: want, found: root.ns || 'no namespace' });
   }
   const kids = (idx: number) => els.map((e, k) => (e.parent === idx ? k : -1)).filter((k) => k >= 0);
+  // Character data directly inside Envelope or Body (not in a child element, comment or PI) is not allowed.
+  const strayText = (idx: number) => {
+    const e = els[idx];
+    if (e.selfClose) return false;
+    let t = xml.slice(e.startEnd, xml.lastIndexOf('<', e.end - 1));
+    for (const k of kids(idx).reverse()) t = t.slice(0, els[k].start - e.startEnd) + t.slice(els[k].end - e.startEnd);
+    return /\S/.test(t.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>/g, ''));
+  };
+  if (strayText(0)) return fail('Envelope contains text; only the Header and Body elements may appear in it', root);
   const top = kids(0);
   let header = -1, body = -1;
   for (const k of top) {
     const e = els[k];
+    if (body >= 0 && !(e.ns === want && (e.local === 'Header' || e.local === 'Body'))) {
+      // SOAP 1.1 allows elements after Body (rarely understood); SOAP 1.2 does not.
+      if (op.soapVersion === '1.2') return fail(`Unexpected element ${e.name} after Body: SOAP 1.2 allows nothing after Body`, e, { token: e.name });
+      issues.push({ severity: 'warning', code: 'envelope', message: `Element ${e.name} after Body: SOAP 1.1 allows it, but most services ignore or reject it`, ...at(e), token: e.name });
+      continue;
+    }
     if (e.ns !== want || (e.local !== 'Header' && e.local !== 'Body')) return fail(`Unexpected element ${e.name} in Envelope: only Header and Body are allowed`, e, { token: e.name });
     if (e.local === 'Header') {
       if (header >= 0) return fail('Envelope has more than one Header', e);
@@ -141,7 +158,12 @@ export function checkSoap(xml: string, op: OperationInfo, headers: { key: string
     }
   }
   if (body < 0) return fail('Envelope has no Body', root);
+  if (strayText(body)) return fail('Body contains text outside its element', els[body]);
   const inBody = kids(body);
+  const notValidatable = (message: string) => { issues.push({ severity: 'info', code: 'not-validatable', message }); return { issues, fatal: true, els }; };
+  if (op.bodyParts != null && op.bodyParts > 1) {
+    return notValidatable(`This operation sends ${op.bodyParts} body parts (not WS-I compliant): the payload cannot be validated against the schema. The envelope was checked.`);
+  }
   if (op.bodyParts === 0) {
     if (inBody.length) return fail(`This operation takes an empty Body (its input message has no body parts), found ${els[inBody[0]].name}`, els[inBody[0]], { token: els[inBody[0]].name });
     return { issues, fatal: true, els };
@@ -156,6 +178,9 @@ export function checkSoap(xml: string, op: OperationInfo, headers: { key: string
   const p = els[inBody[0]];
   const payload: PayloadSlice = { index: inBody[0], start: p.start, startEnd: p.startEnd, end: p.end, startLine: p.line, local: p.local, ns: p.ns };
   const exp = op.inputElement;
+  if (op.bare && exp && (exp.ns !== p.ns || exp.local !== p.local)) {
+    return notValidatable(`This operation's body part is given by a type, not an element; this body is not in the <${exp.local}> form the schema check uses, so the payload was not validated.`);
+  }
   if (exp && (exp.ns !== p.ns || exp.local !== p.local)) {
     const found = p.ns ? qname(p.ns, p.local) : p.local;
     issues.push({

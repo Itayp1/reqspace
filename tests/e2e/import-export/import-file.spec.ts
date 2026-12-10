@@ -1288,6 +1288,14 @@ ${body}
         expect(body).toMatch(/<(ns\d):money currency="\?">\?<!-- xs:decimal --><\/\1:money>/);
       });
 
+      test('m2 a document part given by type= is stored as bare; two body parts give bodyParts 2', async () => {
+        const typed = await imported(docWsdl('<xs:schema targetNamespace="urn:t"><xs:simpleType name="Code"><xs:restriction base="xs:string"/></xs:simpleType></xs:schema>', '<wsdl:part name="code" xmlns:t="urn:t" type="t:Code"/>'));
+        expect(Object.values(typed.set.operations)[0]).toMatchObject({ bare: true, inputElement: { ns: '', local: 'code' } });
+        const two = await imported(docWsdl('<xs:schema targetNamespace="urn:t"><xs:element name="A" type="xs:int"/><xs:element name="B" type="xs:int"/></xs:schema>', '<wsdl:part name="a" xmlns:t="urn:t" element="t:A"/><wsdl:part name="b" xmlns:t="urn:t" element="t:B"/>'));
+        expect(Object.values(two.set.operations)[0]).toMatchObject({ bodyParts: 2 });
+        expect(Object.values(two.set.operations)[0]).not.toHaveProperty('bare');
+      });
+
       test('M3 XSD 1.1 constructs are named in an import warning', async () => {
         const cases: [string, string][] = [
           ['xs:assert', '<xs:element name="Req"><xs:complexType><xs:sequence><xs:element name="a" type="xs:int"/></xs:sequence><xs:assert test="a gt 0"/></xs:complexType></xs:element>'],

@@ -52,9 +52,14 @@ export async function runValidation(source: 'button' | 'menu' | 'shortcut' = 'bu
   } else {
     // Markers belong to the editor that is showing this tab.
     if (editorTab() === tabId || !editorTab()) applyMarkers(result.issues);
-    const encoded = result.issues.some((i) => i.code === 'encoded-binding' || i.code === 'schema-unusable');
+    const has = (code: string) => result.issues.some((i) => i.code === code);
+    const encoded = has('encoded-binding') || has('schema-unusable') || has('not-validatable');
     set(tabId, { running: false, status: encoded && !errors ? 'encoded' : 'ready', result, open: true, error: undefined });
-    if (encoded && !errors) toast('info', result.issues.some((i) => i.code === 'schema-unusable') ? `Envelope OK. The WSDL's schema cannot be compiled, so the payload of ${result.operation} was not checked` : `Envelope OK. ${result.operation} uses SOAP encoding, so the payload was not checked`);
+    if (encoded && !errors) {
+      toast('info', has('schema-unusable') ? `Envelope OK. The WSDL's schema cannot be compiled, so the payload of ${result.operation} was not checked`
+        : has('not-validatable') ? `Envelope OK. The payload of ${result.operation} cannot be validated against the schema`
+        : `Envelope OK. ${result.operation} uses SOAP encoding, so the payload was not checked`);
+    }
     else if (errors) toast('error', `Not valid against ${target}: ${plural(errors, 'error')}${warnings ? `, ${plural(warnings, 'warning')}` : ''}`);
     else toast('success', `Valid against ${target}${warnings ? ` (${plural(warnings, 'warning')})` : ''}`);
   }

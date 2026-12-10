@@ -92,7 +92,10 @@ export function ValidationPanel({ tabId, currentBody }: { tabId: string; current
     {t.status === 'encoded' && r.issues.some((i) => i.code === 'schema-unusable') && (
       <p className="px-3 py-2 text-[13px]">The schema of this WSDL cannot be used by the validator (see below), so the payload was not checked. The envelope, Body and operation element were checked.</p>
     )}
-    {t.status === 'encoded' && !r.issues.some((i) => i.code === 'schema-unusable') && (
+    {t.status === 'encoded' && r.issues.some((i) => i.code === 'not-validatable') && (
+      <p className="px-3 py-2 text-[13px]">The payload of this operation cannot be validated against the schema (see below). The envelope and Body were checked.</p>
+    )}
+    {t.status === 'encoded' && !r.issues.some((i) => i.code === 'schema-unusable' || i.code === 'not-validatable') && (
       <p className="px-3 py-2 text-[13px]">Operation <span className="font-mono">{r.operation}</span> uses SOAP encoding (<span className="font-mono">use="encoded"</span>), which has no XML Schema for the payload. The envelope, Body and operation element were checked.</p>
     )}
     {stale && (

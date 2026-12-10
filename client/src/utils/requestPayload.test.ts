@@ -205,6 +205,25 @@ describe('WSDL validate: pure helpers', () => {
     expect(buildXsdDocument(x, r.payload!)).toContain('xmlns:q="urn:x?a=1&amp;b=&#34;2&#x22;"');
   });
 
+  it('m2: text in Envelope/Body is an error; a SOAP 1.1 trailer after Body a warning (1.2: error); several parts or a bare typed part are not validatable', () => {
+    const t1 = checkSoap('<soap:Envelope xmlns:soap="' + S11 + '">junk<soap:Body><q:GetQuote xmlns:q="urn:quote"/></soap:Body></soap:Envelope>', op, []);
+    expect(t1.issues[0]).toMatchObject({ severity: 'error', code: 'envelope' });
+    expect(t1.issues[0].message).toContain('text');
+    const t2 = checkSoap(env('stray <q:GetQuote/>'), op, []);
+    expect(t2.issues[0]).toMatchObject({ severity: 'error', code: 'envelope' });
+    const trailer = (ns: string) => '<soap:Envelope xmlns:soap="' + ns + '"><soap:Body><q:GetQuote xmlns:q="urn:quote"/></soap:Body><x:T xmlns:x="urn:x"/></soap:Envelope>';
+    const w11 = checkSoap(trailer(S11), op, []);
+    expect(w11.fatal).toBe(false);
+    expect(w11.issues[0]).toMatchObject({ severity: 'warning', code: 'envelope' });
+    expect(checkSoap(trailer(S12), { ...op, soapVersion: '1.2' }, []).issues[0]).toMatchObject({ severity: 'error', code: 'envelope' });
+    const two = checkSoap(env('<q:A/><q:B/>'), { ...op, inputElement: { ns: 'urn:quote', local: 'A' }, bodyParts: 2 }, []);
+    expect(two.fatal).toBe(true);
+    expect(two.issues.map((i) => [i.severity, i.code])).toEqual([['info', 'not-validatable']]);
+    const bare = checkSoap(env('<q:x>1</q:x>'), { ...op, inputElement: { ns: '', local: 'order' }, bare: true }, []);
+    expect(bare.issues.map((i) => [i.severity, i.code])).toEqual([['info', 'not-validatable']]);
+    expect(bare.fatal).toBe(true);
+  });
+
   it('warns about a SOAPAction or Content-Type that does not fit the port', () => {
     const r = checkSoap(good, op, [{ key: 'SOAPAction', value: '"urn:quote#Other"' }, { key: 'Content-Type', value: 'application/json' }]);
     expect(r.fatal).toBe(false);
