@@ -440,7 +440,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-text truncate" title={collectionName}>Run “{collectionName}”</h2>
+            <h2 className="flex min-w-0 text-sm font-semibold text-text" title={collectionName}><span className="whitespace-pre">Run “</span><span dir="auto" className="min-w-0 truncate text-left">{collectionName}</span>”</h2>
             <p className="text-xs text-text-muted mt-0.5">{collectionRequests.length} requests in collection{excludedIds.size > 0 ? ` (${runnable.length} selected)` : ''}</p>
           </div>
           <button onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2.5 text-text-muted hover:text-text rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X size={16} aria-hidden="true" /></button>
@@ -649,7 +649,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                     }`}>
                       {row.method || 'GET'}
                     </span>
-                    <span className="text-text truncate font-medium">{row.name}</span>
+                    <span dir="auto" className="text-text truncate text-left font-medium">{row.name}</span>
                     <span className="text-text-muted truncate text-2xs hidden sm:inline">{row.url}</span>
                   </div>
 

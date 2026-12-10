@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '../fixtures';
 import { registerUser, openNewWorkspace, treeNode, activeWorkspaceId } from '../helpers';
-import { mockServer } from '../scene';
+import { mockServer, scene } from '../scene';
 import fs from 'fs';
 import path from 'path';
 
@@ -1084,4 +1084,22 @@ test.describe('Theme follows the system and the editor', () => {
     await expect.poll(isDarkEditor).toBe(!startsDark);
   });
 });
+});
+
+// UI-HEBREW-NAMES: a truncated Hebrew name was cut at its beginning; every name element takes its direction from the name.
+test('UI-HEBREW-NAMES: tab, tab list, search and breadcrumb cut a Hebrew name at its end', async ({ page }) => {
+  const name = 'בקשה לבדיקת חשבון הלקוח עם שם ארוך מאוד שלא נכנס בלשונית';
+  const { colId } = await scene(page);
+  expect((await page.request.post(`/api/collections/${colId}/requests`, { data: { name, method: 'GET', url: 'https://mock.test/x' } })).ok()).toBeTruthy();
+  await page.getByTestId(`node-${name}`).click();
+  const expectCut = async (el: Locator) => {
+    await expect(el).toHaveAttribute('dir', 'auto');
+    await expect(el).toHaveCSS('text-align', 'left');
+    await expect(el).toHaveCSS('direction', 'rtl');
+  };
+  await expectCut(page.getByTestId('open-tabs-strip').getByText(name, { exact: true }));
+  await expect(page.getByTestId('request-breadcrumb').locator('xpath=..').locator('[aria-current="page"]')).toHaveCSS('text-align', 'left');
+  await page.keyboard.press('Control+k');
+  await page.getByPlaceholder('Search collections, folders, requests, or URLs…').fill('חשבון');
+  await expectCut(page.getByRole('option').locator('[dir="auto"]').first());
 });

@@ -127,7 +127,7 @@ function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
               <label className="flex items-center gap-2.5 px-3 py-1.5 rounded-md cursor-pointer text-sm hover:bg-hover">
                 <input type="checkbox" className="accent-primary-strong shrink-0" checked={selected.has(t.tabId!)} onChange={(e) => toggle(t.tabId!, e.target.checked)} />
                 <span className={`text-2xs font-bold w-10 shrink-0 ${tabKindColor(t)}`}>{tabKindLabel(t)}</span>
-                <span className="flex-1 min-w-0 truncate">{t.name}</span>
+                <span dir="auto" className="flex-1 min-w-0 truncate text-left">{t.name}</span>
                 {t.isDirty && <Badge tone="warning">Unsaved</Badge>}
                 {t.tabId === activeTabId && <Badge>Current</Badge>}
                 <span className="text-2xs text-text-muted whitespace-nowrap">{ago(t.lastUsedAt)}</span>

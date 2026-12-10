@@ -381,7 +381,7 @@ export const RequestTabBar: React.FC = () => {
                       {tabKindLabel(tab)}
                     </span>
                   )}
-                  <span className="truncate flex-1 font-sans">{tab.name}</span>
+                  <span dir="auto" className="truncate flex-1 text-left font-sans">{tab.name}</span>
                   {tab.isConflicted && (
                     <AlertTriangle data-testid="conflict-indicator" aria-label="Conflicted with server version" className="w-3 h-3 text-warning shrink-0"><title>Conflicted with server version</title></AlertTriangle>
                   )}
@@ -550,7 +550,7 @@ function OpenTabsList({ limit, onClose, closeOne }: { limit: number; onClose: ()
             className={`flex items-center gap-2 px-2.5 py-1 cursor-pointer hover:bg-hover ${t.tabId === activeTabId ? 'font-semibold' : ''}`}
           >
             <span className={`text-2xs font-bold w-10 shrink-0 ${tabKindColor(t)}`}>{tabKindLabel(t)}</span>
-            <span className="flex-1 min-w-0 truncate">{t.name}</span>
+            <span dir="auto" className="flex-1 min-w-0 truncate text-left">{t.name}</span>
             {t.isDirty && <span className="shrink-0 inline-flex items-center rounded-md px-1.5 h-[18px] text-2xs font-medium bg-warning-subtle text-warning">Unsaved</span>}
             <button
               type="button"

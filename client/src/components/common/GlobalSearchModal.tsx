@@ -195,16 +195,16 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
               {item.type === 'request' && <FileJson className="text-text-muted w-5 h-5" aria-hidden="true" />}
               
               <div className="flex-1 overflow-hidden">
-                <div className="font-medium truncate text-text">
-                  {highlight(item.name, q)}
+                <div className="font-medium flex items-center min-w-0 text-text">
+                  <span dir="auto" className="min-w-0 truncate text-left">{highlight(item.name, q)}</span>
                   {item.type === 'request' && item.method && (
-                    <span className={`ml-2 text-xs font-semibold px-2 py-0.5 bg-surface border border-border rounded ${getMethodColor(item.method)}`} aria-label={item.method}>
+                    <span className={`shrink-0 ml-2 text-xs font-semibold px-2 py-0.5 bg-surface border border-border rounded ${getMethodColor(item.method)}`} aria-label={item.method}>
                       {item.method}
                     </span>
                   )}
                 </div>
                 {item.type !== 'collection' && pathOf(item) && (
-                  <div data-testid="search-result-path" className="text-xs text-text-muted truncate mt-0.5">{pathOf(item)}</div>
+                  <div data-testid="search-result-path" dir="auto" className="text-xs text-text-muted truncate text-left mt-0.5">{pathOf(item)}</div>
                 )}
                 {item.type === 'request' && item.url && (
                   <div className="text-xs text-text-muted truncate mt-0.5">{highlight(item.url, q)}</div>
