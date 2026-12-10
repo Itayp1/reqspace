@@ -1,6 +1,7 @@
 import type React from 'react';
 import { matchesShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
-import { runValidation } from '../../validation/run';
+import { runValidation, afterResponse } from '../../validation/run';
+import { useSampleStore } from '../../store/sampleStore';
 import { saveShortcutClaimed } from '../../hooks/useSaveShortcut';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useRequestStore } from '../../store/requestStore';
@@ -553,6 +554,9 @@ export function UrlBar() {
         testResults,
         visualizerData,
       } as any);
+      // A real response replaces a sample shown in this tab; its old check no longer applies.
+      useSampleStore.getState().close(tabId);
+      afterResponse(tabId, activeRequest, { status: res.status, headers: res.headers || {}, body: responseBody, isBase64, oversized: res.oversized });
 
       // Log to Console Drawer. Log the headers and URL that were actually
       // sent (`reqHeaders` / `finalUrl`), not a fresh re-derivation from

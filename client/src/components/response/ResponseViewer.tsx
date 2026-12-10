@@ -9,8 +9,24 @@ import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import type { CookieItem } from '../../store/cookieStore';
 import Editor from '../common/LazyEditor';
-import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info } from 'lucide-react';
+import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info, FileCheck2, Camera, X, FlaskConical } from 'lucide-react';
 import { CookieManagerModal } from '../common/CookieManagerModal';
+import { formatXml } from '../../validation/soap';
+import { useValidationStore, responseChipOf } from '../../validation/store';
+import { responseEditor } from '../../validation/editorBridge';
+import { runResponseValidation, autoValidates } from '../../validation/run';
+import { ValidationPanel } from '../request/ValidationPanel';
+import { useSampleStore, sampleAsResponse } from '../../store/sampleStore';
+import { SnapshotDialog } from './SnapshotDialog';
+import { useCanEdit } from '../collection/CollectionExplorer';
+import { DEFAULT_SHORTCUTS, matchesShortcut } from '../../utils/shortcuts';
+import type { ResponseData } from '../../store/requestStore';
+import type { ValidationIssue } from '../../validation/soap';
+
+const CHIP_TONE: Record<string, string> = {
+  success: 'bg-success-subtle text-success', danger: 'bg-danger-subtle text-danger', warning: 'bg-warning-subtle text-warning',
+  info: 'bg-info-subtle text-info', neutral: 'bg-hover text-text-muted',
+};
 
 type TabType = 'body' | 'cookies' | 'headers' | 'test_results' | 'visualizer';
 // No 'visualize' mode: it only ever printed "not implemented". The real
@@ -18,36 +34,30 @@ type TabType = 'body' | 'cookies' | 'headers' | 'test_results' | 'visualizer';
 type BodyMode = 'pretty' | 'raw' | 'preview';
 type FormatType = 'JSON' | 'XML' | 'HTML' | 'Text' | 'Auto';
 
-const formatXml = (xml: string) => {
-  let formatted = '';
-  let pad = 0;
-  const s = xml.replace(/(>)\s*(<)(\/*)/g, '$1\n$2$3');
-  s.split('\n').forEach(node => {
-    let indent = 0;
-    if (node.match(/^\s*<\//)) {
-      pad -= 2;
-    } else if (
-      node.match(/^\s*<[^\/]/) &&
-      !node.match(/\/>\s*$/) &&
-      !node.match(/<\/[^>]+>\s*$/) &&
-      !node.match(/^<\?/) &&
-      !node.match(/^<!/)
-    ) {
-      indent = 2;
-    }
-    formatted += ' '.repeat(Math.max(0, pad)) + node.trim() + '\n';
-    pad += indent;
-  });
-  return formatted.trim();
-};
 
 /** Over this a body is not rendered: it is downloaded as a file instead. */
 const AUTO_DOWNLOAD_BYTES = 5 * 1024 * 1024;
 // Outside the component, so switching tabs does not download the same response again.
 const autoDownloaded = new WeakSet<object>();
 
-export const ResponseViewer: React.FC = () => {
-  const { activeResponse, activeRequest, isLoading } = useRequestStore();
+/**
+ * The response pane. With `snapshot`, it shows a saved response read-only (no save, no sample);
+ * `schema` is then the WSDL link of the request the snapshot belongs to.
+ */
+export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: ResponseData; schema?: { id: string; operation: string } } }> = ({ snapshot }) => {
+  const store = useRequestStore();
+  const isLoading = snapshot ? false : store.isLoading;
+  const activeRequest = snapshot ? null : store.activeRequest;
+  const tabId = activeRequest?.tabId ?? '';
+  const sampleState = useSampleStore((s) => (tabId ? s.byTab[tabId] : undefined));
+  const sample = !snapshot ? sampleState?.sample : undefined;
+  const activeResponse: ResponseData | null = useMemo(() => (snapshot ? snapshot.response : sample ? sampleAsResponse(sample) : store.activeResponse), [snapshot, sample, store.activeResponse]);
+  const link: { id: string; operation: string } | undefined = snapshot ? snapshot.schema : (activeRequest?.settings as any)?.schema;
+  const vKey = snapshot ? `snap:${snapshot.id}` : sample ? `sample:${tabId}` : `resp:${tabId}`;
+  const validation = useValidationStore((s) => s.byTab[vKey]);
+  const canEdit = useCanEdit();
+  const [snapshotOpen, setSnapshotOpen] = useState(false);
+  const [editorMounted, setEditorMounted] = useState(0);
   const { cookies } = useCookieStore();
   const monacoTheme = useMonacoTheme();
   
@@ -232,6 +242,52 @@ export const ResponseViewer: React.FC = () => {
     return body;
   }, [body, bodyMode, isJson, isXml, jsonFilter, format, isLargeResponse]);
 
+  const canValidate = !!link && !!activeResponse && !oversized && !isLargeResponse;
+  const validate = (source: 'button' | 'shortcut' | 'silent' = 'button') => {
+    if (!canValidate || !activeResponse) return;
+    void runResponseValidation({ key: vKey, body: activeResponse.body, status: activeResponse.status, contentType, isBase64: activeResponse.isBase64, schema: link! },
+      source === 'silent' ? { silent: true } : { source });
+  };
+  const canSnapshot = !snapshot && canEdit && !!activeRequest?._id && !!activeResponse && !oversized && !isNotSavedToHistory && activeRequest?.tabType !== 'connection';
+
+  // A sample checks itself as soon as it is shown.
+  useEffect(() => {
+    if (sample && link) validate('silent');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sample]);
+
+  // Markers go on the response editor only when it shows the view the issue lines refer to.
+  useEffect(() => {
+    if (!editorMounted) return;
+    responseEditor.setTab(vKey);
+    const r = validation?.result;
+    if (r && !validation.running && activeTab === 'body' && bodyMode === (validation.view ?? 'raw')) responseEditor.apply(r.issues);
+    else responseEditor.clear();
+  }, [editorMounted, validation, bodyMode, displayBody, activeTab, vKey]);
+
+  const jump = (it: ValidationIssue) => {
+    if (it.where === 'Headers') { setActiveTab('headers'); return; }
+    if (!it.line) return;
+    setActiveTab('body');
+    const view = validation?.view ?? 'raw';
+    if (bodyMode !== view) setBodyMode(view);
+    setTimeout(() => responseEditor.reveal(it.line!, it.column ?? 1), 50);
+  };
+
+  // Alt+Shift+R validates the response, Alt+Shift+S saves it to the request (both rebindable).
+  useEffect(() => {
+    if (snapshot) return;
+    const onKey = (e: KeyboardEvent) => {
+      const sc = useSettingsStore.getState().settings.shortcuts;
+      if (canValidate && matchesShortcut(e, sc?.validateResponse || DEFAULT_SHORTCUTS.validateResponse)) { e.preventDefault(); validate('shortcut'); }
+      else if (canSnapshot && !snapshotOpen && matchesShortcut(e, sc?.saveSnapshot || DEFAULT_SHORTCUTS.saveSnapshot)) { e.preventDefault(); setSnapshotOpen(true); }
+    };
+    window.addEventListener('keydown', onKey, { capture: true });
+    return () => window.removeEventListener('keydown', onKey, { capture: true });
+  });
+  const chip = responseChipOf(validation);
+  const autoOn = autoValidates(activeRequest as any);
+
   if (isLoading) {
     return (
       <div role="status" className="flex-1 flex flex-col items-center justify-center gap-2 bg-background h-full text-text-muted">
@@ -251,6 +307,16 @@ export const ResponseViewer: React.FC = () => {
             <p className="text-text-muted text-xs">
               <kbd className="font-mono">{sendKeys}</kbd> sends from anywhere in the request
             </p>
+            {link && (
+              <div className="mt-4 flex flex-col items-center gap-1">
+                <button type="button" data-testid="response-sample-btn" disabled={sampleState?.loading}
+                  onClick={() => void useSampleStore.getState().show(tabId, link)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-dashed border-border text-sm hover:bg-hover disabled:opacity-50">
+                  <FlaskConical size={14} aria-hidden="true" />{sampleState?.loading ? 'Building sample…' : 'Show a sample response'}
+                </button>
+                <p className="text-text-muted text-xs">Built from the WSDL; nothing is sent</p>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -269,9 +335,33 @@ export const ResponseViewer: React.FC = () => {
           }))} />
 
         <div className="flex flex-wrap gap-x-3 gap-y-1 py-1 items-center text-xs min-w-0">
-          <span data-testid="response-status" className={`inline-flex items-center rounded-md px-2 h-6 font-semibold tabular-nums ${getStatusColor(status || 0)}`}>
-            {status} {statusText}
-          </span>
+          {sample ? (
+            <span data-testid="response-status" title="A sample built from the WSDL, not a real response" className="inline-flex items-center rounded-full px-2 h-6 font-semibold tabular-nums border border-dashed border-border text-text-muted">
+              Sample · {status}
+            </span>
+          ) : (
+            <span data-testid="response-status" className={`inline-flex items-center rounded-md px-2 h-6 font-semibold tabular-nums ${getStatusColor(status || 0)}`}>
+              {status} {statusText}
+            </span>
+          )}
+          {chip && (
+            <button type="button" data-testid="response-validation-chip" onClick={() => useValidationStore.getState().set(vKey, { open: true })}
+              className={`inline-flex items-center rounded-md px-2 h-6 font-medium ${CHIP_TONE[chip.tone]}`}>{chip.text}</button>
+          )}
+          {canValidate && (
+            <button type="button" data-testid="response-validate-btn" onClick={() => validate('button')} disabled={validation?.running}
+              title={`Validate the response against the WSDL (${formatShortcut(useSettingsStore.getState().settings.shortcuts?.validateResponse || DEFAULT_SHORTCUTS.validateResponse)})`}
+              className="inline-flex items-center gap-1 px-1.5 h-6 rounded text-text-muted hover:text-text hover:bg-hover disabled:opacity-50">
+              <FileCheck2 className="w-4 h-4" aria-hidden="true" /><span>Validate</span>
+            </button>
+          )}
+          {canSnapshot && (
+            <button type="button" data-testid="response-save-snapshot" onClick={() => setSnapshotOpen(true)} aria-label="Save response to request"
+              title={`Save to request (${formatShortcut(useSettingsStore.getState().settings.shortcuts?.saveSnapshot || DEFAULT_SHORTCUTS.saveSnapshot)})`}
+              className="flex items-center justify-center text-text-muted hover:text-text py-1 rounded pointer-coarse:min-w-8 pointer-coarse:min-h-8 max-sm:min-w-8 max-sm:min-h-8">
+              <Camera className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
           {activeResponse?.fromHistory && (
             <span data-testid="response-from-history" title="Saved response; send the request to refresh" className="px-1.5 py-0.5 rounded bg-surface border border-border text-2xs text-text-muted">
               From history
@@ -291,6 +381,23 @@ export const ResponseViewer: React.FC = () => {
           </button>}
         </div>
       </div>
+
+      {sample && (
+        <div role="note" data-testid="response-sample-banner" className="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-border bg-surface text-xs">
+          <FlaskConical size={14} className="text-text-muted" aria-hidden="true" />
+          <span className="min-w-0">Sample response. Built from {sample.element ?? 'the WSDL'} in {sample.schemaName}; nothing is sent.</span>
+          {sample.variants.length > 1 && (
+            <select data-testid="response-sample-variant" aria-label="Sample message" value={sampleState?.variant ?? 'output'}
+              onChange={(e) => void useSampleStore.getState().show(tabId, link!, e.target.value)}
+              className="bg-background border border-border rounded px-1.5 py-0.5">
+              {sample.variants.map((v) => <option key={v.value} value={v.value}>{v.label}</option>)}
+            </select>
+          )}
+          <button type="button" data-testid="response-sample-close" aria-label="Close the sample" title="Back to the last response"
+            onClick={() => { useSampleStore.getState().close(tabId); useValidationStore.getState().drop(`sample:${tabId}`); }}
+            className="ml-auto p-1 rounded hover:bg-hover"><X size={14} aria-hidden="true" /></button>
+        </div>
+      )}
 
       {activeTab === 'body' && !isLargeResponse && (
         <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border p-1.5 text-xs">
@@ -459,6 +566,7 @@ export const ResponseViewer: React.FC = () => {
                 language={bodyMode === 'raw' ? 'text' : language}
                 value={displayBody}
                 theme={monacoTheme}
+                onMount={(ed: any, monaco: any) => { responseEditor.register(ed, monaco); responseEditor.setTab(vKey); setEditorMounted((n) => n + 1); }}
                 options={{
                   readOnly: true,
                   minimap: { enabled: false },
@@ -643,6 +751,22 @@ export const ResponseViewer: React.FC = () => {
           </div>
         )}
       </div>
+
+      {link && (
+        <ValidationPanel tabId={vKey} kind="response" currentBody={activeResponse.isBase64 ? '' : activeResponse.body ?? ''}
+          onRerun={() => validate('button')} onJump={jump}
+          headerExtra={!snapshot && !sample && activeRequest ? (
+            <label className="inline-flex items-center gap-1 mr-2 text-xs text-text-muted" title="Validate every response of this request">
+              <input type="checkbox" data-testid="response-validate-auto" checked={autoOn}
+                onChange={(e) => store.updateActiveRequest({ settings: { ...(activeRequest.settings || {}), validateResponse: e.target.checked } } as any)} />
+              Auto
+            </label>
+          ) : undefined} />
+      )}
+
+      {snapshotOpen && activeRequest && activeResponse && (
+        <SnapshotDialog onClose={() => setSnapshotOpen(false)} request={activeRequest} response={activeResponse} sampleElement={sample ? sample.element : undefined} />
+      )}
 
       <CookieManagerModal
         isOpen={isCookieModalOpen}
