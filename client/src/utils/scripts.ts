@@ -34,6 +34,40 @@ function serializeVariables(collectionId?: string, iterationData?: Record<string
   return { environment: envVars, globals: globVars, collection: collVars, data: { ...(iterationData || {}) }, local: localVars };
 }
 
+/** The Postman request definition given to pm.sendRequest (a URL or {url, method, header, body}) as a transport request. */
+function scriptRequest(request: any) {
+  if (typeof request === 'string') return { method: 'GET', url: request, headers: {} };
+  const headers: Record<string, string> = {};
+  const given = request.header ?? request.headers ?? {};
+  const rows = typeof given === 'string'
+    ? given.split('\n').filter((l) => l.includes(':')).map((l) => ({ key: l.slice(0, l.indexOf(':')).trim(), value: l.slice(l.indexOf(':') + 1).trim() }))
+    : Array.isArray(given) ? given : Object.entries(given).map(([key, value]) => ({ key, value }));
+  for (const h of rows as any[]) if (h?.key && !h.disabled) headers[h.key] = String(h.value ?? '');
+  const contentType = (value: string) => {
+    if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) headers['Content-Type'] = value;
+  };
+  const on = (list: any[] | undefined) => (list || []).filter((i) => i?.key && !i.disabled);
+
+  const def = request.body;
+  let body: any = typeof def === 'string' ? def : undefined;
+  if (def?.mode === 'raw') {
+    body = typeof def.raw === 'string' ? def.raw : JSON.stringify(def.raw);
+    if (def.options?.raw?.language === 'json') contentType('application/json');
+  } else if (def?.mode === 'urlencoded') {
+    body = new URLSearchParams(on(def.urlencoded).map((i) => [i.key, String(i.value ?? '')])).toString();
+    contentType('application/x-www-form-urlencoded');
+  } else if (def?.mode === 'formdata') {
+    // A script has no files to attach: text rows only.
+    body = { _isFormData: true, items: on(def.formdata).filter((i) => i.type !== 'file').map((i) => ({ type: 'text', key: i.key, value: String(i.value ?? '') })) };
+  } else if (def?.mode === 'graphql') {
+    let variables = def.graphql?.variables;
+    if (typeof variables === 'string') try { variables = JSON.parse(variables); } catch { /* sent as text */ }
+    body = JSON.stringify({ query: def.graphql?.query, variables });
+    contentType('application/json');
+  }
+  return { method: request.method || 'GET', url: request.url, headers, body };
+}
+
 async function executeInSandbox(phase: 'pre-request' | 'test', script: string, options: {
   collectionId?: string;
   iterationData?: Record<string, any>;
@@ -136,9 +170,7 @@ async function executeInSandbox(phase: 'pre-request' | 'test', script: string, o
           worker.postMessage({ type: 'sendRequestResult', id, error: 'Request limit exceeded (10 max)' });
           return;
         }
-        const url = typeof request === 'string' ? request : request.url;
-        const method = request.method || 'GET';
-        sendRequest({ method, url, headers: request.header || {} })
+        sendRequest(scriptRequest(request))
           .then((res: any) => {
             worker.postMessage({ type: 'sendRequestResult', id, response: { ...res, code: res.status } });
           })

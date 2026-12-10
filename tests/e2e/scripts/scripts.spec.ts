@@ -640,3 +640,22 @@ test.describe('Pre-request and test scripts: variables, pm.request, pm.response'
     });
   });
 }
+
+test('[BUG-2] pm.sendRequest sends its body and header lists', async ({ page }) => {
+  const seen = await mockServer(page);
+  await scene(page, {
+    preRequestScript: [
+      "pm.sendRequest({ url: 'https://mock.test/raw', method: 'POST', header: [{ key: 'X-List', value: 'a' }, { key: 'X-Off', value: 'b', disabled: true }], body: { mode: 'raw', raw: '{\"a\":1}', options: { raw: { language: 'json' } } } }, function () {});",
+      "pm.sendRequest({ url: 'https://mock.test/form', method: 'POST', headers: { 'X-Obj': 'o' }, body: { mode: 'urlencoded', urlencoded: [{ key: 'k', value: 'v w' }, { key: 'off', value: '1', disabled: true }] } }, function () {});",
+    ].join('\n'),
+  });
+  await page.getByTestId('request-send-btn').click();
+  await expect.poll(() => seen.length).toBe(3);
+  const raw = seen.find((r) => r.url.endsWith('/raw'))!;
+  expect(raw.body).toBe('{"a":1}');
+  expect(raw.headers).toMatchObject({ 'x-list': 'a', 'content-type': 'application/json' });
+  expect(raw.headers).not.toHaveProperty('x-off');
+  const form = seen.find((r) => r.url.endsWith('/form'))!;
+  expect(form.body).toBe('k=v+w');
+  expect(form.headers).toMatchObject({ 'x-obj': 'o', 'content-type': 'application/x-www-form-urlencoded' });
+});
