@@ -294,6 +294,9 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                 <div>
                   <label htmlFor="sendCookies" className="text-sm font-medium block">Send cookies automatically</label>
                   <p className="text-xs text-text-muted">Attach matching cookies from the Cookie Jar to outgoing requests.</p>
+                  {isPureBrowser() && (
+                    <p data-testid="cookies-browser-warning" className="text-xs text-warning">A plain browser can't send jar cookies or read Set-Cookie. This needs the Desktop App or the browser extension.</p>
+                  )}
                 </div>
                 <input
                   type="checkbox" role="switch" className="ui-switch"
