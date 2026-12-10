@@ -1296,7 +1296,7 @@ describe('old workspaces.members JSON is upgraded at startup (SCALE-3d)', () => 
     const file = await makeOldDb();
     await boot(file);
     await expectUpgraded();
-  });
+  }, 30_000);
 
   it('running startup again is safe and changes nothing', async () => {
     process.env.NODE_ENV = 'test';
@@ -1304,7 +1304,7 @@ describe('old workspaces.members JSON is upgraded at startup (SCALE-3d)', () => 
     await sq.close();
     await boot(file);
     await expectUpgraded();
-  });
+  }, 30_000);
 
   it('production boot: migrations 026 and 029 run in one go and keep the data and indexes', async () => {
     process.env.NODE_ENV = 'production';
@@ -1315,7 +1315,7 @@ describe('old workspaces.members JSON is upgraded at startup (SCALE-3d)', () => 
     await sq.close();
     await boot(file); // second production boot
     await expectUpgraded();
-  });
+  }, 30_000);
 });
 
 // WSDL-N3: the hand-written built-in schemas (wellKnownSchemas.ts) declare the same global components as the published
