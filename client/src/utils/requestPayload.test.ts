@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { cleanSettings } from './requestPayload';
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
-import { classifyXmllintExit } from '../validation/xsdWorker';
+import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
 import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype } from '../validation/soap';
 
 describe('cleanSettings', () => {
@@ -287,6 +287,22 @@ describe('WSDL validate: pure helpers', () => {
     expect(classifyXmllintExit(1, "payload.xml:4: parser error : Opening and ending tag mismatch: a line 4 and b\n")).toEqual({ parseError: { line: 4, message: 'Opening and ending tag mismatch: a line 4 and b' } });
     expect(classifyXmllintExit(5, "root.xsd:1: element import: Schemas parser error : bad\nWXS schema root.xsd failed to compile\n")).toEqual({ schemaError: 'root.xsd:1: element import: Schemas parser error : bad' });
     expect(classifyXmllintExit(9, 'out of memory')).toEqual({ failure: 'out of memory' });
+  });
+
+  it('m11: a date/time value valid once trimmed is a whitespace warning; an MTOM xop:Include in binary content is a note', () => {
+    const out = parseLibxmlErrors([
+      "p.xml:2: element d: Schemas validity error : Element 'd': ' 2026-12-10 ' is not a valid value of the atomic type 'xs:date'.",
+      "p.xml:3: element t: Schemas validity error : Element 't': ' 2026-13-10 x' is not a valid value of the atomic type 'xs:date'.",
+      "p.xml:4: element f: Schemas validity error : Element 'f': Element content is not allowed, because the type definition is simple.",
+    ].map((rawMessage) => ({ rawMessage })), scanElements('<r>\n<d> 2026-12-10 </d>\n<t> 2026-13-10 x</t>\n<f><xop:Include xmlns:xop="http://www.w3.org/2004/08/xop/include" href="cid:1"/></f></r>'));
+    expect(out[0]).toMatchObject({ severity: 'warning', line: 2 });
+    expect(out[0].message).toContain('whitespace');
+    expect(out[1]).toMatchObject({ severity: 'error', line: 3 });
+    expect(out[2]).toMatchObject({ severity: 'info', line: 4 });
+    expect(out[2].message).toContain('xop:Include');
+    // a value with a newline in it continues the message on the next stderr lines
+    expect(splitXmllintErrors("p.xml:3: Schemas validity error : Element 't': '\n2026-12-10T10:00:00Z\n' is not a valid value of the atomic type 'xs:dateTime'.\np.xml fails to validate\n"))
+      .toEqual([{ rawMessage: "p.xml:3: Schemas validity error : Element 't': '\n2026-12-10T10:00:00Z\n' is not a valid value of the atomic type 'xs:dateTime'." }]);
   });
 
   it('reads line and column out of browser XML parser errors', () => {

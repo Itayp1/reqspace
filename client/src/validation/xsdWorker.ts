@@ -47,7 +47,7 @@ export async function runXsd(schema: { root: string; files: Record<string, strin
       done(() => {
         // xmllint exit codes: 0 valid, 3 and 4 = validation errors; anything else is a failure to run or to compile the schema.
         if (d.exitCode === 0) resolve({ valid: true, errors: [], stderr: d.stderr });
-        else if (d.exitCode === 3 || d.exitCode === 4) resolve({ valid: false, errors: lines(d.stderr), stderr: d.stderr });
+        else if (d.exitCode === 3 || d.exitCode === 4) resolve({ valid: false, errors: splitXmllintErrors(d.stderr), stderr: d.stderr });
         else {
           const c = classifyXmllintExit(d.exitCode, d.stderr);
           if ('failure' in c) reject(new ValidatorUnavailable('load', `The XML validator stopped (${c.failure})`));
@@ -65,5 +65,13 @@ export async function runXsd(schema: { root: string; files: Record<string, strin
   });
 }
 
-// "file.xml validates" / "file.xml fails to validate" are the last lines; the rest are one error per line.
-const lines = (stderr: string) => String(stderr).split('\n').filter((l) => l.trim() && !/ (validates|fails to validate)$/.test(l)).map((rawMessage) => ({ rawMessage }));
+// "file.xml validates" / "file.xml fails to validate" are the last lines; every error starts with "file:line: " and
+// continues on the next lines when the value it quotes has a newline in it.
+export function splitXmllintErrors(stderr: string): { rawMessage: string }[] {
+  const out: string[] = [];
+  for (const l of String(stderr).split('\n')) {
+    if (/ (validates|fails to validate)$/.test(l)) continue;
+    if (/^[^\s:]+:\d+: /.test(l) || !out.length) { if (l.trim()) out.push(l); } else out[out.length - 1] += '\n' + l;
+  }
+  return out.map((m) => ({ rawMessage: m.replace(/\s+$/, '') }));
+}

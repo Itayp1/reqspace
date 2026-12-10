@@ -225,6 +225,18 @@ export function buildXsdDocument(xml: string, payload: PayloadSlice, els: El[] =
 
 const FACET = /\[facet '([^']+)'\]/;
 
+// libxml does not collapse whitespace around these values (whiteSpace="collapse" says it must): ' 2026-12-10 ' fails.
+const TZ = '(Z|[+-]\\d\\d:\\d\\d)?';
+const DATE_LIKE: Record<string, RegExp> = {
+  date: new RegExp(`^-?\\d{4,}-\\d\\d-\\d\\d${TZ}$`),
+  dateTime: new RegExp(`^-?\\d{4,}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d+)?${TZ}$`),
+  time: new RegExp(`^\\d\\d:\\d\\d:\\d\\d(\\.\\d+)?${TZ}$`),
+  gYear: new RegExp(`^-?\\d{4,}${TZ}$`),
+  gYearMonth: new RegExp(`^-?\\d{4,}-\\d\\d${TZ}$`),
+  duration: /^-?P(?=\d|T)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$/,
+};
+const XOP_NS = 'http://www.w3.org/2004/08/xop/include';
+
 /** libxml schema messages ("file_0.xml:5: element x: Schemas validity error : Element '{ns}x': ...") into issues. */
 export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[]): ValidationIssue[] {
   const out: ValidationIssue[] = [];
@@ -241,7 +253,14 @@ export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[]):
       if ((r = /This element is not expected\.(?: Expected is(?: one of)? \( (.*?) \))?/.exec(rest))) { issue.found = elemQ; if (r[1]) issue.expected = r[1]; }
       else if ((r = /Missing child element\(s\)\. Expected is(?: one of)? \( (.*?) \)/.exec(rest))) { issue.expected = r[1]; }
       else if ((r = /The value '([^']*)' is not an element of the set (\{.*\})/.exec(rest))) { issue.found = r[1]; issue.expected = r[2]; }
-      else if ((r = /'([^']*)' is not a valid value of the (?:atomic|list|union) type '([^']+)'/.exec(rest))) { issue.found = r[1]; issue.expected = r[2]; }
+      else if ((r = /'([^']*)' is not a valid value of the (?:atomic|list|union) type '([^']+)'/.exec(rest))) {
+        issue.found = r[1]; issue.expected = r[2];
+        const re = DATE_LIKE[r[2].replace(/^[^:]*:/, '')];
+        if (re && r[1] !== r[1].trim() && re.test(r[1].trim())) {
+          issue.severity = 'warning';
+          issue.message = `'${r[1].trim()}' is a valid ${r[2]} but has whitespace around it: the XML Schema rules allow that, the validator (libxml) does not, and some services may not either`;
+        }
+      }
       else if ((r = /The attribute '([^']+)' is not allowed/.exec(rest))) { issue.found = `@${r[1]}`; }
       else if ((r = /The attribute '([^']+)' is required but missing/.exec(rest))) { issue.expected = `@${r[1]}`; }
       else if ((r = new RegExp(`${FACET.source} The value has a length of '(\\d+)'; this [\\w ]+? the allowed (?:maximum |minimum )?length of '(\\d+)'`).exec(rest))) {
@@ -260,7 +279,14 @@ export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[]):
     if (els && elemQ) {
       const local = elemQ.replace(/^\{[^}]*\}/, '');
       const idx = els.findIndex((x) => x.line === issue.line && x.local === local);
-      if (idx >= 0) { issue.column = els[idx].col; issue.path = pathOf(els, idx); issue.token = els[idx].name; }
+      if (idx >= 0) {
+        issue.column = els[idx].col; issue.path = pathOf(els, idx); issue.token = els[idx].name;
+        // MTOM/XOP: <xop:Include href="cid:..."/> stands for base64 content sent as an attachment.
+        if (/Element content is not allowed, because the type definition is simple/.test(issue.message) && els.some((c) => c.parent === idx && c.local === 'Include' && c.ns === XOP_NS)) {
+          issue.severity = 'info';
+          issue.message = 'xop:Include (MTOM) stands for binary content sent as an attachment; that content was not checked';
+        }
+      }
     }
     out.push(issue);
   }
