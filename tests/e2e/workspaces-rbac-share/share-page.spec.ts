@@ -532,6 +532,17 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await expect(view.getByTestId('shared-snapshot-response-body')).toContainText('12.5');
     await expect(view.getByRole('button', { name: /restore|send|save/i })).toHaveCount(0);
     for (const s of ['SNAP-S3CRET', 'SNAP-COOKIE']) await expect(page.locator('body')).not.toContainText(s);
+
+    // UX P3: a snapshot whose default name already starts with the status ("200 OK · 10:22") does not say 200 twice.
+    expect((await u.ctx.post(`/api/requests/${reqId}/snapshots`, { data: {
+      name: '200 OK · 10:22', request: { method: 'GET', url: 'https://api.example.test/q', headers: [] },
+      response: { status: 200, statusText: 'OK', headers: {}, body: '{}', responseTime: 3, size: 2 },
+    } })).status()).toBe(201);
+    await page.reload();
+    await row.getByTestId('shared-snapshot-toggle').click();
+    const dflt = row.getByTestId('shared-snapshot-node').filter({ hasText: '200 OK · 10:22' });
+    await expect(dflt).toBeVisible();
+    expect((await dflt.innerText()).match(/200/g)).toHaveLength(1);
   });
 
   test('[SHARE-edit-vars] a variable added while editing is asked for and kept; a link secret is never shown; a changed original shows the stale banner', async ({ browser }) => {

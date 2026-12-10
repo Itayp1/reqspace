@@ -178,6 +178,8 @@ export function EnvironmentTabEditor() {
           readOnly={isGlobal || !canWrite}
         />
         <div className="flex flex-wrap items-center gap-2 min-w-0">
+          {/* UX P3: a viewer's values look like inputs; say they are read-only. */}
+          {!canWrite && <span data-testid="env-view-only" title="Your role in this workspace is viewer" className="text-xs text-text-muted px-1.5 py-0.5 rounded border border-border">View only</span>}
           {/* The active environment is picked in the top bar only; a second select here duplicated it (UX-051). */}
           {!isGlobal && workspaces.length > 1 && (
             <div className="flex items-center gap-2 border-r border-border pr-3">
@@ -243,14 +245,14 @@ export function EnvironmentTabEditor() {
               return (
                 <tr key={i} className="border-b border-border hover:bg-surface group max-lg:grid max-lg:grid-cols-[2rem_minmax(0,1fr)_auto_auto] max-lg:py-1">
                   <td className="p-2 text-center max-lg:row-span-3">
-                    <input type="checkbox" className="accent-primary" aria-label={`Enable ${v.key || 'variable'}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} />
+                    <input type="checkbox" className="accent-primary" disabled={!canWrite} aria-label={`Enable ${v.key || 'variable'}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} />
                   </td>
                   <td className="p-0 border-l border-border relative max-lg:border-l-0 max-lg:col-start-2 max-lg:row-start-1">
-                    <VariableNameInput data-testid={`env-var-key-${i}`} value={v.key} onChange={val => handleUpdateVar(i, 'key', val)} getSuggestions={q => suggestVariableNames(q, localVars.filter((_, j) => j !== i).map(x => x.key), 'This environment', envId)} className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary" placeholder="New key" aria-label="Variable name" />
+                    <VariableNameInput data-testid={`env-var-key-${i}`} readOnly={!canWrite} value={v.key} onChange={val => handleUpdateVar(i, 'key', val)} getSuggestions={q => suggestVariableNames(q, localVars.filter((_, j) => j !== i).map(x => x.key), 'This environment', envId)} className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary" placeholder="New key" aria-label="Variable name" />
                   </td>
                   <td className="p-1 border-l border-border text-center max-lg:border-l-0 max-lg:col-start-3 max-lg:row-start-1 max-lg:self-center">
                     <button
-                      type="button" role="switch" aria-checked={v.isSecret}
+                      type="button" role="switch" aria-checked={v.isSecret} disabled={!canWrite}
                       aria-label={`Mask value of ${v.key || 'variable'}`}
                       onClick={() => {
                         handleUpdateVar(i, 'isSecret', !v.isSecret);
@@ -270,6 +272,7 @@ export function EnvironmentTabEditor() {
                       type={v.isSecret && !isRevealed ? 'password' : 'text'}
                       value={v.initialValue}
                       onChange={e => handleUpdateVar(i, 'initialValue', e.target.value)}
+                      readOnly={!canWrite}
                       className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
                       placeholder="Initial value"
                       aria-label="Initial value"
@@ -282,6 +285,7 @@ export function EnvironmentTabEditor() {
                       type={v.isSecret && !isRevealed ? 'password' : 'text'}
                       value={v.currentValue}
                       onChange={e => handleUpdateVar(i, 'currentValue', e.target.value)}
+                      readOnly={!canWrite}
                       className="w-full p-2 bg-transparent font-mono focus:bg-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
                       placeholder="(uses initial)"
                       aria-label="Current value"

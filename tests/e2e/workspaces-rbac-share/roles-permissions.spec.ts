@@ -110,6 +110,26 @@ test.describe('viewer UI after reload', () => {
     await expect(page.getByTestId('request-url-input')).toHaveAttribute('readonly', '');
   });
 
+  // UX P3: a viewer's environment values and checkboxes looked editable.
+  test('a viewer sees environment values read-only, checkboxes disabled, and a "View only" note', async ({ page }) => {
+    await registerUser(page, 'envview');
+    const wsList = await (await page.request.get('/api/workspaces')).json();
+    const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+    expect((await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Staging', variables: [{ key: 'baseUrl', value: 'https://s.test', enabled: true }] } })).ok()).toBeTruthy();
+    await page.route(/\/api\/workspaces$/, async (route) => {
+      const res = await route.fetch();
+      const list = await res.json();
+      await route.fulfill({ response: res, json: list.map((w: any) => ({ ...w, myRole: 'viewer' })) });
+    });
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-node-Staging').click();
+    await expect(page.getByTestId('env-view-only')).toHaveText('View only');
+    for (const id of ['env-var-key-0', 'env-var-initial-0', 'env-var-current-0']) await expect(page.getByTestId(id)).toHaveAttribute('readonly', '');
+    await expect(page.getByRole('checkbox', { name: 'Enable baseUrl' })).toBeDisabled();
+    await expect(page.getByRole('switch', { name: 'Mask value of baseUrl' })).toBeDisabled();
+  });
+
   // [UI-Q6] a viewer with no request open is not offered "Create a Request".
   test('[UI-Q6] viewer empty state hides the Create a Request button', async ({ page }) => {
     await registerUser(page, 'q6');

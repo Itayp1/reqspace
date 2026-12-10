@@ -230,6 +230,8 @@ test.describe('Smart Fork (collection fork + auto-sync)', () => {
     await page.reload();
     await expect(page.getByTestId(`node-${forkA}`)).toBeVisible();
     await expect(page.getByTestId(`fork-badge-${forkA}`)).toBeVisible();
+    // UX P3: an svg with aria-label needs role=img to be announced.
+    await expect(page.getByTestId(`fork-badge-${forkA}`)).toHaveAttribute('role', 'img');
 
     // Manual detach of fork B from its menu.
     await openNodeMenu(page, forkB);

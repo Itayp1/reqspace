@@ -7,7 +7,8 @@ export interface SharedSnapshotSummary {
   isSample: boolean; bodyTruncated: boolean; binary: boolean; responseTime: number; responseSize: number; createdAt: string;
 }
 
-const fmtDate = (iso: string) => { try { return new Date(iso).toLocaleString(); } catch { return iso; } };
+// Same format as the app's snapshot banner and WSDL tab: Dec 10, 2026, 10:25 AM.
+const fmtDate = (iso: string) => { try { return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return iso; } };
 
 /** One saved response, read-only: the request as it was sent (secrets left out by the server) and the response. */
 function SnapshotDetail({ s, rec }: { s: SharedSnapshotSummary; rec: any }) {
@@ -84,7 +85,7 @@ export function SharedSnapshots({ shortId, snapshots, headers }: { shortId: stri
             <li key={s.key}>
               <button type="button" data-testid="shared-snapshot-node" aria-expanded={openKey === s.key} title={s.description || undefined} onClick={() => show(s.key)}
                 className="flex items-center gap-2 w-full text-left px-2 py-1 rounded hover:bg-hover">
-                <span className="font-mono text-xs w-10 shrink-0">{s.isSample ? 'SMP' : s.status}</span>
+                <span className="font-mono text-xs w-10 shrink-0">{s.isSample ? 'SMP' : s.name.startsWith(String(s.status)) ? '' : s.status}</span>
                 <span className="truncate">{s.name}</span>
                 <span className="ml-auto text-xs text-text-muted shrink-0">{fmtDate(s.createdAt)}</span>
               </button>

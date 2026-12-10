@@ -943,7 +943,7 @@ const CollectionNodeImpl = ({
         )}
         {!isRenaming && isFork && (
           <span title="Fork: syncs automatically from its source" className="shrink-0 mx-1 inline-flex">
-            <GitFork size={12} className="text-text-muted" aria-label="Fork" data-testid={`fork-badge-${collection.name}`} />
+            <GitFork size={12} className="text-text-muted" role="img" aria-label="Fork" data-testid={`fork-badge-${collection.name}`} />
           </span>
         )}
         {!isRenaming && forkSyncError && (
