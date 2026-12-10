@@ -49,7 +49,7 @@ export interface ImportWarning { code: 'encoded-binding' | 'http-binding' | 'xsd
 export interface QName { ns: string; local: string }
 
 export interface OperationMeta {
-  soapVersion: '1.1' | '1.2'; style: 'document' | 'rpc'; use: 'literal' | 'encoded'; soapAction: string; inputElement: QName | null; bodyParts: number | null; bare?: boolean; root?: string;
+  soapVersion: '1.1' | '1.2'; style: 'document' | 'rpc'; use: 'literal' | 'encoded'; soapAction: string; inputElement: QName | null; bodyParts: number | null; bare?: boolean; root?: string; unvalidatable?: string;
   // format 2 (1.10.22): what the picker, the response check and the sample response need.
   service?: string; port?: string; name?: string; address?: string; oneWay?: boolean;
   /** null: one-way (no output message). */
@@ -981,10 +981,25 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   const alts: { name: string; replaces: string; root: string }[] = [];
   // Global elements the WSDL's own schemas declare: an rpc wrapper of that QName is validated against it (a second
   // declaration would stop the set from compiling).
-  const declared = new Set(fixups.flatMap((fx) => kids(fx.doc.documentElement, NS.xsd, 'element').map((e) => `{${attr(fx.doc.documentElement, 'targetNamespace')}}${attr(e, 'name')}`)));
+  const globals = (tag: string) => new Map<string, El>(fixups.flatMap((fx) => kids(fx.doc.documentElement, NS.xsd, tag).map((e) => [`{${attr(fx.doc.documentElement, 'targetNamespace')}}${attr(e, 'name')}`, e] as [string, El])));
+  const declared = globals('element'), globalTypes = globals('complexType');
+  /** The child element names of a declared element's (inline or named) complex type; null when it has none. */
+  const childNames = (e: El): string[] | null => {
+    let ct = kid(e, NS.xsd, 'complexType');
+    if (!ct && attr(e, 'type')) { const q = resolveQName(e, attr(e, 'type')); ct = globalTypes.get(`{${q.ns}}${q.local}`); }
+    const seq = ct && (kid(ct, NS.xsd, 'sequence') ?? kid(ct, NS.xsd, 'all'));
+    return !ct ? null : seq ? kids(seq, NS.xsd, 'element').map((c) => attr(c, 'name') || resolveQName(c, attr(c, 'ref')).local) : [];
+  };
   for (const r of rpcSchemas) {
     const key = `{${r.ns}}${r.local}`;
-    if (declared.has(key)) continue;
+    const d = declared.get(key);
+    if (d) {
+      const t = attr(d, 'type') ? resolveQName(d, attr(d, 'type')) : null;
+      const same = r.bare ? !!t && t.ns === r.bare.ns && t.local === r.bare.local
+        : JSON.stringify(childNames(d)) === JSON.stringify(r.parts.map((p) => p.elementQ?.local ?? p.name));
+      if (!same) operations[r.opKey].unvalidatable = `The schema declares the element ${key}, which this operation also uses as its body element, with another shape: the payload cannot be validated against the schema. The envelope was checked.`;
+      continue;
+    }
     const sig = JSON.stringify([r.bare ?? null, r.parts]);
     const prim = synthesized.get(key);
     if (prim && prim.sig === sig) continue;

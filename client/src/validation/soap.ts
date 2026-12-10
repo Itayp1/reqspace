@@ -106,6 +106,8 @@ export interface OperationInfo {
   bodyParts?: number | null;
   /** document/literal part given by type=: the Body content is that type (no element declares it). */
   bare?: boolean;
+  /** Set by the import when the payload cannot be validated (the reason). */
+  unvalidatable?: string;
 }
 
 export interface PayloadSlice { index: number; start: number; startEnd: number; end: number; startLine: number; local: string; ns: string }
@@ -196,6 +198,7 @@ export function checkSoap(xml: string, op: OperationInfo, headers: { key: string
   if (op.bare && exp && (exp.ns !== p.ns || exp.local !== p.local)) {
     return notValidatable(`This operation's body part is given by a type, not an element; this body is not in the <${exp.local}> form the schema check uses, so the payload was not validated.`);
   }
+  if (op.unvalidatable && exp && exp.ns === p.ns && exp.local === p.local) return notValidatable(op.unvalidatable);
   if (exp && (exp.ns !== p.ns || exp.local !== p.local)) {
     const found = p.ns ? qname(p.ns, p.local) : p.local;
     issues.push({

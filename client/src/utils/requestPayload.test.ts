@@ -293,6 +293,15 @@ describe('WSDL validate: pure helpers', () => {
     expect(bare.fatal).toBe(true);
   });
 
+  it('N8: an operation the import marked unvalidatable reports why (info), after the envelope and element checks', () => {
+    const why = 'The schema declares {urn:quote}GetQuote with another shape';
+    const r = checkSoap(good, { ...op, unvalidatable: why }, []);
+    expect(r.fatal).toBe(true);
+    expect(r.issues).toEqual([{ severity: 'info', code: 'not-validatable', message: why }]);
+    // another element is still the operation mismatch
+    expect(checkSoap(env('<q:Other/>'), { ...op, unvalidatable: why }, []).issues[0]).toMatchObject({ code: 'operation-mismatch' });
+  });
+
   it('warns about a SOAPAction or Content-Type that does not fit the port', () => {
     const r = checkSoap(good, op, [{ key: 'SOAPAction', value: '"urn:quote#Other"' }, { key: 'Content-Type', value: 'application/json' }]);
     expect(r.fatal).toBe(false);

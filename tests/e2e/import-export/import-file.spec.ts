@@ -1526,6 +1526,13 @@ ${body}
         expect(body).not.toContain('<file>');
         expect(await lint(set, '<s:Submit xmlns:s="urn:swa"><id>1</id></s:Submit>')).toEqual([]);
       });
+
+      test('N8 an rpc wrapper whose QName a schema declares with another shape is not validatable (no false error)', async () => {
+        const other = await imported(dwsdl({ style: 'rpc', bodyNs: 'urn:r', types: '<xs:schema targetNamespace="urn:r"><xs:element name="Submit" type="xs:string"/></xs:schema>', parts: '<wsdl:part name="n" type="xs:int"/>' }));
+        expect(Object.values(other.set.operations)[0]).toMatchObject({ unvalidatable: expect.stringMatching(/\{urn:r\}Submit.*another shape/) });
+        const same = await imported(dwsdl({ style: 'rpc', bodyNs: 'urn:r', types: '<xs:schema targetNamespace="urn:r"><xs:element name="Submit"><xs:complexType><xs:sequence><xs:element name="n" type="xs:int"/></xs:sequence></xs:complexType></xs:element></xs:schema>', parts: '<wsdl:part name="n" type="xs:int"/>' }));
+        expect(Object.values(same.set.operations)[0]).not.toHaveProperty('unvalidatable');
+      });
     });
   });
 
