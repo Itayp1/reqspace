@@ -1,8 +1,9 @@
 /// <reference types="vitest/config" />
-import { defineConfig, createLogger } from 'vite';
+import { defineConfig, createLogger, searchForWorkspaceRoot } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 // The dev proxy logs a full stack for every websocket a closing page leaves half-open; it is not actionable.
 const logger = createLogger();
@@ -32,6 +33,12 @@ const APP_VERSION = process.env.APP_VERSION || (() => {
   try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).version; } catch { return 'dev'; }
 })();
 
+// A git worktree links node_modules to the parent checkout. Vite follows the link, so assets a package loads by URL
+// (xmllint.wasm, fonts) get a path outside this folder and the dev server answers 403. Allow the real folder too;
+// in a normal install it is this folder's own node_modules, already inside the default.
+const CLIENT_ROOT = fileURLToPath(new URL('.', import.meta.url));
+const REAL_NODE_MODULES = (() => { try { return [realpathSync(CLIENT_ROOT + 'node_modules')]; } catch { return []; } })();
+
 export default defineConfig({
   // e2e runs pass their own cache dir (see playwright.config.ts); normal dev keeps node_modules/.vite.
   ...(process.env.VITE_CACHE_DIR ? { cacheDir: process.env.VITE_CACHE_DIR } : {}),
@@ -54,6 +61,7 @@ export default defineConfig({
   optimizeDeps: { include: ['monaco-editor', '@monaco-editor/react', 'chai', 'lodash', 'crypto-js', 'ajv', 'ajv-draft-04', 'uuid'] },
   server: {
     warmup: { clientFiles: ['./src/components/common/monacoEditorImpl.ts'] },
+    fs: { allow: [searchForWorkspaceRoot(CLIENT_ROOT), ...REAL_NODE_MODULES] },
     proxy: {
       '/api': {
         target: process.env.REQSPACE_PROXY_TARGET || 'http://localhost:3005',
