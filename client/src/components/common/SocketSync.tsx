@@ -5,6 +5,7 @@ import { useCollectionStore } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
+import { useSnapshotStore } from '../../store/snapshotStore';
 import api from '../../api/axios';
 
 export function SocketSync() {
@@ -52,6 +53,7 @@ export function SocketSync() {
       // On reconnect after sleep, fetch full tree to be safe
       useCollectionStore.getState().loadWorkspace(workspaceId);
       if (!connectedBefore) { connectedBefore = true; return; }
+      void useSnapshotStore.getState().load(workspaceId);
       // Reconnect: events were missed, so also refresh environments and open tabs.
       // A tab with unsaved edits is never touched.
       useEnvironmentStore.getState().fetchEnvironments(workspaceId);
@@ -94,7 +96,10 @@ export function SocketSync() {
     socket.on('folder:updated', (data) => useCollectionStore.getState().applyFolderUpserted(data));
     socket.on('folder:deleted', (id) => useCollectionStore.getState().applyFolderDeleted(id));
     socket.on('request:created', (data) => useCollectionStore.getState().applyRequestUpserted(data));
-    socket.on('request:deleted', (id) => useCollectionStore.getState().applyRequestDeleted(id));
+    socket.on('request:deleted', (id) => { useCollectionStore.getState().applyRequestDeleted(id); useSnapshotStore.getState().removeForRequest(id); });
+    socket.on('snapshot:created', (s) => useSnapshotStore.getState().upsert(s));
+    socket.on('snapshot:updated', (s) => useSnapshotStore.getState().upsert(s));
+    socket.on('snapshot:deleted', (p: { id: string }) => useSnapshotStore.getState().remove(p.id));
     // Comments are saved on their own (not an edit), so only the comment list of an open tab is replaced.
     socket.on('request:comments', (p: { requestId: string; comments: any[] }) => {
       const rs = useRequestStore.getState();

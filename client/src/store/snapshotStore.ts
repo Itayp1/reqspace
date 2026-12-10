@@ -1,0 +1,101 @@
+import { create } from 'zustand';
+import api from '../api/axios';
+import { useAuthStore } from './authStore';
+import { useCollectionStore } from './collectionStore';
+import { resolveAllVariables, resolveWithSource } from '../utils/variables';
+import { toRequestPayload } from '../utils/requestPayload';
+import type { ActiveRequest, ResponseData } from './requestStore';
+
+/** Snapshots ("Save to request"): a saved request + response under a request, listed in the tree. */
+export interface SnapshotSummary {
+  _id: string; id: string; requestId: string; collectionId: string;
+  name: string; description: string | null; status: number; statusText: string | null;
+  isSample: boolean; secretsIncluded: boolean; bodyTruncated: boolean; binary: boolean;
+  responseTime: number; responseSize: number;
+  createdBy: string; createdByName: string | null; createdAt: string; updatedAt: string;
+}
+
+export interface SnapshotRecord extends SnapshotSummary {
+  request: { method: string; url: string; resolvedUrl?: string; params?: any[]; headers?: any[]; auth?: any; body?: any };
+  response: { status: number; statusText: string | null; headers: Record<string, string | string[]>; body: string | null; responseTime: number; size: number; bodyTruncated: boolean; binary: boolean };
+}
+
+export const SNAPSHOT_MASK = '••••••';
+export const MAX_SNAPSHOT_BODY_BYTES = 512 * 1024;
+
+interface State {
+  workspaceId: string | null;
+  byId: Record<string, SnapshotSummary>;
+  load: (workspaceId: string) => Promise<void>;
+  upsert: (s: SnapshotSummary) => void;
+  remove: (id: string) => void;
+  removeForRequest: (requestId: string) => void;
+}
+
+export const useSnapshotStore = create<State>((set, get) => ({
+  workspaceId: null,
+  byId: {},
+  load: async (workspaceId) => {
+    set({ workspaceId, byId: get().workspaceId === workspaceId ? get().byId : {} });
+    try {
+      const res = await api.get(`/workspaces/${workspaceId}/snapshots`);
+      if (get().workspaceId !== workspaceId) return;
+      set({ byId: Object.fromEntries((res.data as SnapshotSummary[]).map((s) => [s._id, s])) });
+    } catch { /* the tree simply shows no snapshots */ }
+  },
+  upsert: (s) => set((st) => ({ byId: { ...st.byId, [s._id]: { ...st.byId[s._id], ...s } } })),
+  remove: (id) => set((st) => { const { [id]: _gone, ...rest } = st.byId; return { byId: rest }; }),
+  removeForRequest: (requestId) => set((st) => ({ byId: Object.fromEntries(Object.entries(st.byId).filter(([, s]) => s.requestId !== requestId)) })),
+}));
+
+/** Newest first. */
+export const snapshotsOf = (byId: Record<string, SnapshotSummary>, requestId: string) =>
+  Object.values(byId).filter((s) => s.requestId === requestId).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+
+// Reload whenever the active workspace changes.
+let lastWs: string | null = null;
+useAuthStore.subscribe((st) => {
+  const id = st.activeWorkspace?._id ?? null;
+  if (id === lastWs) return;
+  lastWs = id;
+  if (id) void useSnapshotStore.getState().load(id);
+  else useSnapshotStore.setState({ workspaceId: null, byId: {} });
+});
+
+/** `{{vars}}` resolved, except secret ones (they stay written as `{{name}}`). */
+export function resolveNonSecret(text: string, collectionId?: string): string {
+  const col = collectionId ? (useCollectionStore.getState().collections.find((c) => c._id === collectionId) as any) : null;
+  const colSecret = new Set<string>((col?.variables ?? []).filter((v: any) => v.type === 'secret' || v.isSecret).map((v: any) => v.key));
+  const kept: string[] = [];
+  const masked = (text || '').replace(/\{\{([^{}]+)\}\}/g, (m, name: string) => {
+    const n = name.trim();
+    if (colSecret.has(n) || resolveWithSource(n)[0]?.secret) { kept.push(m); return `\u0000${kept.length - 1}\u0000`; }
+    return m;
+  });
+  return resolveAllVariables(masked, collectionId).replace(/\u0000(\d+)\u0000/g, (_m, i) => kept[Number(i)]);
+}
+
+const byteLength = (s: string) => new Blob([s]).size;
+
+/** Cuts a body to the 512 KB a snapshot keeps (the server enforces it too). */
+function capBody(body: string): string {
+  if (byteLength(body) <= MAX_SNAPSHOT_BODY_BYTES) return body;
+  let lo = 0, hi = body.length;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (byteLength(body.slice(0, mid)) <= MAX_SNAPSHOT_BODY_BYTES) lo = mid; else hi = mid - 1; }
+  return body.slice(0, lo);
+}
+
+/** Saves the request as written and its response under the request. */
+export async function saveSnapshot(req: ActiveRequest, res: ResponseData, opts: { name: string; description?: string; includeSecrets: boolean; isSample?: boolean }): Promise<SnapshotRecord> {
+  const p: any = toRequestPayload(req as any);
+  const body = res.isBase64 ? '' : capBody(String(res.body ?? ''));
+  const headers: Record<string, string | string[]> = {};
+  for (const [k, v] of Object.entries(res.headers || {})) headers[k] = Array.isArray(v) ? v.map(String) : String(v);
+  const created = await api.post(`/requests/${req._id}/snapshots`, {
+    name: opts.name, ...(opts.description ? { description: opts.description } : {}), includeSecrets: opts.includeSecrets, isSample: !!opts.isSample,
+    request: { method: p.method, url: p.url, resolvedUrl: resolveNonSecret(p.url, req.collectionId), params: p.params, headers: p.headers, auth: p.auth, body: p.body },
+    response: { status: res.status, statusText: res.statusText || '', headers, body, isBase64: !!res.isBase64, responseTime: Math.max(0, res.responseTime || 0), size: Math.max(0, res.size || 0) },
+  });
+  useSnapshotStore.getState().upsert(created.data);
+  return created.data;
+}

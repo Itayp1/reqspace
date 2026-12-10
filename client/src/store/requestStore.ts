@@ -34,8 +34,10 @@ export interface RequestAuth {
 export interface ActiveRequest {
   _id?: string;
   tabId?: string; // unique tab identifier
-  tabType?: 'request' | 'environment' | 'connection';
+  tabType?: 'request' | 'environment' | 'connection' | 'snapshot';
   environmentId?: string; // If tabType is 'environment', holds the ID or 'global'
+  /** tabType 'snapshot': the saved response shown read-only. */
+  snapshotId?: string;
   collectionId?: string;
   /** Set on an unsaved duplicate: where the original lives, so the Save dialog can default there. */
   copyFromCollectionId?: string;
@@ -70,6 +72,8 @@ export interface RequestSettings {
   connection?: ConnectionSettings;
   /** Link to the imported WSDL (api_schemas row) and the operation inside it; set by the WSDL import. */
   schema?: { id: string; operation: string };
+  /** Validate the response against the WSDL after every send; unset = the global setting. */
+  validateResponse?: boolean;
 }
 
 export interface ConnectionSettings {
@@ -149,6 +153,8 @@ interface RequestStore {
   /** Opens an unsaved copy of a tab right after it; saving the copy asks where to put it. */
   duplicateTab: (tabId: string) => void;
   openEnvironmentTab: (envId: string, name: string) => void;
+  /** Opens a saved snapshot (request + response) read-only in its own tab. */
+  openSnapshotTab: (snapshotId: string, name: string, method: string) => void;
   closeEnvironmentTab: (envId: string) => void;
   closeAllToRight: (tabId: string) => void;
   closeAllToLeft: (tabId: string) => void;
@@ -514,6 +520,16 @@ export const useRequestStore = create<RequestStore>()(
           isDirty: false,
         };
         get().setActiveRequest(newReq);
+      },
+
+      openSnapshotTab: (snapshotId, name, method) => {
+        const existing = get().tabs.find(t => t.tabType === 'snapshot' && t.snapshotId === snapshotId);
+        if (existing) { get().selectTab(existing.tabId!); return; }
+        get().setActiveRequest({
+          tabId: Math.random().toString(36).substring(2, 9),
+          tabType: 'snapshot', snapshotId, name, method, url: '',
+          params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' }, isDirty: false,
+        });
       },
 
       closeAllToRight: (tabId) => {
