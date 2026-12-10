@@ -772,7 +772,16 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         // SOAP with Attachments puts soap:body (and soap:header) inside mime:multipartRelated/mime:part.
         const sbody = bin && (kid(bin, sns, 'body') ?? allDescendants(bin, sns, 'body')[0]);
         const { use, namespace, parts: partsAttr } = sbody ? bodyNs(sbody) : { use: 'literal', namespace: '', parts: '' };
-        const ptOp = pt && kids(pt, NS.wsdl, 'operation').find((o) => attr(o, 'name') === opName);
+        // Overloads share a name: match the portType operation by its input name (WSDL 1.1 §2.4.5 default: Op for
+        // one-way, OpRequest for request-response, OpResponse for solicit-response), else the n-th one of that name.
+        const sameName = pt ? kids(pt, NS.wsdl, 'operation').filter((o) => attr(o, 'name') === opName) : [];
+        const inputName = (o: El) => {
+          const k = kids(o, NS.wsdl).filter((c) => c.localName === 'input' || c.localName === 'output');
+          const i = k.find((c) => c.localName === 'input');
+          return i && (attr(i, 'name') || (k.length < 2 ? opName : k[0] === i ? `${opName}Request` : `${opName}Response`));
+        };
+        const ptOp = (bin && attr(bin, 'name') && sameName.find((o) => inputName(o) === attr(bin, 'name')))
+          || sameName[kids(binding, NS.wsdl, 'operation').filter((o) => attr(o, 'name') === opName).indexOf(bop)] || sameName[0];
         if (pt && !ptOp) note('missing-component', `Binding ${attr(binding, 'name')}: operation ${opName} is not in portType ${attr(pt, 'name')}, so its body is not known.`);
         if (ptOp && !kid(ptOp, NS.wsdl, 'input')) note('output-only', `Operation ${opName} has no input (it is output-only): its request was created with an empty Body.`);
         const inMsgEl = ptOp && kid(ptOp, NS.wsdl, 'input');

@@ -1416,6 +1416,37 @@ ${body}
         }
         await u.ctx.dispose();
       });
+
+      // ── re-review of 1.10.22 ──
+      test('N1 overloaded operations bind to their own portType operation (input @name, WSDL 1.1 §2.4.5 default names, then n-th)', async () => {
+        const ovl = (named: boolean) => `<?xml version="1.0"?>
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="${XSN}" xmlns:tns="urn:t" targetNamespace="urn:t">
+  <wsdl:types><xs:schema targetNamespace="urn:t"/></wsdl:types>
+  <wsdl:message name="InInt"><wsdl:part name="a" type="xs:int"/></wsdl:message>
+  <wsdl:message name="InStr"><wsdl:part name="s" type="xs:string"/><wsdl:part name="d" type="xs:date"/></wsdl:message>
+  <wsdl:message name="Out"><wsdl:part name="r" type="xs:int"/></wsdl:message>
+  <wsdl:portType name="PT">
+    <wsdl:operation name="Add"><wsdl:input${named ? ' name="AddInt"' : ''} message="tns:InInt"/></wsdl:operation>
+    <wsdl:operation name="Add"><wsdl:input message="tns:InStr"/><wsdl:output message="tns:Out"/></wsdl:operation>
+  </wsdl:portType>
+  <wsdl:binding name="B" type="tns:PT"><soap:binding style="rpc" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="Add"><soap:operation soapAction="s"/><wsdl:input${named ? ' name="AddRequest"' : ''}><soap:body use="literal" namespace="urn:r"/></wsdl:input></wsdl:operation>
+    <wsdl:operation name="Add"><soap:operation soapAction="i"/><wsdl:input${named ? ' name="AddInt"' : ''}><soap:body use="literal" namespace="urn:r"/></wsdl:input></wsdl:operation>
+  </wsdl:binding>
+  <wsdl:service name="S"><wsdl:port name="P" binding="tns:B"><soap:address location="http://h.test/s"/></wsdl:port></wsdl:service>
+</wsdl:definitions>`;
+        // named: the binding lists the string overload first (AddRequest = the default input name of a request-response op)
+        for (const [named, strKey, intKey] of [[true, 'S/P#Add', 'S/P#Add~2'], [false, 'S/P#Add~2', 'S/P#Add']] as const) {
+          const { reqs, set } = await imported(ovl(named));
+          const byKey = (k: string) => reqs.find((r: any) => r.settings?.schema?.operation === k);
+          expect(payloadOf(byKey(strKey).body.raw), `${named}`).toMatch(/<s>[\s\S]*<d>/);
+          expect(payloadOf(byKey(intKey).body.raw), `${named}`).toMatch(/<a>/);
+          const as = (k: string) => ({ root: set.operations[k].root ?? set.root, files: set.files });
+          expect(await lint(as(strKey), '<r:Add xmlns:r="urn:r"><s>x</s><d>2026-12-10</d></r:Add>'), `${named}`).toEqual([]);
+          expect(await lint(as(intKey), '<r:Add xmlns:r="urn:r"><a>1</a></r:Add>'), `${named}`).toEqual([]);
+          expect((await lint(as(intKey), '<r:Add xmlns:r="urn:r"><s>x</s><d>2026-12-10</d></r:Add>')).join(), `${named}`).toMatch(/not expected/);
+        }
+      });
     });
   });
 
