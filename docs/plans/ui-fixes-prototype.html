@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reqSpace: UI fixes prototype</title>
+<style>
+/* Tokens copied from client/src/index.css */
+:root{--primary:#ff6c37;--primary-strong:#c2410c;--bg:#fff;--surface:#f9f9f9;--border:#e6e6e6;--hover:#f0f0f0;--text:#212121;--muted:#636363;
+--get:#0a7d37;--post:#946200;--delete:#c8190f;--success:#15803d;--success-s:#dcfce7;--warning:#b45309;--warning-s:#fef3c7;--danger:#c8190f;--danger-s:#fee2e2;
+--shadow:0 8px 24px rgb(0 0 0/.12),0 2px 6px rgb(0 0 0/.08);
+--sans:"Inter Variable",Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;--mono:"JetBrains Mono Variable",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@font-face{font-family:"ReqSpace Hebrew";src:local("Arial Hebrew"),local("ArialHebrew"),local("Arial"),local("Segoe UI");unicode-range:U+0590-05FF,U+FB1D-FB4F;size-adjust:106%}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 var(--sans);color:var(--text);background:#ececec}
+header{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--border);padding:8px 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header h1{font-size:15px;margin:0 auto 0 0}
+nav{display:flex;gap:4px;flex-wrap:wrap;font-size:12px}
+nav a{color:var(--primary-strong);padding:2px 6px}
+main{max-width:1100px;margin:0 auto;padding:16px}
+body.narrow main{max-width:422px}
+section{margin-bottom:28px;scroll-margin-top:90px}
+h2{font-size:15px;margin:0 0 2px}
+.why{color:var(--muted);font-size:12px;margin:0 0 8px}
+.frame{container-type:inline-size;background:var(--bg);border:1px solid var(--border);border-radius:8px;overflow:hidden}
+body.narrow .frame{width:390px;max-width:100%}
+.label{font-size:11px;font-weight:600;text-transform:uppercase;color:var(--muted);margin:8px 0 4px}
+button,select,input{font:inherit;color:inherit}
+.btn{border:1px solid var(--border);background:var(--bg);border-radius:6px;padding:6px 12px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--hover)}
+.btn.pri{background:var(--primary-strong);border-color:var(--primary-strong);color:#fff;font-weight:500}
+.btn.danger{color:var(--danger);border-color:var(--danger)}
+.btn.sm{padding:3px 8px;font-size:12px}
+.btn:disabled{opacity:.5}
+.mono{font-family:var(--mono)}
+.m{font:700 11px var(--mono);flex:none}
+.GET{color:var(--get)}.POST{color:var(--post)}.DELETE{color:var(--delete)}
+.trunc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;text-align:left}
+.row{display:flex;align-items:center;gap:8px}
+.bar{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.muted{color:var(--muted)}.small{font-size:12px}
+.chip{border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600;white-space:nowrap}
+.chip.bad{background:var(--danger-s);color:var(--danger)}.chip.ok{background:var(--success-s);color:var(--success)}.chip.warn{background:var(--warning-s);color:var(--warning)}
+.dlg{max-width:400px;margin:16px auto;padding:24px;border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow);background:var(--bg)}
+.dlg h3{margin:0 0 12px;font-size:16px}
+.dlg p{color:var(--muted);margin:0 0 20px}
+.dlg p bdi{color:var(--text);font-weight:600}
+.actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.actions .left{margin-right:auto}
+@container (max-width:500px){.dlg{margin:12px;padding:16px}.actions{flex-direction:column-reverse}.actions .btn{min-height:44px;width:100%}.actions .left{margin:0}}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:640px){.two{grid-template-columns:1fr}}
+body.narrow .two{grid-template-columns:1fr}
+
+/* tabs */
+.tabs{display:flex;gap:4px;align-items:center;background:var(--surface);border-bottom:1px solid var(--border);padding:0 4px;height:38px}
+.strip{display:flex;gap:4px;overflow-x:auto;flex:1;min-width:0;height:100%;align-items:flex-end;padding:0 8px;scrollbar-width:none}
+.tab{display:flex;gap:8px;align-items:center;padding:6px 10px;border-top:2px solid transparent;border-radius:4px 4px 0 0;max-width:180px;flex:none;font-size:12px;color:var(--muted);scroll-margin-inline:32px;cursor:pointer}
+.tab.on{background:var(--bg);border-top-color:var(--primary);color:var(--text);font-weight:500}
+
+/* history */
+.hist{max-width:300px;background:var(--surface)}
+@container (max-width:500px){.hist{max-width:none}}
+.h{padding:8px 12px;border-bottom:1px solid var(--border)}
+.h .l2{font:11px var(--mono);color:var(--muted)}
+
+/* response */
+.neterr{padding:24px 16px;max-width:640px;margin:0 auto}
+.neterr h3{margin:0 0 4px;font-size:16px}
+.neterr .url{font:12px var(--mono);overflow-wrap:anywhere;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:6px 8px;margin:8px 0}
+.neterr p{margin:8px 0;overflow-wrap:anywhere}
+.code{font:13px/1.6 var(--mono);padding:10px 14px;margin:0;overflow:auto;white-space:pre;min-height:120px;max-height:260px}
+.filter{display:flex;align-items:center;gap:4px;border:1px solid var(--border);border-radius:6px;padding:2px 6px;margin-left:auto;width:340px}
+.filter:focus-within{border-color:var(--primary)}
+.filter input{border:0;outline:0;background:none;flex:1;min-width:0;font:12px var(--mono)}
+@container (max-width:560px){.filter{width:100%;margin:0;min-height:36px}}
+.pop{margin:0 10px 8px;border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow);padding:10px 12px;font-size:12px}
+.pop code,.ex{font-family:var(--mono)}
+.ex{display:block;border:0;background:none;padding:3px 0;cursor:pointer;color:var(--primary-strong);text-align:left;font-size:12px;overflow-wrap:anywhere}
+.err{color:var(--danger)}
+
+.sidefilter{max-width:260px;display:flex;gap:4px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--border)}
+.sidefilter .box{display:flex;flex:1;min-width:0;align-items:center;gap:4px;background:var(--border);border-radius:4px;padding:0 8px}
+.sidefilter input{flex:1;min-width:0;width:0;border:0;background:none;outline:0;padding:6px 0;font-size:12px}
+.sidefilter select{width:4.5rem;border:0;background:none;font-size:12px}
+
+.editor{font-size:13px;line-height:1.7;padding:10px 14px;margin:0;white-space:pre-wrap}
+.envbar{padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
+.envbar .tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.envbar .sep{border-left:1px solid var(--border);height:24px}
+@container (max-width:560px){.envbar .sep{display:none}}
+
+/* runner */
+.run{max-width:672px;margin:16px auto;border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);background:var(--bg)}
+@container (max-width:500px){.run{margin:8px}}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);text-align:center;background:var(--surface);padding:8px;font-size:12px;border-bottom:1px solid var(--border)}
+.stats b{display:block;font-size:16px}
+.rr{display:flex;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border);font-size:12px;align-items:center}
+.foot{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px;align-items:center;position:relative}
+.foot .cli{margin-right:auto;border:0;background:none;color:var(--primary-strong);cursor:pointer;font-size:12px;padding:4px 0;text-decoration:underline}
+.menu{position:absolute;bottom:52px;right:80px;width:260px;background:var(--bg);border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow);padding:4px 0;z-index:5}
+.menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 12px;cursor:pointer}
+.menu button:hover{background:var(--hover)}
+.menu small{display:block;color:var(--muted)}
+@container (max-width:500px){.menu{left:12px;right:12px;width:auto}}
+.clipanel{border-top:1px solid var(--border);padding:12px;font-size:13px}
+.cmd{display:flex;gap:8px;align-items:flex-start;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:8px;font:12px var(--mono);overflow-wrap:anywhere}
+.cmd span{flex:1;min-width:0}
+table{width:100%;border-collapse:collapse;font-size:12px}
+td,th{border-bottom:1px solid var(--border);padding:6px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+td+td,th+th{white-space:nowrap;overflow-wrap:normal;width:1%}
+[hidden]{display:none!important}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#212121;color:#fff;border-radius:6px;padding:8px 14px;font-size:13px;z-index:30}
+</style>
+</head>
+<body>
+<header>
+  <h1>reqSpace UI fixes</h1>
+  <button class="btn sm" id="w">390px width</button>
+  <nav>
+    <a href="#s1">1 Names</a><a href="#s2">2 Delete</a><a href="#s3">3 Network error</a><a href="#s4">4 History</a><a href="#s5">5 Filter</a>
+    <a href="#s6">6 Empty pane</a><a href="#s7">7 Save and close</a><a href="#s8">8 Active tab</a><a href="#s9">9 Hebrew editor</a><a href="#s10">10 Env toolbar</a>
+    <a href="#f1">XPath</a><a href="#f2">Reports</a><a href="#f3">CLI</a>
+  </nav>
+</header>
+<main>
+
+<section id="s1">
+  <h2>1. Hebrew names are cut at the end, not the start</h2>
+  <p class="why">The truncating element gets <code>dir="auto"</code> and stays left aligned.</p>
+  <div class="two">
+    <div><div class="label">Today</div><div class="frame">
+      <div class="tabs"><div class="tab on"><span class="m POST">POST</span><span class="trunc">יצירת לקוח חדש עם כתובת ופרטי קשר מלאים</span>×</div></div>
+      <div class="h row"><span class="m POST">POST</span><span class="trunc" style="max-width:200px">יצירת לקוח חדש עם כתובת ופרטי קשר מלאים</span></div>
+    </div></div>
+    <div><div class="label">Fixed</div><div class="frame">
+      <div class="tabs"><div class="tab on"><span class="m POST">POST</span><span class="trunc" dir="auto">יצירת לקוח חדש עם כתובת ופרטי קשר מלאים</span>×</div></div>
+      <div class="h row"><span class="m POST">POST</span><span class="trunc" dir="auto" style="max-width:200px">יצירת לקוח חדש עם כתובת ופרטי קשר מלאים</span></div>
+    </div></div>
+  </div>
+</section>
+
+<section id="s2">
+  <h2>2. Names with brackets and digits stay in order in dialogs</h2>
+  <p class="why">The name is isolated with <code>&lt;bdi&gt;</code>. The sentence does not change.</p>
+  <div class="frame"><div class="dlg">
+    <h3>Delete Collection</h3>
+    <p>Delete "<bdi>שירות הזמנות ומשלוחים של החברה (גרסה 2) חדשה</bdi>"? All folders and requests inside will be permanently removed.</p>
+    <div class="actions"><button class="btn">Cancel</button><button class="btn pri" style="background:var(--danger);border-color:var(--danger)">Delete</button></div>
+  </div></div>
+</section>
+
+<section id="s3">
+  <h2>3. A network error is a readable panel, not a cut code line</h2>
+  <p class="why">Same text as today, wrapped. No Pretty/Raw toolbar, no "0 ms · 0 B", no Save response.</p>
+  <div class="frame">
+    <div class="bar"><b>Body</b><span class="muted">Console has details</span><span class="chip bad" style="margin-left:auto">Network Error</span></div>
+    <div class="neterr">
+      <h3>Could not reach the server</h3>
+      <div class="url" dir="ltr">https://no-such-host.invalid/x</div>
+      <p><b>The request never left the browser.</b></p>
+      <p>SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in the request Settings (or Global Settings) to skip certificate validation - the web browser itself cannot honor it, so send the request with the Desktop App or Browser Extension.</p>
+      <p>Other likely causes: the server blocks cross-origin (CORS) requests, a wrong URL or DNS failure, no network, or an ad blocker. Install the browser extension to send requests to servers that block CORS.</p>
+      <div class="row" style="flex-wrap:wrap;margin-top:16px"><button class="btn pri" data-toast="Sending…">Try again</button><button class="btn" data-toast="Error details copied">Copy details</button></div>
+    </div>
+  </div>
+</section>
+
+<section id="s4">
+  <h2>4. History shows the request name</h2>
+  <p class="why">Name first when the request has one; unsaved requests look as today. Search also matches the name.</p>
+  <div class="frame"><div class="hist">
+    <div class="h"><div class="row"><span class="m DELETE">DELETE</span><span class="trunc" dir="auto">מחיקת לקוח</span></div><div class="l2 trunc">/v1/customers/1</div><div class="row small muted"><span class="chip bad">ERR</span><span class="trunc mono">no-such-host.invalid</span><span style="margin-left:auto;white-space:nowrap">just now</span></div></div>
+    <div class="h"><div class="row"><span class="m GET">GET</span><span class="trunc">Not found</span></div><div class="l2 trunc">/api/nope</div><div class="row small muted"><span class="chip warn">401</span><span class="trunc mono">localhost:4310</span><span style="margin-left:auto;white-space:nowrap">2 min ago</span></div></div>
+    <div class="h"><div class="row"><span class="m GET">GET</span><span class="trunc mono small">/api/health</span></div><div class="row small muted"><span class="chip ok">200</span><span class="trunc mono">localhost:4310</span><span style="margin-left:auto;white-space:nowrap">1 h ago</span></div></div>
+  </div></div>
+</section>
+
+<section id="s5">
+  <h2>5. The clear button stays inside the filter box</h2>
+  <p class="why">The input may shrink (<code>min-width:0</code>). Type in it.</p>
+  <div class="frame"><div class="sidefilter"><div class="box">⌕<input value="zzzz" aria-label="Filter requests" id="sf"><button class="btn sm" style="border:0;background:none" aria-label="Clear filter" onclick="sf.value=''">×</button></div><select aria-label="Sort collections"><option>Manual</option><option>Last updated</option></select><button class="btn sm" aria-label="New collection">+</button></div></div>
+</section>
+
+<section id="s6">
+  <h2>6. Before the first Send the response pane is a slim bar</h2>
+  <p class="why">Desktop only. The editor gets the space; Send restores the stored height. At 390px the Response tab keeps today's centred empty state.</p>
+  <div class="frame">
+    <div class="bar"><span class="m GET">GET</span><span class="mono small trunc" style="flex:1">https://api.example.com/v1/customers</span><button class="btn pri sm" id="send6">▷ Send</button></div>
+    <div style="height:200px;padding:12px" class="muted" id="ed6">Params table (request editor keeps the height)</div>
+    <div class="bar" id="empty6" style="border-top:1px solid var(--border);border-bottom:0;background:var(--surface)"><b class="small">Response</b><span class="small muted">Hit Send to get a response · <kbd class="mono">⌘↵</kbd></span><span style="margin-left:auto" class="row"><button class="btn sm">Saved responses (2)</button><button class="btn sm" style="border-style:dashed">Show a sample response</button></span></div>
+    <div id="full6" hidden style="border-top:1px solid var(--border)"><div class="bar"><b class="small">Body</b><span class="chip ok" style="margin-left:auto">200 OK</span></div><pre class="code">{ "status": "ok" }</pre></div>
+  </div>
+</section>
+
+<section id="s7">
+  <h2>7. Closing an unsaved tab offers to save</h2>
+  <p class="why">Enter runs "Save and close"; Esc cancels. Viewers do not get the save button.</p>
+  <div class="frame"><div class="dlg" style="max-width:460px">
+    <h3>Unsaved Changes</h3>
+    <p>"<bdi>מחיקת לקוח</bdi>" has changes that are not saved.</p>
+    <div class="actions"><button class="btn danger left">Close without saving</button><button class="btn">Cancel</button><button class="btn pri" data-toast="Saved and closed">Save and close</button></div>
+  </div></div>
+</section>
+
+<section id="s8">
+  <h2>8. The active tab is always fully visible</h2>
+  <p class="why">Re-scroll after the arrows appear, with a 32px margin so the fade never covers it. Click any tab.</p>
+  <div class="frame"><div class="tabs"><button class="btn sm">‹</button><div class="strip" id="strip"></div><button class="btn sm">›</button><button class="btn sm">+</button></div></div>
+</section>
+
+<section id="s9">
+  <h2>9. Hebrew in the editors uses a readable font</h2>
+  <p class="why">A Hebrew-only font face goes first in the editor font stack; Latin stays JetBrains Mono.</p>
+  <div class="two">
+    <div><div class="label">Today</div><div class="frame"><pre class="editor" style="font-family:var(--mono),'Courier New'">{
+  "name": "<bdi style="font-family:'Courier New',monospace">ישראל ישראלי</bdi>",
+  "city": "<bdi style="font-family:'Courier New',monospace">תל אביב</bdi>"
+}</pre></div></div>
+    <div><div class="label">Fixed</div><div class="frame"><pre class="editor" style="font-family:'ReqSpace Hebrew',var(--mono)">{
+  "name": "<bdi>ישראל ישראלי</bdi>",
+  "city": "<bdi>תל אביב</bdi>"
+}</pre></div></div>
+  </div>
+</section>
+
+<section id="s10">
+  <h2>10. The environment toolbar starts with Save</h2>
+  <p class="why">Order: Save, Persist all, Export, then Copy to workspace. Same controls, new order.</p>
+  <div class="frame"><div class="envbar">
+    <b style="font-size:18px" dir="auto">סביבת ייצור</b>
+    <div class="tools"><button class="btn pri">Save</button><button class="btn">⇤ Persist all</button><button class="btn">↓ Export</button><span class="sep"></span><span class="row"><select class="btn" aria-label="Copy environment to workspace"><option>Copy to workspace…</option></select><button class="btn" disabled>Copy</button></span></div>
+  </div></div>
+</section>
+
+<section id="f1">
+  <h2>New: XPath filter for XML and SOAP responses</h2>
+  <p class="why">Same slot as "Filter JSON...". Live: this demo runs the browser's own XPath engine.</p>
+  <div class="frame">
+    <div class="bar">
+      <button class="btn sm">Pretty</button><span class="small muted">Raw · Preview · Auto</span>
+      <span class="chip ok" id="count" hidden></span>
+      <div class="filter">⌕<input id="xp" placeholder="Filter XML (XPath)..." aria-label="Filter XML by XPath" spellcheck="false"><button class="btn sm" id="xclear" aria-label="Clear filter" style="border:0" hidden>×</button><button class="btn sm" id="xhelp" aria-label="XPath help" aria-expanded="false">?</button></div>
+    </div>
+    <div class="pop" id="help" hidden>
+      <b>Examples</b>
+      <button class="ex">//m:Price</button><button class="ex">//m:Item[m:Price&gt;10]/m:Name</button><button class="ex">count(//m:Item)</button><button class="ex">//*[local-name()='Name']</button>
+      <b>Namespaces in this response</b><div id="nsl"></div>
+    </div>
+    <div class="small" id="hint" style="padding:4px 12px" hidden></div>
+    <pre class="code" id="out"></pre>
+  </div>
+</section>
+
+<section id="f2">
+  <h2>New: runner report export (HTML, JUnit XML, JSON)</h2>
+  <p class="why">"Export results" becomes a menu. Click it, then pick HTML report to preview what the file contains.</p>
+  <div class="frame"><div class="run">
+    <div class="bar"><div><b>Run “<bdi>ניהול לקוחות</bdi>”</b><div class="small muted">3 requests in collection</div></div></div>
+    <div class="stats"><div>Total<b>3 / 3</b></div><div class="muted">Passed<b style="color:var(--success)">2</b></div><div class="muted">Failed<b style="color:var(--danger)">1</b></div><div>Total Time<b>184 ms</b></div></div>
+    <div class="rr"><span class="m GET">GET</span><span class="trunc" dir="auto" style="flex:1">קבלת רשימת לקוחות</span><span class="GET">200</span>✓</div>
+    <div class="rr"><span class="m POST">POST</span><span class="trunc" style="flex:1">Create charge</span><span class="GET">201</span>✓</div>
+    <div class="rr"><span class="m DELETE">DELETE</span><span class="trunc" dir="auto" style="flex:1">מחיקת לקוח</span><span class="DELETE">401</span>✕</div>
+    <div class="foot">
+      <button class="cli" id="cli" aria-expanded="false">Run in CI from the command line</button>
+      <button class="btn sm">Clear results</button><button class="btn sm" id="exp" aria-haspopup="menu" aria-expanded="false">Export results ▾</button><button class="btn sm">Close</button>
+      <div class="menu" id="menu" role="menu" hidden>
+        <button role="menuitem" id="html">HTML report<small>A page to read or send to someone (.html)</small></button>
+        <button role="menuitem" data-toast="Downloaded collection-run-junit.xml">JUnit XML<small>For CI tools such as Jenkins or GitHub Actions (.xml)</small></button>
+        <button role="menuitem" data-toast="Downloaded collection-run-results.json">JSON<small>Raw results (.json)</small></button>
+      </div>
+    </div>
+    <div class="clipanel" id="f3" hidden>
+      <b>Run this collection without the browser</b>
+      <p class="small muted" style="margin:4px 0 8px">1. Export the collection. 2. Export the environment. 3. Run the command.</p>
+      <div class="row" style="flex-wrap:wrap;margin-bottom:8px"><button class="btn sm" data-toast="Collection exported">Export collection</button><button class="btn sm" data-toast="Environment exported">Export environment</button></div>
+      <div class="cmd"><span>reqspace run collection.json -e environment.json --reporter junit --out results.xml</span><button class="btn sm" data-toast="Command copied">Copy</button></div>
+      <p class="small" style="margin:8px 0 0">The exit code is 0 when every request passes and 1 when any fails. <a href="https://reqspace-docs.aidigitalservices.org" style="color:var(--primary-strong)">Command-line runner docs</a></p>
+      <p class="small muted" style="margin:4px 0 0"><i>Prototype note: the command is a placeholder until the runner is built.</i></p>
+    </div>
+  </div>
+  <div class="run" id="report" hidden>
+    <div class="bar"><div><b>Run report: <bdi>ניהול לקוחות</bdi></b><div class="small muted">11 Dec 2026, 10:42 · 1 iteration · 184 ms</div></div><span class="chip bad" style="margin-left:auto">1 failed</span><span class="chip ok">2 passed</span></div>
+    <table><tr><th>Request</th><th>Status</th><th>Time</th><th>Result</th></tr>
+    <tr><td><bdi>מחיקת לקוח</bdi><div class="muted mono">DELETE {{baseUrl}}/customers/1</div><div class="err">✕ Status is 204: expected 401 to equal 204</div></td><td>401</td><td>41 ms</td><td class="err">Failed</td></tr>
+    <tr><td><bdi>קבלת רשימת לקוחות</bdi><div class="muted mono">GET {{baseUrl}}/customers</div><div>✓ Status is 200</div></td><td>200</td><td>63 ms</td><td>Passed</td></tr>
+    <tr><td>Create charge<div class="muted mono">POST {{baseUrl}}/charges</div></td><td>201</td><td>80 ms</td><td>Passed</td></tr></table>
+  </div></div>
+</section>
+</main>
+<div id="toast" hidden></div>
+<script>
+const $ = (id) => document.getElementById(id);
+$('w').onclick = () => { const n = document.body.classList.toggle('narrow'); $('w').textContent = n ? 'Desktop width' : '390px width'; };
+let t;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-toast]'); if (!b) return;
+  $('toast').textContent = b.dataset.toast; $('toast').hidden = false; clearTimeout(t); t = setTimeout(() => $('toast').hidden = true, 1800);
+});
+$('send6').onclick = () => { $('empty6').hidden = true; $('full6').hidden = false; $('ed6').style.height = '80px'; };
+
+const names = ['Not found', 'מחיקת לקוח', 'Create charge', 'קבלת רשימת לקוחות', 'Health', 'סביבת ייצור', 'Search orders', 'Last opened request'];
+names.forEach((n) => {
+  const d = document.createElement('div'); d.className = 'tab'; d.innerHTML = '<span class="m GET">GET</span><span class="trunc" dir="auto"></span>×';
+  d.children[1].textContent = n; d.onclick = () => pick(d); $('strip').append(d);
+});
+function pick(d) { [...$('strip').children].forEach((x) => x.classList.toggle('on', x === d)); const s = $('strip');
+  const l = d.offsetLeft - s.offsetLeft, r = l + d.offsetWidth; if (r + 32 > s.scrollLeft + s.clientWidth) s.scrollLeft = r + 32 - s.clientWidth; else if (l - 32 < s.scrollLeft) s.scrollLeft = l - 32; }
+pick($('strip').lastChild);
+
+const XML = `<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body>
+    <m:GetItemsResponse xmlns:m="http://example.com/shop">
+      <m:Item><m:Name>Keyboard</m:Name><m:Price>34</m:Price></m:Item>
+      <m:Item><m:Name>Cable</m:Name><m:Price>8</m:Price></m:Item>
+    </m:GetItemsResponse>
+  </soap:Body>
+</soap:Envelope>`;
+const doc = new DOMParser().parseFromString(XML, 'application/xml');
+// Prefixes from every xmlns in the document; a default namespace is reachable as ns, ns2, ...
+const ns = {}; let def = 0;
+for (const el of doc.getElementsByTagName('*')) for (const a of el.attributes) {
+  if (a.prefix === 'xmlns') ns[a.localName] ??= a.value;
+  else if (a.name === 'xmlns' && a.value && !Object.values(ns).includes(a.value)) ns[++def === 1 ? 'ns' : 'ns' + def] = a.value;
+}
+for (const [p, u] of Object.entries(ns)) { const d = document.createElement('div'); d.innerHTML = '<code></code> '; d.firstChild.textContent = p; d.append(u); $('nsl').append(d); }
+function run() {
+  const q = $('xp').value.trim(); $('xclear').hidden = !q; $('count').hidden = true; $('hint').hidden = true;
+  if (!q) { $('out').textContent = XML; return; }
+  try {
+    const r = doc.evaluate(q, doc, (p) => ns[p] || null, XPathResult.ANY_TYPE, null);
+    if (r.resultType === XPathResult.NUMBER_TYPE) $('out').textContent = r.numberValue;
+    else if (r.resultType === XPathResult.STRING_TYPE) $('out').textContent = r.stringValue;
+    else if (r.resultType === XPathResult.BOOLEAN_TYPE) $('out').textContent = r.booleanValue;
+    else {
+      const m = []; for (let n; (n = r.iterateNext());) m.push(n.nodeType === 1 ? new XMLSerializer().serializeToString(n) : n.nodeValue);
+      $('out').textContent = m.length ? m.join('\n') : `<!-- No match for XPath "${q}" -->`;
+      $('count').hidden = false; $('count').textContent = m.length === 1 ? '1 match' : m.length + ' matches';
+      if (!m.length) { $('hint').hidden = false; $('hint').textContent = "This response uses namespaces. Use a prefix from the ? list, or //*[local-name()='Name']."; $('hint').className = 'small muted'; }
+    }
+  } catch (e) { $('out').textContent = XML; $('hint').hidden = false; $('hint').className = 'small err'; $('hint').textContent = 'Invalid XPath. Check brackets, quotes and namespace prefixes.'; }
+}
+$('xp').oninput = run;
+$('xclear').onclick = () => { $('xp').value = ''; run(); };
+const toggle = (btn, el) => { el.hidden = !el.hidden; btn.setAttribute('aria-expanded', !el.hidden); };
+$('xhelp').onclick = () => toggle($('xhelp'), $('help'));
+document.querySelectorAll('.ex').forEach((b) => b.onclick = () => { $('xp').value = b.textContent; $('help').hidden = true; run(); });
+run();
+$('exp').onclick = () => toggle($('exp'), $('menu'));
+$('cli').onclick = () => toggle($('cli'), $('f3'));
+$('html').onclick = () => { $('menu').hidden = true; $('report').hidden = false; };
+</script>
+</body>
+</html>
