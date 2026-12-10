@@ -4,12 +4,12 @@ import zlib from 'zlib';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { promisify } from 'util';
-import { Model, ModelStatic, Op, Transaction, fn, col } from 'sequelize';
+import { Model, ModelStatic, Op, Transaction, fn, col, literal } from 'sequelize';
 import { v4 as uuidv4 } from 'uuid';
 import {
   SqlUser, SqlWorkspace, SqlWorkspaceMember, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlGlobalEnvironment,
   SqlLocalVariable, SqlUserProfileVariable, SqlSharedLink, SqlCollectionFork, SqlForkItemHash, SqlHistory, SqlAccessToken,
-  SqlFileBlob, SqlFileBlobData, SqlFileRef,
+  SqlFileBlob, SqlFileBlobData, SqlFileRef, SqlRequestSnapshot,
 } from '../db/sql-models';
 import { FileRepository, sha256Of, bodyHashes } from '../repositories/FileRepository';
 import { getSequelize } from '../db/sequelize';
@@ -31,19 +31,19 @@ const KDF = { N: 1 << 15, r: 8, p: 1, maxmem: 128 * 1024 * 1024 };
 /** Insert order: parents before children. Deleting runs in reverse. */
 const TABLES: Array<[string, ModelStatic<Model>]> = [
   ['users', SqlUser], ['workspaces', SqlWorkspace], ['collections', SqlCollection], ['folders', SqlFolder],
-  ['requests', SqlRequest], ['environments', SqlEnvironment], ['globalEnvironments', SqlGlobalEnvironment],
+  ['requests', SqlRequest], ['requestSnapshots', SqlRequestSnapshot], ['environments', SqlEnvironment], ['globalEnvironments', SqlGlobalEnvironment],
   ['localVariables', SqlLocalVariable], ['userProfileVariables', SqlUserProfileVariable], ['sharedLinks', SqlSharedLink],
   ['collectionForks', SqlCollectionFork], ['forkItemHashes', SqlForkItemHash], ['history', SqlHistory],
 ];
 
 /** Columns that hold a user id, per table, so a merge can point them at an existing account. */
 const USER_REFS: Record<string, string[]> = {
-  workspaces: ['ownerId'], collections: ['createdBy'], requests: ['createdBy', 'updatedBy'], environments: ['createdBy', 'updatedBy'], globalEnvironments: ['updatedBy'],
+  workspaces: ['ownerId'], collections: ['createdBy'], requests: ['createdBy', 'updatedBy'], requestSnapshots: ['createdBy'], environments: ['createdBy', 'updatedBy'], globalEnvironments: ['updatedBy'],
   localVariables: ['userId'], userProfileVariables: ['userId'], sharedLinks: ['createdBy'], collectionForks: ['forkedByUserId'], history: ['userId'],
 };
 
 export interface SystemDump {
-  meta: { createdAt: string; counts: Record<string, number>; includesHistory: boolean };
+  meta: { createdAt: string; counts: Record<string, number>; includesHistory: boolean; includesSnapshots?: boolean };
   tables: Record<string, any[]>;
   config?: any;
   /** Attached files, `data` as base64. */
@@ -185,12 +185,13 @@ export async function assertExportable(): Promise<void> {
 }
 
 export async function* exportRecords(opts: { includeHistory: boolean }): AsyncGenerator<TransferRecord> {
-  yield { meta: { createdAt: new Date().toISOString(), includesHistory: opts.includeHistory } };
+  yield { meta: { createdAt: new Date().toISOString(), includesHistory: opts.includeHistory, includesSnapshots: true } };
   const config = await SystemConfigRepository.getConfig();
   if (config) yield { config };
   for (const [name, model] of TABLES) {
     if (name === 'history' && !opts.includeHistory) continue;
-    for await (const rows of pages(model)) {
+    // A saved response holds up to 512 KB of body: smaller pages.
+    for await (const rows of pages(model, name === 'requestSnapshots' ? 20 : PAGE)) {
       // The backup format keeps each workspace's members array; it is built from workspace_members.
       const members = name === 'workspaces' ? await readWorkspaceMembers(rows.map(w => w.id)) : null;
       for (const row of rows) {
@@ -213,7 +214,7 @@ export async function* exportRecords(opts: { includeHistory: boolean }): AsyncGe
 
 /** The whole backup as one object (tests; a real export streams `exportRecords`). */
 export async function buildDump(opts: { includeHistory: boolean }): Promise<SystemDump> {
-  const dump: SystemDump = { meta: { createdAt: '', counts: {}, includesHistory: opts.includeHistory }, tables: Object.fromEntries(TABLES.map(([n]) => [n, [] as any[]])), blobs: [] };
+  const dump: SystemDump = { meta: { createdAt: '', counts: {}, includesHistory: opts.includeHistory, includesSnapshots: true }, tables: Object.fromEntries(TABLES.map(([n]) => [n, [] as any[]])), blobs: [] };
   for await (const rec of exportRecords(opts)) {
     if ('t' in rec) dump.tables[rec.t].push(rec.r);
     else if ('blob' in rec) dump.blobs!.push(rec.blob);
@@ -346,6 +347,23 @@ async function importBlob(blob: any, t: Transaction): Promise<void> {
   await SqlFileBlobData.create({ blobId: id, data }, { transaction: t });
 }
 
+/**
+ * Replacing from a file without saved responses: the ones whose request was restored stay (their file references
+ * were cleared with the rest, so they are written again), the others go.
+ */
+async function keepSnapshots(t: Transaction): Promise<void> {
+  await SqlRequestSnapshot.destroy({ where: { requestId: { [Op.notIn]: literal('(SELECT id FROM requests)') } }, transaction: t });
+  for (let after = ''; ;) {
+    const rows = await SqlRequestSnapshot.findAll({ attributes: ['id', 'workspaceId', 'request'], where: { id: { [Op.gt]: after } }, order: [['id', 'ASC']], limit: 20, raw: true, transaction: t }) as any[];
+    if (!rows.length) return;
+    after = rows[rows.length - 1].id;
+    for (const r of rows) {
+      const body = parseJson(r.request)?.body;
+      if (bodyHashes(body).length) await FileRepository.setRefs(r.workspaceId, 'snapshot', r.id, body, t);
+    }
+  }
+}
+
 export async function applyImport(source: TransferSource, opts: { mode: 'merge' | 'replace'; applyConfig: boolean; onConflict?: OnConflict }): Promise<ImportResult> {
   if (opts.mode === 'merge' && !opts.onConflict) {
     const c = await previewImport(source, 'merge');
@@ -360,6 +378,7 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
   const models = new Map(TABLES);
   const restartedUsers: string[] = [];
   let config: any;
+  let hasSnapshots = false; // files written before saved responses travelled do not say so
   const sq = getSequelize();
   try {
    // One transaction around the whole read: a damaged or changed file (GCM tag) is only known at its end.
@@ -370,7 +389,7 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
 
     if (opts.mode === 'replace') {
       for (const model of [SqlFileRef, SqlFileBlobData, SqlFileBlob]) await model.destroy({ where: {}, transaction: t });
-      for (const [, model] of [...TABLES].reverse()) await model.destroy({ where: {}, transaction: t });
+      for (const [name, model] of [...TABLES].reverse()) if (name !== 'requestSnapshots') await model.destroy({ where: {}, transaction: t });
       await SqlWorkspaceMember.destroy({ where: {}, transaction: t });
       // tokens are not in the dump: a restore must not leave tokens minted after the backup alive
       await SqlAccessToken.destroy({ where: {}, transaction: t });
@@ -379,7 +398,11 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
     for await (const b of batches(source)) {
       if ('config' in b) { config = b.config; continue; }
       if ('blob' in b) { await importBlob(b.blob, t); continue; }
-      if (!('name' in b)) continue;
+      if (!('name' in b)) {
+        hasSnapshots = !!b.meta.includesSnapshots;
+        if (opts.mode === 'replace' && hasSnapshots) await SqlRequestSnapshot.destroy({ where: {}, transaction: t });
+        continue;
+      }
       const { name } = b;
       const model = models.get(name)!;
       let rows = b.rows;
@@ -435,8 +458,8 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
       }
       if (name === 'folders') rows = foldersParentsFirst(rows);
       // keep: a request that is already here keeps its own body, so its file references stay as they are.
-      const here = keep && name === 'requests'
-        ? new Set((await SqlRequest.findAll({ attributes: ['id'], where: { id: rows.map(r => r.id) }, raw: true, transaction: t }) as any[]).map(r => r.id))
+      const here = keep && (name === 'requests' || name === 'requestSnapshots')
+        ? new Set((await (model as any).findAll({ attributes: ['id'], where: { id: rows.map(r => r.id) }, raw: true, transaction: t }) as any[]).map(r => r.id))
         : new Set<string>();
 
       let n = 0;
@@ -467,7 +490,14 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
           if (workspaceId && !here.has(r.id) && (overwrite || bodyHashes(body).length)) await FileRepository.setRefs(workspaceId, 'request', r.id, body, t);
         }
       }
+      if (name === 'requestSnapshots') {
+        for (const r of rows) {
+          const body = parseJson(r.request)?.body;
+          if (!here.has(r.id) && (overwrite || bodyHashes(body).length)) await FileRepository.setRefs(r.workspaceId, 'snapshot', r.id, body, t);
+        }
+      }
     }
+    if (opts.mode === 'replace' && !hasSnapshots) await keepSnapshots(t);
    });
   } catch (err) {
     if (err instanceof TransferError) throw err;

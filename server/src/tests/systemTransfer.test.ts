@@ -13,7 +13,7 @@ jest.mock('../db/sequelize', () => {
 jest.mock('../db/connect', () => ({ connectDb: jest.fn() }));
 
 import {
-  initSqlModels, SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlAccessToken, SqlWorkspaceMember,
+  initSqlModels, SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlAccessToken, SqlWorkspaceMember, SqlRequestSnapshot,
 } from '../db/sql-models';
 import {
   buildDump, decryptDump, previewImport, applyImport, TransferError, SystemDump, exportRecords, encryptRecords, openBackup,
@@ -26,6 +26,7 @@ import os from 'os';
 import path from 'path';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { open } from '../utils/cryptoBox';
+import { SnapshotRepository } from '../repositories/SnapshotRepository';
 
 const ids = { admin: uuidv4(), bob: uuidv4(), ws: uuidv4(), col: uuidv4(), parent: uuidv4(), child: uuidv4(), req: uuidv4(), env: uuidv4() };
 
@@ -234,5 +235,33 @@ describe('system transfer', () => {
     await applyImport(source, { mode: 'replace', applyConfig: false });
     expect(await SqlUser.count()).toBe(users);
     expect(await SqlFolder.count()).toBe(folders);
+  });
+
+  it('[BACKUP-SNAPSHOTS] saved responses and their files survive a restore; an older file leaves them in place', async () => {
+    const data = Buffer.from('snapshot file bytes'), sha256 = sha256Of(data);
+    await FileRepository.put(ids.ws, sha256, data, 'application/x-test', ids.bob);
+    const snap = await SnapshotRepository.create({ requestId: ids.req, collectionId: ids.col, workspaceId: ids.ws, createdBy: ids.bob }, {
+      name: 'Saved', includeSecrets: true,
+      request: { method: 'POST', url: 'http://a', auth: { type: 'bearer', bearer: { token: 'SNAP-TOKEN' } }, body: { mode: 'binary', binary: { filename: 's.bin', sha256 } } },
+      response: { status: 201, statusText: 'Created', headers: {}, body: 'saved body', responseTime: 5, size: 10 },
+    });
+    const file = await streamed('pw-12345');
+    await SqlRequestSnapshot.destroy({ where: {} });
+    await FileRepository.deleteByWorkspace(ids.ws);
+    await applyImport(await openBackup(onDisk(file), 'pw-12345'), { mode: 'replace', applyConfig: false });
+    const back = await SnapshotRepository.findById(snap.id);
+    expect(back?.response.body).toBe('saved body');
+    expect(back?.request.auth.bearer.token).toBe('SNAP-TOKEN');
+    expect([...await FileRepository.refHashes('snapshot', snap.id)]).toEqual([sha256]);
+    expect((await FileRepository.get(ids.ws, sha256))?.data.equals(data)).toBe(true);
+
+    // A file written before saved responses travelled: the ones whose request is restored stay, with their files; orphans go.
+    const old = await buildDump({ includeHistory: false });
+    delete (old.tables as any).requestSnapshots;
+    delete (old.meta as any).includesSnapshots;
+    await SqlRequestSnapshot.create({ ...(await SqlRequestSnapshot.findByPk(snap.id))!.get({ plain: true }), id: uuidv4(), requestId: uuidv4() });
+    await applyImport(old, { mode: 'replace', applyConfig: false });
+    expect((await SqlRequestSnapshot.findAll()).map(r => r.id)).toEqual([snap.id]);
+    expect([...await FileRepository.refHashes('snapshot', snap.id)]).toEqual([sha256]);
   });
 });
