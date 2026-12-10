@@ -1,6 +1,9 @@
-import { test, expect, registerApi } from '../fixtures';
-import { apiAsAdmin, expectWorkspaceListed } from '../helpers';
+import { test, expect, registerApi, expandAdminSections, API_URL } from '../fixtures';
+import { apiAsAdmin, expectWorkspaceListed, loginAdminUi } from '../helpers';
 import { startMockIdp, enableCustomProvider, disableCustomProvider, type MockIdp } from '../mock-idp';
+import { request as pwRequest } from '@playwright/test';
+
+test.describe("oauth-custom-signin", () => {
 
 /**
  * End-to-end sign-in through the "custom" OAuth2/OIDC provider, against a mock identity provider
@@ -72,7 +75,7 @@ test('first SSO login gets a personal workspace, kept after re-login', async ({ 
 
 /**
  * After an SSO sign-in the workspace list was never fetched (password login reloads the page to
- * get it), so Workspace Settings had no active workspace and showed "Loading details…" forever.
+ * get it), so Workspace Settings had no active workspace and showed "Loading detailsï¿½" forever.
  */
 test('Workspace Settings opens after a custom SSO sign-in', async ({ page }) => {
   idp.mode = 'allow';
@@ -82,7 +85,7 @@ test('Workspace Settings opens after a custom SSO sign-in', async ({ page }) => 
   await page.getByTestId('oauth-custom').click();
   await page.getByTestId('workspace-settings-btn').click();
   await expect(page.getByRole('dialog', { name: 'Workspace Settings' })).toBeVisible();
-  await expect(page.getByText('Loading details…')).toBeHidden({ timeout: 5000 });
+  await expect(page.getByText('Loading detailsï¿½')).toBeHidden({ timeout: 5000 });
 });
 
 test.describe('Custom OAuth2 / OIDC provider (mock identity provider)', () => {
@@ -239,4 +242,263 @@ test.describe('custom SSO sign-up', () => {
     });
     expect(reg.status()).toBe(404);
   });
+});
+});
+
+test.describe("oauth-allowed-domains", () => {
+/**
+ * SSO1: "Allowed email domains" was only checked by password registration. A first OAuth sign-in
+ * created the account for any email, so with self registration on, any Google account could join.
+ */
+let idp: MockIdp;
+
+test.beforeAll(async () => {
+  idp = await startMockIdp();
+  await enableCustomProvider(idp);
+  const admin = await apiAsAdmin();
+  await admin.put('/api/admin/config', { data: { auth: { allowedEmailDomains: ['@allowed.test'] } } });
+});
+
+test.afterAll(async () => {
+  const admin = await apiAsAdmin();
+  await admin.put('/api/admin/config', { data: { auth: { allowedEmailDomains: [] } } });
+  await disableCustomProvider();
+  await idp.close();
+});
+
+test.describe('OAuth sign-up honours allowed email domains', () => {
+  // the refused sign-in is a handled 403; the app records it in fperrors
+  test.use({ allowFpErrors: [/server-auth|status code 403/] });
+
+  test('a new user from another domain is refused', async ({ page }) => {
+    idp.mode = 'allow';
+    idp.userinfo = { email: `outsider_${Date.now()}@other.test`, name: 'Outsider', email_verified: true };
+    await page.goto('/login');
+    await page.getByTestId('oauth-custom').click();
+    await expect(page.getByText('OAuth Error')).toBeVisible({ timeout: 15000 });
+    expect((await page.request.get('/api/auth/me')).status()).toBe(401);
+  });
+
+  test('a new user from an allowed domain is created', async ({ page }) => {
+    idp.mode = 'allow';
+    const email = `insider_${Date.now()}@allowed.test`;
+    idp.userinfo = { email, name: 'Insider', email_verified: true };
+    await page.goto('/login');
+    await page.getByTestId('oauth-custom').click();
+    await expect(page.getByTestId('workspace-select')).toBeVisible({ timeout: 20000 });
+    expect((await (await page.request.get('/api/auth/me')).json()).email).toBe(email);
+  });
+
+  test('the admin edits allowed email domains in Settings', async ({ page }) => {
+    await loginAdminUi(page);
+    await page.goto('/admin');
+    await page.getByTestId('admin-tab-settings').click();
+    await page.getByTestId('admin-settings-title').getByTestId('admin-section-toggle').click();
+    const field = page.getByTestId('admin-allowed-domains');
+    await expect(field).toHaveValue('allowed.test');
+    await field.fill('allowed.test, Second.test');
+    await field.blur();
+    await page.getByTestId('admin-save-config').click();
+    await expect.poll(async () => (await (await (await apiAsAdmin()).get('/api/admin/config')).json()).auth.allowedEmailDomains)
+      .toEqual(['@allowed.test', '@second.test']);
+  });
+});
+});
+
+test.describe("oauth-provider-config", () => {
+// these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
+test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
+
+// Isolated source address so the login limiter budget of other specs is untouched.
+let seq = 0;
+const anon = () =>
+  pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': `10.77.${Math.floor(Math.random() * 250)}.${(seq++ % 250) + 1}` } });
+
+test.describe('OAuth providers (GitHub, Microsoft) config', () => {
+  test('admin can store GitHub and Microsoft config; secrets are masked and public config hides them', async () => {
+    const admin = await apiAsAdmin();
+    try {
+      const put = await admin.put('/api/admin/config', {
+        data: {
+          auth: {
+            githubOAuth: { enabled: true, clientId: 'gh-client', clientSecret: 'gh-secret' },
+            microsoftOAuth: { enabled: true, clientId: 'ms-client', clientSecret: 'ms-secret', tenantId: 'contoso.onmicrosoft.com' },
+          },
+        },
+      });
+      expect(put.ok()).toBeTruthy();
+
+      const cfg = await (await admin.get('/api/admin/config')).json();
+      expect(cfg.auth.githubOAuth.clientId).toBe('gh-client');
+      expect(cfg.auth.githubOAuth.clientSecret).not.toBe('gh-secret');
+      expect(cfg.auth.microsoftOAuth.tenantId).toBe('contoso.onmicrosoft.com');
+      expect(cfg.auth.microsoftOAuth.requireVerifiedEmail).not.toBe(false); // unset or true means on (the admin screen saves an explicit true)
+      expect((await admin.put('/api/admin/config', { data: { auth: { microsoftOAuth: { requireVerifiedEmail: false } } } })).ok()).toBeTruthy();
+      expect((await (await admin.get('/api/admin/config')).json()).auth.microsoftOAuth.requireVerifiedEmail).toBe(false);
+      expect(cfg.auth.microsoftOAuth.clientSecret).not.toBe('ms-secret');
+      expect(cfg.auth.headerName).toBeUndefined();
+      expect(cfg.auth.mode).toBeUndefined();
+
+      const pub = await (await (await anon()).get('/api/auth/config')).json();
+      expect(pub.githubOAuth).toEqual({ enabled: true, clientId: 'gh-client' });
+      expect(pub.microsoftOAuth).toEqual({ enabled: true, clientId: 'ms-client', tenantId: 'contoso.onmicrosoft.com' });
+      expect(JSON.stringify(pub)).not.toContain('secret');
+    } finally {
+      // Leave the shared server as we found it.
+      await admin.put('/api/admin/config', {
+        data: { auth: { githubOAuth: { enabled: false }, microsoftOAuth: { enabled: false } } },
+      });
+    }
+  });
+
+  test('optional per-provider proxy URL is stored, validated, and not exposed publicly', async () => {
+    const admin = await apiAsAdmin();
+    try {
+      const bad = await admin.put('/api/admin/config', { data: { auth: { githubOAuth: { proxyUrl: 'not a url' } } } });
+      expect(bad.status()).toBe(400);
+
+      const put = await admin.put('/api/admin/config', { data: { auth: { githubOAuth: { enabled: true, clientId: 'gh-client', proxyUrl: 'http://proxy.local:8080' } } } });
+      expect(put.ok()).toBeTruthy();
+      const cfg = await (await admin.get('/api/admin/config')).json();
+      expect(cfg.auth.githubOAuth.proxyUrl).toBe('http://proxy.local:8080');
+      const pub = await (await (await anon()).get('/api/auth/config')).json();
+      expect(JSON.stringify(pub)).not.toContain('proxy.local');
+    } finally {
+      await admin.put('/api/admin/config', { data: { auth: { githubOAuth: { enabled: false, proxyUrl: '' } } } });
+    }
+  });
+});
+
+/**
+ * OAUTH3: an OAuth provider with missing settings (or a callback URL the server refuses) gave no hint
+ * anywhere - the button just vanished or sign-in failed with a generic message.
+ */
+test.describe('OAuth missing-configuration hints', () => {
+  test.afterEach(async () => {
+    const admin = await apiAsAdmin();
+    await admin.put('/api/admin/config', { data: { auth: { githubOAuth: { enabled: false, clientId: '', clientSecret: '' } } } });
+  });
+
+  test('the admin screen lists what is missing for an enabled provider', async ({ page }) => {
+    const admin = await apiAsAdmin();
+    await admin.put('/api/admin/config', { data: { auth: { githubOAuth: { enabled: true, clientId: 'gh-id', clientSecret: '' } } } });
+    await loginAdminUi(page);
+    await page.goto('/admin');
+    await page.getByTestId('admin-tab-settings').click().catch(() => {});
+    await expandAdminSections(page);
+    const hint = page.getByTestId('admin-github-missing');
+    await expect(hint).toBeVisible();
+    await expect(hint).toContainText('Client Secret');
+    await expect(hint).not.toContainText('Client ID');
+  });
+
+  test('signing in with a half-configured provider tells the user what the administrator must set', async () => {
+    const admin = await apiAsAdmin();
+    await admin.put('/api/admin/config', { data: { auth: { githubOAuth: { enabled: true, clientId: 'gh-id', clientSecret: '' } } } });
+    const anon = await (await import('@playwright/test')).request.newContext({ baseURL: process.env.REQSPACE_API_URL });
+    const { state } = await (await anon.get('/api/auth/state')).json();
+    const res = await anon.post('/api/auth/github', { data: { code: 'x', state, redirectUri: `${process.env.REQSPACE_WEB_URL}/auth/github/callback` } });
+    const body = await res.json();
+    expect(body.message).toContain('Client Secret');
+    await anon.dispose();
+  });
+});
+});
+
+test.describe("oauth-sign-in-page", () => {
+// Isolated source address so the login limiter budget of other specs is untouched.
+let seq = 0;
+const anon = () =>
+  pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': `10.77.${Math.floor(Math.random() * 250)}.${(seq++ % 250) + 1}` } });
+
+test.describe('OAuth sign-in page: GitHub and Microsoft', () => {
+  // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
+  test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
+
+  test('sign-in page offers each enabled provider and redirects to its authorize endpoint', async ({ page }) => {
+    await page.route('**/api/auth/config', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          githubOAuth: { enabled: true, clientId: 'gh-client' },
+          microsoftOAuth: { enabled: true, clientId: 'ms-client', tenantId: 'my-tenant' },
+        }),
+      }),
+    );
+    await page.route('**/api/auth/state', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: 'a'.repeat(64) }) }),
+    );
+    await page.route('https://github.com/**', (route) => route.fulfill({ status: 200, body: 'GitHub mock' }));
+    await page.route('https://login.microsoftonline.com/**', (route) => route.fulfill({ status: 200, body: 'Microsoft mock' }));
+
+    await page.goto('/login');
+    await expect(page.getByTestId('oauth-google')).toHaveCount(0);
+
+    await page.getByTestId('oauth-microsoft').click();
+    await expect(page).toHaveURL(/login\.microsoftonline\.com\/my-tenant\/oauth2\/v2\.0\/authorize\?.*client_id=ms-client/);
+
+    await page.goto('/login');
+    await page.getByTestId('oauth-github').click();
+    await expect(page).toHaveURL(/github\.com\/login\/oauth\/authorize\?.*client_id=gh-client/);
+  });
+
+  for (const provider of ['github', 'microsoft']) {
+    test(`POST /api/auth/${provider} rejects a missing/invalid CSRF state`, async () => {
+      const ctx = await anon();
+      const res = await ctx.post(`/api/auth/${provider}`, {
+        data: { code: 'abc', redirectUri: `http://localhost:5173/auth/${provider}/callback`, state: 'b'.repeat(64) },
+      });
+      expect(res.status()).toBe(403);
+    });
+  }
+});
+
+/** OAUTH2: the Google button showed a blue circle with a letter instead of the four-colour Google "G". */
+test('the Google sign-in button shows the four-colour Google logo', async ({ page }) => {
+  const admin = await apiAsAdmin();
+  await admin.put('/api/admin/config', { data: { auth: { googleOAuth: { enabled: true, clientId: 'g-client', clientSecret: 'g-secret' } } } });
+  try {
+    await page.goto('/login');
+    const svg = page.getByTestId('oauth-google').locator('svg');
+    await expect(svg).toBeVisible();
+    const html = await svg.innerHTML();
+    for (const c of ['#4285F4', '#34A853', '#FBBC05', '#EA4335']) expect(html.toUpperCase()).toContain(c);
+    expect(html).not.toContain('<text');
+  } finally {
+    await admin.put('/api/admin/config', { data: { auth: { googleOAuth: { enabled: false } } } });
+  }
+});
+
+test('should display SSO login option if enabled', async ({ page }) => {
+  await page.route('**/api/auth/config', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        googleOAuth: { enabled: true, clientId: 'mock-client-id' }
+      })
+    });
+  });
+
+  await page.goto('/login');
+
+  const googleBtn = page.getByText('Continue with Google');
+  await expect(googleBtn).toBeVisible();
+
+  await page.route('**/api/auth/state', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ state: 'mock-state' })
+    });
+  });
+
+  await page.route('https://accounts.google.com/**', async (route) => {
+    await route.fulfill({ status: 200, body: 'Google Login Page Mock' });
+  });
+
+  await googleBtn.click();
+  await expect(page).toHaveURL(/accounts\.google\.com/);
+});
 });
