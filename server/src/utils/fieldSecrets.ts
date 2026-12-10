@@ -7,7 +7,7 @@ import { seal, open, isEncrypted, needsReseal } from './cryptoBox';
  * values are sealed on write and opened on read. Plaintext written by older versions still reads
  * fine and is sealed on the next save or by the boot pass (sealAtRest).
  */
-export type SecretJsonKind = 'variables' | 'auth' | 'settings' | 'shareVariables' | 'snapshotRequest';
+export type SecretJsonKind = 'variables' | 'auth' | 'settings' | 'shareVariables' | 'snapshotRequest' | 'historyRequest';
 
 const AUTH_SECRET_FIELDS: Record<string, string[]> = {
   bearer: ['token'],
@@ -42,6 +42,9 @@ function mapSecretStrings(kind: SecretJsonKind, data: any, fn: (v: string) => st
     // A request snapshot: its auth block and the values of credential headers (when 'Include secret values' kept them).
     for (const [type, fields] of Object.entries(AUTH_SECRET_FIELDS)) for (const f of fields) apply(data.auth?.[type], f);
     for (const h of Array.isArray(data.headers) ? data.headers : []) if (h && SECRET_HEADER.test(String(h.key ?? ''))) apply(h, 'value');
+  } else if (kind === 'historyRequest' && data && typeof data === 'object') {
+    // A History entry holds the headers as sent, with variables and auth already resolved: { name: value }.
+    for (const name of Object.keys(data.headers ?? {})) if (SECRET_HEADER.test(name)) apply(data.headers, name);
   } else if (kind === 'settings' && data && typeof data === 'object') {
     apply(data, 'proxyPassword');
     // Connection tab (request settings): WebSocket token/password, Kafka password, Kafka mTLS private key.
@@ -141,6 +144,7 @@ export const SECRET_COLUMNS: Record<string, Record<string, SecretJsonKind>> = {
   user_profile_variables: { variables: 'variables' },
   shared_links: { variables: 'shareVariables' },
   request_snapshots: { request: 'snapshotRequest' },
+  history: { requestData: 'historyRequest' },
 };
 
 /** Opens the secret columns of a row read with raw: true (those reads skip the model getters). */

@@ -41,6 +41,22 @@ function bypassProxy(noProxy, hostname) {
   });
 }
 
+/** True when `url` is the server at `origin`, under any loopback name (the URL parser already normalizes 127.1 and friends). */
+function isSameServer(url, origin) {
+  const a = new URL(url);
+  const b = new URL(origin);
+  const port = (u) => u.port || (u.protocol === 'https:' ? '443' : '80');
+  const host = (u) => (/^(([^.]+\.)*localhost\.?|127(\.\d+){3}|0\.0\.0\.0|\[::1?\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\])$/.test(u.hostname) ? 'loopback' : u.hostname);
+  return port(a) === port(b) && host(a) === host(b);
+}
+
+/** May a redirect from `from` to `to` keep the credentials? Same host and port, or the upgrade of http to https. */
+function sameHost(from, to) {
+  if (from.hostname !== to.hostname) return false;
+  if (from.protocol === to.protocol) return from.port === to.port;
+  return from.protocol === 'http:' && to.protocol === 'https:' && !from.port && !to.port;
+}
+
 function basicAuth(proxy) {
   return 'Basic ' + Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password || '')}`).toString('base64');
 }
@@ -104,12 +120,14 @@ function decodeText(buf, contentType = '') {
  *            clientCertificates: [{hostname,cert,key,passphrase}], cert?: {cert,key,passphrase},
  *            localProxy?: {url,noProxy,authEnabled,username,password} }
  * opts.signal: AbortSignal
+ * opts.blockedOrigin: this server is never sent to, not even through a redirect
  * opts.maxBytes: past this the body is not buffered; resolves with body '' and oversized: { res, chunks, sizeKnown }
  * Resolves { status, statusText, headers, body, isBase64, responseTime, size } or throws.
  */
 async function sendRequest(payload, opts = {}, _redirects = 0) {
   const start = Date.now();
   const url = new URL(payload.url);
+  if (opts.blockedOrigin && isSameServer(url, opts.blockedOrigin)) throw new Error("Blocked: requests to the desktop app's own server are not allowed.");
   const isHttps = url.protocol === 'https:';
   const method = (payload.method || 'GET').toUpperCase();
   const headers = { ...(payload.headers || {}) };
@@ -200,6 +218,11 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
     res.resume();
     const next = { ...payload, url: new URL(res.headers.location, url).href };
     if (status === 303 || ((status === 301 || status === 302) && method === 'POST')) { next.method = 'GET'; next.body = undefined; }
+    if (!sameHost(url, new URL(next.url))) {
+      // Another host gets none of the first one's credentials; a certificate picked by hostname is looked up again.
+      next.headers = Object.fromEntries(Object.entries(payload.headers || {}).filter(([k]) => !/^(authorization|cookie|proxy-authorization)$/i.test(k)));
+      delete next.cert;
+    }
     return sendRequest(next, opts, _redirects + 1);
   }
 
@@ -246,4 +269,4 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   };
 }
 
-module.exports = { sendRequest, hostnameMatches, findClientCertificate, bypassProxy };
+module.exports = { sendRequest, hostnameMatches, findClientCertificate, bypassProxy, sameHost };

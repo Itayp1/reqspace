@@ -158,3 +158,83 @@ describe('file bodies (FILE-ATTACH)', () => {
     expect(res.bytes.length).toBe(6 * 1024 * 1024);
   });
 });
+
+describe("the app's own server is refused (offline desktop)", () => {
+  const { sendRequest } = httpRequest;
+  const http = require('http');
+  const listen = (h: any) => new Promise<any>((resolve) => { const s = http.createServer(h); s.listen(0, '127.0.0.1', () => resolve(s)); });
+
+  it('refuses it under any loopback name, also as a redirect target', async () => {
+    let hits = 0;
+    const app = await listen((_q: any, res: any) => { hits++; res.end('secret'); });
+    const port = app.address().port;
+    const other = await listen((_q: any, res: any) => { res.writeHead(302, { location: `http://127.0.0.1:${port}/api` }); res.end(); });
+    const blockedOrigin = `http://localhost:${port}`;
+    try {
+      for (const url of [`http://localhost:${port}/api`, `http://127.0.0.1:${port}/api`, `http://127.1:${port}/api`, `http://app.localhost.:${port}/`, `http://127.0.0.1:${other.address().port}/`]) {
+        await expect(sendRequest({ url }, { blockedOrigin })).rejects.toThrow(/own server/);
+      }
+      expect(hits).toBe(0);
+    } finally { app.close(); other.close(); }
+  });
+});
+
+describe('credentials on redirect', () => {
+  const { sendRequest } = httpRequest;
+  const http = require('http');
+  const listen = (h: any) => new Promise<any>((resolve) => { const s = http.createServer(h); s.listen(0, '127.0.0.1', () => resolve(s)); });
+  const headers = { Authorization: 'Bearer t', cookie: 'a=1', 'Proxy-Authorization': 'Basic x', 'X-Trace': '1' };
+
+  it('are dropped when the redirect leaves the host, and kept on the same host', async () => {
+    const seen: any[] = [];
+    const other = await listen((q: any, res: any) => { seen.push(q.headers); res.end(); });
+    const first = await listen((q: any, res: any) => {
+      if (q.url === '/same') { seen.push(q.headers); return res.end(); }
+      res.writeHead(307, { location: q.url === '/stay' ? '/same' : `http://127.0.0.1:${other.address().port}/` });
+      res.end();
+    });
+    const base = `http://127.0.0.1:${first.address().port}`;
+    try {
+      await sendRequest({ url: `${base}/stay`, headers });
+      await sendRequest({ url: `${base}/leave`, headers });
+      expect(seen[0]).toMatchObject({ authorization: 'Bearer t', cookie: 'a=1', 'proxy-authorization': 'Basic x' });
+      expect(seen[1]['x-trace']).toBe('1');
+      for (const h of ['authorization', 'cookie', 'proxy-authorization']) expect(seen[1]).not.toHaveProperty(h);
+    } finally { first.close(); other.close(); }
+  });
+
+  it('knows which redirects stay on the host (the client certificate follows the same rule)', () => {
+    const { sameHost } = httpRequest;
+    const same = (a: string, b: string) => sameHost(new URL(a), new URL(b));
+    expect(same('https://api.example.com/a', 'https://api.example.com/b')).toBe(true);
+    expect(same('http://api.example.com/', 'https://api.example.com/')).toBe(true); // upgrade to TLS
+    expect(same('https://api.example.com/', 'http://api.example.com/')).toBe(false); // downgrade: plaintext
+    expect(same('https://api.example.com/', 'https://evil.example.com/')).toBe(false);
+    expect(same('https://api.example.com/', 'https://api.example.com:8443/')).toBe(false);
+  });
+});
+
+describe('extension service worker start', () => {
+  const start = (levelOfControl: string) => {
+    const vm = require('vm');
+    const path = require('path');
+    const cleared: unknown[] = [];
+    const noop = { addListener() {} };
+    const chrome = {
+      runtime: { onMessage: noop, onInstalled: noop, onStartup: noop },
+      storage: { local: { get: async (d: unknown) => d }, onChanged: noop },
+      scripting: { unregisterContentScripts: async () => {}, registerContentScripts: async () => {} },
+      tabs: { query: async () => [] },
+      declarativeNetRequest: { getSessionRules: async () => [], updateSessionRules: async () => {} },
+      proxy: { settings: { get: async () => ({ levelOfControl }), set: async () => {}, clear: async (a: unknown) => { cleared.push(a); } } },
+    };
+    const file = path.resolve(__dirname, '../../../extension/background.js');
+    vm.runInNewContext(require('fs').readFileSync(file, 'utf8'), { chrome, console, URL });
+    return new Promise<unknown[]>((resolve) => setTimeout(() => resolve(cleared), 20));
+  };
+
+  it('clears a proxy a previous life left behind, and only its own', async () => {
+    expect(await start('controlled_by_this_extension')).toEqual([{ scope: 'regular' }]);
+    expect(await start('controllable_by_this_extension')).toEqual([]);
+  });
+});

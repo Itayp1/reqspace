@@ -405,7 +405,7 @@ app.use('/api', (req, res, next) => {
 // API Routes
 // Ceilings come from Admin > Settings > Server (defaults: 300 writes / 2000 reads per
 // minute), so a test server boots at the real limits and the SEC-10 checks can observe a 429.
-const mutationLimiter = rateLimit({ windowMs: 60_000, max: () => getServerSettings().rateLimit.mutationMax, message: 'Too many requests - please slow down.' });
+const mutationLimiter = rateLimit({ name: 'api-write', windowMs: 60_000, max: () => getServerSettings().rateLimit.mutationMax, message: 'Too many requests - please slow down.' });
 app.use('/api', (req, res, next) =>
   ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? mutationLimiter(req, res, next) : next()
 );
@@ -413,7 +413,7 @@ app.use('/api', (req, res, next) =>
 // attacker hammering read endpoints is still caught. Deliberately generous — even a
 // workspace with hundreds of collections expanding many tree nodes in a burst stays
 // far under this; it exists to catch automated abuse, not to throttle real usage.
-const readLimiter = rateLimit({ windowMs: 60_000, max: () => getServerSettings().rateLimit.readMax, message: 'Too many requests - please slow down.' });
+const readLimiter = rateLimit({ name: 'api-read', windowMs: 60_000, max: () => getServerSettings().rateLimit.readMax, message: 'Too many requests - please slow down.' });
 app.use('/api', (req, res, next) => (req.method === 'GET' ? readLimiter(req, res, next) : next()));
 // API docs for agents with an access token: the user API only (no auth/session, no admin), built from the routers.
 // Mounted before the '/api' routers, whose router.use(authenticate) would otherwise answer 401 for the public Swagger UI.
@@ -455,7 +455,7 @@ app.use('/api', forksRouter);
 const extensionZipPath = path.resolve(__dirname, '../../reqspace-transport.zip');
 const extensionDirPath = path.resolve(__dirname, '../../extension');
 // SEC17: every .zip/.crx download zips (and signs) the package, so cap them per IP.
-const extensionDownloadLimiter = rateLimit({ windowMs: 60_000, max: 20, message: 'Too many extension downloads - please try again later.' });
+const extensionDownloadLimiter = rateLimit({ name: 'extension-download', windowMs: 60_000, max: 20, message: 'Too many extension downloads - please try again later.' });
 // The installed extension compares its version with this one (newest first changelog, public like the zip).
 app.get('/extension/version.json', (_req, res) => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires

@@ -537,7 +537,7 @@ export function initSqlModels() {
     url: { type: DataTypes.TEXT('long') },
     statusCode: { type: DataTypes.INTEGER, allowNull: true },
     duration: { type: DataTypes.INTEGER, allowNull: true },
-    requestData: { type: DataTypes.TEXT('long'), defaultValue: () => '{}' },
+    requestData: { type: DataTypes.TEXT('long'), defaultValue: () => '{}', ...secretJsonAttribute('requestData', 'historyRequest') },
     responseData: { type: DataTypes.TEXT('long'), defaultValue: () => '{}' },
     responseSizeBytes: { type: DataTypes.INTEGER, defaultValue: 0 },
   }, { sequelize: sq, tableName: 'history', timestamps: true, updatedAt: false, indexes: [{ fields: ['userId', 'workspaceId'] }, { fields: ['createdAt'] }, { fields: ['userId', 'workspaceId', 'createdAt'], name: 'idx_history_user_ws_created' }, { fields: ['userId', 'createdAt'], name: 'idx_history_user_created' }] });
