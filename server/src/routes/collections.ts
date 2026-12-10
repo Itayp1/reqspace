@@ -974,7 +974,8 @@ router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermissi
     const fields = Object.keys(patch).filter(k => !['order', 'collectionId', 'folderId', 'updatedBy'].includes(k) && !(k === 'name' && renamed) && !sameValue(patch[k], (current as any)[k]));
     if (fields.length) auditChange(req, wsId, 'request.update', { ...base, fields });
   }
-  emitToWorkspace((req as any).resolvedWorkspaceId, 'request:updated', request);
+  // updatedByName: a conflicted tab's banner names who saved (CONFLICT-UX).
+  emitToWorkspace((req as any).resolvedWorkspaceId, 'request:updated', { ...request, updatedByName: req.user!.name });
   if (collectionChanged) syncForksAsync(current.collectionId);
   syncForksAsync(request.collectionId);
   return res.json(request);

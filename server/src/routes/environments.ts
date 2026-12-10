@@ -93,7 +93,7 @@ router.put('/workspaces/:workspaceId/global-environment', validate(schemas.updat
       throw e;
     }
     logAudit(String(req.user!._id), 'environment.global.update', { targetType: 'Workspace', targetId: req.params.workspaceId });
-    emitToWorkspace(req.params.workspaceId, 'environment:updated', { ...blankSecrets(global), isGlobal: true });
+    emitToWorkspace(req.params.workspaceId, 'environment:updated', { ...blankSecrets(global), isGlobal: true, updatedByName: req.user!.name });
     return res.json(global);
   }
 );
@@ -125,7 +125,7 @@ router.put('/environments/:id', validate(schemas.updateEnvironmentSchema),
     }
     if (!env) return res.status(404).json({ message: 'Not found' });
     logAudit(String(req.user!._id), 'environment.update', { targetType: 'Workspace', targetId: req.params.workspaceId, details: { environmentId: req.params.id, name: env.name } });
-    emitToWorkspace(req.params.workspaceId, 'environment:updated', blankSecrets(env));
+    emitToWorkspace(req.params.workspaceId, 'environment:updated', { ...blankSecrets(env), updatedByName: req.user!.name });
     return res.json(env);
   }
 );

@@ -781,6 +781,15 @@ test.describe('environment conflicts across client sessions', () => {
 
     await page.getByTestId('env-save-btn').click();
     await expect(page.getByText('Conflict Detected')).toBeVisible();
+    // CONFLICT-UX P2c + P3: says it was this user from another session, and shows the variables that differ.
+    const msg = page.locator('#confirm-modal-description');
+    await expect(msg).toContainText('updated by you in another browser, the desktop app or another device');
+    await expect(msg).toContainText('last saved');
+    const diff = page.getByTestId('conflict-diff');
+    await expect(diff).toContainText('On server');
+    await expect(diff).toContainText('host');
+    await expect(diff).toContainText('theirs');
+    await expect(diff).toContainText('mine');
     expect(await stored(page, wsId)).toBe('theirs');
     await page.getByTestId('confirm-btn').click(); // Overwrite
     await expect.poll(() => stored(page, wsId)).toBe('mine');
@@ -817,5 +826,56 @@ test.describe('environment conflicts across client sessions', () => {
     await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
     await page.getByTestId('env-save-btn').click();
     await expect(page.getByText('Conflict Detected')).toBeVisible();
+    // CONFLICT-UX P2a: Globals have a real save time.
+    const msg = page.locator('#confirm-modal-description');
+    await expect(msg).toContainText('last saved');
+    await expect(msg).not.toContainText('Invalid Date');
+  });
+
+  // CONFLICT-UX P2b: a conflicted environment tab can recover: banner and dialog offer the server version (after a
+  // confirm that local edits are discarded); getting the buffer back to the server version clears the mark.
+  test('after Cancel the banner loads the server version', async ({ page }) => {
+    const { envId } = await openEnv(page, 'envbanner');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    await page.getByTestId('env-save-btn').click();
+    await page.getByTestId('confirm-cancel-btn').click();
+    const banner = page.getByTestId('conflict-banner');
+    await expect(banner).toContainText('A newer version was saved by you in another browser, the desktop app or another device');
+    await banner.getByTestId('conflict-banner-load').click();
+    await expect(page.locator('#confirm-modal-description')).toContainText('unsaved edits');
+    await page.getByTestId('confirm-btn').click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('theirs');
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+    await expect(page.getByTestId('env-save-btn')).toBeDisabled();
+    await expect(banner).toHaveCount(0);
+  });
+
+  test('the conflict dialog loads the server version', async ({ page }) => {
+    const { envId } = await openEnv(page, 'envdlgload');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    await page.getByTestId('env-save-btn').click();
+    await expect(page.getByTestId('confirm-extra-btn')).toHaveText('Load server version');
+    await page.getByTestId('confirm-extra-btn').click();
+    await page.getByTestId('confirm-btn').click(); // discard my edits
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('theirs');
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+  });
+
+  test('typing the server value back clears the conflict mark', async ({ page, }) => {
+    const { wsId, envId } = await openEnv(page, 'envsameback');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    await page.getByTestId('env-var-initial-0').fill('theirs');
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+    // Based on the server version now: an edit saves without a conflict.
+    await page.getByTestId('env-var-initial-0').fill('next');
+    await page.getByTestId('env-save-btn').click();
+    await expectToast(page, 'success', 'Environment saved');
+    expect(await stored(page, wsId)).toBe('next');
   });
 });

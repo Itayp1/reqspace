@@ -6,6 +6,8 @@ import { saveShortcutClaimed } from '../../hooks/useSaveShortcut';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
+import { useConflictBanner, savedByLabel, serverFields } from '../../store/conflictStore';
+import { confirmDiscardEdits } from '../../utils/dialog';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
 import { revealState } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
@@ -176,7 +178,7 @@ export function UrlBar() {
     document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
   }, [isMoreMenuOpen]);
-  const [confirmConfig, setConfirmConfig] = useState<{ isOpen: boolean; title: string; message: string; confirmLabel: string; details?: React.ReactNode; onConfirm: () => void; onCancel: () => void }>({ isOpen: false, title: '', message: '', confirmLabel: '', onConfirm: () => {}, onCancel: () => {} });
+  const [confirmConfig, setConfirmConfig] = useState<{ isOpen: boolean; title: string; message: string; confirmLabel: string; details?: React.ReactNode; extraAction?: { label: string; onClick: () => void }; onConfirm: () => void; onCancel: () => void }>({ isOpen: false, title: '', message: '', confirmLabel: '', onConfirm: () => {}, onCancel: () => {} });
   const [isLoadTestModalOpen, setIsLoadTestModalOpen] = useState(false);
   const [isCodeGenOpen, setIsCodeGenOpen] = useState(false);
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
@@ -721,13 +723,26 @@ export function UrlBar() {
           const remoteReq = err?.response?.status === 409 && err.response.data?.code === 'STALE' ? err.response.data.current : null;
           if (!remoteReq) throw err;
           if (isAutoSave) { markTabDirty(savingTabId); return; } // Silent abort for auto-save conflict
+          const who = savedByLabel(remoteReq, useAuthStore.getState().user?.id);
+          // Cancel: the tab stays marked and its banner offers the server version later.
+          const keepConflict = () => {
+            updateActiveRequest({ isConflicted: true, isDirty: true }); // revert isDirty so user can decide
+            if (savingTabId) useConflictBanner.getState().put(savingTabId, { by: who, server: remoteReq });
+          };
 
           setConfirmConfig({
             isOpen: true,
             title: 'Conflict Detected',
             details: conflictDiff(remoteReq, updatePayload),
-            message: `A newer version of this request exists on the server${remoteReq.updatedByName ? `, updated by ${remoteReq.updatedByName}` : ''} (last saved ${new Date(remoteReq.updatedAt).toLocaleString()}). Do you want to overwrite it?`,
+            message: `A newer version of this request exists on the server, updated by ${who} (last saved ${new Date(remoteReq.updatedAt).toLocaleString()}). Do you want to overwrite it?`,
             confirmLabel: 'Overwrite',
+            // CONFLICT-UX: or take the server version, after a confirm that the unsaved edits are discarded.
+            extraAction: { label: 'Load server version', onClick: async () => {
+              setConfirmConfig((c: any) => ({ ...c, isOpen: false }));
+              if (!(await confirmDiscardEdits())) { keepConflict(); return; }
+              if (savingTabId) useRequestStore.getState().takeServerVersion(savingTabId, serverFields(remoteReq));
+              if (savingTabId) useConflictBanner.getState().drop(savingTabId);
+            } },
             onConfirm: async () => {
               setConfirmConfig((c: any) => ({ ...c, isOpen: false }));
               try {
@@ -740,7 +755,7 @@ export function UrlBar() {
             },
             onCancel: () => {
               setConfirmConfig((c: any) => ({ ...c, isOpen: false }));
-              updateActiveRequest({ isConflicted: true, isDirty: true }); // revert isDirty so user can decide
+              keepConflict();
             }
           });
           return;
@@ -1083,6 +1098,7 @@ export function UrlBar() {
           title={confirmConfig.title}
           message={confirmConfig.message}
           confirmLabel={confirmConfig.confirmLabel}
+          extraAction={confirmConfig.extraAction}
           onConfirm={confirmConfig.onConfirm}
           onCancel={confirmConfig.onCancel}
         >

@@ -10,7 +10,8 @@ import api from '../../api/axios';
 import { VariableNameInput } from '../common/VariableNameInput';
 import { suggestVariableNames } from '../../utils/variables';
 import type { EnvironmentVariable } from '../../store/environmentStore';
-import { customConfirm } from '../../utils/dialog';
+import { customConfirm, conflictChoice, confirmDiscardEdits } from '../../utils/dialog';
+import { useConflictBanner, savedByLabel } from '../../store/conflictStore';
 
 export function EnvironmentTabEditor() {
   const { activeRequest, updateActiveRequest, markSaved } = useRequestStore();
@@ -32,6 +33,7 @@ export function EnvironmentTabEditor() {
   const [targetWorkspaceId, setTargetWorkspaceId] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const focusNewVar = useRef(false);
+  const conflict = useConflictBanner((st) => (activeRequest?.tabId ? st.byTab[activeRequest.tabId] : undefined));
   // Move focus into the key input of a row that was just added.
   useEffect(() => {
     if (!focusNewVar.current) return;
@@ -42,6 +44,7 @@ export function EnvironmentTabEditor() {
   // CONFLICT-SESSION: the server version the buffer is based on, sent with Save.
   const baseVersion = useRef<number | undefined>(env?.version);
   const shownEnvId = useRef(envId);
+  const tabId = activeRequest?.tabId;
   const dirty = useRef(false);
   dirty.current = !!activeRequest?.isDirty;
   useEffect(() => {
@@ -63,7 +66,26 @@ export function EnvironmentTabEditor() {
   // Dirty = differs from the saved env; a blank row or a reverted edit is not a change.
   const markDirty = (vars: EnvironmentVariable[], nm: string) => {
     const norm = (v: EnvironmentVariable[]) => JSON.stringify(v.filter(x => x.key || x.initialValue || x.currentValue));
-    updateActiveRequest({ isDirty: norm(vars) !== norm(env?.variables || []) || nm !== (env?.name ?? '') });
+    const same = norm(vars) === norm(env?.variables || []) && nm === (env?.name ?? '');
+    if (same && activeRequest?.isConflicted) {
+      // CONFLICT-UX: the buffer equals the server's newer version: based on it now, nothing to resolve.
+      baseVersion.current = env?.version;
+      if (tabId) useConflictBanner.getState().drop(tabId);
+      updateActiveRequest({ isDirty: false, isConflicted: false });
+      return;
+    }
+    updateActiveRequest({ isDirty: !same });
+  };
+
+  // CONFLICT-UX: replace the buffer with the server version (the caller has confirmed that edits are discarded).
+  const loadServerVersion = (srv: { variables?: EnvironmentVariable[]; name?: string; version?: number }) => {
+    baseVersion.current = srv.version;
+    setLocalVars(srv.variables || []);
+    setName(srv.name ?? '');
+    setRevealedIndices(new Set());
+    if (tabId) useConflictBanner.getState().drop(tabId);
+    updateActiveRequest(isGlobal ? { isDirty: false, isConflicted: false } : { name: srv.name ?? '', isDirty: false, isConflicted: false });
+    markSaved();
   };
 
   const handleAddVar = () => {
@@ -130,10 +152,19 @@ export function EnvironmentTabEditor() {
         // CONFLICT-SESSION: another user or client session saved since this buffer's version.
         const cur = e?.response?.status === 409 && e.response.data?.code === 'STALE' ? e.response.data.current : null;
         if (!cur) throw e;
-        const ok = await customConfirm('Conflict Detected',
-          `A newer version of this environment exists on the server${cur.updatedByName ? `, updated by ${cur.updatedByName}` : ''} (last saved ${new Date(cur.updatedAt).toLocaleString()}). Do you want to overwrite it?`,
-          'Overwrite');
-        if (!ok) { updateActiveRequest({ isConflicted: true }); return; }
+        const who = savedByLabel(cur, useAuthStore.getState().user?.id);
+        const when = cur.updatedAt ? ` (last saved ${new Date(cur.updatedAt).toLocaleString()})` : '';
+        const choice = await conflictChoice(`A newer version of this environment exists on the server, updated by ${who}${when}. Do you want to overwrite it?`,
+          envConflictDiff(cur, { name, variables: localVars }, isGlobal));
+        if (choice === 'load') {
+          if (await confirmDiscardEdits()) { loadServerVersion(cur); return; }
+        }
+        if (choice !== 'overwrite') {
+          // Cancel: the tab stays marked; its banner offers the server version later.
+          updateActiveRequest({ isConflicted: true });
+          if (tabId) useConflictBanner.getState().put(tabId, { by: who, server: cur });
+          return;
+        }
         res = await put(cur.version);
       }
       baseVersion.current = res.data.version;
@@ -145,6 +176,7 @@ export function EnvironmentTabEditor() {
       } else {
         setEnvironments(useEnvironmentStore.getState().environments.map(e => e._id === env._id ? res.data : e));
       }
+      if (tabId) useConflictBanner.getState().drop(tabId);
       // Update tab name first — updateActiveRequest marks the tab dirty by default
       updateActiveRequest(isGlobal ? { isConflicted: false } : { name, isDirty: false, isConflicted: false });
       markSaved();
@@ -209,8 +241,20 @@ export function EnvironmentTabEditor() {
     </div>
   );
 
+  const conflictLoad = async () => {
+    if (!env || !(await confirmDiscardEdits())) return;
+    loadServerVersion(env); // the store holds the newest server version (the buffer keeps unsaved edits apart)
+  };
+
   return (
     <div className="flex-1 flex flex-col p-4 bg-background min-h-0">
+      {conflict && !conflict.hidden && activeRequest?.isConflicted && (
+        <div data-testid="conflict-banner" role="status" className="-mx-4 -mt-4 mb-3 px-4 py-1.5 text-xs bg-warning-subtle text-text border-b border-warning/30 flex flex-wrap items-center gap-2">
+          <span className="mr-auto">A newer version was saved by {conflict.by}. Your unsaved edits are still here; saving asks before overwriting it.</span>
+          <button type="button" data-testid="conflict-banner-load" onClick={conflictLoad} className="h-7 px-2.5 rounded bg-primary-strong text-white">Load server version</button>
+          <button type="button" data-testid="conflict-banner-keep" onClick={() => tabId && useConflictBanner.getState().hide(tabId)} className="h-7 px-2.5 rounded border border-border hover:bg-hover">Keep my edits</button>
+        </div>
+      )}
       <div className="flex flex-wrap justify-between items-center gap-x-4 gap-y-2 mb-4">
         <input
           type="text"
@@ -379,6 +423,33 @@ export function EnvironmentTabEditor() {
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+/** CONFLICT-UX P3: the variables (and name) that differ between the server version and this buffer. */
+function envConflictDiff(server: { name?: string; variables?: EnvironmentVariable[] }, mine: { name: string; variables: EnvironmentVariable[] }, isGlobal: boolean) {
+  const show = (v?: EnvironmentVariable) => (!v ? '(not set)'
+    : `${v.isSecret ? '(secret value)' : v.initialValue || v.value || '(empty)'}${v.enabled === false ? ' (disabled)' : ''}`);
+  const byKey = (vs?: EnvironmentVariable[]) => new Map((vs || []).filter(v => v.key).map(v => [v.key, v] as const));
+  const a = byKey(server.variables), b = byKey(mine.variables);
+  const rows: [string, string, string][] = [];
+  if (!isGlobal && (server.name ?? '') !== mine.name) rows.push(['Name', server.name || '(empty)', mine.name || '(empty)']);
+  for (const k of new Set([...a.keys(), ...b.keys()])) {
+    const x = a.get(k), y = b.get(k);
+    if (show(x) !== show(y) || (x?.isSecret && y?.isSecret && x.initialValue !== y.initialValue)) rows.push([k, show(x), show(y)]);
+  }
+  if (!rows.length) return null;
+  const cell = 'font-mono text-xs whitespace-pre-wrap break-all max-h-24 overflow-auto rounded border border-border bg-surface p-2';
+  return (
+    <div data-testid="conflict-diff" className="mb-6 -mt-2 flex flex-col gap-3">
+      <div className="grid grid-cols-2 gap-3 text-xs font-semibold text-text-muted"><span>On server</span><span>Your version</span></div>
+      {rows.map(([k, x, y]) => (
+        <div key={k}>
+          <div className="text-xs text-text-muted mb-1">{k}</div>
+          <div className="grid grid-cols-2 gap-3"><pre className={cell}>{x}</pre><pre className={cell}>{y}</pre></div>
+        </div>
+      ))}
     </div>
   );
 }

@@ -651,14 +651,72 @@ test('a newer version saved by the same user in another session is a conflict', 
   await expect(page2.getByTestId('dirty-indicator')).toHaveCount(0);
 
   await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+  // CONFLICT-UX P2c: it was this user, from another session: say so instead of naming them like a teammate.
+  const you = 'you in another browser, the desktop app or another device';
+  await expect(page.getByTestId('conflict-banner')).toContainText(`A newer version was saved by ${you}`);
   await page.getByTestId('request-save-btn').click();
   await expect(page.getByText('Conflict Detected')).toBeVisible();
+  await expect(page.locator('#confirm-modal-description')).toContainText(`updated by ${you}`);
   await ctx2.close();
 });
 
+// CONFLICT-UX P2b: a conflicted tab can always recover: a banner names who saved and offers the server version; the
+// conflict dialog offers it too; both ask before discarding local edits. Getting the buffer back to the server version
+// clears the mark.
+test('a teammate saves under my edits: the banner names them and Load server version discards my edits after a confirm', async ({ page }) => {
+  const { id, bob } = await openTeamRequest(page, 'cuxbanner');
+  await page.getByTestId('request-url-input').fill('https://mock.test/local');
+  expect((await bob.put(`/api/requests/${id}`, { data: { url: 'https://mock.test/elsewhere' } })).ok()).toBeTruthy();
+  const banner = page.getByTestId('conflict-banner');
+  await expect(banner).toContainText('A newer version was saved by Bob Editor', { timeout: 15000 });
+  await banner.getByTestId('conflict-banner-load').click();
+  await expect(page.locator('#confirm-modal-description')).toContainText('unsaved edits');
+  await page.getByTestId('confirm-btn').click();
+  await expect(page.getByTestId('request-url-input')).toHaveValue('https://mock.test/elsewhere');
+  await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+  await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+  await expect(banner).toHaveCount(0);
+  // The tab is based on the server version now: the next save is not a conflict.
+  await page.getByTestId('request-url-input').fill('https://mock.test/after-load');
+  await page.getByTestId('request-save-btn').click();
+  await expect.poll(async () => (await (await page.request.get(`/api/requests/${id}`)).json()).url).toBe('https://mock.test/after-load');
+  await expect(page.getByText('Conflict Detected')).toHaveCount(0);
+});
+
+test('the conflict dialog offers Load server version; Cancel leaves the banner to recover later', async ({ page }) => {
+  const { id, bob } = await openTeamRequest(page, 'cuxdialog');
+  await page.getByTestId('request-url-input').fill('https://mock.test/local');
+  expect((await bob.put(`/api/requests/${id}`, { data: { url: 'https://mock.test/elsewhere' } })).ok()).toBeTruthy();
+  await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByTestId('conflict-banner-keep')).toBeVisible();
+  await page.getByTestId('conflict-banner-keep').click();
+  await expect(page.getByTestId('conflict-banner')).toHaveCount(0);
+
+  await page.getByTestId('request-save-btn').click();
+  await expect(page.getByText('Conflict Detected')).toBeVisible();
+  await page.getByTestId('confirm-cancel-btn').click();
+  await expect(page.getByTestId('conflict-banner')).toBeVisible();
+  await page.getByTestId('request-save-btn').click();
+  await page.getByTestId('confirm-extra-btn').click(); // Load server version
+  await page.getByTestId('confirm-btn').click(); // discard my edits
+  await expect(page.getByTestId('request-url-input')).toHaveValue('https://mock.test/elsewhere');
+  await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+});
+
+test('typing the server version back clears the conflict mark', async ({ page }) => {
+  const { id, bob } = await openTeamRequest(page, 'cuxsame');
+  await page.getByTestId('request-url-input').fill('https://mock.test/local');
+  expect((await bob.put(`/api/requests/${id}`, { data: { url: 'https://mock.test/elsewhere' } })).ok()).toBeTruthy();
+  await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+  await page.getByTestId('request-url-input').fill('https://mock.test/elsewhere');
+  await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+  await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+});
+
 // CONFLICT-SESSION: "Keep my edits" after a WSDL refresh this same session applied does not mark the tab conflicted.
-test('keeping my edits after my own WSDL refresh is not a conflict', async ({ page }) => {
-  await registerUser(page, 'ownrefresh');
+for (const own of [true, false]) test(own ? 'keeping my edits after my own WSDL refresh is not a conflict'
+  : 'my WSDL refresh from another browser or the desktop app says so, and keeping my edits marks a conflict', async ({ page }) => {
+  await registerUser(page, own ? 'ownrefresh' : 'othrefresh');
   const wsId = await activeWorkspaceId(page);
   const wsdl = (action: string) => `<?xml version="1.0"?><wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:own" targetNamespace="urn:own" name="OwnSvc">
   <wsdl:types><xs:schema targetNamespace="urn:own" elementFormDefault="qualified"><xs:element name="Get"><xs:complexType><xs:sequence><xs:element name="id" type="xs:string"/></xs:sequence></xs:complexType></xs:element></xs:schema></wsdl:types>
@@ -679,15 +737,15 @@ test('keeping my edits after my own WSDL refresh is not a conflict', async ({ pa
   await page.getByTestId('request-url-input').fill('http://own.example.test/local-edit');
 
   // This session refreshes the WSDL (as the Refresh WSDL dialog would, with this browser's session).
-  const headers = await sessionHeader(page);
+  const headers = own ? await sessionHeader(page) : {};
   const p = await (await page.request.post(`/api/schemas/${schemaId}/refresh/preview`, { data: { main: 'f0', files: [{ id: 'f0', name: 'o.wsdl', content: wsdl('urn:v2/Get') }] }, headers })).json();
   const res = await page.request.post(`/api/schemas/${schemaId}/refresh/apply`, { data: { previewId: p.previewId, baseSha256: p.baseSha256 }, headers });
   expect(res.status(), await res.text()).toBe(200);
 
-  await expect(page.getByTestId('request-refreshed-banner')).toContainText('You');
+  await expect(page.getByTestId('request-refreshed-banner')).toContainText(own ? 'You refreshed the WSDL' : 'You (in another browser or the desktop app) refreshed the WSDL');
   await page.getByTestId('request-refreshed-keep').click();
   await expect(page.getByTestId('request-refreshed-banner')).toHaveCount(0);
-  await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+  await expect(page.getByTestId('conflict-indicator')).toHaveCount(own ? 0 : 1);
   await expect(page.getByTestId('request-url-input')).toHaveValue('http://own.example.test/local-edit');
 });
 

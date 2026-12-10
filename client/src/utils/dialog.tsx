@@ -42,3 +42,25 @@ export async function customConfirm(title: string, message: string, confirmLabel
     });
   });
 }
+
+/** A save conflict: Overwrite the server version, Load it (dropping local edits; the caller confirms that), or Cancel. */
+export async function conflictChoice(message: string, details?: React.ReactNode): Promise<'overwrite' | 'load' | 'cancel'> {
+  let result: 'overwrite' | 'load' | 'cancel' = 'cancel';
+  await mountDialog((close) => (
+    <ConfirmModal
+      title="Conflict Detected"
+      message={message}
+      confirmLabel="Overwrite"
+      extraAction={{ label: 'Load server version', onClick: () => { result = 'load'; close(); } }}
+      onConfirm={() => { result = 'overwrite'; close(); }}
+      onCancel={() => { result = 'cancel'; close(); }}
+    >
+      {details}
+    </ConfirmModal>
+  ));
+  return result;
+}
+
+/** Asked before a server version replaces unsaved edits. */
+export const confirmDiscardEdits = () => customConfirm('Load server version',
+  'Your unsaved edits in this tab will be discarded and replaced by the version on the server.', 'Discard my edits');

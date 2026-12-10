@@ -496,6 +496,8 @@ export function initSqlModels() {
     updatedBy: { type: DataTypes.STRING(36), allowNull: true },
     updatedBySession: { type: DataTypes.STRING(64), allowNull: true },
     version: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    // Stamped by EnvironmentRepository on every write (migration 036); NULL on rows not saved since.
+    updatedAt: { type: DataTypes.DATE, allowNull: true },
   }, { sequelize: sq, tableName: 'global_environments', timestamps: false, updatedAt: 'updatedAt', createdAt: false });
 
   SqlHistory.init({

@@ -94,7 +94,7 @@ export const EnvironmentRepository = {
     let existing = await SqlGlobalEnvironment.findOne({ where: { workspaceId } });
     if (!existing) {
       try {
-        existing = await SqlGlobalEnvironment.create({ id: uuidv4(), workspaceId, variables: JSON.stringify(variables) } as any);
+        existing = await SqlGlobalEnvironment.create({ id: uuidv4(), workspaceId, variables: JSON.stringify(variables), updatedAt: new Date() } as any);
       } catch (e: any) {
         if (e?.name !== 'SequelizeUniqueConstraintError') throw e;
         existing = await SqlGlobalEnvironment.findOne({ where: { workspaceId } });
@@ -102,10 +102,10 @@ export const EnvironmentRepository = {
       }
     }
     if (!opts) {
-      await existing.update({ variables: JSON.stringify(variables) });
+      await existing.update({ variables: JSON.stringify(variables), updatedAt: new Date() });
       return globalSql(existing);
     }
-    const ok = await casUpdate(SqlGlobalEnvironment, { workspaceId }, { variables: JSON.stringify(variables) }, opts);
+    const ok = await casUpdate(SqlGlobalEnvironment, { workspaceId }, { variables: JSON.stringify(variables), updatedAt: new Date() }, opts);
     const current = globalSql((await SqlGlobalEnvironment.findOne({ where: { workspaceId } }))!);
     if (!ok && opts.baseVersion !== undefined) throw new EnvStaleVersionError(current);
     return current;

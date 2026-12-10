@@ -10,6 +10,9 @@ import { replayHistoryItem, splitUrl, relTime } from '../history/HistorySidebar'
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { isOwnVersion } from '../../utils/clientSession';
+import { useConflictBanner, savedByLabel, serverFields } from '../../store/conflictStore';
+import { confirmDiscardEdits } from '../../utils/dialog';
+import { toRequestPayload } from '../../utils/requestPayload';
 import { UrlBar } from './UrlBar';
 import { KeyValueEditor } from './KeyValueEditor';
 import { BodyEditor } from './BodyEditor';
@@ -181,6 +184,7 @@ export function RequestEditor() {
       )}
 
       <RefreshedBanner tabId={activeRequest?.tabId} />
+      <ConflictBanner tabId={activeRequest?.tabId} />
 
       {/* Tabs */}
       <Tabs ariaLabel="Request sections" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="px-4 bg-background"
@@ -316,26 +320,56 @@ export function RequestEditor() {
   );
 }
 
+/**
+ * CONFLICT-UX: another user or session saved a newer version under this tab's unsaved edits. Says who, offers that
+ * version (after a confirm that the edits are discarded), and clears the mark once the tab's content equals it.
+ */
+function ConflictBanner({ tabId }: { tabId?: string }) {
+  const hit = useConflictBanner((s) => (tabId ? s.byTab[tabId] : undefined));
+  const active = useRequestStore((s) => (tabId && s.activeRequest?.tabId === tabId ? s.activeRequest : null));
+  const sameAsServer = !!hit && !!active && JSON.stringify(toRequestPayload(serverFields(active))) === JSON.stringify(toRequestPayload(serverFields(hit.server)));
+  useEffect(() => {
+    if (!tabId || !hit || !active) return;
+    if (!active.isConflicted) { useConflictBanner.getState().drop(tabId); return; } // saved, overwritten or reloaded
+    if (sameAsServer) {
+      useRequestStore.getState().takeServerVersion(tabId, serverFields(hit.server));
+      useConflictBanner.getState().drop(tabId);
+    }
+  }, [tabId, hit, active?.isConflicted, sameAsServer]);
+  if (!tabId || !hit || hit.hidden || !active?.isConflicted) return null;
+  const load = async () => {
+    if (!(await confirmDiscardEdits())) return;
+    useRequestStore.getState().takeServerVersion(tabId, serverFields(hit.server));
+    useConflictBanner.getState().drop(tabId);
+  };
+  return (
+    <div data-testid="conflict-banner" role="status" className="px-4 py-1.5 text-xs bg-warning-subtle text-text border-b border-warning/30 flex flex-wrap items-center gap-2">
+      <span className="mr-auto">A newer version was saved by {hit.by}. Your unsaved edits are still here; saving asks before overwriting it.</span>
+      <button type="button" data-testid="conflict-banner-load" onClick={load} className="h-7 px-2.5 rounded bg-primary-strong text-white">Load server version</button>
+      <button type="button" data-testid="conflict-banner-keep" onClick={() => useConflictBanner.getState().hide(tabId)} className="h-7 px-2.5 rounded border border-border hover:bg-hover">Keep my edits</button>
+    </div>
+  );
+}
+
 /** A teammate's WSDL refresh changed this request while it has unsaved edits: nothing changes here until "Load". */
 function RefreshedBanner({ tabId }: { tabId?: string }) {
   const hit = useRefreshBanner((s) => (tabId ? s.byTab[tabId] : undefined));
   if (!tabId || !hit) return null;
   const load = () => {
-    const r = hit.request;
-    const fresh = { name: r.name, method: r.method, url: r.url, params: r.params ?? [], headers: r.headers ?? [], auth: r.auth, body: r.body, settings: r.settings ?? {},
-      preRequestScript: r.preRequestScript ?? '', testScript: r.testScript ?? '', description: r.description, updatedAt: r.updatedAt,
-      version: r.version, updatedBy: r.updatedBy ?? null, updatedBySession: r.updatedBySession ?? null, isConflicted: false, isDirty: false };
-    const rs = useRequestStore.getState();
-    rs.takeServerVersion(tabId, fresh);
+    useRequestStore.getState().takeServerVersion(tabId, serverFields(hit.request));
     useRefreshBanner.getState().drop(tabId);
+    useConflictBanner.getState().drop(tabId);
   };
   const keep = () => {
     // Another user's or session's refresh: saving later goes through the usual conflict check (the stored version is
     // newer). This session's own refresh is not a conflict (CONFLICT-SESSION): the next save simply replaces it.
     const rs = useRequestStore.getState();
-    if (!isOwnVersion(hit.request, useAuthStore.getState().user?.id)) {
+    const me = useAuthStore.getState().user?.id;
+    if (!isOwnVersion(hit.request, me)) {
       rs.updateTab(tabId, { isConflicted: true });
       if (rs.activeRequest?.tabId === tabId) rs.updateActiveRequest({ isConflicted: true });
+      // Remembered (banner hidden: the user just chose to keep) so the tab can still load it later.
+      useConflictBanner.getState().put(tabId, { by: savedByLabel({ ...hit.request, updatedByName: hit.request._wsdlRefresh?.by }, me), server: hit.request, hidden: true });
     }
     useRefreshBanner.getState().drop(tabId);
   };

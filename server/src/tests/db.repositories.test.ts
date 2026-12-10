@@ -856,7 +856,10 @@ describe('EnvironmentRepository (SQL)', () => {
     const g0 = await EnvironmentRepository.upsertGlobal(gws, []);
     const g1 = await EnvironmentRepository.upsertGlobal(gws, v('a'), { origin: other, baseVersion: g0.version });
     expect(g1).toMatchObject({ version: (g0.version ?? 0) + 1, updatedBySession: other.session });
+    // CONFLICT-UX P2a: Globals carry a real save time (the conflict dialog shows it).
+    expect(new Date(g1.updatedAt as any).getTime()).toBeGreaterThan(Date.now() - 60000);
     await expect(EnvironmentRepository.upsertGlobal(gws, v('b'), { origin: me, baseVersion: g0.version })).rejects.toBeInstanceOf(EnvStaleVersionError);
+    await expect(EnvironmentRepository.upsertGlobal(gws, v('b'), { origin: me, baseVersion: g0.version })).rejects.toMatchObject({ current: { updatedAt: expect.any(Date) } });
     expect((await EnvironmentRepository.findGlobal(gws))!.variables[0].value).toBe('a');
   });
 
@@ -1581,6 +1584,30 @@ describe('WSDL refresh matching', () => {
     const onlyB = await imp(W({ ops: [['Get', 'B']] }));
     const b = run(o, onlyB, reqs);
     expect(b.r.map((x) => [x.id, x.status, inputOf(onlyB, x.newKey)])).toEqual([['rA', 'removed', null], ['rB', 'same', 'B']]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CONFLICT-UX P2a: migration 036 (global_environments.updatedAt)
+// ─────────────────────────────────────────────────────────────────────────────
+describe('migration 036 global environment updatedAt', () => {
+  it('adds a nullable updatedAt to global_environments, is idempotent, and down() keeps SQLite tables intact', async () => {
+    const db = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
+    const qi = db.getQueryInterface();
+    const { DataTypes } = require('sequelize');
+    await qi.createTable('global_environments', { id: { type: DataTypes.STRING(36), primaryKey: true }, workspaceId: DataTypes.STRING(36) });
+    await qi.bulkInsert('global_environments', [{ id: 'g1', workspaceId: 'w1' }]);
+    const mig = require('../db/migrations/036-global-env-updated-at');
+    await mig.up({ context: qi });
+    await mig.up({ context: qi });
+    const cols = await qi.describeTable('global_environments');
+    expect(cols.updatedAt).toBeDefined();
+    expect(cols.updatedAt.allowNull).toBe(true);
+    const [rows] = await db.query("SELECT updatedAt FROM global_environments WHERE id = 'g1'");
+    expect((rows as any[])[0].updatedAt).toBeNull();
+    await mig.down({ context: qi });
+    expect((await qi.describeTable('global_environments')).updatedAt).toBeDefined();
+    await db.close();
   });
 });
 
