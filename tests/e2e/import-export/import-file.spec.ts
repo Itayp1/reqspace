@@ -936,6 +936,12 @@ ${body}
       await page.getByTestId('import-btn').click();
       await page.getByTestId('import-tab-wsdl').click();
     }
+    /** WSDL-N13: imports on hosts other than the WSDL's own are fetched only after the user allows those hosts. */
+    async function allowOtherHosts(page: Page) {
+      await expect(page.getByTestId('import-wsdl-remote')).toBeVisible();
+      await page.getByTestId('import-wsdl-allow-remote').check();
+      await page.getByTestId('import-submit').click();
+    }
     const DEEP_SITE = {
       'https://deep.example.test/svc/main.wsdl?wsdl': '﻿' + dwsdl({ types: IMPORT_A('xsd/a.xsd?v=1') }),
       'https://deep.example.test/svc/xsd/a.xsd?v=1': A_XSD('../common/b.xsd'),
@@ -944,13 +950,17 @@ ${body}
       'https://other.example.test/d.xsd': D_XSD,
     };
 
-    test('URL import fetches every level in the browser (?query, ./, ../, BOM, another host) and the set validates', async ({ page }) => {
+    test('URL import fetches every level in the browser (?query, ./, ../, BOM, another host after the user allows it) and the set validates', async ({ page }) => {
       const hits = await serve(page, DEEP_SITE);
       await openWsdl(page, 'wsdl_deep_url');
       await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/svc/main.wsdl?wsdl');
       await page.getByTestId('import-submit').click();
+      await expect(page.getByTestId('import-error')).toContainText('other hosts');
+      await expect(page.getByTestId('import-wsdl-remote')).toContainText('https://other.example.test/d.xsd');
+      expect(hits).not.toContain('https://other.example.test/d.xsd');
+      await allowOtherHosts(page);
       await expectToast(page, 'success', 'Imported “Deep”: 1 request');
-      expect(hits.filter((h) => !h.includes('main.wsdl')).sort()).toEqual(Object.keys(DEEP_SITE).filter((k) => !k.includes('main.wsdl')).sort());
+      expect(Array.from(new Set(hits.filter((h) => !h.includes('main.wsdl')))).sort()).toEqual(Object.keys(DEEP_SITE).filter((k) => !k.includes('main.wsdl')).sort());
     });
 
     test('URL import: an XSD two levels down that answers 404 names that file', async ({ page }) => {
@@ -973,15 +983,15 @@ ${body}
       await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/svc/main.wsdl?wsdl');
       await page.getByTestId('import-submit').click();
       await expect(page.getByTestId('import-error')).toContainText('https://deep.example.test/svc/common/c.xsd (HTTP 404)');
-      // the other imports were still fetched
-      expect(hits).toContain('https://other.example.test/d.xsd');
       const item = page.getByTestId('import-wsdl-missing-item');
       await expect(item).toHaveCount(1);
       await expect(item).toContainText('Missing');
       await page.getByTestId('import-wsdl-add-files').setInputFiles([{ name: 'c.xsd', mimeType: 'text/xml', buffer: Buffer.from(C_XSD) }]);
       await expect(item).toContainText('Added');
-      await page.getByTestId('import-submit').click();
+      await allowOtherHosts(page);
       await expectToast(page, 'success', 'Imported “Deep”');
+      // the other imports were still fetched
+      expect(hits).toContain('https://other.example.test/d.xsd');
       expect(w3).toEqual([]);
     });
 
@@ -994,11 +1004,11 @@ ${body}
       await openWsdl(page, 'wsdl_deep_neterr');
       await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/svc/main.wsdl?wsdl');
       await page.getByTestId('import-submit').click();
-      // every import is tried (WSDL-M5), so the first error also waits out the hanging d.xsd
+      // d.xsd is on another host: not requested (so not waited for) until the user allows it
       await expect(page.getByTestId('import-error')).toContainText('https://deep.example.test/svc/common/c.xsd', { timeout: 45_000 });
 
       await page.unroute('https://deep.example.test/svc/common/c.xsd');
-      await page.getByTestId('import-submit').click();
+      await allowOtherHosts(page);
       await expect(page.getByTestId('import-error')).toContainText(/https:\/\/other\.example\.test\/d\.xsd.*timed out/, { timeout: 45_000 });
       await expect(page.getByTestId('import-submit')).toBeEnabled();
     });
@@ -1040,8 +1050,15 @@ ${body}
       expect(hits).toEqual([]);
       await page.getByTestId('import-wsdl-allow-remote').check();
       await page.getByTestId('import-submit').click();
-      await expectToast(page, 'success', 'Imported “Deep”');
+      // WSDL-N13: a.xsd -> b.xsd reach another host the user had not seen: listed, not fetched, asked again
+      await expect(page.getByTestId('import-error')).toContainText('other hosts');
+      await expect(page.getByTestId('import-wsdl-remote')).toContainText('https://other.example.test/d.xsd');
+      await expect(page.getByTestId('import-wsdl-allow-remote')).not.toBeChecked();
       expect(hits).toContain('https://deep.example.test/svc/xsd/a.xsd?v=1');
+      expect(hits).not.toContain('https://other.example.test/d.xsd');
+      await allowOtherHosts(page);
+      await expectToast(page, 'success', 'Imported “Deep”');
+      expect(hits).toContain('https://other.example.test/d.xsd');
     });
 
     test('paste: a pasted WSDL with a relative chain asks for the files and imports once they are added', async ({ page }) => {
@@ -1064,6 +1081,7 @@ ${body}
       await openWsdl(page, 'wsdl_deep_utf16');
       await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/svc/main.wsdl?wsdl');
       await page.getByTestId('import-submit').click();
+      await allowOtherHosts(page);
       await expectToast(page, 'success', 'Imported “Deep”');
 
       await page.getByTestId('import-btn').click();

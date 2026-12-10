@@ -194,9 +194,32 @@ describe('WSDL bundle collection (pure parts)', () => {
     const held = await collectWsdlBundle({ text: main, fetchText });
     expect(seen).toEqual([]);
     expect(held.remote).toEqual(['http://10.0.0.5/admin.xsd']);
-    const allowed = await collectWsdlBundle({ text: main, fetchText, allowRemote: true });
+    const allowed = await collectWsdlBundle({ text: main, fetchText, allowHosts: ['10.0.0.5'] });
     expect(seen).toEqual(['http://10.0.0.5/admin.xsd']);
     expect(allowed.files.map((f) => f.url)).toEqual([undefined, 'http://10.0.0.5/admin.xsd']);
+  });
+
+  // WSDL-N13: allowing the hosts the user saw let a fetched file reach any further host; a URL import reached any host.
+  it('N13: only the hosts the user allowed are fetched (plus the WSDL URL host); new hosts found on the way are returned in remote', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const xsd = (imp: string) => `<xs:schema ${X}>${imp ? `<xs:import schemaLocation="${imp}"/>` : ''}</xs:schema>`;
+    const docs: Record<string, string> = {
+      'https://h.test/main.wsdl': `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" ${X}><wsdl:types>${xsd('a.xsd').replace('</xs:schema>', '<xs:import schemaLocation="https://a.test/a.xsd"/></xs:schema>')}</wsdl:types></wsdl:definitions>`,
+      'https://h.test/a.xsd': xsd(''),
+      'https://a.test/a.xsd': xsd('http://127.0.0.1:8080/b.xsd'),
+      'http://127.0.0.1:8080/b.xsd': xsd(''),
+    };
+    const seen: string[] = [];
+    const fetchText = async (u: string) => { seen.push(u); return docs[u]; };
+    const url = await collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText });
+    expect(seen).toEqual(['https://h.test/main.wsdl', 'https://h.test/a.xsd']);
+    expect(url.remote).toEqual(['https://a.test/a.xsd']);
+    seen.length = 0;
+    const more = await collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText, allowHosts: ['a.test'] });
+    expect(seen).not.toContain('http://127.0.0.1:8080/b.xsd');
+    expect(more.remote).toEqual(['http://127.0.0.1:8080/b.xsd']);
+    const pasted = await collectWsdlBundle({ text: docs['https://h.test/main.wsdl'].replace('a.xsd"/><xs:import', 'x"/><xs:import'), extras: [{ name: 'x', content: xsd('') }], fetchText, allowHosts: ['a.test'] });
+    expect(pasted.remote).toEqual(['http://127.0.0.1:8080/b.xsd']);
   });
 
   // WSDL-M5: one unreachable import (often a W3C/OASIS schema from an intranet) failed the whole URL import.

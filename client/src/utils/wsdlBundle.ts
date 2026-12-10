@@ -101,8 +101,11 @@ export interface CollectInput {
   name?: string;
   extras?: { name: string; content: string }[];
   fetchText?: (url: string) => Promise<string>;
-  /** Pasted / uploaded document: fetch its absolute http(s) imports (the user agreed). Without it they are only listed in `remote`. */
-  allowRemote?: boolean;
+  /**
+   * Hosts (URL.host) the user allowed to be fetched from this machine. Any other host (for a URL import: other than the
+   * WSDL's own host) is not requested, only listed in `remote` for the user to confirm, at every level of the imports.
+   */
+  allowHosts?: string[];
 }
 
 /**
@@ -127,6 +130,8 @@ export async function collectWsdlBundle(input: CollectInput): Promise<{ files: B
   const strip = (u: string) => { try { const x = new URL(u); x.hash = ''; return x.href; } catch { return u; } };
   const byUrl = new Set<string>();
   const queue: BundleFile[] = [];
+  const allowed = new Set((input.allowHosts ?? []).map((h) => h.toLowerCase()));
+  if (input.url) { try { allowed.add(new URL(input.url.trim()).host.toLowerCase()); } catch { /* fetchText reports the bad URL */ } }
 
   if (input.url) {
     const url = strip(input.url.trim());
@@ -147,8 +152,8 @@ export async function collectWsdlBundle(input: CollectInput): Promise<{ files: B
       if (abs && isHttp(abs)) {
         abs = strip(abs);
         if (byUrl.has(abs) || isWellKnownSchemaUrl(abs)) continue;
-        // A document the user pasted or uploaded names its own hosts: no request goes out until the user allows it.
-        if (!input.url && !input.allowRemote) { if (!remote.includes(abs)) remote.push(abs); continue; }
+        // A host the user has not allowed (loopback, an intranet address, any other host): no request goes out until they do.
+        if (!allowed.has(new URL(abs).host.toLowerCase())) { if (!remote.includes(abs)) remote.push(abs); continue; }
         byUrl.add(abs);
         const name = basenameOf(new URL(abs).pathname) || `file${files.length}.xsd`;
         let content: string;

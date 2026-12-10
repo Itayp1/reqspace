@@ -139,6 +139,14 @@ function isEnvironmentFile(parsed: any): boolean {
   return Array.isArray(parsed.values) || Array.isArray(parsed.variables);
 }
 
+/** Loopback, link-local and private-range hosts (and .local names): pointed out before anything is fetched from them. */
+function isLocalAddress(u: string): boolean {
+  let h = '';
+  try { h = new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, ''); } catch { return false; }
+  return h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '::1' || (h.includes(':') && /^(f[cd]|fe80:)/.test(h))
+    || /^(127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h);
+}
+
 /** Compiles the imported schema set once (in the validator worker): the reason Validate cannot use it, else null. */
 async function wsdlSchemaProblem(schemaId?: string): Promise<string | null> {
   if (!schemaId) return null;
@@ -169,6 +177,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
   const [wsdlFailed, setWsdlFailed] = useState<{ location: string; reason: string }[]>([]);
   // A pasted / uploaded WSDL's absolute imports are fetched only once the user allows it (they name arbitrary hosts).
   const [wsdlAllowRemote, setWsdlAllowRemote] = useState(false);
+  // Absolute imports found while collecting (a URL import, or files fetched after the user allowed their hosts).
+  const [wsdlRemoteFound, setWsdlRemoteFound] = useState<string[]>([]);
   const [wsdlResult, setWsdlResult] = useState<null | {
     collectionId: string; name: string; requestCount: number; folderCount: number;
     ports: { name: string; soapVersion: string }[]; warnings: { code: string; message: string }[];
@@ -218,6 +228,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
     setWsdlFileName(file.name);
     setWsdlExtras([]);
     setWsdlAllowRemote(false);
+    setWsdlRemoteFound([]);
     setError('');
   };
 
@@ -232,6 +243,11 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
   const wsdlPlan = useMemo(
     () => (wsdlText.trim() ? planWsdlBundle({ content: wsdlText }, wsdlExtras) : null),
     [wsdlText, wsdlExtras],
+  );
+  // Every absolute import waiting for the user's OK: one checkbox allows all of their hosts.
+  const wsdlRemote = useMemo(
+    () => Array.from(new Set([...(wsdlText.trim() ? wsdlPlan?.remote ?? [] : []), ...wsdlRemoteFound])),
+    [wsdlText, wsdlPlan, wsdlRemoteFound],
   );
 
   const importReqSpaceCollection = async (json: any) => {
@@ -440,16 +456,25 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
         if (!wsdlUrl.trim() && !wsdlText.trim()) { setError('Please enter a WSDL URL or provide a WSDL document.'); setLoading(false); return; }
         // Everything is fetched from the user's own machine (not the server) so internal hosts work and the server is not a request relay.
         const useText = !!wsdlText.trim();
-        if (useText && wsdlPlan?.remote.length && !wsdlAllowRemote) {
-          setError(`This WSDL imports ${wsdlPlan.remote.length === 1 ? 'a file' : `${wsdlPlan.remote.length} files`} from other hosts. Check "Fetch them from this machine" to load ${wsdlPlan.remote.length === 1 ? 'it' : 'them'} from your machine, or add ${wsdlPlan.remote.length === 1 ? 'it' : 'them'} as files.`);
+        const otherHosts = (n: number) => `This WSDL imports ${n === 1 ? 'a file' : `${n} files`} from other hosts. Check "Fetch them from this machine" to load ${n === 1 ? 'it' : 'them'} from your machine, or add ${n === 1 ? 'it' : 'them'} as files.`;
+        if (wsdlRemote.length && !wsdlAllowRemote) {
+          setError(otherHosts(wsdlRemote.length));
           setLoading(false);
           return;
         }
-        const { files, failed } = await collectWsdlBundle(useText
-          ? { text: wsdlText, name: wsdlFileName || 'service.wsdl', extras: wsdlExtras, allowRemote: wsdlAllowRemote }
-          : { url: wsdlUrl.trim(), extras: wsdlExtras });
+        const allowHosts = wsdlAllowRemote ? wsdlRemote.map((u) => { try { return new URL(u).host; } catch { return ''; } }) : [];
+        const { files, failed, remote } = await collectWsdlBundle(useText
+          ? { text: wsdlText, name: wsdlFileName || 'service.wsdl', extras: wsdlExtras, allowHosts }
+          : { url: wsdlUrl.trim(), extras: wsdlExtras, allowHosts });
         setWsdlFailed(failed);
-        if (failed.length) throw new Error(`${failed.map((f) => f.reason).join('; ')}. Add ${failed.length === 1 ? 'that file' : 'those files'} below, or check the URL.`);
+        const failedMsg = failed.length ? `${failed.map((f) => f.reason).join('; ')}. Add ${failed.length === 1 ? 'that file' : 'those files'} below, or check the URL.` : '';
+        if (remote.length) {
+          // hosts the user has not seen yet (a URL import's other hosts, or reached through a fetched file): ask again
+          setWsdlRemoteFound((prev) => Array.from(new Set([...prev, ...remote])));
+          setWsdlAllowRemote(false);
+          throw new Error([failedMsg, otherHosts(remote.length)].filter(Boolean).join(' '));
+        }
+        if (failedMsg) throw new Error(failedMsg);
         const res = await api.post(`/import/wsdl`, {
           workspaceId: activeWorkspace._id,
           main: 'f0',
@@ -648,7 +673,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
                 spellCheck={false}
                 className={`w-full ${inputClass}`}
                 value={wsdlUrl}
-                onChange={(e) => { setWsdlUrl(e.target.value); setWsdlFailed([]); }}
+                onChange={(e) => { setWsdlUrl(e.target.value); setWsdlFailed([]); setWsdlRemoteFound([]); setWsdlAllowRemote(false); }}
                 placeholder='http://www.dneonline.com/calculator.asmx?wsdl'
               />
               {!wsdlText.trim() && wsdlFailed.length > 0 && (
@@ -688,17 +713,21 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
                 spellCheck={false}
                 className={`h-24 resize-none ${inputClass}`}
                 value={wsdlText}
-                onChange={(e) => setWsdlText(e.target.value)}
+                onChange={(e) => { setWsdlText(e.target.value); setWsdlRemoteFound([]); }}
                 placeholder="<definitions ...>"
               />
-              {wsdlPlan && wsdlPlan.remote.length > 0 && (
+              {wsdlRemote.length > 0 && (
                 <div data-testid="import-wsdl-remote" className="mt-3 bg-warning-subtle border border-warning/40 rounded p-3 text-xs">
                   <h4 className="flex items-center gap-1.5 font-semibold text-text">
                     <TriangleAlert className="w-3.5 h-3.5 text-warning" aria-hidden="true" />
-                    This WSDL imports {wsdlPlan.remote.length === 1 ? 'a file' : `${wsdlPlan.remote.length} files`} from other hosts
+                    This WSDL imports {wsdlRemote.length === 1 ? 'a file' : `${wsdlRemote.length} files`} from other hosts
                   </h4>
                   <ul className="mt-2 space-y-1">
-                    {wsdlPlan.remote.map((u) => <li key={u} className="font-mono truncate" title={u}>{u}</li>)}
+                    {wsdlRemote.map((u) => (
+                      <li key={u} className="font-mono truncate" title={u}>
+                        {u}{isLocalAddress(u) && <span className="ml-1.5 font-sans text-warning">(local or private network address)</span>}
+                      </li>
+                    ))}
                   </ul>
                   <label className="mt-2 flex items-center gap-2 text-text">
                     <input type="checkbox" data-testid="import-wsdl-allow-remote" checked={wsdlAllowRemote} onChange={(e) => setWsdlAllowRemote(e.target.checked)} />
