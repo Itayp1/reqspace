@@ -754,6 +754,15 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await page.getByTestId('response-save-snapshot').click();
     await page.getByTestId('snapshot-save').click();
     await expect(page.getByTestId('snapshot-count')).toHaveText('1');
+    // UX P2-12: the camera alone (count in the label) keeps the name readable; a ~24px hit area; the count shows when open.
+    const toggle = page.getByTestId('snapshot-toggle');
+    await expect(toggle).toHaveAttribute('aria-label', '1 saved response');
+    await expect(page.getByTestId('snapshot-count')).toBeHidden();
+    const box = (await toggle.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
+    await toggle.click();
+    await expect(page.getByTestId('snapshot-count')).toBeVisible();
+    await toggle.click();
     // Change the URL and save it, then restore the snapshot.
     await page.getByTestId('request-url-input').click();
     await page.keyboard.press('ControlOrMeta+a');
@@ -779,6 +788,17 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await open(page, () => reply);
     await send(page);
     await page.getByTestId('response-save-snapshot').click();
+    // UX P2-13: the name is focused and selected (type to replace it), and Tab stays in the dialog.
+    const nameInput = page.getByTestId('snapshot-name');
+    await expect(nameInput).toBeFocused();
+    expect(await nameInput.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd, el.value.length])).toEqual([0, expect.any(Number), expect.any(Number)]);
+    expect(await nameInput.evaluate((el: HTMLInputElement) => el.selectionEnd === el.value.length && el.value.length > 0)).toBe(true);
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift+Tab');
+    expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="snapshot-dialog"]')), 'Shift+Tab stays in the dialog').toBe(true);
+    await page.getByTestId('snapshot-save').focus();
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="snapshot-dialog"]')), 'Tab from the last control wraps').toBe(true);
     // SN-1: saved responses are published on share links as they are.
     await expect(page.getByTestId('snapshot-share-notice')).toContainText('publish saved responses as they are');
     const warn = page.getByTestId('snapshot-size-warning');

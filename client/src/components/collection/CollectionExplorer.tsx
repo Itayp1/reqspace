@@ -436,9 +436,11 @@ const RequestNodeImpl = ({
       {!isRenaming && snaps.length > 0 && (
         <button type="button" data-testid="snapshot-toggle" aria-expanded={snapsOpen} aria-label={`${snaps.length} saved response${snaps.length === 1 ? '' : 's'}`}
           title="Saved responses" onClick={(e) => { e.stopPropagation(); setSnapsOpen((o) => !o); }}
-          className="self-center shrink-0 inline-flex items-center gap-0.5 px-1 rounded text-2xs text-text-muted hover:bg-border">
-          <Camera className="w-3 h-3" aria-hidden="true" /><span data-testid="snapshot-count" className="tabular-nums">{snaps.length}</span>
-          <ChevronRight className={`w-3 h-3 transition-transform ${snapsOpen ? 'rotate-90' : ''}`} aria-hidden="true" />
+          className="self-center shrink-0 inline-flex items-center justify-center gap-0.5 min-w-6 h-6 px-1 rounded text-2xs text-text-muted hover:bg-border">
+          {/* UX P2-12: the camera alone keeps the name readable; the count shows while the list is open (and in the label). */}
+          <Camera className="w-3 h-3" aria-hidden="true" />
+          <span data-testid="snapshot-count" className={`tabular-nums ${snapsOpen ? '' : 'hidden'}`}>{snaps.length}</span>
+          {snapsOpen && <ChevronRight className="w-3 h-3 rotate-90" aria-hidden="true" />}
         </button>
       )}
       {!isRenaming && (

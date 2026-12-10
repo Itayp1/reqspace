@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, Camera, TriangleAlert } from 'lucide-react';
 import { DialogPanel } from '../ui/Dialog';
 import { ModalOverlay } from '../common/ModalOverlay';
@@ -31,6 +31,18 @@ export function SnapshotDialog({ onClose, request, response, sampleElement, edit
   const [busy, setBusy] = useState(false);
   useEscape(busy ? undefined : onClose);
   const toast = useToastStore((s) => s.addToast);
+  // UX P2-13: the name is focused and selected once the dialog is in place (type to replace the default), and Tab stays inside.
+  const formRef = useRef<HTMLFormElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { const t = setTimeout(() => { nameRef.current?.focus(); nameRef.current?.select(); }, 0); return () => clearTimeout(t); }, []);
+  const trapTab = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab' || !formRef.current) return;
+    const all = [...formRef.current.querySelectorAll<HTMLElement>('input, textarea, button, select, [tabindex]:not([tabindex="-1"])')].filter((el) => !(el as HTMLButtonElement).disabled);
+    if (!all.length) return;
+    const first = all[0], last = all[all.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
   const bytes = response && !response.isBase64 ? new Blob([response.body ?? '']).size : 0;
   const over = bytes > MAX_SNAPSHOT_BODY_BYTES;
 
@@ -57,7 +69,7 @@ export function SnapshotDialog({ onClose, request, response, sampleElement, edit
   return (
     <ModalOverlay role="dialog" aria-modal="true" aria-labelledby="snapshot-dialog-title">
       <DialogPanel data-testid="snapshot-dialog" className="max-w-[440px]">
-        <form onSubmit={submit}>
+        <form ref={formRef} onSubmit={submit} onKeyDown={trapTab}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-border">
             <h2 id="snapshot-dialog-title" className="font-semibold flex items-center gap-2">
               <Camera size={16} aria-hidden="true" />{edit ? 'Rename snapshot' : 'Save response to request'}
@@ -67,7 +79,7 @@ export function SnapshotDialog({ onClose, request, response, sampleElement, edit
           <div className="p-4 flex flex-col gap-3 text-sm">
             <label className="flex flex-col gap-1">
               <span className="font-medium">Name</span>
-              <input data-testid="snapshot-name" autoFocus maxLength={120} value={name} onChange={(e) => setName(e.target.value)}
+              <input ref={nameRef} data-testid="snapshot-name" autoFocus maxLength={120} value={name} onChange={(e) => setName(e.target.value)}
                 className="bg-background border border-border rounded px-2 py-1.5 focus:border-primary outline-none" />
             </label>
             <label className="flex flex-col gap-1">
