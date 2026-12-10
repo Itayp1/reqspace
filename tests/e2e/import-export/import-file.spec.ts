@@ -1469,6 +1469,25 @@ ${body}
         const ds = `<SaveOrders xmlns="http://tempuri.org/"><ds><xs:schema xmlns:xs="${XSN}" id="NewDataSet"><xs:element name="x"/></xs:schema><other xmlns="">1</other></ds></SaveOrders>`;
         expect((await lint(set, ds)).join()).not.toMatch(/did not compile|schema'/);
       });
+
+      test('N3 a bundled or inline copy of a well-known namespace wins over the built-in one (no duplicate components)', async () => {
+        const DSN = 'http://www.w3.org/2000/09/xmldsig#';
+        const DS_URL = 'http://www.w3.org/TR/2002/REC-xmldsig-core-20020212/xmldsig-core-schema.xsd';
+        const ownDs = `<xs:schema xmlns:xs="${XSN}" xmlns:ds="${DSN}" targetNamespace="${DSN}" elementFormDefault="qualified"><xs:simpleType name="CryptoBinary"><xs:restriction base="xs:string"><xs:maxLength value="4"/></xs:restriction></xs:simpleType><xs:element name="KeyName" type="ds:CryptoBinary"/><xs:element name="Signature" type="xs:string"/></xs:schema>`;
+        const saml = `<xs:schema xmlns:xs="${XSN}" xmlns:ds="${DSN}" targetNamespace="urn:saml" elementFormDefault="qualified"><xs:import namespace="${DSN}" schemaLocation="xmldsig-core-schema.xsd"/><xs:element name="Assertion"><xs:complexType><xs:sequence><xs:element ref="ds:Signature" minOccurs="0"/></xs:sequence></xs:complexType></xs:element></xs:schema>`;
+        const req = `<xs:schema targetNamespace="urn:t" elementFormDefault="qualified" xmlns:s="urn:saml" xmlns:ds="${DSN}"><xs:import namespace="urn:saml" schemaLocation="xsd/saml.xsd"/><xs:import namespace="${DSN}" schemaLocation="${DS_URL}"/><xs:element name="Req"><xs:complexType><xs:sequence><xs:element ref="s:Assertion"/><xs:element ref="ds:KeyName" minOccurs="0"/></xs:sequence></xs:complexType></xs:element></xs:schema>`;
+        const body = (k: string) => `<t:Req xmlns:t="urn:t"><s:Assertion xmlns:s="urn:saml"/><ds:KeyName xmlns:ds="${DSN}">${k}</ds:KeyName></t:Req>`;
+        for (const base of [B, null]) {
+          const { set } = await imported(at(base, [['main.wsdl', docWsdl(req)], ['xsd/saml.xsd', saml], ['xsd/xmldsig-core-schema.xsd', ownDs]]));
+          expect(await lint(set, body('AA==')), String(base)).toEqual([]);
+          expect((await lint(set, body('AAAAAAAA'))).join(), String(base)).toMatch(/maxLength/);
+        }
+        // an inline copy of the namespace, imported elsewhere by the official URL
+        const inline = `<xs:schema targetNamespace="${DSN}" xmlns:ds="${DSN}" elementFormDefault="qualified"><xs:simpleType name="CryptoBinary"><xs:restriction base="xs:base64Binary"/></xs:simpleType><xs:element name="KeyName" type="ds:CryptoBinary"/></xs:schema>`
+          + req.replace(/<xs:import namespace="urn:saml"[^>]*>/, '').replace('<xs:element ref="s:Assertion"/>', '');
+        const { set } = await imported(at(B, [['main.wsdl', docWsdl(inline)]]));
+        expect(await lint(set, `<t:Req xmlns:t="urn:t"><ds:KeyName xmlns:ds="${DSN}">AA==</ds:KeyName></t:Req>`)).toEqual([]);
+      });
     });
   });
 

@@ -725,6 +725,17 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
     }
     if (changed) schemaFiles.get(fx.name)!.content = new XMLSerializer().serializeToString(fx.doc);
   };
+  // A well-known namespace the bundle or an inline schema already provides: the built-in copy would declare its
+  // components twice ("CryptoBinary does already exist"), so its imports point at that document instead.
+  const builtIn = new Set(Array.from(virtualOf).filter(([id]) => id.startsWith('wk-')).map(([, v]) => v));
+  for (const [id, vname] of Array.from(virtualOf)) {
+    if (!builtIn.has(vname)) continue;
+    const own = Array.from(schemaFiles).find(([n, s]) => !builtIn.has(n) && s.tns === schemaFiles.get(vname)!.tns);
+    if (!own) continue;
+    schemaFiles.delete(vname);
+    virtualOf.set(id, own[0]);
+    fixups.splice(fixups.findIndex((f) => f.name === vname), 1);
+  }
   // A schema that refs {XMLSchema}schema imports that namespace (rewrite() then points it at the stub).
   for (const fx of fixups) {
     const r = fx.doc.documentElement;
