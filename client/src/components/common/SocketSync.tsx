@@ -1,7 +1,7 @@
 ﻿import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from '../../store/authStore';
-import { useCollectionStore } from '../../store/collectionStore';
+import { useCollectionStore, isWorkspaceLoading } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
@@ -63,8 +63,9 @@ export function SocketSync() {
     let connectedBefore = false;
     socket.on('connect', () => {
       socket.emit('join:workspace', workspaceId);
-      // On reconnect after sleep, fetch full tree to be safe
-      useCollectionStore.getState().loadWorkspace(workspaceId);
+      // On reconnect after sleep, fetch full tree to be safe. On the first connect the explorer's own load is
+      // usually still on the wire; asking again would only download the same tree twice.
+      if (connectedBefore || !isWorkspaceLoading(workspaceId)) useCollectionStore.getState().loadWorkspace(workspaceId);
       if (!connectedBefore) { connectedBefore = true; return; }
       void useSnapshotStore.getState().load(workspaceId);
       // Reconnect: events were missed, so also refresh environments and open tabs.
