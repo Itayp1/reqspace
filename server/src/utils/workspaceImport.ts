@@ -1,6 +1,6 @@
 import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
-import { SqlCollection, SqlFolder, SqlRequest, SqlEnvironment } from '../db/sql-models';
+import { SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlApiSchema, SqlRequestSnapshot } from '../db/sql-models';
 import { FileRepository, FileQuotaError, bodyHashes, withoutHashes, maxFileBytes, sha256Of } from '../repositories/FileRepository';
 import { TransferError, foldersParentsFirst } from './systemTransfer';
 
@@ -89,15 +89,16 @@ async function* entries(path: string): AsyncGenerator<Entry> {
 const parseJson = (v: unknown): any => { try { return typeof v === 'string' ? JSON.parse(v) : v; } catch { return null; } };
 
 const BATCH_ROWS = 500, BATCH_CHARS = 8 * 1024 * 1024;
-const MODELS: Record<string, any> = { collections: SqlCollection, folders: SqlFolder, requests: SqlRequest, environments: SqlEnvironment };
+const MODELS: Record<string, any> = { collections: SqlCollection, folders: SqlFolder, requests: SqlRequest, apiSchemas: SqlApiSchema, requestSnapshots: SqlRequestSnapshot, environments: SqlEnvironment };
 
 /** Adds the content of a workspace export file to a workspace. Every row gets a new id. */
 export async function importWorkspaceFile(path: string, workspaceId: string, userId: string): Promise<void> {
   // First pass: reads the file to its end (a damaged one stops here), stores the attached files and gives the
-  // collections and folders their new ids. Files first, each in its own short transaction: what cannot be stored
+  // collections, folders, requests and WSDL schemas their new ids. Files first, each in its own short transaction: what cannot be stored
   // (too big, over quota, damaged) leaves its row marked not saved, and the garbage collector removes anything a
   // failed import leaves behind.
   const collectionIds = new Map<string, string>(), folderIds = new Map<string, string>();
+  const requestIds = new Map<string, string>(), schemaIds = new Map<string, string>();
   const wanted = new Set<string>();
   for await (const { section, key, value } of entries(path)) {
     if (section === 'files') {
@@ -109,7 +110,12 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
       if (!value || typeof value !== 'object') throw damaged();
       if (section === 'collections') collectionIds.set(value.id, uuidv4());
       if (section === 'folders') folderIds.set(value.id, uuidv4());
-      if (section === 'requests') for (const h of bodyHashes(parseJson(value.body))) wanted.add(h);
+      if (section === 'apiSchemas') schemaIds.set(value.id, uuidv4());
+      if (section === 'requests') {
+        requestIds.set(value.id, uuidv4());
+        for (const h of bodyHashes(parseJson(value.body))) wanted.add(h);
+      }
+      if (section === 'requestSnapshots') for (const h of bodyHashes(parseJson(value.request)?.body)) wanted.add(h);
     }
   }
   const stored = await FileRepository.existing(workspaceId, [...wanted]);
@@ -133,12 +139,28 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
           if (row.parentFolderId && !folderIds.has(row.parentFolderId)) throw new Error('Dangling parentFolderId');
           rows.push({ ...row, id: folderIds.get(row.id), collectionId, parentFolderId: row.parentFolderId ? folderIds.get(row.parentFolderId) : null });
         } else if (section === 'requests') {
-          const made = { ...row, id: uuidv4(), collectionId, folderId: row.folderId ? (folderIds.get(row.folderId) || row.folderId) : null };
+          const made = { ...row, id: requestIds.get(row.id), collectionId, folderId: row.folderId ? (folderIds.get(row.folderId) || row.folderId) : null };
+          // The WSDL link points at the imported copy of the schema.
+          const settings = parseJson(made.settings);
+          if (schemaIds.has(settings?.schema?.id)) made.settings = JSON.stringify({ ...settings, schema: { ...settings.schema, id: schemaIds.get(settings.schema.id) } });
           const body = parseJson(made.body);
           if (bodyHashes(body).length) {
             const kept = withoutHashes(body, unsaved);
             made.body = JSON.stringify(kept);
             await FileRepository.setRefs(workspaceId, 'request', made.id, kept, t);
+          }
+          rows.push(made);
+        } else if (section === 'apiSchemas') {
+          if (!collectionIds.has(row.collectionId)) continue;
+          rows.push({ ...row, id: schemaIds.get(row.id), collectionId });
+        } else if (section === 'requestSnapshots') {
+          if (!requestIds.has(row.requestId) || !collectionIds.has(row.collectionId)) continue;
+          const made = { ...row, id: uuidv4(), requestId: requestIds.get(row.requestId), collectionId, workspaceId };
+          const request = parseJson(made.request);
+          if (bodyHashes(request?.body).length) {
+            const body = withoutHashes(request.body, unsaved);
+            made.request = JSON.stringify({ ...request, body });
+            await FileRepository.setRefs(workspaceId, 'snapshot', made.id, body, t);
           }
           rows.push(made);
         } else {

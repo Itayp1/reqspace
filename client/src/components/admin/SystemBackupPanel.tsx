@@ -100,7 +100,7 @@ export function SystemBackupPanel() {
   return (
     <div className="space-y-8" data-testid="system-backup">
       <p className="text-sm text-text-muted">
-        A complete, encrypted copy of this server: users (with password hashes), workspaces, collections, saved responses, environments including secret values,
+        A complete, encrypted copy of this server: users (with password hashes), workspaces, collections, saved responses, imported WSDL files, environments including secret values,
         profile variables, share links and, optionally, request history and system settings. Use it to move data to another environment, or back.
         Treat the file like a password vault: it is encrypted with the password you choose, and it is only as safe as that password.
       </p>

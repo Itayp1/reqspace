@@ -19,7 +19,7 @@ jest.mock('../middleware/auth', () => ({
 }));
 
 import {
-  initSqlModels, SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlAccessToken, SqlWorkspaceMember, SqlRequestSnapshot,
+  initSqlModels, SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlAccessToken, SqlWorkspaceMember, SqlRequestSnapshot, SqlApiSchema,
 } from '../db/sql-models';
 import {
   buildDump, decryptDump, previewImport, applyImport, TransferError, SystemDump, exportRecords, encryptRecords, openBackup,
@@ -37,6 +37,9 @@ import request from 'supertest';
 import adminRouter from '../routes/admin';
 import { SnapshotRepository } from '../repositories/SnapshotRepository';
 import { ENV_REGISTRY } from '../utils/serverEnvironment';
+import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
+import { guardRequestTime, UPLOAD_TIMEOUT_MS } from '../utils/requestDeadline';
+import http from 'http';
 
 const ids = { admin: uuidv4(), bob: uuidv4(), ws: uuidv4(), col: uuidv4(), parent: uuidv4(), child: uuidv4(), req: uuidv4(), env: uuidv4() };
 
@@ -274,6 +277,22 @@ describe('system transfer', () => {
     expect((await SqlRequestSnapshot.findAll()).map(r => r.id)).toEqual([snap.id]);
     expect([...await FileRepository.refHashes('snapshot', snap.id)]).toEqual([sha256]);
   });
+  it('[BACKUP-WSDL] imported WSDL schemas and the request links survive a restore; an older file leaves them in place', async () => {
+    const schema = await ApiSchemaRepository.create({ collectionId: ids.col, kind: 'wsdl', name: 'Svc', files: '[{"name":"a.wsdl"}]', validation: '{}', sha256: 'a'.repeat(64), sizeBytes: 2, createdBy: ids.bob });
+    await SqlRequest.update({ settings: JSON.stringify({ schema: { id: schema.id, operation: 'P#Op' } }) }, { where: { id: ids.req } });
+    const file = await streamed('pw-12345');
+    await SqlApiSchema.destroy({ where: {} });
+    await applyImport(await openBackup(onDisk(file), 'pw-12345'), { mode: 'replace', applyConfig: false });
+    expect((await ApiSchemaRepository.findById(schema.id))?.files).toBe('[{"name":"a.wsdl"}]');
+    expect(JSON.parse((await SqlRequest.findByPk(ids.req))!.settings).schema.id).toBe(schema.id);
+
+    const old = await buildDump({ includeHistory: false });
+    delete (old.tables as any).apiSchemas;
+    delete (old.meta as any).includesApiSchemas;
+    await SqlApiSchema.create({ ...(await SqlApiSchema.findByPk(schema.id))!.get({ plain: true }), id: uuidv4(), collectionId: uuidv4() });
+    await applyImport(old, { mode: 'replace', applyConfig: false });
+    expect((await SqlApiSchema.findAll()).map(r => r.id)).toEqual([schema.id]);
+  });
 });
 
 describe('[BACKUP-LIMIT] workspace import takes what the export writes', () => {
@@ -326,5 +345,70 @@ describe('[BACKUP-LIMIT] workspace import takes what the export writes', () => {
     expect(big.status).toBe(413);
     expect(big.body.message).toContain('SYSTEM_IMPORT_MAX_SIZE');
     expect(await SqlCollection.count({ where: { workspaceId } })).toBe(0);
+  });
+});
+
+describe('[WS-EXPORT-WSDL] the workspace export carries WSDL schemas and saved responses', () => {
+  const app = express().use('/api/admin', adminRouter);
+
+  it('round trips them with new ids and file references; without includeSecrets no secret leaves', async () => {
+    const source = uuidv4(), target = uuidv4(), col = uuidv4(), reqId = uuidv4();
+    for (const id of [source, target]) await SqlWorkspace.create({ id, name: 'W', description: '', ownerId: ids.admin, isPublic: false, isPersonal: false } as any);
+    await SqlCollection.create({ id: col, workspaceId: source, name: 'Soap', createdBy: ids.admin } as any);
+    const schema = await ApiSchemaRepository.create({ collectionId: col, kind: 'wsdl', name: 'Svc', sourceUrl: 'http://u:URL-SECRET@h/x?wsdl', files: '[]', validation: '{}', sha256: 'b'.repeat(64), sizeBytes: 2, createdBy: ids.admin });
+    await SqlRequest.create({ id: reqId, collectionId: col, name: 'Op', method: 'POST', url: 'http://a', createdBy: ids.admin, settings: JSON.stringify({ schema: { id: schema.id, operation: 'P#Op' } }) } as any);
+    const data = Buffer.from('only the saved response uses me'), sha256 = sha256Of(data);
+    await FileRepository.put(source, sha256, data, 'text/plain', ids.admin);
+    await SnapshotRepository.create({ requestId: reqId, collectionId: col, workspaceId: source, createdBy: ids.admin }, {
+      name: 'Saved', includeSecrets: true,
+      request: { method: 'POST', url: 'http://a', auth: { type: 'bearer', bearer: { token: 'AUTH-SECRET' } }, headers: [{ key: 'X-Api-Key', value: 'HEADER-SECRET' }], body: { mode: 'binary', binary: { filename: 'f', sha256 } } },
+      response: { status: 200, statusText: 'OK', headers: { 'set-cookie': 'COOKIE-SECRET' }, body: '{"access_token":"BODY-SECRET","n":1}', responseTime: 1, size: 1 },
+    });
+
+    const plain = await request(app).get(`/api/admin/export/${source}`);
+    expect(plain.body.requestSnapshots).toHaveLength(1);
+    expect(plain.body.apiSchemas).toHaveLength(1);
+    expect(plain.text).not.toMatch(/-SECRET/);
+
+    const full = await request(app).get(`/api/admin/export/${source}?includeSecrets=true`);
+    expect(full.body.requestSnapshots[0].request).toContain('AUTH-SECRET');
+    const res = await request(app).post(`/api/admin/import/${target}`).set('Content-Type', 'application/json').send(full.text);
+    expect(res.body).toEqual({ message: 'Import successful' });
+    const [made] = await SqlCollection.findAll({ where: { workspaceId: target } });
+    const [madeReq] = await SqlRequest.findAll({ where: { collectionId: made.id } });
+    const [madeSchema] = await SqlApiSchema.findAll({ where: { collectionId: made.id } });
+    expect(madeSchema.id).not.toBe(schema.id);
+    expect(JSON.parse(madeReq.settings).schema).toEqual({ id: madeSchema.id, operation: 'P#Op' });
+    const [snap] = await SqlRequestSnapshot.findAll({ where: { workspaceId: target } });
+    expect([snap.requestId, snap.collectionId]).toEqual([madeReq.id, made.id]);
+    expect(JSON.parse(snap.request).auth.bearer.token).toBe('AUTH-SECRET');
+    expect([...await FileRepository.refHashes('snapshot', snap.id)]).toEqual([sha256]);
+    expect((await FileRepository.get(target, sha256))?.data.equals(data)).toBe(true);
+  });
+});
+
+describe('[UPLOAD-TIMEOUT] only the super admin import uploads outlast the request time limit', () => {
+  it('a slow import finishes, a slow request anywhere else is cut', async () => {
+    const app = express().use('/api/admin', adminRouter);
+    app.post('/other', (req, res) => { req.resume(); req.on('end', () => res.json({})); });
+    const server = http.createServer(app);
+    guardRequestTime(server, 300);
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+    const workspaceId = uuidv4();
+    await SqlWorkspace.create({ id: workspaceId, name: 'Slow', description: '', ownerId: ids.admin, isPublic: false, isPersonal: false } as any);
+    const slow = (url: string) => new Promise<number | 'cut'>((resolve) => {
+      const body = '{"collections":[]}';
+      const req = http.request({ port: (server.address() as any).port, host: '127.0.0.1', method: 'POST', path: url, headers: { 'Content-Type': 'application/json', 'Content-Length': body.length } },
+        (res) => { res.resume(); resolve(res.statusCode!); });
+      req.on('error', () => resolve('cut'));
+      req.write(body.slice(0, 5));
+      setTimeout(() => { if (!req.destroyed) req.end(body.slice(5)); }, 900);
+    });
+    const [upload, other] = await Promise.all([slow(`/api/admin/import/${workspaceId}`), slow('/other')]);
+    server.closeAllConnections();
+    server.close();
+    expect(upload).toBe(200);
+    expect([408, 'cut']).toContain(other);
+    expect(server.requestTimeout).toBe(UPLOAD_TIMEOUT_MS); // generous, not unlimited
   });
 });

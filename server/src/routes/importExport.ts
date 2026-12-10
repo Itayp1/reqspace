@@ -14,7 +14,7 @@ import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
-import { SnapshotRepository, maskRequest, maskResponseHeaders, type SnapshotInput } from '../repositories/SnapshotRepository';
+import { SnapshotRepository, maskSnapshot, type SnapshotInput } from '../repositories/SnapshotRepository';
 import { buildWsdlImport, WsdlImportError } from '../utils/wsdlImport';
 import { generatedMark, plannedAsRequest } from '../utils/wsdlRefresh';
 import { noteRouteError } from '../utils/errorReporter';
@@ -40,9 +40,11 @@ router.get('/collections/:id/export',
     const role = req.user!.isSuperAdmin ? null : await getUserWorkspaceRole(String(req.user!._id), collection.workspaceId);
     const includeSecrets = req.query.includeSecrets === 'true' && role !== 'viewer';
     // Saved responses go out as Postman examples; without secrets they are masked like a snapshot saved without them.
-    const snapshots = (await SnapshotRepository.listByCollections([req.params.id])).map(sn => (includeSecrets ? sn : {
-      ...sn, request: maskRequest(sn.request), response: { ...sn.response, headers: maskResponseHeaders(sn.response.headers) },
-    }));
+    const snapshots = (await SnapshotRepository.listByCollections([req.params.id])).map(sn => {
+      if (includeSecrets) return sn;
+      const m = maskSnapshot(sn.request, sn.response.headers, sn.response.body);
+      return { ...sn, request: m.request, response: { ...sn.response, headers: m.headers, body: m.body } };
+    });
     const shown = { ...collection, variables: maskSecretVariables(collection.variables, role ?? undefined) };
     res.json(toPostmanCollection(shown, folders, requests, { includeSecrets, snapshots }));
   });

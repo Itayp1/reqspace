@@ -82,6 +82,11 @@ export function maskResponseHeaders(h: Record<string, string | string[]>): Recor
   return out;
 }
 
+/** A saved response as it leaves in an export without secrets: request, response headers and credentials written in the response body. */
+export function maskSnapshot(request: SnapshotRequestData, headers: Record<string, string | string[]>, body: string | null) {
+  return { request: maskRequest(request), headers: maskResponseHeaders(headers), body: body === null ? null : maskSecretText(body) };
+}
+
 /** What is stored: secrets masked unless kept, the body capped at 512 KB, a binary body dropped (headers, size and type stay). */
 export function sanitizeSnapshot(input: SnapshotInput) {
   const keep = !!input.includeSecrets;

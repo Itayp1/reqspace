@@ -46,6 +46,7 @@ import bootstrapRouter from './routes/bootstrap';
 import { secretsGate } from './middleware/secretsGate';
 import { dbDownBody } from './utils/dbGate';
 import { rateLimit } from './middleware/rateLimit';
+import { guardRequestTime } from './utils/requestDeadline';
 
 
 const app = express();
@@ -88,6 +89,9 @@ export const io = new SocketIOServer(server, {
     cb(null, !!host && (host === req.headers.host || host === fwd || (process.env.NODE_ENV !== 'production' && isDevOrigin(origin))));
   },
   });
+
+// After socket.io has attached, so the guard runs before its handler too.
+guardRequestTime(server);
 
 /**
  * Verifies the socket's auth cookie against the DB, the same way the HTTP auth does

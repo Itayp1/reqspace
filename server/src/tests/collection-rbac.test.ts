@@ -138,12 +138,17 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: viewer.id, role: 'viewer' }]);
     await request(server).post(`/api/collections/${col.id}/requests`).set('Cookie', `token=${token}`)
       .send({ name: 'r', method: 'GET', url: 'http://x.test', auth: { type: 'bearer', bearer: { token: 'AUTHSECRET' } } });
+    // Credentials written in a saved response's body stay home too.
+    const made = (await SqlCollection.sequelize!.models.SqlRequest.findOne({ where: { collectionId: col.id } })) as any;
+    await request(server).post(`/api/requests/${made.id}/snapshots`).set('Cookie', `token=${token}`).send({ name: 's', includeSecrets: true, request: { method: 'GET', url: 'http://x.test' },
+      response: { status: 200, statusText: 'OK', headers: {}, body: '{"access_token":"RESPSECRET"}', responseTime: 1, size: 1 } }).expect(201);
     const exported = async (t: string) => JSON.stringify((await request(server).get(`/api/collections/${col.id}/export?includeSecrets=true`).set('Cookie', `token=${t}`)).body);
 
     expect(await exported(token)).toContain('AUTHSECRET');
     const seen = await exported(sign({ sub: viewer.id }, getJwtSecret() as string, { expiresIn: '1h' }));
     expect(seen).not.toContain('AUTHSECRET');
     expect(seen).not.toContain('VARSECRET');
+    expect(seen).not.toContain('RESPSECRET');
   });
 
   // SCALE-4c: edits inside collections land in the audit log, under the workspace, without bodies or secrets.

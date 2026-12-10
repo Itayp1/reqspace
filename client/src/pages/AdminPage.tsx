@@ -1007,7 +1007,7 @@ export default function AdminPage() {
 
             <Section title="Export / import current workspace">
               <p className="text-sm text-text-muted mb-4">
-                Exports the active workspace only: its collections, folders, requests and environments, as a JSON file. Secret variable values are left blank. The workspace record is included with its owner and member list (user IDs and roles). Globals, system settings and user accounts are not included. To export every workspace, use Full System Backup above.
+                Exports the active workspace only: its collections, folders, requests, saved responses, imported WSDL files and environments, as a JSON file. Secret variable values are left blank, and secrets in saved responses are masked. The workspace record is included with its owner and member list (user IDs and roles). Globals, system settings and user accounts are not included. To export every workspace, use Full System Backup above.
               </p>
               <div className="flex gap-4">
                 <button 

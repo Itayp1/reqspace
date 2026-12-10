@@ -7,7 +7,9 @@ import { UserRepository } from '../repositories/UserRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { logAudit, AuditLogRepository } from '../repositories/AuditLogRepository';
-import { SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment } from '../db/sql-models';
+import { SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlApiSchema, SqlRequestSnapshot } from '../db/sql-models';
+import { maskSnapshot, stripUserinfo } from '../repositories/SnapshotRepository';
+import { allowLongUpload } from '../utils/requestDeadline';
 import { FpErrorRepository } from '../repositories/FpErrorRepository';
 import { CascadeRepository } from '../repositories/CascadeRepository';
 import { planUserDeletion, deleteUserAccount, UserDeletionError, UserDeletionResult } from '../repositories/UserDeletionRepository';
@@ -576,7 +578,10 @@ function dropUpload(id: string) {
   rm(u.path, { force: true }).catch(() => {});
 }
 
-router.post('/system/import/preview', validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
+// A large backup takes longer than the usual request limit to arrive. After the router's super admin check only.
+const longUpload = (req: AuthRequest, _res: Response, next: () => void) => { allowLongUpload(req); next(); };
+
+router.post('/system/import/preview', longUpload, validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
   const pw = transferPassword(req);
   if (!pw) return res.status(400).json({ message: 'A file and its password are required.' });
   let path: string | undefined;
@@ -592,7 +597,7 @@ router.post('/system/import/preview', validate(schemas.systemImportSchema), asyn
   } catch (e) { return transferErr(res, e); } finally { if (path) await rm(path, { force: true }); }
 });
 
-router.post('/system/import', validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
+router.post('/system/import', longUpload, validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
   const pw = transferPassword(req);
   if (!pw) return res.status(400).json({ message: 'A file and its password are required.' });
   const mode = req.query.mode === 'merge' ? 'merge' : 'replace';
@@ -625,6 +630,12 @@ function withoutSecretValues(env: any) {
 
 const EXPORT_PAGE = 100;
 
+/** A saved response without its secrets; the columns are JSON text. */
+function withoutSnapshotSecrets(row: any) {
+  const m = maskSnapshot(parseBody(row.request) ?? { method: 'GET', url: '' }, parseBody(row.responseHeaders) ?? {}, row.responseBody ?? null);
+  return { ...row, request: JSON.stringify(m.request), responseHeaders: JSON.stringify(m.headers), responseBody: m.body, secretsIncluded: false };
+}
+
 // The dump is written a page of rows (and one attached file) at a time, so its size is not held in memory.
 async function* workspaceDump(workspaceId: string, includeSecrets: boolean) {
   const hashes = new Set<string>();
@@ -632,17 +643,17 @@ async function* workspaceDump(workspaceId: string, includeSecrets: boolean) {
   yield `{"workspace":${JSON.stringify(await WorkspaceRepository.findById(workspaceId))}`;
 
   // The ids first, in the order the database lists them; then the rows themselves, page by page.
-  async function* section(name: string, model: any, where: any, each: (row: any) => any) {
+  async function* section(name: string, model: any, where: any, each: (row: any) => any, size = EXPORT_PAGE) {
     const ids: string[] = (await model.findAll({ attributes: ['id'], where, raw: true })).map((r: any) => r.id);
     yield `,"${name}":[`;
     let sep = '';
-    for (let i = 0; i < ids.length; i += EXPORT_PAGE) {
-      const page = ids.slice(i, i + EXPORT_PAGE);
+    for (let i = 0; i < ids.length; i += size) {
+      const page = ids.slice(i, i + size);
       const rows = new Map((await model.findAll({ where: { id: page }, raw: true })).map((r: any) => [r.id, r]));
       for (const id of page) {
         const row = rows.get(id);
         if (!row) continue; // deleted while exporting
-        yield sep + JSON.stringify(each(openRowSecrets(name, row as any)));
+        yield sep + JSON.stringify(each(openRowSecrets(model.getTableName(), row as any)));
         sep = ',';
       }
     }
@@ -655,6 +666,12 @@ async function* workspaceDump(workspaceId: string, includeSecrets: boolean) {
     for (const hash of bodyHashes(parseBody(r.body))) hashes.add(hash);
     return r;
   });
+  // Imported WSDLs (requests link to them by id) and saved responses; both can be large, so smaller pages.
+  yield* section('apiSchemas', SqlApiSchema, { collectionId: collectionIds }, (r) => (includeSecrets || !r.sourceUrl ? r : { ...r, sourceUrl: stripUserinfo(r.sourceUrl) }), 5);
+  yield* section('requestSnapshots', SqlRequestSnapshot, { collectionId: collectionIds }, (r) => {
+    for (const hash of bodyHashes(parseBody(r.request)?.body)) hashes.add(hash);
+    return includeSecrets ? r : withoutSnapshotSecrets(r);
+  }, 20);
   yield* section('environments', SqlEnvironment, { workspaceId }, (r) => (includeSecrets ? r : withoutSecretValues(r)));
 
   // Attached files travel once each, by sha256.
@@ -689,7 +706,7 @@ router.get('/export/:workspaceId', async (req: AuthRequest, res: Response) => {
 const parseBody = (body: unknown): any => { try { return typeof body === 'string' ? JSON.parse(body) : body; } catch { return null; } };
 
 // The body is the export file itself: written to disk like a system backup, then read in pieces (see index.ts).
-router.post('/import/:workspaceId', validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
+router.post('/import/:workspaceId', longUpload, validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
   const workspaceId = req.params.workspaceId;
 
   // Importing into a workspace that already has data needs an explicit choice,

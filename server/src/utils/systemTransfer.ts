@@ -10,7 +10,7 @@ import { v4 as uuidv4 } from 'uuid';
 import {
   SqlUser, SqlWorkspace, SqlWorkspaceMember, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlGlobalEnvironment,
   SqlLocalVariable, SqlUserProfileVariable, SqlSharedLink, SqlCollectionFork, SqlForkItemHash, SqlHistory, SqlAccessToken,
-  SqlFileBlob, SqlFileBlobData, SqlFileRef, SqlRequestSnapshot,
+  SqlFileBlob, SqlFileBlobData, SqlFileRef, SqlRequestSnapshot, SqlApiSchema,
 } from '../db/sql-models';
 import { FileRepository, sha256Of, bodyHashes } from '../repositories/FileRepository';
 import { getSequelize } from '../db/sequelize';
@@ -31,7 +31,7 @@ const KDF = { N: 1 << 15, r: 8, p: 1, maxmem: 128 * 1024 * 1024 };
 
 /** Insert order: parents before children. Deleting runs in reverse. */
 const TABLES: Array<[string, ModelStatic<Model>]> = [
-  ['users', SqlUser], ['workspaces', SqlWorkspace], ['collections', SqlCollection], ['folders', SqlFolder],
+  ['users', SqlUser], ['workspaces', SqlWorkspace], ['collections', SqlCollection], ['apiSchemas', SqlApiSchema], ['folders', SqlFolder],
   ['requests', SqlRequest], ['requestSnapshots', SqlRequestSnapshot], ['environments', SqlEnvironment], ['globalEnvironments', SqlGlobalEnvironment],
   ['localVariables', SqlLocalVariable], ['userProfileVariables', SqlUserProfileVariable], ['sharedLinks', SqlSharedLink],
   ['collectionForks', SqlCollectionFork], ['forkItemHashes', SqlForkItemHash], ['history', SqlHistory],
@@ -39,12 +39,12 @@ const TABLES: Array<[string, ModelStatic<Model>]> = [
 
 /** Columns that hold a user id, per table, so a merge can point them at an existing account. */
 const USER_REFS: Record<string, string[]> = {
-  workspaces: ['ownerId'], collections: ['createdBy'], requests: ['createdBy', 'updatedBy'], requestSnapshots: ['createdBy'], environments: ['createdBy', 'updatedBy'], globalEnvironments: ['updatedBy'],
+  workspaces: ['ownerId'], collections: ['createdBy'], apiSchemas: ['createdBy', 'refreshedBy'], requests: ['createdBy', 'updatedBy'], requestSnapshots: ['createdBy'], environments: ['createdBy', 'updatedBy'], globalEnvironments: ['updatedBy'],
   localVariables: ['userId'], userProfileVariables: ['userId'], sharedLinks: ['createdBy'], collectionForks: ['forkedByUserId'], history: ['userId'],
 };
 
 export interface SystemDump {
-  meta: { createdAt: string; counts: Record<string, number>; includesHistory: boolean; includesSnapshots?: boolean };
+  meta: { createdAt: string; counts: Record<string, number>; includesHistory: boolean; includesSnapshots?: boolean; includesApiSchemas?: boolean };
   tables: Record<string, any[]>;
   config?: any;
   /** Attached files, `data` as base64. */
@@ -190,13 +190,13 @@ export async function assertExportable(): Promise<void> {
 }
 
 export async function* exportRecords(opts: { includeHistory: boolean }): AsyncGenerator<TransferRecord> {
-  yield { meta: { createdAt: new Date().toISOString(), includesHistory: opts.includeHistory, includesSnapshots: true } };
+  yield { meta: { createdAt: new Date().toISOString(), includesHistory: opts.includeHistory, includesSnapshots: true, includesApiSchemas: true } };
   const config = await SystemConfigRepository.getConfig();
   if (config) yield { config };
   for (const [name, model] of TABLES) {
     if (name === 'history' && !opts.includeHistory) continue;
-    // A saved response holds up to 512 KB of body: smaller pages.
-    for await (const rows of pages(model, name === 'requestSnapshots' ? 20 : PAGE)) {
+    // A saved response holds up to 512 KB of body and a WSDL set is megabytes: smaller pages.
+    for await (const rows of pages(model, name === 'requestSnapshots' ? 20 : name === 'apiSchemas' ? 5 : PAGE)) {
       // The backup format keeps each workspace's members array; it is built from workspace_members.
       const members = name === 'workspaces' ? await readWorkspaceMembers(rows.map(w => w.id)) : null;
       for (const row of rows) {
@@ -219,7 +219,7 @@ export async function* exportRecords(opts: { includeHistory: boolean }): AsyncGe
 
 /** The whole backup as one object (tests; a real export streams `exportRecords`). */
 export async function buildDump(opts: { includeHistory: boolean }): Promise<SystemDump> {
-  const dump: SystemDump = { meta: { createdAt: '', counts: {}, includesHistory: opts.includeHistory, includesSnapshots: true }, tables: Object.fromEntries(TABLES.map(([n]) => [n, [] as any[]])), blobs: [] };
+  const dump: SystemDump = { meta: { createdAt: '', counts: {}, includesHistory: opts.includeHistory, includesSnapshots: true, includesApiSchemas: true }, tables: Object.fromEntries(TABLES.map(([n]) => [n, [] as any[]])), blobs: [] };
   for await (const rec of exportRecords(opts)) {
     if ('t' in rec) dump.tables[rec.t].push(rec.r);
     else if ('blob' in rec) dump.blobs!.push(rec.blob);
@@ -383,7 +383,8 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
   const models = new Map(TABLES);
   const restartedUsers: string[] = [];
   let config: any;
-  let hasSnapshots = false; // files written before saved responses travelled do not say so
+  let hasSnapshots = false, hasSchemas = false; // files written before saved responses / WSDL schemas travelled do not say so
+  const OPTIONAL = new Set(['requestSnapshots', 'apiSchemas']);
   const sq = getSequelize();
   try {
    // One transaction around the whole read: a damaged or changed file (GCM tag) is only known at its end.
@@ -394,7 +395,7 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
 
     if (opts.mode === 'replace') {
       for (const model of [SqlFileRef, SqlFileBlobData, SqlFileBlob]) await model.destroy({ where: {}, transaction: t });
-      for (const [name, model] of [...TABLES].reverse()) if (name !== 'requestSnapshots') await model.destroy({ where: {}, transaction: t });
+      for (const [name, model] of [...TABLES].reverse()) if (!OPTIONAL.has(name)) await model.destroy({ where: {}, transaction: t });
       await SqlWorkspaceMember.destroy({ where: {}, transaction: t });
       // tokens are not in the dump: a restore must not leave tokens minted after the backup alive
       await SqlAccessToken.destroy({ where: {}, transaction: t });
@@ -405,7 +406,9 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
       if ('blob' in b) { await importBlob(b.blob, t); continue; }
       if (!('name' in b)) {
         hasSnapshots = !!b.meta.includesSnapshots;
+        hasSchemas = !!b.meta.includesApiSchemas;
         if (opts.mode === 'replace' && hasSnapshots) await SqlRequestSnapshot.destroy({ where: {}, transaction: t });
+        if (opts.mode === 'replace' && hasSchemas) await SqlApiSchema.destroy({ where: {}, transaction: t });
         continue;
       }
       const { name } = b;
@@ -503,6 +506,8 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
       }
     }
     if (opts.mode === 'replace' && !hasSnapshots) await keepSnapshots(t);
+    // Like saved responses: the WSDL schemas of restored collections stay, the others go.
+    if (opts.mode === 'replace' && !hasSchemas) await SqlApiSchema.destroy({ where: { collectionId: { [Op.notIn]: literal('(SELECT id FROM collections)') } }, transaction: t });
    });
   } catch (err) {
     if (err instanceof TransferError) throw err;
