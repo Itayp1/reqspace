@@ -26,7 +26,9 @@ export function useFloating(anchor: DOMRect | null, deps: unknown[] = []) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anchor, ...deps]);
   const style: CSSProperties = {
-    position: 'fixed', left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? 'visible' : 'hidden',
+    position: 'fixed', left: pos?.left ?? 0, top: pos?.top ?? 0,
+    // opacity, not visibility, while measuring: a visibility:hidden box cannot take focus, so autoFocus would be lost.
+    opacity: pos ? 1 : 0,
     maxWidth: 'min(24rem, calc(100vw - 16px))',
   };
   return { ref, style };

@@ -321,6 +321,17 @@ test('right-click on a variable shows its source scope and edits it in that scop
   await expectOnTopInView(pop);
   await expectOnTopInView(page.getByTestId('variable-popover-source'));
   await expectOnTopInView(page.getByTestId('variable-popover-save'));
+  // [VAR-POPOVER-FOCUS] the popover's value field has focus: typing edits it, not the URL, and Escape closes it.
+  const popInput = page.getByTestId('variable-popover-input');
+  await expect(popInput).toBeFocused();
+  await page.keyboard.press('End');
+  await page.keyboard.type('Q');
+  await expect(popInput).toHaveValue('env-hostQ');
+  await expect(url).toHaveValue('{{host}}');
+  await page.keyboard.press('Escape');
+  await expect(pop).toHaveCount(0);
+  await url.click({ button: 'right', position: { x: 20, y: 10 } });
+  await expect(popInput).toBeFocused();
   await page.getByTestId('variable-popover-input').fill('edited-host');
   await page.getByTestId('variable-popover-save').click();
   await expect(pop).toHaveCount(0); // closes once the save has answered
