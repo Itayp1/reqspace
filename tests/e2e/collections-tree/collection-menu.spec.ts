@@ -114,7 +114,8 @@ test('"Validate against WSDL" is in the menu of a WSDL-imported request only, an
   await expect(page.getByTestId('context-menu-validate')).toBeVisible();
   await page.getByTestId('context-menu-validate').click();
   await expect(page.getByTestId('validation-summary')).toBeVisible({ timeout: 30000 });
-  await expect(page.getByTestId('validation-summary')).toContainText('Not valid');
+  // UX P2-6: a fresh request passes as generated.
+  await expect(page.getByTestId('validation-summary')).toContainText('Valid against B · Ping');
 
   await page.getByTestId('node-Plain').click({ button: 'right' });
   await expect(page.getByTestId('context-menu-validate')).toHaveCount(0);
