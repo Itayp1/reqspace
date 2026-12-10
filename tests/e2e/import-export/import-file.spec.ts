@@ -962,6 +962,29 @@ ${body}
       await expect(page.getByTestId('import-error')).toContainText('404');
     });
 
+    // WSDL-M5: an unreachable import stopped the whole URL import, even xml.xsd / soap encoding, which the server has.
+    test('URL import: well-known schema URLs are never fetched; a 404 import can be added as a file and the import goes on', async ({ page }) => {
+      const site = { ...DEEP_SITE, 'https://deep.example.test/svc/common/c.xsd': undefined as unknown as string,
+        'https://deep.example.test/svc/xsd/a.xsd?v=1': A_XSD('../common/b.xsd').replace('<xs:import', '<xs:import namespace="http://www.w3.org/XML/1998/namespace" schemaLocation="http://www.w3.org/2001/xml.xsd"/><xs:import') };
+      const hits = await serve(page, site);
+      const w3: string[] = [];
+      await page.route(/https?:\/\/www\.w3\.org\//, (route) => { w3.push(route.request().url()); return route.abort('connectionrefused'); });
+      await openWsdl(page, 'wsdl_deep_m5');
+      await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/svc/main.wsdl?wsdl');
+      await page.getByTestId('import-submit').click();
+      await expect(page.getByTestId('import-error')).toContainText('https://deep.example.test/svc/common/c.xsd (HTTP 404)');
+      // the other imports were still fetched
+      expect(hits).toContain('https://other.example.test/d.xsd');
+      const item = page.getByTestId('import-wsdl-missing-item');
+      await expect(item).toHaveCount(1);
+      await expect(item).toContainText('Missing');
+      await page.getByTestId('import-wsdl-add-files').setInputFiles([{ name: 'c.xsd', mimeType: 'text/xml', buffer: Buffer.from(C_XSD) }]);
+      await expect(item).toContainText('Added');
+      await page.getByTestId('import-submit').click();
+      await expectToast(page, 'success', 'Imported “Deep”');
+      expect(w3).toEqual([]);
+    });
+
     // WSDL-FETCH-ERR: a deep XSD that cannot be fetched (CORS, DNS, refused) failed the import with a bare
     // "Failed to fetch" that did not say which of the files it was; one that never answered spun forever.
     test('URL import: a deep XSD that cannot be fetched, or never answers, is named in the error', async ({ page }) => {
@@ -971,7 +994,8 @@ ${body}
       await openWsdl(page, 'wsdl_deep_neterr');
       await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/svc/main.wsdl?wsdl');
       await page.getByTestId('import-submit').click();
-      await expect(page.getByTestId('import-error')).toContainText('https://deep.example.test/svc/common/c.xsd');
+      // every import is tried (WSDL-M5), so the first error also waits out the hanging d.xsd
+      await expect(page.getByTestId('import-error')).toContainText('https://deep.example.test/svc/common/c.xsd', { timeout: 45_000 });
 
       await page.unroute('https://deep.example.test/svc/common/c.xsd');
       await page.getByTestId('import-submit').click();

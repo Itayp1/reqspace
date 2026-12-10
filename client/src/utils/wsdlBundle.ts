@@ -39,6 +39,16 @@ export function decodeXmlBytes(input: ArrayBuffer | Uint8Array): string {
 }
 
 const isHttp = (u: string) => /^https?:\/\//i.test(u);
+
+// The server has built-in copies of these (server/src/utils/wellKnownSchemas.ts): never fetched, often unreachable.
+const WELL_KNOWN_URLS = [
+  'schemas.xmlsoap.org/soap/encoding', 'www.w3.org/2001/xml.xsd', 'www.w3.org/2009/01/xml.xsd', 'www.w3.org/xml/1998/namespace',
+  'www.w3.org/2005/05/xmlmime', 'www.w3.org/2005/05/xmlmime.xsd', 'www.w3.org/2006/03/addressing/ws-addr.xsd', 'www.w3.org/2005/08/addressing/ws-addr.xsd',
+  'www.w3.org/2005/08/addressing', 'docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd',
+  'docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd', 'www.w3.org/tr/2002/rec-xmldsig-core-20020212/xmldsig-core-schema.xsd',
+  'www.w3.org/tr/xmldsig-core/xmldsig-core-schema.xsd', 'www.w3.org/tr/xmldsig-core1/xmldsig-core-schema.xsd', 'www.w3.org/2000/09/xmldsig',
+];
+export const isWellKnownSchemaUrl = (u: string) => WELL_KNOWN_URLS.includes(u.trim().replace(/^https?:\/\//i, '').replace(/[#/]+$/, '').toLowerCase());
 const basenameOf = (s: string) => { try { return decodeURIComponent((s.split(/[?#]/)[0].split('/').pop() || '').trim()); } catch { return s; } };
 
 /**
@@ -87,10 +97,15 @@ export interface CollectInput {
   fetchText?: (url: string) => Promise<string>;
 }
 
-export async function collectWsdlBundle(input: CollectInput): Promise<{ files: BundleFile[]; missing: string[] }> {
+/**
+ * `failed`: imports that could not be fetched. The rest is still collected; a file the user adds with the same
+ * name takes the place of one (it keeps the import's URL so the server resolves it).
+ */
+export async function collectWsdlBundle(input: CollectInput): Promise<{ files: BundleFile[]; missing: string[]; failed: { location: string; reason: string }[] }> {
   const fetchText = input.fetchText ?? defaultFetchText;
   const files: BundleFile[] = [];
   const missing: string[] = [];
+  const failed: { location: string; reason: string }[] = [];
   let bytes = 0;
   const add = (f: Omit<BundleFile, 'id'>): BundleFile => {
     if (files.length >= MAX_BUNDLE_FILES) throw new Error(`The WSDL imports more than ${MAX_BUNDLE_FILES} files`);
@@ -122,10 +137,17 @@ export async function collectWsdlBundle(input: CollectInput): Promise<{ files: B
       try { abs = new URL(loc, parent.url).href; } catch { abs = null; }
       if (abs && isHttp(abs)) {
         abs = strip(abs);
-        if (byUrl.has(abs)) continue;
+        if (byUrl.has(abs) || isWellKnownSchemaUrl(abs)) continue;
         byUrl.add(abs);
-        const content = await fetchText(abs);
-        queue.push(add({ name: basenameOf(new URL(abs).pathname) || `file${files.length}.xsd`, url: abs, content }));
+        const name = basenameOf(new URL(abs).pathname) || `file${files.length}.xsd`;
+        let content: string;
+        try { content = await fetchText(abs); } catch (e) {
+          const extra = extraByName.get(name.toLowerCase());
+          if (extra) { queue.push(add({ name: extra.name, url: abs, content: extra.content })); continue; }
+          failed.push({ location: abs, reason: (e as Error)?.message || `Could not load ${abs}` });
+          continue;
+        }
+        queue.push(add({ name, url: abs, content }));
         continue;
       }
       // No base URL (uploaded / pasted) or not http(s): only a file the user added can satisfy it.
@@ -137,5 +159,5 @@ export async function collectWsdlBundle(input: CollectInput): Promise<{ files: B
       } else if (!missing.includes(loc)) missing.push(loc);
     }
   }
-  return { files, missing };
+  return { files, missing, failed };
 }

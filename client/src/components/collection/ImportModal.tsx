@@ -152,6 +152,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
   const [wsdlFileName, setWsdlFileName] = useState('');
   // Files the user added for imports an uploaded / pasted WSDL could not resolve (matched by file name).
   const [wsdlExtras, setWsdlExtras] = useState<{ name: string; content: string }[]>([]);
+  // Imports a URL import could not fetch; the user can add each as a file (matched by file name).
+  const [wsdlFailed, setWsdlFailed] = useState<{ location: string; reason: string }[]>([]);
   const [wsdlResult, setWsdlResult] = useState<null | {
     collectionId: string; name: string; requestCount: number; folderCount: number;
     ports: { name: string; soapVersion: string }[]; warnings: { code: string; message: string }[];
@@ -422,9 +424,11 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
         if (!wsdlUrl.trim() && !wsdlText.trim()) { setError('Please enter a WSDL URL or provide a WSDL document.'); setLoading(false); return; }
         // Everything is fetched from the user's own machine (not the server) so internal hosts work and the server is not a request relay.
         const useText = !!wsdlText.trim();
-        const { files } = await collectWsdlBundle(useText
+        const { files, failed } = await collectWsdlBundle(useText
           ? { text: wsdlText, name: wsdlFileName || 'service.wsdl', extras: wsdlExtras }
-          : { url: wsdlUrl.trim() });
+          : { url: wsdlUrl.trim(), extras: wsdlExtras });
+        setWsdlFailed(failed);
+        if (failed.length) throw new Error(`${failed.map((f) => f.reason).join('; ')}. Add ${failed.length === 1 ? 'that file' : 'those files'} below, or check the URL.`);
         const res = await api.post(`/import/wsdl`, {
           workspaceId: activeWorkspace._id,
           main: 'f0',
@@ -621,9 +625,38 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
                 spellCheck={false}
                 className={`w-full ${inputClass}`}
                 value={wsdlUrl}
-                onChange={(e) => setWsdlUrl(e.target.value)}
+                onChange={(e) => { setWsdlUrl(e.target.value); setWsdlFailed([]); }}
                 placeholder='http://www.dneonline.com/calculator.asmx?wsdl'
               />
+              {!wsdlText.trim() && wsdlFailed.length > 0 && (
+                <div data-testid="import-wsdl-failed" className="mt-3 bg-warning-subtle border border-warning/40 rounded p-3 text-xs">
+                  <h4 className="flex items-center gap-1.5 font-semibold text-text">
+                    <TriangleAlert className="w-3.5 h-3.5 text-warning" aria-hidden="true" />
+                    {wsdlFailed.length === 1 ? '1 imported file could not be loaded' : `${wsdlFailed.length} imported files could not be loaded`}
+                  </h4>
+                  <p className="text-text-muted mt-1">Add each one as a file (matched by file name), then import again.</p>
+                  <ul className="mt-2 space-y-1">
+                    {wsdlFailed.map((f) => {
+                      const added = wsdlExtras.some((e) => e.name.toLowerCase() === (f.location.split(/[?#]/)[0].split('/').pop() || '').toLowerCase());
+                      return (
+                        <li key={f.location} data-testid="import-wsdl-missing-item" className="flex items-center justify-between gap-2">
+                          <span className="font-mono truncate" title={f.reason}>{f.location}</span>
+                          {added
+                            ? <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-success-subtle text-success"><CircleCheck className="w-3 h-3" aria-hidden="true" />Added</span>
+                            : <span className="shrink-0 px-1.5 py-0.5 rounded bg-warning-subtle border border-warning/40 text-warning">Missing</span>}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <div className="mt-2 flex items-center gap-2">
+                    <input id="import-wsdl-add-files" data-testid="import-wsdl-add-files" type="file" multiple accept=".wsdl,.xsd,.xml" tabIndex={-1} className="sr-only" aria-label="Add the files that could not be loaded" onChange={handleWsdlExtras} />
+                    <button type="button" data-testid="import-wsdl-add-files-btn" onClick={() => document.getElementById('import-wsdl-add-files')?.click()}
+                      className="h-8 px-3 inline-flex items-center gap-1.5 rounded border border-border bg-surface text-text hover:bg-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                      <FilePlus className="w-3.5 h-3.5" aria-hidden="true" />Add files…
+                    </button>
+                  </div>
+                </div>
+              )}
               <label htmlFor="import-wsdl-file" className={`${labelClass} mt-3`}>Or upload / paste a WSDL document</label>
               <FilePicker id="import-wsdl-file" testId="import-wsdl-file" accept=".wsdl,.xml" label="WSDL file" onChange={handleWsdlFile} />
               <textarea

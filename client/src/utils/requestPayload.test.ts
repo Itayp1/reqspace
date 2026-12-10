@@ -109,6 +109,29 @@ describe('WSDL bundle collection (pure parts)', () => {
     await expect(collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText })).rejects.toThrow(/50 files/);
     await expect(collectWsdlBundle({ url: 'https://h.test/big.wsdl', fetchText: async () => 'x'.repeat(4 * 1024 * 1024 + 1) })).rejects.toThrow(/4 MB/);
   });
+
+  // WSDL-M5: one unreachable import (often a W3C/OASIS schema from an intranet) failed the whole URL import.
+  it('skips well-known schema URLs (the server has copies) and keeps going past a failed import, which an added file can replace', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const main = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" ${X}><wsdl:types><xs:schema>
+      <xs:import namespace="http://www.w3.org/XML/1998/namespace" schemaLocation="https://www.w3.org/2001/xml.xsd"/>
+      <xs:import namespace="http://schemas.xmlsoap.org/soap/encoding/" schemaLocation="http://schemas.xmlsoap.org/soap/encoding/"/>
+      <xs:import schemaLocation="gone.xsd"/><xs:import schemaLocation="ok.xsd"/></xs:schema></wsdl:types></wsdl:definitions>`;
+    const seen: string[] = [];
+    const fetchText = async (u: string) => {
+      seen.push(u);
+      if (u.endsWith('gone.xsd')) throw new Error(`Could not load ${u} (HTTP 404)`);
+      return u.endsWith('main.wsdl') ? main : `<xs:schema ${X}/>`;
+    };
+    const out = await collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText });
+    expect(seen).toEqual(['https://h.test/main.wsdl', 'https://h.test/gone.xsd', 'https://h.test/ok.xsd']);
+    expect(out.files.map((f) => f.url)).toEqual(['https://h.test/main.wsdl', 'https://h.test/ok.xsd']);
+    expect(out.failed).toEqual([{ location: 'https://h.test/gone.xsd', reason: 'Could not load https://h.test/gone.xsd (HTTP 404)' }]);
+
+    const fixed = await collectWsdlBundle({ url: 'https://h.test/main.wsdl', fetchText, extras: [{ name: 'gone.xsd', content: `<xs:schema ${X}/>` }] });
+    expect(fixed.failed).toEqual([]);
+    expect(fixed.files.find((f) => f.name === 'gone.xsd')).toMatchObject({ url: 'https://h.test/gone.xsd' });
+  });
 });
 
 
