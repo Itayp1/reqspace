@@ -390,6 +390,40 @@ test.describe('URL, headers and body of a sent request', () => {
       await expect(page.locator('.view-lines')).toContainText('"id": 0', { timeout: 15000 });
     });
 
+    test('[OBJ-TO-JSON-INDENT] a body typed in a new tab converts with 2 spaces, like a saved one', async ({ page }) => {
+      await newRequestPage(page);
+      await page.getByTestId('req-tab-body').click();
+      await page.getByTestId('body-mode-raw').click();
+      await page.locator('.monaco-editor').first().waitFor({ state: 'visible', timeout: 60000 });
+      await page.getByTestId('monaco-editor-container').first().locator('.view-lines').click();
+      await expect(page.locator('.monaco-editor.focused')).toBeVisible();
+      await page.keyboard.type('{a:{b:1}}', { delay: 30 });
+      await btn(page).click();
+      await expect.poll(() => editorText(page)).toBe('{\n  "a": {\n    "b": 1\n  }\n}');
+    });
+
+    test('[OBJ-TO-JSON-INDENT] the indent comes from the body text when converting, not from what the editor loaded first', async ({ page }) => {
+      await openBody(page, '{\n    "x": 1\n}'); // 4-space body: the editor model detects tab size 4
+      await replaceBody(page, '{a:{b:1}}');
+      await btn(page).click();
+      await expect.poll(() => editorText(page)).toBe('{\n  "a": {\n    "b": 1\n  }\n}');
+    });
+
+    test('[OBJ-TO-JSON-INDENT] a body that already uses 4 spaces keeps them', async ({ page }) => {
+      await openBody(page, '{\n    a: {b:1}\n}');
+      await btn(page).click();
+      await expect.poll(() => editorText(page)).toBe('{\n    "a": {\n        "b": 1\n    }\n}');
+    });
+
+    test('[OBJ-TO-JSON-INDENT] a CRLF body converts to LF line endings, like Beautify', async ({ page }) => {
+      await openBody(page, '{a:1,\r\n b:2}', undefined, `${base()}/crlf`);
+      await btn(page).click();
+      await expect.poll(() => editorText(page)).toBe('{\n  "a": 1,\n  "b": 2\n}');
+      await send(page);
+      await expect.poll(() => hitsOn('/crlf').length).toBe(1);
+      expect(hitsOn('/crlf')[0].body).toBe('{\n  "a": 1,\n  "b": 2\n}');
+    });
+
     test('[P9] the public share page: typing a JS object shows the button and converts the draft body', async ({ page }) => {
       const { colId } = await openBody(page, '');
       const res = await page.request.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false } } });

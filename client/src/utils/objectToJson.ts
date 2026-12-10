@@ -257,7 +257,15 @@ export function detectState(text: string, parse: (s: string) => ObjectToJsonResu
   return r.ok ? (r.nonJson ? 'object' : 'json') : (r.nonJson ? 'objectErr' : 'invalid');
 }
 
-/** "5 keys quoted, 2 strings re-quoted, …" (only non-zero parts). */
+/** Indent for the converted text, from the body itself: its first indented line keeps tabs or 4 spaces, otherwise 2 (like Beautify). */
+export function bodyIndent(text: string): string {
+  const m = /^([ \t]+)\S/m.exec(text);
+  if (!m) return '  ';
+  if (m[1][0] === '\t') return '\t';
+  return m[1].length >= 4 ? '    ' : '  ';
+}
+
+/** "5 keys quoted,2 strings re-quoted, …" (only non-zero parts). */
 export function conversionSummary(s: ObjectToJsonStats): string {
   const part = (count: number, one: string, many: string, what: string) => (count ? `${count} ${count > 1 ? many : one} ${what}` : '');
   return [

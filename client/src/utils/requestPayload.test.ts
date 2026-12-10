@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { cleanSettings } from './requestPayload';
-import { objectToJson, detectState, type ObjectToJsonResult } from './objectToJson';
+import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from './objectToJson';
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
 import { decodeResponseText } from '../transport/browser';
@@ -884,6 +884,22 @@ describe('objectToJson: errors with exact line and column (E1-E15)', () => {
       expect(r.ok).toBe(false);
       expect(spy).not.toHaveBeenCalled();
     } finally { window.alert = prev; }
+  });
+});
+
+describe('objectToJson: indent taken from the body text (OBJ-TO-JSON-INDENT)', () => {
+  it('2 spaces for a one-line or 2-space body, like Beautify', () => {
+    expect(bodyIndent('{a:1}')).toBe('  ');
+    expect(bodyIndent('{\n  a: {\n    b: 1\n  }\n}')).toBe('  ');
+    expect(bodyIndent('')).toBe('  ');
+  });
+  it('keeps 4 spaces or tabs when the body already uses them', () => {
+    expect(bodyIndent('{\n    a: {\n        b: 1\n    }\n}')).toBe('    ');
+    expect(bodyIndent('{\n\ta: {\n\t\tb: 1\n\t}\n}')).toBe('\t');
+    expect(bodyIndent('{\r\n    a: 1\r\n}')).toBe('    ');
+  });
+  it('lines inside a multi-line string or comment do not decide, the first indented line does', () => {
+    expect(bodyIndent('{\n  a: 1, // x\n      b: 2\n}')).toBe('  ');
   });
 });
 

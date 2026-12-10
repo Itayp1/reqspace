@@ -5,7 +5,7 @@ import type { RequestBody } from '../../store/requestStore';
 import { KeyValueEditor } from './KeyValueEditor';
 import Editor from '../common/LazyEditor';
 import { Wand2, FileCheck2, FileCode, Loader2, CircleCheck, CircleX, TriangleAlert, Info, Braces } from 'lucide-react';
-import { objectToJson, detectState, conversionSummary, type DetectState } from '../../utils/objectToJson';
+import { objectToJson, detectState, conversionSummary, bodyIndent, type DetectState } from '../../utils/objectToJson';
 import { useMonacoTheme } from '../../utils/useMonacoTheme';
 import { stripJsonComments } from '../../utils/jsonComments';
 import { useToastStore } from '../../store/toastStore';
@@ -99,8 +99,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
     if (!ed || !mon || !model || !rawJson || ed.getOption(mon.editor.EditorOption.readOnly)) return;
     const text: string = model.getValue();
     if (!text.trim()) return;
-    const { insertSpaces, tabSize } = model.getOptions();
-    const r = objectToJson(text, insertSpaces ? ' '.repeat(tabSize) : '\t');
+    const r = objectToJson(text, bodyIndent(text));
     const toast = useToastStore.getState().addToast;
     if (!r.ok) {
       // The body is untouched and the button stays; the marker goes with the next edit.
@@ -120,6 +119,8 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
       if (source !== 'button') toast('info', 'The body is already valid JSON - nothing to convert');
       return;
     }
+    // LF line endings like Beautify (a CRLF model would turn the inserted \n into \r\n).
+    model.setEOL(mon.editor.EndOfLineSequence.LF);
     // One undo step (setValue or a store-only update would clear the undo stack).
     ed.pushUndoStop();
     ed.executeEdits('objectToJson', [{ range: model.getFullModelRange(), text: r.text }]);
@@ -363,8 +364,6 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
               onMount={(ed: any, monaco: any) => {
                 registerBodyEditor(ed, monaco); setEditorTab(tabId); setMounted((n) => n + 1); setupVariableCompletion(ed, monaco);
                 edRef.current = ed; monRef.current = monaco;
-                // Converted JSON is indented like Beautify (2 spaces) unless the body's own indentation was detected.
-                if (ed.getModel()?.getOptions().tabSize === 4 && !/^( {4}|\t)/m.test(ed.getValue())) ed.getModel()?.updateOptions({ tabSize: 2 });
                 rawJsonKey.current = ed.createContextKey('reqspaceRawJson', rawJson);
                 // Right-click menu and F1 palette entry; always there in raw JSON, whatever the detection says.
                 ed.addAction({ id: 'reqspace.objectToJson', label: 'Convert object to JSON', contextMenuGroupId: '1_modification', precondition: 'reqspaceRawJson && !editorReadonly', run: () => convertRef.current('menu') });
