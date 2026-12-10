@@ -585,3 +585,98 @@ test.describe('Environments API: duplicate names and secrets', () => {
   });
 });
 });
+
+/** ENV-PERSIST-ALL: "Persist all" copies every current value into its initial value (Postman's Persist All). */
+test.describe('ENV-PERSIST-ALL: Persist all current values', () => {
+  const ev = (key: string, initialValue: string, currentValue: string, extra: Record<string, unknown> = {}) =>
+    ({ key, initialValue, currentValue, enabled: true, isSecret: false, ...extra });
+
+  async function seedEnv(page: import('@playwright/test').Page, variables: object[]) {
+    const wsList = await (await page.request.get('/api/workspaces')).json();
+    const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+    const res = await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Persist', variables } });
+    expect(res.ok()).toBeTruthy();
+    const env = await res.json();
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-node-Persist').click();
+    return { wsId, envId: env._id ?? env.id };
+  }
+
+  test('copies current into initial for every changed value, after confirm, and the saved values persist', async ({ page }) => {
+    await registerUser(page, 'persistall');
+    const { wsId, envId } = await seedEnv(page, [
+      ev('a', 'i1', 'c1'),
+      ev('same', 'v', 'v'),
+      ev('sec', 'oldsecret', 'newsecret', { isSecret: true, type: 'secret' }),
+      ev('off', 'x', 'y', { enabled: false }),
+      ev('usesInitial', 'keep', ''),
+    ]);
+    const btn = page.getByTestId('env-persist-all-btn');
+    await expect(btn).toHaveAttribute('title', 'Copy every current value into its initial value');
+    await expect(btn).toBeEnabled();
+
+    // Cancel changes nothing.
+    await btn.click();
+    await expect(page.locator('#confirm-modal-description')).toContainText('3 initial values');
+    await page.getByTestId('confirm-cancel-btn').click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('i1');
+    await expect(page.getByTestId('env-save-btn')).toBeDisabled();
+
+    await btn.click();
+    await page.getByTestId('confirm-btn').click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('c1');
+    await expect(page.getByTestId('env-var-initial-2')).toHaveValue('newsecret');
+    await expect(page.getByTestId('env-var-initial-2')).toHaveAttribute('type', 'password');
+    await expect(page.getByTestId('env-var-initial-3')).toHaveValue('y');
+    await expect(page.getByTestId('env-var-initial-4')).toHaveValue('keep');
+    await expect(btn).toBeDisabled();
+    await page.getByTestId('env-save-btn').click();
+    await expectToast(page, 'success', 'Environment saved');
+
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-node-Persist').click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('c1');
+    await expect(page.getByTestId('env-var-initial-2')).toHaveAttribute('type', 'password');
+    await expect(page.getByTestId('env-persist-all-btn')).toBeDisabled();
+    const saved = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).find((e: any) => (e._id ?? e.id) === envId);
+    expect(saved.variables.map((v: any) => [v.key, v.initialValue, v.isSecret])).toEqual([
+      ['a', 'c1', false], ['same', 'v', false], ['sec', 'newsecret', true], ['off', 'y', false], ['usesInitial', 'keep', false],
+    ]);
+  });
+
+  test('is disabled when every current value already equals its initial value', async ({ page }) => {
+    await registerUser(page, 'persistsame');
+    await seedEnv(page, [ev('a', 'v', 'v'), ev('b', 'w', '')]);
+    await expect(page.getByTestId('env-persist-all-btn')).toBeDisabled();
+  });
+
+  test('works in the Globals editor too', async ({ page }) => {
+    await registerUser(page, 'persistglob');
+    const wsList = await (await page.request.get('/api/workspaces')).json();
+    const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id;
+    expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [ev('g', 'gi', 'gc')] } })).ok()).toBeTruthy();
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByText('Globals (Common)').click();
+    await page.getByTestId('env-persist-all-btn').click();
+    await page.getByTestId('confirm-btn').click();
+    await page.getByTestId('env-save-btn').click();
+    await expectToast(page, 'success', 'Environment saved');
+    const g = await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json();
+    expect(g.variables[0]).toEqual(expect.objectContaining({ key: 'g', initialValue: 'gc' }));
+  });
+
+  test('a viewer does not see the button', async ({ page }) => {
+    await registerUser(page, 'persistview');
+    await page.route(/\/api\/workspaces$/, async (route) => {
+      const res = await route.fetch();
+      const list = await res.json();
+      await route.fulfill({ response: res, json: list.map((w: any) => ({ ...w, myRole: 'viewer' })) });
+    });
+    await seedEnv(page, [ev('a', 'i1', 'c1')]);
+    await expect(page.getByTestId('env-view-only')).toBeVisible();
+    await expect(page.getByTestId('env-persist-all-btn')).toHaveCount(0);
+  });
+});

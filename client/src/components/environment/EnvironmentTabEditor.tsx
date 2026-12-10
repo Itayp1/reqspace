@@ -3,13 +3,14 @@ import { useEnvironmentStore } from '../../store/environmentStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { Button } from '../ui/Button';
-import { Lock, Eye, EyeOff, Trash2, Download, Save, Plus } from 'lucide-react';
+import { Lock, Eye, EyeOff, Trash2, Download, Save, Plus, ArrowLeftToLine } from 'lucide-react';
 import { useToastStore } from '../../store/toastStore';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
 import api from '../../api/axios';
 import { VariableNameInput } from '../common/VariableNameInput';
 import { suggestVariableNames } from '../../utils/variables';
 import type { EnvironmentVariable } from '../../store/environmentStore';
+import { customConfirm } from '../../utils/dialog';
 
 export function EnvironmentTabEditor() {
   const { activeRequest, updateActiveRequest, markSaved } = useRequestStore();
@@ -71,6 +72,20 @@ export function EnvironmentTabEditor() {
 
   const handleRemoveVar = (index: number) => {
     const newVars = localVars.filter((_, i) => i !== index);
+    setLocalVars(newVars);
+    markDirty(newVars, name);
+  };
+
+  // Persist all: every set current value becomes the initial value (an empty current value already uses the initial one).
+  const persistable = localVars.filter(v => v.currentValue && v.currentValue !== v.initialValue).length;
+  const handlePersistAll = async () => {
+    const n = persistable;
+    if (!n) return;
+    const ok = await customConfirm('Persist all current values',
+      `${n} initial value${n === 1 ? '' : 's'} will be replaced by the current value. Initial values are what your teammates, shared links and exports see once you save.`,
+      'Persist all');
+    if (!ok) return;
+    const newVars = localVars.map(v => (v.currentValue && v.currentValue !== v.initialValue ? { ...v, initialValue: v.currentValue } : v));
     setLocalVars(newVars);
     markDirty(newVars, name);
   };
@@ -213,6 +228,16 @@ export function EnvironmentTabEditor() {
             <Download className="w-4 h-4" aria-hidden="true" />
             Export
           </button>
+          {canWrite && <button
+            data-testid="env-persist-all-btn"
+            onClick={handlePersistAll}
+            disabled={!persistable}
+            title="Copy every current value into its initial value"
+            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <ArrowLeftToLine className="w-4 h-4" aria-hidden="true" />
+            Persist all
+          </button>}
           {canWrite && <button
             data-testid="env-save-btn"
             onClick={handleSave}
