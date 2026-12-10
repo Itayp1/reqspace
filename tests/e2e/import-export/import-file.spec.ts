@@ -1495,6 +1495,27 @@ ${body}
         const { set } = await imported(at(B, [['main.wsdl', main], ['ds.xsd', xs]]));
         expect(await lint(set, '<d:Req xmlns:d="urn:ds">1</d:Req>')).toEqual([]);
       });
+
+      test('N6 sample bodies: about 20 KB each, 2 MB for the whole import, with a warning when the total is hit', async () => {
+        test.setTimeout(90_000);
+        const levels = Array.from({ length: 8 }, (_, i) => `<xs:complexType name="T${i}"><xs:sequence>${Array.from({ length: 8 }, (_, k) => `<xs:element name="e${k}" type="${i < 7 ? `tns:T${i + 1}` : 'xs:string'}"/>`).join('')}</xs:sequence></xs:complexType>`).join('');
+        const n = 200;
+        const ops = Array.from({ length: n }, (_, i) => i);
+        const w = `<?xml version="1.0"?>
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="${XSN}" xmlns:tns="urn:t" targetNamespace="urn:t">
+  <wsdl:types><xs:schema targetNamespace="urn:t" elementFormDefault="qualified">${levels}${ops.map((i) => `<xs:element name="Op${i}" type="tns:T0"/>`).join('')}</xs:schema></wsdl:types>
+  ${ops.map((i) => `<wsdl:message name="M${i}"><wsdl:part name="p" element="tns:Op${i}"/></wsdl:message>`).join('')}
+  <wsdl:portType name="PT">${ops.map((i) => `<wsdl:operation name="Op${i}"><wsdl:input message="tns:M${i}"/></wsdl:operation>`).join('')}</wsdl:portType>
+  <wsdl:binding name="B" type="tns:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>${ops.map((i) => `<wsdl:operation name="Op${i}"><soap:operation soapAction="${i}"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation>`).join('')}</wsdl:binding>
+  <wsdl:service name="S"><wsdl:port name="P" binding="tns:B"><soap:address location="http://h.test/s"/></wsdl:port></wsdl:service>
+</wsdl:definitions>`;
+        const { reqs, warnings } = await imported(w);
+        const sizes = reqs.map((r: any) => (r.body.raw as string).length);
+        expect(Math.max(...sizes)).toBeLessThan(25 * 1024);
+        expect(sizes.reduce((a: number, b: number) => a + b, 0)).toBeLessThan(2.1 * 1024 * 1024);
+        expect(warnings.map((x) => x.message).join('\n')).toMatch(/sample bodies .*2 MB/);
+        expect(reqs.filter((r: any) => (r.body.raw as string).includes('<!-- sample body not generated')).length).toBeGreaterThan(0);
+      });
     });
   });
 

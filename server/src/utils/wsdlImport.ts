@@ -43,7 +43,7 @@ export interface PlannedRequest {
 }
 export interface PlannedPort { name: string; requests: PlannedRequest[] }
 export interface PlannedService { name: string; ports: PlannedPort[] }
-export interface ImportWarning { code: 'encoded-binding' | 'http-binding' | 'xsd11' | 'no-service' | 'missing-component' | 'output-only'; message: string }
+export interface ImportWarning { code: 'encoded-binding' | 'http-binding' | 'xsd11' | 'no-service' | 'missing-component' | 'output-only' | 'sample-budget'; message: string }
 
 export interface QName { ns: string; local: string }
 
@@ -255,8 +255,10 @@ interface SchemaDoc { doc: El; root: El; tns: string; qualified: boolean }
 
 // A sample body is a starting point, not a document: deep or wide schemas (8 levels of 8 children = 16 M elements)
 // and recursive element refs are cut here so the import stays fast.
-const SAMPLE_MAX_ELEMENTS = 2000;
-const SAMPLE_MAX_BYTES = 200 * 1024;
+const SAMPLE_MAX_ELEMENTS = 300;
+const SAMPLE_MAX_BYTES = 20 * 1024;
+/** All sample bodies of one import together; the operations after it get an empty Body and a warning. */
+const SAMPLE_TOTAL_BYTES = 2 * 1024 * 1024;
 const SAMPLE_MAX_DEPTH = 12;
 
 class SampleBuilder {
@@ -350,6 +352,8 @@ class SampleBuilder {
     if (inline) return xmlText(this.simpleValue(inline));
     return xmlText(typeAttr ? this.valueOfType(holder, typeAttr) : 'string');
   }
+  /** Nothing more is rendered for this body (the import's total budget is spent). */
+  exhaust(): void { this.budget.cut = true; }
 
   hasElement(ns: string, local: string): boolean { return this.elements.has(`{${ns}}${local}`); }
 
@@ -1073,10 +1077,19 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   // ── request bodies ──
   const sb = new SampleBuilder(Array.from(schemaFiles.values()).filter((s) => !s.alt).map((s) => s.content));
   for (const [q, where] of partElements) if (!sb.hasElement(q.ns, q.local)) note('missing-component', `${where} refers to element {${q.ns}}${q.local}, which no schema declares: its body cannot be validated.`);
+  let sampleBytes = 0, skipped = 0;
   for (const p of planned) {
     sb.reset();
+    if (sampleBytes > SAMPLE_TOTAL_BYTES) {
+      sb.exhaust();
+      p.req.body = p.render(sb).replace('<soapenv:Body>', '<soapenv:Body>\n    <!-- sample body not generated: the sample bodies of this WSDL reached 2 MB -->');
+      skipped++;
+      continue;
+    }
     p.req.body = p.render(sb);
+    sampleBytes += p.req.body.length;
   }
+  if (skipped) note('sample-budget', `The sample bodies of this WSDL reached 2 MB, so ${skipped} request${skipped === 1 ? ' was' : 's were'} created with an empty Body; the operations can still be validated.`);
 
   for (const [bname, n] of encodedByBinding) {
     warnings.push({ code: 'encoded-binding', message: `Binding ${bname} uses SOAP encoding (use="encoded"). Its ${n} request${n === 1 ? ' was' : 's were'} imported but cannot be validated against the schema.` });
