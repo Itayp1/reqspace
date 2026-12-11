@@ -328,6 +328,7 @@ export const RequestTabBar: React.FC = () => {
     <div
       className="flex items-center bg-surface border-b border-border h-9 select-none relative pr-1"
       onDragOver={handleBarDragOver}
+      onDragEnter={handleBarDragOver}
       onDrop={handleBarDrop}
     >
       {overflow.any && (

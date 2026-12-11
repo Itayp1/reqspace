@@ -613,16 +613,22 @@ test.describe('Tab reorder and limit', () => {
     await openFromTree(page, ['First']);
     await newTabs(page, 14);
     await strip(page).evaluate((el) => { el.scrollLeft = 0; });
+    // Tabs fully in view before the drag: the drop must land past them.
+    const inView = await strip(page).evaluate((el) => { const r = el.getBoundingClientRect(); return [...el.querySelectorAll('[data-tab-id]')].filter((t) => t.getBoundingClientRect().right <= r.right).length; });
     const src = (await barTabs(page).first().boundingBox())!;
     const sb = (await strip(page).boundingBox())!;
     await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
     await page.mouse.down();
     await page.mouse.move(src.x + src.width / 2 + 30, src.y + src.height / 2, { steps: 5 });
     await page.mouse.move(sb.x + sb.width - 6, src.y + src.height / 2, { steps: 10 });
-    for (let i = 0; i < 10; i++) { await page.mouse.move(sb.x + sb.width - 6 - (i % 2), src.y + src.height / 2); await page.waitForTimeout(100); }
-    expect(await strip(page).evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    for (let i = 0; i < 3; i++) { await page.mouse.move(sb.x + sb.width - 6 - (i % 2), src.y + src.height / 2); await page.waitForTimeout(100); }
+    // Release while the strip is still scrolling: the element under the still pointer changes between drag updates,
+    // so Chromium answers with dragenter instead of dragover and the drop is only accepted if dragenter is too.
+    const sc = await strip(page).evaluate((el) => ({ left: el.scrollLeft, max: el.scrollWidth - el.clientWidth }));
+    expect(sc.left).toBeGreaterThan(0);
+    expect(sc.left).toBeLessThan(sc.max);
     await page.mouse.up();
-    await expect.poll(async () => (await names(page)).indexOf('First')).toBeGreaterThan(8);
+    await expect.poll(async () => (await names(page)).indexOf('First')).toBeGreaterThan(inView - 1);
   });
 
   test('T3 keyboard: tablist roles, roving focus, Enter, Delete', async ({ page }) => {
