@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
-import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus } from 'lucide-react';
+import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CollectionExplorer from '../collection/CollectionExplorer';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
 import HistorySidebar from '../history/HistorySidebar';
 import ImportModal from '../collection/ImportModal';
+import RecycleBinModal from '../workspace/RecycleBinModal';
 import EnvironmentSidebar from '../environment/EnvironmentSidebar';
 import api, { beginSignOut } from '../../api/axios';
 import { InlineNameInput } from '../common/InlineNameInput';
@@ -29,6 +30,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   }, []);
   const [showImportModal, setShowImportModal] = useState(false);
   const [importTab, setImportTab] = useState<'wsdl' | undefined>();
+  const [showRecycleBin, setShowRecycleBin] = useState(false);
   const [creatingWs, setCreatingWs] = useState(false);
   const [joiningByLink, setJoiningByLink] = useState(false);
   const [activeTab, setActiveTab] = useState<'collections' | 'history' | 'environments'>('collections');
@@ -130,6 +132,15 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         >
           <DownloadCloud className="w-4 h-4" aria-hidden="true" />
         </IconButton>}
+        {activeWorkspace && <IconButton
+          data-testid="recycle-bin-btn"
+          className="text-text-muted hover:text-text"
+          title="Recycle bin"
+          aria-label="Recycle bin"
+          onClick={() => setShowRecycleBin(true)}
+        >
+          <Trash2 className="w-4 h-4" aria-hidden="true" />
+        </IconButton>}
         <IconButton
           data-testid="workspace-settings-btn"
           onClick={() => openWsModal('general')}
@@ -141,6 +152,14 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         </IconButton>
         </div>
       </div>
+      {showRecycleBin && activeWorkspace && (
+        <RecycleBinModal
+          workspaceId={activeWorkspace._id}
+          canRestore={['editor', 'owner'].includes(activeWorkspace.myRole) || !!user?.isSuperAdmin}
+          canPurge={activeWorkspace.myRole === 'owner' || !!user?.isSuperAdmin}
+          onClose={() => setShowRecycleBin(false)}
+        />
+      )}
       {creatingWs && (
         <div className="px-2 py-1.5 border-b border-border flex items-center">
           <InlineNameInput

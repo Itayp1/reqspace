@@ -924,5 +924,32 @@ test('UI-BDI-DIALOG: the delete dialog isolates the collection name', async ({ p
   await page.getByTestId('action-menu-delete').click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.locator('bdi')).toHaveText(name);
-  await expect(dialog).toContainText(`Delete "${name}"? All folders and requests inside will be permanently removed.`);
+  await expect(dialog).toContainText(`Delete "${name}"? It moves to the recycle bin with all its folders and requests.`);
+});
+
+test('a deleted collection comes back from the recycle bin, and the owner can empty it', async ({ page }) => {
+  await registerUser(page, 'recycle');
+  await createCollectionUi(page, 'Keep me');
+  const remove = async () => {
+    await openNodeMenu(page, 'Keep me');
+    await page.getByTestId('action-menu-delete').click();
+    await page.getByTestId('confirm-btn').click();
+    await expect(page.getByTestId('node-Keep me')).toHaveCount(0);
+  };
+  await remove();
+
+  await expect(page.getByTestId('recycle-bin-btn')).toBeVisible();
+  await page.getByTestId('recycle-bin-btn').click();
+  const bin = page.getByRole('dialog', { name: 'Recycle bin' });
+  await expect(bin.getByTestId('trash-entry')).toContainText('Keep me');
+  await bin.getByRole('button', { name: 'Restore Keep me' }).click();
+  await expect(bin).toContainText('The recycle bin is empty');
+  await bin.getByRole('button', { name: 'Close' }).last().click();
+  await expect(page.getByTestId('node-Keep me')).toBeVisible();
+
+  await remove();
+  await page.getByTestId('recycle-bin-btn').click();
+  await bin.getByRole('button', { name: 'Empty recycle bin' }).click();
+  await page.getByRole('alertdialog').getByTestId('confirm-btn').click();
+  await expect(bin).toContainText('The recycle bin is empty');
 });

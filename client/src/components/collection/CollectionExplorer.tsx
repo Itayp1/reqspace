@@ -1295,7 +1295,7 @@ export const CollectionExplorer: React.FC = () => {
     setConfirmConfig({
       isOpen: true,
       title: 'Delete Collection',
-      message: <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? All folders and requests inside will be permanently removed.</>,
+      message: <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
       onConfirm: () => {
         setConfirmConfig(c => ({ ...c, isOpen: false }));
         deleteCollection(id);

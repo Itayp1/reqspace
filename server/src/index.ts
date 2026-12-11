@@ -29,6 +29,7 @@ import { hasNul } from './middleware/validate';
 import userProfileVariablesRouter from './routes/userProfileVariables';
 import forksRouter from './routes/forks';
 import filesRouter from './routes/files';
+import trashRouter from './routes/trash';
 import { FileRepository } from './repositories/FileRepository';
 import errorsRouter from './routes/errors';
 import { recordError, recordHandledError } from './utils/errorReporter';
@@ -421,7 +422,7 @@ let openApiDoc: object | undefined;
 app.get('/api/openapi.json', authenticate, (_req, res) => {
   openApiDoc ??= buildOpenApi([
     ['/api/workspaces', workspacesRouter], ['/api/invite-links', inviteLinksRouter], ['/api/share', shareRouter],
-    ['/api', filesRouter], ['/api', collectionsRouter], ['/api', environmentsRouter], ['/api', historyRouter], ['/api', importExportRouter],
+    ['/api', filesRouter], ['/api', trashRouter], ['/api', collectionsRouter], ['/api', environmentsRouter], ['/api', historyRouter], ['/api', importExportRouter],
     ['/api/user-profile-variables', userProfileVariablesRouter], ['/api', forksRouter], ['/api/users', usersRouter],
   ], '1.0.0');
   res.json(openApiDoc);
@@ -440,6 +441,7 @@ app.use('/api/invite-links', inviteLinksRouter);
 // share is matched first.
 app.use('/api/share', shareRouter);
 app.use('/api', filesRouter);
+app.use('/api', trashRouter);
 app.use('/api', collectionsRouter);
 app.use('/api', environmentsRouter);
 app.use('/api', historyRouter);

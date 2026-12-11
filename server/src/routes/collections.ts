@@ -22,7 +22,7 @@ import { logAudit, withDbLock, FOLDER_MOVE_LOCK_ID } from '../repositories/Audit
 export type UserRole = 'viewer' | 'editor' | 'owner';
 import { emitToWorkspace } from '../socketUtils';
 import { workspaceIdCache } from '../utils/cache';
-import { CascadeRepository } from '../repositories/CascadeRepository';
+import { TrashRepository } from '../repositories/TrashRepository';
 import { recordHandledError } from '../utils/errorReporter';
 import { v4 as uuidv4 } from 'uuid';
 import { createHash } from 'crypto';
@@ -271,7 +271,7 @@ router.put('/collections/:id', validate(schemas.updateCollectionSchema), checkPe
 
 router.delete('/collections/:id', checkPermission('collection', 'editor'), async (req: AuthRequest, res: Response) => {
   // Folders, requests, share links and fork bookkeeping go with it.
-  const detachedForks = await CascadeRepository.deleteCollectionTree(req.params.id);
+  const detachedForks = (await TrashRepository.moveToTrash('collection', req.params.id, String(req.user!._id)))?.detached ?? [];
   workspaceIdCache.delete(`collection:${req.params.id}`);
   // Its forks are kept as regular collections (FORK-DETACH); tell their owners.
   if (detachedForks.length) await (await import('./forks')).announceForksDetached(detachedForks, 'source-deleted');
@@ -373,7 +373,7 @@ router.delete('/folders/:id', checkPermission('folder', 'editor'), async (req: A
   const folder = await FolderRepository.findById(req.params.id);
   // The whole subtree: nested folders and the requests inside any of them.
   // Deleting one level used to orphan everything below it.
-  const removed = await CascadeRepository.deleteFolderTree(req.params.id);
+  const removed = (await TrashRepository.moveToTrash('folder', req.params.id, String(req.user!._id)))?.folderIds ?? [];
   for (const id of removed) workspaceIdCache.delete(`folder:${id}`);
   logAudit(String(req.user!._id), 'folder.delete', { targetType: 'Workspace', targetId: String((req as any).resolvedWorkspaceId), details: { folderId: req.params.id, name: folder?.name } });
   emitToWorkspace((req as any).resolvedWorkspaceId, 'folder:deleted', req.params.id);
@@ -1184,7 +1184,7 @@ router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermissi
 
 router.delete('/requests/:id', checkPermission('request', 'editor'), async (req: AuthRequest, res: Response) => {
   const request = await RequestRepository.findById(req.params.id);
-  await RequestRepository.delete(req.params.id);
+  await TrashRepository.moveToTrash('request', req.params.id, String(req.user!._id));
   workspaceIdCache.delete(`request:${req.params.id}`);
   auditChange(req, (req as any).resolvedWorkspaceId, 'request.delete', { requestId: req.params.id, requestName: request?.name, collectionId: request?.collectionId });
   emitToWorkspace((req as any).resolvedWorkspaceId, 'request:deleted', req.params.id);

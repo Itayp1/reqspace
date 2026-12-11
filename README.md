@@ -113,6 +113,17 @@ A workspace always keeps at least one owner. In a public workspace every signed-
 
 A viewer's collection export, and an API export without `?includeSecrets=true`, carries no secrets: auth values read `STRIPPED` (and import as empty), secret variables, credential headers, secret query and form fields, passwords in URLs and bodies are blank, and secrets in saved responses are masked; `{{variable}}` references stay. Collection export and import keep the request settings (follow redirects, verify SSL, timeout, encode URL, response validation, connection settings), the raw body language and the path variables. A collection file also carries the imported WSDL documents its requests link to (each once, masked like the rest in an export without secrets), so Validate, sample responses and Refresh WSDL work after importing it anywhere; Postman ignores this extra data. On import each document is checked again (at most 20 documents of 50 files, 5 MB per file); one that cannot be read is skipped with a warning and its requests come in without the link. The collection import API accepts files up to 50 MB (or `MAX_BODY_SIZE`, if that is larger).
 
+### Recycle bin
+
+Deleted collections, folders and requests go to the workspace's recycle bin: the trash icon in the sidebar, next to **Workspace settings**. A folder or collection comes back with everything inside, including saved responses and attached files. The last 100 deletions per workspace are kept, with no time limit. Everyone in the workspace sees them; editors restore (not in a collection where their role is viewer), and owners delete permanently or empty the bin.
+
+- If the folder an item was in is gone, it is restored at the collection root. If its collection is deleted too, restore the collection first.
+- Public share links and fork links are not restored.
+- Items removed by a WSDL refresh or an overwriting import do not go to the bin.
+- The bin is not part of a system backup or export, and a system import in replace mode empties it.
+- Attached files of deleted items still count against the workspace file quota.
+- After rotating `CERT_ENCRYPTION_KEY`, keep `CERT_ENCRYPTION_KEY_PREVIOUS` set while older items are in the bin: **Encrypt stored secrets now** does not rewrite them.
+
 ### Admin dashboard
 
 Super admins open the Admin Dashboard with tabs for Users, Workspaces, Logs, Errors, Settings and Server. It opens from **Admin** in the sidebar footer.

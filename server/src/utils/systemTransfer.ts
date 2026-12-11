@@ -10,7 +10,7 @@ import { v4 as uuidv4 } from 'uuid';
 import {
   SqlUser, SqlWorkspace, SqlWorkspaceMember, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlGlobalEnvironment,
   SqlLocalVariable, SqlUserProfileVariable, SqlSharedLink, SqlCollectionFork, SqlForkItemHash, SqlHistory, SqlAccessToken,
-  SqlFileBlob, SqlFileBlobData, SqlFileRef, SqlRequestSnapshot, SqlApiSchema,
+  SqlFileBlob, SqlFileBlobData, SqlFileRef, SqlRequestSnapshot, SqlApiSchema, SqlTrashEntry, SqlTrashItem,
 } from '../db/sql-models';
 import { FileRepository, sha256Of, bodyHashes } from '../repositories/FileRepository';
 import { getSequelize } from '../db/sequelize';
@@ -434,6 +434,8 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
         hasSchemas = !!b.meta.includesApiSchemas;
         if (opts.mode === 'replace' && hasSnapshots) await SqlRequestSnapshot.destroy({ where: {}, transaction: t });
         if (opts.mode === 'replace' && hasSchemas) await SqlApiSchema.destroy({ where: {}, transaction: t });
+        // The recycle bin is not part of a backup, and its entries mean nothing in the replaced data.
+        if (opts.mode === 'replace') { await SqlTrashItem.destroy({ where: {}, transaction: t }); await SqlTrashEntry.destroy({ where: {}, transaction: t }); }
         continue;
       }
       const { name } = b;
