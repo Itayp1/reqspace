@@ -5,6 +5,7 @@ import { Router, Response } from 'express';
 import { authenticate, AuthRequest, originOf } from '../middleware/auth';
 import { requireWorkspaceRole, getUserWorkspaceRole } from '../middleware/rbac';
 import { EnvironmentRepository, EnvStaleVersionError } from '../repositories/EnvironmentRepository';
+import { FileRepository } from '../repositories/FileRepository';
 import { UserRepository } from '../repositories/UserRepository';
 import { isValidId } from '../utils/ids';
 import { NextFunction } from "express";
@@ -98,6 +99,32 @@ router.put('/workspaces/:workspaceId/global-environment', validate(schemas.updat
   }
 );
 
+// Saves one file variable at once, on the server's current list: the editor's other unsaved rows never travel.
+async function patchVariable(req: AuthRequest, res: Response, scope: { id: string } | { workspaceId: string }) {
+  const done = await EnvironmentRepository.patchVariable(scope, req.body.key, req.body, String(req.user!._id));
+  if (!done) return res.status(404).json({ message: 'Not found' });
+  const { workspaceId } = req.params;
+  const isGlobal = 'workspaceId' in scope;
+  if (isGlobal) logAudit(String(req.user!._id), 'environment.global.update', { targetType: 'Workspace', targetId: workspaceId });
+  else logAudit(String(req.user!._id), 'environment.update', { targetType: 'Workspace', targetId: workspaceId, details: { environmentId: done.record._id, name: (done.record as any).name } });
+  emitToWorkspace(workspaceId, 'environment:updated', { ...blankSecrets(done.record), ...(isGlobal ? { isGlobal: true } : {}), updatedByName: req.user!.name });
+  return res.json({ variable: done.variable, version: done.record.version, usedBytes: await FileRepository.usedBytes(workspaceId) });
+}
+
+router.patch('/workspaces/:workspaceId/global-environment/variables', validate(schemas.patchVariableSchema),
+  requireWorkspaceRole('editor'),
+  async (req: AuthRequest, res: Response) => {
+    const { workspaceId } = req.params;
+    if (!(await EnvironmentRepository.findGlobal(workspaceId))) await EnvironmentRepository.upsertGlobal(workspaceId, []);
+    return patchVariable(req, res, { workspaceId });
+  }
+);
+
+router.patch('/environments/:id/variables', validate(schemas.patchVariableSchema),
+  checkEnvPermission('editor'),
+  (req: AuthRequest, res: Response) => patchVariable(req, res, { id: req.params.id })
+);
+
 router.post('/workspaces/:workspaceId/environments', validate(schemas.createEnvironmentSchema),
   requireWorkspaceRole('editor'),
   async (req: AuthRequest, res: Response) => {
@@ -151,7 +178,7 @@ router.post('/environments/:id/duplicate', validate(schemas.duplicateEnvironment
       name: await uniqueCopyName(targetWorkspaceId, source.name),
       variables: maskSecretsForViewer(source, req).variables || [],
       createdBy: String(req.user!._id),
-    });
+    }, { from: source.workspaceId });
     emitToWorkspace(targetWorkspaceId, 'environment:created', blankSecrets(env));
     return res.status(201).json(env);
   }

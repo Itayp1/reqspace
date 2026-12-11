@@ -340,6 +340,26 @@ test.describe('TEST-4: API Authorization Layer', () => {
         expectedStatus: 403
       }
     },
+    // FILE-VARS: one file variable saved at once (a row without a sha256 is "not set", so no upload is needed).
+    {
+      name: 'Save one file variable of an environment (FILE-VARS)',
+      method: 'PATCH',
+      url: () => `/api/environments/${envIdA}/variables`,
+      body: () => ({ key: 'authDoc', set: { key: 'authDoc', enabled: true, file: { name: 'a.txt', contentType: 'text/plain', mode: 'asis' } } }),
+      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 200, owner: 200, superadmin: 200 },
+    },
+    {
+      name: 'Save one file variable of Globals (FILE-VARS)',
+      method: 'PATCH',
+      url: () => `/api/workspaces/${workspaceIdA}/global-environment/variables`,
+      body: () => ({ key: 'authDoc', set: { key: 'authDoc', enabled: true, file: { name: 'a.txt', contentType: 'text/plain', mode: 'asis' } } }),
+      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 200, owner: 200, superadmin: 200 },
+      massAssignment: {
+        url: () => `/api/workspaces/${workspaceIdB}/global-environment/variables`,
+        body: () => ({ key: 'authDoc', remove: true }),
+        expectedStatus: 403
+      }
+    },
     {
       name: 'Update Workspace Settings',
       method: 'PUT',

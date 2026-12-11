@@ -19,7 +19,7 @@ export type SaveState = 'uploading' | 'saved' | 'toobig' | 'limit' | 'quota' | '
 export interface LocalFile { file: File; state: SaveState; progress: number; sha256?: string }
 export interface FileLimits { usedBytes: number; quotaBytes: number; maxFileBytes: number; maxFilesPerRequest: number }
 
-export const DEFAULT_LIMITS: FileLimits = { usedBytes: 0, quotaBytes: 100 * 1024 * 1024, maxFileBytes: 1024 * 1024, maxFilesPerRequest: 5 };
+export const DEFAULT_LIMITS: FileLimits = { usedBytes: 0, quotaBytes: 200 * 1024 * 1024, maxFileBytes: 1024 * 1024, maxFilesPerRequest: 5 };
 
 interface FileState {
   local: Record<string, LocalFile>;

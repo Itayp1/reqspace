@@ -30,7 +30,7 @@ import userProfileVariablesRouter from './routes/userProfileVariables';
 import forksRouter from './routes/forks';
 import filesRouter from './routes/files';
 import trashRouter from './routes/trash';
-import { FileRepository } from './repositories/FileRepository';
+import { FileRepository, capFileLimitToPacket } from './repositories/FileRepository';
 import errorsRouter from './routes/errors';
 import { recordError, recordHandledError } from './utils/errorReporter';
 import { FpErrorRepository } from './repositories/FpErrorRepository';
@@ -659,6 +659,7 @@ async function bootstrap() {
     dbStatus = 'ok';
     startFpErrorPurge();
     startAuditPurge();
+    await capFileLimitToPacket();
     startFileGc();
     startSharePurge();
   } catch (err: any) {

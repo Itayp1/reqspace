@@ -4,6 +4,7 @@ import { mockServer, scene, envVar } from '../scene';
 import { request as pwRequest } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
+import { createHash } from 'crypto';
 
 test.describe('Environments Operations', () => {
   // Run serially to reuse state
@@ -564,6 +565,96 @@ test.describe('Environments API: duplicate names and secrets', () => {
     const asOwner = await (await owner.ctx.get(`/api/workspaces/${wsId}/environments`)).text();
     expect(asOwner).toContain('TOPSECRET');
   });
+  // FILE-VARS phase 1: the server side of file variables.
+  const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+  async function newWorkspace(ctx: import('@playwright/test').APIRequestContext) {
+    const ws = await (await ctx.post('/api/workspaces', { data: { name: uniq('ws') } })).json();
+    return ws.id ?? ws._id;
+  }
+  async function upload(ctx: import('@playwright/test').APIRequestContext, wsId: string, data: Buffer) {
+    const res = await ctx.put(`/api/workspaces/${wsId}/files/${sha(data)}`, { data, headers: { 'Content-Type': 'application/octet-stream', 'X-File-Type': 'text/plain' } });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    return sha(data);
+  }
+  const fileOf = (sha256: string, extra: Record<string, unknown> = {}) => ({ sha256, name: 'a.txt', contentType: 'text/plain', mode: 'asis', ...extra });
+
+  test('[FILE-VARS] PATCH saves one file variable on the server\'s own list: add, replace, rename, disable, remove', async () => {
+    const { ctx } = await newUser('fv1');
+    const wsId = await newWorkspace(ctx);
+    const first = Buffer.from('first file'), second = Buffer.from('the second file');
+    const a = await upload(ctx, wsId, first), b = await upload(ctx, wsId, second);
+    const env = await (await ctx.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Files', variables: [v('TEXT', 'saved')] } })).json();
+    const url = `/api/environments/${env.id ?? env._id}/variables`;
+    const stored = async () => (await (await ctx.get(`/api/workspaces/${wsId}/environments`)).json())[0];
+
+    // Add: the size is the server's, the other row is untouched, and the answer is the one row (not the scope).
+    const add = await ctx.patch(url, { data: { key: 'doc', set: { key: 'doc', enabled: true, file: fileOf(a, { size: 123456 }) } } });
+    expect(add.status(), await add.text()).toBe(200);
+    expect(await add.json()).toEqual({ variable: { key: 'doc', type: 'file', enabled: true, file: fileOf(a, { size: first.length }) }, version: 1, usedBytes: first.length + second.length });
+    expect((await stored()).variables).toEqual([v('TEXT', 'saved'), { key: 'doc', type: 'file', enabled: true, file: fileOf(a, { size: first.length }) }]);
+
+    // Replace the file, then rename; a name that is taken is refused.
+    const replace = await (await ctx.patch(url, { data: { key: 'doc', set: { key: 'doc', enabled: true, file: fileOf(b, { mode: 'base64' }) } } })).json();
+    expect(replace.variable.file).toEqual(fileOf(b, { mode: 'base64', size: second.length }));
+    expect((await ctx.patch(url, { data: { key: 'doc', set: { key: 'TEXT', file: fileOf(b) } } })).status()).toBe(409);
+    expect((await ctx.patch(url, { data: { key: 'doc', set: { key: 'contract', enabled: false, file: fileOf(b) } } })).status()).toBe(200);
+    expect((await stored()).variables.map((x: any) => [x.key, x.enabled])).toEqual([['TEXT', true], ['contract', false]]);
+
+    // Refused: a file the workspace does not hold, a name kept for temporary files, a body with neither set nor remove.
+    expect((await ctx.patch(url, { data: { key: 'contract', set: { key: 'contract', file: fileOf('c'.repeat(64)) } } })).status()).toBe(400);
+    expect((await ctx.patch(url, { data: { key: 'x', set: { key: 'temp.x', file: fileOf(a) } } })).status()).toBe(400);
+    expect((await ctx.patch(url, { data: { key: 'contract' } })).status()).toBe(400);
+    expect((await stored()).version).toBe(3);
+
+    // A full save on the version from before the file saves is a conflict, as after anybody's save.
+    const stale = await ctx.put(`/api/environments/${env.id ?? env._id}`, { data: { variables: [v('TEXT', 'late')], baseVersion: 0 } });
+    expect(stale.status()).toBe(409);
+    expect((await stale.json()).code).toBe('STALE');
+
+    expect((await ctx.patch(url, { data: { key: 'contract', remove: true } })).status()).toBe(200);
+    expect((await stored()).variables).toEqual([v('TEXT', 'saved')]);
+    expect((await ctx.patch(url, { data: { key: 'contract', remove: true } })).status()).toBe(404);
+
+    // Globals take the same save.
+    const globals = await ctx.patch(`/api/workspaces/${wsId}/global-environment/variables`, { data: { key: 'g', set: { key: 'g', enabled: true, file: fileOf(a) } } });
+    expect(globals.status(), await globals.text()).toBe(200);
+    expect((await (await ctx.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables).toEqual([{ key: 'g', type: 'file', enabled: true, file: fileOf(a, { size: first.length }) }]);
+  });
+
+  test('[FILE-VARS] a full save checks its file rows; a file of 1 to 6 MB is for a variable, not for a request', async () => {
+    const { ctx } = await newUser('fv2');
+    const wsId = await newWorkspace(ctx);
+    const limits = await (await ctx.get(`/api/workspaces/${wsId}/files`)).json();
+    expect(limits).toMatchObject({ maxFileBytes: 1024 * 1024, maxVariableBytes: 6144 * 1024, quotaBytes: 200 * 1024 * 1024 });
+
+    const big = Buffer.alloc(1536 * 1024, 'a');
+    const sha256 = await upload(ctx, wsId, big);
+    const tooBig = await ctx.put(`/api/workspaces/${wsId}/files/${sha(Buffer.alloc(6145 * 1024, 'b'))}`, { data: Buffer.alloc(6145 * 1024, 'b'), headers: { 'Content-Type': 'application/octet-stream' } });
+    expect(tooBig.status()).toBe(413);
+
+    const fileVar = (hash: string) => ({ key: 'doc', type: 'file', enabled: true, file: fileOf(hash) });
+    const made = await ctx.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Files', variables: [fileVar(sha256)] } });
+    expect(made.status(), await made.text()).toBe(201);
+    const env = await made.json();
+    expect(env.variables[0].file.size).toBe(big.length);
+    const unknown = await ctx.put(`/api/environments/${env.id ?? env._id}`, { data: { variables: [fileVar('c'.repeat(64))] } });
+    expect(unknown.status()).toBe(400);
+    expect((await unknown.json()).message).toBe('An attached file is not stored in this workspace');
+    expect((await ctx.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [fileVar(sha256)] } })).status()).toBe(200);
+
+    // The same stored file cannot be saved with a request: those keep the 1 MB limit.
+    const col = await (await ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
+    const req = await ctx.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'R', method: 'POST', url: 'http://example.com', body: { mode: 'binary', binary: { filename: 'a.txt', size: big.length, sha256 } } } });
+    expect(req.status()).toBe(400);
+    expect((await req.json()).message).toBe('An attached file is too big to be saved with a request');
+
+    // A copy into another workspace takes the file along.
+    const target = await newWorkspace(ctx);
+    const copy = await (await ctx.post(`/api/environments/${env.id ?? env._id}/duplicate`, { data: { workspaceId: target } })).json();
+    expect(copy.variables[0].file).toEqual(fileOf(sha256, { size: big.length }));
+    expect((await ctx.get(`/api/workspaces/${target}/files/${sha256}`)).status()).toBe(200);
+  });
+
   test('[SEC-ENC1] secret values are sealed in the database file but read back as plaintext', async () => {
     const dbPath = process.env.REQSPACE_E2E_DB_PATH;
     test.skip(!dbPath || !fs.existsSync(dbPath) || (process.env.DB_TYPE || 'sqlite') !== 'sqlite', 'needs the e2e SQLite file');

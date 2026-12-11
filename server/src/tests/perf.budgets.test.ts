@@ -239,7 +239,7 @@ describe('TEST-6 Perf Budgets', () => {
       .set('Content-Type', 'application/octet-stream').set('X-File-Type', 'application/json').send(data);
 
     expect((await put(workspaceId, '0'.repeat(64), bytes)).status).toBe(400); // the hash is verified
-    expect((await put(workspaceId, sha, Buffer.alloc(1024 * 1024 + 1))).status).toBe(413);
+    expect((await put(workspaceId, sha, Buffer.alloc(6144 * 1024 + 1))).status).toBe(413); // the upload takes the larger limit (file variables)
     queryCount = 0;
     const stored = await put(workspaceId, sha, bytes);
     expect(stored.status).toBe(200);

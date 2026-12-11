@@ -1,7 +1,8 @@
 import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
-import { SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlApiSchema, SqlRequestSnapshot } from '../db/sql-models';
-import { FileRepository, FileQuotaError, bodyHashes, withoutHashes, maxFileBytes, sha256Of } from '../repositories/FileRepository';
+import { SqlCollection, SqlFolder, SqlRequest, SqlApiSchema, SqlRequestSnapshot } from '../db/sql-models';
+import { FileRepository, FileQuotaError, bodyHashes, ownerHashes, withoutHashes, withoutVariableHashes, fileLimit, sha256Of } from '../repositories/FileRepository';
+import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { TransferError, foldersParentsFirst, readHeader, openEncrypted } from './systemTransfer';
 
 /** A workspace export with secrets is encrypted like a system backup, under its own format name. */
@@ -105,7 +106,8 @@ async function* entries(read: Read): AsyncGenerator<Entry> {
 const parseJson = (v: unknown): any => { try { return typeof v === 'string' ? JSON.parse(v) : v; } catch { return null; } };
 
 const BATCH_ROWS = 500, BATCH_CHARS = 8 * 1024 * 1024;
-const MODELS: Record<string, any> = { collections: SqlCollection, folders: SqlFolder, requests: SqlRequest, apiSchemas: SqlApiSchema, requestSnapshots: SqlRequestSnapshot, environments: SqlEnvironment };
+// Environments are written by their repository (null: no bulk insert).
+const MODELS: Record<string, any> = { collections: SqlCollection, folders: SqlFolder, requests: SqlRequest, apiSchemas: SqlApiSchema, requestSnapshots: SqlRequestSnapshot, environments: null };
 
 /** Adds the content of a workspace export file to a workspace. Every row gets a new id. */
 export async function importWorkspaceFile(path: string, workspaceId: string, userId: string, password?: string): Promise<void> {
@@ -116,14 +118,15 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
   // failed import leaves behind.
   const collectionIds = new Map<string, string>(), folderIds = new Map<string, string>();
   const requestIds = new Map<string, string>(), schemaIds = new Map<string, string>();
-  const wanted = new Set<string>();
+  const wanted = new Set<string>(), ofVariables = new Set<string>();
   for await (const { section, key, value } of entries(read)) {
     if (section === 'files') {
       const data = Buffer.from(String(value?.data ?? ''), 'base64');
-      if (data.length > maxFileBytes() || sha256Of(data) !== key) continue;
+      // The size limit is by use; the files come last in the file, so every row that uses them was already read.
+      if (data.length > fileLimit(ofVariables.has(String(key)) ? 'variable' : 'request') || sha256Of(data) !== key) continue;
       await FileRepository.put(workspaceId, key, data, String(value.contentType || 'application/octet-stream'), userId)
         .catch((e) => { if (!(e instanceof FileQuotaError)) throw e; });
-    } else if (MODELS[section]) {
+    } else if (section in MODELS) {
       if (!value || typeof value !== 'object') throw damaged();
       if (section === 'collections') collectionIds.set(value.id, uuidv4());
       if (section === 'folders') folderIds.set(value.id, uuidv4());
@@ -133,6 +136,7 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
         for (const h of bodyHashes(parseJson(value.body))) wanted.add(h);
       }
       if (section === 'requestSnapshots') for (const h of bodyHashes(parseJson(value.request)?.body)) wanted.add(h);
+      if (section === 'environments') for (const h of ownerHashes('environment', parseJson(value.variables))) { wanted.add(h); ofVariables.add(h); }
     }
   }
   const stored = await FileRepository.existing(workspaceId, [...wanted]);
@@ -147,8 +151,9 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
         rows = []; chars = 0;
       };
       for await (const { section, value: row } of entries(read)) {
-        if (!MODELS[section]) continue;
+        if (!(section in MODELS)) continue;
         if (section !== current) { await flush(); current = section; }
+
         const collectionId = collectionIds.get(row.collectionId) || row.collectionId;
         if (section === 'collections') {
           rows.push({ ...row, workspaceId, id: collectionIds.get(row.id) });
@@ -161,11 +166,7 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
           const settings = parseJson(made.settings);
           if (schemaIds.has(settings?.schema?.id)) made.settings = JSON.stringify({ ...settings, schema: { ...settings.schema, id: schemaIds.get(settings.schema.id) } });
           const body = parseJson(made.body);
-          if (bodyHashes(body).length) {
-            const kept = withoutHashes(body, unsaved);
-            made.body = JSON.stringify(kept);
-            await FileRepository.setRefs(workspaceId, 'request', made.id, kept, t);
-          }
+          if (bodyHashes(body).length) made.body = JSON.stringify(withoutHashes(body, unsaved));
           rows.push(made);
         } else if (section === 'apiSchemas') {
           if (!collectionIds.has(row.collectionId)) continue;
@@ -174,19 +175,19 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
           if (!requestIds.has(row.requestId) || !collectionIds.has(row.collectionId)) continue;
           const made = { ...row, id: uuidv4(), requestId: requestIds.get(row.requestId), collectionId, workspaceId };
           const request = parseJson(made.request);
-          if (bodyHashes(request?.body).length) {
-            const body = withoutHashes(request.body, unsaved);
-            made.request = JSON.stringify({ ...request, body });
-            await FileRepository.setRefs(workspaceId, 'snapshot', made.id, body, t);
-          }
+          if (bodyHashes(request?.body).length) made.request = JSON.stringify({ ...request, body: withoutHashes(request.body, unsaved) });
           rows.push(made);
         } else {
-          rows.push({ ...row, workspaceId, id: uuidv4() });
+          // Environments, through their repository; a file variable whose file was not stored is left "not set".
+          const variables = withoutVariableHashes(parseJson(row.variables) || [], unsaved);
+          await EnvironmentRepository.create({ workspaceId, name: row.name, variables, createdBy: row.createdBy }, { transaction: t });
         }
         for (const v of Object.values(row)) if (typeof v === 'string') chars += v.length;
         if (section !== 'folders' && (rows.length >= BATCH_ROWS || chars >= BATCH_CHARS)) await flush();
       }
       await flush();
+      // The file references of everything the workspace now holds, from its rows.
+      await FileRepository.rebuildWorkspaceRefs(workspaceId, t);
     });
   } catch (err) {
     if (err instanceof TransferError) throw err;

@@ -1,17 +1,38 @@
 import crypto from 'crypto';
 import { Op, Transaction, literal, UniqueConstraintError } from 'sequelize';
 import { v4 as uuidv4 } from 'uuid';
-import { SqlFileBlob, SqlFileBlobData, SqlFileRef, SqlRequest, SqlRequestSnapshot, SqlWorkspace } from '../db/sql-models';
+import {
+  SqlFileBlob, SqlFileBlobData, SqlFileRef, SqlRequest, SqlRequestSnapshot, SqlWorkspace,
+  SqlEnvironment, SqlGlobalEnvironment, SqlTrashEntry, SqlTrashItem,
+} from '../db/sql-models';
 import { getSequelize } from '../db/sequelize';
 import { withDbLock, FILE_GC_LOCK_ID } from './AuditLogRepository';
 
 /**
- * Files attached to requests (form-data rows and binary bodies). The bytes are content-addressed by sha256 and
- * stored once per workspace; file_refs says which saved requests and saved responses still use them.
+ * Stored files: attached to requests (form-data rows and binary bodies) or held by file variables. The bytes are
+ * content-addressed by sha256 and stored once per workspace. The rows that use a file are the truth; file_refs is
+ * a cache of them (see OWNERS), which the garbage collector rebuilds before it deletes anything.
+ * Only this repository reads or writes file_blob_data.
  */
 export const MAX_FILES_PER_REQUEST = 5;
-export const maxFileBytes = () => (Number(process.env.FILES_MAX_FILE_KB) || 1024) * 1024;
-export const workspaceFileQuota = () => (Number(process.env.FILES_MAX_WORKSPACE_MB) || 100) * 1024 * 1024;
+export const workspaceFileQuota = () => (Number(process.env.FILES_MAX_WORKSPACE_MB) || 200) * 1024 * 1024;
+
+// MySQL / MariaDB: one statement carries the bytes as hex and must fit max_allowed_packet (set at boot).
+let packetCap = Infinity;
+/** The largest stored file, by use: saved with a request, or held by a file variable. */
+export const fileLimit = (use: 'request' | 'variable') =>
+  Math.min(packetCap, (use === 'request' ? Number(process.env.FILES_MAX_FILE_KB) || 1024 : Number(process.env.FILES_MAX_VARIABLE_KB) || 6144) * 1024);
+
+/** At boot: lowers the file limits to what one MySQL statement can carry. */
+export async function capFileLimitToPacket(): Promise<void> {
+  if (!['mysql', 'mariadb'].includes(getSequelize().getDialect())) return;
+  const [rows] = await getSequelize().query('SELECT @@max_allowed_packet AS packet') as [any[], unknown];
+  const packet = Number(rows[0]?.packet);
+  if (!packet) return;
+  const wanted = fileLimit('variable');
+  packetCap = Math.max(0, Math.floor((packet - 64 * 1024) / 2));
+  if (packetCap < wanted) console.warn(`[files] max_allowed_packet is ${packet} bytes: file variables are limited to ${packetCap} bytes instead of ${wanted}. Set max_allowed_packet to 64 MB or more.`);
+}
 export const SHA256_RE = /^[0-9a-f]{64}$/;
 const GC_BATCH = 50;
 
@@ -21,7 +42,7 @@ export class FileQuotaError extends Error {
   constructor() { super('The workspace file storage is full'); }
 }
 
-type Owner = 'request' | 'snapshot';
+export type Owner = 'request' | 'snapshot' | 'environment' | 'global' | 'trash';
 
 /** Every file entry of a body: form-data file rows and the binary file. */
 function fileEntries(body: any): any[] {
@@ -35,6 +56,35 @@ export function bodyHashes(body: any): string[] {
   return fileEntries(body).map((e) => e.sha256).filter((h): h is string => typeof h === 'string' && SHA256_RE.test(h));
 }
 
+const isSha = (h: unknown): h is string => typeof h === 'string' && SHA256_RE.test(h);
+const parseJson = (v: unknown): any => { try { return typeof v === 'string' ? JSON.parse(v) : v; } catch { return null; } };
+
+/**
+ * The one place that knows which files an owner holds. `content` is what the owner keeps: the body of a request
+ * or of a saved response's request, the variables of an environment or of Globals, the file list of a recycle
+ * bin item.
+ */
+export function ownerHashes(ownerType: Owner, content: unknown): string[] {
+  if (ownerType === 'request' || ownerType === 'snapshot') return bodyHashes(content);
+  if (!Array.isArray(content)) return [];
+  if (ownerType === 'trash') return content.filter(isSha);
+  return content.filter((v: any) => v?.type === 'file').map((v: any) => v.file?.sha256).filter(isSha);
+}
+
+/** Every owner type: its rows in a workspace, the owner a row stands for, and what the row holds (for `ownerHashes`). */
+const inWorkspace = (table: string, workspaceId: string) => {
+  const sq = getSequelize();
+  return { [Op.in]: literal(`(SELECT id FROM ${table} WHERE ${(sq.getQueryInterface() as any).quoteIdentifier('workspaceId')} = ${sq.escape(workspaceId)})`) };
+};
+export const OWNERS: Record<Owner, { rows: any; alive: any; column: string; where: (workspaceId: string) => any; ownerId: (row: any) => string; content: (row: any) => unknown }> = {
+  request: { rows: SqlRequest, alive: SqlRequest, column: 'body', where: (w) => ({ collectionId: inWorkspace('collections', w) }), ownerId: (r) => r.id, content: (r) => parseJson(r.body) },
+  snapshot: { rows: SqlRequestSnapshot, alive: SqlRequestSnapshot, column: 'request', where: (w) => ({ workspaceId: w }), ownerId: (r) => r.id, content: (r) => parseJson(r.request)?.body },
+  environment: { rows: SqlEnvironment, alive: SqlEnvironment, column: 'variables', where: (w) => ({ workspaceId: w }), ownerId: (r) => r.id, content: (r) => parseJson(r.variables) },
+  global: { rows: SqlGlobalEnvironment, alive: SqlGlobalEnvironment, column: 'variables', where: (w) => ({ workspaceId: w }), ownerId: (r) => r.id, content: (r) => parseJson(r.variables) },
+  // The recycle bin: one owner per entry, the files listed on its items.
+  trash: { rows: SqlTrashItem, alive: SqlTrashEntry, column: 'payload', where: (w) => ({ entryId: inWorkspace('trash_entries', w) }), ownerId: (r) => r.entryId, content: (r) => parseJson(r.payload)?.files },
+};
+
 /** The body with the given hashes removed: the row and its file name stay, shown as not saved. */
 export function withoutHashes(body: any, drop: Set<string>): any {
   if (!drop.size || !bodyHashes(body).some((h) => drop.has(h))) return body;
@@ -44,6 +94,16 @@ export function withoutHashes(body: any, drop: Set<string>): any {
     ...(Array.isArray(body.formData) ? { formData: body.formData.map(strip) } : {}),
     ...(body.binary ? { binary: strip(body.binary) } : {}),
   };
+}
+
+/** The variables with the given hashes removed from their file rows: the row stays, as "not set". */
+export function withoutVariableHashes(variables: any, drop: Set<string>): any {
+  if (!drop.size || !Array.isArray(variables)) return variables;
+  return variables.map((v: any) => {
+    if (v?.type !== 'file' || !drop.has(v.file?.sha256)) return v;
+    const { sha256: _s, ...file } = v.file;
+    return { ...v, file };
+  });
 }
 
 /** Charges the workspace counter; false when it would pass the quota. One conditional UPDATE, so two uploads cannot both squeeze in. */
@@ -68,12 +128,21 @@ export const FileRepository = {
     return new Set(rows.map((r) => r.sha256));
   },
 
+  /** The stored size of each of the hashes the workspace holds. */
+  async sizes(workspaceId: string, hashes: string[], transaction?: Transaction): Promise<Map<string, number>> {
+    if (!hashes.length) return new Map();
+    const rows = await SqlFileBlob.findAll({ where: { workspaceId, sha256: { [Op.in]: hashes } }, attributes: ['sha256', 'sizeBytes'], raw: true, transaction }) as any[];
+    return new Map(rows.map((r) => [r.sha256, Number(r.sizeBytes)]));
+  },
+
   /** Why a request body cannot be saved in this workspace, or null. */
   async checkBody(workspaceId: string, body: unknown): Promise<string | null> {
     const hashes = bodyHashes(body);
     if (hashes.length > MAX_FILES_PER_REQUEST) return `A request saves up to ${MAX_FILES_PER_REQUEST} files`;
-    const have = await this.existing(workspaceId, hashes);
-    return hashes.every((h) => have.has(h)) ? null : 'An attached file is not stored in this workspace';
+    const sizes = await this.sizes(workspaceId, hashes);
+    if (!hashes.every((h) => sizes.has(h))) return 'An attached file is not stored in this workspace';
+    // The upload route also takes the bigger files of file variables.
+    return hashes.every((h) => sizes.get(h)! <= fileLimit('request')) ? null : 'An attached file is too big to be saved with a request';
   },
 
   async usedBytes(workspaceId: string): Promise<number> {
@@ -104,15 +173,54 @@ export const FileRepository = {
     return row ? { data: row.data, contentType: blob.contentType } : null;
   },
 
-  /** Replaces what a saved request / saved response references. */
-  async setRefs(workspaceId: string, ownerType: Owner, ownerId: string, body: unknown, transaction?: Transaction): Promise<void> {
+  /** One file's bytes by blob id (system backup). */
+  async bytes(blobId: string): Promise<Buffer | null> {
+    const row = await SqlFileBlobData.findByPk(blobId, { raw: true }) as any;
+    return row ? Buffer.from(row.data) : null;
+  },
+
+  /** A file of a system backup, as it was: no quota charge (the restore recounts the workspaces). */
+  async restore(blob: Record<string, unknown>, data: Buffer, transaction: Transaction): Promise<void> {
+    const id = uuidv4();
+    await SqlFileBlob.create({ ...blob, id, sizeBytes: data.length }, { transaction });
+    await SqlFileBlobData.create({ blobId: id, data }, { transaction });
+  },
+
+  /** Every file and reference of the system (a system restore that replaces everything). */
+  async deleteAll(transaction: Transaction): Promise<void> {
+    for (const model of [SqlFileRef, SqlFileBlobData, SqlFileBlob]) await model.destroy({ where: {}, transaction });
+  },
+
+  /** Replaces what one owner references (`content` as `ownerHashes` takes it). Called by a repository on its own save. */
+  async setRefs(workspaceId: string, ownerType: Owner, ownerId: string, content: unknown, transaction?: Transaction): Promise<void> {
     await SqlFileRef.destroy({ where: { ownerType, ownerId }, transaction });
-    const hashes = [...new Set(bodyHashes(body))];
+    const hashes = [...new Set(ownerHashes(ownerType, content))];
     if (hashes.length) await SqlFileRef.bulkCreate(hashes.map((sha256) => ({ workspaceId, sha256, ownerType, ownerId })), { transaction });
   },
 
-  async refHashes(ownerType: Owner, ownerId: string): Promise<Set<string>> {
-    const rows = await SqlFileRef.findAll({ where: { ownerType, ownerId }, attributes: ['sha256'], raw: true }) as any[];
+  /**
+   * Writes the workspace's references again from its rows, which are the truth. For the bulk paths (restore,
+   * import) and for the garbage collector before it deletes; never on a normal save: it reads every request body.
+   */
+  async rebuildWorkspaceRefs(workspaceId: string, transaction?: Transaction): Promise<void> {
+    const run = async (t: Transaction) => {
+      await SqlFileRef.destroy({ where: { workspaceId }, transaction: t });
+      for (const [ownerType, o] of Object.entries(OWNERS) as Array<[Owner, typeof OWNERS[Owner]]>) {
+        for (let after: unknown = null; ;) {
+          const where = { ...o.where(workspaceId), ...(after === null ? {} : { id: { [Op.gt]: after } }) };
+          const rows = await o.rows.findAll({ where, attributes: [...new Set(['id', o.column, ...(ownerType === 'trash' ? ['entryId'] : [])])], order: [['id', 'ASC']], limit: GC_BATCH, raw: true, transaction: t }) as any[];
+          if (!rows.length) break;
+          after = rows[rows.length - 1].id;
+          const refs = rows.flatMap((r) => [...new Set(ownerHashes(ownerType, o.content(r)))].map((sha256) => ({ workspaceId, sha256, ownerType, ownerId: o.ownerId(r) })));
+          if (refs.length) await SqlFileRef.bulkCreate(refs, { transaction: t });
+        }
+      }
+    };
+    return transaction ? run(transaction) : getSequelize().transaction(run);
+  },
+
+  async refHashes(ownerType: Owner, ownerId: string, transaction?: Transaction): Promise<Set<string>> {
+    const rows = await SqlFileRef.findAll({ where: { ownerType, ownerId }, attributes: ['sha256'], raw: true, transaction }) as any[];
     return new Set(rows.map((r) => r.sha256));
   },
 
@@ -159,17 +267,18 @@ export const FileRepository = {
   },
 
   /**
-   * Nightly: drops references of deleted requests / saved responses (whatever path deleted them), then the files
-   * older than `graceMs` that nothing references. Small batches with short transactions. One pod at a time.
+   * Nightly: drops references of deleted owners (whatever path deleted them), then the files older than `graceMs`
+   * that nothing references. Before a workspace loses a file its references are written again from its rows, so a
+   * writer that forgot them costs a late cleanup, never a file. Small batches, short transactions. One pod at a time.
    */
   async collectGarbage(graceMs = 24 * 60 * 60 * 1000): Promise<number> {
     return (await withDbLock(FILE_GC_LOCK_ID, async () => {
-      for (const [ownerType, model] of [['request', SqlRequest], ['snapshot', SqlRequestSnapshot]] as const) {
+      for (const [ownerType, o] of Object.entries(OWNERS)) {
         for (let after = 0; ;) {
           const refs = await SqlFileRef.findAll({ where: { ownerType, id: { [Op.gt]: after } }, order: [['id', 'ASC']], limit: GC_BATCH, raw: true }) as any[];
           if (!refs.length) break;
           after = refs[refs.length - 1].id;
-          const alive = new Set((await (model as any).findAll({ where: { id: refs.map((r) => r.ownerId) }, attributes: ['id'], raw: true })).map((r: any) => r.id));
+          const alive = new Set((await o.alive.findAll({ where: { id: refs.map((r) => r.ownerId) }, attributes: ['id'], raw: true })).map((r: any) => r.id));
           const dead = refs.filter((r) => !alive.has(r.ownerId)).map((r) => r.id);
           if (dead.length) await SqlFileRef.destroy({ where: { id: dead } });
         }
@@ -177,11 +286,22 @@ export const FileRepository = {
 
       let removed = 0;
       const cutoff = new Date(Date.now() - graceMs);
+      const sq = getSequelize();
+      const quote = (n: string) => (sq.getQueryInterface() as any).quoteIdentifier(n) as string;
+      const blob = quote(SqlFileBlob.name);
+      // Only the files nothing references come back, so the pass does not count references file by file.
+      const unreferenced = literal(`NOT EXISTS (SELECT 1 FROM file_refs r WHERE r.${quote('workspaceId')} = ${blob}.${quote('workspaceId')} AND r.sha256 = ${blob}.sha256)`);
+      const rebuilt = new Set<string>();
       for (let after = ''; ;) {
-        const blobs = await SqlFileBlob.findAll({ where: { id: { [Op.gt]: after }, createdAt: { [Op.lte]: cutoff } }, order: [['id', 'ASC']], limit: GC_BATCH, raw: true }) as any[];
+        const blobs = await SqlFileBlob.findAll({ where: { [Op.and]: [{ id: { [Op.gt]: after }, createdAt: { [Op.lte]: cutoff } }, unreferenced] }, order: [['id', 'ASC']], limit: GC_BATCH, raw: true }) as any[];
         if (!blobs.length) break;
         after = blobs[blobs.length - 1].id;
-        await getSequelize().transaction(async (t) => {
+        for (const b of blobs) {
+          if (rebuilt.has(b.workspaceId)) continue;
+          rebuilt.add(b.workspaceId);
+          await this.rebuildWorkspaceRefs(b.workspaceId);
+        }
+        await sq.transaction(async (t) => {
           for (const b of blobs) {
             if (await SqlFileRef.count({ where: { workspaceId: b.workspaceId, sha256: b.sha256 }, transaction: t })) continue;
             await SqlFileBlobData.destroy({ where: { blobId: b.id }, transaction: t });
