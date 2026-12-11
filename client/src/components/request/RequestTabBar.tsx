@@ -68,7 +68,7 @@ export const RequestTabBar: React.FC = () => {
   const [announce, setAnnounce] = useState('');
   const stripRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: string; x: number; raf: number } | null>(null);
+  const drag = useRef<{ id: string; x: number; rawX: number; raf: number } | null>(null);
   // A move the next render should finish: scroll the tab into view, flash it, refocus it if it had focus.
   const pendingMove = useRef<{ id: string; focus: boolean } | null>(null);
 
@@ -171,6 +171,11 @@ export const RequestTabBar: React.FC = () => {
     }
     return els.length;
   };
+  /** Like insertionAt, but a pointer right of the strip (the arrow, +, list buttons) means the end, left of it the start. */
+  const dropIndexAt = (x: number) => {
+    const r = stripRef.current!.getBoundingClientRect();
+    return x >= r.right ? stripRef.current!.querySelectorAll('[data-tab-id]').length : x < r.left ? 0 : insertionAt(x);
+  };
   const lineAt = (index: number) => {
     const strip = stripRef.current!;
     const els = Array.from(strip.querySelectorAll<HTMLElement>('[data-tab-id]'));
@@ -181,7 +186,7 @@ export const RequestTabBar: React.FC = () => {
   const updateDrop = () => {
     const d = drag.current;
     if (!d || !d.x) return;
-    const index = insertionAt(d.x);
+    const index = dropIndexAt(d.rawX);
     const left = lineAt(index);
     setDrop((p) => (p && p.index === index && p.left === left ? p : { index, left }));
   };
@@ -195,7 +200,7 @@ export const RequestTabBar: React.FC = () => {
     e.dataTransfer.setData('text/plain', tabId);
     e.dataTransfer.effectAllowed = 'move';
     setDraggedTabId(tabId);
-    drag.current = { id: tabId, x: 0, raf: 0 };
+    drag.current = { id: tabId, x: 0, rawX: 0, raf: 0 };
     // Auto-scroll: while the pointer is within EDGE px of an end, scroll every frame, faster nearer the edge.
     const tick = () => {
       const d = drag.current;
@@ -216,14 +221,24 @@ export const RequestTabBar: React.FC = () => {
     e.dataTransfer.dropEffect = 'move';
     const r = stripRef.current!.getBoundingClientRect();
     drag.current.x = Math.max(r.left + 1, Math.min(e.clientX, r.right - 1));
+    drag.current.rawX = e.clientX;
     updateDrop();
   };
+  // Left the bar for the rest of the page: stop auto-scrolling and hide the line until the pointer comes back.
+  const handleBarDragLeave = (e: React.DragEvent) => {
+    if (!drag.current || e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    drag.current.x = 0;
+    setDrop(null);
+  };
+  // The dragged tab was closed mid-drag (e.g. another client deleted its request): its dragend never reaches React.
+  useEffect(() => {
+    if (draggedTabId && !tabs.some((t) => t.tabId === draggedTabId)) endDrag();
+  }, [tabs, draggedTabId]);
   const handleBarDrop = (e: React.DragEvent) => {
     const d = drag.current;
     if (!d) return;
     e.preventDefault();
-    const r = stripRef.current!.getBoundingClientRect();
-    const index = insertionAt(Math.max(r.left + 1, Math.min(e.clientX, r.right - 1)));
+    const index = dropIndexAt(e.clientX);
     const from = useRequestStore.getState().tabs.findIndex((t) => t.tabId === d.id);
     endDrag();
     if (from !== -1) doMove(d.id, index > from ? index - 1 : index);
@@ -329,6 +344,7 @@ export const RequestTabBar: React.FC = () => {
       className="flex items-center bg-surface border-b border-border h-9 select-none relative pr-1"
       onDragOver={handleBarDragOver}
       onDragEnter={handleBarDragOver}
+      onDragLeave={handleBarDragLeave}
       onDrop={handleBarDrop}
     >
       {overflow.any && (

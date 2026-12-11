@@ -631,6 +631,62 @@ test.describe('Tab reorder and limit', () => {
     await expect.poll(async () => (await names(page)).indexOf('First')).toBeGreaterThan(inView - 1);
   });
 
+  test('T2b leaving the bar mid-drag stops the auto-scroll and hides the drop line', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await seedRequests(page, 'tabs_t2b', ['First']);
+    await openFromTree(page, ['First']);
+    await newTabs(page, 14);
+    await strip(page).evaluate((el) => { el.scrollLeft = 0; });
+    const src = (await barTabs(page).first().boundingBox())!;
+    const sb = (await strip(page).boundingBox())!;
+    const url = (await page.getByTestId('request-url-input').boundingBox())!;
+    await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(src.x + src.width / 2 + 30, src.y + src.height / 2, { steps: 5 });
+    await page.mouse.move(sb.x + sb.width - 6, src.y + src.height / 2, { steps: 10 });
+    await page.mouse.move(sb.x + sb.width - 7, src.y + src.height / 2);
+    await expect.poll(() => strip(page).evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    // Straight down onto the URL field, same x: out of the bar.
+    await page.mouse.move(sb.x + sb.width - 6, url.y + url.height / 2, { steps: 5 });
+    await expect(page.getByTestId('tabs-drop-line')).toHaveCount(0);
+    const left = await strip(page).evaluate((el) => el.scrollLeft);
+    await page.waitForTimeout(500);
+    expect(await strip(page).evaluate((el) => el.scrollLeft)).toBe(left);
+    await page.mouse.up();
+  });
+
+  test('T2c a tab closed while it is dragged ends the drag', async ({ page }) => {
+    await seedRequests(page, 'tabs_t2c', ['One', 'Two', 'Three']);
+    await openFromTree(page, ['One', 'Two', 'Three']);
+    const src = (await barTabs(page).first().boundingBox())!;
+    await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(src.x + src.width / 2 + 60, src.y + src.height / 2, { steps: 5 });
+    await expect(page.getByTestId('tabs-drop-line')).toHaveCount(1);
+    // Closed from elsewhere mid-drag (as when another client deletes its request); a script click stands in.
+    await barTabs(page).first().locator('xpath=..').getByTestId('close-tab-btn').evaluate((b: HTMLElement) => b.click());
+    await expect(barTabs(page)).toHaveCount(2);
+    await expect(page.getByTestId('tabs-drop-line')).toHaveCount(0);
+    await expect(barTabs(page).first().locator('xpath=..')).toHaveCSS('cursor', 'grab');
+    await page.mouse.up();
+  });
+
+  test('T2d on an overflowing strip, a drop on + goes to the end', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await seedRequests(page, 'tabs_t2d', ['First']);
+    await openFromTree(page, ['First']);
+    await newTabs(page, 14);
+    await strip(page).evaluate((el) => { el.scrollLeft = 0; });
+    const src = (await barTabs(page).first().boundingBox())!;
+    const plus = (await page.getByTestId('new-tab-btn').boundingBox())!;
+    await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(src.x + src.width / 2 + 30, src.y + src.height / 2, { steps: 5 });
+    await page.mouse.move(plus.x + plus.width / 2, plus.y + plus.height / 2, { steps: 3 });
+    await page.mouse.up();
+    await expect.poll(async () => (await names(page)).indexOf('First')).toBe(14);
+  });
+
   test('T3 keyboard: tablist roles, roving focus, Enter, Delete', async ({ page }) => {
     await registerUser(page, 'tabs_t3');
     await newTabs(page, 3);
