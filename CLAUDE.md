@@ -72,3 +72,8 @@ For every assigned bug, you MUST adhere to the following sequence:
 - Where: the pages in `src/content/docs/en/*.md` (each starts with a `<!-- Source: reference/reqspace-README.md lines ... -->` note: keep the line numbers right), and `reference/reqspace-README.md`, a copy of this repo's `README.md` (refresh it with `cp`).
 - Run `npm test` there (Astro build + `tests/*.test.mjs`), commit on `dev` and push `dev`; the `Test` action runs on it.
 - The live site deploys only from `main` (`deploy.yml`: tests, then GHCR image and Coolify redeploy). Ask the user before moving `dev` to `main`.
+
+## Changelog and "What's new"
+- The repo keeps one update file, `CHANGELOG.md` (repo root, newest version first). **Every change a user can see or do differently adds one plain-language line under its version in the same task** (what the user can now do, not how it was built). Bug fixes with a visible effect get a line too; internal refactors do not.
+- The app shows a "What's new" card the first time a user opens it after an update (design: `docs/plans/whats-new-spec.md`), reading from `CHANGELOG.md`. The docs site changelog page (`reqspaceDocs`) is copied from the same file.
+- A feature's UI (including What's new) needs its prototype first, as for every feature.
