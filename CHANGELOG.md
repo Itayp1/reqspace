@@ -1,6 +1,15 @@
 # What's new in reqSpace
 
-## 1.11.53
+## 1.11.54 (2026-12-11)
+- What's new: after an update a small card tells you so, and this list opens from it. You can open it any time from Settings > About (on a phone also from the top bar's "More actions" menu).
+- Right-click in a text body: "Insert file…" and "Insert variable…" are now at the top of the menu, and the body toolbar has an "Insert file…" button. On a file written out as base64, or inside a {{variable}}, "Put a file here…" replaces the whole of it.
+- Right-click a form-data file field or the binary body to choose or replace the file.
+- A warning about a file variable set to "as is" now has "Switch to base64" right in it, with Undo.
+- Saving a request that uses temporary files shows them all in one dialog: keep each one as a variable with its own name and place, or save the request without them.
+- A .json or .yaml file dropped on the window opens Import only when it is a collection, an environment or an OpenAPI file. Any other file is offered as a file to use.
+- Share links no longer show the name of a file attached to a request: the field reads "File · Not shared".
+
+## 1.11.53 (2026-12-11)
 - File variables: keep a file (up to 6 MB) as a variable in Globals or in an environment, and use it by name in a text body (as base64 or exactly as it is), in a form-data field, or as the binary body.
 - Drop a file on the window to save it as a file variable, or send it once as a temporary file.
 - A file you pick for a request can be saved as a file variable from the row that asks about it.

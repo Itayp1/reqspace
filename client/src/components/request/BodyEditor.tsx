@@ -5,7 +5,7 @@ import type { RequestBody } from '../../store/requestStore';
 import { KeyValueEditor } from './KeyValueEditor';
 import { BinaryBodyField, FilesFooter, useCanEditFiles } from './FileField';
 import Editor from '../common/LazyEditor';
-import { Wand2, FileCheck2, FileCode, Loader2, CircleCheck, CircleX, TriangleAlert, Info, Braces } from 'lucide-react';
+import { Wand2, FileCheck2, FileCode, Loader2, CircleCheck, CircleX, TriangleAlert, Info, Braces, File as FileIcon } from 'lucide-react';
 import { objectToJson, detectState, conversionSummary, bodyIndent, type DetectState } from '../../utils/objectToJson';
 import { useMonacoTheme } from '../../utils/useMonacoTheme';
 import { stripJsonComments } from '../../utils/jsonComments';
@@ -21,7 +21,7 @@ import { useWsdlRefresh } from '../collection/WsdlRefreshDialog';
 import { useCollectionSchemas, notInWsdl } from '../collection/SoapOperationPicker';
 import { registerBodyEditor, setEditorTab, applyMarkers, clearMarkers } from '../../validation/editorBridge';
 import { setBodyEditor } from '../../utils/bodyInsert';
-import { BodyFileTools, registerInsertFile } from './BodyFileTools';
+import { BodyFileTools, openInsertFile, registerInsertFile } from './BodyFileTools';
 
 const CONTENT_TYPE_MAP: Record<string, string> = {
   json: 'application/json',
@@ -297,6 +297,15 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
               >
                 <Wand2 size={12} aria-hidden="true" />
                 Beautify
+              </button>
+            )}
+
+            {!controlled && allowFiles && canEdit && (
+              <button type="button" data-testid="body-insert-file" onClick={(e) => openInsertFile(e.currentTarget)}
+                className="flex items-center gap-1 px-2 py-1 text-sm rounded border border-border bg-background text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                title="Put a file into the body at the cursor. Also on the right-click menu.">
+                <FileIcon size={12} aria-hidden="true" />
+                Insert file…
               </button>
             )}
 

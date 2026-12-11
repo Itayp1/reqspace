@@ -29,7 +29,7 @@ const write = (k: string, v: string | null) => { try { v === null ? sessionStora
 function RequestSummary({ req }: { req: any }) {
   const headers = (Array.isArray(req.headers) ? req.headers : []).filter((h: any) => h && h.key && h.enabled !== false);
   const b = req.body ?? {};
-  const rows = (list: any) => (Array.isArray(list) ? list : []).filter((i: any) => i && i.key && i.enabled !== false).map((i: any) => `${i.key}: ${i.type === 'file' ? `${i.var ? `{{${i.var}}}` : i.value ?? ''} · Not shared` : i.value ?? ''}`).join('\n');
+  const rows = (list: any) => (Array.isArray(list) ? list : []).filter((i: any) => i && i.key && i.enabled !== false).map((i: any) => `${i.key}: ${i.type === 'file' ? `${i.var ? `{{${i.var}}}` : 'File'} · Not shared` : i.value ?? ''}`).join('\n');
   const body = b.mode === 'raw' ? (b.raw ?? '')
     : b.mode === 'urlencoded' ? rows(b.urlencoded)
     : b.mode === 'form-data' ? rows(b.formData)

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { ChevronDown, Download, File as FileIcon, Info, Layers, MoreVertical, RefreshCw, Upload, X } from 'lucide-react';
+import { ChevronDown, Download, File as FileIcon, Globe, Info, Layers, MoreVertical, RefreshCw, Upload, X } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useFileStore, attachFile, retryUpload, fileBytes, type FileRef, type SaveState, savedHash } from '../../store/fileStore';
@@ -8,7 +8,7 @@ import { useToastStore } from '../../store/toastStore';
 import { fileVariables } from '../../utils/variables';
 import type { FileValue } from '../../utils/varScopes';
 import { scopeFiles, type ScopeFile } from '../../utils/saveVariable';
-import { saveRequestAction } from '../../utils/useInRequest';
+import { openGlobalsToAdd, saveRequestAction } from '../../utils/useInRequest';
 import { tempGoneText } from '../../utils/fileBody';
 import { openFileDialog, keepTemp } from './FileDialog';
 import { replaceTemp } from '../../store/fileStore';
@@ -117,8 +117,8 @@ const menuHead = 'px-3 pt-1.5 pb-0.5 text-2xs font-semibold uppercase tracking-w
 const menuNote = 'px-3 py-1.5 text-xs text-text-muted';
 
 /** `Choose file ▾`: From computer…, the file variables in force, the temporary files of the window, Add for another environment…. */
-function ChooseMenu({ full, onComputer, onVar, onOtherEnv, onClose, align }: {
-  full: boolean; onComputer: () => void; onVar: (key: string) => void; onOtherEnv?: () => void; onClose: () => void; align?: 'left' | 'right';
+function ChooseMenu({ full, head, onComputer, onVar, onOtherEnv, onClose, align }: {
+  full: boolean; /** Opened by a right-click: what the list is for. */ head?: string; onComputer: () => void; onVar: (key: string) => void; onOtherEnv?: () => void; onClose: () => void; align?: 'left' | 'right';
 }) {
   const { files, scopeOf } = useFileVars();
   const environments = useEnvironmentStore((s) => s.environments);
@@ -137,10 +137,18 @@ function ChooseMenu({ full, onComputer, onVar, onOtherEnv, onClose, align }: {
   );
   return (
     <Popover testId="choose-menu" onClose={onClose} align={align}>
+      {head && <div data-testid="choose-menu-head" className="px-3 pt-1.5 pb-1 text-xs font-semibold text-text-muted">{head}</div>}
       <button type="button" role="menuitem" data-testid="choose-computer" className={menuItem} onClick={run(onComputer)}><Upload size={14} aria-hidden="true" /> From computer…</button>
       <hr className="my-1 border-border" />
       <div className={menuHead}>File variables</div>
-      {vars.length ? vars.map(option) : <div data-testid="choose-no-vars" className={menuNote}>No file variables yet. Save a file as a variable in Globals or an environment.</div>}
+      {vars.length ? vars.map(option) : temps.length || others.length ? <div data-testid="choose-no-vars" className={menuNote}>No file variables yet. Save a file as a variable in Globals or an environment.</div> : (
+        <div data-testid="choose-no-vars" className={`${menuNote} flex flex-col items-start gap-1`}>
+          <b className="text-text">No file variables yet</b>
+          <span>A file variable keeps a file once, so every request can use it by name.</span>
+          <span>To add one, choose From computer… above, then "Save as variable". Or add it in Globals.</span>
+          <button type="button" data-testid="choose-open-globals" className="mt-1 inline-flex items-center gap-1.5 h-7 px-2 rounded border border-border bg-surface text-text hover:bg-hover pointer-coarse:min-h-11" onClick={run(openGlobalsToAdd)}><Globe size={14} aria-hidden="true" /> Open Globals</button>
+        </div>
+      )}
       {others.length > 0 && <div data-testid="choose-more-envs" className={menuNote}>{`More in environments: ${others.map((e) => e.name).join(', ')}. Choose an environment at the top to use them.`}</div>}
       {full && vars.length > 0 && <div data-testid="choose-limit" className={menuNote}>{`This request already uses ${limits.maxFilesPerRequest} files, the most a request can use. Remove one first.`}</div>}
       {temps.length > 0 && <><hr className="my-1 border-border" /><div data-testid="choose-temp-head" className={menuHead}>{TEMP_SCOPE}</div>{temps.map(option)}</>}
@@ -164,7 +172,9 @@ function useFileActions({ entry, name, body, onFile, onVar }: {
 }) {
   const vars = useFileVars();
   const local = useFileStore((s) => s.local);
-  const [menu, setMenu] = useState<'choose' | 'saved' | 'more' | null>(null);
+  const [menu, openMenu] = useState<'choose' | 'saved' | 'more' | null>(null);
+  const [head, setHead] = useState('');
+  const setMenu = (m: 'choose' | 'saved' | 'more' | null) => { setHead(''); openMenu(m); };
   const [prompt, setPrompt] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const otherInput = useRef<HTMLInputElement>(null);
@@ -197,7 +207,13 @@ function useFileActions({ entry, name, body, onFile, onVar }: {
     useToastStore.getState().addToast('info', 'You can still save a file as a variable from its status line or its menu. Turn the question back on in Settings.', undefined, 'We won\'t ask "Save this file as a variable too?" again');
   };
   const temps = useFileStore((s) => s.temp);
-  return { ...vars, temps, local, menu, setMenu, prompt, setPrompt, input, otherInput, canEdit, limits, full, pick, useVar, saveAsVariable, otherEnv, neverAsk };
+  /** Right-click on the file cell or the binary body: the same list as Choose file, with a heading. */
+  const onContextMenu = (e: React.MouseEvent) => {
+    if (!canEdit || (e.target as HTMLElement).closest('input,textarea,[role=menu]')) return;
+    e.preventDefault();
+    openMenu('choose'); setHead(entry?.var || name ? 'Replace the file' : 'Choose file');
+  };
+  return { ...vars, temps, local, menu, setMenu, head, onContextMenu, prompt, setPrompt, input, otherInput, canEdit, limits, full, pick, useVar, saveAsVariable, otherEnv, neverAsk };
 }
 type Actions = ReturnType<typeof useFileActions>;
 
@@ -377,10 +393,10 @@ export function FileCell({ index, name, fileRef, body, onFile, onVar, onRemove, 
   const canDownload = fileRef.var ? !!varFile && (!!varFile.temp || !!varFile.sha256) : state === 'saved';
   const doDownload = () => (fileRef.var ? downloadVar(varFile) : void download(fileRef, name));
   const keepable = canEdit && (fileRef.var ? !!varFile?.temp && varFile.size <= a.limits.maxVariableBytes : state === 'saved');
-  const choose = <ChooseMenu full={a.full} onComputer={() => a.input.current?.click()} onVar={a.useVar} onOtherEnv={canEdit ? () => a.otherInput.current?.click() : undefined} onClose={() => a.setMenu(null)} align={has ? 'right' : 'left'} />;
+  const choose = <ChooseMenu full={a.full} head={a.head} onComputer={() => a.input.current?.click()} onVar={a.useVar} onOtherEnv={canEdit ? () => a.otherInput.current?.click() : undefined} onClose={() => a.setMenu(null)} align={has ? 'right' : 'left'} />;
 
   return (
-    <div {...handlers} className={`w-full min-w-0 flex flex-col gap-1 p-1 text-xs ${over ? 'outline-2 -outline-offset-2 outline-dashed outline-primary' : ''}`}>
+    <div {...handlers} onContextMenu={a.onContextMenu} className={`w-full min-w-0 flex flex-col gap-1 p-1 text-xs ${over ? 'outline-2 -outline-offset-2 outline-dashed outline-primary' : ''}`}>
       {canEdit && <PickerInput inputRef={a.input} testId={`kv-file-${index}`} label={`File, row ${index + 1}`} onFile={a.pick} />}
       {canEdit && <PickerInput inputRef={a.otherInput} testId={`kv-file-other-${index}`} label={`File for another environment, row ${index + 1}`} onFile={a.otherEnv} />}
       {!has ? (
@@ -488,10 +504,10 @@ export function BinaryBodyField({ body, headerType, onChange }: {
     : 'Content-Type: application/octet-stream · file type unknown';
   const action = 'h-8 px-3 rounded border border-border bg-surface text-text text-sm hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary @max-[480px]:w-full @max-[480px]:h-11';
   const canDownload = ref?.var ? !!varFile && (!!varFile.temp || !!varFile.sha256) : state === 'saved';
-  const choose = <ChooseMenu full={a.full} onComputer={() => a.input.current?.click()} onVar={a.useVar} onOtherEnv={canEdit ? () => a.otherInput.current?.click() : undefined} onClose={() => a.setMenu(null)} />;
+  const choose = <ChooseMenu full={a.full} head={a.head} onComputer={() => a.input.current?.click()} onVar={a.useVar} onOtherEnv={canEdit ? () => a.otherInput.current?.click() : undefined} onClose={() => a.setMenu(null)} />;
 
   return (
-    <div data-testid="body-binary" {...handlers} className="@container h-full overflow-y-auto p-4">
+    <div data-testid="body-binary" {...handlers} onContextMenu={a.onContextMenu} className="@container h-full overflow-y-auto p-4">
       {canEdit && <PickerInput inputRef={a.input} testId="body-binary-input" label="Body file" onFile={a.pick} />}
       {canEdit && <PickerInput inputRef={a.otherInput} testId="body-binary-other-input" label="Body file for another environment" onFile={a.otherEnv} />}
       {!ref ? (

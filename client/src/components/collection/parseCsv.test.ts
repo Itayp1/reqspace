@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
+import { looksImportable } from '../../utils/importable';
 import { parseCsv } from '../../utils/dataFile';
 import { jumpIndex, reportFileName, requestPassed, toHtml, toJUnit, type RunReport } from '../../utils/runReport';
 
@@ -65,5 +67,96 @@ describe('run reports', () => {
     expect([requestPassed(500, []), requestPassed(500, [{ name: 't', passed: true }]), requestPassed(200, [], [{ name: 'Script Execution', passed: false }])]).toEqual([false, true, false]);
     const list = [{ name: 'a', _id: '1' }, { name: 'b', _id: '2' }];
     expect([jumpIndex(list, 0, 'b'), jumpIndex(list, 1, '1'), jumpIndex(list, 1, 'nope'), jumpIndex(list, 1, undefined)]).toEqual([0, -1, 1, 1]);
+  });
+});
+
+// What's new: CHANGELOG.md is parsed at build time (utils/changelog.ts), and these rules decide when the card shows.
+describe('parseChangelog', () => {
+  const md = [
+    '# What\'s new in reqSpace', '',
+    '## 1.12.1 (2026-12-16)', '',
+    '## 1.12.0 (2026-12-15)',
+    '- Saved responses can be marked as "favorites".',
+    '* A second line, with a star.',
+    'Loose text is not a change.',
+    '## 1.11.53',
+    '- File variables.',
+    '### Not a version',
+    '- not listed',
+    '## Unreleased',
+    '- not listed either',
+  ].join('\r\n');
+
+  it('reads versions newest first, with or without a date, one item per "- " line, and skips versions with no lines', () => {
+    expect(parseChangelog(md)).toEqual([
+      { version: '1.12.0', date: '2026-12-15', items: ['Saved responses can be marked as "favorites".', 'A second line, with a star.'] },
+      { version: '1.11.53', items: ['File variables.'] },
+    ]);
+  });
+  it('gives an empty list for an empty file', () => { expect(parseChangelog('')).toEqual([]); });
+});
+
+describe('compareVersions', () => {
+  it('compares number by number, not as text', () => {
+    expect(compareVersions('1.12.0', '1.11.53')).toBeGreaterThan(0);
+    expect(compareVersions('1.9.9', '1.10.0')).toBeLessThan(0);
+    expect(compareVersions('1.11.53', '1.11.53')).toBe(0);
+    expect(compareVersions('2', '1.99.99')).toBeGreaterThan(0);
+  });
+  it('ignores a -dev suffix and treats a missing part as 0', () => {
+    expect(compareVersions('1.11.53-dev', '1.11.53')).toBe(0);
+    expect(compareVersions('1.12', '1.12.0')).toBe(0);
+  });
+});
+
+describe('whatsNewOnOpen', () => {
+  const log = [
+    { version: '1.12.2', items: ['c'] },
+    { version: '1.12.0', items: ['b'] },
+    { version: '1.11.53', items: ['a'] },
+  ];
+  it('first open: stores the running version and shows nothing', () => {
+    expect(whatsNewOnOpen(log, '1.12.0', null)).toEqual({ store: '1.12.0', card: false });
+  });
+  it('same version, or a server that was rolled back: nothing, and the stored value is not lowered', () => {
+    expect(whatsNewOnOpen(log, '1.12.0', '1.12.0')).toEqual({ card: false });
+    expect(whatsNewOnOpen(log, '1.11.53', '1.12.0')).toEqual({ card: false });
+  });
+  it('newer, but no version in between has lines: stores it silently', () => {
+    expect(whatsNewOnOpen(log, '1.12.1', '1.12.0')).toEqual({ store: '1.12.1', card: false });
+  });
+  it('newer with lines: the card, and nothing is stored until the user acts', () => {
+    expect(whatsNewOnOpen(log, '1.12.0', '1.11.53')).toEqual({ card: true });
+  });
+  it('a build with no version number shows nothing', () => {
+    expect(whatsNewOnOpen(log, 'dev', '1.11.53')).toEqual({ card: false });
+  });
+  it('never lists a version newer than the running one', () => {
+    expect(listedVersions(log, '1.12.0').map((e) => e.version)).toEqual(['1.12.0', '1.11.53']);
+    expect(unseenVersions(log, '1.12.0', '1.11.40').map((e) => e.version)).toEqual(['1.12.0', '1.11.53']);
+    expect(unseenVersions(log, '1.12.0', null)).toEqual([]);
+  });
+});
+
+// A .json / .yaml file dropped on the window opens Import only when its content is something Import takes.
+describe('looksImportable', () => {
+  it('takes OpenAPI, Postman / reqSpace collections and environment files', () => {
+    expect(looksImportable({ openapi: '3.0.0', paths: {} })).toBe(true);
+    expect(looksImportable({ swagger: '2.0' })).toBe(true);
+    expect(looksImportable({ info: { name: 'C', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' }, item: [] })).toBe(true);
+    expect(looksImportable({ collection: { info: { name: 'C' }, item: [] } })).toBe(true);
+    expect(looksImportable({ item: [{ name: 'r', request: { method: 'GET', url: 'https://x.test' } }] })).toBe(true);
+    expect(looksImportable({ name: 'Env', values: [{ key: 'host', value: 'x' }], _postman_variable_scope: 'environment' })).toBe(true);
+    expect(looksImportable({ name: 'Globals', values: [], _reqSpace_variable_scope: 'globals' })).toBe(true);
+    expect(looksImportable({ name: 'Env', variables: [{ key: 'a', value: '1' }] })).toBe(true);
+  });
+  it('leaves any other JSON or YAML as a plain file', () => {
+    expect(looksImportable({ customer: 'c-1', amount: 12 })).toBe(false);
+    expect(looksImportable([{ info: {}, item: [] }])).toBe(false);
+    expect(looksImportable({ name: 'package', version: '1.0.0', dependencies: {} })).toBe(false);
+    expect(looksImportable({ name: 'x', values: [1, 2, 3] })).toBe(false);
+    expect(looksImportable({ item: ['a', 'b'] })).toBe(false);
+    expect(looksImportable('text')).toBe(false);
+    expect(looksImportable(null)).toBe(false);
   });
 });

@@ -5,6 +5,7 @@ import TopBar from './TopBar';
 import { ConsoleDrawer } from './ConsoleDrawer';
 import { ExtensionInstallPrompt } from '../common/ExtensionInstallPrompt';
 import { TabLimitDialog } from '../request/TabLimitDialog';
+import { WhatsNewHost } from '../common/WhatsNew';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useRequestStore } from '../../store/requestStore';
 import { Terminal, ChevronsRight } from 'lucide-react';
@@ -99,6 +100,8 @@ export default function MainLayout() {
         {/* Not on the admin pages: no requests are sent there (UX-031). */}
         {!onAdminPage && <ExtensionInstallPrompt />}
         <TabLimitDialog />
+        {/* Bottom left of the work area; toasts stay bottom right. */}
+        <WhatsNewHost />
         <div className="flex-1 overflow-hidden flex flex-col min-h-0">
           <div className="flex-1 overflow-y-auto min-h-0">
             <Outlet />

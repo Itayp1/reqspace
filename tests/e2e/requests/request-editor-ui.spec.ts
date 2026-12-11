@@ -564,6 +564,39 @@ test.describe('[FILE-VARS] file intake in the request editor', () => {
     expect(seen.at(-1)!.body).toContain('dropped-bytes');
   });
 
+  test('[FILE-VARS] a .json or .yaml dropped on the window opens Import only when Import takes its content; any other one is a file to use', async ({ page }) => {
+    await scene(page, formRow);
+    await page.getByTestId('req-tab-body').click();
+    const drop = async (name: string, text: string) => {
+      const dt = await page.evaluateHandle(([n, t]) => { const d = new DataTransfer(); d.items.add(new File([t], n, { type: n.endsWith('.json') ? 'application/json' : 'application/yaml' })); return d; }, [name, text]);
+      await page.dispatchEvent('body', 'dragover', { dataTransfer: dt });
+      await page.dispatchEvent('body', 'drop', { dataTransfer: dt });
+    };
+    // Plain data: the file dialog, not Import.
+    await drop('payload.json', JSON.stringify({ customer: 'c-1', amount: 12 }));
+    const dialog = page.getByTestId('save-var-dialog');
+    await expect(dialog).toContainText('Use payload.json');
+    await expect(page.getByTestId('import-detected-format')).toHaveCount(0);
+    await dialog.getByTestId('save-var-cancel').click();
+    await drop('config.yaml', 'retries: 3\nhosts:\n  - a\n  - b\n');
+    await expect(dialog).toContainText('Use config.yaml');
+    await dialog.getByTestId('save-var-cancel').click();
+    // Not JSON at all, whatever its name says: a file.
+    await drop('notes.json', 'not json {');
+    await expect(dialog).toContainText('Use notes.json');
+    await dialog.getByTestId('save-var-cancel').click();
+
+    // A collection and an OpenAPI document: Import.
+    await drop('col.json', JSON.stringify({ info: { name: 'Dropped Col', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' }, item: [] }));
+    await expect(page.getByTestId('import-name-0')).toHaveValue('Dropped Col');
+    await expect(dialog).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('import-name-0')).toHaveCount(0);
+    await drop('api.yml', 'openapi: 3.0.0\ninfo:\n  title: Dropped API\n  version: "1"\npaths: {}\n');
+    await expect(page.getByTestId('import-detected-format')).toContainText('OpenAPI');
+    await expect(dialog).toHaveCount(0);
+  });
+
   test('[FILE-VARS] after a pick the row asks once to save the file as a variable; "Don\'t ask" stops the question', async ({ page }) => {
     await scene(page, formRow);
     await page.getByTestId('req-tab-body').click();

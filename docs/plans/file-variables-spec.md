@@ -1,6 +1,6 @@
 # File variables (Global / Environment): spec
 
-Status: **ready for implementation** (2026-12-11). Decisions closed (rounds 1–4); usability rounds 1–3 done, round-3 findings fixed and verified by the designer; aligned with `file-variables-architecture.md` revision 2. Prototype: `docs/plans/file-variables-prototype.html`. Usability tasks: `docs/plans/file-variables-usability-tasks.md`. Architect brief: `docs/plans/file-variables-brief.md`.
+Status: **ready for implementation** (2026-12-11; round 6 added the same day, see `## Round 6`). Decisions closed (rounds 1–4); usability rounds 1–3 done, round-3 findings fixed and verified by the designer; aligned with `file-variables-architecture.md` revision 2. Prototype: `docs/plans/file-variables-prototype.html`. Usability tasks: `docs/plans/file-variables-usability-tasks.md`. Architect brief: `docs/plans/file-variables-brief.md`.
 
 ## Goal
 A user keeps a file once (Global by default, or in one environment) and uses it in many requests:
@@ -66,7 +66,7 @@ Prototype: `docs/plans/file-variables-prototype.html` (built from `docs/plans/pr
   - Export: `Include files` up to about 50 MB of files; above that the dialog says `Too many files to export this environment ({size}). Use the workspace export.`
   - Footer: `{n} file variables here · up to 6 MB each` and `Workspace files: {used} of 200 MB`.
 - **Top bar vs sidebar (round 3).** The top-bar switch reads `● Using dev ▾` (title: the environment requests are sent with); its menu is headed `Send requests with` and ends with `Edit environments…`. The sidebar tab is `Environments` (was `Envs`), title `Edit Globals and environments`.
-- **Body editor (text bodies).** Right-click: `Insert variable`, `Insert file ▸` (or `Put a file here ▸` on a base64 run), Cut / Copy / Paste. Insert point = where right-clicked (or the selection); a click on a base64 run selects the run. `Insert file ▸` lists `From computer…`, the file variables (`{file} · 184 KB · 245 KB as base64 · {scope}`, as-is ones `{file} · 12 KB · as is · {scope}`) and the temporary ones under `Temporary · this window`. `From computer…` → picker → if the file is already a variable or temporary file in use, it is inserted; else the dialog opens on `For now, in this window`. Over 6 MB: refused with its own dialog.
+- **Body editor (text bodies).** *(Right-click menu superseded by `## Round 6`.)* Right-click: `Insert variable`, `Insert file ▸` (or `Put a file here ▸` on a base64 run), Cut / Copy / Paste. Insert point = where right-clicked (or the selection); a click on a base64 run selects the run. `Insert file ▸` lists `From computer…`, the file variables (`{file} · 184 KB · 245 KB as base64 · {scope}`, as-is ones `{file} · 12 KB · as is · {scope}`) and the temporary ones under `Temporary · this window`. `From computer…` → picker → if the file is already a variable or temporary file in use, it is inserted; else the dialog opens on `For now, in this window`. Over 6 MB: refused with its own dialog.
   - Typing `{{` opens the list without taking the focus. Undo / redo for every body change, `Undo` in the toast.
   - Written-out base64: one blue bar per run, naming the line and both sizes; `Use the variable` (same file) or `Keep this one as a variable`, and `Put a file here…`.
 - **Switching body type** keeps the other modes' data until save, and says so.
@@ -142,7 +142,7 @@ Prototype: `docs/plans/file-variables-prototype.html` (built from `docs/plans/pr
 | Saved file = a variable | form-data, binary | `This file is already saved as {{name}} in {scope}.` (+ ` It switches with the environment ({envs} has its own file).`) · `Use the variable` → toast `"{request}" now uses {{name}}` / `Only this request changed. Send uses it now; save the request to keep it.` + `Save the request` |
 | Form-data footer | form-data | `This request keeps {n} of 5 files, up to 1 MB each. A bigger file is sent from this window only, or save it as a file variable (up to 6 MB).` |
 | Body type switched | body | `Your raw text is kept: switch back to raw to see it. Saving the request as {mode} drops it.` · `The binary file is kept until you save the request in another mode.` |
-| Right-click | body editor | `Insert variable` · `Insert file ▸` / `Put a file here ▸` · `Cut` · `Copy` · `Paste` |
+| Right-click | body editor | (round 6) `Insert file…` / `Put a file here…` · `Insert variable…` · then Monaco's own entries (`Change All Occurrences`, `Format Document`, `Cut`, `Copy`, `Paste`, `Command Palette`) |
 | Insert file list | body editor | heading `Insert file` / `Put a file here, instead of the base64` · `From computer…` · `File variables` · `{{name}}` / `{file} · {size} · {base64 size} as base64 · {scope}` or `{file} · {size} · as is · {scope}` · `Temporary · this window` |
 | Insert done | toast | `Inserted {{name}}` / `Replaced the base64 on line {n} with {{name}}` / `Used {{name}}: this file is already saved in {scope}` (temporary: `… already in this window`) / `Line {n} now uses {{name}}` — each with `Undo` |
 | File too big for a text body | body editor | `File too big for a text body` · `{file} is {size}. A text body can take a file up to 6 MB. Send bigger files as a form-data file or as the binary body.` · `OK` |
@@ -153,7 +153,7 @@ Prototype: `docs/plans/file-variables-prototype.html` (built from `docs/plans/pr
 | Not sent | toast | variable not set: `The file for "{key}" comes from {{name}}, which is not set in {env}.` · not saved yet: `{{name}} is in {scope} but not saved yet.` + `Save {scope}` · temporary of a closed tab: `{{temp.name}} was a temporary file of a window that was closed or reloaded. Choose the file again.` · no longer stored: `The file of {{name}} is no longer stored. Choose it again in {scope}.` · text body, file variable not set: `{{name}} is not set in {env}. Choose an environment that has it.` · as is, not text: `{{name}} is not a text file. Switch it to base64.` · text body too big: `The body is {size} after variables are filled in. A text body can be up to 32 MB.` |
 | Temporary file row | form-data, binary | chip `{{temp.name}}` (dashed) · `Temporary · this window: sent from this window only, never uploaded. Gone when you close or reload it.` (+ ` Over 1 MB, so the request cannot keep it.`) · `Save as variable` / `Over 6 MB, so it cannot be a variable.` |
 | Temporary list | Globals editor | `Temporary · this window` · `Files you used for now. They are not uploaded and are gone when you close or reload this window.` · `Used by {n} requests` · `Save as variable…` / `Over 6 MB: cannot be a variable` · `Remove` → toast `Removed {{temp.name}}` / `Requests that use it show it as not set.` |
-| Save a request with a temporary file | request | `Save "{request}"?` · `It uses {{temp.name}} ({file}, {size}), a temporary file of this window. The request keeps the name only: after you close or reload this window the file is gone, and sending shows it as not set.` · over 6 MB: `It is over 6 MB, so it cannot be a variable. Choose the file again each time you open the request.` · `Cancel` / `Save the request without the file` / `Keep it as a variable…` · toasts `Saved` / `{request}. {{temp.name}} is saved as a name only.` and `{request}, with the file as a variable.` |
+| Save a request with a temporary file (one file; 2+ see round 6) | request | `Save "{request}"?` · `It uses {{temp.name}} ({file}, {size}), a temporary file of this window. The request keeps the name only: after you close or reload this window the file is gone, and sending shows it as not set.` · over 6 MB: `It is over 6 MB, so it cannot be a variable. Choose the file again each time you open the request.` · `Cancel` / `Save the request without the file` / `Keep it as a variable…` · toasts `Saved` / `{request}. {{temp.name}} is saved as a name only.` and `{request}, with the file as a variable.` |
 | Saved with the request | form-data, binary | status line is a button → `Kept with this request and sent every time. Other requests cannot use it.` · `Save as variable…` |
 | Add for another environment | choose / ⋮ menu | `Add for another environment…` → picker → dialog `Add for another environment`, intro `Same name {{name}}, so each environment sends its own file.` (no name yet: `Use the same name in each environment, so each one sends its own file.`) |
 | Editor save state | editor | nothing unsaved: `File variables are saved as soon as you change them. Text variables are saved with Save.` · unsaved: `Not saved yet: {{a}}, {{b}}. Requests do not use these changes until you Save.` · `Persist all` title `Copies every Current value into its Initial value. Text variables only; files are not touched.` |
@@ -173,7 +173,7 @@ Prototype: `docs/plans/file-variables-prototype.html` (built from `docs/plans/pr
 | Imported row without its file | editor | empty file cell + `The file was not imported. Choose it again.` |
 | CLI, temporary file | terminal (text only) | see the block under this table |
 | Echo | response | base64 file: first bytes + `…({base64 size} of base64 in all)`, `"size": "{size} · {base64 size} as base64"`; temporary: `"from": "{{temp.name}} (this window, not uploaded)"` |
-| Share link | shared request | bar `Shared link · read-only. Files are not included: they show as Not shared.` · per file `Not shared` (title `Files are not included in share links.`) · the shared environment's variable list shows a file variable as `{{name}}` · `{file} · {size}` · `Not shared` (no sha, no type); for the recipient `{{name}}` is not set |
+| Share link | shared request | bar `Shared link · read-only. Files are not included: they show as Not shared.` · per file field `File · Not shared` (title `Files are not included in share links.`; the file's name is not in the link, a field sent from a variable shows `{{name}}` · `Not shared`) · the shared environment's variable list shows a file variable as `{{name}}` · `{file} · {size}` · `Not shared` (no sha, no type); for the recipient `{{name}}` is not set |
 | Sizes | everywhere | `96 KB`, `1.2 MB`, `400.0 MB`, `1.2 GB`; wherever a base64 size appears both are shown: `184 KB · 245 KB as base64` |
 
 CLI (`reqspace run`), a saved request that uses a temporary file, for a text use and for a file field; the run goes on to the next request:
@@ -298,7 +298,7 @@ Round 3 (2026-12-11): 4 tasks (Task 4 new: 1.2 GB recording, save, reload), 3 ne
 
 ## Decisions, round 2 (owner, 2026-12-11)
 - The base64 / binary switch becomes **"In a text body: base64 / as is"**. It only decides what `{{name}}` gives inside a text body (base64, or the file's content unchanged, e.g. XML/JSON/text files). In form-data and the binary body the file is always sent as is. It also covers a long text value moved into a file (as is).
-- Share links: files do **not** travel in v1. The link shows the name and size, marked `Not shared`. Fork, copy and export do carry the content.
+- Share links: files do **not** travel in v1. A file field of a request shows as `File · Not shared` (its size and the `{{variable}}` it is sent from stay, its file name does not travel); a file variable of the shared environment shows its name and size, marked `Not shared`. Fork, copy and export do carry the content.
 - File variables are not sealed at rest (same as request files). Client certificates stay in the existing sealed Certificates screen.
 - Workspace export / import gains the **Global** variables, including their files.
 
@@ -319,3 +319,115 @@ Round 3 (2026-12-11): 4 tasks (Task 4 new: 1.2 GB recording, save, reload), 3 ne
 - **Deleting a file variable is a confirm dialog** (`Delete {{contract}}?` + how many requests use it; a short confirm when unused), no Undo. Rename and enable / disable still save at once, with Undo.
 - **Environment export with files** is limited to about 50 MB of files; bigger: `Too many files to export this environment ({size}). Use the workspace export.`
 - **History and Console** show `{{name}}` as written.
+
+## Round 6 (2026-12-11): files from the right-click menu; several temporary files on Save
+
+### 6.1 Finding a file from the right-click menu
+
+**What Monaco allows (checked against the built code: `BodyFileTools.tsx`, `monacoVariables.ts`, `BodyEditor.tsx`).**
+- Standalone Monaco adds menu entries only through `editor.addAction`: flat entries, a static label, an optional
+  keybinding, a `precondition` context key. **No submenu** in the public API. Submenus exist inside VS Code's
+  `MenuRegistry` / `SubmenuItemAction`, which `monaco-editor` does not export; reaching them means deep imports of private
+  `vs/platform/actions` modules (breaks on upgrade; not reachable when Monaco comes through the `@monaco-editor/react`
+  loader). So the spec's `Insert file ▸` submenu is **not buildable**; this round replaces it.
+- Monaco's menu cannot show headings, two-line items, sizes, icons, an empty state or a disabled item with a reason.
+  One entry per file variable would need dispose / re-add on every change and would show a bare name only.
+- Context keys can swap entries (already used: `reqspaceOnBase64Run`). Group `navigation` always sorts **first**; every
+  other group sorts by id (today ours sit in `9_cutcopypaste`, in the middle, after Monaco's `1_modification`).
+- Touch: Monaco's menu on a phone is unreliable (long-press). Right-click is never found by a first-time user anyway.
+
+**Design (what the developer builds).**
+1. Right-click in a text body, top of the menu, in group `navigation`: `Insert file…` (order 1) and `Insert variable…`
+   (order 2). On a written-out base64 run **or inside a `{{…}}` token**, the first entry is `Put a file here…` and the
+   whole run / token is selected (it is replaced, never split; a tester inserted into the middle of `{{temp.invoice}}`).
+   Monaco's own entries follow unchanged. Read-only (viewer): our entries are hidden (`!editorReadonly`), Copy stays.
+2. Each opens **the app's own list at the clicked point** (as built: `insert-file-menu`), keyboard focus on the first
+   item, Esc returns to the editor. Heading `Insert file` / `Put a file here, instead of the base64` /
+   `Put a file here, instead of {{name}}`. Order: `From computer…`, `File variables` (`{{name}}` +
+   `{file} · {size} · {base64 size} as base64 · {scope}` or `… · as is · {scope}`), `Temporary · this window`.
+3. **Zero file variables** (none in the active scopes, no temporary files, none in other environments): the list keeps
+   `From computer…` and shows the empty state:
+   `No file variables yet` · `A file variable keeps a file once, so every request can use it by name.` ·
+   `To add one, choose From computer… above, then "As a variable". Or add it in Globals.` · button `Open Globals`
+   (opens the Globals tab and its `Add variable ▾` menu). When only temporary files or other environments exist, the
+   one-line note stays (`No file variables yet. Choose From computer… to add one.` / `More in environments: …`).
+4. **A visible way in**: `Insert file…` button in the raw body toolbar, after `Beautify` (title
+   `Put a file into the body at the cursor. Also on the right-click menu.`). Same list, inserts at the caret (a caret in
+   a base64 run / token replaces it). Works on a phone, where right-click does not. *(Owner: confirm, see below.)*
+5. **Form-data File cell and binary body**: right-click on the cell / drop area opens the same list as `Choose file ▾`,
+   headed `Choose file` (empty) or `Replace the file` (filled). Same zero state, with `then "Save as variable"`.
+   Viewers and share links: no menu.
+6. **"as is" warnings get the fix in place** (3 of 3 testers were blocked by a stamp line they had not touched and had to
+   find the switch in Globals): the existing warning `{{name}} is set to "as is", but it is not a text file …` gets a
+   link button `Switch {{name}} to base64`; new warning when an `as is` text file sits inside quotes in a JSON body:
+   `{{name}} goes in as is, inside quotes in a JSON body. Quotes or line breaks in {file} will break the JSON.` + the same
+   button. The switch saves the variable at once; toast `{{name}} now gives base64` / `Changed in {scope}, for every
+   request that uses it.` + `Undo`.
+
+### 6.2 Saving a request that uses 2+ temporary files
+- 1 temporary file: unchanged (the built dialog). 2 or more: **one dialog lists them all**.
+- Title `Save "{request}"?` · `It uses {n} temporary files of this window. The request keeps their names only: after you
+  close or reload this window the files are gone, and sending shows them as not set.` · `Keep the ones you need as
+  variables. They are stored in the workspace (up to 6 MB each), and every request that uses them switches to the new
+  name.`
+- One row per file: checkbox (checked by default) + chip `{{temp.x}}` + `{file} · {size}`; then `Name` (`{{` field `}}`,
+  default the temp name without `temp.`, made unique in Global: `invoice2`, with `Global already has {{invoice}}, so this
+  one is named {{invoice2}}. Type another name if you like.`; when an environment already has a file variable of that
+  name, the name and the environment are preset as in the save dialog) and `Where` (select: `Global (every environment)`,
+  each environment, the active one `(in use)`). The text-body mode is the one the temporary file already has.
+- Unchecked row: `Not kept: the request keeps the name {{temp.x}} only.` Footer note when some are left out:
+  `The ones you do not keep stay {{temp.…}}: after a reload the request shows them as not set.` (the existing
+  `… was a temporary file of a window that was closed or reloaded. Choose the file again.` then applies.)
+- Over 6 MB: checkbox off and disabled, `Over 6 MB, so it cannot be a variable. Choose the file again each time you open
+  the request.`
+- Same bytes already a variable: `Same file as {{name}} in {scope}. The request will use {{name}}; nothing new is
+  stored.` (no fields).
+- Buttons: `Cancel` · `Save the request without the files` · primary `Keep {n} as variable(s) and save` (disabled at 0
+  or when over quota).
+- Errors (per row, on Keep): `Enter a name.` · `Use letters, digits, and _ - . only.` · `Names starting with temp. are for
+  temporary files. Choose another name.` · `Two files here are named {{name}} in {scope}. Choose another name for one of
+  them.` · `{{name}} is already in {scope} ({file}, {size}). Choose another name, or replace it.` (text variable:
+  `(a text variable)`); `replace it` turns the row into `Replaces {{name}} in {scope}.` + `Choose another name`.
+- Quota (checked before anything is stored, counted once per sha): `These files need {size}, but the workspace has {free}
+  free ({used} of 200 MB used). Keep fewer files, or delete files you no longer use.` If the server still refuses one
+  midway, the ones already stored stay stored and their rows say so, the failed row shows the storage message, and the
+  request is not saved yet (dialog stays open).
+- Done: every request of the window that used a kept `{{temp.x}}` switches to the new name (those become unsaved),
+  this request is saved. Toast `Saved` / `{request}. Kept as variables: {{a}}, {{b}}.` (+ ` {{temp.c}} is saved as a
+  name only.`). Without: `Saved` / `{request}. {{temp.a}}, {{temp.b}} are saved as names only.`
+- Viewers cannot save requests, so they never see it. Phone: rows stack, Name and Where full width, buttons wrap.
+
+### 6.3 New strings and data-testids
+| Where | Strings | data-testid |
+|---|---|---|
+| Right-click | `Insert file…` / `Put a file here…` · `Insert variable…` | `ctx-insert-file`, `ctx-insert-variable` (Monaco action ids `reqspace.insertFile`, `reqspace.putFileHere`, `reqspace.addEnv`) |
+| List heading on a token | `Put a file here, instead of {{name}}` | `insert-file-menu` |
+| Zero file variables | `No file variables yet` · `A file variable keeps a file once, so every request can use it by name.` · `To add one, choose From computer… above, then "As a variable". Or add it in Globals.` (choose menu: `… then "Save as variable". …`) · `Open Globals` | `insert-no-vars`, `insert-open-globals`, `choose-no-vars`, `choose-open-globals` |
+| Toolbar button | `Insert file…` (title above) | `body-insert-file` |
+| Form-data / binary right-click | heading `Choose file` / `Replace the file` | `choose-menu`, `choose-menu-head` |
+| as is warnings | `Switch {{name}} to base64` · `{{name}} goes in as is, inside quotes in a JSON body. Quotes or line breaks in {file} will break the JSON.` · toast `{{name}} now gives base64` / `Changed in {scope}, for every request that uses it.` + `Undo` | `asis-to-b64-{name}`, `asis-warning`, `asis-in-json-warning` |
+| Save, 2+ temporary files | all strings in 6.2 | `save-temps-dialog`, `save-temps-text`, `save-temps-intro`, `save-temps-list`, `save-temps-row-{i}`, `save-temps-keep-{i}`, `save-temps-name-{i}`, `save-temps-scope-{i}`, `save-temps-bumped-{i}`, `save-temps-dup-{i}`, `save-temps-big-{i}`, `save-temps-left-{i}`, `save-temps-left-note`, `save-temps-error-{i}`, `save-temps-replace-{i}`, `save-temps-replaces-{i}`, `save-temps-undo-replace-{i}`, `save-temps-quota`, `save-temps-cancel`, `save-temps-without`, `save-temps-keep` |
+
+Prototype: States `R6 …` (24 new, 101 in all); a state can be opened from the address with `#state=<label>`.
+
+### 6.4 Usability (round 6, 2026-12-11)
+3 testers (haiku), 5 tasks (`file-variables-usability-tasks.md`, Round 6), one at 390px for tasks 3–4. All 5 tasks done
+by all 3.
+
+| Finding | Testers | Fix |
+|---|---|---|
+| Send was blocked by `{{companyStamp}}` "as is" on a line they had not touched; the warning had no action, the fix was only in Globals. | 3 of 3 | `Switch {{name}} to base64` in the warning; toast says it changes every request, with Undo. |
+| `as is` XML inside JSON quotes gives invalid JSON, no warning. | 2 of 3 | New warning line with the same switch. Owner question below (escape?). |
+| `Put a file here` / Insert inside an existing `{{temp.invoice}}` split the token (`{{tem{{temp.invoice}}p.invoice}}`). | 1 (bad) | Right-click inside a token selects the whole token; the entry reads `Put a file here…`, the list `… instead of {{name}}`. |
+| Right-click a few pixels off inserted outside the quotes. | 2 (own aim) | No change (the insert point is where clicked; Undo in the toast). |
+| A temporary file in a text body has no "keep" action of its own; only Save offers it. | 1 | Not changed in this round: the Globals editor's `Temporary · this window` list has `Save as variable…`. Owner may add a written-out-style bar for `{{temp.x}}` in text bodies. |
+| One tester used `Insert variable…` for the PDF (file variables are in that list too). | 1 | Fine: both paths work. |
+
+Liked (3 of 3): the 2+ files save dialog (one row per file, name + Where, `invoice2` with its reason); right-click on the
+form-data file field listing file variables; `Insert file…` listing sizes and base64 / as is.
+
+### 6.5 Owner decisions needed
+1. The visible `Insert file…` toolbar button (6.1 item 4): add it (recommended), or keep right-click only.
+2. `as is` text inside JSON quotes: warn only (this round), or escape the content as a JSON string automatically?
+3. One temporary file: keep the built single dialog, or use the list dialog for 1 too (one code path).
+4. A `{{temp.x}}` in a text body: add a bar `{{temp.x}} is a temporary file of this window.` + `Keep as a variable…`?

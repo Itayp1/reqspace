@@ -16,6 +16,7 @@ import { customConfirm, conflictChoice, confirmDiscardEdits } from '../../utils/
 import { useConflictBanner, savedByLabel } from '../../store/conflictStore';
 import { patchScopeVariable, refusal, sizeLabel } from '../../utils/saveVariable';
 import { usedBy } from '../../utils/usedBy';
+import { addMenuWanted } from '../../utils/useInRequest';
 import { openFileDialog, keepTemp } from '../request/FileDialog';
 import { removeTemp } from '../../store/fileStore';
 import { TEMP_SCOPE } from '../request/FileField';
@@ -160,6 +161,14 @@ export function EnvironmentTabEditor() {
   const limits = useFileStore((st) => st.limits);
   useEffect(() => { useFileStore.getState().loadLimits().catch(() => {}); }, [activeWorkspace?._id]);
   const addMenuRef = useRef<HTMLSpanElement>(null);
+  // "Open Globals" of an empty file list opens this menu.
+  useEffect(() => {
+    if (!isGlobal) return;
+    const want = () => { if (addMenuWanted.on) { addMenuWanted.on = false; setAddMenu(true); } };
+    want();
+    window.addEventListener('reqspace:add-variable-menu', want);
+    return () => window.removeEventListener('reqspace:add-variable-menu', want);
+  }, [isGlobal]);
   useEffect(() => {
     if (!addMenu) return;
     const close = (e: Event) => { if (!addMenuRef.current?.contains(e.target as Node) || (e as KeyboardEvent).key === 'Escape') setAddMenu(false); };

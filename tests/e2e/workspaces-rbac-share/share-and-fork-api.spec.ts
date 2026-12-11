@@ -1148,7 +1148,7 @@ test('[SHARE-mobile-link] on a phone the generated link wraps, so its start is n
 });
 });
 
-test('[FILE-VARS] a share link lists a file variable as Not shared: its name and size, never its content or sha256', async () => {
+test('[FILE-VARS] a share link lists a file variable as Not shared: its name and size, never its content or sha256; a file field never carries its file name', async () => {
   const u = await makeUser('shfv');
   const ws = (await (await u.ctx.get('/api/workspaces')).json()).find((w: any) => w.isPersonal);
   const wsId = ws.id ?? ws._id;
@@ -1161,7 +1161,7 @@ test('[FILE-VARS] a share link lists a file variable as Not shared: its name and
   ] } })).json();
   const col = await (await u.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Shared' } })).json();
   const colId = col.id ?? col._id;
-  expect((await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'Up', method: 'POST', url: '{{baseUrl}}/up', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true, var: 'contract' }] } } })).ok()).toBeTruthy();
+  expect((await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'Up', method: 'POST', url: '{{baseUrl}}/up', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true, var: 'contract' }, { key: 'att', value: 'salary-2026-private.pdf', type: 'file', enabled: true }] } } })).ok()).toBeTruthy();
   const link = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false }, variables: { mode: 'environment', environmentId: env._id ?? env.id, items: [{ key: 'baseUrl' }, { key: 'contract' }] } } })).json();
 
   const anon = await pwRequest.newContext({ baseURL: API_URL });
@@ -1174,7 +1174,9 @@ test('[FILE-VARS] a share link lists a file variable as Not shared: its name and
       { key: 'baseUrl', value: 'https://qa.example.test', secret: false },
       { key: 'contract', value: null, secret: false, file: { name: 'contract.txt', size: data.length }, notShared: true },
     ]);
-    expect(page.requests[0].body.formData[0]).toMatchObject({ key: 'doc', type: 'file', var: 'contract' });
+    // A file field travels as its key (and the variable it is sent from): never a file name.
+    expect(page.requests[0].body.formData).toEqual([{ key: 'doc', enabled: true, type: 'file', var: 'contract' }, { key: 'att', enabled: true, type: 'file' }]);
+    expect(text).not.toContain('salary-2026-private.pdf');
     expect(text).not.toContain(sha256);
     expect(text).not.toContain('SECRET-FILE-CONTENT');
   } finally { await anon.dispose(); }

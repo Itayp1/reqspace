@@ -54,24 +54,24 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
     return () => window.removeEventListener('open-import', h);
   }, []);
 
-  // Dropping .json/.yaml files anywhere on the window opens Import with them.
+  // Files dropped anywhere on the window that Import takes (WindowFileDrop looked at their content) open Import with them.
   useEffect(() => {
     const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
     // Drops on a file input are left alone: the input handles them itself.
     const onInput = (e: DragEvent) => (e.target as HTMLElement | null)?.tagName === 'INPUT';
-    const over = (e: DragEvent) => { if (hasFiles(e) && !onInput(e)) e.preventDefault(); };
-    const drop = (e: DragEvent) => {
-      if (!hasFiles(e) || onInput(e)) return;
-      e.preventDefault();
-      const files = Array.from(e.dataTransfer?.files ?? []).filter(f => /\.(json|ya?ml)$/i.test(f.name));
-      if (files.length === 0 || !canImportRef.current) return;
+    // Never let the browser open a dropped file in place of the app.
+    const keep = (e: DragEvent) => { if (hasFiles(e) && !onInput(e)) e.preventDefault(); };
+    const take = (e: Event) => {
+      if (!canImportRef.current) return;
+      e.preventDefault(); // taken
       setShowImportModal(false);
-      setDroppedFiles(files);
+      setDroppedFiles((e as CustomEvent).detail);
       setTimeout(() => setShowImportModal(true), 0); // remount so a second drop reloads the files
     };
-    window.addEventListener('dragover', over);
-    window.addEventListener('drop', drop);
-    return () => { window.removeEventListener('dragover', over); window.removeEventListener('drop', drop); };
+    window.addEventListener('dragover', keep);
+    window.addEventListener('drop', keep);
+    window.addEventListener('reqspace:import-files', take);
+    return () => { window.removeEventListener('dragover', keep); window.removeEventListener('drop', keep); window.removeEventListener('reqspace:import-files', take); };
   }, []);
 
   const handleLogout = async () => {

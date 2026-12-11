@@ -247,6 +247,22 @@ body.force-phone .app .side{position:absolute}
 .proto button.on{background:#c2410c}
 .proto .states{display:flex;flex-direction:column;gap:3px}
 .proto .states button{background:transparent;padding:4px 6px}.proto .states button:hover{background:#374151}
+.menu .kbd{margin-left:16px;font-size:11px;color:var(--color-text-muted)}
+.menu .emptyfiles{display:flex;flex-direction:column;gap:4px;padding:6px 12px 8px;font-size:12px;color:var(--color-text-muted);max-width:320px}
+.menu .emptyfiles b{color:var(--color-text);font-size:13px}
+.menu .emptyfiles .btn{align-self:flex-start;width:auto;margin-top:4px;border:1px solid var(--color-border);border-radius:6px;min-height:28px}
+.dialog.wide{width:600px}
+.tslist{display:flex;flex-direction:column;gap:8px}
+.tsrow{border:1px solid var(--color-border);border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.tsrow.off{background:var(--color-surface)}
+.tsk{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tsfields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.app.phone ~ #layer .tsfields,body.force-phone .tsfields{grid-template-columns:minmax(0,1fr)}
+@media (max-width:767px){.tsfields{grid-template-columns:minmax(0,1fr)}}
+.tsnote{font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.tsnote.warn{color:var(--color-warning)}
+.prefix .pre.post{border-left:0;border-right:1px solid var(--color-border);border-radius:0 6px 6px 0}
+.tsfields .prefix .input{border-radius:0}
 </style>
 </head>
 <body>
@@ -1318,7 +1334,7 @@ function chooseMenuHtml(r, target) {
   const opt = (x) => `<button class="vopt" data-act="chooseVar" data-t="${target}" data-key="${esc(x.v.key)}" data-testid="choose-var-${esc(x.v.key)}" ${full && !x.temp ? 'disabled' : ''}>${ic('file', 'sm')}<span class="mono">{{${esc(x.v.key)}}}</span><span class="d">${esc(x.v.file.name)} · ${fmtSize(x.v.file.size)} · ${esc(x.scope)}</span></button>`;
   return `<button data-act="chooseComputer" data-t="${target}" data-testid="choose-computer">${ic('up', 'sm')} From computer…</button><hr><div class="head">File variables</div>`
     + (vars.length ? vars.map(opt).join('')
-      : `<div class="note" data-testid="choose-no-vars">No file variables yet. Save a file as a variable in Globals or an environment.</div>`)
+      : temps.length || others.length ? `<div class="note" data-testid="choose-no-vars">No file variables yet. Save a file as a variable in Globals or an environment.</div>` : noFileVars('choose'))
     + (others.length ? `<div class="note" data-testid="choose-more-envs">More in environments: ${others.map((e) => esc(e.name)).join(', ')}. Choose an environment at the top to use them.</div>` : '')
     + (full && vars.length ? `<div class="note" data-testid="choose-limit">This request already uses 5 files, the most a request can use. Remove one first.</div>` : '')
     + (temps.length ? `<hr><div class="head" data-testid="choose-temp-head">${TEMP_SCOPE}</div>` + temps.map(opt).join('') : '')
@@ -1478,7 +1494,9 @@ renderRawEditor = function (r) {
   }
   const m = scopeVars();
   const warn = [...new Set([...r.raw.matchAll(/\{\{([^}]+)\}\}/g)].map((x) => x[1]))].map((k) => m.get(k)).filter((x) => x?.v.type === 'file' && x.v.file.mode === 'asis' && !TEXTY(x.v.file.type));
-  return pre + _renderRawEditor(r) + warn.map((x) => stLine('warn', 'alert', `{{${esc(x.v.key)}}} is set to "as is", but it is not a text file (${esc(x.v.file.type)}). Send stops until you switch it to base64.`, 'asis-warning')).join('');
+  return pre + _renderRawEditor(r) + warn.map((x) => stLine('warn', 'alert', `{{${esc(x.v.key)}}} is set to "as is", but it is not a text file (${esc(x.v.file.type)}). Send stops until you switch it to base64.${canEdit() && !S.share ? ` <button class="btn link" data-act="asisToB64" data-key="${esc(x.v.key)}" data-testid="asis-to-b64-${esc(x.v.key)}">Switch {{${esc(x.v.key)}}} to base64</button>` : ''}`, 'asis-warning')).join('')
+    + (r.lang === 'JSON' ? [...new Set([...r.raw.matchAll(/"\{\{([^}]+)\}\}"/g)].map((x) => x[1]))].map((k) => m.get(k)).filter((x) => x?.v.type === 'file' && x.v.file.mode === 'asis' && TEXTY(x.v.file.type))
+      .map((x) => stLine('warn', 'alert', `{{${esc(x.v.key)}}} goes in as is, inside quotes in a JSON body. Quotes or line breaks in ${esc(x.v.file.name)} will break the JSON.${canEdit() && !S.share ? ` <button class="btn link" data-act="asisToB64" data-key="${esc(x.v.key)}" data-testid="asis-to-b64-${esc(x.v.key)}">Switch {{${esc(x.v.key)}}} to base64</button>` : ''}`, 'asis-in-json-warning')).join('') : '');
 };
 /* Undo / redo of the body, including the app's own inserts and replaces (native undo is lost on re-render). */
 function pushUndo(r) { (S.undo[r.id] ||= []).push(r.raw); S.redo[r.id] = []; }
@@ -1511,9 +1529,9 @@ function fileSubmenu() {
   const all = activeFileVars(); const vars = all.filter((x) => !x.temp), temps = all.filter((x) => x.temp && x.v.file.size <= VAR_MAX);
   const others = !S.activeEnv ? envsWithFileVars() : [];
   const opt = (x) => `<button class="vopt" data-act="b64Var" data-key="${esc(x.v.key)}" data-testid="b64-var-${esc(x.v.key)}">${ic('file', 'sm')}<span class="mono">{{${esc(x.v.key)}}}</span><span class="d">${esc(x.v.file.name)} · ${sizeIn(x.v.file)} · ${esc(x.scope)}</span></button>`;
-  return `<div class="head">${sel.inRun ? 'Put a file here, instead of the base64' : 'Insert file'}</div><button data-act="b64Computer" data-testid="b64-from-computer">${ic('up', 'sm')} From computer…</button><hr><div class="head">File variables</div>`
+  return `<div class="head">${sel.tok ? `Put a file here, instead of ${esc(sel.tok)}` : sel.inRun ? 'Put a file here, instead of the base64' : 'Insert file'}</div><button data-act="b64Computer" data-testid="b64-from-computer">${ic('up', 'sm')} From computer…</button><hr><div class="head">File variables</div>`
     + (vars.length ? vars.map(opt).join('')
-      : '<div class="note">No file variables yet. Choose From computer… to add one.</div>')
+      : temps.length || others.length ? '<div class="note" data-testid="insert-no-vars">No file variables yet. Choose From computer… to add one.</div>' : noFileVars('insert'))
     + (temps.length ? `<hr><div class="head" data-testid="insert-temp-head">${TEMP_SCOPE}</div>` + temps.map(opt).join('') : '')
     + (others.length ? `<div class="note">More in environments: ${others.map((e) => esc(e.name)).join(', ')}. Choose an environment at the top to use them.</div>` : '');
 }
@@ -1529,7 +1547,7 @@ Object.assign(A, {
   },
   insertVarMenu() { showSuggest(sel.x, sel.y); },
   insertFileMenu() { menuAt(sel.x, sel.y, fileSubmenu(), 'insert-file-menu'); },
-  b64Var(el) { const r = curReq(); insertAt(r, sel, `{{${el.dataset.key}}}`, sel.inRun ? `Replaced the base64 on line ${lineOf(r.raw, sel.start)} with {{${el.dataset.key}}}` : undefined); },
+  b64Var(el) { const r = curReq(); insertAt(r, sel, `{{${el.dataset.key}}}`, sel.tok ? `Replaced ${sel.tok} with {{${el.dataset.key}}}` : sel.inRun ? `Replaced the base64 on line ${lineOf(r.raw, sel.start)} with {{${el.dataset.key}}}` : undefined); },
   b64Computer() {
     const r = curReq(); const range = { ...sel };
     picker((f) => {
@@ -1591,10 +1609,16 @@ document.addEventListener('contextmenu', (e) => {
   const ta = e.target.closest?.('[data-testid=body-raw]'); if (!ta) return; e.preventDefault(); ac = null;
   const off = offsetAt(ta, e.clientX, e.clientY); const s = ta.selectionStart, en = ta.selectionEnd;
   const r = reqById(ta.dataset.id); const run = runAt(r.raw, off);
-  sel = s !== en && off >= s && off <= en ? { start: s, end: en } : run ? { start: run.start, end: run.end, inRun: true } : { start: off, end: off };
+  const tok = [...r.raw.matchAll(/\{\{[^{}]*\}\}/g)].find((x) => off > x.index && off < x.index + x[0].length); // round 6: never insert inside {{…}}
+  sel = s !== en && off >= s && off <= en ? { start: s, end: en } : run ? { start: run.start, end: run.end, inRun: true } : tok ? { start: tok.index, end: tok.index + tok[0].length, inRun: true, tok: tok[0] } : { start: off, end: off };
   sel.x = e.clientX; sel.y = e.clientY;
   ta.focus(); ta.setSelectionRange(sel.start, sel.end); // show what will be replaced
-  menuAt(e.clientX, e.clientY, `${canEdit() ? `<button data-act="insertVarMenu" data-testid="ctx-insert-variable">Insert variable</button><button data-act="insertFileMenu" data-testid="ctx-insert-file">${sel.inRun ? 'Put a file here' : 'Insert file'} ▸</button><hr><button data-act="editCut">Cut</button>` : ''}<button data-act="editCopy">Copy</button>${canEdit() ? '<button data-act="editPaste">Paste</button>' : ''}`, 'editor-context-menu');
+  // Round 6: drawn as Monaco draws it. Our two entries sit first (Monaco group "navigation" always sorts first); Monaco has no submenus,
+  // so each opens the app's own list at the clicked point. Monaco's own entries stay below.
+  const mi = (act, label, key, tid) => `<button data-act="${act}"${tid ? ` data-testid="${tid}"` : ''}><span style="flex:1">${label}</span>${key ? `<span class="kbd">${key}</span>` : ''}</button>`;
+  menuAt(e.clientX, e.clientY, (canEdit() ? mi('insertFileMenu', sel.inRun ? 'Put a file here…' : 'Insert file…', '', 'ctx-insert-file') + mi('insertVarMenu', 'Insert variable…', '', 'ctx-insert-variable') + '<hr>'
+    + mi('close', 'Change All Occurrences', '⌘F2', 'ctx-monaco-change-all') + mi('close', 'Format Document', '⇧⌥F', 'ctx-monaco-format') + '<hr>' + mi('editCut', 'Cut', '⌘X', 'ctx-cut') : '')
+    + mi('editCopy', 'Copy', '⌘C', 'ctx-copy') + (canEdit() ? mi('editPaste', 'Paste', '⌘V', 'ctx-paste') : '') + '<hr>' + mi('close', 'Command Palette', 'F1', 'ctx-monaco-palette'), 'editor-context-menu');
 });
 
 /* ================= Send ================= */
@@ -1746,8 +1770,125 @@ Object.assign(A, {
 });
 let protoRole = 'editor';
 A.pRole = (el) => { protoRole = S.role = el.dataset.id; render(); renderProto(); };
-A.pState = (el) => { closeLayer(); ac = null; $('#toasts').innerHTML = ''; S = SEED(); S.role = protoRole; initSaved(); localStorage.removeItem('reqspace.askSaveFileAsVar'); STATES[+el.dataset.i][1](); render(); const post = STATES[+el.dataset.i][2]; if (post) post(); renderProto(); };
+A.pState = (el) => { closeLayer(); showDragOverlay(false); tsave = null; ac = null; $('#toasts').innerHTML = ''; S = SEED(); S.role = protoRole; initSaved(); localStorage.removeItem('reqspace.askSaveFileAsVar'); STATES[+el.dataset.i][1](); render(); const post = STATES[+el.dataset.i][2]; if (post) post(); renderProto(); };
 A.pReset = () => { closeLayer(); ac = null; S = SEED(); initSaved(); render(); renderProto(); };
+
+/* ================= Round 6 (2026-12-11): finding a file from the right-click menu; several temporary files on Save ================= */
+/** Zero file variables: say what a file variable is and how to add one, with a way there. */
+function noFileVars(where) {
+  return `<div class="emptyfiles" data-testid="${where}-no-vars"><b>No file variables yet</b><span>A file variable keeps a file once, so every request can use it by name.</span>`
+    + `<span>${where === 'insert' ? 'To add one, choose From computer… above, then "As a variable".' : 'To add one, choose From computer… above, then "Save as variable".'} Or add it in Globals.</span>`
+    + `<button class="btn sm" data-act="openGlobalsFiles" data-testid="${where}-open-globals">${ic('globe', 'sm')} Open Globals</button></div>`;
+}
+A.openGlobalsFiles = () => { closeLayer(); S.sideTab = 'envs'; openTab({ kind: 'env', id: 'global' }); const b = $('[data-testid=add-var]'); if (b) b.click(); };
+/* The visible way in (no right-click needed, works on a phone): "Insert file…" next to Beautify. Inserts at the caret. */
+const _renderBody6 = renderBody;
+renderBody = function (r) {
+  const html = _renderBody6(r);
+  if (r.bodyMode !== 'raw' || !canEdit() || S.share) return html;
+  return html.replace('<button class="btn sm">Beautify</button>', `<button class="btn sm">Beautify</button><button class="btn sm" data-act="insertFileBtn" data-testid="body-insert-file" title="Put a file into the body at the cursor. Also on the right-click menu.">${ic('file', 'sm')} Insert file…</button>`);
+};
+A.insertFileBtn = (el) => { const r = curReq(); const p = S.caret[r.id] ?? r.raw.length; const run = runAt(r.raw, p); sel = run ? { start: run.start, end: run.end, inRun: true } : { start: p, end: p }; menu(el, fileSubmenu(), 'insert-file-menu'); };
+/* Form-data File cell and binary body: right-click opens the same list as Choose file (the browser menu has nothing for files). */
+document.addEventListener('contextmenu', (e) => {
+  const z = e.target.closest?.('[data-drop=form],[data-drop=binary]'); if (!z || !canEdit() || S.share) return;
+  e.preventDefault(); const r = curReq(); const t = z.dataset.drop === 'binary' ? 'binary' : +z.dataset.i;
+  const filled = t === 'binary' ? !!r.binary : !!r.form[t]?.file;
+  menuAt(e.clientX, e.clientY, `<div class="head" data-testid="choose-menu-head">${filled ? 'Replace the file' : 'Choose file'}</div>` + chooseMenuHtml(r, t), 'choose-menu');
+});
+
+/* Saving a request that uses 2 or more temporary files: one dialog lists them all, each with a name and a place. */
+let tsave = null; // { r, rows: [{ key, file, keep, name, scope, dup, big, replace, err }] }
+const _saveRequest6 = saveRequest;
+saveRequest = function (r) {
+  const temps = tempsIn(r);
+  if (temps.length < 2) return _saveRequest6(r);
+  tsave = { r, rows: temps.map((t) => {
+    const big = t.file.size > VAR_MAX; const dup = big ? null : findBySha(t.file.sha); const wd = whereDefault(t.file);
+    const name = wd.scope !== 'global' ? wd.name : uniqueKeyIn('global', t.key.slice(5));
+    return { key: t.key, file: t.file, big, dup, keep: !big, name, bumped: name !== t.key.slice(5) && wd.scope === 'global' ? t.key.slice(5) : '', scope: wd.scope, replace: false, err: '' };
+  }) };
+  tsaveRender();
+};
+const tsKept = () => tsave.rows.filter((x) => x.keep && !x.big);
+const tsNeed = () => { const seen = new Set(); return tsKept().filter((x) => !x.dup && !findBySha(x.file.sha) && !seen.has(x.file.sha) && seen.add(x.file.sha)).reduce((a, x) => a + x.file.size, 0); };
+function tsaveRow(x, i) {
+  const head = `<label class="tsk"><input type="checkbox" ${x.keep && !x.big ? 'checked' : ''} ${x.big ? 'disabled' : ''} data-act="tsToggle" data-i="${i}" data-testid="save-temps-keep-${i}" aria-label="Keep {{${esc(x.key)}}} as a variable"><span class="chip temp">{{${esc(x.key)}}}</span><span class="muted" style="font-size:12px">${esc(x.file.name)} · ${fmtSize(x.file.size)}</span></label>`;
+  if (x.big) return `<div class="tsrow off" data-testid="save-temps-row-${i}">${head}<div class="muted tsnote" data-testid="save-temps-big-${i}">Over 6 MB, so it cannot be a variable. Choose the file again each time you open the request.</div></div>`;
+  if (!x.keep) return `<div class="tsrow off" data-testid="save-temps-row-${i}">${head}<div class="muted tsnote" data-testid="save-temps-left-${i}">Not kept: the request keeps the name {{${esc(x.key)}}} only.</div></div>`;
+  if (x.dup) return `<div class="tsrow" data-testid="save-temps-row-${i}">${head}<div class="tsnote" data-testid="save-temps-dup-${i}">${ic('info', 'sm')} Same file as {{${esc(x.dup.v.key)}}} in ${esc(x.dup.scope)}. The request will use {{${esc(x.dup.v.key)}}}; nothing new is stored.</div></div>`;
+  const opts = [['global', 'Global (every environment)'], ...S.envs.map((e) => [e.id, e.name + (e.id === S.activeEnv ? ' (in use)' : '')])];
+  return `<div class="tsrow" data-testid="save-temps-row-${i}">${head}
+    <div class="tsfields"><label class="field"><span>Name</span><div class="prefix"><span class="pre">{{</span><input class="input mono" value="${esc(x.name)}" data-ts-name="${i}" data-testid="save-temps-name-${i}" dir="auto"><span class="pre post">}}</span></div></label>
+    <label class="field"><span>Where</span><select class="input" data-ts-scope="${i}" data-testid="save-temps-scope-${i}">${opts.map(([id, l]) => `<option value="${id}" ${x.scope === id ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
+    ${x.bumped && x.scope === 'global' && x.name !== x.bumped ? `<div class="tsnote muted" data-testid="save-temps-bumped-${i}">${ic('info', 'sm')} Global already has {{${esc(x.bumped)}}}, so this one is named {{${esc(x.name)}}}. Type another name if you like.</div>` : ''}
+    ${x.replace ? `<div class="tsnote warn" data-testid="save-temps-replaces-${i}">${ic('alert', 'sm')} Replaces {{${esc(x.name)}}} in ${esc(scopeName(x.scope))}. <button class="btn link" data-act="tsNoReplace" data-i="${i}" data-testid="save-temps-undo-replace-${i}">Choose another name</button></div>` : ''}
+    <div class="err-text" data-testid="save-temps-error-${i}">${x.err}</div></div>`;
+}
+function tsaveRender() {
+  const { r, rows } = tsave; const n = tsKept().length; const need = tsNeed(); const over = usedBytes() + need > QUOTA;
+  const left = rows.filter((x) => !x.keep || x.big);
+  dialog(`Save "${r.name}"?`,
+    `<p style="margin:0" data-testid="save-temps-text">It uses ${rows.length} temporary files of this window. The request keeps their names only: after you close or reload this window the files are gone, and sending shows them as not set.</p>`
+    + `<p style="margin:0;font-size:13px" data-testid="save-temps-intro">Keep the ones you need as variables. They are stored in the workspace (up to 6 MB each), and every request that uses them switches to the new name.</p>`
+    + (over ? stLine('err box', 'alert', `These files need ${fmtSize(need)}, but the workspace has ${fmtSize(Math.max(0, QUOTA - usedBytes()))} free (${quotaLine()} used). Keep fewer files, or delete files you no longer use.`, 'save-temps-quota') : '')
+    + `<div class="tslist" data-testid="save-temps-list">${rows.map(tsaveRow).join('')}</div>`
+    + (left.length && n ? `<div class="muted" style="font-size:12px" data-testid="save-temps-left-note">The ones you do not keep stay {{temp.…}}: after a reload the request shows them as not set.</div>` : ''),
+    `<button class="btn" data-act="close" data-testid="save-temps-cancel">Cancel</button><button class="btn" data-act="tsSaveWithout" data-testid="save-temps-without">Save the request without the files</button>`
+    + `<button class="btn pri" data-act="tsKeep" data-testid="save-temps-keep" ${!n || over ? 'disabled' : ''}>${n ? `Keep ${n} as variable${n === 1 ? '' : 's'} and save` : 'Keep and save'}</button>`, 'save-temps-dialog');
+  $('#layer .dialog').classList.add('wide');
+}
+const tsSync = () => document.querySelectorAll('[data-ts-name]').forEach((el) => { const x = tsave.rows[+el.dataset.tsName]; x.name = el.value.trim(); });
+document.addEventListener('change', (e) => { const i = e.target.dataset?.tsScope; if (i === undefined || !tsave) return; tsSync(); const x = tsave.rows[+i]; x.scope = e.target.value; x.replace = false; x.err = ''; tsaveRender(); });
+Object.assign(A, {
+  tsToggle(el) { tsSync(); const x = tsave.rows[+el.dataset.i]; x.keep = el.checked; x.err = ''; tsaveRender(); },
+  tsNoReplace(el) { tsSync(); const x = tsave.rows[+el.dataset.i]; x.replace = false; x.err = ''; tsaveRender(); const f = $(`[data-testid=save-temps-name-${el.dataset.i}]`); f.focus(); f.select(); },
+  tsReplace(el) { tsSync(); const x = tsave.rows[+el.dataset.i]; x.replace = true; x.err = ''; tsaveRender(); },
+  tsSaveWithout() { const { r, rows } = tsave; closeLayer(); delete S.dirty[r.id]; tsave = null; toast('Saved', `${esc(r.name)}. ${rows.map((x) => `{{${esc(x.key)}}}`).join(', ')} are saved as names only.`, 'ok'); render(); },
+  tsKeep() {
+    tsSync(); const { r, rows } = tsave; let bad = false;
+    rows.forEach((x) => { x.err = ''; });
+    tsKept().filter((x) => !x.dup).forEach((x, _, all) => {
+      const target = x.scope === 'global' ? S.globals : envById(x.scope); const old = target.vars.find((v) => v.key === x.name);
+      if (!x.name) x.err = 'Enter a name.';
+      else if (!/^[A-Za-z0-9_.-]+$/.test(x.name)) x.err = 'Use letters, digits, and _ - . only.';
+      else if (/^temp\./.test(x.name)) x.err = 'Names starting with temp. are for temporary files. Choose another name.';
+      else if (all.some((y) => y !== x && y.name === x.name && y.scope === x.scope)) x.err = `Two files here are named {{${esc(x.name)}}} in ${esc(scopeName(x.scope))}. Choose another name for one of them.`;
+      else if (old && !x.replace) x.err = `{{${esc(x.name)}}} is already in ${esc(scopeName(x.scope))}${old.type === 'file' && old.file ? ` (${esc(old.file.name)}, ${fmtSize(old.file.size)})` : ' (a text variable)'}. Choose another name, or <button class="btn link" data-act="tsReplace" data-i="${rows.indexOf(x)}" data-testid="save-temps-replace-${rows.indexOf(x)}">replace it</button>.`;
+      if (x.err) bad = true;
+    });
+    if (bad) return tsaveRender();
+    const kept = [];
+    tsKept().forEach((x) => {
+      const t = S.temps.find((y) => y.key === x.key);
+      if (x.dup) { renameRefs(x.key, x.dup.v.key); kept.push(x.dup.v.key); }
+      else {
+        const target = x.scope === 'global' ? S.globals : envById(x.scope);
+        const file = { name: x.file.name, size: x.file.size, type: x.file.type, sha: x.file.sha, mode: x.file.mode };
+        let v = target.vars.find((y) => y.key === x.name);
+        if (v) Object.assign(v, { type: 'file', state: 'saved', file, init: undefined, cur: undefined, err: '' }); else { v = { id: uid(), on: true, key: x.name, type: 'file', state: 'saved', file }; target.vars.push(v); }
+        commitVar(x.scope, v); renameRefs(x.key, x.name); kept.push(x.name);
+      }
+      if (t) S.temps.splice(S.temps.indexOf(t), 1);
+    });
+    const left = rows.filter((x) => !x.keep || x.big);
+    closeLayer(); delete S.dirty[r.id]; tsave = null; render();
+    toast('Saved', `${esc(r.name)}. Kept as variables: ${kept.map((k) => `{{${esc(k)}}}`).join(', ')}.${left.length ? ` ${left.map((x) => `{{${esc(x.key)}}}`).join(', ')} ${left.length === 1 ? 'is' : 'are'} saved as ${left.length === 1 ? 'a name' : 'names'} only.` : ''}`, 'ok');
+  },
+});
+/* Round 6 fix (3 of 3 testers): the "as is" warnings offer the switch right there. It changes the variable for every request. */
+A.asisToB64 = (el) => {
+  const x = scopeVars().get(el.dataset.key); if (!x || x.temp) return;
+  const v = envById(x.scopeId).vars.find((y) => y.key === x.v.key && y.type === 'file'); if (!v) return;
+  v.file.mode = 'base64'; commitVar(x.scopeId, v); render();
+  toast(`{{${esc(v.key)}}} now gives base64`, `Changed in ${esc(x.scope)}, for every request that uses it. <button class="btn link" data-act="b64Undo" data-key="${esc(v.key)}" data-scope="${x.scopeId}" data-testid="toast-undo">Undo</button>`, 'ok');
+};
+A.b64Undo = (el) => { const v = envById(el.dataset.scope).vars.find((y) => y.key === el.dataset.key && y.type === 'file'); v.file.mode = 'asis'; commitVar(el.dataset.scope, v); render(); };
+/* Open a state by name from the address: file:///…/file-variables-prototype.html#state=<label> (used by the usability tasks). */
+addEventListener('load', () => { const m = location.hash.match(/^#state=(.+)$/); if (!m) return; const i = STATES.findIndex(([n]) => n === decodeURIComponent(m[1])); if (i >= 0) A.pState({ dataset: { i: String(i) } }); });
+const twoTemps = (third) => { goReq('r7'); makeTemp(fileByName('invoice.pdf'), 'invoice', 'base64'); makeTemp(fileByName('logo.png'), 'logo', 'base64'); if (third) makeTemp(fileByName(third), camel(third), 'base64');
+  const r = S.collections[1].items[4]; r.raw = `{\n  "customer": "{{customerId}}",\n  "invoice": "{{temp.invoice}}",\n  "logo": "{{temp.logo}}"${third ? `,\n  "${camel(third)}": "{{temp.${camel(third)}}}"` : ''}\n}`; S.dirty.r7 = true; };
+const noFileVarsSeed = () => { S.globals.vars = S.globals.vars.filter((v) => v.type !== 'file'); S.saved.global = clone(S.globals.vars); const r = S.collections[1].items[4]; r.raw = '{\n  "customer": "{{customerId}}",\n  "document": ""\n}'; };
 
 /* ---- States panel: [label, set state (before render), action after render] ---- */
 const goEnv = (id) => { S.sideTab = 'envs'; S.tabs = [{ kind: 'env', id }]; S.active = 0; };
@@ -1818,6 +1959,32 @@ STATES = [
   ['Body: uses a temporary file', () => { goReq('r7'); makeTemp(fileByName('invoice.pdf'), 'invoice', 'base64'); S.collections[1].items[4].raw = S.collections[1].items[4].raw.replace('{{termsPdf}}', '{{temp.invoice}}'); }],
   ['Body: Insert file list with a temporary file', () => { goReq('r7'); makeTemp(fileByName('invoice.pdf'), 'invoice', 'base64'); }, () => { sel = { start: 2, end: 2, x: 400, y: 300 }; A.insertFileMenu(); }],
   ['Save a request that uses a temporary file', () => { goReq('r7'); makeTemp(fileByName('invoice.pdf'), 'invoice', 'base64'); const r = S.collections[1].items[4]; r.raw = r.raw.replace('{{termsPdf}}', '{{temp.invoice}}'); S.dirty.r7 = true; }, () => A.saveReq()],
+  // ---- round 6 ----
+  ['R6 Body: right-click menu (Monaco: Insert file… on top)', () => goReq('r7'), () => { const ta = $('[data-testid=body-raw]'); const rc = ta.getBoundingClientRect(); ta.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: rc.left + 40, clientY: rc.top + 8 + 2 * 18 + 9 })); }],
+  ['R6 Body: right-click on base64 (Put a file here…)', () => goReq('r1'), rightClickRun('r1')],
+  ['R6 Body: Insert file list (from right-click)', () => goReq('r7'), () => { const ta = $('[data-testid=body-raw]'); const rc = ta.getBoundingClientRect(); ta.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: rc.left + 40, clientY: rc.top + 8 + 2 * 18 + 9 })); A.insertFileMenu(); }],
+  ['R6 Body: Insert file… button (visible, phone too)', () => goReq('r7'), click('[data-testid=body-insert-file]')],
+  ['R6 Body: Insert file list, no file variables (empty)', () => { goReq('r7'); noFileVarsSeed(); }, click('[data-testid=body-insert-file]')],
+  ['R6 Form-data: right-click on an empty File cell', () => goReq('r3'), () => { const z = $('[data-drop=form][data-i="1"]'); const rc = z.getBoundingClientRect(); z.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: rc.left + 60, clientY: rc.top + 10 })); }],
+  ['R6 Form-data: right-click on a filled File cell', () => goReq('r4'), () => { const z = $('[data-drop=form][data-i="1"]'); const rc = z.getBoundingClientRect(); z.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: rc.left + 60, clientY: rc.top + 10 })); }],
+  ['R6 Binary: right-click, no file variables (empty)', () => { goReq('r5'); noFileVarsSeed(); }, () => { const z = $('[data-drop=binary]'); const rc = z.getBoundingClientRect(); z.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: rc.left + 80, clientY: rc.top + 20 })); }],
+  ['R6 Viewer: right-click in a text body', () => { goReq('r7'); S.role = 'viewer'; }, () => { const ta = $('[data-testid=body-raw]'); const rc = ta.getBoundingClientRect(); ta.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: rc.left + 40, clientY: rc.top + 30 })); }],
+  ['R6 Fresh workspace (no file variables)', () => { goReq('r7'); noFileVarsSeed(); }],
+  ['R6 Request with two temporary files (unsaved)', () => twoTemps()],
+  ['R6 Save: two temporary files', () => twoTemps(), () => A.saveReq()],
+  ['R6 Body: right-click inside a {{token}} (replaces the token)', () => goReq('r7'), () => { const r = curReq(); const off = r.raw.indexOf('{{termsPdf}}') + 4; const ta = $('[data-testid=body-raw]'); const rc = ta.getBoundingClientRect(); const ln = lineOf(r.raw, off) - 1; const col = off - r.raw.lastIndexOf('\n', off - 1) - 1; const cw = (offsetAt.c || (offsetAt(ta, 0, 0), offsetAt.c)).measureText('0000000000').width / 10; ta.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: rc.left + 12 + col * cw, clientY: rc.top + 8 + ln * 18 + 9 })); }],
+  ['R6 Body: as-is XML inside JSON quotes (warning)', () => { goReq('r7'); withContract(false); S.saved.e1.find((v) => v.key === 'contract').file.mode = 'asis'; S.envs[0].vars.find((v) => v.key === 'contract').file.mode = 'asis'; const r = S.collections[1].items[4]; r.raw = r.raw.replace('{{termsPdf}}', '{{contract}}'); }],
+  ['R6 Two temporary files, Globals already has {{invoice}}', () => { twoTemps(); S.globals.vars.push({ id: 'gi', on: true, key: 'invoice', type: 'file', state: 'saved', file: { name: 'invoice-2025.pdf', size: 150000, type: 'application/pdf', sha: fakeSha('inv25'), mode: 'base64' } }); S.saved.global = clone(S.globals.vars); }],
+  ['R6 Save: three, one over 6 MB', () => twoTemps('backup.zip'), () => A.saveReq()],
+  ['R6 Save: one unchecked (left as temp)', () => twoTemps(), () => { A.saveReq(); A.tsToggle({ dataset: { i: '1' }, checked: false }); }],
+  ['R6 Save: name already taken', () => { twoTemps(); S.globals.vars.push({ id: 'gi', on: true, key: 'invoice', type: 'file', state: 'saved', file: { name: 'invoice-2025.pdf', size: 150000, type: 'application/pdf', sha: fakeSha('inv25'), mode: 'base64' } }); S.saved.global = clone(S.globals.vars); }, () => { A.saveReq(); $('[data-testid=save-temps-name-0]').value = 'invoice'; A.tsKeep(); }],
+  ['R6 Save: name taken, replace chosen', () => { twoTemps(); S.globals.vars.push({ id: 'gi', on: true, key: 'invoice', type: 'file', state: 'saved', file: { name: 'invoice-2025.pdf', size: 150000, type: 'application/pdf', sha: fakeSha('inv25'), mode: 'base64' } }); S.saved.global = clone(S.globals.vars); }, () => { A.saveReq(); $('[data-testid=save-temps-name-0]').value = 'invoice'; A.tsKeep(); A.tsReplace({ dataset: { i: '0' } }); }],
+  ['R6 Save: two rows with one name', () => twoTemps(), () => { A.saveReq(); $('[data-testid=save-temps-name-1]').value = 'invoice'; $('[data-testid=save-temps-name-0]').value = 'invoice'; A.tsKeep(); }],
+  ['R6 Save: name not valid', () => twoTemps(), () => { A.saveReq(); $('[data-testid=save-temps-name-1]').value = 'my logo'; A.tsKeep(); }],
+  ['R6 Save: same file already a variable', () => { twoTemps(); S.temps[1].file = { ...fileRef(fileByName('company-stamp.png')), mode: 'base64' }; }, () => A.saveReq()],
+  ['R6 Save: storage full', () => { twoTemps(); S.baseUsed = 199.9 * MB; }, () => A.saveReq()],
+  ['R6 Save: done (toast), one left as temp', () => twoTemps('backup.zip'), () => { A.saveReq(); A.tsKeep(); }],
+  ['R6 After reload: left-out temp not set', () => { twoTemps('backup.zip'); S.dirty.r7 = false; S.temps = S.temps.filter((t) => t.key !== 'temp.backup'); const g = (k, f) => ({ id: uid(), on: true, key: k, type: 'file', state: 'saved', file: { ...fileRef(fileByName(f)), mode: 'base64' } }); S.globals.vars.push(g('invoice', 'invoice.pdf'), g('logo', 'logo.png')); S.saved.global = clone(S.globals.vars); const r = S.collections[1].items[4]; r.raw = r.raw.replace('temp.invoice', 'invoice').replace('temp.logo', 'logo'); S.temps = []; }, () => A.send()],
   ['Temporary file of a closed tab + Not sent', () => { goReq('r3'); S.collections[1].items[0].form[1].file = { var: 'temp.logo' }; }, () => A.send()],
   ['Globals: temporary files of this window', () => { goEnv('global'); makeTemp(fileByName('invoice.pdf'), 'invoice', 'base64'); makeTemp(fileByName('backup.zip'), 'backup', 'base64'); S.collections[1].items[2].binary = { var: 'temp.backup' }; }],
   ['Not sent after a good send: last response marked stale', () => { goReq('r3'); S.collections[1].items[0].form[1].file = { var: 'temp.logo' }; S.resp.r3 = { status: '200 OK', time: 212, size: '1.1 KB', body: 'Echo of what the server received:\n{ "method": "POST" }', at: '14:02' }; }, () => A.send()],

@@ -32,6 +32,8 @@ if (!process.argv.includes('--e2e-web-transport')) {
   contextBridge.exposeInMainWorld('electron', {
     sendRequest: (payload, requestId, files) => ipcRenderer.invoke('reqspace:send-request', withFilePaths(payload, files), requestId),
     hasFilePath: (file) => !!webUtils.getPathForFile(file),
+    // { version, remote }: the desktop app's own version, and whether the client comes from a remote server.
+    desktopInfo: () => ipcRenderer.invoke('reqspace:desktop-info'),
     abortRequest: (requestId) => ipcRenderer.send('reqspace:abort-request', requestId),
     // A body over the size cap stays in the main process: stream it to a file the user picks, or drop it.
     saveOversized: (id, suggestedName) => ipcRenderer.invoke('reqspace:oversized-save', id, suggestedName),

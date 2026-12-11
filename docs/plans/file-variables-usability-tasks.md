@@ -67,3 +67,34 @@ Expected: what you expected to find or happen, where it was different
 ```
 
 Then two lines at the end: the one thing that confused you most, and anything you liked.
+
+---
+
+# Round 6 (2026-12-11): files from the right-click menu, and saving several one-off files
+
+Same rules as above (Playwright, think aloud, decide from what you **see**, never read the HTML source, do not use the
+"States" list). Some tasks start from a given address: open exactly that address (the `#state=…` part sets up the
+starting point). Between tasks, open the address again so each task starts clean.
+
+Base address: `file:///Users/itayp/projects/reqspace/docs/plans/file-variables-prototype.html`
+
+1. **A file the team already keeps, into a text body.** Open the base address. Open the request "Create invoice (JSON)".
+   Add a line `"attachment": "",` to its body, and put the terms PDF that your team already keeps in the workspace
+   between those quotes, written as base64 text. Start from the right-click menu in the body. Send it and check in the
+   response that the PDF went in as base64.
+2. **No saved files yet.** Open `<base address>#state=R6%20Fresh%20workspace%20(no%20file%20variables)`. Your team has
+   not kept any files yet. In "Create invoice (JSON)", the `"document"` field must carry `contract.xml` exactly as it
+   is (not base64), and the team must be able to use that same file in other requests later. Start from the
+   right-click menu in the body.
+3. **A saved file into a file field.** Open the base address. In the request "Upload logo", the empty file field
+   "logo" must send the company stamp picture that the team already keeps. Try the right-click first. Send and check.
+4. **Two one-off files, kept for tomorrow.** Open
+   `<base address>#state=R6%20Request%20with%20two%20temporary%20files%20(unsaved)`. The request
+   "Create invoice (JSON)" uses two files that were added just for now (invoice.pdf and logo.png). Save the request
+   so that both files are still there tomorrow, after the app is closed. The logo should be kept for the "dev"
+   environment only. Then use "Reload the window" in the Prototype tools bar, send the request, and check that both
+   files were sent.
+5. **Without breaking the old invoice.** Open
+   `<base address>#state=R6%20Two%20temporary%20files%2C%20Globals%20already%20has%20%7B%7Binvoice%7D%7D`. Same request,
+   same two one-off files. Your team already keeps an older invoice file that other requests use, and it must stay as
+   it is. Save the request so the two new files are still there tomorrow. Say what name the new invoice got.

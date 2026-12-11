@@ -649,3 +649,139 @@ test('[FILE-VARS] Settings has the switch for "ask to save a picked file as a va
   await expect(page.getByTestId('kv-file-state-0')).toHaveText('Saved with the request');
   await expect(page.getByTestId('save-prompt')).toHaveCount(0);
 });
+
+// What's new (docs/plans/whats-new-spec.md): the card after an update, the list, and what is remembered per user.
+test.describe("[WHATS-NEW] What's new", () => {
+  const running: string = JSON.parse(readFileSync(path.resolve(__dirname, '../../../package.json'), 'utf-8')).version;
+  const seenKey = (page: any) => page.evaluate(() => Object.keys(localStorage).find((k) => k.startsWith('reqspace.whatsNew.lastSeen.')) ?? null);
+  const seen = async (page: any) => { const k = await seenKey(page); return k ? page.evaluate((key: string) => localStorage.getItem(key), k) : null; };
+  const setSeen = async (page: any, v: string) => { const k = await seenKey(page); await page.evaluate(([key, val]: string[]) => localStorage.setItem(key, val), [k, v]); };
+  const card = (page: any) => page.getByTestId('whats-new-card');
+
+  test('[WHATS-NEW] the first open stores the running version and shows nothing; after an update the card shows until Dismiss', async ({ page }) => {
+    await registerUser(page, 'whatsnew');
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await expect.poll(() => seen(page)).toBe(running);
+    await expect(card(page)).toHaveCount(0);
+
+    // An older version was seen here: the card, which does not take focus and stores nothing by itself.
+    await setSeen(page, '1.0.0');
+    await page.reload();
+    await expect(card(page)).toBeVisible();
+    await expect(card(page)).toContainText('reqSpace was updated');
+    await expect(page.getByTestId('whats-new-card-text')).toHaveText(`See what changed since you last opened it. You now have ${running}.`);
+    await expect(card(page)).toHaveAttribute('role', 'status');
+    await expect(page.getByTestId('whats-new-see')).toHaveText("See what's new");
+    expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="whats-new-card"]'))).toBe(false);
+    expect(await seen(page)).toBe('1.0.0');
+    // Ignored: it is back on the next open.
+    await page.reload();
+    await expect(card(page)).toBeVisible();
+    // It never covers a dialog: it waits until the dialog closes.
+    await page.getByTestId('settings-btn').click();
+    await expect(page.getByTestId('about-section')).toBeVisible();
+    await expect(card(page)).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(card(page)).toBeVisible();
+
+    await page.getByTestId('whats-new-dismiss').click();
+    await expect(card(page)).toHaveCount(0);
+    expect(await seen(page)).toBe(running);
+    await page.reload();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await page.waitForTimeout(1000);
+    await expect(card(page)).toHaveCount(0);
+
+    // A newer version was seen here before (the server was rolled back): no card, and the value is not lowered.
+    await setSeen(page, '999.0.0');
+    await page.reload();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await page.waitForTimeout(1000);
+    await expect(card(page)).toHaveCount(0);
+    await page.getByTestId('settings-btn').click();
+    await page.getByTestId('settings-whats-new').click();
+    await expect(page.getByTestId('whats-new-older-server')).toHaveText(`This server runs reqSpace ${running}, an older version than the 999.0.0 you saw here before. Changes after ${running} are not listed, and their features are not available here.`);
+    expect(await seen(page)).toBe('999.0.0');
+  });
+
+  test("[WHATS-NEW] See what's new opens the list with New badges and stores the version; Settings > About opens it again without badges", async ({ page }) => {
+    await registerUser(page, 'whatsnewlist');
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await expect.poll(() => seen(page)).toBe(running);
+    await setSeen(page, '1.0.0');
+    await page.reload();
+    await page.getByTestId('whats-new-see').click();
+    const dialog = page.getByTestId('whats-new-dialog');
+    await expect(dialog).toContainText("What's new");
+    await expect(card(page)).toHaveCount(0);
+    expect(await seen(page)).toBe(running);
+    // The list is the bundled CHANGELOG.md: the versions with lines, newest first, none newer than the running one.
+    const log = readFileSync(path.resolve(__dirname, '../../../CHANGELOG.md'), 'utf-8');
+    const top = log.match(/^## (\d+\.\d+\.\d+)[^\n]*\n- (.+)$/m)!;
+    const heading = dialog.getByTestId(`whats-new-version-${top[1]}`);
+    await expect(heading).toContainText(top[1]);
+    await expect(heading.getByTestId('whats-new-badge')).toHaveText('New');
+    await expect(dialog.getByTestId('whats-new-list')).toContainText(top[2]);
+    await expect(dialog.locator('[data-testid^="whats-new-version-"]')).not.toHaveCount(0);
+    expect(await dialog.locator('[data-testid^="whats-new-version-"]').count()).toBeLessThanOrEqual(3);
+    await dialog.getByTestId('whats-new-close').click();
+    await expect(dialog).toHaveCount(0);
+
+    // Reachable any time: Settings > About. Nothing is new now, so no badges.
+    await page.getByTestId('settings-btn').click();
+    await expect(page.getByTestId('app-version')).toHaveText(running);
+    await expect(page.getByTestId('desktop-version')).toHaveCount(0);
+    await expect(page.getByTestId('settings-whats-new')).toHaveText("What's new");
+    await page.getByTestId('settings-whats-new').click();
+    await expect(dialog.getByTestId(`whats-new-version-${top[1]}`)).toBeVisible();
+    await expect(dialog.getByTestId('whats-new-badge')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test("[WHATS-NEW] on a phone the More actions menu has What's new, and it counts as seen", async ({ page }) => {
+    await registerUser(page, 'whatsnewphone');
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await expect.poll(() => seen(page)).toBe(running);
+    await setSeen(page, '1.0.0');
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.reload();
+    await expect(card(page)).toBeVisible();
+    await page.getByTestId('more-actions').click();
+    await expect(card(page)).toHaveCount(0); // a menu is open: the card waits
+    await expect(page.getByTestId('menu-whats-new')).toHaveText("What's new");
+    await page.getByTestId('menu-whats-new').click();
+    const dialog = page.getByTestId('whats-new-dialog');
+    await expect(dialog.getByTestId('whats-new-badge').first()).toHaveText('New');
+    await expect(dialog.getByTestId('whats-new-close')).toBeInViewport();
+    expect(await seen(page)).toBe(running);
+    await dialog.getByTestId('whats-new-close').click();
+    await expect(card(page)).toHaveCount(0);
+  });
+
+  test("[WHATS-NEW] the sign-in page and a share link never show the card or store a version", async ({ page, browser }) => {
+    await registerUser(page, 'whatsnewshare');
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    const ws = (await (await page.request.get('/api/workspaces')).json());
+    const list = Array.isArray(ws) ? ws : ws.workspaces;
+    const wsId = (list.find((w: any) => w.isPersonal) ?? list[0])._id ?? (list.find((w: any) => w.isPersonal) ?? list[0]).id;
+    const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'ForShare' } })).json();
+    const link = await (await page.request.post(`/api/share/collection/${col._id ?? col.id}`, { data: { expiresInDays: 7, accessCode: { enabled: false } } })).json();
+    await setSeen(page, '1.0.0');
+    // The signed-in owner on the share page: no card there.
+    await page.goto(`/share/${link.shortId}`);
+    await expect(page.getByTestId('shared-collection-name')).toHaveText('ForShare');
+    await page.waitForTimeout(1000);
+    await expect(card(page)).toHaveCount(0);
+    expect(await seen(page)).toBe('1.0.0');
+    // Signed out: the sign-in page stores nothing.
+    const ctx = await browser.newContext();
+    const anon = await ctx.newPage();
+    try {
+      await anon.goto('/login');
+      await expect(anon.locator('input[type="password"]').first()).toBeVisible();
+      expect(await seenKey(anon)).toBeNull();
+      await expect(card(anon)).toHaveCount(0);
+    } finally { await ctx.close(); }
+  });
+});

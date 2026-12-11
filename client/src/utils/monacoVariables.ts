@@ -5,7 +5,7 @@ const registered = new Set<string>();
 const LANGS = ['json', 'plaintext', 'text', 'html', 'xml', 'javascript', 'graphql'];
 
 /**
- * Adds `{{` variable completion (environment + dynamic names) and a right-click "Insert variable" action to a Monaco editor.
+ * Adds `{{` variable completion (environment + dynamic names) and a right-click "Insert variable…" action to a Monaco editor.
  * `monaco` is passed in (typed loosely) so Monaco stays out of the entry bundle.
  */
 export function setupVariableCompletion(editor: any, monaco: any) {
@@ -36,12 +36,31 @@ export function setupVariableCompletion(editor: any, monaco: any) {
   }
   editor.addAction({
     id: 'reqspace.addEnv',
-    label: 'Insert variable',
-    contextMenuGroupId: '9_cutcopypaste',
-    contextMenuOrder: 0,
+    label: 'Insert variable…',
+    contextMenuGroupId: 'navigation',
+    contextMenuOrder: 2,
+    precondition: '!editorReadonly',
     run: (ed: any) => {
+      const m0 = ed.getModel();
+      const sel = ed.getSelection();
+      const before = m0?.getValue() ?? '';
+      const from = m0 && sel ? m0.getOffsetAt(sel.getStartPosition()) : 0;
+      const picked = m0 && sel ? m0.getOffsetAt(sel.getEndPosition()) - from : 0;
       ed.trigger('keyboard', 'type', { text: '{{' });
+      const typed = ed.getModel()?.getValue() ?? '';
       ed.trigger('addEnv', 'editor.action.triggerSuggest', {});
+      // The list closed with nothing picked and nothing typed: the "{{" it was opened with goes away again.
+      const suggest = ed.getContribution?.('editor.contrib.suggestController')?.model;
+      const sub = suggest?.onDidCancel?.((e: any) => {
+        if (e?.retrigger) return;
+        sub.dispose();
+        setTimeout(() => {
+          const m = ed.getModel();
+          if (!m || m.isDisposed?.() || m.getValue() !== typed) return;
+          const a = m.getPositionAt(from), b = m.getPositionAt(from + typed.length - before.length + picked);
+          ed.executeEdits('reqspace.addEnv', [{ range: { startLineNumber: a.lineNumber, startColumn: a.column, endLineNumber: b.lineNumber, endColumn: b.column }, text: before.slice(from, from + picked) }]);
+        }, 0);
+      });
     },
   });
 }

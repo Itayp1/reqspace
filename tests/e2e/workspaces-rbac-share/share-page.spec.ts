@@ -885,7 +885,7 @@ test('[FILE-VARS] the share page shows file variables and file fields as Not sha
   ] } })).json();
   const col = await (await u.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'WithFiles' } })).json();
   const colId = col.id ?? col._id;
-  expect((await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'Up', method: 'POST', url: 'https://public.example.com/up', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true, var: 'contract' }] } } })).ok()).toBeTruthy();
+  expect((await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'Up', method: 'POST', url: 'https://public.example.com/up', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true, var: 'contract' }, { key: 'att', value: 'salary-2026-private.pdf', type: 'file', enabled: true }] } } })).ok()).toBeTruthy();
   const link = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false }, variables: { mode: 'environment', environmentId: env._id ?? env.id, items: [{ key: 'contract' }] } } })).json();
 
   const ctx = await browser.newContext();
@@ -900,7 +900,12 @@ test('[FILE-VARS] the share page shows file variables and file fields as Not sha
     await expect(page.getByTestId('share-var-input-contract')).toHaveCount(0);
     await page.getByTestId('shared-request-edit-toggle').click();
     await page.getByRole('tab', { name: /^Body/ }).click();
-    await expect(page.getByTestId('not-shared')).toHaveText('· Not shared');
+    // A field sent from a variable keeps the variable's name; a field with its own file reads "File · Not shared".
+    await expect(page.getByTestId('not-shared')).toHaveText(['· Not shared', '· Not shared']);
     await expect(page.getByTestId('shared-request-row')).toContainText('{{contract}}');
+    const own = page.getByTestId('not-shared').nth(1).locator('xpath=..');
+    await expect(own).toContainText('File');
+    await expect(own).toContainText('· Not shared');
+    await expect(page.locator('body')).not.toContainText('salary-2026-private.pdf');
   } finally { await ctx.close(); }
 });

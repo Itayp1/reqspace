@@ -3,7 +3,8 @@ import { DialogPanel } from '../ui/Dialog';
 import { Tabs } from '../ui/Tabs';
 import { useEscape } from '../../hooks/useEscape';
 import { ModalOverlay } from './ModalOverlay';
-import { X, Trash2, Plus } from 'lucide-react';
+import { X, Trash2, Plus, Sparkles } from 'lucide-react';
+import { useDesktopVersion, openWhatsNew } from './WhatsNew';
 import { FilePicker } from './FilePicker';
 import { MySharedLinksTab } from '../workspace/MySharedLinksTab';
 import { useSettingsStore, isValidProxyUrl, getMaxOpenTabs, DEFAULT_MAX_OPEN_TABS } from '../../store/settingsStore';
@@ -210,6 +211,7 @@ function ClientCertificatesManager() {
 }
 
 export default function GlobalSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'shared' }) {
+  const desktopVer = useDesktopVersion();
   const [askFile, setAskFile] = useState(askSave);
   // While a new access token value is on screen it can't be closed away: it is shown only once.
   const [tokenShown, setTokenShown] = useState(false);
@@ -512,6 +514,16 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <span className="font-medium">reqSpace version</span>
               <span data-testid="app-version" className="font-mono text-text-muted">{__APP_VERSION__}</span>
             </div>
+            {desktopVer && (
+              <div className="mt-2 bg-surface p-4 rounded border border-border flex items-center justify-between text-sm">
+                <span className="font-medium">Desktop app</span>
+                <span data-testid="desktop-version" className="font-mono text-text-muted">{desktopVer}</span>
+              </div>
+            )}
+            <button type="button" data-testid="settings-whats-new" disabled={tokenShown} onClick={() => { onClose(); openWhatsNew(); }}
+              className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded border border-border bg-surface text-text hover:bg-hover pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50">
+              <Sparkles className="w-4 h-4" aria-hidden="true" /> What's new
+            </button>
           </div>
 
         </div>

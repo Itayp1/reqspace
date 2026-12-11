@@ -32,8 +32,7 @@ import { fileProblem, tempGoneText } from '../../utils/fileBody';
 import { notSent } from '../../utils/notSent';
 import { usedVariableNames } from '../../utils/missingVariables';
 import { useFileStore } from '../../store/fileStore';
-import { keepTemp } from './FileDialog';
-import { formatFileSize } from './FileField';
+import { openSaveTemps } from './SaveTempsDialog';
 import { bodyWithoutFiles } from '../../utils/historySnapshot';
 import { waitForUploads } from '../../store/fileStore';
 import { buildUrlWithParams, parseUrlParams } from '../../utils/urlParams';
@@ -542,7 +541,7 @@ export function UrlBar() {
   const closeAfterDialog = useRef<string | null>(null);
 
   /** Resolves true only when the server has the changes. */
-  const handleSaveClick = async (isAutoSave = false, keepTemps = false): Promise<boolean> => {
+  const handleSaveClick = async (isAutoSave = false, keepTemps = false, savedNote?: string): Promise<boolean> => {
     if (!activeRequest) return false;
     const canSave = !activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || useAuthStore.getState().user?.isSuperAdmin;
     if (!canSave) {
@@ -550,28 +549,10 @@ export function UrlBar() {
       return false;
     }
 
-    // A temporary file of this window is not saved with the request: say what will be lost, offer to keep it.
+    // Temporary files of this window are not saved with the request: one dialog says what will be lost and offers to keep them.
     const tempFiles = useFileStore.getState().temp;
     const usedTemps = isAutoSave || keepTemps ? [] : [...usedVariableNames(activeRequest)].filter((n) => tempFiles[n]);
-    if (usedTemps.length) {
-      const first = tempFiles[usedTemps[0]];
-      const canKeep = first.size <= useFileStore.getState().limits.maxVariableBytes;
-      const closeIt = () => setConfirmConfig((c) => ({ ...c, isOpen: false }));
-      const saveAnyway = () => { closeIt(); void handleSaveClick(false, true); };
-      return new Promise<boolean>((resolve) => setConfirmConfig({
-        isOpen: true,
-        testId: 'save-temp-dialog',
-        tone: 'primary',
-        title: `Save "${activeRequest.name || 'Untitled request'}"?`,
-        message: `It uses ${usedTemps.map((n) => `{{${n}}} (${tempFiles[n].name}, ${formatFileSize(tempFiles[n].size)})`).join(', ')}, a temporary file of this window. The request keeps the name only: after you close or reload this window the file is gone, and sending shows it as not set.`,
-        details: canKeep ? undefined : <p data-testid="save-temp-too-big" className="mt-2 text-sm text-text-muted">It is over 6 MB, so it cannot be a variable. Choose the file again each time you open the request.</p>,
-        confirmLabel: canKeep ? 'Keep it as a variable…' : 'Save the request without the file',
-        extraAction: canKeep ? { label: 'Save the request without the file', onClick: () => { saveAnyway(); resolve(false); } } : undefined,
-        // Keep: the dialog saves the variable and renames it in the open tabs; the request is saved after that (once the rename has rendered).
-        onConfirm: () => { if (canKeep) { closeIt(); keepTemp(usedTemps[0], () => setTimeout(() => window.dispatchEvent(new Event('reqspace:save-request')), 50)); } else saveAnyway(); resolve(false); },
-        onCancel: () => { closeIt(); resolve(false); },
-      }));
-    }
+    if (usedTemps.length) { openSaveTemps(activeRequest.name || 'Untitled request', usedTemps); return false; }
 
     if (activeRequest.collectionId && activeRequest._id) {
       const savingTabId = activeRequest.tabId;
@@ -658,7 +639,7 @@ export function UrlBar() {
           return false;
         }
         confirmSaved(res.data);
-        if (!isAutoSave) useToastStore.getState().addToast('success', 'Request saved');
+        if (!isAutoSave) useToastStore.getState().addToast('success', savedNote ?? 'Request saved', undefined, savedNote ? 'Saved' : undefined);
         return true;
       } catch (err) {
         if (!isAutoSave) reportSaveFailure(err, savingTabId);
@@ -669,10 +650,12 @@ export function UrlBar() {
         else savesInFlight.delete(inFlight);
       }
     } else if (!isAutoSave) {
+      if (savedNote) useToastStore.getState().addToast('info', savedNote); // not saved yet: the Save dialog comes next
       setIsSaveModalOpen(true);
     }
     return false;
   };
+
 
   useSaveAndClose(activeRequest?.tabId, () => {
     if (!activeRequest?._id || !activeRequest.collectionId) closeAfterDialog.current = activeRequest?.tabId ?? null;
@@ -703,8 +686,8 @@ export function UrlBar() {
         void runValidation('shortcut');
       }
     };
-    // "Save the request" in a toast, and the save that follows "Keep it as a variable".
-    const onSaveEvent = () => { void handleSaveClick(false); };
+    // "Save the request" in a toast, and the save that follows the temporary files dialog (which has answered already).
+    const onSaveEvent = (e: Event) => { const d = (e as CustomEvent).detail; void handleSaveClick(false, !!d?.tempsAnswered, d?.note); };
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     window.addEventListener('reqspace:save-request', onSaveEvent);
     return () => { window.removeEventListener('keydown', handleKeyDown, { capture: true }); window.removeEventListener('reqspace:save-request', onSaveEvent); };

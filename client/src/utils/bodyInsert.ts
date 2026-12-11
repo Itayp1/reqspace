@@ -6,6 +6,8 @@ import { useRequestStore } from '../store/requestStore';
 
 let editor: any = null;
 export const setBodyEditor = (ed: any) => { editor = ed; };
+/** The raw body editor, while it is open. */
+export const bodyEditor = (): any => (model() ? editor : null);
 const model = () => { const m = editor?.getModel?.(); return m && !m.isDisposed?.() ? m : null; };
 
 export interface TextRange { start: number; end: number }

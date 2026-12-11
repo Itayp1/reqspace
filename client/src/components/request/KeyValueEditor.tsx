@@ -189,10 +189,10 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
                   </div>
                   <div className={`${cell} flex min-w-0 ${item.type === 'file' ? '@max-[480px]:col-start-2 @max-[480px]:col-span-3 @max-[480px]:row-start-2 @max-[480px]:border-t' : ''}`}>
                     {item.type === 'file' && !allowFiles ? (
-                      // A share link: the row is listed, the file never travels.
+                      // A share link: the row is listed; the file and its name never travel.
                       <div className="w-full min-w-0 flex items-center gap-1.5 p-2 text-xs">
-                        {item.var ? <span className="shrink-0 rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-primary-strong dark:text-primary">{`{{${item.var}}}`}</span> : <span className="truncate">{item.value}</span>}
-                        {typeof item.size === 'number' && <span className="shrink-0 text-text-muted">{formatFileSize(item.size)}</span>}
+                        {item.var ? <span className="shrink-0 rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-primary-strong dark:text-primary">{`{{${item.var}}}`}</span> : <span className="shrink-0">File</span>}
+                        {typeof item.size === 'number' && <span className="shrink-0 text-text-muted">{`· ${formatFileSize(item.size)}`}</span>}
                         <span data-testid="not-shared" title="Files are not included in share links." className="shrink-0 text-text-muted">· Not shared</span>
                       </div>
                     ) : item.type === 'file' ? (

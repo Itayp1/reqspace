@@ -1,6 +1,7 @@
 ﻿import { useEffect, useState, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal } from 'lucide-react';
+import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal, Sparkles } from 'lucide-react';
+import { openWhatsNew } from '../common/WhatsNew';
 import { Listbox } from '../ui/Listbox';
 import { matchesShortcut, formatShortcut, parseShortcut, isMacPlatform, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { useEnvironmentStore, type Environment, type EnvironmentVariable } from '../../store/environmentStore';
@@ -396,6 +397,8 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
           <div className="relative sm:hidden" ref={moreRef}>
             <button
               className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center min-w-8 min-h-8 justify-center"
+              data-testid="more-actions"
+              title="More actions"
               aria-label="More actions"
               aria-haspopup="menu"
               aria-expanded={isMoreOpen}
@@ -417,6 +420,10 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
                     <Download className="w-4 h-4" aria-hidden="true" /> Get app
                   </button>
                 )}
+                <hr className="my-1 border-border" />
+                <button role="menuitem" data-testid="menu-whats-new" className="w-full text-left px-3 min-h-10 hover:bg-hover flex items-center gap-2" onClick={() => { setIsMoreOpen(false); openWhatsNew(); }}>
+                  <Sparkles className="w-4 h-4" aria-hidden="true" /> What's new
+                </button>
               </div>
             )}
           </div>

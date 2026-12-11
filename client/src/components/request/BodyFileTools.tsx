@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { File as FileIcon, Info, Upload } from 'lucide-react';
+import { File as FileIcon, Globe, Info, Upload } from 'lucide-react';
 import type { RequestBody } from '../../store/requestStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useFileStore } from '../../store/fileStore';
 import { useToastStore } from '../../store/toastStore';
 import { fileVariables } from '../../utils/variables';
 import type { FileValue } from '../../utils/varScopes';
-import { base64Size, isTextType, limitLabel, scopeFiles, sizeLabel } from '../../utils/saveVariable';
-import { insertInBody, lineOf, undoBody, type TextRange } from '../../utils/bodyInsert';
+import { base64Size, isTextType, limitLabel, patchScopeVariable, refusal, scopeFiles, scopeVariables, sizeLabel } from '../../utils/saveVariable';
+import { bodyEditor, insertInBody, lineOf, undoBody, type TextRange } from '../../utils/bodyInsert';
+import { openGlobalsToAdd } from '../../utils/useInRequest';
 import { sha256Hex } from '../../utils/sha256';
 import { customConfirm } from '../../utils/dialog';
 import { fileFromBase64 } from '../environment/FileVariableRow';
@@ -19,30 +20,58 @@ import { TEMP_SCOPE } from './FileField';
 const B64_RUN = /[A-Za-z0-9+/]{120,}={0,2}/g;
 export const base64Runs = (raw: string): (TextRange & { text: string })[] => [...raw.matchAll(B64_RUN)].map((m) => ({ start: m.index!, end: m.index! + m[0].length, text: m[0] }));
 
-/** The "Insert file" list of the raw body editor: where it opens, and the base64 run it replaces (if any). */
-const useInsertFile = create<{ at: { x: number; y: number; range?: TextRange; line?: number } | null }>(() => ({ at: null }));
+/** What a file put at `off` takes the place of: the written-out base64 run, or the `{{token}}`, the caret is in. */
+export function fileSpot(raw: string, off: number): (TextRange & { tok?: string }) | undefined {
+  const run = base64Runs(raw).find((r) => off >= r.start && off <= r.end);
+  if (run) return { start: run.start, end: run.end };
+  const t = [...raw.matchAll(/\{\{[^{}]*\}\}/g)].find((x) => off > x.index! && off < x.index! + x[0].length);
+  return t && { start: t.index!, end: t.index! + t[0].length, tok: t[0] };
+}
+
+/** The "Insert file" list of the raw body editor: where it opens, and the base64 run or token it replaces (if any). */
+const useInsertFile = create<{ at: { x: number; y: number; range?: TextRange; line?: number; tok?: string } | null }>(() => ({ at: null }));
 
 const undo = { label: 'Undo', run: undoBody };
 const toast = (message: string) => useToastStore.getState().addToast('success', message, undo);
 
-/** Right-click entries of the raw body editor: `Insert file…`, or `Put a file here…` on a written-out base64 run. */
+/** Opens the list at the caret (or under `anchor`). `replace`: a run / token under the caret is selected and replaced whole. */
+function openList(ed: any, replace: boolean, anchor?: HTMLElement) {
+  const m = ed.getModel(), pos = ed.getPosition();
+  if (!m || !pos) return;
+  const spot = replace ? fileSpot(m.getValue(), m.getOffsetAt(pos)) : undefined;
+  if (spot) { // show what will be replaced
+    const a = m.getPositionAt(spot.start), b = m.getPositionAt(spot.end);
+    ed.setSelection({ startLineNumber: a.lineNumber, startColumn: a.column, endLineNumber: b.lineNumber, endColumn: b.column });
+  }
+  const at = ed.getScrolledVisiblePosition(pos);
+  const box = (anchor ?? ed.getDomNode()).getBoundingClientRect();
+  useInsertFile.setState({ at: {
+    x: anchor ? box.left : box.left + (at?.left ?? 0), y: anchor ? box.bottom + 4 : box.top + (at?.top ?? 0) + (at?.height ?? 18),
+    range: spot && { start: spot.start, end: spot.end }, line: spot ? pos.lineNumber : undefined, tok: spot?.tok,
+  } });
+}
+/** The `Insert file…` button of the body toolbar: the same list, at the caret (a caret in a run / token replaces it). */
+export function openInsertFile(anchor: HTMLElement) {
+  const ed = bodyEditor();
+  if (ed) return openList(ed, true, anchor);
+  const box = anchor.getBoundingClientRect();
+  useInsertFile.setState({ at: { x: box.left, y: box.bottom + 4 } });
+}
+
+const MENU_IDS: Record<string, string> = { 'Insert file…': 'ctx-insert-file', 'Put a file here…': 'ctx-insert-file', 'Insert variable…': 'ctx-insert-variable' };
+
+/** Right-click entries of the raw body editor, first in the menu: `Insert file…`, or `Put a file here…` on a written-out base64 run or inside a `{{token}}`. */
 export function registerInsertFile(ed: any) {
-  const onRun = ed.createContextKey('reqspaceOnBase64Run', false);
-  const runAtCursor = () => {
-    const m = ed.getModel();
-    const off = m ? m.getOffsetAt(ed.getPosition()) : -1;
-    return m ? base64Runs(m.getValue()).find((r) => off >= r.start && off <= r.end) : undefined;
-  };
-  ed.onDidChangeCursorPosition(() => onRun.set(!!runAtCursor()));
-  const open = (replace: boolean) => {
-    const pos = ed.getPosition();
-    const at = ed.getScrolledVisiblePosition(pos);
-    const box = ed.getDomNode().getBoundingClientRect();
-    const run = replace ? runAtCursor() : undefined;
-    useInsertFile.setState({ at: { x: box.left + (at?.left ?? 0), y: box.top + (at?.top ?? 0) + (at?.height ?? 18), range: run && { start: run.start, end: run.end }, line: run ? pos.lineNumber : undefined } });
-  };
-  ed.addAction({ id: 'reqspace.insertFile', label: 'Insert file…', contextMenuGroupId: '9_cutcopypaste', contextMenuOrder: 0.1, precondition: '!reqspaceOnBase64Run && !editorReadonly', run: () => open(false) });
-  ed.addAction({ id: 'reqspace.putFileHere', label: 'Put a file here…', contextMenuGroupId: '9_cutcopypaste', contextMenuOrder: 0.1, precondition: 'reqspaceOnBase64Run && !editorReadonly', run: () => open(true) });
+  const onSpot = ed.createContextKey('reqspaceOnFileSpot', false);
+  ed.__reqspaceCanEditFiles = ed.createContextKey('reqspaceCanEditFiles', true); // a viewer gets neither entry
+  ed.onDidChangeCursorPosition(() => { const m = ed.getModel(); onSpot.set(!!m && !!fileSpot(m.getValue(), m.getOffsetAt(ed.getPosition()))); });
+  ed.addAction({ id: 'reqspace.insertFile', label: 'Insert file…', contextMenuGroupId: 'navigation', contextMenuOrder: 1, precondition: '!reqspaceOnFileSpot && reqspaceCanEditFiles && !editorReadonly', run: () => openList(ed, false) });
+  ed.addAction({ id: 'reqspace.putFileHere', label: 'Put a file here…', contextMenuGroupId: 'navigation', contextMenuOrder: 1, precondition: 'reqspaceOnFileSpot && reqspaceCanEditFiles && !editorReadonly', run: () => openList(ed, true) });
+  // Monaco draws its own menu (inside a shadow root): our entries get their test ids once it is up.
+  ed.onContextMenu(() => setTimeout(() => {
+    const roots = [document, ...[...document.querySelectorAll('.shadow-root-host')].map((h) => h.shadowRoot)];
+    for (const root of roots) root?.querySelectorAll('.monaco-menu .action-label').forEach((el) => { const id = MENU_IDS[el.textContent || '']; if (id) el.setAttribute('data-testid', id); });
+  }, 30));
 }
 
 const tooBig = (name: string, size: number, max: number) =>
@@ -62,7 +91,9 @@ export function BodyFileTools({ body, canEdit }: { body: RequestBody; canEdit: b
   const env = environments.find((e) => e._id === active);
   const scopeOf = (name: string, f: FileValue) => (f.temp ? TEMP_SCOPE : env?.variables?.some((v) => v.key === name && v.type === 'file') ? env.name : 'Global');
   const close = () => useInsertFile.setState({ at: null });
+  const back = () => { close(); bodyEditor()?.focus(); };
   useEffect(() => () => close(), []);
+  useEffect(() => { bodyEditor()?.__reqspaceCanEditFiles?.set(canEdit); });
 
   // The written-out files (the first few), and which saved variable holds the same bytes. Looked at after typing stops.
   const [runs, setRuns] = useState<(TextRange & { text: string; line: number; size: number; same?: { key: string; scope: string } })[]>([]);
@@ -86,7 +117,7 @@ export function BodyFileTools({ body, canEdit }: { body: RequestBody; canEdit: b
   const put = (key: string) => {
     const where = at; close();
     insertInBody(`{{${key}}}`, where?.range);
-    toast(where?.range ? `Replaced the base64 on line ${where.line} with {{${key}}}` : `Inserted {{${key}}}`);
+    toast(where?.tok ? `Replaced ${where.tok} with {{${key}}}` : where?.range ? `Replaced the base64 on line ${where.line} with {{${key}}}` : `Inserted {{${key}}}`);
   };
   const fromComputer = async (file: File) => {
     const where = at; close();
@@ -97,7 +128,7 @@ export function BodyFileTools({ body, canEdit }: { body: RequestBody; canEdit: b
     if (hit) { insertInBody(`{{${hit.key}}}`, where?.range); toast(`Used {{${hit.key}}}: this file is already saved in ${hit.scope}`); return; }
     const held = Object.entries(temp).find(([, t]) => t.name === file.name && t.size === file.size && (t.file as File).lastModified === file.lastModified);
     if (held) { insertInBody(`{{${held[0]}}}`, where?.range); toast(`Used {{${held[0]}}}: this file is already in this window`); return; }
-    openFileDialog(file, file.name, { how: 'temp', anotherName: true, range: where?.range, title: where?.range ? `Put ${file.name} on line ${where.line}` : `Insert ${file.name}`, intro: 'The body gets {{name}}. The file is filled in when you send.' });
+    openFileDialog(file, file.name, { how: 'temp', anotherName: true, range: where?.range, title: where?.tok ? `Put ${file.name} instead of ${where.tok}` : where?.range ? `Put ${file.name} on line ${where.line}` : `Insert ${file.name}`, intro: 'The body gets {{name}}. The file is filled in when you send.' });
   };
   const keep = (r: (typeof runs)[number]) => {
     const file = fileFromBase64(r.text, `line-${r.line}.bin`);
@@ -107,7 +138,26 @@ export function BodyFileTools({ body, canEdit }: { body: RequestBody; canEdit: b
   };
   const useSame = (r: (typeof runs)[number]) => { insertInBody(`{{${r.same!.key}}}`, { start: r.start, end: r.end }); toast(`Line ${r.line} now uses {{${r.same!.key}}}`); };
 
-  const notText = body.mode === 'raw' ? [...files].filter(([name, f]) => f.mode === 'asis' && !isTextType(f.contentType) && raw.includes(`{{${name}}}`)) : [];
+  const inRaw = body.mode === 'raw' ? [...files].filter(([name, f]) => f.mode === 'asis' && raw.includes(`{{${name}}}`)) : [];
+  const notText = inRaw.filter(([, f]) => !isTextType(f.contentType));
+  // A text file put in "as is" between quotes of a JSON body: its own quotes and line breaks end up inside the string.
+  const inJson = (body.rawLanguage || 'json') === 'json' ? inRaw.filter(([name, f]) => isTextType(f.contentType) && raw.includes(`"{{${name}}}"`)) : [];
+  /** `Switch {{name}} to base64`: saves the variable at once (it changes every request that uses it), with Undo. */
+  const switchMode = async (name: string, f: FileValue, mode: 'base64' | 'asis') => {
+    const scopeId = f.temp ? 'temp' : env?.variables?.some((v) => v.key === name && v.type === 'file') ? env._id : 'global';
+    try {
+      if (f.temp) useFileStore.setState((s) => (s.temp[name] ? { temp: { ...s.temp, [name]: { ...s.temp[name], mode } } } : s));
+      else {
+        const row = scopeVariables(scopeId).find((v) => v.key === name && v.type === 'file');
+        if (!row?.file) return;
+        await patchScopeVariable(scopeId, name, { set: { key: name, enabled: row.enabled, file: { ...row.file, mode } } });
+      }
+    } catch (e) { useToastStore.getState().addToast('error', refusal(e, f.size)); return; }
+    if (mode === 'base64') useToastStore.getState().addToast('success', `Changed in ${scopeOf(name, f)}, for every request that uses it.`, { label: 'Undo', run: () => void switchMode(name, f, 'asis') }, `{{${name}}} now gives base64`);
+  };
+  const toB64 = (name: string, f: FileValue) => canEdit && (
+    <button type="button" data-testid={`asis-to-b64-${name}`} className="ml-1 underline font-medium rounded pointer-coarse:min-h-11" onClick={() => void switchMode(name, f, 'base64')}>{`Switch {{${name}}} to base64`}</button>
+  );
   const all = [...files].filter(([, f]) => f.temp || f.sha256);
   const vars = all.filter(([, f]) => !f.temp), temps = all.filter(([, f]) => f.temp);
   const others = active ? [] : environments.filter((e) => e.variables?.some((v) => v.type === 'file' && v.file?.sha256));
@@ -140,23 +190,35 @@ export function BodyFileTools({ body, canEdit }: { body: RequestBody; canEdit: b
         </div>
       )))}
       {notText.map(([name, f]) => (
-        <p key={name} data-testid="body-asis-not-text" role="status" className="text-xs px-3 py-1.5 rounded border border-warning bg-warning-subtle text-warning">
-          {`{{${name}}} is set to "as is", but it is not a text file (${f.contentType}). Send stops until you switch it to base64.`}
+        <p key={name} data-testid="asis-warning" role="status" className="text-xs px-3 py-1.5 rounded border border-warning bg-warning-subtle text-warning">
+          {`{{${name}}} is set to "as is", but it is not a text file (${f.contentType}). Send stops until you switch it to base64.`}{toB64(name, f)}
+        </p>
+      ))}
+      {inJson.map(([name, f]) => (
+        <p key={name} data-testid="asis-in-json-warning" role="status" className="text-xs px-3 py-1.5 rounded border border-warning bg-warning-subtle text-warning">
+          {`{{${name}}} goes in as is, inside quotes in a JSON body. Quotes or line breaks in ${f.name} will break the JSON.`}{toB64(name, f)}
         </p>
       ))}
       <input ref={input} type="file" data-testid="body-insert-file-input" aria-label="File to insert in the body" tabIndex={-1} className="sr-only"
         onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void fromComputer(f); }} />
       {at && (
         <>
-          <div className="fixed inset-0 z-[9998]" onMouseDown={close} />
+          <div className="fixed inset-0 z-[9998]" onMouseDown={close} onContextMenu={(e) => { e.preventDefault(); close(); }} />
           <div role="menu" data-testid="insert-file-menu" style={{ left: Math.max(8, Math.min(at.x, window.innerWidth - 336)), top: Math.max(8, Math.min(at.y, window.innerHeight - 300)) }}
             className="fixed z-[9999] w-80 max-w-[90vw] max-h-72 overflow-y-auto rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm text-text"
-            onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
-            <div className="px-3 pt-1.5 pb-1 text-xs font-semibold text-text-muted">{at.range ? 'Put a file here, instead of the base64' : 'Insert file'}</div>
+            onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); back(); } }}>
+            <div className="px-3 pt-1.5 pb-1 text-xs font-semibold text-text-muted">{at.tok ? `Put a file here, instead of ${at.tok}` : at.range ? 'Put a file here, instead of the base64' : 'Insert file'}</div>
             <button type="button" role="menuitem" autoFocus data-testid="insert-file-computer" className={item} onClick={() => input.current?.click()}><Upload size={14} aria-hidden="true" /> From computer…</button>
             <hr className="my-1 border-border" />
             <div className="px-3 pt-1.5 pb-0.5 text-2xs font-semibold uppercase tracking-wider text-text-muted">File variables</div>
-            {vars.length ? vars.map(option) : <div data-testid="insert-no-vars" className="px-3 py-1.5 text-xs text-text-muted">No file variables yet. Choose From computer… to add one.</div>}
+            {vars.length ? vars.map(option) : temps.length || others.length ? <div data-testid="insert-no-vars" className="px-3 py-1.5 text-xs text-text-muted">No file variables yet. Choose From computer… to add one.</div> : (
+              <div data-testid="insert-no-vars" className="flex flex-col items-start gap-1 px-3 py-1.5 text-xs text-text-muted">
+                <b className="text-text">No file variables yet</b>
+                <span>A file variable keeps a file once, so every request can use it by name.</span>
+                <span>To add one, choose From computer… above, then "As a variable". Or add it in Globals.</span>
+                <button type="button" data-testid="insert-open-globals" className={`${small} mt-1 inline-flex items-center gap-1.5`} onClick={() => { close(); openGlobalsToAdd(); }}><Globe size={14} aria-hidden="true" /> Open Globals</button>
+              </div>
+            )}
             {others.length > 0 && <div className="px-3 py-1.5 text-xs text-text-muted">{`More in environments: ${others.map((e) => e.name).join(', ')}. Choose an environment at the top to use them.`}</div>}
             {temps.length > 0 && <><hr className="my-1 border-border" /><div className="px-3 pt-1.5 pb-0.5 text-2xs font-semibold uppercase tracking-wider text-text-muted">{TEMP_SCOPE}</div>{temps.map(option)}</>}
           </div>

@@ -11,6 +11,8 @@ RUN apk add --no-cache python3 make g++ zip && corepack enable
 COPY client/package.json client/pnpm-lock.yaml client/.npmrc ./client/
 RUN cd client && pnpm install --frozen-lockfile
 COPY client ./client
+# What's new: the client build bundles the changelog
+COPY CHANGELOG.md ./CHANGELOG.md
 ARG APP_VERSION=dev
 RUN cd client && APP_VERSION=$APP_VERSION pnpm run build
 # The command-line runner (`reqspace run`): it shares the server's collection parser and the desktop app's HTTP sender.

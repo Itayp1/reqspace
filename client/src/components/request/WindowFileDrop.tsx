@@ -3,12 +3,14 @@ import { useAuthStore } from '../../store/authStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useToastStore } from '../../store/toastStore';
 import { openFileDialog } from './FileDialog';
+import { IMPORT_DROP_MAX, importableName, isImportFile } from '../../utils/importable';
 
 const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
 
 /**
  * A file dropped on the app window, outside a drop zone: the file dialog asks how to keep it and puts it where it
  * fits in the open request. A drop zone (a file field, an import box) has already taken the event by then.
+ * A .json / .yaml file whose content Import takes (a collection, an environment, OpenAPI) opens Import instead.
  */
 export function WindowFileDrop() {
   const [over, setOver] = useState(false);
@@ -22,13 +24,22 @@ export function WindowFileDrop() {
       setOver(true);
     };
     const onLeave = (e: DragEvent) => { if (!e.relatedTarget) setOver(false); };
-    const onDrop = (e: DragEvent) => {
+    const onDrop = async (e: DragEvent) => {
       setOver(false);
-      if (!mine(e) || e.defaultPrevented) return;
-      const file = e.dataTransfer!.files[0];
-      // A .json / .yaml file dropped on the window opens Import (Sidebar), as before.
-      if (!file || /\.(json|ya?ml)$/i.test(file.name)) return;
+      if (!hasFiles(e) || !useAuthStore.getState().user || e.defaultPrevented || (e.target as HTMLElement | null)?.tagName === 'INPUT') return;
+      const files = Array.from(e.dataTransfer!.files);
+      const modal = !!document.querySelector('[data-modal-overlay]');
+      // A .json / .yaml file may be for Import: its content decides (read once, and only up to a sane size).
+      const maybe = files.filter((f) => importableName(f.name) && f.size <= IMPORT_DROP_MAX);
+      if (!files.length || (modal && !maybe.length)) return;
       e.preventDefault();
+      if (maybe.length) {
+        const good = (await Promise.all(maybe.map(async (f) => ((await isImportFile(f)) ? f : null)))).filter((f): f is File => !!f);
+        // The sidebar opens Import with them (it cancels the event), unless this user cannot import here.
+        if (good.length && !window.dispatchEvent(new CustomEvent('reqspace:import-files', { detail: good, cancelable: true }))) return;
+        if (modal) return;
+      }
+      const file = files[0];
       const { activeWorkspace, user } = useAuthStore.getState();
       if (activeWorkspace && !['editor', 'owner'].includes(activeWorkspace.myRole) && !user?.isSuperAdmin) {
         useToastStore.getState().addToast('error', 'Viewers cannot save files in this workspace.', undefined, 'Not saved');

@@ -115,11 +115,11 @@ function safeBody(body: any, fill: Fill = BLANK) {
   }
   if (body.rawLanguage) out.rawLanguage = body.rawLanguage;
   if (Array.isArray(body.urlencoded)) out.urlencoded = safeItems(body.urlencoded, SENSITIVE_QUERY_RE, fill);
-  // Attached file content never travels through a share link: a file row is listed (its key, file name, size, or the
-  // variable it is sent from) and shown as "Not shared"; the page never sends it.
+  // Attached files never travel through a share link, and neither do their names: a file row is listed (its key, its
+  // size, and the variable it is sent from) and shown as "File · Not shared"; the page never sends it.
   if (Array.isArray(body.formData)) {
     out.formData = body.formData.filter((i: any) => i && typeof i.key === 'string' && i.enabled !== false).flatMap((i: any) => (i.type === 'file'
-      ? [{ key: i.key, value: i.var ? '' : String(i.value ?? ''), enabled: true, type: 'file', ...(typeof i.var === 'string' ? { var: i.var } : {}), ...(typeof i.size === 'number' ? { size: i.size } : {}) }]
+      ? [{ key: i.key, enabled: true, type: 'file', ...(typeof i.var === 'string' ? { var: i.var } : {}), ...(typeof i.size === 'number' ? { size: i.size } : {}) }]
       : safeItems([i], SENSITIVE_QUERY_RE, fill)));
   }
   if (body.graphql && typeof body.graphql === 'object') out.graphql = { query: String(body.graphql.query ?? ''), variables: String(body.graphql.variables ?? '') };

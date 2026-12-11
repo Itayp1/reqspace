@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { parseChangelog } from './src/utils/changelog.ts';
 
 // The dev proxy logs a full stack for every websocket a closing page leaves half-open; it is not actionable.
 const logger = createLogger();
@@ -33,6 +34,11 @@ const APP_VERSION = process.env.APP_VERSION || (() => {
   try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).version; } catch { return 'dev'; }
 })();
 
+// What's new: CHANGELOG.md (repo root; the Docker build copies it in) parsed here, so the bundle carries the list and nothing is fetched.
+const CHANGELOG = (() => {
+  try { return parseChangelog(readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf-8')); } catch { return []; }
+})();
+
 // A git worktree links node_modules to the parent checkout. Vite follows the link, so assets a package loads by URL
 // (xmllint.wasm, fonts) get a path outside this folder and the dev server answers 403. Allow the real folder too;
 // in a normal install it is this folder's own node_modules, already inside the default.
@@ -43,7 +49,7 @@ export default defineConfig({
   // e2e runs pass their own cache dir (see playwright.config.ts); normal dev keeps node_modules/.vite.
   ...(process.env.VITE_CACHE_DIR ? { cacheDir: process.env.VITE_CACHE_DIR } : {}),
   customLogger: logger,
-  define: { __BUILD_ID__: JSON.stringify(BUILD_ID), __APP_VERSION__: JSON.stringify(APP_VERSION) },
+  define: { __BUILD_ID__: JSON.stringify(BUILD_ID), __APP_VERSION__: JSON.stringify(APP_VERSION), __CHANGELOG__: JSON.stringify(CHANGELOG) },
   plugins: [
     tailwindcss(),
     react(),
