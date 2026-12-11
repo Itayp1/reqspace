@@ -102,6 +102,50 @@ test.describe('URL, headers and body of a sent request', () => {
     await expect(url).toBeVisible();
   }
 
+  test('bulk edit from the editor: the section link, reset headers keeps Authorization, the open URL follows', async ({ page }) => {
+    await registerUser(page, 'bulklink');
+    const wsId = await personalWorkspaceId(page);
+    const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'LinkCol' } })).json();
+    const folder = await (await page.request.post(`/api/collections/${col._id}/folders`, { data: { name: 'LinkFolder' } })).json();
+    const created = await page.request.post(`/api/collections/${col._id}/requests`, { data: {
+      name: 'LinkReq', method: 'GET', url: `${base()}/bulk`, folderId: folder._id,
+      headers: [{ key: 'X-Saved', value: '1', enabled: true }], auth: { type: 'bearer', bearer: { token: 'tkn' } },
+    } });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    await page.reload();
+    await page.getByTestId('node-LinkCol').click();
+    await page.getByTestId('node-LinkFolder').click();
+    await page.getByTestId('node-LinkReq').click();
+    const dialog = page.getByTestId('find-replace-dialog');
+    const apply = async () => {
+      await dialog.getByTestId('fr-apply').click();
+      await page.getByTestId('fr-confirm').getByTestId('confirm-btn').click();
+      await expect(page.getByTestId('fr-confirm')).toHaveCount(0);
+      await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+    };
+
+    await page.getByTestId('req-tab-headers').click();
+    await expect(page.getByTestId('bulk-edit-link')).toHaveText('Bulk edit headers in LinkFolder…');
+    await page.getByTestId('bulk-edit-link').click();
+    await dialog.getByRole('button', { name: 'Reset all' }).click();
+    await apply();
+    await expect(page.getByTestId('kv-key-0')).toHaveValue('');
+    await send(page);
+    const hit = hitsOn('/bulk').at(-1)!;
+    expect(hit.headers.authorization).toBe('Bearer tkn');
+    expect(hit.headers['x-saved']).toBeUndefined();
+
+    await page.getByTestId('req-tab-params').click();
+    await page.getByTestId('bulk-edit-link').click();
+    await dialog.getByLabel('Param name').fill('limit');
+    await dialog.getByLabel('Value', { exact: true }).fill('7');
+    await apply();
+    // Typed values: closing asks first.
+    await page.getByRole('button', { name: 'Discard' }).click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue(`${base()}/bulk?limit=7`);
+    await expect(page.getByTestId('kv-key-0')).toHaveValue('limit');
+  });
+
   test('[D1.3] a #fragment is not leaked into the last query-param value', async ({ page }) => {
     await newRequestPage(page);
     await setUrl(page, `${base()}/echo?flag&empty=&eq=x=y#section`);
@@ -203,7 +247,8 @@ test.describe('URL, headers and body of a sent request', () => {
     expect(JSON.parse(body)).toEqual({ name: 'test' });
   });
 
-  test('[D3.4] form-data file field: after save + reload it shows "not saved, re-select" and a send without the file does not crash', async ({ page }) => {
+  /** A saved POST request in collection FormCol, form-data selected, row 0 = a File row "doc". */
+  async function fileRow(page: Page, path: string) {
     await newRequestPage(page);
     const id = await personalWorkspaceId(page);
     const col = await page.request.post(`/api/workspaces/${id}/collections`, { data: { name: 'FormCol' } });
@@ -211,23 +256,90 @@ test.describe('URL, headers and body of a sent request', () => {
     await page.reload();
     await ensureRequestTab(page);
     await page.getByTestId('method-select').selectOption('POST');
-    await setUrl(page, `${base()}/formfile`);
+    await setUrl(page, `${base()}${path}`);
     await page.getByTestId('req-tab-body').click();
     await page.getByTestId('body-mode-form-data').click();
     await page.getByTestId('kv-key-0').fill('doc');
-    await page.getByTestId('kv-key-0').locator('xpath=..').locator('select').selectOption('file');
-    await page.locator('input[type=file]').first().setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+    await page.getByLabel('Type, row 1').selectOption('file');
+    return id;
+  }
+  async function saveAndReopen(page: Page, name: string) {
     await page.getByTestId('request-save-btn').click();
-    await page.getByTestId('save-req-name-input').fill('FormFileReq');
+    await page.getByTestId('save-req-name-input').fill(name);
     await page.getByTestId('save-req-submit-btn').click();
     await expect(page.getByTestId('save-req-name-input')).toBeHidden();
     await page.reload();
     await page.getByTestId('node-FormCol').click();
-    await page.getByTestId('node-FormFileReq').click();
+    await page.getByTestId(`node-${name}`).click();
     await page.getByTestId('req-tab-body').click();
-    await expect(page.getByTestId('kv-file-missing-0')).toBeVisible();
+  }
+
+  test('[D3.4][FILE-ATTACH] a small form-data file is saved with the request: after reload it is sent and downloadable', async ({ page }) => {
+    await fileRow(page, '/formfile');
+    await page.locator('input[type=file]').first().setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello-saved-file') });
+    await expect(page.getByTestId('kv-file-state-0')).toHaveText('Saved with the request');
+    await expect(page.getByTestId('body-files-footer')).toContainText('1 of 5 files saved with this request · up to 1 MB each');
+    await saveAndReopen(page, 'FormFileReq');
+    await expect(page.getByTestId('kv-file-state-0')).toHaveText('Saved with the request');
     await send(page);
     await expect(page.getByTestId('response-status')).toContainText('200');
+    const sent = hitsOn('/formfile').at(-1)?.body ?? '';
+    expect(sent).toContain('filename="a.txt"');
+    expect(sent).toContain('hello-saved-file');
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download', exact: true }).click();
+    expect((await download).suggestedFilename()).toBe('a.txt');
+  });
+
+  test('[FILE-ATTACH] a file over 1 MB is sent from this tab but not saved; after reload Send is blocked', async ({ page }) => {
+    await fileRow(page, '/formbig');
+    await page.locator('input[type=file]').first().setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(1024 * 1024 + 5, 'b') });
+    await expect(page.getByTestId('kv-file-state-0')).toHaveText('Not saved: the file is over 1 MB. It is sent only from this tab, until you close it.');
+    // UI-FILE-LAYOUT: at 1280x800 that line fits on one line (one line of text-xs plus padding and border).
+    await page.setViewportSize({ width: 1280, height: 800 });
+    expect((await page.getByTestId('kv-file-state-0').boundingBox())!.height).toBeLessThan(32);
+    await send(page);
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    expect(hitsOn('/formbig')[0]?.body.length ?? 0).toBeGreaterThan(1024 * 1024);
+    await saveAndReopen(page, 'BigFileReq');
+    await expect(page.getByTestId('kv-file-missing-0')).toContainText('This file was not saved. Choose it again to send it.');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('toast-error')).toContainText('Not sent');
+    await expect(page.getByTestId('toast-error')).toContainText('The file for "doc" was not saved. Choose it again, or turn the row off.');
+    expect(hitsOn('/formbig')).toHaveLength(1);
+  });
+
+  test('[FILE-RELOAD] a reload during the upload leaves the file marked not saved, and the request still saves', async ({ page }) => {
+    await fileRow(page, '/formreload');
+    // The upload never reaches the server: the tab is reloaded while it is still in flight.
+    await page.route('**/files/*', (route) => { if (route.request().method() !== 'PUT') return route.continue(); });
+    await page.locator('input[type=file]').first().setInputFiles({ name: 'late.txt', mimeType: 'text/plain', buffer: Buffer.from('never-uploaded') });
+    await expect(page.getByTestId('kv-file-state-0')).toContainText('Saving');
+    await page.waitForFunction(() => Object.values(localStorage).some((v) => v.includes('late.txt'))); // the tab is persisted
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.reload();
+    await page.getByTestId('req-tab-body').click();
+    await expect(page.getByTestId('kv-file-missing-0')).toContainText('This file was not saved. Choose it again to send it.');
+    await saveAndReopen(page, 'ReloadFileReq');
+    await expect(page.getByTestId('kv-file-missing-0')).toBeVisible();
+  });
+
+  test('[FILE-ATTACH] binary body: the file is the whole body, Content-Type from the file unless set in Headers', async ({ page }) => {
+    await fileRow(page, '/binary');
+    await page.getByTestId('body-mode-binary').click();
+    await expect(page.getByTestId('body-binary')).toContainText('Drop a file here');
+    await page.getByTestId('body-binary-input').setInputFiles({ name: 'data.csv', mimeType: 'text/csv', buffer: Buffer.from('x,y\n1,2') });
+    await expect(page.getByTestId('body-binary-state')).toHaveText('Saved with the request');
+    await expect(page.getByTestId('body-binary-type')).toHaveText('Content-Type: text/csv · from the file');
+    // UI-FILE-LAYOUT: the line wraps between words.
+    await expect(page.getByTestId('body-binary-type')).toHaveCSS('word-break', 'normal');
+    await saveAndReopen(page, 'BinaryReq');
+    await expect(page.getByTestId('body-binary-card')).toContainText('data.csv');
+    await send(page);
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    const hit = hitsOn('/binary').at(-1);
+    expect(hit?.body).toBe('x,y\n1,2');
+    expect(hit?.headers['content-type']).toBe('text/csv');
   });
 
   // OBJ-TO-JSON: docs/plans/object-to-json-spec.md section 7 (P1-P9).

@@ -14,7 +14,8 @@ export default function EnvironmentSidebar() {
   const { environments } = useEnvironmentStore();
   // Apply results to the *current* list: the closure's `environments` is from before the awaited prompt/confirm/request, so writing it back dropped envs added meanwhile (QA-73).
   const { applyEnvironmentUpserted, applyEnvironmentDeleted } = useEnvironmentStore.getState();
-  const { openEnvironmentTab, closeEnvironmentTab } = useRequestStore();
+  const openEnvironmentTab = useRequestStore(s => s.openEnvironmentTab);
+  const closeEnvironmentTab = useRequestStore(s => s.closeEnvironmentTab);
   const { activeWorkspace } = useAuthStore();
   // Viewers can read shared environments but not change them (the server answers 403).
   const canWrite = useAuthStore(s => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);

@@ -132,11 +132,10 @@ export const testSmtpSchema = z.object({
   fromAddress: z.string().optional(),
 }).strict();
 
-export const importDumpSchema = z.record(z.string(), z.any()); // passthrough because multer adds fields
-
 export const systemExportSchema = z.object({
   password: z.string().min(8).max(256),
   includeHistory: z.boolean().optional(),
 });
-/** The import body is the raw encrypted file (read by express.raw), not JSON. */
-export const systemImportSchema = z.instanceof(Buffer);
+export const workspaceExportSchema = z.object({ password: z.string().min(8).max(256) });
+// The body of an import (system backup or workspace export) is the file itself, streamed to disk by the route: nothing to parse here.
+export const systemImportSchema = z.any();

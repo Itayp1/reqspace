@@ -1,7 +1,7 @@
 import { loopbackServer } from './setupEnv';
 import request from 'supertest';
 import { app, _setDbStatusForTest } from '../index';
-import { SqlUser, SqlWorkspace, SqlEnvironment, SqlCollectionFork, initSqlModels } from '../db/sql-models';
+import { SqlUser, SqlWorkspace, SqlEnvironment, SqlCollectionFork, SqlSharedLink, initSqlModels } from '../db/sql-models';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { getSequelize, initSequelize } from '../db/sequelize';
 import { getJwtSecret } from '../utils/secrets';
@@ -268,6 +268,22 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     expect(stillOld!.variables).toEqual([{ key: 'v1', value: '1' }]);
   });
 
+  it('marks forks in the tree payload, with the last sync error, and drops the mark on detach', async () => {
+    const { col } = await makeSourceCollection();
+    const forkedColId = await doFork(col._id);
+    const forked = (await CollectionRepository.findById(forkedColId))!;
+    const row = async () => (await request(server).get(`/api/workspaces/${forked.workspaceId}/tree?full=1`).set('Cookie', `token=${token}`))
+      .body.collections.find((c: any) => c._id === forkedColId);
+
+    expect(await row()).toMatchObject({ isFork: true });
+    await SqlCollectionFork.update({ lastSyncError: 'boom' }, { where: { forkedCollectionId: forkedColId } });
+    expect(await row()).toMatchObject({ isFork: true, forkSyncError: 'boom' });
+    // The source disappears without its cascade: the tree read detaches the fork, as fork-status does.
+    await SqlCollectionFork.update({ sourceCollectionId: 'gone' }, { where: { forkedCollectionId: forkedColId } });
+    expect(await row()).not.toHaveProperty('isFork');
+    expect(await SqlCollectionFork.findOne({ where: { forkedCollectionId: forkedColId } })).toBeNull();
+  });
+
   // FORK-DETACH safety net: access lost by a path that does no detach itself (here a raw membership delete)
   // is caught on the next sync and on the next fork-status read; the fork stays, unlinked.
   it('lazily detaches a fork whose owner can no longer read the source, on sync and on fork-status', async () => {
@@ -341,5 +357,25 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
       await new Promise(r => setTimeout(r, 25));
     }
     expect(updated!.testScript).toBe('pm.test("via route")');
+  });
+});
+
+describe('share link access code', () => {
+  it('tries at most 3 codes however many arrive at once, then locks the link', async () => {
+    const owner = await SqlUser.create({ name: 'Sharer', email: 'sharer@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'Shared WS', ownerId: owner.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'Shared', createdBy: owner.id });
+    const cookie = `token=${sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { code: 'right-code-1' } });
+    expect(created.status).toBe(200);
+    const unlock = (code: string) => request(server).post(`/api/share/${created.body.shortId}/unlock`).send({ code });
+
+    const burst = await Promise.all(Array.from({ length: 20 }, () => unlock('wrong-code-1')));
+    const link = await SqlSharedLink.findOne({ where: { shortId: created.body.shortId } });
+    expect(Number(link!.codeAttempts)).toBe(3);
+    expect(link!.lockedAt).toBeTruthy();
+    expect(burst.filter(r => r.status === 200)).toHaveLength(0);
+    expect((await unlock('right-code-1')).status).toBe(423);
   });
 });

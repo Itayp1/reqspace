@@ -1,5 +1,6 @@
 import type { Transaction } from 'sequelize';
-import { SqlRequest, SqlRequestSnapshot } from '../db/sql-models';
+import { SqlRequest, SqlRequestSnapshot, SqlCollection, SqlFileRef } from '../db/sql-models';
+import { FileRepository, bodyHashes } from './FileRepository';
 import { getSequelize } from '../db/sequelize';
 import { v4 as uuidv4 } from 'uuid';
 import { openRowSecrets } from '../utils/fieldSecrets';
@@ -62,6 +63,32 @@ type UpdateOpts = { transaction?: Transaction } & ({ silent: true } | { silent?:
 /** A save named a base version, the stored one is newer and was not written by the same user + session. */
 export class StaleVersionError extends Error {
   constructor(public current: IRequestRecord) { super('STALE'); }
+}
+
+/** Remembers which attached files a saved request uses (deleted requests are pruned by the file garbage collector). */
+async function trackFiles(requestId: string, body: unknown, transaction?: Transaction): Promise<void> {
+  if (!bodyHashes(body).length) return void (await SqlFileRef.destroy({ where: { ownerType: 'request', ownerId: requestId }, transaction }));
+  const request = await SqlRequest.findByPk(requestId, { attributes: ['collectionId'], raw: true, transaction }) as any;
+  const collection = request ? await SqlCollection.findByPk(request.collectionId, { attributes: ['workspaceId'], raw: true, transaction }) as any : null;
+  if (collection) await FileRepository.setRefs(collection.workspaceId, 'request', requestId, body, transaction);
+}
+
+type NewRequest = Partial<IRequestRecord> & { name: string; collectionId: string; createdBy: string };
+function toRow(data: NewRequest) {
+  return {
+    id: uuidv4(), ...data,
+    folderId: data.folderId ?? null,
+    params: JSON.stringify(data.params || []),
+    headers: JSON.stringify(data.headers || []),
+    auth: JSON.stringify(data.auth || { type: 'none' }),
+    body: JSON.stringify(data.body || { mode: 'none' }),
+    settings: JSON.stringify(data.settings || {}),
+    comments: JSON.stringify(data.comments || []),
+    preRequestScript: data.preRequestScript || '',
+    testScript: data.testScript || '',
+    description: data.description || '',
+    order: data.order ?? 0,
+  };
 }
 
 export const RequestRepository = {
@@ -130,21 +157,15 @@ export const RequestRepository = {
     return '[' + parts.join(',') + ']';
   },
 
-  async create(data: Partial<IRequestRecord> & { name: string; collectionId: string; createdBy: string }, transaction?: Transaction): Promise<IRequestRecord> {
-    return sqlToRecord(await SqlRequest.create({
-      id: uuidv4(), ...data,
-      folderId: data.folderId ?? null,
-      params: JSON.stringify(data.params || []),
-      headers: JSON.stringify(data.headers || []),
-      auth: JSON.stringify(data.auth || { type: 'none' }),
-      body: JSON.stringify(data.body || { mode: 'none' }),
-      settings: JSON.stringify(data.settings || {}),
-      comments: JSON.stringify(data.comments || []),
-      preRequestScript: data.preRequestScript || '',
-      testScript: data.testScript || '',
-      description: data.description || '',
-      order: data.order ?? 0,
-    }, { transaction }));
+  /** Collection file import. A collection file carries no attached files, so there are no file refs to track. */
+  async bulkCreate(requests: NewRequest[], transaction: Transaction): Promise<void> {
+    for (let i = 0; i < requests.length; i += 500) await SqlRequest.bulkCreate(requests.slice(i, i + 500).map(toRow), { transaction });
+  },
+
+  async create(data: NewRequest, transaction?: Transaction): Promise<IRequestRecord> {
+    const created = sqlToRecord(await SqlRequest.create(toRow(data), { transaction }));
+    if (bodyHashes(data.body).length) await trackFiles(created._id, data.body, transaction);
+    return created;
   },
 
   // `silent` leaves updatedAt alone: a pure move isn't a content change, and bumping it
@@ -181,6 +202,7 @@ export const RequestRepository = {
     }
     // Snapshots follow their request to another collection.
     if (data.collectionId !== undefined) await SqlRequestSnapshot.update({ collectionId: data.collectionId }, { where: { requestId: id }, transaction });
+    if (data.body !== undefined) await trackFiles(id, data.body, transaction);
     return this.findById(id, transaction);
   },
 

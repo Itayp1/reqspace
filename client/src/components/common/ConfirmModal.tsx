@@ -4,11 +4,19 @@ import { ModalOverlay, CONFIRM_Z } from './ModalOverlay';
 
 interface ConfirmModalProps {
   title: string;
-  message: string;
+  message: React.ReactNode;
   confirmLabel?: string;
+  cancelLabel?: string;
+  testId?: string;
+  /** 'primary' for a confirm that destroys nothing. */
+  tone?: 'danger' | 'primary';
+  /** false: Enter only presses the focused button (Cancel), for actions that cannot be undone. */
+  enterConfirms?: boolean;
   children?: React.ReactNode;
   /** A third choice between Cancel and the confirm button (e.g. a conflict's "Load server version"). */
   extraAction?: { label: string; onClick: () => void };
+  /** The safe primary choice (e.g. "Save and close"): Enter runs it, and the confirm button becomes the outlined, destructive one. */
+  saveAction?: { label: string; onClick: () => void };
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -17,11 +25,17 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   title,
   message,
   confirmLabel = 'Delete',
+  cancelLabel = 'Cancel',
+  testId,
+  tone = 'danger',
+  enterConfirms = true,
   children,
   extraAction,
+  saveAction,
   onConfirm,
   onCancel,
 }) => {
+  const saveBtnRef = useRef<HTMLButtonElement>(null);
   const cancelBtnRef = useRef<HTMLButtonElement>(null);
   // A fast double click / double Enter must run the action once, not twice,
   // before the parent has had a chance to unmount the modal.
@@ -31,23 +45,28 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
     settledRef.current = true;
     onConfirm();
   };
-  const confirmRef = useRef(confirmOnce);
-  confirmRef.current = confirmOnce;
+  const saveOnce = () => {
+    if (settledRef.current) return;
+    settledRef.current = true;
+    saveAction!.onClick();
+  };
+  const enterRef = useRef(confirmOnce);
+  enterRef.current = saveAction ? saveOnce : confirmOnce;
 
-  // Focus cancel button on open for safety; Enter confirms
+  // Focus the safe button on open (save, else cancel); Enter confirms, or saves when saving is offered
   useEffect(() => {
-    cancelBtnRef.current?.focus();
+    (saveBtnRef.current ?? cancelBtnRef.current)?.focus();
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); onCancel(); } // lets an outer useEscape dialog stay open
-      else if (e.key === 'Enter') {
+      else if (e.key === 'Enter' && enterConfirms) {
         e.preventDefault();
         e.stopPropagation();
-        confirmRef.current();
+        enterRef.current();
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [onCancel]);
+  }, [onCancel, enterConfirms]);
 
   return (
     <ModalOverlay
@@ -58,10 +77,11 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
     >
       <div
         role="alertdialog"
+        data-testid={testId}
         aria-modal="true"
         aria-labelledby="confirm-modal-title"
         aria-describedby="confirm-modal-description"
-        className={`bg-background border border-border rounded-lg shadow-xl w-full p-6 ${children ? 'max-w-2xl' : 'max-w-sm'}`}
+        className={`bg-background border border-border rounded-lg shadow-xl w-full p-6 ${children ? 'max-w-2xl' : saveAction ? 'max-w-md' : 'max-w-sm'}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 mb-4">
@@ -73,13 +93,22 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         <p id="confirm-modal-description" className="text-sm text-text-muted mb-6 leading-relaxed">{message}</p>
         {children}
         <div className="flex gap-3 justify-end max-md:flex-col-reverse">
+          {saveAction && (
+            <button
+              data-testid="confirm-btn"
+              onClick={confirmOnce}
+              className="md:mr-auto px-4 py-2 text-sm rounded-lg text-danger border border-danger hover:bg-danger-subtle font-medium transition-colors max-md:min-h-11"
+            >
+              {confirmLabel}
+            </button>
+          )}
           <button
             ref={cancelBtnRef}
             data-testid="confirm-cancel-btn"
             onClick={onCancel}
             className="px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border transition-colors max-md:min-h-11"
           >
-            Cancel
+            {cancelLabel}
           </button>
           {extraAction && (
             <button
@@ -90,13 +119,24 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
               {extraAction.label}
             </button>
           )}
-          <button
-            data-testid="confirm-btn"
-            onClick={confirmOnce}
-            className="px-4 py-2 text-sm rounded-lg bg-danger hover:opacity-90 text-white font-medium transition-colors max-md:min-h-11"
-          >
-            {confirmLabel}
-          </button>
+          {saveAction ? (
+            <button
+              ref={saveBtnRef}
+              data-testid="confirm-save-btn"
+              onClick={saveOnce}
+              className="px-4 py-2 text-sm rounded-lg bg-primary-strong hover:bg-primary-strong-hover text-white font-medium transition-colors max-md:min-h-11"
+            >
+              {saveAction.label}
+            </button>
+          ) : (
+            <button
+              data-testid="confirm-btn"
+              onClick={confirmOnce}
+              className={`px-4 py-2 text-sm rounded-lg ${tone === 'danger' ? 'bg-danger hover:opacity-90' : 'bg-primary-strong hover:bg-primary-strong-hover'} text-white font-medium transition-colors max-md:min-h-11`}
+            >
+              {confirmLabel}
+            </button>
+          )}
         </div>
       </div>
     </ModalOverlay>

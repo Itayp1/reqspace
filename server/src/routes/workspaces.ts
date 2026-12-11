@@ -20,6 +20,8 @@ import { isValidId } from '../utils/ids';
 import { noteRouteError } from '../utils/errorReporter';
 import { invalidateCache, emitToWorkspace, emitToUser, revokeWorkspaceAccess, dropNonMemberSockets, emitWorkspaceDeleted } from '../socketUtils';
 
+import { FileRepository, bodyHashes, withoutHashes } from '../repositories/FileRepository';
+
 const router = Router();
 router.use(authenticate);
 
@@ -213,7 +215,15 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
       await SqlEnvironment.bulkCreate(envRows as any[], { transaction: t });
       await SqlCollection.bulkCreate(colRows, { transaction: t });
       await SqlFolder.bulkCreate(folderRows, { transaction: t });
+      // Attached files come along; what does not fit the quota stays as a row marked not saved.
+      const bodies = reqRows.map((r) => JSON.parse(r.body));
+      const missing = await FileRepository.carry(req.params.id, copyId, bodies.flatMap(bodyHashes), t);
+      reqRows.forEach((r, i) => { r.body = JSON.stringify(withoutHashes(bodies[i], missing)); });
       await SqlRequest.bulkCreate(reqRows, { transaction: t });
+      for (const r of reqRows) {
+        const body = JSON.parse(r.body);
+        if (bodyHashes(body).length) await FileRepository.setRefs(copyId, 'request', r.id, body, t);
+      }
     });
     const copy = await WorkspaceRepository.findById(copyId);
 

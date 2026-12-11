@@ -16,7 +16,8 @@ export type CodeBody =
   | { kind: 'json'; text: string }
   | { kind: 'text'; text: string; contentType: string }
   | { kind: 'urlencoded'; pairs: Array<[string, string]> }
-  | { kind: 'form'; fields: Array<{ key: string; value: string; fileName?: string }> };
+  | { kind: 'form'; fields: Array<{ key: string; value: string; fileName?: string }> }
+  | { kind: 'binary'; fileName: string; contentType: string };
 
 export interface CodeRequest {
   method: string;
@@ -35,7 +36,7 @@ const RAW_CONTENT_TYPES: Record<string, string> = {
 
 /** Turns a request's stored body into what a snippet has to send. */
 export function bodyForCode(
-  body: { mode?: string; raw?: string; rawLanguage?: string; urlencoded?: any[]; formData?: any[]; graphql?: { query?: string; variables?: string } } | undefined,
+  body: { mode?: string; raw?: string; rawLanguage?: string; urlencoded?: any[]; formData?: any[]; graphql?: { query?: string; variables?: string }; binary?: { filename?: string; contentType?: string } } | undefined,
   resolve: (s: string) => string,
 ): CodeBody {
   if (!body || !body.mode || body.mode === 'none') return { kind: 'none' };
@@ -54,11 +55,13 @@ export function bodyForCode(
     case 'form-data': {
       const fields = (body.formData || []).filter(i => i && i.enabled !== false && i.key).map(i => (
         i.type === 'file'
-          ? { key: i.key, value: '', fileName: i.file?.name || 'file' }
+          ? { key: i.key, value: '', fileName: i.value || 'file' }
           : { key: i.key, value: resolve(String(i.value ?? '')) }
       ));
       return fields.length ? { kind: 'form', fields } : { kind: 'none' };
     }
+    case 'binary':
+      return body.binary ? { kind: 'binary', fileName: body.binary.filename || 'file', contentType: body.binary.contentType || 'application/octet-stream' } : { kind: 'none' };
     case 'graphql': {
       const query = resolve(body.graphql?.query || '');
       const varsText = resolve(body.graphql?.variables || '{}');
@@ -90,7 +93,7 @@ function headersWithContentType(req: CodeRequest): Array<[string, string]> {
   const out = [...req.headers];
   if (hasHeader(req, 'content-type')) return out;
   if (req.body.kind === 'json') out.push(['Content-Type', 'application/json']);
-  if (req.body.kind === 'text') out.push(['Content-Type', req.body.contentType]);
+  if (req.body.kind === 'text' || req.body.kind === 'binary') out.push(['Content-Type', req.body.contentType]);
   if (req.body.kind === 'urlencoded') out.push(['Content-Type', 'application/x-www-form-urlencoded']);
   return out;
 }
@@ -106,6 +109,7 @@ function curl(req: CodeRequest): string {
   const b = req.body;
   if (b.kind === 'json' || b.kind === 'text') parts.push(`  --data-raw ${shell(b.text)}`);
   if (b.kind === 'urlencoded') for (const [k, v] of b.pairs) parts.push(`  --data-urlencode ${shell(`${k}=${v}`)}`);
+  if (b.kind === 'binary') parts.push(`  --data-binary ${shell(`@${b.fileName}`)}`);
   if (b.kind === 'form') for (const f of b.fields) parts.push(`  -F ${shell(f.fileName ? `${f.key}=@${f.fileName}` : `${f.key}=${f.value}`)}`);
   return parts.join(' \\\n');
 }
@@ -131,6 +135,7 @@ function jsBodyExpr(b: CodeBody): string | null {
     return p.ok ? `JSON.stringify(${JSON.stringify(p.value, null, 2).replace(/\n/g, '\n  ')})` : lit(b.text);
   }
   if (b.kind === 'text') return lit(b.text);
+  if (b.kind === 'binary') return `fileInput.files[0] /* ${b.fileName.replace(/\*\//g, '* /')} */`;
   if (b.kind === 'urlencoded' || b.kind === 'form') return 'body';
   return null;
 }
@@ -152,6 +157,7 @@ function axiosCode(req: CodeRequest): string {
     const p = parsedJson(req.body.text);
     data = p.ok ? JSON.stringify(p.value, null, 2).replace(/\n/g, '\n  ') : lit(req.body.text);
   } else if (req.body.kind === 'text') data = lit(req.body.text);
+  else if (req.body.kind === 'binary') data = jsBodyExpr(req.body);
   else if (req.body.kind === 'urlencoded' || req.body.kind === 'form') data = 'body';
   return `import axios from 'axios';
 
@@ -176,6 +182,7 @@ function pyBody(b: CodeBody): { prelude: string; arg: string | null; imports: st
       : { prelude: `payload = ${lit(b.text)}\n`, arg: 'data=payload', imports: [] };
   }
   if (b.kind === 'text') return { prelude: `payload = ${lit(b.text)}\n`, arg: 'data=payload', imports: [] };
+  if (b.kind === 'binary') return { prelude: `payload = open(${lit(b.fileName)}, "rb")\n`, arg: 'data=payload', imports: [] };
   if (b.kind === 'urlencoded') return { prelude: `payload = [\n${b.pairs.map(([k, v]) => `    (${lit(k)}, ${lit(v)}),`).join('\n')}\n]\n`, arg: 'data=payload', imports: [] };
   if (b.kind === 'form') {
     // (None, value) makes a plain text part, so the body is multipart even
@@ -230,6 +237,10 @@ function goCode(req: CodeRequest): string {
   if (b.kind === 'json' || b.kind === 'text') {
     imports.add('strings');
     prelude = `    body := strings.NewReader(${lit(b.text)})\n`;
+    bodyArg = 'body';
+  } else if (b.kind === 'binary') {
+    imports.add('os');
+    prelude = `    body, _ := os.Open(${lit(b.fileName)})\n    defer body.Close()\n`;
     bodyArg = 'body';
   } else if (b.kind === 'urlencoded') {
     imports.add('strings');
@@ -287,6 +298,7 @@ function csharpCode(req: CodeRequest): string {
   let content = '';
   if (b.kind === 'json') content = `request.Content = new StringContent(${lit(b.text)}, Encoding.UTF8, ${lit(userContentType || 'application/json')});`;
   if (b.kind === 'text') content = `request.Content = new StringContent(${lit(b.text)}, Encoding.UTF8, ${lit(userContentType || b.contentType)});`;
+  if (b.kind === 'binary') content = `request.Content = new StreamContent(System.IO.File.OpenRead(${lit(b.fileName)}));\nrequest.Content.Headers.TryAddWithoutValidation("Content-Type", ${lit(userContentType || b.contentType)});`;
   if (b.kind === 'urlencoded') content = `request.Content = new FormUrlEncodedContent(new[]\n{\n${b.pairs.map(([k, v]) => `    new KeyValuePair<string, string>(${lit(k)}, ${lit(v)}),`).join('\n')}\n});`;
   if (b.kind === 'form') {
     content = `var form = new MultipartFormDataContent();\n${b.fields.map(f => f.fileName

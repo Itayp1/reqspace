@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:cli": "vite build -c vite.cli.config.ts --mode sandbox && vite build -c vite.cli.config.ts --mode cli",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run"

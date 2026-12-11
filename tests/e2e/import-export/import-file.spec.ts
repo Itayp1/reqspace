@@ -118,6 +118,28 @@ test.describe('Import', () => {
     await expect(page.getByTestId('node-Imported Pets (2)')).toBeVisible(); // duplicate collection names are de-duplicated
   });
 
+  test('[EXPORT-SETTINGS] imported request settings and path variables are shown on the request', async ({ page }) => {
+    await registerUser(page, 'import_settings');
+    await openImport(page);
+    const file = {
+      info: { name: 'Settings Pets', schema: POSTMAN.info.schema },
+      item: [{
+        name: 'Get Pet',
+        protocolProfileBehavior: { followRedirects: false },
+        request: { method: 'GET', url: { raw: 'https://pets.example.test/pets/:id', variable: [{ key: 'id', value: '7' }] } },
+      }],
+    };
+    await page.getByTestId('import-file-input').setInputFiles({
+      name: 'settings.postman_collection.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)),
+    });
+    await page.getByTestId('import-submit').click();
+    await expect(page.getByTestId('node-Get Pet')).toBeVisible();
+    await treeNode(page, 'Get Pet').click();
+    await expect(page.getByTestId('path-variable-id')).toHaveValue('7');
+    await page.getByTestId('req-tab-settings').click();
+    await expect(page.getByTestId('req-setting-followRedirects')).toHaveValue('false');
+  });
+
   test('a pasted OpenAPI spec becomes a collection with a folder per tag', async ({ page }) => {
     await registerUser(page, 'import_openapi');
     await openImport(page);
@@ -727,6 +749,28 @@ paths:
   });
 
   test.describe('WSDL-IMPORT - Import dialog', () => {
+    test('[WSDL-EXPORT] a collection file carries its WSDL: another user imports it and Validate works', async ({ page }) => {
+      const author = await newUser('wsdl_export');
+      const { collectionId } = await (await importBundle(author, bundle(quoteWsdl()))).json();
+      const file = await (await author.ctx.get(`/api/collections/${collectionId}/export?includeSecrets=true`)).json();
+      expect(file._reqspace.schemas).toHaveLength(1);
+
+      await registerUser(page, 'wsdl_export_to');
+      await page.getByTestId('import-btn').click();
+      await page.getByTestId('import-file-input').setInputFiles({ name: 'quote.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+      await page.getByTestId('import-submit').click();
+      await expectToast(page, 'success', 'Imported 2 request(s) in 3 folder(s)');
+
+      for (const [parent, child] of [['QuoteSvc', 'QuoteService'], ['QuoteService', 'QuoteSoap'], ['QuoteSoap', 'GetQuote']]) {
+        await expect(page.getByTestId(`node-${parent}`)).toBeVisible();
+        if (!(await page.getByTestId(`node-${child}`).isVisible())) await page.getByTestId(`node-${parent}`).click();
+      }
+      await page.getByTestId('node-GetQuote').click({ button: 'right' });
+      await page.getByTestId('context-menu-validate').click();
+      await expect(page.getByTestId('validation-summary')).toContainText('Valid against QuoteSoap · GetQuote', { timeout: 30_000 });
+      await author.ctx.dispose();
+    });
+
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
     async function openWsdlTab(page: import('@playwright/test').Page) {
       await page.getByTestId('import-btn').click();
@@ -2071,7 +2115,7 @@ ${body}
       await expect(line).toContainText('2 updated');
       await expect(line).toContainText('1 created');
       await expect(line).toContainText('1 deleted');
-      await expect(line).toContainText('1 snapshot');
+      await expect(line).toContainText('1 saved response');
       // Create new for the edited one: the line follows.
       await editedRow.getByTestId('wsdl-refresh-decision-new').click();
       await expect(line).toContainText('1 updated');
@@ -2331,3 +2375,33 @@ ${body}
     });
   });
 }
+
+test('bulk edit "Reset all" headers keeps the SOAP headers of WSDL requests', async ({ page }) => {
+  await registerUser(page, 'soapreset');
+  const wss = await (await page.request.get('/api/workspaces')).json();
+  const wsId = (wss.find((w: any) => w.isPersonal) ?? wss[0])._id;
+  const wsdl = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:r" targetNamespace="urn:r" name="ResetSvc">
+    <wsdl:types><xs:schema targetNamespace="urn:r"><xs:element name="Ping" type="xs:string"/></xs:schema></wsdl:types>
+    <wsdl:message name="In"><wsdl:part name="p" element="q:Ping"/></wsdl:message>
+    <wsdl:portType name="PT"><wsdl:operation name="Ping"><wsdl:input message="q:In"/></wsdl:operation></wsdl:portType>
+    <wsdl:binding name="B" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/><wsdl:operation name="Ping"><soap:operation soapAction="urn:Ping"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation></wsdl:binding>
+    <wsdl:service name="S"><wsdl:port name="P" binding="q:B"><soap:address location="http://r.test/s"/></wsdl:port></wsdl:service></wsdl:definitions>`;
+  const imp = await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files: [{ id: 'f0', name: 'r.wsdl', content: wsdl }] } });
+  expect(imp.ok(), await imp.text()).toBeTruthy();
+  const { collectionId } = await imp.json();
+  const [request] = await (await page.request.get(`/api/collections/${collectionId}/requests`)).json();
+  const soapKeys = request.headers.map((h: any) => h.key);
+  expect(soapKeys.length).toBeGreaterThan(0);
+  await page.request.put(`/api/requests/${request._id}`, { data: { headers: [...request.headers, { key: 'X-Extra', value: '1', enabled: true }] } });
+
+  await page.reload();
+  await page.getByTestId('node-ResetSvc').click({ button: 'right' });
+  await page.getByTestId('context-menu-bulk-edit').click();
+  const dialog = page.getByTestId('find-replace-dialog');
+  await dialog.getByTestId('bulk-pick-headers').click();
+  await dialog.getByRole('button', { name: 'Reset all' }).click();
+  await expect(dialog.getByLabel('Also remove SOAP headers (Content-Type, SOAPAction)')).not.toBeChecked();
+  await dialog.getByTestId('fr-apply').click();
+  await page.getByTestId('fr-confirm').getByTestId('confirm-btn').click();
+  await expect.poll(async () => (await (await page.request.get(`/api/requests/${request._id}`)).json()).headers.map((h: any) => h.key)).toEqual(soapKeys);
+});

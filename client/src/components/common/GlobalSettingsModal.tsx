@@ -20,7 +20,7 @@ import { useToastStore } from '../../store/toastStore';
 // controls the connection; a plain browser fetch() cannot (P3.3, P4.10).
 const isPureBrowser = () => !(window as any).electron && !isExtensionInstalled();
 
-const SHORTCUT_LABELS: Record<ShortcutName, string> = { search: 'Global search', save: 'Save request', send: 'Send request', validate: 'Validate against WSDL', validateResponse: 'Validate the response', saveSnapshot: 'Save response to request', objectToJson: 'Convert object to JSON', moveTabLeft: 'Move tab left', moveTabRight: 'Move tab right' };
+const SHORTCUT_LABELS: Record<ShortcutName, string> = { search: 'Global search', save: 'Save request', send: 'Send request', validate: 'Validate against WSDL', validateResponse: 'Validate the response', saveSnapshot: 'Save response', objectToJson: 'Convert object to JSON', moveTabLeft: 'Move tab left', moveTabRight: 'Move tab right' };
 
 /** TABS-LIMIT: "Maximum open tabs" (5-50). Lowering it closes nothing; the next open asks. */
 function MaxOpenTabsField() {
@@ -124,6 +124,7 @@ function ClientCertificatesManager() {
       const res = await api.post('/auth/certificates', { hostname, cert, key, passphrase });
       setCerts(res.data);
       setUser({ ...user!, clientCertificates: res.data });
+      (window as any).electron?.certificatesChanged?.();
       setIsAdding(false);
       setHostname(''); setCert(''); setKey(''); setPassphrase('');
     } catch (err: any) {
@@ -138,6 +139,7 @@ function ClientCertificatesManager() {
       const res = await api.delete(`/auth/certificates/${id}`);
       setCerts(res.data);
       setUser({ ...user!, clientCertificates: res.data });
+      (window as any).electron?.certificatesChanged?.();
     } catch (err: any) {
       useToastStore.getState().addToast('error', err.response?.data?.message || 'Failed to delete certificate');
     }
@@ -277,8 +279,24 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
 
               <div className="flex items-center justify-between gap-6">
                 <div>
+                  <label htmlFor="encodeUrl" className="text-sm font-medium block">Encode URL automatically</label>
+                  <p className="text-xs text-text-muted">Percent-encode spaces and other characters a URL cannot carry. Off sends the URL as typed, as far as the transport allows.</p>
+                </div>
+                <input
+                  type="checkbox" role="switch" className="ui-switch"
+                  id="encodeUrl"
+                  checked={settings.encodeUrl !== false}
+                  onChange={(e) => updateSettings({ encodeUrl: e.target.checked })}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-6">
+                <div>
                   <label htmlFor="sendCookies" className="text-sm font-medium block">Send cookies automatically</label>
                   <p className="text-xs text-text-muted">Attach matching cookies from the Cookie Jar to outgoing requests.</p>
+                  {isPureBrowser() && (
+                    <p data-testid="cookies-browser-warning" className="text-xs text-warning">A plain browser can't send jar cookies or read Set-Cookie. This needs the Desktop App or the browser extension.</p>
+                  )}
                 </div>
                 <input
                   type="checkbox" role="switch" className="ui-switch"
@@ -338,14 +356,18 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
 
               
 
-              {/* mTLS only works in the desktop app; a browser can't apply it, so don't offer it */}
-              {(window as any).electron && (
               <div className="pt-4 mt-4 border-t border-border">
                 <h3 className="font-semibold mb-3">Client Certificates (mTLS)</h3>
-                <p className="text-xs text-text-muted mb-4">Upload client certificates to authenticate against specific hostnames.</p>
-                <ClientCertificatesManager />
+                {/* Only the desktop app can present a certificate; a browser (with or without the extension) can't */}
+                {(window as any).electron ? (
+                  <>
+                    <p className="text-xs text-text-muted mb-4">Sent over HTTPS to the hostname they are added for.</p>
+                    <ClientCertificatesManager />
+                  </>
+                ) : (
+                  <p data-testid="cert-desktop-only" className="text-xs text-text-muted">Needs the Desktop App: a web browser, with or without the extension, cannot attach a client certificate to a request.</p>
+                )}
               </div>
-              )}
             </div>
           </div>
 

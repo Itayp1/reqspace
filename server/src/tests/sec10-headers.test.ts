@@ -1,7 +1,18 @@
 import http from 'http';
 import { loopbackServer } from './setupEnv';
 import request from 'supertest';
-import { app } from '../index';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
+// A built client for the static-file tests; set before the app reads CLIENT_DIST_PATH.
+const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'reqspace-dist-'));
+fs.mkdirSync(path.join(dist, 'assets'));
+fs.writeFileSync(path.join(dist, 'assets', 'index-abc123.js'), '');
+// The CSP hashes the inline script of this file at boot.
+fs.copyFileSync(path.resolve(__dirname, '../../../client/index.html'), path.join(dist, 'index.html'));
+process.env.CLIENT_DIST_PATH = dist;
+const { app } = require('../index') as typeof import('../index');
 
 const server = loopbackServer(app);
 
@@ -25,7 +36,7 @@ describe('SEC-10: CSP and HSTS headers', () => {
   });
 
   it('allows the inline theme script by hash, with no blanket unsafe-inline for scripts (RT-CSP)', async () => {
-    const fs = require('fs'); const path = require('path'); const crypto = require('crypto');
+    const crypto = require('crypto');
     const html = fs.readFileSync(path.resolve(__dirname, '../../../client/index.html'), 'utf-8');
     const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m: RegExpMatchArray) => m[1]);
     expect(inline).toHaveLength(1);
@@ -131,5 +142,17 @@ describe('HTTP-BLANK: HTTPS-only headers follow the request scheme in production
     expect(cookieSecure({ secure: false, headers: { host: '192.168.1.20:3005' } })).toBe(false);
     expect(cookieSecure({ secure: false, headers: { 'x-forwarded-proto': 'https' } })).toBe(true);
     expect(cookieSecure({ secure: true, headers: {} })).toBe(true);
+  });
+});
+
+describe('static client cache headers', () => {
+  afterAll(() => fs.rmSync(dist, { recursive: true, force: true }));
+
+  it('caches only the hashed assets as immutable', async () => {
+    const asset = await request(server).get('/assets/index-abc123.js');
+    expect(asset.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    for (const url of ['/', '/index.html', '/some/route', '/assets/gone-000.js']) {
+      expect((await request(server).get(url)).headers['cache-control']).toBe('public, max-age=0');
+    }
   });
 });

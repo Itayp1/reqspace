@@ -20,7 +20,7 @@ function mountDialog(render: (close: () => void) => React.ReactNode) {
   });
 }
 
-export async function customConfirm(title: string, message: string, confirmLabel: string = 'Confirm'): Promise<boolean> {
+export async function customConfirm(title: string, message: React.ReactNode, confirmLabel: string = 'Confirm'): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     let result = false;
     mountDialog((close) => (
@@ -64,3 +64,19 @@ export async function conflictChoice(message: string, details?: React.ReactNode)
 /** Asked before a server version replaces unsaved edits. */
 export const confirmDiscardEdits = () => customConfirm('Load server version',
   'Your unsaved edits in this tab will be discarded and replaced by the version on the server.', 'Discard my edits');
+
+/** Asked when a tab with unsaved changes is closed. `canSave` offers "Save and close". */
+export async function unsavedChoice(name: string, canSave: boolean): Promise<'save' | 'discard' | 'cancel'> {
+  let result: 'save' | 'discard' | 'cancel' = 'cancel';
+  await mountDialog((close) => (
+    <ConfirmModal
+      title="Unsaved Changes"
+      message={<>"<bdi className="font-semibold text-text">{name}</bdi>" has changes that are not saved.</>}
+      confirmLabel="Close without saving"
+      saveAction={canSave ? { label: 'Save and close', onClick: () => { result = 'save'; close(); } } : undefined}
+      onConfirm={() => { result = 'discard'; close(); }}
+      onCancel={close}
+    />
+  ));
+  return result;
+}

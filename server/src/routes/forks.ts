@@ -47,6 +47,7 @@ import { createHash } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { Op } from 'sequelize';
 import { noteRouteError, recordHandledError } from '../utils/errorReporter';
+import { FileRepository } from '../repositories/FileRepository';
 
 const router = Router();
 router.use(authenticate);
@@ -257,7 +258,7 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
         params: sr.params || [],
         headers: sr.headers || [],
         auth: sr.auth || { type: 'none' },
-        body: sr.body || { mode: 'none' },
+        body: await FileRepository.carryBody(sourceCol.workspaceId, targetWorkspaceId, sr.body || { mode: 'none' }),
         preRequestScript: sr.preRequestScript || '',
         testScript: sr.testScript || '',
         description: sr.description || '',
@@ -310,7 +311,7 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
     }
 
     logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(targetWorkspaceId), details: { collectionId: forkedCol._id, name: forkedCol.name, sourceCollectionId: sourceId } }).catch(() => {});
-    emitToWorkspace(targetWorkspaceId, 'collection:created', forkedCol);
+    emitToWorkspace(targetWorkspaceId, 'collection:created', { ...forkedCol, isFork: true });
     return res.status(201).json({ fork: { id: forkId, collection: forkedCol } });
   } catch (err) {
     console.error('[fork] error:', err);
@@ -581,7 +582,7 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
             params: sr.params || [],
             headers: sr.headers || [],
             auth: sr.auth || { type: 'none' },
-            body: sr.body || { mode: 'none' },
+            body: await FileRepository.carryBody(sourceCol.workspaceId, forkedCol.workspaceId, sr.body || { mode: 'none' }),
             preRequestScript: sr.preRequestScript || '',
             testScript: sr.testScript || '',
             description: sr.description || '',
@@ -607,7 +608,7 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
               params: sr.params || [],
               headers: sr.headers || [],
               auth: sr.auth || { type: 'none' },
-              body: sr.body || { mode: 'none' },
+              body: await FileRepository.carryBody(sourceCol.workspaceId, forkedCol.workspaceId, sr.body || { mode: 'none' }),
               preRequestScript: sr.preRequestScript || '',
               testScript: sr.testScript || '',
               description: sr.description || '',
@@ -688,6 +689,28 @@ router.post('/collections/:id/sync-upstream', validate(syncSchema), async (req: 
   syncForksOfCollection(sourceId).catch(() => {});
   return res.json({ message: 'Sync triggered' });
 });
+
+export type TreeForkState = { isFork: true; forkSyncError?: string };
+
+/**
+ * The fork markers of the tree, so the client does not ask fork-status once per collection.
+ * Same safety net as that route: a fork whose source is gone or unreadable is detached here.
+ */
+export async function forkStateForTree(workspaceId: string, collectionIds: string[]): Promise<Map<string, TreeForkState>> {
+  const state = new Map<string, TreeForkState>();
+  const forks = await SqlCollectionFork.findAll({ where: { forkedCollectionId: { [Op.in]: collectionIds } } });
+  if (!forks.length) return state;
+  const sources = await SqlCollection.findAll({ where: { id: { [Op.in]: forks.map(f => f.sourceCollectionId) } }, attributes: ['id', 'workspaceId'], raw: true }) as unknown as Array<{ id: string; workspaceId: string }>;
+  const sourceWorkspace = new Map(sources.map(c => [c.id, c.workspaceId]));
+  const readable = new Map<string, boolean>();
+  for (const f of forks) {
+    const ws = sourceWorkspace.get(f.sourceCollectionId);
+    if (ws && !readable.has(ws)) readable.set(ws, await forkOwnerCanReadSource(workspaceId, ws));
+    if (!ws || !readable.get(ws)) await detachForks([f], ws ? 'access-lost' : 'source-deleted');
+    else state.set(f.forkedCollectionId, { isFork: true, ...(f.lastSyncError ? { forkSyncError: f.lastSyncError } : {}) });
+  }
+  return state;
+}
 
 // Tells the UI whether this collection is a fork (and of what), or has forks
 // of its own — needed so ForkModal's sync promise isn't just an unverifiable

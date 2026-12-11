@@ -9,7 +9,10 @@ import { planFor, upgradedSchema, findOperation } from '../utils/wsdlSchemas';
 import { buildWsdlImport, sanitizeSourceUrl, WsdlImportError } from '../utils/wsdlImport';
 import { generatedMark, plannedAsRequest, plannedByKey, diffSchemas, reviewRequests, keepValuesDetail, keepHeaders, cachePreview, takePreview, dropPreview, type RequestReview } from '../utils/wsdlRefresh';
 import { getSequelize } from '../db/sequelize';
-import { SqlRequest, SqlRequestSnapshot } from '../db/sql-models';
+import { SqlRequest, SqlRequestSnapshot, SqlCollectionFork, SqlUserProfileVariable } from '../db/sql-models';
+import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
+import { rateLimit } from '../middleware/rateLimit';
+import { planRequest, runGuarded, compileFind, operationFits, insertedVariables, noDestructive, cacheFindReplace, takeFindReplace, FindReplaceError, MAX_MATCHES, MAX_SCOPE_REQUESTS, type Plan, type PlanContext } from '../utils/findReplace';
 import type { PlannedRequest, QName, ValidationSet } from '../utils/wsdlImport';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
@@ -40,6 +43,7 @@ function syncForksAsync(collectionId: string) {
   })().catch((err) => recordHandledError('fork-sync', err, { route: `fork-sync:${collectionId}` }));
 }
 
+import { FileRepository, bodyHashes, withoutHashes } from '../repositories/FileRepository';
 const router = Router();
 type ItemKind = 'collection' | 'folder' | 'request';
 const ROLE_RANK: Record<UserRole, number> = { viewer: 1, editor: 2, owner: 3 };
@@ -159,8 +163,12 @@ router.get('/workspaces/:workspaceId/tree', requireWorkspaceRole('viewer'), asyn
   const found = await CollectionRepository.findByWorkspace(req.params.workspaceId, full ? undefined : { limit: 200 });
   const ids = found.map(c => c._id);
   // hasSchemas: the tree offers "New SOAP request…" without loading each collection's WSDL list first.
-  const withSchemas = await ApiSchemaRepository.collectionsWithSchemas(ids);
-  const collections = found.map(c => (withSchemas.has(String(c._id)) ? { ...c, hasSchemas: true } : c));
+  const [withSchemas, forks] = await Promise.all([
+    ApiSchemaRepository.collectionsWithSchemas(ids),
+    // Lazy import: forks.ts imports from this file's module graph.
+    import('./forks').then(m => m.forkStateForTree(req.params.workspaceId, ids.map(String))),
+  ]);
+  const collections = found.map(c => ({ ...c, ...(withSchemas.has(String(c._id)) ? { hasSchemas: true } : {}), ...forks.get(String(c._id)) }));
   let json: string;
   if (ids.length > 0 && full) {
     // Full mode: the requests' JSON columns go out as stored (no parse, no stringify again).
@@ -407,7 +415,22 @@ router.post('/collections/:collectionId/requests', validate(schemas.createReques
   // The saved responses of the source come along only when the caller can read it.
   const snapshotSource = copySnapshotsFrom ? await readableRole(req, 'request', copySnapshotsFrom) : null;
   if (copySnapshotsFrom && !snapshotSource) return res.status(404).json({ message: 'Source request not found' });
-  const request = await RequestRepository.create({ name: name || 'New Request', method, url, params, headers, auth, body, settings, preRequestScript, testScript, description, folderId: folderId ?? null, collectionId: req.params.collectionId, order: order ?? defaultOrder, createdBy: String(req.user!._id), ...createdByOrigin(req) });
+  const targetWs = String((req as any).resolvedWorkspaceId);
+  let savedBody = body;
+  // Copy to workspace: the source request's attached files come along (over quota: the row stays, marked not saved).
+  if (copySnapshotsFrom && body) {
+    const source = await RequestRepository.findById(copySnapshotsFrom);
+    const sourceWs = source ? (await CollectionRepository.findById(source.collectionId))?.workspaceId : null;
+    if (sourceWs && String(sourceWs) !== targetWs) {
+      // Only files the source request really holds are carried; anything else is refused below.
+      const attached = await FileRepository.refHashes('request', copySnapshotsFrom);
+      const missing = await FileRepository.carry(String(sourceWs), targetWs, bodyHashes(body).filter((h) => attached.has(h)));
+      savedBody = withoutHashes(body, missing);
+    }
+  }
+  const fileError = savedBody && await FileRepository.checkBody(targetWs, savedBody);
+  if (fileError) return res.status(400).json({ message: fileError });
+  const request = await RequestRepository.create({ name: name || 'New Request', method, url, params, headers, auth, body: savedBody, settings, preRequestScript, testScript, description, folderId: folderId ?? null, collectionId: req.params.collectionId, order: order ?? defaultOrder, createdBy: String(req.user!._id), ...createdByOrigin(req) });
   if (snapshotSource) {
     const wsId = String((req as any).resolvedWorkspaceId);
     // Like a fork: a viewer of the source gets the secrets masked.
@@ -868,6 +891,169 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
   return res.json({ summary, ...(summary.snapshots ? { backupName } : {}), schema: payload, created: out.created.map((r) => r._id), updated: out.updated.filter(Boolean).map((r) => r._id), deleted: out.deleted });
 });
 
+// ── Find and replace / bulk edit: requests only (folders and the collection are never written). Preview, then one
+// apply in a transaction. Contract: utils/findReplace.ts ──
+const findReplaceLimit = rateLimit({ name: 'find-replace-preview', windowMs: 60_000, max: 40, keyBy: (req) => String((req as AuthRequest).user?._id ?? req.ip) });
+
+const sendFindReplaceError = (res: Response, e: unknown) => {
+  if (!(e instanceof FindReplaceError)) throw e;
+  return res.status(e.status).json({ code: e.code, message: e.message });
+};
+
+/** The folder and its ancestors, closest first. */
+function folderChain(folders: Awaited<ReturnType<typeof FolderRepository.findByCollection>>) {
+  const byId = new Map(folders.map((f) => [f._id, f]));
+  return (id: string | null | undefined) => {
+    const out: typeof folders = [];
+    for (let f = id ? byId.get(id) : undefined; f && !out.includes(f); f = f.parentFolderId ? byId.get(f.parentFolderId) : undefined) out.push(f);
+    return out;
+  };
+}
+
+/** Every {{name}} some scope defines (or a script of these requests sets). */
+async function definedVariables(workspaceId: string, userId: string, collectionVars: any[], requests: { preRequestScript: string; testScript: string }[]) {
+  const [environments, global, profile] = await Promise.all([
+    EnvironmentRepository.findByWorkspace(workspaceId), EnvironmentRepository.findGlobal(workspaceId), SqlUserProfileVariable.findOne({ where: { userId } }),
+  ]);
+  let personal: any[] = [];
+  try { personal = JSON.parse((profile as any)?.variables || '[]'); } catch { /* unreadable: no personal names */ }
+  const names = new Set<string>([collectionVars, global?.variables, personal, ...environments.map((e) => e.variables)].flatMap((list) => (list ?? []).map((v: any) => String(v.key))));
+  for (const r of requests) for (const m of `${r.preRequestScript}\n${r.testScript}`.matchAll(/\.set\(\s*['"]([^'"]+)['"]/g)) names.add(m[1].trim());
+  return names;
+}
+
+router.post('/collections/:id/find-replace/preview', validate(schemas.findReplacePreviewSchema), checkPermission('collection', 'editor'), findReplaceLimit, async (req: AuthRequest, res: Response) => {
+  const { target, op } = req.body;
+  const folderId: string | null = req.body.folderId ?? null;
+  const collectionId = req.params.id;
+  const userId = String(req.user!._id);
+  const collection = await CollectionRepository.findById(collectionId);
+  if (!collection) return res.status(404).json({ message: 'Collection not found' });
+  if (!operationFits(target, op)) return res.status(400).json({ code: 'BAD_OPERATION', message: 'This operation does not apply to this target' });
+  const folders = await FolderRepository.findByCollection(collectionId);
+  if (folderId && !folders.some((f) => f._id === folderId)) return res.status(400).json({ code: 'BAD_FOLDER', message: 'The folder is not in this collection' });
+  const chain = folderChain(folders);
+  const all = await RequestRepository.findByCollection(collectionId);
+  const requests = folderId ? all.filter((r) => chain(r.folderId).some((f) => f._id === folderId)) : all;
+  if (requests.length > MAX_SCOPE_REQUESTS) return res.status(413).json({ code: 'TOO_LARGE', message: 'Narrow the search to a folder' });
+
+  const run: PlanContext['run'] = { matches: 0, zeroLength: false };
+  let plans: Plan[];
+  try {
+    if (op.kind === 'text') compileFind(op);
+    plans = runGuarded(op, () => {
+      const out: Plan[] = [];
+      for (const r of requests) {
+        if (run.matches > MAX_MATCHES) break; // the rest is not scanned
+        out.push(planRequest(r, { target, op, run }));
+      }
+      return out;
+    });
+  } catch (e) { return sendFindReplaceError(res, e); }
+
+  const inserted = insertedVariables(op);
+  const defined = inserted.length ? await definedVariables(String((req as any).resolvedWorkspaceId), userId, collection.variables, requests) : new Set<string>();
+  const undefinedVariables = inserted.filter((n) => !defined.has(n));
+  const dirty = new Set<string>(req.body.dirtyRequestIds ?? []);
+  const totals = { matches: 0, requests: 0, unchanged: 0, scope: requests.length };
+  const destructive = noDestructive();
+  const items: Record<string, unknown>[] = [];
+  const versions = new Map<string, number>();
+  plans.forEach((plan, i) => {
+    const r = requests[i];
+    if (!plan.count && op.kind === 'text') return;
+    const warnings: string[] = [];
+    if (plan.count) {
+      totals.requests++;
+      totals.matches += plan.count;
+      versions.set(r._id, r.version ?? 0);
+      for (const k of Object.keys(destructive) as (keyof typeof destructive)[]) destructive[k] += plan.destructive[k];
+      if (dirty.has(r._id)) warnings.push('unsavedTab');
+      if (plan.invalidJson) warnings.push('invalidJson');
+      if (undefinedVariables.length) warnings.push('undefinedVariable');
+      if (r.settings?.schema?.generated) warnings.push('soapEdited');
+    } else totals.unchanged++;
+    let inheritsFrom;
+    if (op.kind === 'setAuth' && op.auth.type === 'inherit') {
+      const folder = chain(r.folderId).find((f: any) => f.auth && f.auth.type !== 'inherit') as any;
+      inheritsFrom = folder ? { type: folder.auth.type, name: folder.name, kind: 'folder' }
+        : collection.auth && collection.auth.type !== 'inherit' ? { type: collection.auth.type, name: collection.name, kind: 'collection' } : null;
+    }
+    items.push({
+      id: r._id, name: r.name, path: chain(r.folderId).map((f) => f.name).reverse().join(' / '), method: r.method, folderId: r.folderId ?? null, version: r.version ?? 0,
+      matches: plan.matches,
+      ...(plan.count ? {} : { unchangedReason: plan.unchangedReason }),
+      ...(warnings.length ? { warnings } : {}),
+      ...(inheritsFrom !== undefined ? { inheritsFrom } : {}),
+    });
+  });
+  const truncated = totals.matches > MAX_MATCHES;
+  const entry = cacheFindReplace({ userId, collectionId, folderId, target, op, versions, truncated });
+  return res.json({
+    previewId: entry.id, expiresAt: new Date(entry.expires).toISOString(), totals, destructive, items,
+    fork: (await SqlCollectionFork.count({ where: { forkedCollectionId: collectionId } })) > 0,
+    truncated,
+    ...(run.zeroLength && !totals.matches ? { zeroLengthOnly: true } : {}),
+    ...(undefinedVariables.length && totals.requests ? { undefinedVariables } : {}),
+  });
+});
+
+router.post('/collections/:id/find-replace/apply', validate(schemas.findReplaceApplySchema), checkPermission('collection', 'editor'), async (req: AuthRequest, res: Response) => {
+  const collectionId = req.params.id;
+  const userId = String(req.user!._id);
+  const preview = takeFindReplace(req.body.previewId, collectionId, userId);
+  if (!preview) return res.status(409).json({ code: 'PREVIEW_EXPIRED', message: 'This search expired or was already applied. Search again.' });
+  const include: Record<string, 'all' | string[]> | undefined = req.body.include;
+  const exclude = new Set<string>(req.body.exclude ?? []);
+  const ids = (include ? Object.keys(include) : [...preview.versions.keys()]).filter((id) => !exclude.has(id));
+  if (ids.some((id) => !preview.versions.has(id))) return res.status(400).json({ code: 'BAD_SELECTION', message: 'A selected request is not part of this search' });
+  if (preview.truncated && !include) return res.status(413).json({ code: 'TOO_LARGE', message: 'Narrow the search to a folder' });
+  const { target, op, folderId } = preview;
+  // No client session: these writes never count as "saved by this session", so a tab holding the older version gets
+  // the normal 409 STALE when it saves instead of silently undoing the replace.
+  const origin = { userId, session: null };
+  const wsId = (req as any).resolvedWorkspaceId;
+  const collection = await CollectionRepository.findById(collectionId);
+  const updated: any[] = [];
+  const fields = new Set<string>();
+  const run: PlanContext['run'] = { matches: 0, zeroLength: false };
+  try {
+    await getSequelize().transaction(async (t) => {
+      const byId = new Map((await RequestRepository.findByCollection(collectionId, t)).map((r) => [r._id, r]));
+      // Moves do not bump a request's version: check that each one is still inside the chosen folder.
+      const chain = folderChain(folderId ? await FolderRepository.findByCollection(collectionId, t) : []);
+      const planned = runGuarded(op, () => ids.map((id) => {
+        const cur = byId.get(id);
+        if (!cur || (cur.version ?? 0) !== preview.versions.get(id) || (folderId && !chain(cur.folderId).some((f) => f._id === folderId))) throw new RequestsChanged();
+        const only = include && Array.isArray(include[id]) ? new Set(include[id] as string[]) : null;
+        const plan = planRequest(cur, { target, op, run, ...(only ? { select: (m: string) => only.has(m) } : {}) });
+        if (run.matches > MAX_MATCHES) throw new FindReplaceError(413, 'TOO_LARGE', 'Narrow the search to a folder');
+        if (only && plan.count !== only.size) throw new FindReplaceError(400, 'BAD_SELECTION', 'A selected match is not part of this search');
+        return { cur, plan };
+      }));
+      for (const { cur, plan } of planned) {
+        if (!plan.patch) continue;
+        for (const m of plan.matches) fields.add(m.field);
+        updated.push(await RequestRepository.update(cur._id, plan.patch, { transaction: t, origin, baseVersion: cur.version ?? 0 }));
+      }
+    });
+  } catch (e) {
+    if (e instanceof RequestsChanged || e instanceof StaleVersionError) return res.status(409).json({ code: 'REQUESTS_CHANGED', message: 'Some requests changed since you searched. Search again.' });
+    return sendFindReplaceError(res, e);
+  }
+  const changed = { requests: updated.length, matches: run.matches };
+  if (updated.length) {
+    const tag = { by: await displayName(userId), byUserId: userId, batchId: preview.id, collectionId, collectionName: collection?.name ?? '', ...changed };
+    for (const r of updated) if (r) emitToWorkspace(wsId, 'request:updated', { ...r, _bulkReplace: tag });
+    // Names and counts only: never the find / replace text, keys, values or snippet.
+    auditChange(req, wsId, 'collection.findReplace', {
+      collectionId, folderId: preview.folderId, tab: op.kind === 'text' ? 'findReplace' : 'bulkEdit', target, op: op.kind, ...changed, fields: [...fields],
+    });
+    syncForksAsync(collectionId);
+  }
+  return res.json({ changed });
+});
+
 // ── Snapshots ("Save to request"): viewers read, editors write ──
 const snapshotCollection = async (req: AuthRequest) => (await SnapshotRepository.findById(req.params.id))?.collectionId;
 const snapshotEvent = (s: any) => { const { request: _r, response: _b, ...summary } = s; return summary; };
@@ -878,7 +1064,7 @@ router.get('/workspaces/:workspaceId/snapshots', requireWorkspaceRole('viewer'),
 
 router.get('/snapshots/:id', checkPermission('collection', 'viewer', snapshotCollection), async (req: AuthRequest, res: Response) => {
   const s = await SnapshotRepository.findById(req.params.id);
-  if (!s) return res.status(404).json({ message: 'Snapshot not found' });
+  if (!s) return res.status(404).json({ message: 'Saved response not found' });
   return res.json(s);
 });
 
@@ -904,7 +1090,7 @@ router.post('/requests/:id/snapshots', validate(schemas.createSnapshotSchema), c
     });
   } catch (e) {
     if (!(e instanceof SnapshotLimit)) throw e;
-    return res.status(409).json({ code: 'SNAPSHOT_LIMIT', limit: MAX_SNAPSHOTS_PER_REQUEST, message: `${request.name} already has ${MAX_SNAPSHOTS_PER_REQUEST} snapshots, the most a request keeps. Delete one to save another.` });
+    return res.status(409).json({ code: 'SNAPSHOT_LIMIT', limit: MAX_SNAPSHOTS_PER_REQUEST, message: `${request.name} already has ${MAX_SNAPSHOTS_PER_REQUEST} saved responses, the most a request keeps. Delete one to save another.` });
   }
   auditChange(req, wsId, 'snapshot.create', { snapshotId: s._id, name: s.name, requestId: request._id, requestName: request.name, collectionId: request.collectionId, secretsIncluded: s.secretsIncluded, isSample: s.isSample });
   emitToWorkspace(wsId, 'snapshot:created', snapshotEvent(s));
@@ -913,7 +1099,7 @@ router.post('/requests/:id/snapshots', validate(schemas.createSnapshotSchema), c
 
 router.patch('/snapshots/:id', validate(schemas.updateSnapshotSchema), checkPermission('collection', 'editor', snapshotCollection), async (req: AuthRequest, res: Response) => {
   const s = await SnapshotRepository.update(req.params.id, req.body);
-  if (!s) return res.status(404).json({ message: 'Snapshot not found' });
+  if (!s) return res.status(404).json({ message: 'Saved response not found' });
   const wsId = (req as any).resolvedWorkspaceId;
   auditChange(req, wsId, 'snapshot.update', { snapshotId: s._id, name: s.name, requestId: s.requestId, collectionId: s.collectionId, fields: Object.keys(req.body) });
   emitToWorkspace(wsId, 'snapshot:updated', snapshotEvent(s));
@@ -922,12 +1108,12 @@ router.patch('/snapshots/:id', validate(schemas.updateSnapshotSchema), checkPerm
 
 router.delete('/snapshots/:id', checkPermission('collection', 'editor', snapshotCollection), async (req: AuthRequest, res: Response) => {
   const s = await SnapshotRepository.findById(req.params.id);
-  if (!s) return res.status(404).json({ message: 'Snapshot not found' });
+  if (!s) return res.status(404).json({ message: 'Saved response not found' });
   await SnapshotRepository.delete(s._id);
   const wsId = (req as any).resolvedWorkspaceId;
   auditChange(req, wsId, 'snapshot.delete', { snapshotId: s._id, name: s.name, requestId: s.requestId, collectionId: s.collectionId });
   emitToWorkspace(wsId, 'snapshot:deleted', { id: s._id, requestId: s.requestId, collectionId: s.collectionId });
-  return res.json({ message: 'Snapshot deleted' });
+  return res.json({ message: 'Saved response deleted' });
 });
 
 router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermission('request', 'editor'), async (req: AuthRequest, res: Response) => {
@@ -950,6 +1136,11 @@ router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermissi
     const destFolderId = folderId !== undefined ? (folderId ?? null) : (collectionChanged ? null : current.folderId ?? null);
     if (collectionChanged) { patch.collectionId = destCollectionId; patch.folderId = destFolderId; }
     if (order === undefined) patch.order = await RequestRepository.countInCollection(destCollectionId, destFolderId);
+  }
+
+  if (patch.body) {
+    const fileError = await FileRepository.checkBody(String((req as any).resolvedWorkspaceId), patch.body);
+    if (fileError) return res.status(400).json({ message: fileError });
   }
 
   const locationOnly = Object.keys(patch).every(k => k === 'collectionId' || k === 'folderId' || k === 'order');

@@ -15,14 +15,14 @@ async function openSeededRequest(page: Page, prefix: string, url: string, before
 test.describe('I4.4 mixed content error explanation', () => {
   test('[I4.4] a blocked plain-HTTP request mentions mixed content, not only CORS', async ({ page }) => {
     await openSeededRequest(page, 'i44', 'http://127.0.0.1:1/x');
-    await expect(page.getByTestId('response-body-viewer')).toContainText(/mixed\s+content/i);
+    await expect(page.getByTestId('network-error')).toContainText(/mixed\s+content/i);
   });
 });
 
 test('[I4.5] an SSL/certificate failure explains SSL and hints at turning off Verify SSL', async ({ page }) => {
   // Simulate the browser's opaque failure for a bad certificate.
   await openSeededRequest(page, 'i45', 'https://selfsigned.test/x', () => page.route('https://selfsigned.test/**', (route) => route.abort('failed')));
-  const body = page.getByTestId('response-body-viewer');
+  const body = page.getByTestId('network-error');
   await expect(body).toContainText(/certificate/i);
   await expect(body).toContainText(/turn\s+off\s+.{0,2}Verify\s+SSL/i);
 });
@@ -36,7 +36,7 @@ test('[CORS] a request blocked by CORS says so and points to the extension', asy
   try {
     await seedRequest(page, 'cors1', `http://127.0.0.1:${port}/x`);
     await page.getByTestId('request-send-btn').click();
-    const body = page.getByTestId('response-body-viewer');
+    const body = page.getByTestId('network-error');
     await expect(body).toContainText('Blocked by CORS');
     await expect(body).toContainText("Extension not installed");
     // The install dialog opens by itself, with the two steps: install, then allow this site.
@@ -54,7 +54,18 @@ test.describe('unreachable and canceled requests', () => {
     await scene(page, { url: 'http://127.0.0.1:1/x' });
     await send(page);
     await expect(status(page)).toContainText('Network Error');
-    await expect(page.getByTestId('response-body-viewer')).toContainText('Could not reach http://127.0.0.1:1/x');
+    const panel = page.getByTestId('network-error');
+    await expect(panel.getByRole('heading')).toHaveText('Could not reach the server');
+    await expect(panel).toContainText('http://127.0.0.1:1/x');
+    // No code editor, no "0", and none of the body controls for a request that got no answer.
+    await expect(status(page)).toHaveText('Network Error');
+    await expect(panel.locator('.monaco-editor')).toHaveCount(0);
+    await expect(page.getByTestId('response-meta')).toHaveCount(0);
+    await expect(page.getByTestId('response-save-snapshot')).toHaveCount(0);
+    await panel.getByTestId('network-error-copy').click();
+    await expect(page.getByTestId('toast-success').filter({ hasText: 'Error details copied' })).toBeVisible();
+    await panel.getByTestId('network-error-retry').click();
+    await expect(page.getByTestId('network-error')).toBeVisible();
   });
 
   test('[I4.3] an unreachable response explains the problem and suggests the extension', async ({ page }) => {
@@ -62,7 +73,7 @@ test.describe('unreachable and canceled requests', () => {
     await scene(page, { url: 'http://127.0.0.1:1/x' });
     await send(page);
     await expect(status(page)).toContainText('Network Error');
-    await expect(page.getByTestId('response-body-viewer')).toContainText(/extension/i);
+    await expect(page.getByTestId('network-error')).toContainText(/extension/i);
   });
 
   test('[I4.6] Cancel aborts the request and reports "Canceled" (distinct from a timeout)', async ({ page }) => {
@@ -81,6 +92,37 @@ test.describe('unreachable and canceled requests', () => {
     release();
   });
 
+  test('[BUG-6] Send and Cancel belong to the tab that sent', async ({ page }) => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+    await page.route('https://slow.test/**', async (route) => {
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      await gate;
+      await route.fulfill({ status: 200, body: 'late', headers: cors }).catch(() => {});
+    });
+    await scene(page, { url: 'https://slow.test/first' });
+    const cancel = page.getByRole('button', { name: 'Cancel' });
+    await send(page);
+    await expect(cancel).toBeVisible();
+
+    // A second tab is not "sending": it has its own Send.
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('request-url-input').fill('https://slow.test/second');
+    await expect(page.getByTestId('request-send-btn')).toBeVisible();
+    await send(page);
+    await expect(cancel).toBeVisible();
+
+    // Cancel on the first tab cancels the first request only.
+    await page.getByRole('tab', { name: /Req/ }).first().click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://slow.test/first');
+    await cancel.click();
+    await expect(status(page)).toContainText('Canceled');
+    release();
+    await page.getByRole('tab', { name: /New Request/ }).click();
+    await expect(status(page)).toContainText('200');
+  });
+
 });
 
 // QA-66/QA-109: an undefined {{variable}} was reported as a generic network/CORS error without naming it.
@@ -91,10 +133,10 @@ test.describe('undefined variable', () => {
     await scene(page, { url: '{{nohost}}/get' });
     await page.getByTestId('request-send-btn').click();
     await page.getByRole('button', { name: 'Run Anyway' }).click();
-    await expect(page.getByTestId('response-status')).toContainText('0');
-    await expect(page.getByTestId('response-body-viewer')).toContainText('nohost');
-    await expect(page.getByTestId('response-body-viewer')).toContainText('not defined') // string match: the viewer renders spaces as nbsp, which a regex would not match;
-    await expect(page.getByTestId('response-body-viewer')).not.toContainText(/CORS/);
+    await expect(page.getByTestId('response-status')).toHaveText('Network Error');
+    await expect(page.getByTestId('network-error')).toContainText('nohost');
+    await expect(page.getByTestId('network-error')).toContainText('not defined');
+    await expect(page.getByTestId('network-error')).not.toContainText(/CORS/);
   });
 });
 

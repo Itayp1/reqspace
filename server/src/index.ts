@@ -25,8 +25,11 @@ import adminRouter from './routes/admin';
 import usersRouter from './routes/users';
 import shareRouter from './routes/share';
 import importExportRouter from './routes/importExport';
+import { hasNul } from './middleware/validate';
 import userProfileVariablesRouter from './routes/userProfileVariables';
 import forksRouter from './routes/forks';
+import filesRouter from './routes/files';
+import { FileRepository } from './repositories/FileRepository';
 import errorsRouter from './routes/errors';
 import { recordError, recordHandledError } from './utils/errorReporter';
 import { FpErrorRepository } from './repositories/FpErrorRepository';
@@ -44,6 +47,7 @@ import bootstrapRouter from './routes/bootstrap';
 import { secretsGate } from './middleware/secretsGate';
 import { dbDownBody } from './utils/dbGate';
 import { rateLimit } from './middleware/rateLimit';
+import { guardRequestTime } from './utils/requestDeadline';
 
 
 const app = express();
@@ -86,6 +90,9 @@ export const io = new SocketIOServer(server, {
     cb(null, !!host && (host === req.headers.host || host === fwd || (process.env.NODE_ENV !== 'production' && isDevOrigin(origin))));
   },
   });
+
+// After socket.io has attached, so the guard runs before its handler too.
+guardRequestTime(server);
 
 /**
  * Verifies the socket's auth cookie against the DB, the same way the HTTP auth does
@@ -283,7 +290,11 @@ app.use(compression());
 // Cap request bodies. 50mb made the process trivial to OOM (CR#8). Override via
 // MAX_BODY_SIZE if a deployment legitimately needs larger payloads.
 const MAX_BODY_SIZE = process.env.MAX_BODY_SIZE || '5mb';
-app.use(express.json({ limit: MAX_BODY_SIZE }));
+const jsonBody = express.json({ limit: MAX_BODY_SIZE });
+// A workspace import is a whole export file: that route streams it to disk itself, after the admin check.
+// A collection file may embed WSDL documents: that route parses it itself, after authentication, with a higher limit.
+const ownBody = (req: express.Request) => /^\/api\/admin\/import\//i.test(req.path) || (req.method === 'POST' && /^\/api\/collections\/import\/?$/i.test(req.path));
+app.use((req, res, next) => (ownBody(req) ? next() : jsonBody(req, res, next)));
 app.use(express.urlencoded({ extended: true, limit: MAX_BODY_SIZE }));
 // JWT_SECRET is needed to sign any login: until it exists the API answers 503 (except the setup helpers).
 checkEnvSecrets();
@@ -320,13 +331,6 @@ app.use('/api', (req, res, next) => {
 
 // Same for NUL characters inside JSON string values (ids, names, ...): embedded in a
 // query they break the SQL (500). No legitimate payload contains one.
-function hasNul(v: any, depth = 0): boolean {
-  if (typeof v === 'string') return v.includes(String.fromCharCode(0));
-  if (Buffer.isBuffer(v)) return false; // a raw upload: scanning its bytes one by one is slow and never JSON
-  if (!v || typeof v !== 'object' || depth > 20) return false;
-  for (const k of Object.keys(v)) { if (k.includes(String.fromCharCode(0)) || hasNul(v[k], depth + 1)) return true; }
-  return false;
-}
 app.use('/api', (req, res, next) => {
   // A binary response's text legitimately contains NUL; keep the history entry instead of refusing it
   // (Postgres cannot store NUL in text either).
@@ -401,7 +405,7 @@ app.use('/api', (req, res, next) => {
 // API Routes
 // Ceilings come from Admin > Settings > Server (defaults: 300 writes / 2000 reads per
 // minute), so a test server boots at the real limits and the SEC-10 checks can observe a 429.
-const mutationLimiter = rateLimit({ windowMs: 60_000, max: () => getServerSettings().rateLimit.mutationMax, message: 'Too many requests - please slow down.' });
+const mutationLimiter = rateLimit({ name: 'api-write', windowMs: 60_000, max: () => getServerSettings().rateLimit.mutationMax, message: 'Too many requests - please slow down.' });
 app.use('/api', (req, res, next) =>
   ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? mutationLimiter(req, res, next) : next()
 );
@@ -409,7 +413,7 @@ app.use('/api', (req, res, next) =>
 // attacker hammering read endpoints is still caught. Deliberately generous — even a
 // workspace with hundreds of collections expanding many tree nodes in a burst stays
 // far under this; it exists to catch automated abuse, not to throttle real usage.
-const readLimiter = rateLimit({ windowMs: 60_000, max: () => getServerSettings().rateLimit.readMax, message: 'Too many requests - please slow down.' });
+const readLimiter = rateLimit({ name: 'api-read', windowMs: 60_000, max: () => getServerSettings().rateLimit.readMax, message: 'Too many requests - please slow down.' });
 app.use('/api', (req, res, next) => (req.method === 'GET' ? readLimiter(req, res, next) : next()));
 // API docs for agents with an access token: the user API only (no auth/session, no admin), built from the routers.
 // Mounted before the '/api' routers, whose router.use(authenticate) would otherwise answer 401 for the public Swagger UI.
@@ -417,7 +421,7 @@ let openApiDoc: object | undefined;
 app.get('/api/openapi.json', authenticate, (_req, res) => {
   openApiDoc ??= buildOpenApi([
     ['/api/workspaces', workspacesRouter], ['/api/invite-links', inviteLinksRouter], ['/api/share', shareRouter],
-    ['/api', collectionsRouter], ['/api', environmentsRouter], ['/api', historyRouter], ['/api', importExportRouter],
+    ['/api', filesRouter], ['/api', collectionsRouter], ['/api', environmentsRouter], ['/api', historyRouter], ['/api', importExportRouter],
     ['/api/user-profile-variables', userProfileVariablesRouter], ['/api', forksRouter], ['/api/users', usersRouter],
   ], '1.0.0');
   res.json(openApiDoc);
@@ -435,6 +439,7 @@ app.use('/api/invite-links', inviteLinksRouter);
 // these two routers' deliberately-public routes (anonymous share-link viewing) ג€” unless
 // share is matched first.
 app.use('/api/share', shareRouter);
+app.use('/api', filesRouter);
 app.use('/api', collectionsRouter);
 app.use('/api', environmentsRouter);
 app.use('/api', historyRouter);
@@ -450,7 +455,7 @@ app.use('/api', forksRouter);
 const extensionZipPath = path.resolve(__dirname, '../../reqspace-transport.zip');
 const extensionDirPath = path.resolve(__dirname, '../../extension');
 // SEC17: every .zip/.crx download zips (and signs) the package, so cap them per IP.
-const extensionDownloadLimiter = rateLimit({ windowMs: 60_000, max: 20, message: 'Too many extension downloads - please try again later.' });
+const extensionDownloadLimiter = rateLimit({ name: 'extension-download', windowMs: 60_000, max: 20, message: 'Too many extension downloads - please try again later.' });
 // The installed extension compares its version with this one (newest first changelog, public like the zip).
 app.get('/extension/version.json', (_req, res) => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -547,6 +552,8 @@ app.use((req, res, next) => {
   if (/assets[\\/]worker-.*\.js$/.test(req.path)) res.append('Content-Security-Policy', "connect-src 'none'; worker-src 'none'");
   next();
 });
+// Everything under assets/ has the content hash in its name, so it never needs revalidating; index.html and the rest keep the default.
+app.use('/assets', express.static(path.join(clientDistPath, 'assets'), { immutable: true, maxAge: '1y' }));
 app.use(express.static(clientDistPath));
 app.get('*', (_req, res) => {
   res.sendFile(path.join(clientDistPath, 'index.html'));
@@ -596,6 +603,14 @@ function startSharePurge() {
   setInterval(purge, 60 * 60 * 1000).unref();
 }
 
+/** Attached files nothing references any more are deleted at boot and then nightly. */
+function startFileGc() {
+  const gc = () => FileRepository.collectGarbage()
+    .catch((err: Error) => { console.error('[files] garbage collection failed:', err.message); recordHandledError('files-gc', err); });
+  void gc();
+  setInterval(gc, 24 * 60 * 60 * 1000).unref();
+}
+
 /** Audit rows older than AUDIT_RETENTION_DAYS (default 365, 0 = keep forever) go at boot and then daily. */
 function startAuditPurge() {
   const days = AuditLogRepository.retentionDays();
@@ -642,6 +657,7 @@ async function bootstrap() {
     dbStatus = 'ok';
     startFpErrorPurge();
     startAuditPurge();
+    startFileGc();
     startSharePurge();
   } catch (err: any) {
     dbStatus = 'error';

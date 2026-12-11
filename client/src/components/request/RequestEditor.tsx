@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import api from '../../api/axios';
-import { useCollectionStore } from '../../store/collectionStore';
+import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
+import { useFindReplace, useCanBulkEdit, type FrOpen } from '../collection/FindReplaceDialog';
 import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { Tabs } from '../ui/Tabs';
 import { Button } from '../ui/Button';
@@ -133,6 +134,30 @@ function Launchpad() {
   );
 }
 
+const BULK_LINKS: Partial<Record<TabType, [NonNullable<FrOpen['target']>, string]>> = {
+  Params: ['query', 'query params'], Headers: ['headers', 'headers'], Authorization: ['auth', 'auth'], Body: ['body', 'body fields'],
+  'Pre-request Script': ['preRequestScript', 'Pre-request Scripts'], Tests: ['testScript', 'Tests'],
+};
+
+/** U-2: change this section in every request next to this one. */
+function BulkEditLink({ tab }: { tab: TabType }) {
+  const collectionId = useRequestStore((s) => (s.activeRequest?._id ? s.activeRequest.collectionId : undefined));
+  const folderId = useRequestStore((s) => s.activeRequest?.folderId);
+  const collection = useCollectionStore((s) => s.collections.find((c) => c._id === collectionId));
+  const folderName = useLoadedTree().folders.find((f) => f._id === folderId)?.name;
+  const canBulkEdit = useCanBulkEdit()(collection);
+  const link = BULK_LINKS[tab];
+  if (!link || !collection || !canBulkEdit) return null;
+  const where = (folderId && folderName) || collection.name;
+  return (
+    <button type="button" data-testid="bulk-edit-link" title={`Change ${link[1]} in every request in ${where}`}
+      onClick={() => useFindReplace.getState().open({ collectionId: collection._id, folderId: folderId || null, mode: 'bulk', target: link[0] })}
+      className="ml-auto self-stretch border-b border-border px-4 py-1 text-xs text-primary-strong dark:text-primary hover:underline truncate max-w-full">
+      Bulk edit {link[1]} in {where}…
+    </button>
+  );
+}
+
 export function RequestEditor() {
   const { activeRequest, updateActiveRequest } = useRequestStore();
   const [activeTab, setActiveTab] = useState<TabType>('Params');
@@ -187,8 +212,11 @@ export function RequestEditor() {
       <ConflictBanner tabId={activeRequest?.tabId} />
 
       {/* Tabs */}
-      <Tabs ariaLabel="Request sections" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="px-4 bg-background"
-        items={TABS.map((tab) => ({ id: tab, label: tab, badge: tabBadge(tab) || undefined, testId: `req-tab-${tab.toLowerCase().replace(/\s+/g, '-')}` }))} />
+      <div className="flex flex-wrap bg-background">
+        <Tabs ariaLabel="Request sections" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="px-4 flex-1 min-w-0"
+          items={TABS.map((tab) => ({ id: tab, label: tab, badge: tabBadge(tab) || undefined, testId: `req-tab-${tab.toLowerCase().replace(/\s+/g, '-')}` }))} />
+        <BulkEditLink tab={activeTab} />
+      </div>
 
       {/* Tab Content */}
       {/* shortcut: <fieldset disabled> covers native inputs only, not the script code editors; Comments stays usable for viewers */}
@@ -205,6 +233,22 @@ export function RequestEditor() {
                 }
               }}
             />
+            {!!activeRequest.settings?.pathVariables?.length && (
+              <div className="mt-4 flex flex-col gap-2" data-testid="path-variables">
+                <p className="text-sm text-text-muted">Path variables: values for the <code>:name</code> parts of the URL.</p>
+                {activeRequest.settings.pathVariables.map((v, i) => (
+                  <label key={v.key} className="flex items-center gap-3 text-sm text-text">
+                    <span className="w-56 truncate font-mono">:{v.key}</span>
+                    <input
+                      data-testid={`path-variable-${v.key}`}
+                      value={v.value}
+                      onChange={(e) => updateActiveRequest({ settings: { ...activeRequest.settings, pathVariables: activeRequest.settings!.pathVariables!.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) } })}
+                      className="flex-1 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -366,7 +410,11 @@ function ConflictBanner({ tabId }: { tabId?: string }) {
 /** A teammate's WSDL refresh changed this request while it has unsaved edits: nothing changes here until "Load". */
 function RefreshedBanner({ tabId }: { tabId?: string }) {
   const hit = useRefreshBanner((s) => (tabId ? s.byTab[tabId] : undefined));
-  if (!tabId || !hit) return null;
+  const version = useRequestStore((s) => s.tabs.find((t) => t.tabId === tabId)?.version);
+  // The tab was saved over, or took, that version some other way (the save conflict dialog): nothing left to offer.
+  const done = !!hit && (version ?? -1) >= (hit.request.version ?? Infinity);
+  useEffect(() => { if (done && tabId) useRefreshBanner.getState().drop(tabId); }, [done, tabId]);
+  if (!tabId || !hit || done) return null;
   const load = () => {
     useRequestStore.getState().takeServerVersion(tabId, serverFields(hit.request));
     useRefreshBanner.getState().drop(tabId);
@@ -375,20 +423,24 @@ function RefreshedBanner({ tabId }: { tabId?: string }) {
   const keep = () => {
     // Another user's or session's refresh: saving later goes through the usual conflict check (the stored version is
     // newer). This session's own refresh is not a conflict (CONFLICT-SESSION): the next save simply replaces it.
+    // A find and replace is one even when this session ran it: the next save asks before undoing the replacement.
     const rs = useRequestStore.getState();
     const me = useAuthStore.getState().user?.id;
-    if (!isOwnVersion(hit.request, me)) {
+    if (hit.request._bulkReplace || !isOwnVersion(hit.request, me)) {
       rs.updateTab(tabId, { isConflicted: true });
       if (rs.activeRequest?.tabId === tabId) rs.updateActiveRequest({ isConflicted: true });
       // Remembered (banner hidden: the user just chose to keep) so the tab can still load it later.
-      useConflictBanner.getState().put(tabId, { by: savedByLabel({ ...hit.request, updatedByName: hit.request._wsdlRefresh?.by }, me), server: hit.request, hidden: true });
+      useConflictBanner.getState().put(tabId, { by: savedByLabel({ ...hit.request, updatedByName: (hit.request._wsdlRefresh ?? hit.request._bulkReplace)?.by }, me), server: hit.request, hidden: true });
     }
     useRefreshBanner.getState().drop(tabId);
   };
+  const bulk = !!hit.request._bulkReplace;
   return (
-    <div data-testid="request-refreshed-banner" role="status" className="px-4 py-1.5 text-xs bg-info-subtle text-text border-b border-info/30 flex flex-wrap items-center gap-2">
-      <span className="mr-auto">{hit.by} refreshed the WSDL and updated this request. Your unsaved edits are still here.</span>
-      <button type="button" data-testid="request-refreshed-reload" onClick={load} className="h-7 px-2.5 rounded bg-primary-strong text-white">Load the updated request</button>
+    <div data-testid={bulk ? 'bulk-replace-banner' : 'request-refreshed-banner'} role="status" className="px-4 py-1.5 text-xs bg-info-subtle text-text border-b border-info/30 flex flex-wrap items-center gap-2">
+      <span className="mr-auto">{bulk
+        ? <><b>Find and replace changed this request.</b> You have unsaved edits in this tab.</>
+        : <>{hit.by} refreshed the WSDL and updated this request. Your unsaved edits are still here.</>}</span>
+      <button type="button" data-testid="request-refreshed-reload" onClick={load} className="h-7 px-2.5 rounded bg-primary-strong text-white">{bulk ? 'Load new version' : 'Load the updated request'}</button>
       <button type="button" data-testid="request-refreshed-keep" onClick={keep} className="h-7 px-2.5 rounded border border-border hover:bg-hover">Keep my edits</button>
     </div>
   );

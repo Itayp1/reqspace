@@ -1,5 +1,26 @@
 [
   {
+    "version": "1.5.1",
+    "changes": [
+      "Requests sent at the same time to the same address no longer get each other's Cookie, User-Agent or Set-Cookie.",
+      "Set-Cookie is no longer lost when many responses arrive together.",
+      "A site allowed right after installing is picked up reliably."
+    ]
+  },
+  {
+    "version": "1.5.0",
+    "changes": [
+      "The request timeout and \"Follow redirects: off\" are now honoured. A redirect that is not followed has its status and headers, but no body."
+    ]
+  },
+  {
+    "version": "1.4.0",
+    "changes": [
+      "Large files (200 MB and more) can be sent as a form-data field or as the whole body; they are passed to the extension in chunks.",
+      "form-data requests are sent as real multipart/form-data."
+    ]
+  },
+  {
     "version": "1.3.0",
     "changes": [
       "New reqSpace look: the cube logo, the app's colours and fonts, and a light theme that follows your browser.",

@@ -33,8 +33,8 @@ function adminLoginDisabled(config: { auth?: { disableAdminLogin?: boolean } } |
 
 // Login/password-guessing and account-creation throttles — this whole file
 // was previously reachable with unlimited attempts per IP.
-const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many login attempts — please try again later.' });
-const registerLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many accounts created from this address — please try again later.' });
+const loginLimiter = rateLimit({ name: 'login', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.loginMax, message: 'Too many login attempts — please try again later.' });
+const registerLimiter = rateLimit({ name: 'register', windowMs: 60 * 60 * 1000, max: () => getServerSettings().rateLimit.registerMax, message: 'Too many accounts created from this address — please try again later.' });
 
 // R5.5: per-account throttle on FAILED logins, independent of the client IP, so
 // rotating source addresses (spoofed X-Forwarded-For, botnets) can't brute-force one account.
@@ -561,7 +561,7 @@ for (const provider of OAUTH_PROVIDERS) {
 const ALLOWED_SETTINGS_KEYS = [
   'followRedirects', 'verifySsl', 'sendNoCacheHeader', 'encodeUrl', 'timeout',
   'proxyEnabled', 'proxyUrl', 'noProxy', 'proxyAuthEnabled', 'proxyUsername', 'proxyPassword',
-  'saveHistory', 'sendCookies', 'shortcuts', 'collectionSort', 'pinnedCollections', 'validateResponses',
+  'saveHistory', 'sendCookies', 'shortcuts', 'collectionSort', 'pinnedCollections', 'favoriteRequests', 'validateResponses',
   'maxOpenTabs',
 ];
 
@@ -579,6 +579,26 @@ router.put('/settings', validate(schemas.updateSettingsSchema), authenticate, co
     // Don't echo internal error details back to the client.
     noteRouteError(res, err);
     return res.status(500).json({ message: 'Failed to update settings' });
+  }
+});
+
+// ── GET /api/auth/certificates/material ──────────────────────────────
+// The opened certificates, for the desktop app's main process, which does the TLS itself. A browser lets no
+// page set a Sec- header, so a script running in the app cannot read the private keys back (SEC-8).
+router.get('/certificates/material', authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
+  if (req.get('Sec-Reqspace-Desktop') !== '1') return res.status(403).json({ message: 'Only the desktop app reads certificate keys' });
+  try {
+    const { open } = await import('../utils/cryptoBox');
+    res.set('Cache-Control', 'no-store');
+    return res.json((req.user!.clientCertificates || []).map((c: any) => ({
+      hostname: c.hostname,
+      cert: c.cert,
+      key: open(c.key),
+      passphrase: c.passphrase ? open(c.passphrase) : undefined,
+    })));
+  } catch (err: any) {
+    noteRouteError(res, err);
+    return res.status(500).json({ message: 'Could not read certificates' });
   }
 });
 

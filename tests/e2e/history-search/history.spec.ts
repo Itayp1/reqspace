@@ -288,6 +288,26 @@ test.describe('History recording and storage', () => {
     await expect(page.getByTestId('collection-runner-export-btn')).toBeVisible();
     await page.waitForTimeout(500);
     expect(await historyCount(u.ctx, u.wsId)).toBe(before + 2);
+    // UI-HISTORY-NAME: a run records which request each row was.
+    const rows = (await (await u.ctx.get(`/api/workspaces/${u.wsId}/history`)).json()).items;
+    expect(rows.slice(0, 2).map((r: any) => r.requestSnapshot.name).sort()).toEqual(['A', 'B']);
+    expect(rows[0].requestSnapshot.requestId).toBeTruthy();
+  });
+
+  // UI-HISTORY-NAME: rows showed only the path, so requests to the same path could not be told apart.
+  test('[UI-HISTORY-NAME] a named request shows its name above the path and is found by name', async ({ page }) => {
+    const u = await newUser('uihn');
+    for (const [name, path] of [['בדיקת לקוח', 'named'], ['New Request', 'unnamed']]) {
+      await u.ctx.post(`/api/workspaces/${u.wsId}/history`, { data: hist(200, { requestSnapshot: { method: 'GET', url: `http://h.test/${path}`, name, headers: [], body: { mode: 'none' } } }) });
+    }
+    await loginUi(page, u.email);
+    await page.getByTestId('tab-history').click();
+    const named = page.getByTestId('history-item').filter({ hasText: '/named' });
+    await expect(named.getByTestId('history-name')).toHaveText('בדיקת לקוח');
+    await expect(named.getByTestId('history-name')).toHaveAttribute('dir', 'auto');
+    await expect(page.getByTestId('history-item').filter({ hasText: '/unnamed' }).getByTestId('history-name')).toHaveCount(0);
+    await page.getByLabel('Search history').fill('לקוח');
+    await expect(page.getByTestId('history-item')).toHaveCount(1);
   });
 
   test('[UI-P1-3] a request with no response shows a red ERR chip, 4xx amber, 2xx green', async ({ page }) => {
@@ -366,7 +386,7 @@ test.describe('History recording and storage', () => {
     expect(JSON.stringify(full.responseSnapshot)).toContain('[truncated]');
   });
 
-  test('[QP-8] history entries carry each payload once (snapshots only, no raw requestData/responseData copy)', async () => {
+  test('[QP-8] history entries carry each payload once; the list is metadata only', async () => {
     const u = await newUser('qp8');
     await u.ctx.post(`/api/workspaces/${u.wsId}/history`, { data: hist(200, { responseBody: 'payload-qp8' }) });
     const list = (await (await u.ctx.get(`/api/workspaces/${u.wsId}/history`)).json()).items;
@@ -374,9 +394,11 @@ test.describe('History recording and storage', () => {
     for (const item of [list[0], full]) {
       expect(item).not.toHaveProperty('requestData');
       expect(item).not.toHaveProperty('responseData');
-      expect(JSON.stringify(item.responseSnapshot)).toContain('payload-qp8');
       expect(item.requestSnapshot.url).toBeTruthy();
+      expect(item.responseSnapshot.status).toBe(200);
     }
+    expect(JSON.stringify(full.responseSnapshot)).toContain('payload-qp8');
+    expect(JSON.stringify(list)).not.toContain('payload-qp8');
   });
 
   test('[K3.3] a 1 MB file in form-data is not stored as full base64 in history', async () => {
@@ -524,7 +546,7 @@ test('a 1MB response is not stored in history; history keeps only a size note', 
     const wsId = ws.id ?? ws._id;
     const hist = await (await page.request.get(`/api/workspaces/${wsId}/history`)).json();
     expect(hist.items).toHaveLength(1);
-    const stored = hist.items[0].responseSnapshot;
+    const stored = (await (await page.request.get(`/api/history/${hist.items[0]._id}`)).json()).responseSnapshot;
     expect(stored.status).toBe(200);
     expect(stored.body).toMatch(/not saved to history: 1\.0 MB, over the 512 KB limit/);
   } finally {
@@ -694,4 +716,34 @@ test.describe('K — history', () => {
     expect(urls).toEqual(['http://keep.test/one', 'http://keep.test/two']);
   });
 });
+});
+
+test('[HISTORY-FILE-413] a send with a 5 MB form-data file is still recorded, with the file name and size only', async ({ page }) => {
+  const srv = http.createServer((req, res) => {
+    const cors = { 'access-control-allow-origin': '*' };
+    req.resume();
+    req.on('end', () => { res.writeHead(200, cors); res.end('ok'); });
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    await seedRequest(page, 'hist413', `http://127.0.0.1:${(srv.address() as any).port}/up`);
+    await page.getByTestId('method-select').selectOption('POST');
+    await page.getByTestId('req-tab-body').click();
+    await page.getByTestId('body-mode-form-data').click();
+    await page.getByTestId('kv-key-0').fill('doc');
+    await page.getByTestId('kv-key-0').locator('xpath=..').locator('select').selectOption('file');
+    await page.locator('input[type=file]').first().setInputFiles({ name: 'big.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(5 * 1024 * 1024, 7) });
+    const saved = page.waitForResponse((r) => r.request().method() === 'POST' && /\/workspaces\/[^/]+\/history$/.test(r.url()));
+    await page.getByTestId('request-send-btn').click();
+    expect((await saved).status()).toBe(201);
+
+    const wsList = await (await page.request.get('/api/workspaces')).json();
+    const ws = (Array.isArray(wsList) ? wsList : wsList.workspaces)[0];
+    const items = (await (await page.request.get(`/api/workspaces/${ws.id ?? ws._id}/history`)).json()).items;
+    expect(items).toHaveLength(1);
+    const entry = await (await page.request.get(`/api/history/${items[0]._id}`)).json();
+    expect(entry.requestSnapshot.body.items[0]).toEqual({ type: 'file', key: 'doc', filename: 'big.bin', size: 5 * 1024 * 1024 });
+  } finally {
+    srv.close();
+  }
 });

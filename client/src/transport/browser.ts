@@ -3,21 +3,35 @@ import type { OversizedResponse, Transport, TransportRequest, TransportResponse 
 /** Past this a body is never held in memory: a 1 GB string would crash the tab. */
 export const MAX_RESPONSE_BYTES = 200 * 1024 * 1024;
 
+/** Over this a binary body is not turned into base64: the viewer only downloads it anyway (AUTO_DOWNLOAD_BYTES). */
+const MAX_BASE64_BYTES = 5 * 1024 * 1024;
+// shortcut: text over this is not decoded either, so test scripts see an empty body there; raise it if someone asserts on bigger responses.
+const MAX_TEXT_BYTES = 25 * 1024 * 1024;
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  if ((bytes as any).toBase64) return (bytes as any).toBase64(); // native in newer browsers
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000) as any);
+  return btoa(bin);
+}
+
+/** How a received body is handed to the app: decoded text, base64, or (when big) just a Blob. */
+export async function bufferedBody(blob: Blob, isBinary: boolean, contentType: string): Promise<{ body: string; isBase64: boolean; size: number; blob?: Blob }> {
+  if (blob.size > (isBinary ? MAX_BASE64_BYTES : MAX_TEXT_BYTES)) return { body: '', isBase64: isBinary, size: blob.size, blob };
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return { body: isBinary ? bytesToBase64(bytes) : decodeResponseText(bytes, contentType), isBase64: isBinary, size: bytes.length };
+}
+
 /** Reads the body up to MAX_RESPONSE_BYTES; past that it stops and hands back the still-open download. */
-async function readBounded(response: Response): Promise<{ bytes: Uint8Array } | { size: number; oversized: OversizedResponse }> {
+async function readBounded(response: Response): Promise<{ blob: Blob } | { size: number; oversized: OversizedResponse }> {
   const reader = response.body?.getReader();
-  if (!reader) return { bytes: new Uint8Array(await response.arrayBuffer()) };
+  if (!reader) return { blob: await response.blob() };
   const declared = Number(response.headers.get('content-length')) || 0;
   const chunks: Uint8Array[] = [];
   let total = 0;
   while (declared <= MAX_RESPONSE_BYTES && total <= MAX_RESPONSE_BYTES) {
     const { done, value } = await reader.read();
-    if (done) {
-      const bytes = new Uint8Array(total);
-      let offset = 0;
-      for (const c of chunks) { bytes.set(c, offset); offset += c.length; }
-      return { bytes };
-    }
+    if (done) return { blob: new Blob(chunks as BlobPart[]) };
     chunks.push(value);
     total += value.length;
   }
@@ -89,7 +103,7 @@ export function getBrowserTransportWarnings(req: Pick<TransportRequest, 'headers
     warnings.push(`The browser does not allow setting these headers, so they were not sent: ${dropped.join(', ')}. Use the reqSpace Desktop App or Browser Extension to send them.`);
   }
   if (req.verifySsl === false) {
-    warnings.push('"Verify SSL" is off, but a web browser cannot skip certificate checks, so self-signed/invalid certificates will still fail. Use the Desktop App or Browser Extension.');
+    warnings.push('"Verify SSL" is off, but a web browser cannot skip certificate checks, so self-signed/invalid certificates will still fail. Use the Desktop App.');
   }
   if (req.localProxy) {
     warnings.push('A local proxy is configured, but a web browser cannot route requests through a proxy - the request is sent directly. Use the Desktop App or Browser Extension.');
@@ -120,15 +134,15 @@ export class BrowserTransport implements Transport {
         const formData = new FormData();
         for (const item of req.body.items) {
           if (item.type === 'file') {
-            // Note: In browser, full file path might not be available or base64 decoding needed
-            const buffer = Uint8Array.from(atob(item.content), c => c.charCodeAt(0));
-            const blob = new Blob([buffer]);
-            formData.append(item.key, blob, item.filename);
+            formData.append(item.key, item.blob, item.filename); // the browser reads it from disk as it sends
           } else {
             formData.append(item.key, item.value);
           }
         }
+        headers.delete('content-type'); // a manual one has no boundary
         fetchOptions.body = formData;
+      } else if (req.body._isBinary) {
+        fetchOptions.body = req.body.blob;
       } else {
         fetchOptions.body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
       }
@@ -170,32 +184,15 @@ export class BrowserTransport implements Transport {
           oversized: read.oversized,
         };
       }
-      const arrayBuffer = read.bytes;
-
       const contentType = (responseHeaders['content-type'] || '').toLowerCase();
       const isBinary = contentType.includes('image/') || contentType.includes('application/pdf') || contentType.includes('audio/') || contentType.includes('video/') || contentType.includes('application/octet-stream');
-      
-      // Basic buffer to string conversion for browser
-      let responseBody = '';
-      if (isBinary) {
-        const bytes = arrayBuffer;
-        let binary = '';
-        for (let i = 0; i < bytes.byteLength; i++) {
-          binary += String.fromCharCode(bytes[i]);
-        }
-        responseBody = btoa(binary);
-      } else {
-        responseBody = decodeResponseText(arrayBuffer, contentType);
-      }
 
       return {
         status: response.status,
         statusText: response.statusText,
         headers: responseHeaders,
-        body: responseBody,
-        isBase64: isBinary,
         responseTime,
-        size: arrayBuffer.byteLength,
+        ...(await bufferedBody(read.blob.slice(0, read.blob.size, contentType), isBinary, contentType)),
       };
     } catch (err: unknown) {
       const elapsed = Date.now() - startTime;

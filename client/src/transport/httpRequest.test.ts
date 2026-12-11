@@ -1,4 +1,13 @@
-import { describe, it, expect } from 'vitest';
+// @vitest-environment node
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { AddressInfo } from 'node:net';
+import http from 'node:http';
+import { BrowserTransport, getBrowserTransportWarnings } from './browser';
 // @ts-expect-error CommonJS module shared with the Electron main process
 import httpRequest from '../../../electron/httpRequest.js';
 
@@ -89,4 +98,312 @@ describe('response size cap (maxBytes)', () => {
     srv.closeAllConnections();
     srv.close();
   });
+});
+
+describe('browser form-data Content-Type (FORMDATA-NATIVE)', () => {
+  it('drops a manual Content-Type, which would carry no boundary (runner, load test, share page keep it)', async () => {
+    const types: string[] = [];
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const srv = require('http').createServer((q: any, res: any) => { types.push(q.headers['content-type']); q.resume(); q.on('end', () => res.end()); });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    await new BrowserTransport().send({
+      method: 'POST', url: `http://127.0.0.1:${srv.address().port}/`,
+      headers: { 'content-type': 'multipart/form-data' },
+      body: { _isFormData: true, items: [{ type: 'text', key: 'a', value: '1' }] },
+    });
+    srv.close();
+    expect(types[0]).toMatch(/^multipart\/form-data; boundary=/);
+  });
+});
+
+describe('file bodies (FILE-ATTACH)', () => {
+  const { sendRequest } = httpRequest;
+  async function echo() {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const srv = require('http').createServer((q: any, res: any) => {
+      const chunks: any[] = [];
+      q.on('data', (c: any) => chunks.push(c));
+      q.on('end', () => { got.push({ headers: q.headers, body: Buffer.concat(chunks) }); res.end(); });
+    });
+    const got: any[] = [];
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    return { got, url: `http://127.0.0.1:${srv.address().port}/`, close: () => srv.close() };
+  }
+
+  it('browser: the Blob is the whole binary body', async () => {
+    const s = await echo();
+    await new BrowserTransport().send({ method: 'POST', url: s.url, headers: { 'Content-Type': 'text/csv' }, body: { _isBinary: true, blob: new Blob(['a,b']), filename: 'a.csv' } });
+    s.close();
+    expect(s.got[0].body.toString()).toBe('a,b');
+    expect(s.got[0].headers['content-type']).toBe('text/csv');
+  });
+
+  it('desktop: streams a picked file from its path, with an exact Content-Length, as binary and as a form-data part', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fs = require('fs'), path = require('path').join(require('os').tmpdir(), `reqspace-file-${Date.now()}`);
+    const data = Buffer.alloc(3 * 1024 * 1024, 7);
+    fs.writeFileSync(path, data);
+    const s = await echo();
+    try {
+      await sendRequest({ method: 'POST', url: s.url, headers: {}, body: { _isBinary: true, filePath: path } });
+      await sendRequest({ method: 'POST', url: s.url, headers: {}, body: { _isFormData: true, items: [{ type: 'file', key: 'f', filename: 'x.bin', filePath: path }] } });
+    } finally { s.close(); fs.unlinkSync(path); }
+    expect(s.got[0].body.equals(data)).toBe(true);
+    expect(s.got[0].headers['content-length']).toBe(String(data.length));
+    const form = await new Response(new Uint8Array(s.got[1].body), { headers: { 'content-type': s.got[1].headers['content-type'] } }).formData();
+    expect(Buffer.from(await (form.get('f') as File).arrayBuffer()).equals(data)).toBe(true);
+    expect(s.got[1].headers['content-length']).toBe(String(s.got[1].body.length));
+  });
+
+  it('desktop: a big binary response comes back as bytes, not as base64', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const srv = require('http').createServer((_q: any, res: any) => { res.setHeader('content-type', 'application/octet-stream'); res.end(Buffer.alloc(6 * 1024 * 1024, 1)); });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    const res = await sendRequest({ url: `http://127.0.0.1:${srv.address().port}/` }, {});
+    srv.close();
+    expect(res.body).toBe('');
+    expect(res.bytes.length).toBe(6 * 1024 * 1024);
+  });
+});
+
+describe("the app's own server is refused (offline desktop)", () => {
+  const { sendRequest } = httpRequest;
+  const http = require('http');
+  const listen = (h: any) => new Promise<any>((resolve) => { const s = http.createServer(h); s.listen(0, '127.0.0.1', () => resolve(s)); });
+
+  it('refuses it under any loopback name, also as a redirect target', async () => {
+    let hits = 0;
+    const app = await listen((_q: any, res: any) => { hits++; res.end('secret'); });
+    const port = app.address().port;
+    const other = await listen((_q: any, res: any) => { res.writeHead(302, { location: `http://127.0.0.1:${port}/api` }); res.end(); });
+    const blockedOrigin = `http://localhost:${port}`;
+    try {
+      for (const url of [`http://localhost:${port}/api`, `http://127.0.0.1:${port}/api`, `http://127.1:${port}/api`, `http://app.localhost.:${port}/`, `http://127.0.0.1:${other.address().port}/`]) {
+        await expect(sendRequest({ url }, { blockedOrigin })).rejects.toThrow(/own server/);
+      }
+      expect(hits).toBe(0);
+    } finally { app.close(); other.close(); }
+  });
+});
+
+describe('credentials on redirect', () => {
+  const { sendRequest } = httpRequest;
+  const http = require('http');
+  const listen = (h: any) => new Promise<any>((resolve) => { const s = http.createServer(h); s.listen(0, '127.0.0.1', () => resolve(s)); });
+  const headers = { Authorization: 'Bearer t', cookie: 'a=1', 'Proxy-Authorization': 'Basic x', 'X-Trace': '1' };
+
+  it('are dropped when the redirect leaves the host, and kept on the same host', async () => {
+    const seen: any[] = [];
+    const other = await listen((q: any, res: any) => { seen.push(q.headers); res.end(); });
+    const first = await listen((q: any, res: any) => {
+      if (q.url === '/same') { seen.push(q.headers); return res.end(); }
+      res.writeHead(307, { location: q.url === '/stay' ? '/same' : `http://127.0.0.1:${other.address().port}/` });
+      res.end();
+    });
+    const base = `http://127.0.0.1:${first.address().port}`;
+    try {
+      await sendRequest({ url: `${base}/stay`, headers });
+      await sendRequest({ url: `${base}/leave`, headers });
+      expect(seen[0]).toMatchObject({ authorization: 'Bearer t', cookie: 'a=1', 'proxy-authorization': 'Basic x' });
+      expect(seen[1]['x-trace']).toBe('1');
+      for (const h of ['authorization', 'cookie', 'proxy-authorization']) expect(seen[1]).not.toHaveProperty(h);
+    } finally { first.close(); other.close(); }
+  });
+
+  it('knows which redirects stay on the host (the client certificate follows the same rule)', () => {
+    const { sameHost } = httpRequest;
+    const same = (a: string, b: string) => sameHost(new URL(a), new URL(b));
+    expect(same('https://api.example.com/a', 'https://api.example.com/b')).toBe(true);
+    expect(same('http://api.example.com/', 'https://api.example.com/')).toBe(true); // upgrade to TLS
+    expect(same('https://api.example.com/', 'http://api.example.com/')).toBe(false); // downgrade: plaintext
+    expect(same('https://api.example.com/', 'https://evil.example.com/')).toBe(false);
+    expect(same('https://api.example.com/', 'https://api.example.com:8443/')).toBe(false);
+  });
+});
+
+describe('extension service worker start', () => {
+  const start = (levelOfControl: string) => {
+    const vm = require('vm');
+    const path = require('path');
+    const cleared: unknown[] = [];
+    const noop = { addListener() {} };
+    const chrome = {
+      runtime: { onMessage: noop, onInstalled: noop, onStartup: noop },
+      storage: { local: { get: async (d: unknown) => d }, onChanged: noop },
+      scripting: { unregisterContentScripts: async () => {}, registerContentScripts: async () => {} },
+      tabs: { query: async () => [] },
+      declarativeNetRequest: { getSessionRules: async () => [], updateSessionRules: async () => {} },
+      proxy: { settings: { get: async () => ({ levelOfControl }), set: async () => {}, clear: async (a: unknown) => { cleared.push(a); } } },
+    };
+    const file = path.resolve(__dirname, '../../../extension/background.js');
+    vm.runInNewContext(require('fs').readFileSync(file, 'utf8'), { chrome, console, URL });
+    return new Promise<unknown[]>((resolve) => setTimeout(() => resolve(cleared), 20));
+  };
+
+  it('clears a proxy a previous life left behind, and only its own', async () => {
+    expect(await start('controlled_by_this_extension')).toEqual([{ scope: 'regular' }]);
+    expect(await start('controllable_by_this_extension')).toEqual([]);
+  });
+});
+
+describe('desktop client certificates (MTLS)', () => {
+  it('reads them once per signed-in session, again after a change, and survives a failed read', async () => {
+    let reads = 0;
+    let fail = false;
+    const load = httpRequest.certificateLoader(async () => { reads++; if (fail) throw new Error('offline'); return [{ hostname: 'a', cert: `C${reads}` }]; });
+    expect((await load('user1'))[0].cert).toBe('C1');
+    expect((await load('user1'))[0].cert).toBe('C1');
+    expect((await load('user2'))[0].cert).toBe('C2');
+    load.forget();
+    expect((await load('user2'))[0].cert).toBe('C3');
+    load.forget();
+    fail = true;
+    expect(await load('user2')).toEqual([]);
+  });
+});
+
+describe('extension: request settings (EXT-SETTINGS)', () => {
+  // The real service worker file, with the Chrome APIs it touches stubbed.
+  async function worker(fetchImpl: (url: string, init: any, headersReceived: (d: any) => void) => Promise<Response>) {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../../../extension/background.js', import.meta.url), 'utf-8');
+    let received: (d: any) => void = () => {};
+    let sending: (d: any) => void = () => {};
+    const on = { addListener: () => {} };
+    const chrome = {
+      storage: { local: { get: async () => ({ originAllowlist: ['http://app'] }) }, session: { get: async () => ({}), set: async () => {} }, onChanged: on },
+      runtime: { onInstalled: on, onStartup: on, onMessage: on },
+      scripting: { unregisterContentScripts: async () => {}, registerContentScripts: async () => {} },
+      tabs: { query: async () => [] },
+      declarativeNetRequest: { getSessionRules: async () => [], updateSessionRules: async () => {} },
+      webRequest: {
+        onBeforeSendHeaders: { addListener: (fn: (d: any) => void) => { sending = fn; } },
+        onHeadersReceived: { addListener: (fn: (d: any) => void) => { received = fn; } },
+      },
+    };
+    const handle = new Function('chrome', 'fetch', `${src}\nreturn handleRequest;`)(chrome, (url: string, init: any) => {
+      // As in Chrome: the request is seen leaving (with its headers) before its response arrives.
+      sending({ tabId: -1, requestId: '1', url, requestHeaders: [...init.headers].map(([name, value]) => ({ name, value })) });
+      return fetchImpl(url, init, (d) => received({ requestId: '1', ...d }));
+    });
+    return (payload: object) => handle({ method: 'GET', url: 'http://t/x', headers: {}, ...payload }, 'http://app');
+  }
+
+  it('gives up after the timeout, and says so', async () => {
+    const send = await worker((_u, init) => new Promise((_r, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))));
+    expect(await send({ timeout: 20 })).toEqual({ error: 'Request timed out after 20 ms', canceled: false });
+  });
+
+  it('with follow redirects off returns the redirect itself', async () => {
+    const send = await worker(async (url, init, headersReceived) => {
+      if (init.redirect !== 'manual') return new Response('followed');
+      headersReceived({ tabId: -1, url, statusCode: 302, statusLine: 'HTTP/1.1 302 Found', responseHeaders: [{ name: 'Location', value: '/next' }] });
+      return { type: 'opaqueredirect', status: 0, statusText: '', headers: new Headers(), arrayBuffer: async () => new ArrayBuffer(0) } as unknown as Response;
+    });
+    expect(await send({ followRedirects: false })).toMatchObject({ status: 302, statusText: 'Found', headers: { location: '/next' } });
+    expect(await send({ followRedirects: true })).toMatchObject({ status: 200, body: 'followed' });
+  });
+
+  it('warns about what the extension cannot do', async () => {
+    vi.stubGlobal('window', { addEventListener: () => {}, postMessage: () => {} });
+    const { getExtensionTransportWarnings } = await import('./extension');
+    expect(getExtensionTransportWarnings({ verifySsl: false }, '1.5.0')).toEqual([expect.stringMatching(/^"Verify SSL" is off.*Desktop App\.$/)]);
+    expect(getExtensionTransportWarnings({ followRedirects: false }, '1.4.0')).toEqual([expect.stringContaining('1.5.0')]);
+    expect(getExtensionTransportWarnings({ followRedirects: false, timeout: 5 }, '1.5.0')).toEqual([]);
+    expect(getBrowserTransportWarnings({ headers: {}, verifySsl: false })[0]).not.toContain('Extension');
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('command-line runner (reqspace run)', () => {
+  const client = fileURLToPath(new URL('../..', import.meta.url));
+  const work = mkdtempSync(join(tmpdir(), 'reqspace-cli-'));
+  const cli = join(work, 'cli', 'reqspace.mjs');
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      if (req.url === '/login') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ token: 'tok-1' }));
+      if (req.url === '/skipped') return res.writeHead(500).end();
+      res.writeHead(req.headers.authorization === 'Bearer tok-1' ? 200 : 401, { 'content-type': 'text/xml' })
+        .end(`<a xmlns="urn:x"><who>${req.headers['x-who']}</who><sent>${body}</sent></a>`);
+    });
+  });
+  let base = '';
+
+  beforeAll(async () => {
+    for (const mode of ['sandbox', 'cli']) {
+      execFileSync(process.execPath, [join(client, 'node_modules/vite/bin/vite.js'), 'build', '-c', 'vite.cli.config.ts', '--mode', mode, '--outDir', join(work, 'cli')], { cwd: client, stdio: 'ignore' });
+    }
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }, 60_000);
+  afterAll(() => { server.close(); rmSync(work, { recursive: true, force: true }); });
+
+  const script = (listen: string, ...exec: string[]) => ({ listen, script: { exec } });
+  const run = (items: unknown[], ...args: string[]) => {
+    writeFileSync(join(work, 'c.json'), JSON.stringify({ info: { name: 'CLI <col>' }, variable: [{ key: 'who', value: 'collection' }], auth: { type: 'bearer', bearer: [{ key: 'token', value: '{{token}}' }] }, item: items }));
+    writeFileSync(join(work, 'e.json'), JSON.stringify({ name: 'e', values: [{ key: 'base', value: base }, { key: 'who', value: 'environment' }] }));
+    return new Promise<{ code: number; out: string }>((done) => {
+      execFile(process.execPath, [cli, 'run', 'c.json', '-e', 'e.json', ...args], { cwd: work, env: { ...process.env, CI_SECRET: 'do-not-leak' } },
+        (error, stdout, stderr) => done({ code: error ? (error.code as number) : 0, out: stdout + stderr }));
+    });
+  };
+
+  const login = { name: 'Login', request: { method: 'GET', url: '{{base}}/login', auth: { type: 'noauth' } }, event: [script('test', "pm.environment.set('token', pm.response.json().token);", "reqSpace.setNextRequest('Who');")] };
+  const skipped = { name: 'Skipped', request: { method: 'GET', url: '{{base}}/skipped' } };
+  const who = {
+    name: 'Who',
+    request: { method: 'POST', url: '{{base}}/who', header: [{ key: 'x-who', value: '{{who}}' }], body: { mode: 'raw', raw: '{{greeting}}', options: { raw: { language: 'text' } } } },
+    event: [
+      script('prerequest', "pm.variables.set('greeting', 'hi-' + require('uuid').v4().length);"),
+      script('test', "pm.test('environment beats collection', () => pm.expect(xpath(pm.response.text(), 'string(//ns:who)')).to.eql('environment'));",
+        "pm.test('body', () => pm.expect(xml2Json(pm.response.text()).a.sent).to.eql('hi-36'));"),
+    ],
+  };
+
+  it('runs scripts, variables and auth, follows setNextRequest, writes reports and exits 0', async () => {
+    const { code, out } = await run([login, skipped, who], '-r', 'junit', '-o', 'r.xml', '-r', 'json', '-o', 'r.json');
+    expect(out).toContain('3 requests: 2 passed, 0 failed, 1 not run');
+    expect(code).toBe(0);
+    expect(readFileSync(join(work, 'r.xml'), 'utf8')).toContain('<testsuites name="CLI &lt;col&gt;" tests="4" failures="0" errors="0" skipped="1"');
+    expect(JSON.parse(readFileSync(join(work, 'r.json'), 'utf8')).results.map((r: any) => r.status)).toEqual([200, undefined, 200]);
+  }, 30_000);
+
+  it('exits 1 on a failure, and a script gets no process, files or environment', async () => {
+    const escape = {
+      name: 'Escape',
+      request: { method: 'GET', url: '{{base}}/login' },
+      event: [script('test',
+        "pm.test('no process', () => pm.expect([typeof process, typeof Buffer]).to.eql(['undefined', 'undefined']));",
+        "pm.test('no fs', () => pm.expect(() => require('fs')).to.throw('Cannot find module'));",
+        "for (const host of [URL, setTimeout, postMessage, crypto.constructor]) pm.test('host eval', () => pm.expect(() => host.constructor('return process')()).to.throw(/Code generation/));",
+        "pm.test('fails', () => pm.expect(1).to.eql(2));")],
+    };
+    const dynamic = { name: 'Dynamic import', request: { method: 'GET', url: '{{base}}/login' }, event: [script('prerequest', "import('fs').then((fs) => console.log('GOT', fs), (e) => { try { console.log('GOT', e.constructor.constructor('return process.env.CI_SECRET')()); } catch (x) { console.log('blocked'); } });", 'pm.sendRequest("' + 'http://127.0.0.1:1", () => {});')] };
+    const { code, out } = await run([escape, dynamic]);
+    expect(out).toContain('FAIL  fails');
+    expect(out).not.toMatch(/FAIL {2}(no process|no fs|host eval)|GOT|do-not-leak/);
+    expect(code).toBe(1);
+  }, 30_000);
+
+  it('does not read a local file that a script names in the request body', async () => {
+    writeFileSync(join(work, 'secret.txt'), 'file-content-secret');
+    const steal = {
+      name: 'Steal',
+      request: { method: 'POST', url: '{{base}}/who', body: { mode: 'raw', raw: 'x' } },
+      event: [
+        script('prerequest', `pm.request.body.raw = { _isFormData: true, items: [{ type: 'file', key: 'f', filePath: ${JSON.stringify(join(work, 'secret.txt'))} }] };`),
+        script('test', 'console.log(pm.response.text());'),
+      ],
+    };
+    const { code, out } = await run([steal]);
+    expect(out).not.toContain('file-content-secret');
+    expect(code).toBe(1);
+  }, 30_000);
+
+  it('exits 2 when the run cannot start', async () => {
+    expect((await run([])).code).toBe(2);
+    expect((await run([login], '--reporter', 'pdf')).code).toBe(2);
+  }, 30_000);
 });

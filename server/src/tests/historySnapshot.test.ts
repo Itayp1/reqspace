@@ -13,6 +13,11 @@ describe('sanitizeRequestSnapshot', () => {
     expect(out.body.items[0].value).toBe('1');
   });
 
+  it('keeps the size of a file the client already stripped', () => {
+    const out: any = sanitizeRequestSnapshot({ body: { _isFormData: true, items: [{ type: 'file', key: 'f', filename: 'f.bin', size: 9 }] } }, 1000);
+    expect(out.body.items[0].size).toBe(9);
+  });
+
   it('truncates an oversized string body with a marker', () => {
     const out: any = sanitizeRequestSnapshot({ method: 'POST', body: 'x'.repeat(5000) }, 1000);
     expect(out.body.endsWith('[truncated]')).toBe(true);

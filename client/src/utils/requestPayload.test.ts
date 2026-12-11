@@ -1,5 +1,10 @@
+import { sha256Js } from './sha256';
 import { describe, it, expect, vi } from 'vitest';
-import { cleanSettings } from './requestPayload';
+import { cleanSettings, cleanBody } from './requestPayload';
+import { prepareRequest, type PrepareContext } from './prepareRequest';
+import api from '../api/axios';
+import { useAuthStore } from '../store/authStore';
+import { attachFile, savedHash, hasFile, useFileStore } from '../store/fileStore';
 import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from './objectToJson';
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
@@ -934,5 +939,110 @@ describe('objectToJson: detection state (D1-D7)', () => {
     expect(parse).not.toHaveBeenCalled();
     expect(detectState('{a:1}', parse)).toBe('object');
     expect(parse).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('attached files (FILE-ATTACH)', () => {
+  const sha256 = 'a'.repeat(64);
+  const row = { key: 'f', value: 'a.txt', enabled: true, type: 'file' as const, fileId: 'local', sha256, size: 3, contentType: 'text/plain' };
+  it('keeps the saved-file fields and drops the tab-only fileId', () => {
+    const { fileId: _local, ...saved } = row;
+    expect(cleanBody({ mode: 'form-data', formData: [row] }).formData).toEqual([saved]);
+    expect(cleanBody({ mode: 'binary', binary: { filename: 'a.txt', fileId: 'local', sha256, size: 3 } })).toEqual({ mode: 'binary', binary: { filename: 'a.txt', sha256, size: 3 } });
+  });
+  it('keeps no binary file once another body type is saved', () => {
+    expect(cleanBody({ mode: 'none', binary: { filename: 'a.txt', sha256 } })).toEqual({ mode: 'none' });
+  });
+});
+
+describe('a reload during an upload (FILE-RELOAD)', () => {
+  it('does not treat the file as saved until the server has it', async () => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'ws1' } as never });
+    let finish: (v: unknown) => void = () => {};
+    const put = vi.spyOn(api, 'put').mockReturnValue(new Promise((r) => { finish = r; }) as never);
+    const ref = await attachFile(new File(['abc'], 'a.txt'), 0);
+    const { local } = useFileStore.getState();
+    useFileStore.setState({ local: {} }); // reload: the tab keeps the ref, the picked file is gone
+    expect(savedHash(ref)).toBeUndefined();
+    expect(hasFile(ref)).toBe(false);
+    useFileStore.setState({ local });
+    finish({ data: {} });
+    await new Promise((r) => setTimeout(r));
+    useFileStore.setState({ local: {} });
+    expect(savedHash(ref)).toBe(ref.sha256);
+    put.mockRestore();
+  });
+});
+
+describe('sha256 without crypto.subtle (plain-HTTP origins)', () => {
+  it('matches the platform digest around the block boundaries', async () => {
+    for (const n of [0, 1, 55, 56, 63, 64, 65, 1000]) {
+      const data = new Uint8Array(n).map((_, i) => (i * 31) & 0xff);
+      const real = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), (b) => b.toString(16).padStart(2, '0')).join('');
+      expect(sha256Js(data), String(n)).toBe(real);
+    }
+  });
+});
+
+describe('prepareRequest (RUNNER-PREP): one preparation for Send, runner and load test', () => {
+  const ctx = (over: Partial<PrepareContext> = {}): PrepareContext => ({
+    resolve: (t) => t.replace('{{h}}', 'api.test'),
+    folders: [{ _id: 'f', auth: { type: 'bearer', bearer: { token: 'T' } } as any }],
+    settings: { followRedirects: false, verifySsl: true, timeout: 5, sendCookies: true },
+    cookiesForUrl: () => 'a=1',
+    filePart: async () => ({}),
+    binaryBody: async () => undefined,
+    ...over,
+  });
+
+  it('adds params, cookies, inherited auth, JSON Content-Type, strips comments and applies the settings', async () => {
+    const { payload } = await prepareRequest({
+      method: 'POST', url: 'http://{{h}}/p', folderId: 'f', auth: { type: 'inherit' } as any,
+      params: [{ key: 'q', value: 'x y', enabled: true }],
+      headers: [{ key: 'X', value: '1', enabled: true }, { key: 'x', value: '2', enabled: true }],
+      body: { mode: 'raw', raw: '{"u":"{{h}}" /* c */}' } as any,
+      settings: { timeout: 9 } as any,
+    }, ctx());
+    expect(payload).toMatchObject({
+      url: 'http://api.test/p?q=x%20y', body: '{"u":"api.test" }', followRedirects: false, verifySsl: true, timeout: 9,
+      headers: { X: '1, 2', Cookie: 'a=1', Authorization: 'Bearer T', 'Content-Type': 'application/json' },
+    });
+  });
+
+  it('lets a pre-request script change headers and the body, and sends no cookie when the setting is off', async () => {
+    const { payload } = await prepareRequest(
+      { url: 'http://h/', headers: [{ key: 'Content-Type', value: 'text/plain', enabled: true }], body: { mode: 'raw', raw: 'a' } as any },
+      ctx({ settings: {}, mods: { body: '{{h}}', headers: { 'content-type': 'text/x' } } }),
+    );
+    expect(payload.body).toBe('api.test');
+    expect(payload.headers).toEqual({ 'content-type': 'text/x' });
+  });
+});
+
+describe('path variables (EXPORT-SETTINGS)', () => {
+  it('are saved with the request and fill the :name segments of the path only', async () => {
+    const settings = { pathVariables: [{ key: 'id', value: '42' }, { key: 'empty', value: '' }] };
+    expect(cleanSettings({ settings })).toEqual(settings);
+    const { payload } = await prepareRequest(
+      { url: 'http://h:80/u/:id/:empty?x=:id', settings },
+      { resolve: (t) => t, folders: [], settings: {}, filePart: async () => ({}), binaryBody: async () => undefined },
+    );
+    expect(payload.url).toBe('http://h:80/u/42/:empty?x=:id');
+  });
+});
+
+describe('Encode URL (ENCODE-URL)', () => {
+  const send = async (url: string, global?: boolean, own?: boolean) => (await prepareRequest(
+    { url, settings: own === undefined ? undefined : { encodeUrl: own } },
+    { resolve: (t) => t, folders: [], settings: { encodeUrl: global }, filePart: async () => ({}), binaryBody: async () => undefined },
+  )).payload.url;
+
+  it('is on by default, keeps %XX and delimiters, and follows the global and per-request settings', async () => {
+    const raw = 'http://h.test:80/a b/%20/{{x}}?q=é&r=100%#f';
+    const encoded = 'http://h.test:80/a%20b/%20/{{x}}?q=%C3%A9&r=100%25#f';
+    expect(await send(raw)).toBe(encoded);
+    expect(await send(raw, false)).toBe(raw);
+    expect(await send(raw, false, true)).toBe(encoded);
+    expect(await send(raw, true, false)).toBe(raw);
   });
 });

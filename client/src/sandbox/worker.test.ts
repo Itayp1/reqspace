@@ -34,6 +34,17 @@ describe('sandbox worker', () => {
     expect(r.consoleLines[0].args).toEqual(['https://g.test/e|{{c1}}']);
   });
 
+  it('[VAR-PRECEDENCE] pm.variables has the {{var}} precedence: profile > environment > collection > global', async () => {
+    const r = await run(`console.log(pm.variables.get('a'), pm.variables.get('b'), pm.variables.get('c'));`,
+      { variables: { globals: { c: 'g' }, environment: { a: 'e', b: 'e', c: 'e' }, collection: { a: 'c', b: 'c' }, profile: { a: 'p' }, local: {} } });
+    expect(r.consoleLines[0].args).toEqual(['p', 'e', 'e']);
+  });
+
+  it('[VAR-PRECEDENCE] a collection write stays below the environment and out of pm.variables locals', async () => {
+    const r = await run(`pm.collectionVariables.set('a','c'); pm.collectionVariables.set('only','c'); console.log(pm.variables.get('a'), pm.variables.replaceIn('{{a}}{{only}}'));`);
+    expect(r.consoleLines[0].args).toEqual(['1', '1c']);
+  });
+
   it('exposes pm.response.json/text/headers.get', async () => {
     const r = await run(`
       pm.test('t', () => {
@@ -77,5 +88,43 @@ describe('sandbox worker', () => {
     const r = await run(`console.log(typeof fetch, typeof self.fetch, typeof globalThis.fetch, typeof XMLHttpRequest, typeof WebSocket, typeof importScripts);`);
     expect(r.type).toBe('result');
     expect(r.consoleLines[0].args).toEqual(['undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined']);
+  });
+
+  const SOAP = `<?xml version="1.0" encoding="UTF-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <soap:Header/>
+  <soap:Body>
+    <GetItemsResponse xmlns="http://example.com/shop">
+      <Item id="1"><Name>Pen &amp; ink</Name><Price>2.5</Price></Item>
+      <Item id="2"><Name><![CDATA[<b>]]></Name><Price>4</Price><Note xsi:nil="true"/></Item>
+    </GetItemsResponse>
+  </soap:Body>
+</soap:Envelope>`;
+
+  it('[XML2JSON] xml2Json has the shape Postman gives (xml2js: single child as value, repeats as array, $ and _)', async () => {
+    const r = await run(`
+      const j = xml2Json(pm.response.text());
+      const items = j['soap:Envelope']['soap:Body'].GetItemsResponse.Item;
+      console.log(items.length, items[0].$.id, items[0].Name, items[1].Name, j['soap:Envelope']['soap:Header'] === '');
+      console.log(JSON.stringify(xml2Json('<a x="1">  hi  </a>')), JSON.stringify(xml2Json('<a><b/><__proto__>p</__proto__></a>')));`,
+      { response: { code: 200, status: 'OK', headers: {}, body: SOAP } });
+    expect(r.consoleLines[0].args).toEqual(['2', '1', 'Pen & ink', '<b>', 'true']);
+    expect(r.consoleLines[1].args).toEqual(['{"a":{"$":{"x":"1"},"_":"hi"}}', '{"a":{"b":"","__proto__":"p"}}']);
+    expect(({} as any).p).toBeUndefined();
+  });
+
+  it('[XPATH-SCRIPT] xpath() reads a namespaced SOAP envelope and fails the test on bad input', async () => {
+    const r = await run(`
+      const x = pm.response.text();
+      console.log(xpath(x, '//ns:Item/ns:Name').join('|'), xpath(x, 'count(//ns:Item)'), xpath(x, 'sum(//ns:Price)'));
+      console.log(xpath(x, 'string(/soap:Envelope/soap:Body/*/ns:Item[2]/@id)'), xpath(x, '//s:Item[last()]/s:Price', { s: 'http://example.com/shop' })[0]);
+      console.log(xpath(x, '//Item').length, xpath(x, "//*[local-name()='Name']").length);
+      pm.test('malformed', () => xml2Json('<a><b></a>'));
+      pm.test('prefix', () => xpath(x, '//nope:Item'));`,
+      { response: { code: 200, status: 'OK', headers: {}, body: SOAP } });
+    expect(r.consoleLines.map((l: any) => l.args)).toEqual([['Pen & ink|<b>', '2', '6.5'], ['2', '4'], ['0', '2']]);
+    expect(r.testResults.map((t: any) => t.passed)).toEqual([false, false]);
+    expect(r.testResults[0].error).toContain('Invalid XML');
+    expect(r.testResults[1].error).toContain('unknown namespace prefix "nope"');
   });
 });

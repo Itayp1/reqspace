@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useRequestStore, type ActiveRequest } from '../../store/requestStore';
+import { useAuthStore } from '../../store/authStore';
+import { useSaveCloseStore } from '../../hooks/useSaveAndClose';
 import { useSettingsStore, getMaxOpenTabs } from '../../store/settingsStore';
 import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '../../utils/shortcuts';
 import { Plus, X, Settings, Plug, AlertTriangle, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
@@ -18,7 +20,7 @@ const getMethodColor = (method?: string) => {
 
 /** Short type label of a tab: its method, or ENV / WS / SNAP. Shared with the limit dialog. */
 export const tabKindLabel = (t: ActiveRequest) =>
-  t.tabType === 'environment' ? 'ENV' : t.tabType === 'snapshot' ? 'SNAP' : t.tabType === 'connection' ? (t.method || 'WS') : (t.method || 'GET');
+  t.tabType === 'environment' ? 'ENV' : t.tabType === 'snapshot' ? 'SAVED' : t.tabType === 'connection' ? (t.method || 'WS') : (t.method || 'GET');
 export const tabKindColor = (t: ActiveRequest) =>
   t.tabType === 'environment' ? 'text-primary' : t.tabType === 'request' || !t.tabType ? getMethodColor(t.method) : 'text-text-muted';
 
@@ -66,7 +68,7 @@ export const RequestTabBar: React.FC = () => {
   const [announce, setAnnounce] = useState('');
   const stripRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: string; x: number; raf: number } | null>(null);
+  const drag = useRef<{ id: string; x: number; rawX: number; raf: number } | null>(null);
   // A move the next render should finish: scroll the tab into view, flash it, refocus it if it had focus.
   const pendingMove = useRef<{ id: string; focus: boolean } | null>(null);
 
@@ -90,7 +92,8 @@ export const RequestTabBar: React.FC = () => {
   // On a narrow screen the active tab can sit outside the scrolled strip.
   useEffect(() => {
     if (activeTabId) tabEl(activeTabId)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [activeTabId]);
+    // The arrows appear after the tabs overflow and take width from the strip, so scroll again then.
+  }, [activeTabId, tabs.length, overflow.any]);
 
   // Arrows and fades only when the tabs overflow.
   const updateOverflow = useCallback(() => {
@@ -168,6 +171,11 @@ export const RequestTabBar: React.FC = () => {
     }
     return els.length;
   };
+  /** Like insertionAt, but a pointer right of the strip (the arrow, +, list buttons) means the end, left of it the start. */
+  const dropIndexAt = (x: number) => {
+    const r = stripRef.current!.getBoundingClientRect();
+    return x >= r.right ? stripRef.current!.querySelectorAll('[data-tab-id]').length : x < r.left ? 0 : insertionAt(x);
+  };
   const lineAt = (index: number) => {
     const strip = stripRef.current!;
     const els = Array.from(strip.querySelectorAll<HTMLElement>('[data-tab-id]'));
@@ -178,7 +186,7 @@ export const RequestTabBar: React.FC = () => {
   const updateDrop = () => {
     const d = drag.current;
     if (!d || !d.x) return;
-    const index = insertionAt(d.x);
+    const index = dropIndexAt(d.rawX);
     const left = lineAt(index);
     setDrop((p) => (p && p.index === index && p.left === left ? p : { index, left }));
   };
@@ -192,7 +200,7 @@ export const RequestTabBar: React.FC = () => {
     e.dataTransfer.setData('text/plain', tabId);
     e.dataTransfer.effectAllowed = 'move';
     setDraggedTabId(tabId);
-    drag.current = { id: tabId, x: 0, raf: 0 };
+    drag.current = { id: tabId, x: 0, rawX: 0, raf: 0 };
     // Auto-scroll: while the pointer is within EDGE px of an end, scroll every frame, faster nearer the edge.
     const tick = () => {
       const d = drag.current;
@@ -213,14 +221,24 @@ export const RequestTabBar: React.FC = () => {
     e.dataTransfer.dropEffect = 'move';
     const r = stripRef.current!.getBoundingClientRect();
     drag.current.x = Math.max(r.left + 1, Math.min(e.clientX, r.right - 1));
+    drag.current.rawX = e.clientX;
     updateDrop();
   };
+  // Left the bar for the rest of the page: stop auto-scrolling and hide the line until the pointer comes back.
+  const handleBarDragLeave = (e: React.DragEvent) => {
+    if (!drag.current || e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    drag.current.x = 0;
+    setDrop(null);
+  };
+  // The dragged tab was closed mid-drag (e.g. another client deleted its request): its dragend never reaches React.
+  useEffect(() => {
+    if (draggedTabId && !tabs.some((t) => t.tabId === draggedTabId)) endDrag();
+  }, [tabs, draggedTabId]);
   const handleBarDrop = (e: React.DragEvent) => {
     const d = drag.current;
     if (!d) return;
     e.preventDefault();
-    const r = stripRef.current!.getBoundingClientRect();
-    const index = insertionAt(Math.max(r.left + 1, Math.min(e.clientX, r.right - 1)));
+    const index = dropIndexAt(e.clientX);
     const from = useRequestStore.getState().tabs.findIndex((t) => t.tabId === d.id);
     endDrag();
     if (from !== -1) doMove(d.id, index > from ? index - 1 : index);
@@ -242,12 +260,25 @@ export const RequestTabBar: React.FC = () => {
     return tabs.map((t, i) => (pred(i, pivot) ? t.tabId : undefined)).filter((id): id is string => !!id);
   };
 
+  // A saved response has nothing to save. An environment's edits live in its editor, so only the shown one can save.
+  const canSaveTab = (tab: ActiveRequest) => {
+    const { activeWorkspace, user } = useAuthStore.getState();
+    if (activeWorkspace && !['editor', 'owner'].includes(activeWorkspace.myRole) && !user?.isSuperAdmin) return false;
+    if (tab.tabType === 'snapshot') return false;
+    if (tab.tabType === 'environment') return tab.tabId === activeTabId && tab.environmentId !== 'profile-variables';
+    return true;
+  };
+
   const closeOne = async (tab: ActiveRequest) => {
     if (tab.isDirty) {
-      const { customConfirm } = await import('../../utils/dialog');
-      if (!(await customConfirm('Unsaved Changes', 'You have unsaved changes. Are you sure you want to close this tab without saving?', 'Close anyway'))) {
-        return false;
+      const { unsavedChoice } = await import('../../utils/dialog');
+      const choice = await unsavedChoice(tab.name, canSaveTab(tab));
+      if (choice === 'save') {
+        // The tab's own editor runs the normal save and closes the tab only if it went through.
+        selectTab(tab.tabId!);
+        useSaveCloseStore.setState({ tabId: tab.tabId! });
       }
+      if (choice !== 'discard') return false;
     }
     closeTab(tab.tabId!);
     return true;
@@ -312,6 +343,8 @@ export const RequestTabBar: React.FC = () => {
     <div
       className="flex items-center bg-surface border-b border-border h-9 select-none relative pr-1"
       onDragOver={handleBarDragOver}
+      onDragEnter={handleBarDragOver}
+      onDragLeave={handleBarDragLeave}
       onDrop={handleBarDrop}
     >
       {overflow.any && (
@@ -357,7 +390,7 @@ export const RequestTabBar: React.FC = () => {
                   openMenuFor(tab.tabId!, e.clientX, e.clientY);
                 }}
                 onClick={() => selectTab(tab.tabId!)}
-                className={`group relative flex items-center gap-2 pl-3 pr-1 py-1 text-xs rounded-t border-t-2 transition-colors max-w-[180px] min-w-24 shrink-0 has-[[role=tab]:focus-visible]:ring-2 has-[[role=tab]:focus-visible]:ring-primary ${
+                className={`scroll-mx-8 group relative flex items-center gap-2 pl-3 pr-1 py-1 text-xs rounded-t border-t-2 transition-colors max-w-[180px] min-w-24 shrink-0 has-[[role=tab]:focus-visible]:ring-2 has-[[role=tab]:focus-visible]:ring-primary ${
                   draggedTabId ? 'cursor-grabbing' : 'cursor-grab'
                 } ${draggedTabId === tab.tabId ? 'opacity-40' : ''} ${
                   isActive
@@ -381,7 +414,7 @@ export const RequestTabBar: React.FC = () => {
                       {tabKindLabel(tab)}
                     </span>
                   )}
-                  <span className="truncate flex-1 font-sans">{tab.name}</span>
+                  <span dir="auto" className="truncate flex-1 text-left font-sans">{tab.name}</span>
                   {tab.isConflicted && (
                     <AlertTriangle data-testid="conflict-indicator" aria-label="Conflicted with server version" className="w-3 h-3 text-warning shrink-0"><title>Conflicted with server version</title></AlertTriangle>
                   )}
@@ -550,7 +583,7 @@ function OpenTabsList({ limit, onClose, closeOne }: { limit: number; onClose: ()
             className={`flex items-center gap-2 px-2.5 py-1 cursor-pointer hover:bg-hover ${t.tabId === activeTabId ? 'font-semibold' : ''}`}
           >
             <span className={`text-2xs font-bold w-10 shrink-0 ${tabKindColor(t)}`}>{tabKindLabel(t)}</span>
-            <span className="flex-1 min-w-0 truncate">{t.name}</span>
+            <span dir="auto" className="flex-1 min-w-0 truncate text-left">{t.name}</span>
             {t.isDirty && <span className="shrink-0 inline-flex items-center rounded-md px-1.5 h-[18px] text-2xs font-medium bg-warning-subtle text-warning">Unsaved</span>}
             <button
               type="button"

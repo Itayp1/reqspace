@@ -2,6 +2,7 @@ import { test, expect, API_URL, registerApi, type Page } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
 import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi } from '../helpers';
 import { io } from 'socket.io-client';
+import { mockServer, scene, envVar } from '../scene';
 
 
 // SOCK-1: a socket event must mutate the observer's store in place — no
@@ -260,6 +261,47 @@ test('a teammate refreshes the WSDL: toast, "Not in WSDL" badge, and a banner in
   await a.dispose();
 });
 
+/** Find and replace by a teammate: a clean tab follows, a tab with unsaved edits gets a banner, one toast. */
+test('a teammate find and replace: toast, clean tab updates, banner instead of overwriting unsaved edits', async ({ page, browser }) => {
+  const emailB = await registerUser(page, 'fr_observer', 'Observer');
+  const ctxA = await browser.newContext();
+  const emailA = await registerUser(await ctxA.newPage(), 'fr_actor', 'Dana Replace');
+  await ctxA.close();
+  const a = await apiAs(emailA);
+  const ws = await (await a.post('/api/workspaces', { data: { name: `FR WS ${Date.now()}` } })).json();
+  expect((await a.post(`/api/workspaces/${ws._id}/members`, { data: { email: emailB, role: 'editor' } })).status()).toBe(201);
+  const col = await (await a.post(`/api/workspaces/${ws._id}/collections`, { data: { name: 'LiveFR' } })).json();
+  for (const name of ['CleanOne', 'DirtyOne']) {
+    await a.post(`/api/collections/${col._id}/requests`, { data: { name, method: 'GET', url: `http://old.example.test/${name}` } });
+  }
+
+  await page.reload();
+  await selectWorkspace(page, ws._id);
+  await page.getByTestId('node-LiveFR').click();
+  for (const name of ['CleanOne', 'DirtyOne']) {
+    const loaded = page.waitForResponse((r) => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'GET');
+    await page.getByTestId(`node-${name}`).click();
+    await loaded;
+  }
+  await page.getByTestId('request-url-input').fill('http://old.example.test/local-edit');
+  await page.waitForLoadState('networkidle');
+
+  const preview = await (await a.post(`/api/collections/${col._id}/find-replace/preview`, { data: { target: 'url', op: { kind: 'text', find: 'old.example', replace: 'new.example', matchCase: false, wholeWord: false, regex: false } } })).json();
+  const res = await a.post(`/api/collections/${col._id}/find-replace/apply`, { data: { previewId: preview.previewId } });
+  expect(res.status(), await res.text()).toBe(200);
+
+  await expect(page.getByTestId('toast-info').filter({ hasText: 'Dana Replace replaced 2 matches in LiveFR' })).toBeVisible({ timeout: 15000 });
+  const banner = page.getByTestId('bulk-replace-banner');
+  await expect(banner).toContainText('Find and replace changed this request.');
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://old.example.test/local-edit');
+  await banner.getByRole('button', { name: 'Load new version' }).click();
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://new.example.test/DirtyOne');
+  await page.getByTestId('node-CleanOne').click();
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://new.example.test/CleanOne');
+  await a.dispose();
+});
+
 test.describe('Socket events coverage', () => {
   test('Cover all 13 event families via direct socket connection', async ({ request, baseURL }) => {
     // 1. Login as admin and get cookie
@@ -478,6 +520,49 @@ test('[RT-M3] after a reconnect environments and clean open tabs are refreshed, 
   // The unsaved edit survives the reconnect.
   await page.getByTestId('node-M3Dirty').click();
   await expect(page.getByTestId('request-url-input')).toHaveValue('http://localhost/local-edit');
+});
+
+// BUG-1: the reconnect refresh read the Globals from the environments list, which never holds them, and nulled them.
+test('[BUG-1] global variables survive a socket reconnect', async ({ page }) => {
+  const seen = await mockServer(page);
+  let live: { page: any; server: any } | null = null;
+  await page.routeWebSocket(/\/ws\/\?EIO=/, (ws) => {
+    const server = ws.connectToServer();
+    live = { page: ws, server };
+  });
+  const { wsId } = await scene(page, { url: 'https://mock.test/x?g={{gk}}' });
+  expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [envVar('gk', 'gv')] }, headers: { origin: new URL(page.url()).origin } })).ok()).toBeTruthy();
+  await page.reload();
+  await page.getByTestId('node-Col').click();
+  await page.getByTestId('node-Req').click();
+  await page.waitForLoadState('networkidle');
+
+  const refreshed = page.waitForResponse((r) => /\/environments$/.test(r.url()), { timeout: 20000 });
+  live!.server.close();
+  live!.page.close();
+  await refreshed;
+  await page.waitForTimeout(500); // the store takes the answer
+
+  await page.getByTestId('request-send-btn').click();
+  await expect.poll(() => seen.map((r) => r.url)).toEqual(['https://mock.test/x?g=gv']);
+});
+
+// BUG-3: SocketSync looked for a tab by tabId === request id; a tab saved from "New Request" keeps its random tabId.
+test('[BUG-3] a tab saved from New Request receives live updates', async ({ page }) => {
+  await registerUser(page, 'bug3', 'Bug Three');
+  await createCollectionUi(page, 'B3Col');
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('request-url-input').fill('https://mock.test/mine');
+  await page.getByTestId('request-save-btn').click();
+  const created = page.waitForResponse((r) => /\/requests$/.test(r.url()) && r.request().method() === 'POST');
+  await page.getByTestId('save-req-name-input').fill('B3Req');
+  await page.getByTestId('save-req-submit-btn').click();
+  const saved = await (await created).json();
+  await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+
+  // Another session saves it (no client-session header).
+  expect((await page.request.put(`/api/requests/${saved._id}`, { data: { url: 'https://mock.test/theirs' }, headers: { origin: new URL(page.url()).origin } })).ok()).toBeTruthy();
+  await expect(page.getByTestId('request-url-input')).toHaveValue('https://mock.test/theirs');
 });
 
 test.describe("realtime-conflict", () => {

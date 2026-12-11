@@ -36,6 +36,7 @@ export class SqlWorkspace extends Model {
   declare ownerId: string;
   declare isPublic: boolean;
   declare isPersonal: boolean;
+  declare filesUsedBytes: number;
   declare createdAt: Date;
   declare updatedAt: Date;
 }
@@ -43,6 +44,10 @@ export class SqlWorkspace extends Model {
 // ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
 // COLLECTIONS
 // ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
+export class SqlFileBlob extends Model {}
+export class SqlFileBlobData extends Model {}
+export class SqlFileRef extends Model {}
+
 export class SqlCollection extends Model {
   declare id: string;
   declare workspaceId: string;
@@ -373,7 +378,7 @@ export function initSqlModels() {
     status: { type: DataTypes.STRING(20), defaultValue: 'active' },
     avatar: { type: DataTypes.STRING(255), allowNull: true },
     settings: { type: DataTypes.TEXT, defaultValue: '{}', ...secretJsonAttribute('settings', 'settings') },
-    clientCertificates: { type: DataTypes.TEXT, defaultValue: '[]' },
+    clientCertificates: { type: DataTypes.TEXT('long'), defaultValue: () => '[]' },
     historyUsedBytes: { type: DataTypes.INTEGER, defaultValue: 0 },
     mustChangePassword: { type: DataTypes.BOOLEAN, defaultValue: false },
     lastLoginAt: { type: DataTypes.DATE, allowNull: true },
@@ -384,18 +389,42 @@ export function initSqlModels() {
   SqlWorkspace.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
     name: { type: DataTypes.STRING(255), allowNull: false },
-    description: { type: DataTypes.TEXT, defaultValue: '' },
+    description: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
     ownerId: { type: DataTypes.STRING(36), allowNull: false },
     isPublic: { type: DataTypes.BOOLEAN, defaultValue: false },
     // The auto-created workspace every user gets on signup (see
     // createPersonalWorkspace) — the only valid fork *target*, per the fork
     // restriction in routes/forks.ts. Not user-editable.
     isPersonal: { type: DataTypes.BOOLEAN, defaultValue: false },
+    // Bytes of attached files (file_blobs) held by this workspace.
+    filesUsedBytes: { type: DataTypes.BIGINT, allowNull: false, defaultValue: 0 },
   }, { sequelize: sq, tableName: 'workspaces', timestamps: true, indexes: [
     { fields: ['ownerId'] },
     { name: 'idx_workspaces_is_public', fields: ['isPublic'] },
     { name: 'idx_workspaces_created_id', fields: ['createdAt', 'id'] },
   ] });
+
+  // Attached files: content-addressed per workspace, the bytes in their own table so metadata queries stay light.
+  SqlFileBlob.init({
+    id: { type: DataTypes.STRING(36), primaryKey: true },
+    workspaceId: { type: DataTypes.STRING(36), allowNull: false },
+    sha256: { type: DataTypes.STRING(64), allowNull: false },
+    sizeBytes: { type: DataTypes.INTEGER, allowNull: false },
+    contentType: { type: DataTypes.STRING(255), allowNull: false },
+    createdBy: { type: DataTypes.STRING(36), allowNull: false },
+    createdAt: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
+  }, { sequelize: sq, tableName: 'file_blobs', timestamps: false, indexes: [{ unique: true, fields: ['workspaceId', 'sha256'] }] });
+  SqlFileBlobData.init({
+    blobId: { type: DataTypes.STRING(36), primaryKey: true },
+    data: { type: DataTypes.BLOB('long'), allowNull: false },
+  }, { sequelize: sq, tableName: 'file_blob_data', timestamps: false });
+  SqlFileRef.init({
+    id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+    workspaceId: { type: DataTypes.STRING(36), allowNull: false },
+    sha256: { type: DataTypes.STRING(64), allowNull: false },
+    ownerType: { type: DataTypes.STRING(16), allowNull: false },
+    ownerId: { type: DataTypes.STRING(36), allowNull: false },
+  }, { sequelize: sq, tableName: 'file_refs', timestamps: false, indexes: [{ fields: ['ownerType', 'ownerId'] }, { fields: ['workspaceId', 'sha256'] }] });
 
   // No foreign keys on purpose: sync({ alter: true }) rebuilds SQLite tables and would cascade-delete these rows.
   SqlWorkspaceMember.init({
@@ -411,12 +440,12 @@ export function initSqlModels() {
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
     workspaceId: { type: DataTypes.STRING(36), allowNull: false },
     name: { type: DataTypes.STRING(255), allowNull: false },
-    description: { type: DataTypes.TEXT, defaultValue: '' },
-    variables: { type: DataTypes.TEXT, defaultValue: '[]', ...secretJsonAttribute('variables', 'variables') },
+    description: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
+    variables: { type: DataTypes.TEXT('long'), defaultValue: () => '[]', ...secretJsonAttribute('variables', 'variables') },
     // Ancestor auth for requests set to `inherit` — see migration 015.
-    auth: { type: DataTypes.TEXT, defaultValue: '{"type":"none"}', ...secretJsonAttribute('auth', 'auth') },
-    preRequestScript: { type: DataTypes.TEXT, defaultValue: '' },
-    testScript: { type: DataTypes.TEXT, defaultValue: '' },
+    auth: { type: DataTypes.TEXT('long'), defaultValue: () => '{"type":"none"}', ...secretJsonAttribute('auth', 'auth') },
+    preRequestScript: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
+    testScript: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
     roles: { type: DataTypes.TEXT, defaultValue: '[]' },
     order: { type: DataTypes.INTEGER, defaultValue: 0 },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
@@ -432,12 +461,12 @@ export function initSqlModels() {
     collectionId: { type: DataTypes.STRING(36), allowNull: false },
     parentFolderId: { type: DataTypes.STRING(36), allowNull: true },
     name: { type: DataTypes.STRING(255), allowNull: false },
-    description: { type: DataTypes.TEXT, defaultValue: '' },
+    description: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
     // Pass-through by default so an untouched folder doesn't shadow its
     // collection's auth — see migration 015.
-    auth: { type: DataTypes.TEXT, defaultValue: '{"type":"inherit"}', ...secretJsonAttribute('auth', 'auth') },
-    preRequestScript: { type: DataTypes.TEXT, defaultValue: '' },
-    testScript: { type: DataTypes.TEXT, defaultValue: '' },
+    auth: { type: DataTypes.TEXT('long'), defaultValue: () => '{"type":"inherit"}', ...secretJsonAttribute('auth', 'auth') },
+    preRequestScript: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
+    testScript: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
     roles: { type: DataTypes.TEXT, defaultValue: '[]' },
     order: { type: DataTypes.INTEGER, defaultValue: 0 },
   }, {
@@ -451,17 +480,17 @@ export function initSqlModels() {
     folderId: { type: DataTypes.STRING(36), allowNull: true },
     name: { type: DataTypes.STRING(255), allowNull: false },
     method: { type: DataTypes.STRING(10), defaultValue: 'GET' },
-    url: { type: DataTypes.TEXT, defaultValue: '' },
-    params: { type: DataTypes.TEXT, defaultValue: '[]' },
-    headers: { type: DataTypes.TEXT, defaultValue: '[]' },
-    auth: { type: DataTypes.TEXT, defaultValue: '{"type":"none"}', ...secretJsonAttribute('auth', 'auth') },
-    body: { type: DataTypes.TEXT, defaultValue: '{"mode":"none"}' },
-    settings: { type: DataTypes.TEXT, defaultValue: '{}', ...secretJsonAttribute('settings', 'settings') },
-    preRequestScript: { type: DataTypes.TEXT, defaultValue: '' },
-    testScript: { type: DataTypes.TEXT, defaultValue: '' },
-    description: { type: DataTypes.TEXT, defaultValue: '' },
+    url: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
+    params: { type: DataTypes.TEXT('long'), defaultValue: () => '[]' },
+    headers: { type: DataTypes.TEXT('long'), defaultValue: () => '[]' },
+    auth: { type: DataTypes.TEXT('long'), defaultValue: () => '{"type":"none"}', ...secretJsonAttribute('auth', 'auth') },
+    body: { type: DataTypes.TEXT('long'), defaultValue: () => '{"mode":"none"}' },
+    settings: { type: DataTypes.TEXT('long'), defaultValue: () => '{}', ...secretJsonAttribute('settings', 'settings') },
+    preRequestScript: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
+    testScript: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
+    description: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
     order: { type: DataTypes.INTEGER, defaultValue: 0 },
-    comments: { type: DataTypes.TEXT, defaultValue: '[]' },
+    comments: { type: DataTypes.TEXT('long'), defaultValue: () => '[]' },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
     updatedBy: { type: DataTypes.STRING(36), allowNull: true },
     // CONFLICT-SESSION (migration 035): the client session of the last content write, and the compare-and-set token.
@@ -482,7 +511,7 @@ export function initSqlModels() {
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
     workspaceId: { type: DataTypes.STRING(36), allowNull: false },
     name: { type: DataTypes.STRING(255), allowNull: false },
-    variables: { type: DataTypes.TEXT, defaultValue: '[]', ...secretJsonAttribute('variables', 'variables') },
+    variables: { type: DataTypes.TEXT('long'), defaultValue: () => '[]', ...secretJsonAttribute('variables', 'variables') },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
     updatedBy: { type: DataTypes.STRING(36), allowNull: true },
     updatedBySession: { type: DataTypes.STRING(64), allowNull: true },
@@ -492,7 +521,7 @@ export function initSqlModels() {
   SqlGlobalEnvironment.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
     workspaceId: { type: DataTypes.STRING(36), allowNull: false, unique: true },
-    variables: { type: DataTypes.TEXT, defaultValue: '[]', ...secretJsonAttribute('variables', 'variables') },
+    variables: { type: DataTypes.TEXT('long'), defaultValue: () => '[]', ...secretJsonAttribute('variables', 'variables') },
     updatedBy: { type: DataTypes.STRING(36), allowNull: true },
     updatedBySession: { type: DataTypes.STRING(64), allowNull: true },
     version: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
@@ -505,11 +534,11 @@ export function initSqlModels() {
     userId: { type: DataTypes.STRING(36), allowNull: false },
     workspaceId: { type: DataTypes.STRING(36), allowNull: false },
     method: { type: DataTypes.STRING(10) },
-    url: { type: DataTypes.TEXT },
+    url: { type: DataTypes.TEXT('long') },
     statusCode: { type: DataTypes.INTEGER, allowNull: true },
     duration: { type: DataTypes.INTEGER, allowNull: true },
-    requestData: { type: DataTypes.TEXT, defaultValue: '{}' },
-    responseData: { type: DataTypes.TEXT, defaultValue: '{}' },
+    requestData: { type: DataTypes.TEXT('long'), defaultValue: () => '{}', ...secretJsonAttribute('requestData', 'historyRequest') },
+    responseData: { type: DataTypes.TEXT('long'), defaultValue: () => '{}' },
     responseSizeBytes: { type: DataTypes.INTEGER, defaultValue: 0 },
   }, { sequelize: sq, tableName: 'history', timestamps: true, updatedAt: false, indexes: [{ fields: ['userId', 'workspaceId'] }, { fields: ['createdAt'] }, { fields: ['userId', 'workspaceId', 'createdAt'], name: 'idx_history_user_ws_created' }, { fields: ['userId', 'createdAt'], name: 'idx_history_user_created' }] });
 
@@ -539,7 +568,7 @@ export function initSqlModels() {
     token: { type: DataTypes.STRING(64), allowNull: false, unique: true },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
     expiresAt: { type: DataTypes.DATE, allowNull: true },
-    variables: { type: DataTypes.TEXT, allowNull: true, ...secretJsonAttribute('variables', 'shareVariables') },
+    variables: { type: DataTypes.TEXT('long'), allowNull: true, ...secretJsonAttribute('variables', 'shareVariables') },
     envMode: { type: DataTypes.STRING(16), allowNull: true },
     sourceEnvironmentId: { type: DataTypes.STRING(36), allowNull: true },
     sourceEnvironmentName: { type: DataTypes.STRING(255), allowNull: true },
@@ -559,13 +588,13 @@ export function initSqlModels() {
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
     workspaceId: { type: DataTypes.STRING(36), allowNull: false },
     userId: { type: DataTypes.STRING(36), allowNull: false },
-    variables: { type: DataTypes.TEXT, defaultValue: '[]', ...secretJsonAttribute('variables', 'variables') },
+    variables: { type: DataTypes.TEXT('long'), defaultValue: () => '[]', ...secretJsonAttribute('variables', 'variables') },
   }, { sequelize: sq, tableName: 'local_variables', timestamps: true, indexes: [{ fields: ['workspaceId', 'userId'], unique: true }] });
 
   SqlUserProfileVariable.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
     userId: { type: DataTypes.STRING(36), allowNull: false, unique: true },
-    variables: { type: DataTypes.TEXT, defaultValue: '[]', ...secretJsonAttribute('variables', 'variables') },
+    variables: { type: DataTypes.TEXT('long'), defaultValue: () => '[]', ...secretJsonAttribute('variables', 'variables') },
   }, { sequelize: sq, tableName: 'user_profile_variables', timestamps: false, updatedAt: 'updatedAt', createdAt: false });
 
   SqlCollectionFork.init({
@@ -613,7 +642,7 @@ export function initSqlModels() {
     collectionId: { type: DataTypes.STRING(36), allowNull: false },
     workspaceId: { type: DataTypes.STRING(36), allowNull: false },
     name: { type: DataTypes.STRING(120), allowNull: false },
-    description: { type: DataTypes.TEXT, allowNull: true },
+    description: { type: DataTypes.TEXT('long'), allowNull: true },
     request: { type: DataTypes.TEXT('long'), allowNull: false, ...secretJsonAttribute('request', 'snapshotRequest') },
     responseStatus: { type: DataTypes.INTEGER, allowNull: false },
     responseStatusText: { type: DataTypes.STRING(200), allowNull: true },

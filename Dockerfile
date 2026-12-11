@@ -13,6 +13,10 @@ RUN cd client && pnpm install --frozen-lockfile
 COPY client ./client
 ARG APP_VERSION=dev
 RUN cd client && APP_VERSION=$APP_VERSION pnpm run build
+# The command-line runner (`reqspace run`): it shares the server's collection parser and the desktop app's HTTP sender.
+COPY server/src/utils ./server/src/utils
+COPY electron/httpRequest.js ./electron/httpRequest.js
+RUN cd client && pnpm run build:cli
 
 # Package the browser extension so the web app can serve it for "Load unpacked".
 COPY extension ./extension
@@ -44,6 +48,8 @@ COPY --from=builder /app/server/dist ./server/dist
 # The agent skill template served by /api/auth/agent-skill.zip
 COPY --from=builder /app/server/assets ./server/assets
 COPY --from=builder /app/client/dist ./client/dist
+COPY --from=builder /app/client/dist-cli ./cli
+RUN chmod +x /app/cli/reqspace.mjs && ln -s /app/cli/reqspace.mjs /usr/local/bin/reqspace
 COPY --from=builder /app/reqspace-transport.zip ./reqspace-transport.zip
 # Source folder: the .crx is rebuilt per request with the downloading site's origin as its default allowed origin.
 COPY --from=builder /app/extension ./extension

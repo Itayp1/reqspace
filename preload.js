@@ -1,4 +1,19 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+// The main process reads `filePath` from disk, so only this script may set it, from a File the user
+// really picked: whatever the page itself put there is dropped.
+function withFilePaths(payload, files) {
+  const part = (p) => {
+    const { filePath, ...rest } = p;
+    return rest.fileIndex === undefined ? rest : { ...rest, filePath: webUtils.getPathForFile(files[rest.fileIndex]) };
+  };
+  const body = payload && payload.body;
+  if (!body || typeof body !== 'object') return payload;
+  if (body._isBinary) return { ...payload, body: part(body) };
+  if (body._isFormData) return { ...payload, body: { ...body, items: body.items.map(part) } };
+  const { filePath, ...rest } = body;
+  return { ...payload, body: rest };
+}
 
 // The setup screen is the only renderer content that needs to talk to the main
 // process. Exposing just this call lets the window run with contextIsolation
@@ -15,11 +30,13 @@ contextBridge.exposeInMainWorld('reqspaceSetup', {
 // Skipped only when the app is launched with --e2e-web-transport (automated UI tests, see main.js).
 if (!process.argv.includes('--e2e-web-transport')) {
   contextBridge.exposeInMainWorld('electron', {
-    sendRequest: (payload, requestId) => ipcRenderer.invoke('reqspace:send-request', payload, requestId),
+    sendRequest: (payload, requestId, files) => ipcRenderer.invoke('reqspace:send-request', withFilePaths(payload, files), requestId),
+    hasFilePath: (file) => !!webUtils.getPathForFile(file),
     abortRequest: (requestId) => ipcRenderer.send('reqspace:abort-request', requestId),
     // A body over the size cap stays in the main process: stream it to a file the user picks, or drop it.
     saveOversized: (id, suggestedName) => ipcRenderer.invoke('reqspace:oversized-save', id, suggestedName),
     discardOversized: (id) => ipcRenderer.send('reqspace:oversized-discard', id),
+    certificatesChanged: () => ipcRenderer.send('reqspace:certificates-changed'),
     // Login screen escape hatch: restart in single-user offline mode.
     workOffline: () => ipcRenderer.send('reqspace:work-offline'),
     // Live connections (Kafka, authenticated WebSocket); results are { ok, data | error }.

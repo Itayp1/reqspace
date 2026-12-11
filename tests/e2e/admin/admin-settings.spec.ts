@@ -599,13 +599,27 @@ test.describe('Full system backup (admin)', () => {
     const admin = await apiAsAdmin();
     const exp = await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } });
     expect(exp.status()).toBe(200);
-    const envelope = JSON.parse((await exp.body()).toString());
-    envelope.tag = Buffer.from(envelope.tag, 'base64').subarray(0, 4).toString('base64');
+    // The tag is the last 16 bytes of the file: leave 4 of them.
+    const shortened = (await exp.body()).subarray(0, -12);
     const res = await admin.post('/api/admin/system/import/preview?mode=merge', {
-      data: Buffer.from(JSON.stringify(envelope)),
+      data: shortened,
       headers: { 'content-type': 'application/octet-stream', 'x-transfer-password': pw('backup-pass-1') },
     });
     expect(res.status()).toBe(422);
+  });
+
+  test('[STREAM-BACKUP] the previewed file is imported by its upload id without being sent again', async () => {
+    const admin = await apiAsAdmin();
+    const file = await (await admin.post('/api/admin/system/export', { data: { password: 'backup-pass-1' } })).body();
+    const headers = { 'content-type': 'application/octet-stream', 'x-transfer-password': pw('backup-pass-1') };
+    const prev = await admin.post('/api/admin/system/import/preview?mode=merge', { data: file, headers });
+    expect(prev.status()).toBe(200);
+    const { uploadId } = await prev.json();
+    const url = `/api/admin/system/import?mode=merge&onConflict=keep&uploadId=${uploadId}`;
+    const done = await admin.post(url, { headers });
+    expect(done.status(), await done.text()).toBe(200);
+    expect((await done.json()).skipped.users).toBeGreaterThan(0);
+    expect((await admin.post(url, { headers })).status()).toBe(410); // dropped after the import
   });
 
   test('export needs a password of at least 8 characters and an admin', async ({ request }) => {
@@ -667,6 +681,16 @@ test.describe('Full system backup (admin)', () => {
     await page.getByTestId('system-import-btn').click();
     await expect(page.getByRole('alertdialog')).toContainText('Overwrite');
     await page.getByTestId('confirm-cancel-btn').click();
+
+    // The import names the file the preview uploaded instead of sending it a second time.
+    await page.getByTestId('system-import-on-conflict-keep').check();
+    await page.getByTestId('system-import-btn').click();
+    const imported = page.waitForResponse((r) => r.url().includes('/api/admin/system/import?'));
+    await page.getByTestId('confirm-btn').click();
+    const response = await imported;
+    expect(response.status()).toBe(200);
+    expect(response.url()).toContain('uploadId=');
+    expect(response.request().postDataBuffer()?.length ?? 0).toBe(0);
   });
 });
 });
@@ -813,6 +837,43 @@ test.describe('Admin dump import / export (API)', () => {
     expect(res.status()).toBe(409);
     const cols = await (await u.ctx.get(`/api/workspaces/${u.wsId}/collections`)).json();
     expect(cols.length).toBe(1);
+  });
+
+  test('[STREAM-EXPORT] a dump longer than one page keeps every request and is compressed', async () => {
+    const admin = await apiAsAdmin();
+    const u = await newUser('stream-exp');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Many');
+    await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'r0', method: 'GET', url: 'https://example.com' } });
+    const dump = await (await admin.get(`/api/admin/export/${u.wsId}`)).json();
+    dump.requests = Array.from({ length: 250 }, (_, i) => ({ ...dump.requests[0], id: `stream-${i}`, name: `r${i}` }));
+    const target = await newUser('stream-imp');
+    const imported = await admin.post(`/api/admin/import/${target.wsId}?mode=append`, { data: dump });
+    expect(imported.ok(), await imported.text()).toBeTruthy();
+
+    const res = await admin.get(`/api/admin/export/${target.wsId}`);
+    expect(res.headers()['content-encoding']).toMatch(/gzip|br/);
+    const names = (await res.json()).requests.map((r: any) => r.name);
+    expect(names.sort()).toEqual(dump.requests.map((r: any) => r.name).sort());
+  });
+
+  test('[WS-EXPORT-SECRETS] auth leaves a workspace dump only in the encrypted, password-protected file', async () => {
+    const admin = await apiAsAdmin();
+    const u = await newUser('wsenc');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Auth');
+    await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'r', method: 'GET', url: 'https://example.com', auth: { type: 'bearer', bearer: { token: 'WS-AUTH-SECRET' } } } });
+    expect(await (await admin.get(`/api/admin/export/${u.wsId}`)).text()).not.toContain('WS-AUTH-SECRET');
+    expect((await admin.get(`/api/admin/export/${u.wsId}?includeSecrets=true`)).status()).toBe(400);
+
+    const file = await (await admin.post(`/api/admin/export/${u.wsId}`, { data: { password: 'export-pass-1' } })).body();
+    expect(file.toString('latin1')).not.toContain('WS-AUTH-SECRET');
+    const target = await newUser('wsenc-imp');
+    const imported = await admin.post(`/api/admin/import/${target.wsId}?mode=append`, {
+      data: file, headers: { 'Content-Type': 'application/octet-stream', 'x-transfer-password': Buffer.from('export-pass-1').toString('base64') },
+    });
+    expect(imported.ok(), await imported.text()).toBeTruthy();
+    const [col] = await (await target.ctx.get(`/api/workspaces/${target.wsId}/collections`)).json();
+    const [made] = await (await target.ctx.get(`/api/collections/${idOf(col)}/requests`)).json();
+    expect(made.auth.bearer.token).toBe('WS-AUTH-SECRET');
   });
 
   test('[L5.5] workspace dump does not contain secret variable values in plaintext by default', async () => {

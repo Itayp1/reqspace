@@ -104,7 +104,7 @@ function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
           <h2 id="tab-limit-title" className="text-lg font-semibold">Tab limit reached</h2>
           <p className="mt-1.5 text-sm text-text-muted leading-relaxed">
             You have <b className="text-text">{total}</b> tabs open and the limit is <b className="text-text">{max}</b>.{' '}
-            Close {need === 1 ? 'a tab' : <><b className="text-text">{need}</b> tabs</>} to open <b className="text-text">“{pendingName}”</b>.
+            Close {need === 1 ? 'a tab' : <><b className="text-text">{need}</b> tabs</>} to open <b className="text-text">“<bdi>{pendingName}</bdi>”</b>.
             {need > 1 && <><br />You have more tabs open than the limit (it was lowered, or the tabs were open before).</>}
           </p>
         </header>
@@ -127,7 +127,7 @@ function TabLimitDialogBody({ pending }: { pending: TabLimitPending }) {
               <label className="flex items-center gap-2.5 px-3 py-1.5 rounded-md cursor-pointer text-sm hover:bg-hover">
                 <input type="checkbox" className="accent-primary-strong shrink-0" checked={selected.has(t.tabId!)} onChange={(e) => toggle(t.tabId!, e.target.checked)} />
                 <span className={`text-2xs font-bold w-10 shrink-0 ${tabKindColor(t)}`}>{tabKindLabel(t)}</span>
-                <span className="flex-1 min-w-0 truncate">{t.name}</span>
+                <span dir="auto" className="flex-1 min-w-0 truncate text-left">{t.name}</span>
                 {t.isDirty && <Badge tone="warning">Unsaved</Badge>}
                 {t.tabId === activeTabId && <Badge>Current</Badge>}
                 <span className="text-2xs text-text-muted whitespace-nowrap">{ago(t.lastUsedAt)}</span>

@@ -7,7 +7,6 @@ import { useToastStore } from './toastStore';
 export interface GlobalSettings {
   followRedirects: boolean;
   verifySsl: boolean;
-  sendNoCacheHeader: boolean;
   encodeUrl: boolean;
   timeout: number; // ms, 0 = no timeout
   proxyEnabled: boolean;
@@ -18,7 +17,6 @@ export interface GlobalSettings {
   proxyPassword?: string;
   saveHistory: boolean;
   sendCookies?: boolean; // auto-attach cookies from the Cookie Jar (default false)
-  clientCertPath?: string;
   shortcuts: {
     search: string;
     save: string;
@@ -35,7 +33,10 @@ export interface GlobalSettings {
   /** Validate responses of WSDL-linked requests after every send (a request can override it). Off by default. */
   validateResponses?: boolean;
   collectionSort?: Record<string, CollectionSort>; // per workspace id
-  pinnedCollections?: Record<string, string[]>; // collection ids per workspace id
+  /** Favorite collection ids per workspace id (the key keeps its old name, so collections pinned before are favorites). */
+  pinnedCollections?: Record<string, string[]>;
+  /** Favorite request ids per workspace id. */
+  favoriteRequests?: Record<string, string[]>;
 }
 
 export type CollectionSort = 'manual' | 'created' | 'updated' | 'name';
@@ -84,7 +85,6 @@ export const useSettingsStore = create<SettingsStore>()(
       settings: {
         followRedirects: true,
         verifySsl: false,
-        sendNoCacheHeader: false,
         encodeUrl: true,
         timeout: 0,
         proxyEnabled: false,
@@ -150,3 +150,23 @@ onUserScopeChange((prev) => {
   if (prev) useSettingsStore.setState(useSettingsStore.getInitialState(), true);
   void useSettingsStore.persist.rehydrate();
 });
+
+/** Favorites are personal: per user (the settings) and per workspace. */
+export type FavoriteKind = 'collection' | 'request';
+const favKey = (kind: FavoriteKind): 'pinnedCollections' | 'favoriteRequests' => (kind === 'collection' ? 'pinnedCollections' : 'favoriteRequests');
+
+/** The favorite ids of a kind in a workspace. */
+export const useFavoriteIds = (kind: FavoriteKind, workspaceId?: string | null): string[] => {
+  const ids = useSettingsStore((st) => (workspaceId ? st.settings[favKey(kind)]?.[workspaceId] : undefined));
+  return ids ?? NO_IDS;
+};
+const NO_IDS: string[] = [];
+
+export const toggleFavorite = (kind: FavoriteKind, workspaceId: string | null | undefined, id: string) => {
+  if (!workspaceId) return;
+  const key = favKey(kind);
+  const map = useSettingsStore.getState().settings[key] ?? {};
+  const ids = map[workspaceId] ?? [];
+  const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+  useSettingsStore.getState().updateSettings({ [key]: { ...map, [workspaceId]: next } });
+};

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { exportEnvironment } from '../../utils/exportFiles';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
@@ -6,6 +7,7 @@ import { Button } from '../ui/Button';
 import { Lock, Eye, EyeOff, Trash2, Download, Save, Plus, ArrowLeftToLine } from 'lucide-react';
 import { useToastStore } from '../../store/toastStore';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
+import { useSaveAndClose } from '../../hooks/useSaveAndClose';
 import api from '../../api/axios';
 import { VariableNameInput } from '../common/VariableNameInput';
 import { suggestVariableNames } from '../../utils/variables';
@@ -144,9 +146,10 @@ export function EnvironmentTabEditor() {
     setRevealedIndices(newSet);
   };
 
-  const handleSave = async () => {
-    if (!env) return;
-    if (isGlobal && !activeWorkspace) return;
+  /** Resolves true only when the server has the changes. */
+  const handleSave = async (): Promise<boolean> => {
+    if (!env) return false;
+    if (isGlobal && !activeWorkspace) return false;
     setSaving(true);
     // The global env is a separate table/endpoint keyed by workspace, not a row in the regular environments table —
     // PUT /environments/:id would 404 since that id never exists there.
@@ -166,13 +169,13 @@ export function EnvironmentTabEditor() {
         const choice = await conflictChoice(`A newer version of this environment exists on the server, updated by ${who}${when}. Do you want to overwrite it?`,
           envConflictDiff(cur, { name, variables: localVars }, isGlobal));
         if (choice === 'load') {
-          if (await confirmDiscardEdits()) { loadServerVersion(cur); return; }
+          if (await confirmDiscardEdits()) { loadServerVersion(cur); return false; }
         }
         if (choice !== 'overwrite') {
           // Cancel: the tab stays marked; its banner offers the server version later.
           updateActiveRequest({ isConflicted: true });
           if (tabId) useConflictBanner.getState().put(tabId, { by: who, server: cur });
-          return;
+          return false;
         }
         res = await put(cur.version);
       }
@@ -190,38 +193,18 @@ export function EnvironmentTabEditor() {
       updateActiveRequest(isGlobal ? { isConflicted: false } : { name, isDirty: false, isConflicted: false });
       markSaved();
       useToastStore.getState().addToast('success', 'Environment saved');
+      return true;
     } catch (e) {
       console.error(e);
       useToastStore.getState().addToast('error', 'Failed to save environment');
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
   const handleExport = () => {
-    if (!env) return;
-    // Postman's environment format, so the file opens there and comes back
-    // through Import > File here.
-    const exportable = {
-      name: env.name || 'Globals',
-      values: (localVars || []).filter(v => v.key).map(v => ({
-        key: v.key,
-        // Same precedence as resolution: an empty current value falls back to the initial one.
-        value: v.currentValue || v.initialValue || v.value || '',
-        type: v.isSecret ? 'secret' : 'default',
-        enabled: v.enabled !== false,
-      })),
-      _postman_variable_scope: 'environment',
-      _reqSpace_variable_scope: 'environment',
-    };
-    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(exportable, null, 2));
-    const downloadAnchorNode = document.createElement('a');
-    downloadAnchorNode.setAttribute("href", dataStr);
-    downloadAnchorNode.setAttribute("download", `${env.name}.reqspace_environment.json`);
-    document.body.appendChild(downloadAnchorNode);
-    downloadAnchorNode.click();
-    downloadAnchorNode.remove();
-    void import('../../store/toastStore').then(({ useToastStore }) => useToastStore.getState().addToast('success', `Exported “${env.name || 'Globals'}”`));
+    if (env) exportEnvironment(env.name, localVars || []);
   };
 
   const handleCopyToWorkspace = async () => {
@@ -242,6 +225,7 @@ export function EnvironmentTabEditor() {
   };
 
   useSaveShortcut(() => { if (canWrite) handleSave(); });
+  useSaveAndClose(tabId, handleSave);
 
   if (!env) return (
     <div className="p-4 flex flex-col items-start gap-3 text-text-muted" data-testid="env-not-found">
@@ -276,9 +260,37 @@ export function EnvironmentTabEditor() {
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           {/* UX P3: a viewer's values look like inputs; say they are read-only. */}
           {!canWrite && <span data-testid="env-view-only" title="Your role in this workspace is viewer" className="text-xs text-text-muted px-1.5 py-0.5 rounded border border-border">View only</span>}
+          {canWrite && <button
+            data-testid="env-save-btn"
+            onClick={handleSave}
+            disabled={saving || !activeRequest?.isDirty}
+            className="flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 rounded hover:bg-primary-strong-hover transition text-sm font-medium disabled:bg-border disabled:text-text-muted disabled:cursor-not-allowed"
+          >
+            <Save className="w-4 h-4" aria-hidden="true" />
+            {saving ? 'Saving…' : 'Save'}
+          </button>}
+          {canWrite && <button
+            data-testid="env-persist-all-btn"
+            onClick={handlePersistAll}
+            disabled={!persistable}
+            title={persistable ? 'Copy every current value into its initial value' : 'Nothing to persist: every current value is empty or already equals its initial value.'}
+            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <ArrowLeftToLine className="w-4 h-4" aria-hidden="true" />
+            Persist all
+          </button>}
+          <button
+            data-testid="env-export-btn"
+            onClick={handleExport}
+            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5"
+            title="Export Environment JSON"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+            Export
+          </button>
           {/* The active environment is picked in the top bar only; a second select here duplicated it (UX-051). */}
           {!isGlobal && workspaces.length > 1 && (
-            <div className="flex items-center gap-2 border-r border-border pr-3">
+            <div className="flex items-center gap-2 sm:border-l sm:border-border sm:pl-3">
               <select
                 data-testid="env-copy-target"
                 value={targetWorkspaceId}
@@ -299,35 +311,6 @@ export function EnvironmentTabEditor() {
               </button>
             </div>
           )}
-
-          <button
-            data-testid="env-export-btn"
-            onClick={handleExport}
-            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5"
-            title="Export Environment JSON"
-          >
-            <Download className="w-4 h-4" aria-hidden="true" />
-            Export
-          </button>
-          {canWrite && <button
-            data-testid="env-persist-all-btn"
-            onClick={handlePersistAll}
-            disabled={!persistable}
-            title={persistable ? 'Copy every current value into its initial value' : 'Nothing to persist: every current value is empty or already equals its initial value.'}
-            className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <ArrowLeftToLine className="w-4 h-4" aria-hidden="true" />
-            Persist all
-          </button>}
-          {canWrite && <button
-            data-testid="env-save-btn"
-            onClick={handleSave}
-            disabled={saving || !activeRequest?.isDirty}
-            className="flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 rounded hover:bg-primary-strong-hover transition text-sm font-medium disabled:bg-border disabled:text-text-muted disabled:cursor-not-allowed"
-          >
-            <Save className="w-4 h-4" aria-hidden="true" />
-            {saving ? 'Saving…' : 'Save'}
-          </button>}
         </div>
       </div>
 

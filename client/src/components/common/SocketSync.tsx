@@ -1,7 +1,7 @@
 ﻿import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from '../../store/authStore';
-import { useCollectionStore } from '../../store/collectionStore';
+import { useCollectionStore, isWorkspaceLoading } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
@@ -63,8 +63,9 @@ export function SocketSync() {
     let connectedBefore = false;
     socket.on('connect', () => {
       socket.emit('join:workspace', workspaceId);
-      // On reconnect after sleep, fetch full tree to be safe
-      useCollectionStore.getState().loadWorkspace(workspaceId);
+      // On reconnect after sleep, fetch full tree to be safe. On the first connect the explorer's own load is
+      // usually still on the wire; asking again would only download the same tree twice.
+      if (connectedBefore || !isWorkspaceLoading(workspaceId)) useCollectionStore.getState().loadWorkspace(workspaceId);
       if (!connectedBefore) { connectedBefore = true; return; }
       void useSnapshotStore.getState().load(workspaceId);
       // Reconnect: events were missed, so also refresh environments and open tabs.
@@ -107,7 +108,7 @@ export function SocketSync() {
     // A fork of ours lost its source (deleted, or our access to it is gone): the server kept the collection
     // and made it a regular one. Tell the user once; a detach they did by hand already has its own toast.
     socket.on('collection:fork-detached', (p: { collectionId: string; name?: string; reason?: string }) => {
-      window.dispatchEvent(new CustomEvent('fork-detached', { detail: { collectionId: p.collectionId } }));
+      useCollectionStore.getState().applyForkDetached(p.collectionId);
       if (p.reason !== 'manual') {
         useToastStore.getState().addToast('info', `The source of fork "${p.name ?? ''}" is no longer available; it is now a regular collection`);
       }
@@ -216,36 +217,47 @@ export function SocketSync() {
       }
     });
 
+    const toldBatches = new Set<string>(); // one toast per find-and-replace, not one per request
     // For request update, we handle live conflict checking
     socket.on('request:updated', (updatedRequest: any) => {
       // First update the collection store to reflect the new name/method in the sidebar
       useCollectionStore.getState().applyRequestUpserted(updatedRequest);
 
+      const bulk = updatedRequest._bulkReplace;
+      if (bulk && bulk.byUserId !== useAuthStore.getState().user?.id && !toldBatches.has(bulk.batchId)) {
+        toldBatches.add(bulk.batchId);
+        useToastStore.getState().addToast('info', `${bulk.by || 'Someone'} replaced ${bulk.matches} match${bulk.matches === 1 ? '' : 'es'} in ${bulk.collectionName}`);
+      }
+
       // Check if it affects open tabs
       const requestStore = useRequestStore.getState();
       
-      const tabExists = requestStore.tabs.some(t => t.tabId === updatedRequest._id);
-      if (tabExists) {
-         const tab = requestStore.tabs.find(t => t.tabId === updatedRequest._id);
+      // By request id: a tab saved from "New Request" keeps the random tabId it was opened with.
+      const tab = requestStore.tabs.find(t => t._id === updatedRequest._id);
+      if (tab) {
+         const tabId = tab.tabId!;
          // CONFLICT-SESSION: a version this same client session wrote (another window or tab of it) is never a conflict.
          const me = useAuthStore.getState().user?.id;
          const own = isOwnVersion(updatedRequest, me);
-         if (tab && isNewer(updatedRequest, tab)) {
+         if (isNewer(updatedRequest, tab)) {
            if (!tab.isDirty) {
               // No local edits: take the remote version silently (no conflict, no dialog).
-              requestStore.takeServerVersion(updatedRequest._id, freshFields(updatedRequest));
-              useConflictBanner.getState().drop(updatedRequest._id);
+              requestStore.takeServerVersion(tabId, freshFields(updatedRequest));
+              useConflictBanner.getState().drop(tabId);
+           } else if (updatedRequest._bulkReplace) {
+              // Find and replace changed it under unsaved edits (also when this user ran it): the banner asks.
+              useRefreshBanner.getState().put(tabId, { by: updatedRequest._bulkReplace.by || 'Someone', request: updatedRequest });
            } else if (updatedRequest._wsdlRefresh) {
               // A WSDL refresh changed it under unsaved edits: a banner offers the new version; the body stays as it is.
               const by = own ? 'You'
                 : updatedRequest._wsdlRefresh.byUserId && updatedRequest._wsdlRefresh.byUserId === me ? 'You (in another browser or the desktop app)'
                 : updatedRequest._wsdlRefresh.by || 'Someone';
-              useRefreshBanner.getState().put(updatedRequest._id, { by, request: updatedRequest });
+              useRefreshBanner.getState().put(tabId, { by, request: updatedRequest });
            } else if (!own) {
               // Local edits exist and another user or session saved a newer version: a real conflict.
-              requestStore.updateTab(updatedRequest._id, { isConflicted: true });
-              useConflictBanner.getState().put(updatedRequest._id, { by: savedByLabel(updatedRequest, me), server: updatedRequest });
-              if (requestStore.activeRequest && requestStore.activeRequest._id === updatedRequest._id) {
+              requestStore.updateTab(tabId, { isConflicted: true });
+              useConflictBanner.getState().put(tabId, { by: savedByLabel(updatedRequest, me), server: updatedRequest });
+              if (requestStore.activeRequest?.tabId === tabId) {
                  requestStore.updateActiveRequest({ isConflicted: true });
               }
            }

@@ -79,6 +79,24 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await expect(run).toBeEnabled();
     });
 
+    test('[RUNNER-PREP] the runner sends params and a JSON Content-Type, as Send does', async ({ page }) => {
+      const u = await newUser('prep');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [{
+        name: 'A', method: 'POST', url: 'http://runner-test.local/a',
+        params: [{ key: 'q', value: 'x y', enabled: true }],
+        body: { mode: 'raw', raw: '{"a":1 // note\n}' },
+      }]);
+      const sent: { url: string; type?: string; body: string | null }[] = [];
+      await page.route('http://runner-test.local/**', async (r) => {
+        if (r.request().method() !== 'OPTIONS') sent.push({ url: r.request().url(), type: r.request().headers()['content-type'], body: r.request().postData() });
+        await r.fulfill({ status: 200, body: 'ok', headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' } });
+      });
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-run-btn').click();
+      await expect.poll(() => sent.length).toBe(1);
+      expect(sent[0]).toEqual({ url: 'http://runner-test.local/a?q=x%20y', type: 'application/json', body: '{"a":1 \n}' });
+    });
+
     test('[J1.9] runner can run a subset of requests (checkboxes)', async ({ page }) => {
       const u = await newUser('j19');
       await mkCollection(u.ctx, u.wsId, 'RunCol', [
@@ -103,10 +121,77 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await page.getByTestId('collection-runner-run-btn').click();
       const dl = page.waitForEvent('download');
       await page.getByTestId('collection-runner-export-btn').click();
+      await page.getByRole('menuitem', { name: 'JSON' }).click();
       const file = await (await dl).path();
       const json = JSON.parse(fs.readFileSync(file!, 'utf8'));
       expect(json.results.length).toBe(1);
       expect(json.results[0].status).toBe(200);
+    });
+
+    test('[CLI-PANEL] the runner shows how to run the collection from the command line', async ({ page }) => {
+      const u = await newUser('clipanel');
+      await mkCollection(u.ctx, u.wsId, 'CliCol', [{ name: 'A', url: 'http://runner-test.local/a' }]);
+      await loginAndOpenRunner(page, u.email, 'CliCol');
+      const link = page.getByTestId('collection-runner-cli-btn');
+      await expect(link).toHaveAttribute('aria-expanded', 'false');
+      await link.click();
+      const panel = page.getByTestId('collection-runner-cli-panel');
+      await expect(panel).toContainText('Run this collection without the browser');
+      await expect(page.getByTestId('collection-runner-cli-command')).toContainText('reqspace run collection.json -e environment.json --reporter junit --out results.xml');
+      await expect(panel.getByRole('button', { name: 'Export environment' })).toBeDisabled();
+      const dl = page.waitForEvent('download');
+      await panel.getByRole('button', { name: 'Export collection' }).click();
+      const file = fs.readFileSync((await (await dl).path())!, 'utf8');
+      expect(JSON.parse(file).info.name).toBe('CliCol');
+      await link.click();
+      await expect(panel).toBeHidden();
+    });
+
+    test('[REPORT-EXPORT] results export as HTML and JUnit XML, with test results and escaped names', async ({ page }) => {
+      const u = await newUser('report');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [
+        { name: '<img src=x>', url: 'http://runner-test.local/a', testScript: "pm.test('is teapot', () => pm.response.to.have.status(418));" }]);
+      await page.route('http://runner-test.local/*', (r) => r.fulfill({ status: 200, body: 'ok' }));
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-run-btn').click();
+      const download = async (item: RegExp) => {
+        await page.getByTestId('collection-runner-export-btn').click();
+        const dl = page.waitForEvent('download');
+        await page.getByRole('menuitem', { name: item }).click();
+        const d = await dl;
+        return { name: d.suggestedFilename(), text: fs.readFileSync((await d.path())!, 'utf8') };
+      };
+      const html = await download(/HTML report/);
+      expect(html.name).toBe('RunCol-run-report.html');
+      expect(html.text).toContain('&lt;img src=x&gt;');
+      expect(html.text).not.toContain('<img');
+      const junit = await download(/JUnit XML/);
+      expect(junit.name).toBe('RunCol-run-junit.xml');
+      expect(junit.text).toContain('<testcase name="is teapot"');
+      expect(junit.text).toContain('<failure message=');
+      // Escape closes the menu only, not the runner.
+      await page.getByTestId('collection-runner-export-btn').click();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toBeHidden();
+      await expect(page.getByTestId('collection-runner-modal')).toBeVisible();
+    });
+
+    test('[BUG-4] after setNextRequest each result stays on its own request row', async ({ page }) => {
+      const u = await newUser('bug4');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [
+        { name: 'ReqA', url: 'http://runner-test.local/a', testScript: "reqSpace.setNextRequest('ReqC');" },
+        { name: 'ReqB', url: 'http://runner-test.local/b' },
+        { name: 'ReqC', url: 'http://runner-test.local/c' }]);
+      await page.route('http://runner-test.local/*', (r) => r.fulfill({ status: r.request().url().endsWith('/c') ? 201 : 200, body: 'ok' }));
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-iterations').fill('2');
+      await page.getByTestId('collection-runner-run-btn').click();
+      const rows = page.getByTestId('collection-runner-row');
+      await expect(rows).toHaveCount(6);
+      await expect(page.getByTestId('collection-runner-export-btn')).toBeVisible();
+      await expect(rows.nth(5)).toContainText('201');
+      for (const i of [2, 5]) await expect(rows.nth(i)).toContainText('201');
+      for (const i of [1, 4]) await expect(rows.nth(i)).not.toContainText(/20[01]/);
     });
 
     test('[J2.1] with 3 iterations the runner lists a row per iteration', async ({ page }) => {

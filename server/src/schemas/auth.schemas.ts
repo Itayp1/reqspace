@@ -55,7 +55,7 @@ export const googleAuthSchema = oauthCodeSchema;
 export const updateSettingsSchema = z.object({
   followRedirects: z.boolean().optional(),
   verifySsl: z.boolean().optional(),
-  sendNoCacheHeader: z.boolean().optional(),
+  sendNoCacheHeader: z.boolean().optional(), // unused: still accepted so older clients can save
   encodeUrl: z.boolean().optional(),
   timeout: z.number().int().min(0).max(3600000).optional(),
   proxyEnabled: z.boolean().optional(),
@@ -73,8 +73,10 @@ export const updateSettingsSchema = z.object({
   shortcuts: z.record(z.string(), z.string().max(64)).optional(),
   // Sidebar collection order per workspace id.
   collectionSort: z.record(z.string().max(36), z.enum(['manual', 'created', 'updated', 'name'])).optional(),
-  // Pinned sidebar collection ids per workspace id.
+  // Favorite collection ids per workspace id (the old "pinned" key: pins became favorites).
   pinnedCollections: z.record(z.string().max(36), z.array(z.string().max(36)).max(500)).optional(),
+  // Favorite request ids per workspace id.
+  favoriteRequests: z.record(z.string().max(36), z.array(z.string().max(36)).max(500)).optional(),
 }).passthrough();
 
 export const addCertificateSchema = z.object({

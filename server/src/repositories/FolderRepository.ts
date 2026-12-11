@@ -26,13 +26,16 @@ function sqlToRecord(f: SqlFolder): IFolderRecord {
   };
 }
 
+type NewFolder = { id?: string; collectionId: string; name: string; parentFolderId?: string | null; description?: string; auth?: any; preRequestScript?: string; testScript?: string; order?: number };
+const toRow = (data: NewFolder) => ({ id: data.id ?? uuidv4(), collectionId: data.collectionId, name: data.name, parentFolderId: data.parentFolderId ?? null, description: data.description || '', auth: JSON.stringify(data.auth || { type: 'inherit' }), preRequestScript: data.preRequestScript || '', testScript: data.testScript || '', order: data.order ?? 0 });
+
 export const FolderRepository = {
   async findById(id: string): Promise<IFolderRecord | null> {
     const f = await SqlFolder.findByPk(id); return f ? sqlToRecord(f) : null;
   },
 
-  async findByCollection(collectionId: string): Promise<IFolderRecord[]> {
-    return (await SqlFolder.findAll({ where: { collectionId }, order: [['order', 'ASC']] })).map(sqlToRecord);
+  async findByCollection(collectionId: string, transaction?: Transaction): Promise<IFolderRecord[]> {
+    return (await SqlFolder.findAll({ where: { collectionId }, order: [['order', 'ASC']], transaction })).map(sqlToRecord);
   },
 
   async findByCollections(collectionIds: string[]): Promise<IFolderRecord[]> {
@@ -41,8 +44,13 @@ export const FolderRepository = {
     return (await SqlFolder.findAll({ where: { collectionId: { [Op.in]: collectionIds } }, order: [['order', 'ASC']] })).map(sqlToRecord);
   },
 
-  async create(data: { collectionId: string; name: string; parentFolderId?: string | null; description?: string; auth?: any; preRequestScript?: string; testScript?: string; order?: number }, transaction?: Transaction): Promise<IFolderRecord> {
-    return sqlToRecord(await SqlFolder.create({ id: uuidv4(), collectionId: data.collectionId, name: data.name, parentFolderId: data.parentFolderId ?? null, description: data.description || '', auth: JSON.stringify(data.auth || { type: 'inherit' }), preRequestScript: data.preRequestScript || '', testScript: data.testScript || '', order: data.order ?? 0 }, { transaction }));
+  async create(data: NewFolder, transaction?: Transaction): Promise<IFolderRecord> {
+    return sqlToRecord(await SqlFolder.create(toRow(data), { transaction }));
+  },
+
+  /** Collection file import: parents come before their children. */
+  async bulkCreate(folders: NewFolder[], transaction: Transaction): Promise<void> {
+    for (let i = 0; i < folders.length; i += 500) await SqlFolder.bulkCreate(folders.slice(i, i + 500).map(toRow), { transaction });
   },
 
   async countInCollection(collectionId: string, parentFolderId: string | null): Promise<number> {

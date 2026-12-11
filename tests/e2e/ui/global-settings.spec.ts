@@ -22,7 +22,7 @@ test.describe('Global Settings', () => {
   test('[UI-P1-6] boolean settings are switches and the dark dialog is lighter than the page', async ({ page }) => {
     await page.locator('html').evaluate(el => el.classList.add('dark'));
     await page.getByTestId('settings-btn').click();
-    for (const id of ['followRedirects', 'verifySsl', 'sendCookies', 'saveHistory']) {
+    for (const id of ['followRedirects', 'verifySsl', 'encodeUrl', 'sendCookies', 'saveHistory']) {
       await expect(page.locator(`#${id}`)).toHaveAttribute('role', 'switch');
     }
     const [page_bg, dialog_bg] = await Promise.all([
@@ -256,7 +256,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
   test('[P4.10] a plain browser does not offer the client certificates form (Desktop only)', async ({ page }) => {
     await registerUser(page, 'p410');
     await page.getByTestId('settings-btn').click();
-    await expect(page.getByText('Client Certificates (mTLS)')).toHaveCount(0);
+    await expect(page.getByTestId('cert-desktop-only')).toContainText('Desktop App');
     await expect(page.getByTestId('cert-add-btn')).toHaveCount(0);
   });
 

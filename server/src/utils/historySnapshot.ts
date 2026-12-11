@@ -12,7 +12,7 @@ export function sanitizeRequestSnapshot(snapshot: Record<string, unknown>, maxBo
     const items = body.items.map((item: any) => {
       if (item?.type !== 'file') return item;
       const { content, ...rest } = item;
-      return { ...rest, size: typeof content === 'string' ? Math.floor(content.length * 3 / 4) : undefined };
+      return { ...rest, size: typeof content === 'string' ? Math.floor(content.length * 3 / 4) : item.size };
     });
     return { ...snapshot, body: { ...body, items } };
   }

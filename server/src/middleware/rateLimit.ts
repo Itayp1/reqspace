@@ -65,13 +65,9 @@ function redisStore(): Shared | null {
  * REDIS_URL or the admin settings, they move to Redis so every instance shares them. If Redis
  * errors the limiter falls back to memory (logged once) and never blocks a request.
  */
-export function rateLimit(options: { windowMs: number; max: number | (() => number); message?: string; keyBy?: (req: Request) => string }) {
+export function rateLimit(options: { /** The limiter's own counter in Redis; unique per limiter. */ name: string; windowMs: number; max: number | (() => number); message?: string; keyBy?: (req: Request) => string }) {
   const maxOf = () => (typeof options.max === 'function' ? options.max() : options.max);
   const buckets = new Map<string, Bucket>();
-  // Each limiter needs its own Redis namespace; with a shared `ratelimit:<ip>`
-  // key every limiter counted every other limiter's hits.
-  const limiterId = `${options.windowMs}:${(options.message ?? '').slice(0, 24)}`;
-
   // Opportunistic cleanup so the map doesn't grow unboundedly across many
   // distinct IPs over a long-running process.
   setInterval(() => {
@@ -90,7 +86,7 @@ export function rateLimit(options: { windowMs: number; max: number | (() => numb
 
     const store = redisStore();
     if (store) {
-      const redisKey = `ratelimit:${limiterId}:${key}`;
+      const redisKey = `ratelimit:${options.name}:${key}`;
       try {
         const count = await store.client.incr(redisKey);
         if (count === 1) {

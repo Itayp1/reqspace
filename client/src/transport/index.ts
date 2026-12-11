@@ -3,6 +3,7 @@ import { BrowserTransport } from './browser';
 import { ElectronTransport } from './electron';
 import { ExtensionTransport } from './extension';
 import { isExtensionInstalled } from './extension';
+import { normalizeRequestUrl, prepareUrl } from './url';
 
 export * from './types';
 export * from './browser';
@@ -21,56 +22,20 @@ export function getTransport() {
   return new BrowserTransport();
 }
 
-/**
- * An empty URL used to reach fetch('') — the app's own page — and "succeed"
- * with a 200, and a URL typed without a scheme ("api.example.com/users") was
- * resolved against the app's origin and came back as the app's index.html.
- * Reject the first; default the second to http://, as Postman does.
- */
-export function normalizeRequestUrl(raw: string): string {
-  const url = (raw || '').trim();
-  if (!url) throw Object.assign(new Error('Enter a request URL'), { code: 'EMPTY_URL' });
-  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(url)?.[1]
-    ?? /^(javascript|data|file|ftp|vbscript|blob|mailto):/i.exec(url)?.[1];
-  if (scheme) {
-    if (!/^https?$/i.test(scheme)) {
-      throw Object.assign(new Error(`Unsupported protocol "${scheme.toLowerCase()}:" - only http:// and https:// URLs can be sent`), { code: 'UNSUPPORTED_PROTOCOL' });
-    }
-    return url;
-  }
-  if (url.startsWith('//')) return `http:${url}`;
-  return `http://${url}`;
-}
+export { normalizeRequestUrl };
 
 export function sendRequest(req: TransportRequest): Promise<TransportResponse> {
   let url: string;
+  let headers: TransportRequest['headers'];
   try {
-    url = normalizeRequestUrl(req.url);
+    ({ url, headers } = prepareUrl(req));
   } catch (err) {
     return Promise.reject(err);
   }
-  // fetch() refuses URLs that embed credentials, so lift user:pass@ out of the
-  // URL and send it as a Basic Authorization header (unless one is already set).
-  let headers = req.headers;
-  try {
-    const parsed = new URL(url);
-    if (parsed.username || parsed.password) {
-      const user = decodeURIComponent(parsed.username);
-      const pass = decodeURIComponent(parsed.password);
-      parsed.username = '';
-      parsed.password = '';
-      url = parsed.toString();
-      const hasAuth = Object.keys(headers || {}).some((k) => k.toLowerCase() === 'authorization');
-      if (!hasAuth) {
-        const bytes = new TextEncoder().encode(`${user}:${pass}`);
-        let bin = '';
-        bytes.forEach((b) => { bin += String.fromCharCode(b); });
-        headers = { ...(headers || {}), Authorization: `Basic ${btoa(bin)}` };
-      }
-    }
-  } catch { /* unparseable URL: let the transport report it */ }
-  const sent = getTransport().send({ ...req, url, headers });
   const { signal } = req;
+  // Canceled while the request was being built (a pre-request script): nothing leaves the app.
+  if (signal?.aborted) return Promise.reject(Object.assign(new Error('canceled'), { name: 'CanceledError' }));
+  const sent = getTransport().send({ ...req, url, headers });
   if (!signal) return sent;
   // Transports that can't cancel natively (extension, Electron) still stop
   // being waited on as soon as the caller aborts.
@@ -78,8 +43,7 @@ export function sendRequest(req: TransportRequest): Promise<TransportResponse> {
     sent,
     new Promise<never>((_, reject) => {
       const abort = () => reject(Object.assign(new Error('canceled'), { name: 'CanceledError' }));
-      if (signal.aborted) abort();
-      else signal.addEventListener('abort', abort, { once: true });
+      signal.addEventListener('abort', abort, { once: true });
     }),
   ]);
 }

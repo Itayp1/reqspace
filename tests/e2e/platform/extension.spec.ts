@@ -2,6 +2,7 @@ import { test as base, chromium, expect, API_URL } from '../fixtures';
 import path from 'path';
 import http from 'node:http';
 import { statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { seedRequest } from '../requests/seed';
 
 const extensionPath = path.join(__dirname, '../../../extension');
@@ -234,3 +235,209 @@ test('a 6 MB response through the real extension is downloaded automatically', a
   }
 });
 
+
+test('[EXT-SETTINGS] the real extension honours the timeout and "Follow redirects: off"', async ({ page }) => {
+  test.setTimeout(120_000);
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/slow') return; // never answers
+    if (req.url === '/moved') { res.writeHead(302, { location: '/there' }); return res.end(); }
+    res.end('followed');
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(srv.address() as any).port}`;
+  const send = (payload: object) => page.evaluate((p) => new Promise<any>((resolve) => {
+    const id = Math.random().toString(36).slice(2);
+    const listener = (e: MessageEvent) => {
+      if (e.data?.id !== id || e.data.source !== 'reqspace-extension' || e.data.type !== 'REQSPACE_RESPONSE') return;
+      window.removeEventListener('message', listener);
+      resolve(e.data.response);
+    };
+    window.addEventListener('message', listener);
+    window.postMessage({ source: 'reqspace-client', type: 'REQSPACE_SEND', id, payload: { method: 'GET', headers: {}, ...p } }, '*');
+  }), payload);
+  try {
+    await page.goto('/');
+    await page.waitForTimeout(500); // the content script announces itself
+    expect(await send({ url: `${base}/moved`, followRedirects: false })).toMatchObject({ status: 302, headers: { location: '/there' } });
+    expect((await send({ url: `${base}/slow`, timeout: 500 })).error).toBe('Request timed out after 500 ms');
+  } finally {
+    srv.closeAllConnections();
+    srv.close();
+  }
+});
+
+/** Answers with the size and sha256 of what arrived (a form-data file part: of the part). */
+async function hashServer() {
+  const srv = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    let body = Buffer.concat(chunks);
+    const type = String(req.headers['content-type']);
+    if (type.startsWith('multipart/')) body = Buffer.from(await ((await new Response(body, { headers: { 'content-type': type } }).formData()).get('f') as File).arrayBuffer());
+    res.end(JSON.stringify({ size: body.length, sha256: createHash('sha256').update(body).digest('hex'), type }));
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${(srv.address() as any).port}/up`, close: () => { srv.closeAllConnections(); srv.close(); } };
+}
+
+test('[FILE-ATTACH] binary and form-data files of several chunks go through the real extension unchanged', async ({ page }) => {
+  test.setTimeout(120_000);
+  const srv = await hashServer();
+  const SIZE = 6 * 1024 * 1024 + 123; // over the 4-chunk upload window
+  const bytes = Buffer.alloc(SIZE);
+  for (let i = 0; i < SIZE; i += 4) bytes.writeUInt32LE((i * 2654435761) >>> 0, Math.min(i, SIZE - 4));
+  const expected = { size: SIZE, sha256: createHash('sha256').update(bytes).digest('hex') };
+  try {
+    await seedRequest(page, 'extfiles', srv.url);
+    await page.getByTestId('method-select').selectOption('POST');
+    await page.getByTestId('req-tab-body').click();
+    await page.getByTestId('body-mode-binary').click();
+    await page.getByTestId('body-binary-input').setInputFiles({ name: 'blob.bin', mimeType: 'application/octet-stream', buffer: bytes });
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.locator('.monaco-editor').last()).toContainText(expected.sha256, { timeout: 60_000 });
+
+    await page.getByTestId('body-mode-form-data').click();
+    await page.getByTestId('kv-key-0').fill('f');
+    await page.getByLabel('Type, row 1').selectOption('file');
+    await page.getByTestId('kv-file-0').setInputFiles({ name: 'part.bin', mimeType: 'application/octet-stream', buffer: bytes });
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.locator('.monaco-editor').last()).toContainText('multipart/form-data', { timeout: 60_000 });
+    await expect(page.locator('.monaco-editor').last()).toContainText(expected.sha256);
+
+    // An older installed extension cannot take files: the page says so instead of sending something else.
+    await page.evaluate(() => window.postMessage({ source: 'reqspace-extension', type: 'REQSPACE_PONG', version: '1.3.0' }, '*'));
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.locator('.monaco-editor').last()).toContainText('is too old to send files. Update it to 1.4.0 or newer');
+  } finally {
+    srv.close();
+  }
+});
+
+/** Sends every payload through the real extension at once, from the open reqSpace page. */
+async function sendAllAtOnce(page: any, payloads: any[]) {
+  return page.evaluate((list: any[]) => Promise.all(list.map((payload, n) => new Promise<any>((resolve) => {
+    const id = `par-${n}-${Math.random()}`;
+    const chunks: ArrayBuffer[] = [];
+    let head: any;
+    // Files are made in the page: n+3 MB, each filled with its own byte.
+    if (payload.fileMb) {
+      const blob = new Blob([new Uint8Array(payload.fileMb * 1024 * 1024).fill(payload.fill)], { type: 'application/octet-stream' });
+      payload.body = payload.multipart
+        ? { _isFormData: true, items: [{ key: 'tag', type: 'text', value: payload.tag }, { key: 'file', type: 'file', blob, filename: `${payload.tag}.bin` }] }
+        : { _isBinary: true, blob };
+    }
+    window.addEventListener('message', async function on(e: MessageEvent) {
+      const m = e.data;
+      if (m?.source !== 'reqspace-extension' || m.id !== id) return;
+      if (m.type === 'REQSPACE_RESPONSE') {
+        head = m.response;
+        if (head.error) { window.removeEventListener('message', on); resolve({ error: head.error }); }
+      } else if (m.type === 'REQSPACE_CHUNK') {
+        chunks.push(m.data);
+        window.postMessage({ source: 'reqspace-client', type: 'REQSPACE_ACK', id }, '*');
+      } else if (m.type === 'REQSPACE_END') {
+        window.removeEventListener('message', on);
+        resolve({ status: head.status, headers: head.headers, text: await new Blob(chunks).text() });
+      }
+    });
+    window.postMessage({ source: 'reqspace-client', type: 'REQSPACE_SEND', id, payload }, '*');
+  }))), payloads);
+}
+
+/** Answers only once `expected` requests are in flight together, so the test proves they overlap. */
+async function barrierServers(expected: number, count: number) {
+  const waiting: Array<() => void> = [];
+  const servers = Array.from({ length: count }, () => http.createServer((req, res) => {
+    const parts: Buffer[] = [];
+    req.on('data', (c) => parts.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(parts);
+      const tag = new URL(req.url!, 'http://x').searchParams.get('tag') ?? String(req.headers['x-tag']);
+      waiting.push(() => {
+        res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': `s=${req.headers['x-tag']}` });
+        res.end(JSON.stringify({ tag, xTag: req.headers['x-tag'], leaked: req.headers['x-reqspace-rid'] ?? null, cookie: req.headers.cookie ?? null, ua: req.headers['user-agent'], size: body.length, sha: createHash('sha256').update(body).digest('hex'), body: body.length < 200 ? body.toString() : undefined }));
+      });
+      if (waiting.length === expected) waiting.splice(0).forEach((answer) => answer());
+    });
+  }));
+  await Promise.all(servers.map((s) => new Promise<void>((r) => s.listen(0, '127.0.0.1', r))));
+  return { urls: servers.map((s) => `http://127.0.0.1:${(s.address() as any).port}`), close: () => servers.forEach((s) => { s.closeAllConnections(); s.close(); }) };
+}
+
+test('[PARALLEL] 5 REST requests and 5 file uploads at once each get their own answer', async ({ page }) => {
+  // Two hosts: Chrome opens at most 6 connections to one.
+  const { urls: [rest, files], close } = await barrierServers(10, 2);
+  try {
+    await page.goto('/');
+    const payloads = [
+      ...[0, 1, 2, 3, 4].map((n) => ({ method: 'POST', url: `${rest}/rest?tag=rest${n}`, headers: { 'x-tag': `rest${n}`, 'content-type': 'text/plain', cookie: `who=rest${n}` }, body: `body-of-rest${n}` })),
+      ...[0, 1, 2, 3, 4].map((n) => ({ method: 'POST', url: `${files}/up?tag=file${n}`, headers: { 'x-tag': `file${n}` }, tag: `file${n}`, fileMb: 3 + n, fill: 65 + n, multipart: n % 2 === 1 })),
+    ];
+    const answers = await sendAllAtOnce(page, payloads);
+    answers.forEach((a: any, i: number) => {
+      expect(a.error).toBeUndefined();
+      const got = JSON.parse(a.text);
+      const want = payloads[i] as any;
+      const tag = want.headers['x-tag'];
+      expect([got.tag, got.xTag, got.leaked]).toEqual([tag, tag, null]); // the extension's own marker never leaves the browser
+      expect(a.headers['set-cookie']).toEqual([`s=${tag}`]);
+      if (!want.fileMb) expect([got.body, got.cookie]).toEqual([`body-of-${tag}`, `who=${tag}`]);
+      else if (!want.multipart) expect(got.sha).toBe(createHash('sha256').update(Buffer.alloc(want.fileMb * 1024 * 1024, want.fill)).digest('hex'));
+      else expect(got.size).toBeGreaterThan(want.fileMb * 1024 * 1024);
+    });
+  } finally {
+    close();
+  }
+});
+
+test('[PARALLEL] requests to the same URL keep their own cookie, user agent and Set-Cookie', async ({ page }) => {
+  const { urls: [url], close } = await barrierServers(1, 1);
+  try {
+    await page.goto('/');
+    const payloads = [0, 1, 2, 3, 4].map((n) => ({
+      method: 'GET', url: `${url}/same`,
+      // The last one sends no cookie of its own and must not pick up a neighbour's.
+      headers: n < 4 ? { 'x-tag': `u${n}`, cookie: `who=u${n}`, 'user-agent': `agent-u${n}` } : { 'x-tag': `u${n}` },
+    }));
+    const answers = await sendAllAtOnce(page, payloads);
+    const got = answers.map((a: any) => { const g = JSON.parse(a.text); return [g.xTag, g.cookie, String(g.ua).startsWith('agent-') ? g.ua : 'own', a.headers['set-cookie']?.join()]; });
+    expect(got).toEqual([0, 1, 2, 3, 4].map((n) => (n < 4 ? [`u${n}`, `who=u${n}`, `agent-u${n}`, `s=u${n}`] : [`u${n}`, null, 'own', `s=u${n}`])));
+  } finally {
+    close();
+  }
+});
+
+test('[PARALLEL] a request waiting for its turn on a URL can be canceled', async ({ page }) => {
+  // Never answers the first request until told to, so a second one with another cookie has to wait.
+  const held: Array<() => void> = [];
+  const seen: string[] = [];
+  const srv = http.createServer((req, res) => { seen.push(String(req.headers.cookie)); held.push(() => { res.writeHead(200); res.end('ok'); }); });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${(srv.address() as any).port}/slow`;
+  try {
+    await page.goto('/');
+    await page.evaluate((u) => {
+      const w = window as any;
+      w.results = {};
+      window.addEventListener('message', (e) => { if (e.data?.type === 'REQSPACE_RESPONSE') w.results[e.data.id] = e.data.response; });
+      w.send = (id: string) => window.postMessage({ source: 'reqspace-client', type: 'REQSPACE_SEND', id, payload: { method: 'GET', url: u, headers: { cookie: `who=${id}` } } }, '*');
+      w.send('a');
+    }, url);
+    await expect.poll(() => seen.length).toBe(1);
+    await page.evaluate(() => (window as any).send('b'));
+    await page.waitForTimeout(500);
+    expect(seen).toEqual(['who=a']); // b waits
+    await page.evaluate(() => window.postMessage({ source: 'reqspace-client', type: 'REQSPACE_CANCEL', id: 'b' }, '*'));
+    await expect.poll(() => page.evaluate(() => (window as any).results.b?.error)).toBe('Request was canceled by user.');
+    held.shift()!();
+    await expect.poll(() => page.evaluate(() => (window as any).results.a?.status)).toBe(200);
+    // The URL is free again.
+    await page.evaluate(() => (window as any).send('c'));
+    await expect.poll(() => seen).toEqual(['who=a', 'who=c']);
+    held.shift()!();
+    await expect.poll(() => page.evaluate(() => (window as any).results.c?.status)).toBe(200);
+  } finally {
+    srv.closeAllConnections();
+    srv.close();
+  }
+});

@@ -105,6 +105,30 @@ describe('loadWorkspace', () => {
   });
 });
 
+describe('loadWorkspace with an unchanged tree ETag', () => {
+  const res = (etag: string) => ({ ...tree([{ _id: 'c1', name: 'One', order: 0 }]), headers: { etag } });
+
+  it('keeps the store and skips the IndexedDB write, until the store or the ETag changes', async () => {
+    apiGet.mockReset(); toArray.mockReset(); toArray.mockResolvedValue([{ _id: 'c1', name: 'One', order: 0 }]);
+    bulkPut.mockReset();
+    apiGet.mockResolvedValue(res('"a"'));
+    await useCollectionStore.getState().loadWorkspace('ws-etag');
+    await new Promise((r) => setTimeout(r, 20));
+    const first = useCollectionStore.getState().requestsByFolder;
+    bulkPut.mockClear();
+
+    await useCollectionStore.getState().loadWorkspace('ws-etag');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useCollectionStore.getState().requestsByFolder).toBe(first);
+    expect(bulkPut).not.toHaveBeenCalled();
+
+    // An optimistic edit the server refused: the reload must still put the stored name back.
+    useCollectionStore.setState({ collections: [{ _id: 'c1', name: 'Renamed', order: 0 } as any] });
+    await useCollectionStore.getState().loadWorkspace('ws-etag');
+    expect(useCollectionStore.getState().collections[0].name).toBe('One');
+  });
+});
+
 describe('collectionStore.testCollectionVisible', () => {
 const workspaceId = 'ws-test-collection';
 const testCollection = { _id: 'col-1', name: 'Test Collection', order: 0 };

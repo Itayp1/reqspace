@@ -4,7 +4,7 @@ import { Router, Request, Response } from 'express';
 import { SqlSharedLink, SqlCollection, SqlWorkspace } from '../db/sql-models';
 import crypto from 'crypto';
 import { z } from 'zod';
-import { Op } from 'sequelize';
+import { Op, literal } from 'sequelize';
 import { sealValue } from '../utils/fieldSecrets';
 import { EnvironmentRepository, type IEnvironmentRecord } from '../repositories/EnvironmentRepository';
 import { authenticate, AuthRequest } from '../middleware/auth';
@@ -21,7 +21,7 @@ import { getJwtSecret } from '../utils/secrets';
 import { getServerSettings } from '../repositories/SystemConfigRepository';
 
 const router = Router();
-const shareGetLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.shareMax, message: 'Too many requests' });
+const shareGetLimiter = rateLimit({ name: 'share-get', windowMs: 15 * 60 * 1000, max: () => getServerSettings().rateLimit.shareMax, message: 'Too many requests' });
 
 // Ids are short hex strings; anything else (NUL bytes, quotes, a 1000-char id)
 // cannot exist, so answer 404 without ever reaching the database.
@@ -92,7 +92,8 @@ function safeBody(body: any) {
   }
   if (body.rawLanguage) out.rawLanguage = body.rawLanguage;
   if (Array.isArray(body.urlencoded)) out.urlencoded = safeItems(body.urlencoded, SENSITIVE_QUERY_RE);
-  if (Array.isArray(body.formData)) out.formData = safeItems(body.formData, SENSITIVE_QUERY_RE);
+  // Attached file content never travels through a share link: only the row and the file name.
+  if (Array.isArray(body.formData)) out.formData = safeItems(body.formData.map(({ sha256: _s, content: _c, ...row }: any) => row), SENSITIVE_QUERY_RE);
   if (body.graphql && typeof body.graphql === 'object') out.graphql = { query: String(body.graphql.query ?? ''), variables: String(body.graphql.variables ?? '') };
   return out;
 }
@@ -168,7 +169,7 @@ async function findLiveLink(shortId: string) {
 }
 
 // A leaked link scraped from many addresses is throttled per link on top of the per-IP limit.
-const shareLinkLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 600, message: 'Too many requests for this link', keyBy: (req) => 'link:' + String(req.params.shortId) });
+const shareLinkLimiter = rateLimit({ name: 'share-link', windowMs: 15 * 60 * 1000, max: 600, message: 'Too many requests for this link', keyBy: (req) => 'link:' + String(req.params.shortId) });
 
 // accessCount / lastAccessedAt: at most one write per link per minute per process, so a popular link
 // does not turn every GET into a database write.
@@ -383,13 +384,23 @@ router.post('/:shortId/unlock', shareGetLimiter, shareLinkLimiter, validate(sche
   const { link } = found;
   if (!link.codeHash) return res.json({ requiresCode: false });
   if (link.lockedAt) return res.status(423).json({ message: 'This link is locked after too many wrong codes. Ask the person who shared it.', ...codeState(link) });
+  // Take one of the attempts before looking at the code, in one atomic write: a burst (or several pods) gets
+  // 3 codes checked, not as many as arrive before the lock lands.
+  const column = SqlSharedLink.sequelize!.getQueryInterface().quoteIdentifier('codeAttempts');
+  const [taken] = await SqlSharedLink.update(
+    { codeAttempts: literal(`${column} + 1`) as unknown as number },
+    { where: { id: link.id, lockedAt: null, codeAttempts: { [Op.lt]: MAX_CODE_ATTEMPTS } } },
+  );
+  if (!taken) {
+    await link.reload();
+    return res.status(link.lockedAt ? 423 : 429).json({ message: link.lockedAt ? 'This link is locked after too many wrong codes. Ask the person who shared it.' : 'Too many attempts at once. Try again.', ...codeState(link) });
+  }
   if (codeMatches(String(req.body.code), link.codeHash)) {
     // A correct code proves the earlier misses were typos: reset the count with one atomic write (safe across pods).
-    if (Number(link.codeAttempts) > 0) await SqlSharedLink.update({ codeAttempts: 0 }, { where: { id: link.id, lockedAt: null } });
+    await SqlSharedLink.update({ codeAttempts: 0 }, { where: { id: link.id, lockedAt: null } });
     return res.json({ token: signAccessToken(link), expiresAt: link.expiresAt });
   }
-  // Atomic increment, so the count holds across pods; the 3rd miss locks the whole link.
-  await SqlSharedLink.increment('codeAttempts', { by: 1, where: { id: link.id } });
+  // The attempt is already counted; the 3rd miss locks the whole link.
   await link.reload();
   if (link.codeAttempts >= MAX_CODE_ATTEMPTS && !link.lockedAt) {
     const [n] = await SqlSharedLink.update({ lockedAt: new Date() }, { where: { id: link.id, lockedAt: null } });

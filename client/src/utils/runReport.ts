@@ -1,0 +1,155 @@
+/**
+ * Results of a collection run: the pass rules and the JSON, JUnit XML and HTML reports. Pure, shared by the
+ * collection runner and the command-line runner. Reports only carry what is passed in: the saved URL
+ * (with {{variables}}), never resolved headers, bodies or auth.
+ */
+export interface RunTest { name: string; passed: boolean; error?: string }
+
+export interface RunResult {
+  requestId: string;
+  name: string;
+  method: string;
+  url?: string;
+  iteration?: number;
+  status?: number;
+  statusText?: string;
+  time?: number;
+  passed?: boolean;
+  /** Network or preparation error: no response. */
+  error?: string;
+  tests?: RunTest[];
+}
+
+export interface RunReport {
+  collection: string;
+  exportedAt: string;
+  iterations: number;
+  results: RunResult[];
+}
+
+export type ReportKind = 'html' | 'junit' | 'json';
+
+/** The sandbox reports a script that did not finish under this test name. */
+export const SCRIPT_ERROR_TEST = 'Script Execution';
+
+/**
+ * A request passes when all its tests pass; with none, when the status is 2xx or 3xx.
+ * A failing pre-request test or script fails it either way.
+ */
+export function requestPassed(status: number, tests: RunTest[], preRequestTests: RunTest[] = []): boolean {
+  if (!preRequestTests.every((t) => t.passed)) return false;
+  return tests.length ? tests.every((t) => t.passed) : status >= 200 && status < 400;
+}
+
+/** The loop index after setNextRequest: one before the named (or id'd) request, or `i` when there is none. */
+export function jumpIndex(list: { name?: string; _id?: string }[], i: number, next: string | undefined): number {
+  if (typeof next !== 'string') return i;
+  const target = list.findIndex((r) => r.name === next || r._id === next);
+  return target === -1 ? i : target - 1;
+}
+
+export function reportFileName(collection: string, kind: ReportKind): string {
+  const base = collection.replace(/[^\p{L}\p{N}._-]+/gu, '_') || 'collection';
+  return base + { html: '-run-report.html', junit: '-run-junit.xml', json: '-run-results.json' }[kind];
+}
+
+/** Escaping for text and attribute values, XML and HTML alike. Characters XML 1.0 forbids are dropped. */
+function esc(value: unknown): string {
+  return String(value ?? '')
+    .replace(/[^\t\n\r\x20-퟿-�\u{10000}-\u{10FFFF}]/gu, '')
+    .replace(/[&<>"'\r]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '\r': '&#13;' }[c]!));
+}
+/** In an attribute, line breaks and tabs would otherwise be read back as spaces. */
+const attr = (value: unknown) => esc(value).replace(/\n/g, '&#10;').replace(/\t/g, '&#9;');
+
+const notRun = (r: RunResult) => r.status === undefined;
+const seconds = (ms = 0) => (ms / 1000).toFixed(3);
+
+export function toJson(report: RunReport): string {
+  return JSON.stringify(report, null, 2);
+}
+
+export function toJUnit(report: RunReport): string {
+  const total = { tests: 0, failures: 0, errors: 0, skipped: 0 };
+  const suites = report.results.map((r) => {
+    const count = { tests: 0, failures: 0, errors: 0, skipped: 0 };
+    const cases: string[] = [];
+    const add = (name: string, outcome?: 'failure' | 'error' | 'skipped', message?: string) => {
+      count.tests++;
+      if (outcome) count[outcome === 'skipped' ? 'skipped' : outcome === 'error' ? 'errors' : 'failures']++;
+      const child = !outcome ? '' : outcome === 'skipped' ? '<skipped/>' : `<${outcome} message="${attr(message)}"/>`;
+      // The request's time sits on its first test case, so a tool that adds them up gets the real total.
+      const open = `    <testcase name="${attr(name)}" classname="${attr(r.name)}" time="${seconds(cases.length ? 0 : r.time)}"`;
+      cases.push(child ? `${open}>${child}</testcase>` : `${open}/>`);
+    };
+    if (notRun(r)) add('Not run', 'skipped');
+    else {
+      for (const t of r.tests || []) add(t.name, t.passed ? undefined : t.name === SCRIPT_ERROR_TEST ? 'error' : 'failure', t.error || 'Test failed');
+      if (r.error !== undefined) add('Request', 'error', r.error);
+      else if (!r.tests?.length) add('HTTP status is 2xx or 3xx', r.passed ? undefined : 'failure', `HTTP status ${r.status}`);
+    }
+    for (const k of Object.keys(total) as (keyof typeof total)[]) total[k] += count[k];
+    const counts = `tests="${count.tests}" failures="${count.failures}" errors="${count.errors}" skipped="${count.skipped}"`;
+    return `  <testsuite name="${attr(r.name)}" ${counts} time="${seconds(r.time)}">\n${cases.join('\n')}\n  </testsuite>`;
+  });
+  const time = seconds(report.results.reduce((sum, r) => sum + (r.time || 0), 0));
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    `<testsuites name="${attr(report.collection)}" tests="${total.tests}" failures="${total.failures}" errors="${total.errors}" skipped="${total.skipped}" time="${time}">`,
+    ...suites,
+    '</testsuites>',
+    '',
+  ].join('\n');
+}
+
+export function toHtml(report: RunReport): string {
+  const outcome = (r: RunResult) => (notRun(r) ? 'Not run' : r.passed ? 'Passed' : 'Failed');
+  const rank = { Failed: 0, Passed: 1, 'Not run': 2 };
+  const count = (o: string) => report.results.filter((r) => outcome(r) === o).length;
+  const total = report.results.reduce((sum, r) => sum + (r.time || 0), 0);
+  const rows = [...report.results].sort((a, b) => rank[outcome(a)] - rank[outcome(b)]).map((r) => {
+    const details = [
+      ...(r.tests || []).map((t) => `<li class="${t.passed ? 'ok' : 'bad'}">${t.passed ? 'Passed' : 'Failed'}: <bdi>${esc(t.name)}</bdi>${t.error ? ` <span class="msg">${esc(t.error)}</span>` : ''}</li>`),
+      ...(r.error !== undefined ? [`<li class="bad">Error: <span class="msg">${esc(r.error)}</span></li>`] : []),
+    ].join('');
+    return `<tr><td><b>${esc(r.method)}</b> <bdi>${esc(r.name)}</bdi><div class="url" dir="ltr">${esc(r.url)}</div>${details ? `<ul>${details}</ul>` : ''}</td>`
+      + `<td>${notRun(r) || r.error !== undefined ? '-' : esc(r.status)}</td><td>${notRun(r) ? '-' : `${esc(r.time || 0)} ms`}</td>`
+      + `<td class="${outcome(r) === 'Failed' ? 'bad' : outcome(r) === 'Passed' ? 'ok' : ''}">${outcome(r)}</td></tr>`;
+  });
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run report: ${esc(report.collection)}</title>
+<style>
+:root{color-scheme:light dark}
+body{font:14px/1.5 system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem}
+h1{font-size:1.3rem}
+.chips span{display:inline-block;border:1px solid #8886;border-radius:1rem;padding:0 .7rem;margin-right:.4rem}
+table{border-collapse:collapse;width:100%;margin-top:1rem}
+th,td{border-bottom:1px solid #8884;padding:.4rem;text-align:left;vertical-align:top}
+.url,.msg{opacity:.7;overflow-wrap:anywhere;white-space:pre-wrap}
+ul{margin:.3rem 0 0;padding-left:1.2rem}
+.ok{color:#15803d}.bad{color:#dc2626}
+</style>
+</head>
+<body>
+<h1>Run report: <bdi>${esc(report.collection)}</bdi></h1>
+<p>${esc(report.exportedAt)} · Iterations: ${esc(report.iterations)} · Total time: ${total} ms</p>
+<p class="chips"><span class="bad">${count('Failed')} failed</span><span class="ok">${count('Passed')} passed</span><span>${count('Not run')} not run</span></p>
+<table>
+<thead><tr><th>Request</th><th>Status</th><th>Time</th><th>Result</th></tr></thead>
+<tbody>
+${rows.join('\n')}
+</tbody>
+</table>
+</body>
+</html>
+`;
+}
+
+export function formatReport(report: RunReport, kind: ReportKind): string {
+  return kind === 'html' ? toHtml(report) : kind === 'junit' ? toJUnit(report) : toJson(report);
+}

@@ -5,10 +5,11 @@ import { useToastStore } from '../../store/toastStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import { toRequestPayload } from '../../utils/requestPayload';
+import { waitForUploads } from '../../store/fileStore';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { Button } from '../ui/Button';
 
-export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
+export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; onSaved?: () => void }) => {
   const { collections, foldersByCollection, openCollection, loadCollectionChildren, loadFolderChildren, createCollection, createFolder, applyRequestUpserted } = useCollectionStore();
   const { activeWorkspace } = useAuthStore();
   const [creating, setCreating] = useState<null | 'collection' | 'folder'>(null);
@@ -121,6 +122,7 @@ export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
       }
       
       const { default: api } = await import('../../api/axios');
+      await waitForUploads();
       
       // Every request field, scripts included — Save As used to drop the
       // pre-request and test scripts, so they vanished on the next reload.
@@ -167,6 +169,7 @@ export const SaveRequestModal = ({ onClose }: { onClose: () => void }) => {
       // the workspace, including this one) lands in requestsByFolder via
       // applyRequestUpserted — no need to duplicate that here.
       markSaved();
+      onSaved?.();
       onClose();
     } catch (err) {
       console.error('Failed to save request', err);

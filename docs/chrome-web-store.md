@@ -40,6 +40,9 @@ What it does
 - Sends the requests you compose in reqSpace, to the address you typed, only when you press Send.
 - Can set headers the browser normally forbids (for example Origin, Cookie, User-Agent) when you add them to a request.
 - Shows the response, including Set-Cookie headers, in reqSpace.
+- Sends files as real multipart/form-data or as the whole (binary) request body, including large files of 200 MB and more.
+- Streams large responses. A response over 200 MB is not shown: you can save it to disk or discard it.
+- Honours the request timeout and the "Follow redirects: off" setting. A redirect that is not followed has its status and headers, but no body.
 - Optionally sends a request through a proxy you configured in reqSpace. While a proxied request is running, the proxy applies to the whole browser profile, and your previous setting is restored afterwards.
 
 What it does not do
@@ -49,6 +52,8 @@ What it does not do
 - It does not read or change the pages you browse.
 
 Good to know
+- Large file uploads, the timeout and the redirect setting also need an up-to-date reqSpace server.
+- The extension cannot skip SSL certificate checks.
 - Only allow reqSpace sites you trust. A site you allow can ask the extension to send requests to any address your computer can reach, including local and private network addresses.
 - By default, localhost addresses of the reqSpace development server (ports 5173 and 3005) are already in the allowed list. You can remove them.
 

@@ -7,6 +7,7 @@
  * one exported from this app — lost the URLs, methods, headers, bodies,
  * scripts and the whole folder tree.
  */
+import { isVar, maskRowSecrets, unmask, STRIPPED } from './fieldSecrets';
 
 export type AuthShape = { type: string; [k: string]: any };
 export interface KV { key: string; value: string; enabled: boolean; description?: string; type?: string }
@@ -23,9 +24,17 @@ export interface ParsedRequest {
   preRequestScript: string;
   testScript: string;
   description: string;
+  settings: Record<string, any>;
   /** Postman examples (item.response[]), restored as saved responses (snapshots). */
   examples: ParsedExample[];
+  /** A link to a WSDL document of the same file (`_reqspace.schemas[].key`); never a database id. */
+  schemaLink?: SchemaLink;
 }
+
+export interface SchemaLink { ref: string; operation: string; generated?: { hash: string; at: string } }
+
+/** A stored WSDL as export takes it (`files`: the stored JSON text). */
+export interface ExportSchema { id: string; kind: string; name: string; sourceUrl: string | null; sourceKind: string | null; files: string }
 
 /** A saved response in the shape SnapshotRepository.create takes. */
 export interface ParsedExample {
@@ -52,6 +61,8 @@ export interface ParsedCollection {
   preRequestScript: string;
   testScript: string;
   items: Array<ParsedFolder | ParsedRequest>;
+  /** `_reqspace.schemas` as found in the file: not validated yet (the server's import does that). */
+  schemas?: unknown[];
 }
 
 const RAW_LANGUAGES = new Set(['json', 'text', 'xml', 'html', 'javascript']);
@@ -115,7 +126,8 @@ function authParams(raw: unknown): Record<string, string> {
 /** `missing` is what an absent auth block means at this level of the tree. */
 export function parseAuth(raw: any, missing: 'inherit' | 'none'): AuthShape {
   if (!raw || typeof raw !== 'object' || !raw.type) return { type: missing };
-  const p = authParams(raw[raw.type]);
+  // A file exported without secrets holds stand-ins: they are not credentials.
+  const p = Object.fromEntries(Object.entries(authParams(raw[raw.type])).map(([k, v]) => [k, unmask(v)])) as ReturnType<typeof authParams>;
   switch (raw.type) {
     case 'noauth': return { type: 'none' };
     case 'inherit': return { type: 'inherit' };
@@ -200,6 +212,8 @@ function parseBody(raw: any): any {
             ? { key: String(i.key), value: '', enabled: !i.disabled, type: 'file' }
             : { key: String(i.key), value: str(i.value), enabled: !i.disabled, type: 'text' }),
       };
+    case 'file':
+      return { mode: 'binary', ...(raw.file?.src ? { binary: { filename: String(raw.file.src).split(/[\\/]/).pop() } } : {}) };
     case 'graphql':
       return {
         mode: 'graphql',
@@ -237,6 +251,56 @@ function parseExamples(list: unknown): ParsedExample[] {
       },
     };
   });
+}
+
+/**
+ * Request settings travel as Postman's own protocolProfileBehavior and url.variable, and what Postman has
+ * no field for (timeout, response validation, a saved connection) in `_reqspace`. A WSDL link names a document
+ * of the file's top-level `_reqspace.schemas` by key (parseSchemaLink).
+ */
+function parseSettings(node: any, url: any): Record<string, any> {
+  const out: Record<string, any> = {};
+  const b = node.protocolProfileBehavior;
+  if (typeof b?.followRedirects === 'boolean') out.followRedirects = b.followRedirects;
+  if (typeof b?.strictSSL === 'boolean') out.verifySsl = b.strictSSL;
+  if (typeof b?.disableUrlEncoding === 'boolean') out.encodeUrl = !b.disableUrlEncoding;
+  const own = node._reqspace?.settings;
+  if (Number.isInteger(own?.timeout) && own.timeout >= 0 && own.timeout <= 3600000) out.timeout = own.timeout;
+  if (typeof own?.validateResponse === 'boolean') out.validateResponse = own.validateResponse;
+  if (own?.connection && typeof own.connection === 'object' && !Array.isArray(own.connection)) out.connection = own.connection;
+  const vars = (Array.isArray(url?.variable) ? url.variable : [])
+    .map((v: any) => ({ key: str(v?.key ?? v?.id), value: str(v?.value) }))
+    .filter((v: { key: string }) => v.key)
+    .slice(0, 100);
+  if (vars.length) out.pathVariables = vars;
+  return out;
+}
+
+function parseSchemaLink(raw: any): SchemaLink | undefined {
+  if (typeof raw?.ref !== 'string' || typeof raw.operation !== 'string' || raw.operation.length > 512) return undefined;
+  const g = raw.generated;
+  const generated = typeof g?.hash === 'string' && g.hash.length <= 64 && typeof g.at === 'string' && g.at.length <= 40 ? { generated: { hash: g.hash, at: g.at } } : {};
+  return { ref: raw.ref, operation: raw.operation, ...generated };
+}
+
+function settingsOut(node: any, settings: any, includeSecrets: boolean, refs: Map<string, string>) {
+  const s = settings ?? {};
+  const behavior: Record<string, boolean> = {};
+  if (typeof s.followRedirects === 'boolean') behavior.followRedirects = s.followRedirects;
+  if (typeof s.verifySsl === 'boolean') behavior.strictSSL = s.verifySsl;
+  if (typeof s.encodeUrl === 'boolean') behavior.disableUrlEncoding = !s.encodeUrl;
+  if (Object.keys(behavior).length) node.protocolProfileBehavior = behavior;
+  const own: Record<string, unknown> = {};
+  if (typeof s.timeout === 'number') own.timeout = s.timeout;
+  if (typeof s.validateResponse === 'boolean') own.validateResponse = s.validateResponse;
+  if (s.connection) {
+    const { secrets, sioAuth, ...connection } = s.connection;
+    own.connection = includeSecrets ? s.connection : connection;
+  }
+  const ref = refs.get(s.schema?.id);
+  if (ref) own.schema = { ref, operation: s.schema.operation, ...(s.schema.generated ? { generated: s.schema.generated } : {}) };
+  if (Object.keys(own).length) node._reqspace = { settings: own };
+  if (s.pathVariables?.length) node.request.url.variable = s.pathVariables.map((v: any) => ({ key: v.key, value: v.value }));
 }
 
 function parseItems(items: unknown, counter: { n: number }): Array<ParsedFolder | ParsedRequest> {
@@ -277,7 +341,9 @@ function parseItems(items: unknown, counter: { n: number }): Array<ParsedFolder 
       preRequestScript: scriptOf(node.event, 'prerequest'),
       testScript: scriptOf(node.event, 'test'),
       description: description(r.description ?? node.description),
+      settings: parseSettings(node, r.url),
       examples: parseExamples(node.response),
+      schemaLink: parseSchemaLink(node._reqspace?.settings?.schema),
     });
   }
   return out;
@@ -301,12 +367,11 @@ export function parsePostmanCollection(json: any): ParsedCollection {
     preRequestScript: scriptOf(c.event, 'prerequest'),
     testScript: scriptOf(c.event, 'test'),
     items: parseItems(c.item, counter),
+    schemas: Array.isArray(c._reqspace?.schemas) ? c._reqspace.schemas : [],
   };
 }
 
 // ── Export ──────────────────────────────────────────────────────────────────
-
-const STRIPPED = 'STRIPPED';
 
 function kvOut(obj: Record<string, unknown>) {
   return Object.entries(obj)
@@ -316,7 +381,7 @@ function kvOut(obj: Record<string, unknown>) {
 
 export function exportAuth(auth: AuthShape | undefined, includeSecrets: boolean): any {
   if (!auth || !auth.type || auth.type === 'inherit') return undefined;
-  const secret = (v: unknown) => (v ? (includeSecrets ? v : STRIPPED) : v);
+  const secret = (v: unknown) => (v ? (includeSecrets || isVar(v) ? v : STRIPPED) : v);
   switch (auth.type) {
     case 'none': return { type: 'noauth' };
     case 'bearer': return { type: 'bearer', bearer: kvOut({ token: secret(auth.bearer?.token) }) };
@@ -349,7 +414,7 @@ function kvItemsOut(list: any[] | undefined) {
 function bodyOut(body: any) {
   if (!body || !body.mode || body.mode === 'none') return undefined;
   switch (body.mode) {
-    case 'raw': return { mode: 'raw', raw: body.raw ?? '', options: { raw: { language: body.rawLanguage || 'text' } } };
+    case 'raw': return { mode: 'raw', raw: body.raw ?? '', options: { raw: { language: body.rawLanguage || 'json' } } };
     case 'urlencoded': return { mode: 'urlencoded', urlencoded: kvItemsOut(body.urlencoded) };
     case 'form-data': return {
       mode: 'formdata',
@@ -359,6 +424,8 @@ function bodyOut(body: any) {
         return out;
       }),
     };
+    // The file itself never travels in a collection file.
+    case 'binary': return { mode: 'file', file: { src: body.binary?.filename ?? '' } };
     case 'graphql': return { mode: 'graphql', graphql: { query: body.graphql?.query ?? '', variables: body.graphql?.variables ?? '' } };
     default: return undefined;
   }
@@ -413,8 +480,9 @@ export function toPostmanCollection(
   collection: any,
   folders: any[],
   requests: any[],
-  opts: { includeSecrets: boolean; snapshots?: any[] },
+  opts: { includeSecrets: boolean; snapshots?: any[]; schemas?: ExportSchema[] },
 ) {
+  const refs = new Map((opts.schemas ?? []).map((s, i) => [s.id, `s${i + 1}`]));
   const byParent = (parentFolderId: string | null) => {
     const items: any[] = [];
     for (const f of folders.filter(x => (x.parentFolderId ?? null) === parentFolderId).sort((a, b) => (a.order || 0) - (b.order || 0))) {
@@ -426,7 +494,9 @@ export function toPostmanCollection(
       if (ev) node.event = ev;
       items.push(node);
     }
-    for (const r of requests.filter(x => (x.folderId ?? null) === parentFolderId).sort((a, b) => (a.order || 0) - (b.order || 0))) {
+    for (const row of requests.filter(x => (x.folderId ?? null) === parentFolderId).sort((a, b) => (a.order || 0) - (b.order || 0))) {
+      // The auth block stays as it is here: exportAuth writes STRIPPED for it.
+      const r = opts.includeSecrets ? row : { ...maskRowSecrets('requests', row), auth: row.auth };
       const request: any = {
         method: r.method || 'GET',
         header: kvItemsOut(r.headers),
@@ -438,6 +508,7 @@ export function toPostmanCollection(
       if (body) request.body = body;
       if (r.description) request.description = r.description;
       const node: any = { name: r.name, request };
+      settingsOut(node, r.settings, opts.includeSecrets, refs);
       const ev = eventsOut(r.preRequestScript, r.testScript);
       if (ev) node.event = ev;
       // Saved responses become Postman examples.
@@ -454,7 +525,7 @@ export function toPostmanCollection(
       schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
     },
     item: byParent(null),
-    variable: (collection.variables || []).filter((v: any) => v && v.key).map((v: any) => {
+    variable: ((opts.includeSecrets ? collection : maskRowSecrets('collections', { variables: collection.variables })).variables || []).filter((v: any) => v && v.key).map((v: any) => {
       const o: any = { key: v.key, value: v.value ?? '', type: 'string' };
       if (v.enabled === false) o.disabled = true;
       return o;
@@ -465,5 +536,9 @@ export function toPostmanCollection(
   if (auth && auth.type !== 'noauth') out.auth = auth;
   const ev = eventsOut(collection.preRequestScript, collection.testScript);
   if (ev) out.event = ev;
+  // Each linked WSDL document once; validation set, hash and size are rebuilt from `files` on import.
+  if (opts.schemas?.length) {
+    out._reqspace = { schemas: opts.schemas.map(s => ({ key: refs.get(s.id), kind: s.kind, name: s.name, sourceUrl: s.sourceUrl, sourceKind: s.sourceKind, files: JSON.parse(s.files) })) };
+  }
   return out;
 }

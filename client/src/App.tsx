@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import api from './api/axios';
 import { useAuthStore } from './store/authStore';
@@ -10,17 +10,21 @@ import RegisterPage from './pages/RegisterPage';
 import CompleteRegistrationPage from './pages/CompleteRegistrationPage';
 import OAuthCallbackPage from './pages/OAuthCallbackPage';
 import AppScreen from './pages/AppScreen';
-import AdminPage from './pages/AdminPage';
 import { ContextMenuProvider } from './components/common/ContextMenuProvider';
 import ForcePasswordChangeModal from './components/auth/ForcePasswordChangeModal';
-import SharedCollectionPage from './pages/SharedCollectionPage';
 import InvitePage from './pages/InvitePage';
 import { rememberReturnTo } from './utils/returnTo';
 import { ToastContainer } from './components/common/ToastContainer';
 import { ExtensionDownloadModal } from './components/common/ExtensionDownloadModal';
 import { WsdlRefreshHost } from './components/collection/WsdlRefreshDialog';
+import { FindReplaceHost } from './components/collection/FindReplaceDialog';
 import { installUnauthorizedSessionListener } from './utils/unauthorizedSession';
 import { hasSessionFlag } from './utils/sessionFlag';
+
+// Their own chunks: most sessions never open either.
+const AdminPage = lazy(() => import('./pages/AdminPage'));
+const SharedCollectionPage = lazy(() => import('./pages/SharedCollectionPage'));
+const pageLoading = <div role="status" className="p-8 text-text-muted">Loading...</div>;
 
 // Bind before the first commit. A 401 during the loading shell (or in the
 // gap before this component's effect runs) must still reach /login.
@@ -225,18 +229,19 @@ function App() {
       <WsdlRefreshHost />
       <ContextMenuProvider>
         <BrowserRouter>
+          <FindReplaceHost />
           <Routes>
             <Route path="/login" element={<GuestGuard><LoginPage /></GuestGuard>} />
             <Route path="/register" element={<GuestGuard><RegisterPage /></GuestGuard>} />
             <Route path="/register/complete" element={<GuestGuard><CompleteRegistrationPage /></GuestGuard>} />
             <Route path="/auth/:provider/callback" element={<OAuthCallbackPage />} />
-            <Route path="/share/:shortId" element={<SharedCollectionPage />} />
+            <Route path="/share/:shortId" element={<Suspense fallback={pageLoading}><SharedCollectionPage /></Suspense>} />
             
             <Route path="/invite/:token" element={<AuthGuard><InvitePage /></AuthGuard>} />
 
             <Route path="/" element={<AuthGuard><MainLayout /></AuthGuard>}>
               <Route index element={<AppScreen />} />
-              <Route path="admin" element={<AuthGuard requireSuperAdmin><AdminPage /></AuthGuard>} />
+              <Route path="admin" element={<AuthGuard requireSuperAdmin><Suspense fallback={pageLoading}><AdminPage /></Suspense></AuthGuard>} />
             </Route>
             {/* An unknown path used to render a blank page. */}
             <Route path="*" element={<Navigate to="/" replace />} />

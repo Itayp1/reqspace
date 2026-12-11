@@ -1,4 +1,4 @@
-import type { StateStorage } from 'zustand/middleware';
+import type { PersistStorage, StateStorage } from 'zustand/middleware';
 
 // Browser storage is shared by everyone using this browser profile, so every
 // per-user cache (open tabs, settings, cookie jar, IndexedDB) is keyed by the
@@ -108,3 +108,47 @@ export const userScopedStorage: StateStorage = {
     }
   },
 };
+
+// The open tabs change on every keystroke, and serialising all of them costs milliseconds: at most one write per
+// WRITE_DELAY_MS, and the last one is flushed when the page is hidden or closed.
+const WRITE_DELAY_MS = 400;
+let pending: { key: string; value: unknown } | null = null;
+let writeTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function flushDeferredWrites() {
+  clearTimeout(writeTimer);
+  writeTimer = undefined;
+  if (!pending) return;
+  const { key, value } = pending;
+  pending = null;
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {
+    console.error('Failed to persist', key, e);
+  }
+}
+
+export const deferredUserStorage: PersistStorage<any> = {
+  getItem: (name) => {
+    flushDeferredWrites();
+    const raw = userScopedStorage.getItem(name) as string | null;
+    return raw ? JSON.parse(raw) : null;
+  },
+  setItem: (name, value) => {
+    // The key is taken now: by the time of the write another user may be signed in.
+    const key = scopedKey(name);
+    if (!key || writesSuspended) return;
+    if (pending && pending.key !== key) flushDeferredWrites();
+    pending = { key, value };
+    writeTimer ??= setTimeout(flushDeferredWrites, WRITE_DELAY_MS);
+  },
+  removeItem: (name) => {
+    pending = null;
+    userScopedStorage.removeItem(name);
+  },
+};
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushDeferredWrites);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushDeferredWrites(); });
+}

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ModalOverlay } from './ModalOverlay';
 import { X, Trash2, Plus, Globe, Cookie, ShieldCheck } from 'lucide-react';
 import { useCookieStore } from '../../store/cookieStore';
+import { isExtensionInstalled } from '../../transport';
 
 interface CookieManagerModalProps {
   isOpen: boolean;
@@ -327,7 +328,9 @@ export const CookieManagerModal: React.FC<CookieManagerModalProps> = ({
         <div className="px-3 md:px-5 py-3 border-t border-border bg-surface flex flex-col sm:flex-row gap-2 justify-between sm:items-center text-xs text-text-muted">
           <div className="flex items-center gap-1.5">
             <ShieldCheck size={14} className="text-success" />
-            <span>Cookies matching request hostnames are automatically attached when sent.</span>
+            {(window as any).electron || isExtensionInstalled()
+              ? <span>With “Send cookies automatically” on, cookies matching the request host are attached.</span>
+              : <span data-testid="cookie-browser-warning" className="text-warning">A plain browser can't send these cookies or read Set-Cookie: use the Desktop App or the browser extension.</span>}
           </div>
           <button
             data-testid="cookie-close-btn"

@@ -1,10 +1,13 @@
+import { prepareRequest, scriptChain, scriptRequest } from '../../utils/prepareRequest';
+import { appRequestContext } from '../../utils/appRequestContext';
+import { useCookieStore } from '../../store/cookieStore';
+import { bodyWithoutFiles } from '../../utils/historySnapshot';
 import React, { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useEscape } from '../../hooks/useEscape';
 import { X, Play, CheckCircle, XCircle, Loader2 } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
-import { resolveAllVariables, variableLookup } from '../../utils/variables';
-import { applyRequestAuth, folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
+import { variableLookup } from '../../utils/variables';
 import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
 import { sendRequest, EXTENSION_NOT_INSTALLED_ERROR } from '../../transport';
@@ -16,65 +19,15 @@ import { useSettingsStore } from '../../store/settingsStore';
 import { notifyHistoryUpdated } from '../../utils/historySync';
 import { findMissingVariables, type MissingVariable } from '../../utils/missingVariables';
 import { MissingVariablesModal } from './MissingVariablesModal';
-
-// pm.request for the runner's scripts: the saved request (variables unresolved).
-const runnerRequest = (req: any) => ({
-  url: req.url || '', method: req.method || 'GET', id: req._id, name: req.name, bodyDef: req.body, auth: req.auth,
-  headers: (req.headers || []).reduce((acc: Record<string, string>, h: any) => { if (h.key && h.enabled) acc[h.key] = h.value; return acc; }, {}),
-  body: req.body?.mode === 'raw' ? (req.body.raw ?? '') : undefined,
-});
+import { RunExportMenu } from './RunExportMenu';
+import { RunnerCliPanel } from './RunnerCliPanel';
+import { MAX_ITERATIONS, parseDataFile } from '../../utils/dataFile';
+import { formatReport, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunResult, type RunTest } from '../../utils/runReport';
 
 interface CollectionRunnerModalProps {
   collectionId: string;
   collectionName: string;
   onClose: () => void;
-}
-
-interface RunResult {
-  requestId: string;
-  name: string;
-  method: string;
-  url?: string;
-  iteration?: number;
-  status?: number;
-  statusText?: string;
-  time?: number;
-  passed?: boolean;
-  error?: string;
-}
-
-const MAX_ITERATIONS = 1000;
-
-/** RFC 4180 CSV: quoted fields (commas, newlines, "" escapes), CRLF/LF, BOM, blank lines. */
-export function parseCsv(input: string): Record<string, string>[] {
-  const text = input.replace(/^\uFEFF/, '');
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = '';
-  let inQuotes = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') { field += '"'; i++; } else inQuotes = false;
-      } else field += ch;
-    } else if (ch === '"') inQuotes = true;
-    else if (ch === ',') { row.push(field); field = ''; }
-    else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && text[i + 1] === '\n') i++;
-      row.push(field); field = '';
-      rows.push(row); row = [];
-    } else field += ch;
-  }
-  if (field !== '' || row.length > 0) { row.push(field); rows.push(row); }
-  const nonEmpty = rows.filter(r => r.some(c => c.trim() !== ''));
-  if (nonEmpty.length === 0) return [];
-  const headers = nonEmpty[0].map(h => h.trim());
-  return nonEmpty.slice(1).map(values => {
-    const obj: Record<string, string> = {};
-    headers.forEach((h, i) => { obj[h] = values[i] ?? ''; });
-    return obj;
-  });
 }
 
 export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
@@ -110,6 +63,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // Requests the user un-ticked; everything else (including later additions) runs.
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
   const abortRef = useRef<AbortController | null>(null);
+  const [showCli, setShowCli] = useState(false);
 
   const iterations = Number(iterationsText);
   const iterationsValid = /^\d+$/.test(iterationsText.trim()) && iterations >= 1 && iterations <= MAX_ITERATIONS;
@@ -129,18 +83,13 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     setDataInputKey(k => k + 1);
   };
 
-  const exportResults = () => {
-    const payload = {
-      collection: collectionName,
-      exportedAt: new Date().toISOString(),
-      iterations,
-      results,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
+  const exportResults = (kind: ReportKind) => {
+    const report = { collection: collectionName, exportedAt: new Date().toISOString(), iterations, results };
+    const type = { html: 'text/html', junit: 'application/xml', json: 'application/json' }[kind];
+    const url = URL.createObjectURL(new Blob([formatReport(report, kind)], { type }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${collectionName.replace(/[^\w.-]+/g, '_') || 'collection'}-run-results.json`;
+    a.download = reportFileName(collectionName, kind);
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -210,7 +159,6 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     }
     setResults(allRuns);
 
-    let globalIdx = 0;
     const localVariables = new Map<string, string>(); // Persist across the entire runner session
     const collection = useCollectionStore.getState().collections.find(c => c._id === collectionId);
     let folders: Folder[] = [];
@@ -231,126 +179,63 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         }
         const req: any = runList[i];
         const startTime = Date.now();
-        // Captured per request: the setResults updaters below run after this
-        // loop has moved on and incremented globalIdx, so reading the variable
-        // there wrote every result into the next row and dropped the last one.
-        const rowIdx = globalIdx;
+        // The row of this request in this iteration (setNextRequest jumps `i`), captured because the
+        // setResults updaters below run after the loop has moved on.
+        const rowIdx = iter * runList.length + i;
 
         try {
           let nextReqName: string | null | undefined = undefined;
 
-          // Collection, then folders from the outermost in, then the request —
-          // the same chain Send runs. Only the request's own scripts used to
-          // run here, so a collection-level script (an auth token, say) was
-          // silently skipped by the runner.
-          const chainRootFirst = [...folderChainClosestFirst(req.folderId, folders)].reverse();
-          const preScripts: string[] = [];
-          if (collection?.preRequestScript) preScripts.push(collection.preRequestScript);
-          for (const f of chainRootFirst) if (f.preRequestScript) preScripts.push(f.preRequestScript);
-          if (req.preRequestScript) preScripts.push(req.preRequestScript);
+          // The same preparation as Send: script chain, variables, params, auth, body, cookies, proxy and settings.
+          const scripts = scriptChain(req, collection, folders);
+          const orig = scriptRequest(req);
           let mods: ReturnType<typeof diffRequestMods> = {};
           let preRes: Awaited<ReturnType<typeof runPreRequestScript>>;
-          if (preScripts.length > 0) {
-            const orig = runnerRequest(req);
-            preRes = await runPreRequestScript(preScripts.join('\n\n'), collectionId, iterationData, localVariables, orig);
+          if (scripts.preRequest) {
+            preRes = await runPreRequestScript(scripts.preRequest, collectionId, iterationData, localVariables, orig, abortController.signal);
             if (preRes && preRes.nextRequest !== undefined) nextReqName = preRes.nextRequest;
             mods = diffRequestMods(orig, preRes?.requestMods);
           }
-          const reqMethod = mods.method || req.method || 'GET';
+          const { payload } = await prepareRequest(req, appRequestContext(collectionId, { collection, folders, mods, scriptHeaders: preRes }, { iterationData, localVariables }));
+          const { method: reqMethod, url: sentUrl, headers: sentHeaders = {}, body: requestBody } = payload;
 
-          const resolvedUrl = resolveAllVariables(mods.url ?? (req.url || ''), collectionId, iterationData, localVariables);
-          const reqHeaders = req.headers?.reduce((acc: any, h: any) => {
-            if (h.key && h.enabled) acc[h.key] = resolveAllVariables(h.value, collectionId, iterationData, localVariables);
-            return acc;
-          }, {}) || {};
+          const res = await sendRequest({ ...payload, signal: abortController.signal });
+          useCookieStore.getState().storeSetCookies(sentUrl, (res.headers as any)?.['set-cookie'] ?? (res.headers as any)?.['Set-Cookie']);
 
-          // pm.request / req.headers changes from the pre-request scripts, same as Send.
-          const dropHeader = (k: string) => { const ex = Object.keys(reqHeaders).find((hk) => hk.toLowerCase() === k.toLowerCase()); if (ex) delete reqHeaders[ex]; };
-          Object.entries(mods.headers || {}).forEach(([k, v]) => { dropHeader(k); reqHeaders[k] = resolveAllVariables(String(v), collectionId, iterationData, localVariables); });
-          mods.removedHeaders?.forEach(dropHeader);
-          Object.entries(preRes?.headerWrites || {}).forEach(([k, v]) => { dropHeader(k); reqHeaders[k] = v; });
-          preRes?.removedHeaders?.forEach(dropHeader);
-
-          let requestBody: any = undefined;
-          if (req.body?.mode === 'raw') {
-            requestBody = resolveAllVariables(mods.body ?? (req.body.raw || ''), collectionId, iterationData, localVariables);
-          } else if (req.body?.mode === 'urlencoded') {
-            const params = new URLSearchParams();
-            req.body.urlencoded?.filter((i: any) => i.enabled && i.key).forEach((item: any) => {
-              params.append(item.key, resolveAllVariables(item.value, collectionId, iterationData, localVariables));
-            });
-            requestBody = params.toString();
-            reqHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
-          } else if (req.body?.mode === 'form-data') {
-            // Text fields only: a saved request never carries the file itself.
-            requestBody = {
-              _isFormData: true,
-              items: (req.body.formData || [])
-                .filter((i: any) => i.enabled && i.key && i.type !== 'file')
-                .map((i: any) => ({ type: 'text', key: i.key, value: resolveAllVariables(i.value, collectionId, iterationData, localVariables) })),
-            };
-          } else if (req.body?.mode === 'graphql') {
-            const query = resolveAllVariables(req.body.graphql?.query || '', collectionId, iterationData, localVariables);
-            const varsStr = resolveAllVariables(req.body.graphql?.variables || '{}', collectionId, iterationData, localVariables);
-            let variables: unknown = varsStr;
-            try { variables = JSON.parse(varsStr); } catch { /* sent as text, as Send does */ }
-            requestBody = JSON.stringify({ query, variables });
-            reqHeaders['Content-Type'] = 'application/json';
-          }
-
-          const appliedAuth = applyRequestAuth({
-            auth: resolveInheritedAuth(req.auth, folderChainClosestFirst(req.folderId, folders), collection),
-            headers: reqHeaders,
-            url: resolvedUrl,
-            resolve: (value) => resolveAllVariables(value, collectionId, iterationData, localVariables),
-          });
-
-            const res = await sendRequest({
-              method: reqMethod,
-              url: appliedAuth.url,
-              headers: appliedAuth.headers,
-              body: requestBody,
-              followRedirects: true,
-              verifySsl: true,
-              timeout: 30000,
-              signal: abortController.signal,
-            });
-          
           const duration = Date.now() - startTime;
           const statusCode = res.status;
           const responseBody = res.body || '';
           recordRunnerHistory(
-            { method: reqMethod, url: appliedAuth.url, headers: appliedAuth.headers, body: requestBody },
+            { method: reqMethod, url: sentUrl, name: req.name, requestId: req._id, headers: sentHeaders, body: bodyWithoutFiles(requestBody) },
             { responseBody: (res.size || 0) > 512 * 1024 ? `[Response body not saved to history: ${((res.size || 0) / (1024 * 1024)).toFixed(1)} MB, over the 512 KB limit]` : responseBody, responseStatus: statusCode, responseStatusText: res.statusText || '', responseHeaders: res.headers || {}, responseTime: duration, responseSize: res.size || 0 },
           );
 
-          let testPassed = statusCode >= 200 && statusCode < 400;
-          const testScripts: string[] = [];
-          if (collection?.testScript) testScripts.push(collection.testScript);
-          for (const f of chainRootFirst) if (f.testScript) testScripts.push(f.testScript);
-          if (req.testScript) testScripts.push(req.testScript);
-          
-          if (testScripts.length > 0) {
-            const scriptReturn = await runTestScript(testScripts.join('\n\n'), {
+          const preTests: RunTest[] = preRes?.testResults || [];
+          let testResults: RunTest[] = [];
+          if (scripts.test) {
+            const scriptReturn = await runTestScript(scripts.test, {
               status: statusCode,
               statusText: res.statusText,
               headers: res.headers || {},
               body: responseBody,
               time: duration,
             }, collectionId, iterationData, localVariables, {
-              ...runnerRequest(req), url: appliedAuth.url, method: reqMethod, headers: appliedAuth.headers,
+              ...orig, url: sentUrl, method: reqMethod, headers: sentHeaders,
               body: typeof requestBody === 'string' ? requestBody : undefined,
-            });
+            }, abortController.signal);
+            // Stopped during the script: the row stays without a status, as for a stop mid-request.
+            if (stopRequestedRef.current) {
+              setIsRunning(false);
+              return;
+            }
             
             if (scriptReturn?.nextRequest !== undefined) {
               nextReqName = scriptReturn.nextRequest;
             }
 
-            const testResults = scriptReturn?.testResults || [];
-            if (testResults && testResults.length > 0) {
-              testPassed = testResults.every(tr => tr.passed);
-            }
+            testResults = scriptReturn?.testResults || [];
           }
+          const testPassed = requestPassed(statusCode, testResults, preTests);
 
           setResults(prev => prev.map((item, idx) => {
             if (idx === rowIdx) {
@@ -360,6 +245,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                 statusText: res.statusText || 'OK',
                 time: duration,
                 passed: testPassed,
+                tests: [...preTests, ...testResults],
               };
             }
             return item;
@@ -367,12 +253,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
 
           if (nextReqName === null) {
             break; // Stop iteration
-          } else if (typeof nextReqName === 'string') {
-            const targetIdx = runList.findIndex(r => r.name === nextReqName || r._id === nextReqName);
-            if (targetIdx !== -1) {
-              i = targetIdx - 1; // will be incremented by loop
-            }
           }
+          i = jumpIndex(runList, i, nextReqName); // will be incremented by loop
         } catch (err: any) {
           if (stopRequestedRef.current) {
             // Stopped mid-request: leave the row as it was (no status) and end the run.
@@ -386,7 +268,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             return;
           }
           recordRunnerHistory(
-            { method: req.method || 'GET', url: req.url || '', headers: {}, body: undefined },
+            { method: req.method || 'GET', url: req.url || '', name: req.name, requestId: req._id, headers: {}, body: undefined },
             { responseBody: err.message || '', responseStatus: err.response?.status || 0, responseStatusText: 'Error', responseHeaders: {}, responseTime: Date.now() - startTime, responseSize: 0 },
           );
           setResults(prev => prev.map((item, idx) => {
@@ -404,8 +286,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           }));
         }
 
-        globalIdx++;
-        if (delayMs > 0 && globalIdx < allRuns.length) {
+        // `i` already points before the next request here, also after setNextRequest.
+        if (delayMs > 0 && (i + 1 < runList.length || iter + 1 < iterations)) {
           await new Promise<void>(resolve => {
             const timer = setTimeout(resolve, delayMs);
             abortController.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
@@ -433,7 +315,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-text truncate" title={collectionName}>Run “{collectionName}”</h2>
+            <h2 className="flex min-w-0 text-sm font-semibold text-text" title={collectionName}><span className="whitespace-pre">Run “</span><span dir="auto" className="min-w-0 truncate text-left">{collectionName}</span>”</h2>
             <p className="text-xs text-text-muted mt-0.5">{collectionRequests.length} requests in collection{excludedIds.size > 0 ? ` (${runnable.length} selected)` : ''}</p>
           </div>
           <button onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2.5 text-text-muted hover:text-text rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><X size={16} aria-hidden="true" /></button>
@@ -509,22 +391,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                 reader.onerror = () => setDataFileError('Could not read the data file');
                 reader.onload = () => {
                   try {
-                    const text = reader.result as string;
-                    const lower = file.name.toLowerCase();
-                    let parsed: unknown;
-                    if (lower.endsWith('.json')) {
-                      parsed = JSON.parse(text);
-                      if (!Array.isArray(parsed) || !parsed.every(row => row && typeof row === 'object' && !Array.isArray(row))) {
-                        throw new Error('JSON data file must be an array of objects');
-                      }
-                    } else if (lower.endsWith('.csv')) {
-                      parsed = parseCsv(text);
-                    } else {
-                      throw new Error('Unsupported data file type (use .json or .csv)');
-                    }
-                    const rows = parsed as Record<string, any>[];
-                    if (rows.length === 0) throw new Error('Data file has no rows');
-                    if (rows.length > MAX_ITERATIONS) throw new Error(`Data file has more than ${MAX_ITERATIONS} rows`);
+                    const rows = parseDataFile(file.name, reader.result as string);
                     setDataArray(rows);
                     setDataFileName(file.name);
                     setIterationsText(String(rows.length));
@@ -642,7 +509,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                     }`}>
                       {row.method || 'GET'}
                     </span>
-                    <span className="text-text truncate font-medium">{row.name}</span>
+                    <span dir="auto" className="text-text truncate text-left font-medium">{row.name}</span>
                     <span className="text-text-muted truncate text-2xs hidden sm:inline">{row.url}</span>
                   </div>
 
@@ -671,8 +538,20 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           )}
         </div>
 
+        {showCli && <RunnerCliPanel id="collection-runner-cli" collectionId={collectionId} collectionName={collectionName} />}
+
         {/* Footer */}
-        <div className="p-3 border-t border-border flex justify-end gap-2">
+        <div className="relative sm:static p-3 border-t border-border flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            data-testid="collection-runner-cli-btn"
+            aria-expanded={showCli}
+            aria-controls={showCli ? 'collection-runner-cli' : undefined}
+            onClick={() => setShowCli(v => !v)}
+            className="mr-auto py-1.5 text-xs underline text-primary-strong dark:text-primary"
+          >
+            Run in CI from the command line
+          </button>
           {results.length > 0 && !isRunning && (
             <button
               data-testid="collection-runner-reset-btn"
@@ -682,15 +561,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               Clear results
             </button>
           )}
-          {completedCount > 0 && (
-            <button
-              data-testid="collection-runner-export-btn"
-              onClick={exportResults}
-              className="px-4 py-1.5 text-xs rounded border border-border text-text-muted hover:bg-surface"
-            >
-              Export results
-            </button>
-          )}
+          {completedCount > 0 && <RunExportMenu onPick={exportResults} />}
           <button
             onClick={onClose}
             className="px-4 py-1.5 text-xs rounded border border-border text-text-muted hover:bg-surface"

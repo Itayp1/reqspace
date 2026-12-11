@@ -4,7 +4,7 @@ import type { Sequelize } from 'sequelize';
 import { Umzug, SequelizeStorage } from 'umzug';
 import { DbConfig } from './dbConfig';
 import { initSequelize } from './sequelize';
-import { initSqlModels, SqlWorkspaceMember } from './sql-models';
+import { initSqlModels, SqlWorkspaceMember, SqlFileBlobData } from './sql-models';
 import { dropWorkspaceMembersColumn } from './migrations/029-drop-workspace-members-json';
 
 const LOCK_TABLE = 'reqspace_migration_lock';
@@ -44,6 +44,36 @@ async function withMigrationLock<T>(sq: Sequelize, fn: () => Promise<T>): Promis
   }
 }
 
+/** A model whose unique key is a pair of columns. Sequelize's SQLite `alter` gives each column its own UNIQUE. */
+const pairUnique = (m: any): string[] | undefined => (m.options.indexes ?? []).find((i: any) => i.unique && i.fields.length > 1)?.fields;
+
+/**
+ * Rebuilds a SQLite table that an older start already damaged that way (a fork then answered 500). The rows
+ * satisfied the stricter constraints, so they all fit the right ones.
+ */
+async function repairPairUnique(sq: Sequelize, m: any): Promise<void> {
+  const pair = pairUnique(m)!;
+  const table = String(m.getTableName());
+  const query = async (sql: string) => (await sq.query(sql))[0] as any[];
+  const indexes = await query(`PRAGMA index_list(\`${table}\`)`);
+  let damaged = false;
+  for (const ix of indexes.filter((i) => i.unique && i.origin !== 'pk')) {
+    const cols = await query(`PRAGMA index_info(\`${ix.name}\`)`);
+    if (cols.length === 1 && pair.includes(cols[0].name)) damaged = true;
+  }
+  if (!damaged) return;
+  const old = `${table}_damaged`;
+  const columns = (await query(`PRAGMA table_info(\`${table}\`)`)).map((c) => String(c.name));
+  await query(`ALTER TABLE \`${table}\` RENAME TO \`${old}\``);
+  // Index names are global in SQLite: free them for the new table.
+  for (const ix of indexes.filter((i) => i.origin === 'c')) await query(`DROP INDEX \`${ix.name}\``);
+  await m.sync();
+  const keep = Object.keys(await sq.getQueryInterface().describeTable(table)).filter((c) => columns.includes(c)).map((c) => `\`${c}\``).join(', ');
+  await query(`INSERT INTO \`${table}\` (${keep}) SELECT ${keep} FROM \`${old}\``);
+  await query(`DROP TABLE \`${old}\``);
+  console.log(`✅ Repaired the unique index of ${table}`);
+}
+
 export async function connectDb(config: DbConfig): Promise<void> {
 
   // SQL path
@@ -64,9 +94,14 @@ export async function connectDb(config: DbConfig): Promise<void> {
     if (process.env.NODE_ENV !== 'production') await dropWorkspaceMembersColumn(sq.getQueryInterface());
     // workspace_members is only created here, never altered: Sequelize's SQLite alter breaks a composite primary
     // key once the table holds rows ("workspaceId must be unique"), i.e. on the second dev start. Models have no
-    // foreign keys, so the order does not matter.
+    // foreign keys, so the order does not matter. A table with a pair-unique index (file_blobs, local_variables,
+    // workspace_invites, fork_item_hashes) is never altered either: see pairUnique.
     const alter = process.env.NODE_ENV !== 'production';
-    for (const m of Object.values(sq.models)) await m.sync(alter && m !== SqlWorkspaceMember ? { alter: true } : {});
+    const createOnly: unknown[] = [SqlWorkspaceMember, SqlFileBlobData];
+    for (const m of Object.values(sq.models)) {
+      await m.sync(alter && !createOnly.includes(m) && !pairUnique(m) ? { alter: true } : {});
+      if (sq.getDialect() === 'sqlite' && pairUnique(m)) await repairPairUnique(sq, m);
+    }
     console.log('✅ SQL tables synced');
 
     // Runs after sync(), not before: a brand-new table is created above already

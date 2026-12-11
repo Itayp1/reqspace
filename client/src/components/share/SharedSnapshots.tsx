@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Camera, ChevronRight, ChevronDown, Loader2 } from 'lucide-react';
+import { Bookmark, ChevronRight, ChevronDown, Loader2 } from 'lucide-react';
 import api from '../../api/axios';
 
 export interface SharedSnapshotSummary {
@@ -21,7 +21,7 @@ function SnapshotDetail({ s, rec }: { s: SharedSnapshotSummary; rec: any }) {
   return (
     <div data-testid="shared-snapshot-view" className="mt-2 border border-border rounded bg-background text-xs">
       <div role="note" className="flex items-start gap-2 px-3 py-2 border-b border-border bg-surface">
-        <Camera size={14} className="mt-0.5 text-text-muted" aria-hidden="true" />
+        <Bookmark size={14} className="mt-0.5 text-text-muted" aria-hidden="true" />
         <div className="min-w-0">
           <div className="font-semibold truncate">{s.name}</div>
           <div className="text-text-muted">Saved {fmtDate(s.createdAt)} · read-only · secret values are not shared</div>
@@ -77,7 +77,7 @@ export function SharedSnapshots({ shortId, snapshots, headers }: { shortId: stri
       <button type="button" data-testid="shared-snapshot-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}
         className="inline-flex items-center gap-1.5 text-text-muted hover:text-text">
         {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-        <Camera size={14} aria-hidden="true" />Saved responses <span className="px-1.5 rounded-full bg-hover text-xs">{snapshots.length}</span>
+        <Bookmark size={14} aria-hidden="true" />Saved responses <span className="px-1.5 rounded-full bg-hover text-xs">{snapshots.length}</span>
       </button>
       {open && (
         <ul className="mt-2 space-y-1">

@@ -18,6 +18,7 @@ import {
   SqlWorkspaceMember,
   SqlRequestSnapshot,
 } from '../db/sql-models';
+import { FileRepository } from './FileRepository';
 import { logAudit, withDbLock, SHARE_PURGE_LOCK_ID } from './AuditLogRepository';
 
 /**
@@ -136,6 +137,7 @@ export const CascadeRepository = {
       await SqlApiSchema.destroy({ where: { collectionId: { [Op.in]: collectionIds } }, transaction });
       detached = await cleanupForkRows(collectionIds, transaction);
     }
+    await FileRepository.deleteByWorkspace(workspaceId, transaction);
     await SqlSharedLink.destroy({ where: { workspaceId }, transaction });
     await SqlWorkspaceInvite.destroy({ where: { workspaceId }, transaction });
     await SqlWorkspaceInviteLink.destroy({ where: { workspaceId }, transaction });

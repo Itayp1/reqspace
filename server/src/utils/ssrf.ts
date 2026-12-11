@@ -2,15 +2,12 @@ import dns from 'dns';
 import net from 'net';
 
 /**
- * Blocks requests to internal/private network destinations from the proxy
- * route - which lets a
- * logged-in (or, for share-proxy, even anonymous) user make this
- * server issue an arbitrary outbound HTTP request. Without this, a hosted
- * multi-tenant deployment is an open SSRF pivot into its own private network
- * (other internal services, cloud metadata endpoints like 169.254.169.254,
- * localhost-bound admin ports, etc). Self-hosted single-tenant deployments
- * that legitimately need to target their own internal APIs can opt back in
- * via SystemConfig.proxy.allowPrivateTargets (admin-only, off by default).
+ * Blocks internal/private network destinations where a user can make this server
+ * open a connection (today: the admin SMTP test). Without this, a hosted
+ * multi-tenant deployment is an SSRF pivot into its own private network (cloud
+ * metadata endpoints, localhost-bound admin ports, etc). Deployments that need
+ * an internal target opt back in via SystemConfig.proxy.allowPrivateTargets
+ * (admin-only, off by default).
  */
 
 const BLOCKED_V4_RANGES: Array<[string, number]> = [

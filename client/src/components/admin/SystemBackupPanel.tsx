@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react';
 import api from '../../api/axios';
-import { apiErrorMessage } from '../../utils/apiError';
+import { errorText, pwHeader, saveBlob } from '../../utils/transferFile';
 import { customConfirm } from '../../utils/dialog';
 import { useToastStore } from '../../store/toastStore';
 
@@ -8,21 +8,9 @@ const FIELD = 'w-full p-2 border border-border rounded bg-surface focus-visible:
 const BTN = 'bg-surface border border-border px-4 py-2 rounded hover:bg-hover transition text-sm disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
 const toast = (type: 'success' | 'error', msg: string) => useToastStore.getState().addToast(type, msg);
 
-// The password travels in a header (the body is the raw file); base64 keeps non-ASCII passwords intact.
-const pwHeader = (pw: string) => btoa(String.fromCharCode(...new TextEncoder().encode(pw)));
-
-// A failed download comes back as a Blob; read the server's message out of it.
-async function errorText(e: any, fallback: string) {
-  const data = e?.response?.data;
-  if (data instanceof Blob) {
-    try { return JSON.parse(await data.text()).message || fallback; } catch { return fallback; }
-  }
-  return apiErrorMessage(e, fallback);
-}
-
 interface AccountConflict { email: string; existingIsSuperAdmin: boolean; backupIsSuperAdmin: boolean }
 interface Preview {
-  createdAt?: string; counts: Record<string, number>; includesHistory: boolean; hasConfig: boolean; emailConflicts: number;
+  uploadId?: string; createdAt?: string; counts: Record<string, number>; includesHistory: boolean; hasConfig: boolean; emailConflicts: number;
   accountConflicts: AccountConflict[]; accountConflictsTotal: number; itemConflicts: Record<string, number>;
 }
 
@@ -43,12 +31,7 @@ export function SystemBackupPanel() {
     setBusy(true);
     try {
       const res = await api.post('/admin/system/export', { password: exportPw, includeHistory }, { responseType: 'blob' });
-      const url = URL.createObjectURL(res.data);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `reqspace-system-${new Date().toISOString().slice(0, 10)}.rqsx`;
-      a.click();
-      URL.revokeObjectURL(url);
+      saveBlob(res.data, `reqspace-system-${new Date().toISOString().slice(0, 10)}.rqsx`);
       toast('success', 'Backup downloaded. Keep the password - without it the file cannot be opened.');
     } catch (e) {
       toast('error', await errorText(e, 'Export failed'));
@@ -80,7 +63,14 @@ export function SystemBackupPanel() {
     if (!(await customConfirm(mode === 'replace' ? 'Replace everything?' : 'Merge backup?', warning))) return;
     setBusy(true);
     try {
-      await send(`/admin/system/import?mode=${mode}&applyConfig=${applyConfig}${hasConflicts ? `&onConflict=${onConflict}` : ''}`);
+      const path = `/admin/system/import?mode=${mode}&applyConfig=${applyConfig}${hasConflicts ? `&onConflict=${onConflict}` : ''}`;
+      try {
+        // The preview already uploaded the file; send it again only if the server no longer has it.
+        await api.post(`${path}&uploadId=${preview!.uploadId}`, undefined, { headers: { 'x-transfer-password': pwHeader(importPw) } });
+      } catch (e: any) {
+        if (e?.response?.status !== 410) throw e;
+        await send(path);
+      }
       toast('success', 'Import complete. Reloading…');
       setTimeout(() => window.location.reload(), 1200);
     } catch (e) {
@@ -93,7 +83,7 @@ export function SystemBackupPanel() {
   return (
     <div className="space-y-8" data-testid="system-backup">
       <p className="text-sm text-text-muted">
-        A complete, encrypted copy of this server: users (with password hashes), workspaces, collections, environments including secret values,
+        A complete, encrypted copy of this server: users (with password hashes), workspaces, collections, saved responses, imported WSDL files, environments including secret values,
         profile variables, share links and, optionally, request history and system settings. Use it to move data to another environment, or back.
         Treat the file like a password vault: it is encrypted with the password you choose, and it is only as safe as that password.
       </p>

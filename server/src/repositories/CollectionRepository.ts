@@ -1,4 +1,5 @@
-﻿import { SqlCollection } from '../db/sql-models';
+﻿import type { Transaction } from 'sequelize';
+import { SqlCollection } from '../db/sql-models';
 import { v4 as uuidv4 } from 'uuid';
 
 export interface ICollectionRecord {
@@ -58,7 +59,7 @@ export const CollectionRepository = {
     preRequestScript?: string;
     testScript?: string;
     order?: number;
-  }): Promise<ICollectionRecord> {
+  }, transaction?: Transaction): Promise<ICollectionRecord> {
     return sqlToRecord(await SqlCollection.create({
       id: uuidv4(),
       workspaceId: data.workspaceId,
@@ -71,7 +72,7 @@ export const CollectionRepository = {
       roles: '[]',
       order: data.order ?? 0,
       createdBy: data.createdBy,
-    }));
+    }, { transaction }));
   },
 
   async countByWorkspace(workspaceId: string): Promise<number> {

@@ -4,6 +4,10 @@
 const http = require('http');
 const https = require('https');
 const tls = require('tls');
+const fs = require('fs');
+const crypto = require('crypto');
+const { Readable } = require('stream');
+const { pipeline } = require('stream/promises');
 
 /** Does `pattern` match `hostname`? "*.example.com" matches subdomains only, never "example.com". */
 function hostnameMatches(pattern, hostname) {
@@ -37,6 +41,22 @@ function bypassProxy(noProxy, hostname) {
   });
 }
 
+/** True when `url` is the server at `origin`, under any loopback name (the URL parser already normalizes 127.1 and friends). */
+function isSameServer(url, origin) {
+  const a = new URL(url);
+  const b = new URL(origin);
+  const port = (u) => u.port || (u.protocol === 'https:' ? '443' : '80');
+  const host = (u) => (/^(([^.]+\.)*localhost\.?|127(\.\d+){3}|0\.0\.0\.0|\[::1?\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\])$/.test(u.hostname) ? 'loopback' : u.hostname);
+  return port(a) === port(b) && host(a) === host(b);
+}
+
+/** May a redirect from `from` to `to` keep the credentials? Same host and port, or the upgrade of http to https. */
+function sameHost(from, to) {
+  if (from.hostname !== to.hostname) return false;
+  if (from.protocol === to.protocol) return from.port === to.port;
+  return from.protocol === 'http:' && to.protocol === 'https:' && !from.port && !to.port;
+}
+
 function basicAuth(proxy) {
   return 'Basic ' + Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password || '')}`).toString('base64');
 }
@@ -59,6 +79,30 @@ function connectViaProxy(proxy, targetHost, targetPort, signal) {
   });
 }
 
+/** The bytes of a file part: a picked file is read from disk as it is sent (`filePath` comes from preload.js only). */
+async function fileBlob(part) {
+  return part.filePath ? fs.openAsBlob(part.filePath) : new Blob([part.bytes || new Uint8Array()]);
+}
+
+/** multipart/form-data as one Blob over the file blobs: its size is known up front and nothing is copied. Escaping matches the browser's. */
+async function multipart(items) {
+  const boundary = `----reqSpaceFormBoundary${crypto.randomBytes(12).toString('hex')}`;
+  const crlf = (s) => String(s ?? '').replace(/\r\n|\r|\n/g, '\r\n');
+  const name = (s) => crlf(s).replace(/\r/g, '%0D').replace(/\n/g, '%0A').replace(/"/g, '%22');
+  const parts = [];
+  for (const i of items) {
+    parts.push(`--${boundary}\r\nContent-Disposition: form-data; name="${name(i.key)}"`);
+    if (i.type === 'file') {
+      const type = String(i.contentType || 'application/octet-stream').replace(/[\r\n]/g, '');
+      parts.push(`; filename="${name(i.filename)}"\r\nContent-Type: ${type}\r\n\r\n`, await fileBlob(i), '\r\n');
+    } else {
+      parts.push(`\r\n\r\n${crlf(i.value)}\r\n`);
+    }
+  }
+  parts.push(`--${boundary}--\r\n`);
+  return { blob: new Blob(parts), contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
 const canceled = () => Object.assign(new Error('Request was canceled by user.'), { name: 'AbortError', canceled: true });
 
 /** Response text: UTF-16 (BOM FF FE / FE FF) as such, everything else as UTF-8. */
@@ -76,12 +120,14 @@ function decodeText(buf, contentType = '') {
  *            clientCertificates: [{hostname,cert,key,passphrase}], cert?: {cert,key,passphrase},
  *            localProxy?: {url,noProxy,authEnabled,username,password} }
  * opts.signal: AbortSignal
+ * opts.blockedOrigin: this server is never sent to, not even through a redirect
  * opts.maxBytes: past this the body is not buffered; resolves with body '' and oversized: { res, chunks, sizeKnown }
  * Resolves { status, statusText, headers, body, isBase64, responseTime, size } or throws.
  */
 async function sendRequest(payload, opts = {}, _redirects = 0) {
   const start = Date.now();
   const url = new URL(payload.url);
+  if (opts.blockedOrigin && isSameServer(url, opts.blockedOrigin)) throw new Error("Blocked: requests to the desktop app's own server are not allowed.");
   const isHttps = url.protocol === 'https:';
   const method = (payload.method || 'GET').toUpperCase();
   const headers = { ...(payload.headers || {}) };
@@ -137,10 +183,20 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   }
 
   let bodyBuf;
-  const b = payload.body;
+  let bodyBlob; // files: streamed into the socket, not read into one buffer
+  let b = payload.body;
   if (b != null && method !== 'GET' && method !== 'HEAD') {
-    bodyBuf = Buffer.isBuffer(b) ? b : typeof b === 'string' ? Buffer.from(b) : b && b.base64 ? Buffer.from(b.base64, 'base64') : Buffer.from(JSON.stringify(b));
-    if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-length')) headers['Content-Length'] = bodyBuf.length;
+    if (b._isFormData) {
+      const form = await multipart(b.items);
+      bodyBlob = form.blob;
+      for (const k of Object.keys(headers)) if (/^content-(type|length)$/i.test(k)) delete headers[k];
+      headers['Content-Type'] = form.contentType;
+    } else if (b._isBinary) {
+      bodyBlob = await fileBlob(b);
+    } else {
+      bodyBuf = Buffer.isBuffer(b) ? b : typeof b === 'string' ? Buffer.from(b) : b && b.base64 ? Buffer.from(b.base64, 'base64') : Buffer.from(JSON.stringify(b));
+    }
+    if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-length')) headers['Content-Length'] = bodyBlob ? bodyBlob.size : bodyBuf.length;
   }
 
   const res = await new Promise((resolve, reject) => {
@@ -149,6 +205,10 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
       req.setTimeout(payload.timeout, () => req.destroy(Object.assign(new Error(`Request timed out after ${payload.timeout}ms`), { code: 'ETIMEDOUT' })));
     }
     req.on('error', (e) => reject(e.name === 'AbortError' || e.code === 'ABORT_ERR' ? canceled() : e));
+    if (bodyBlob) {
+      pipeline(Readable.fromWeb(bodyBlob.stream()), req).catch((e) => reject(e.name === 'AbortError' || e.code === 'ABORT_ERR' ? canceled() : e));
+      return;
+    }
     if (bodyBuf) req.write(bodyBuf);
     req.end();
   });
@@ -158,6 +218,11 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
     res.resume();
     const next = { ...payload, url: new URL(res.headers.location, url).href };
     if (status === 303 || ((status === 301 || status === 302) && method === 'POST')) { next.method = 'GET'; next.body = undefined; }
+    if (!sameHost(url, new URL(next.url))) {
+      // Another host gets none of the first one's credentials; a certificate picked by hostname is looked up again.
+      next.headers = Object.fromEntries(Object.entries(payload.headers || {}).filter(([k]) => !/^(authorization|cookie|proxy-authorization)$/i.test(k)));
+      delete next.cert;
+    }
     return sendRequest(next, opts, _redirects + 1);
   }
 
@@ -194,11 +259,32 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   const ct = String(res.headers['content-type'] || '').toLowerCase();
   const isText = !ct || /^text\/|json|xml|javascript|x-www-form-urlencoded|html/.test(ct);
   const isBase64 = buf.length > 0 && !isText;
+  // A big body crosses the IPC boundary as bytes: the renderer does not decode what it only downloads.
+  const asBytes = buf.length > (isBase64 ? 5 : 25) * 1024 * 1024;
   return {
     status, statusText: res.statusMessage || '', headers: outHeaders,
-    body: isBase64 ? buf.toString('base64') : decodeText(buf, ct),
+    body: asBytes ? '' : isBase64 ? buf.toString('base64') : decodeText(buf, ct),
+    ...(asBytes ? { bytes: buf } : {}),
     isBase64, responseTime: Date.now() - start, size: buf.length,
   };
 }
 
-module.exports = { sendRequest, hostnameMatches, findClientCertificate, bypassProxy };
+// The signed-in user's certificates, read once per session (`key`) and again after `forget()`.
+// A failed read gives none, and the request still goes out.
+function certificateLoader(read, ttlMs = 60000) {
+  let cached;
+  const load = async (key) => {
+    if (cached && cached.key === key && Date.now() - cached.at < ttlMs) return cached.certs;
+    try {
+      const certs = await read();
+      cached = { key, certs, at: Date.now() };
+      return certs;
+    } catch {
+      return [];
+    }
+  };
+  load.forget = () => { cached = undefined; };
+  return load;
+}
+
+module.exports = { sendRequest, hostnameMatches, findClientCertificate, bypassProxy, sameHost, certificateLoader };

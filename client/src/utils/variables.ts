@@ -3,8 +3,9 @@ import { useCollectionStore } from '../store/collectionStore';
 import { useRequestStore } from '../store/requestStore';
 import { useConsoleStore } from '../store/consoleStore';
 import { useToastStore } from '../store/toastStore';
-import { resolveDynamicVars, expandVariables } from './dynamicVars';
-export { resolveDynamicVars, expandVariables };
+import { resolveDynamicVars, expandVariables, SCOPE_ORDER, type VarScope } from './dynamicVars';
+import { collectionWrites, resolveText, scopeValues, varMap, type ResolveOptions, type ScopeLists } from './varScopes';
+export { resolveDynamicVars, expandVariables, type VarScope };
 
 export const DYNAMIC_VARS = ['$guid', '$randomUUID', '$timestamp', '$isoTimestamp', '$randomInt', '$randomBoolean', '$randomFirstName', '$randomLastName', '$randomEmail', '$randomColor', '$randomWord'];
 
@@ -50,11 +51,10 @@ export function suggestVariableNames(query: string, current: string[], currentLa
   return match.sort((a, b) => rank(a) - rank(b)).slice(0, 40); // Array.sort is stable
 }
 
-export type VarScope = 'profile' | 'collection' | 'environment' | 'global';
 export interface VarHit { scope: VarScope; value: string; secret: boolean }
 
 /**
- * Every scope that defines `name`, highest precedence first (profile > collection > environment > global, as on Send).
+ * Every scope that defines `name`, highest precedence first (SCOPE_ORDER, as on Send).
  * The first hit wins. The collection is the active request's unless one is given.
  */
 export function resolveWithSource(name: string, collectionId: string | undefined = useRequestStore.getState().activeRequest?.collectionId): VarHit[] {
@@ -71,60 +71,26 @@ export function resolveWithSource(name: string, collectionId: string | undefined
   add('environment', e, e?.currentValue || e?.initialValue || '');
   const g = last(globalEnvironment?.variables);
   add('global', g, g?.currentValue || g?.initialValue || '');
-  return hits;
+  return hits.sort((x, y) => SCOPE_ORDER.indexOf(x.scope) - SCOPE_ORDER.indexOf(y.scope));
 }
 
-/** Every variable's winning value: global < environment < collection < profile < iteration data < runtime locals. */
-function buildVarMap(collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>): Map<string, string> {
+export { collectionWrites, type ResolveOptions };
+
+/** The stored variable lists the app has for this collection. */
+export function scopeLists(collectionId?: string): ScopeLists {
   const { environments, activeEnvironmentId, globalEnvironment, userProfileVariables } = useEnvironmentStore.getState();
-  const activeEnv = environments.find(e => e._id === activeEnvironmentId);
-
-  const envVars = new Map<string, string>();
-  if (globalEnvironment?.variables) {
-    for (const v of globalEnvironment.variables) {
-      if (v.enabled && v.key) envVars.set(v.key, v.currentValue || v.initialValue || '');
-    }
-  }
-  if (activeEnv?.variables) {
-    for (const v of activeEnv.variables) {
-      if (v.enabled && v.key) envVars.set(v.key, v.currentValue || v.initialValue || '');
-    }
-  }
-
-  // Collection variables override environment & global variables
-  if (collectionId) {
-    const { collections } = useCollectionStore.getState();
-    const col = collections.find(c => c._id === collectionId);
-    if (col?.variables) {
-      for (const v of col.variables) {
-        if (v.enabled && v.key) envVars.set(v.key, v.value || '');
-      }
-    }
-  }
-
-  // Profile variables are the user's own cross-workspace values, so they sit
-  // above collection/environment.
-  if (userProfileVariables) {
-    for (const v of userProfileVariables) {
-      if (v.enabled && v.key) envVars.set(v.key, String(v.value !== undefined ? v.value : (v.currentValue || '')));
-    }
-  }
-
-  // Iteration data overrides every stored scope (collection, environment, profile)
-  if (iterationData) {
-    for (const [key, value] of Object.entries(iterationData)) {
-      envVars.set(key, String(value));
-    }
-  }
-
-  // Runtime local variables override everything
-  if (localVariables) {
-    for (const [key, value] of localVariables.entries()) {
-      envVars.set(key, String(value));
-    }
-  }
-  return envVars;
+  return {
+    global: globalEnvironment?.variables,
+    environment: environments.find(e => e._id === activeEnvironmentId)?.variables,
+    collection: collectionId ? useCollectionStore.getState().collections.find(c => c._id === collectionId)?.variables : undefined,
+    profile: userProfileVariables,
+  };
 }
+
+export const storedScopes = (collectionId?: string, localVariables?: Map<string, string>) => scopeValues(scopeLists(collectionId), localVariables);
+
+const buildVarMap = (collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>) =>
+  varMap(storedScopes(collectionId, localVariables), iterationData, localVariables);
 
 /** The winning value of a variable name (same precedence as sending), or undefined when no scope defines it. */
 export function variableLookup(collectionId?: string): (name: string) => string | undefined {
@@ -141,27 +107,7 @@ function warnVariable(message: string) {
   useToastStore.getState().addToast('warning', message);
 }
 
-export interface ResolveOptions {
-  /** Names to leave written as {{name}} at any nesting level (secrets in snapshots and previews). */
-  keep?: (name: string) => boolean;
-  /** Replaces the default warning (browser console + app Console) for cycles and too-deep nesting. */
-  onWarn?: (message: string) => void;
-}
-
 export function resolveAllVariables(text: string, collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>, opts: ResolveOptions = {}): string {
   if (!text) return '';
-  const envVars = buildVarMap(collectionId, iterationData, localVariables);
-  // A variable's value may itself hold {{variables}} (nested, any scope) and dynamic {{$guid}} placeholders.
-  const expand = (s: string) => expandVariables(s, (n) => envVars.get(n), { keep: opts.keep, onWarn: opts.onWarn ?? warnVariable });
-  let result = expand(text);
-
-  // Support ReqSpace-style path variables like :id in URLs
-  result = result.replace(/(^|[^a-zA-Z0-9_]):([a-zA-Z0-9_]+)/g, (match, prefix, varName) => {
-    if (envVars.has(varName)) {
-      return prefix + expand(envVars.get(varName)!);
-    }
-    return match;
-  });
-
-  return result;
+  return resolveText(text, buildVarMap(collectionId, iterationData, localVariables), { ...opts, onWarn: opts.onWarn ?? warnVariable });
 }

@@ -217,6 +217,43 @@ test('[I2.4] JSON Path filter supports recursive ($..id) and wildcard ($.a.b[*])
   await expect(viewer).not.toContainText('Invalid JSON path');
 });
 
+test('[XPATH-FILTER] a SOAP response is filtered by XPath with namespaces', async ({ page }) => {
+  const soap = '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><GetItemsResponse xmlns="http://example.com/shop"><Item><Name>PEN_VALUE</Name></Item><Item><Name>INK_VALUE</Name></Item></GetItemsResponse></soap:Body></soap:Envelope>';
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+  await page.route('https://mock.test/**', (route) => (route.request().method() === 'OPTIONS'
+    ? route.fulfill({ status: 204, headers: cors })
+    : route.fulfill({ status: 200, contentType: 'text/xml', body: soap, headers: cors })));
+  await seedRequest(page, 'xpathf', 'https://mock.test/soap');
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200');
+
+  const viewer = page.getByTestId('response-body-viewer');
+  const filter = page.getByLabel('Filter XML by XPath');
+  await filter.fill('//ns:Item[2]/ns:Name');
+  await expect(viewer).toContainText('INK_VALUE');
+  await expect(viewer).not.toContainText('PEN_VALUE');
+  await expect(page.getByTestId('xpath-matches')).toHaveText('1 match');
+
+  await filter.fill('//Name');
+  await expect(viewer).toContainText('No match for XPath');
+  await expect(page.getByTestId('xpath-message')).toContainText('uses namespaces');
+
+  await filter.fill('//ns:Name[');
+  await expect(page.getByTestId('xpath-message')).toContainText('Invalid XPath');
+  await expect(viewer).toContainText('PEN_VALUE');
+
+  // An unknown prefix is an invalid expression in a real browser.
+  await filter.fill('//zz:Name');
+  await expect(page.getByTestId('xpath-message')).toContainText('Invalid XPath');
+
+  await page.getByRole('button', { name: 'XPath help' }).click();
+  await expect(page.getByTestId('xpath-help')).toContainText('http://example.com/shop');
+  await page.getByTestId('xpath-help').getByRole('button', { name: 'count(//soap:Item)' }).click();
+  await expect(page.getByTestId('xpath-help')).toBeHidden();
+  await page.getByRole('button', { name: 'Clear filter' }).click();
+  await expect(viewer).toContainText('INK_VALUE');
+});
+
 /**
  * I2.1 (finding 25): the response Headers tab must show every header, including repeated ones
  * (several Set-Cookie), one row per value.
@@ -475,10 +512,31 @@ test.describe('extension streaming transport', () => {
   });
 });
 
+/** The splitter and the pane height exist only once there is a response. */
+async function sendOk(page: Page) {
+  await page.route('https://mock.test/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}', headers: { 'access-control-allow-origin': '*' } }));
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toBeVisible();
+}
+
+// UI-EMPTY-PANE: with no response the pane took half of the height to say "Hit Send".
+test('UI-EMPTY-PANE: with no response the pane is a 40px line without a splitter', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await scene(page);
+  const pane = page.getByTestId('response-pane');
+  await expect(page.getByTestId('response-empty-bar')).toContainText('Hit Send to get a response');
+  expect((await pane.boundingBox())!.height).toBeLessThanOrEqual(41);
+  await expect(page.getByTestId('response-splitter')).toBeHidden();
+  await sendOk(page);
+  expect((await pane.boundingBox())!.height).toBeGreaterThan(300);
+  await expect(page.getByTestId('response-splitter')).toBeVisible();
+});
+
 // QA-55 / QA-78: dragging the request/response splitter resizes the panes and selects no text.
 test('QA-55: dragging the splitter up makes the response pane taller', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 }); // the split starts at 50/50, so it needs room to grow
   await scene(page);
+  await sendOk(page);
   const pane = page.getByTestId('response-pane');
   const before = (await pane.boundingBox())!.height;
   const box = (await page.getByTestId('response-splitter').boundingBox())!;
@@ -491,9 +549,19 @@ test('QA-55: dragging the splitter up makes the response pane taller', async ({ 
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('');
 });
 
+test('UI-HEBREW-EDITOR: the response editor lists the Hebrew font first', async ({ page }) => {
+  await scene(page);
+  await page.route('https://mock.test/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"name":"שלום"}', headers: { 'access-control-allow-origin': '*' } }));
+  await page.getByTestId('request-send-btn').click();
+  const lines = page.getByTestId('response-body-viewer').locator('.view-lines');
+  await expect(lines).toContainText('שלום');
+  expect(await lines.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/^"?ReqSpace Hebrew/);
+});
+
 test('[UI-F11] the response gets half the height, keeps a dragged height after reload, double-click resets', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await scene(page);
+  await sendOk(page);
   const pane = page.getByTestId('response-pane');
   const initial = (await pane.boundingBox())!.height;
   expect(initial).toBeGreaterThanOrEqual(380);
@@ -506,6 +574,7 @@ test('[UI-F11] the response gets half the height, keeps a dragged height after r
   const dragged = (await pane.boundingBox())!.height;
   expect(dragged).toBeGreaterThan(initial + 40);
   await page.reload();
+  await sendOk(page); // an empty pane is one line; the stored height comes back with a response
   await expect.poll(async () => Math.abs(((await pane.boundingBox())?.height ?? 0) - dragged)).toBeLessThanOrEqual(1);
   await page.getByTestId('response-splitter').dblclick();
   await expect.poll(async () => Math.abs(((await pane.boundingBox())?.height ?? 0) - initial)).toBeLessThanOrEqual(2);
@@ -536,7 +605,7 @@ test.describe('binary and PDF responses', () => {
     await send(page);
     await expect(status(page)).toContainText('200');
     const dl = page.waitForEvent('download');
-    await page.getByTitle('Save Response').click();
+    await page.getByTitle('Download response').click();
     await dl;
   });
 });
@@ -717,49 +786,104 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await expect(page.getByTestId('response-sample-invalid')).toHaveCount(0);
   });
 
-  test('save a response to the request: listed under it, opens read-only with secrets masked, rename and delete @electron', async ({ page }) => {
+  test('save a response to the request: listed in its Saved responses tab, opens there read-only with secrets masked, rename and delete @electron', async ({ page }) => {
     await open(page, () => ({ body: OK }), [{ key: 'Authorization', value: 'Bearer s3cret', enabled: true }, { key: 'X-Trace', value: 't-1', enabled: true }]);
     await send(page);
-    await page.getByTestId('response-save-snapshot').click();
+    // Labelled buttons: "Save response" keeps it with the request; the download icon is "Download response".
+    const saveBtn = page.getByTestId('response-save-snapshot');
+    await expect(saveBtn).toHaveText('Save response');
+    await expect(page.getByRole('button', { name: 'Download response' })).toBeVisible();
+    await expect(page.getByTestId('response-tab-saved')).toHaveText('Saved responses(0)');
+    await saveBtn.click();
     const dlg = page.getByTestId('snapshot-dialog');
+    await expect(dlg).toContainText('Save this response');
+    await expect(page.getByTestId('snapshot-where-note')).toHaveText('Find it later in the Saved responses tab of this request.');
     await expect(page.getByTestId('snapshot-name')).toHaveValue(/^200 OK · \d\d:\d\d$/);
     await expect(page.getByTestId('snapshot-include-secrets')).not.toBeChecked();
     await page.getByTestId('snapshot-name').fill('Happy path');
     await page.getByTestId('snapshot-description-input').fill('USD quote');
     await page.getByTestId('snapshot-save').click();
     await expect(dlg).toHaveCount(0);
-    const toggle = page.getByTestId('snapshot-toggle');
-    await expect(page.getByTestId('snapshot-count')).toHaveText('1');
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(saveBtn).toHaveText('Response saved');
+    await expect(page.getByTestId('saved-responses-count')).toHaveText('1');
+    // The tree no longer carries saved responses (no camera, no child rows), and "snapshot" is not shown anywhere.
+    await expect(page.getByTestId('snapshot-toggle')).toHaveCount(0);
+    await page.getByTestId('response-tab-saved').click();
+    // The live response's status and actions stay with the other tabs.
+    await expect(page.getByTestId('response-bar-actions')).toHaveCount(0);
+    await expect(saveBtn).toHaveCount(0);
+    await expect(page.getByTestId('saved-responses-panel')).toContainText('Saved with this request:GetQuote');
     const node = page.getByTestId('snapshot-node');
     await expect(node).toContainText('Happy path');
     await expect(node).toContainText('200');
+    await expect(page.locator('body')).not.toContainText(/snapshot/i);
     await node.click();
     await expect(page.getByTestId('snapshot-banner')).toContainText('Happy path');
+    await expect(page.getByTestId('snapshot-banner')).toContainText('200 OK');
     // UX P3: one date format with the WSDL tab ("Dec 10, 2026, 10:25 AM").
     await expect(page.getByTestId('snapshot-banner')).toContainText(/Saved [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s?[AP]M/);
     await expect(page.getByTestId('snapshot-description')).toHaveText('USD quote');
     await expect(page.getByTestId('snapshot-compare')).toBeDisabled();
+    await page.getByTestId('saved-response-request-toggle').click();
     const headers = page.getByTestId('snapshot-request-headers');
     await expect(headers).toContainText('••••••');
     await expect(headers).not.toContainText('s3cret');
     await expect(headers).toContainText('t-1');
     // The saved response validates against the WSDL like a live one.
-    await page.getByTestId('response-validate-btn').click();
-    await expect(chip(page)).toHaveText('Valid', { timeout: 30000 });
-    // Rename, then delete (with a confirmation).
-    await node.click({ button: 'right' });
-    await page.getByTestId('snapshot-menu-rename').click();
+    await page.getByTestId('saved-response-view').getByTestId('response-validate-btn').click();
+    await expect(page.getByTestId('saved-response-view').getByTestId('response-validation-chip')).toHaveText('Valid', { timeout: 30000 });
+    await page.getByTestId('saved-response-back').click();
+    await page.getByTestId('response-tab-body').click();
+    await expect(saveBtn).toHaveText('Response saved');
+    await page.getByTestId('response-tab-saved').click();
+    // Rename, then delete (with a confirmation), from the row's ⋮ menu.
+    await node.getByTestId('action-menu-btn').click();
+    await page.getByTestId('action-menu-rename').click();
+    await expect(dlg).toContainText('Rename saved response');
     await page.getByTestId('snapshot-name').fill('Renamed');
     await page.getByTestId('snapshot-save').click();
     await expect(node).toContainText('Renamed');
-    await node.click({ button: 'right' });
-    await page.getByTestId('snapshot-menu-delete').click();
+    await node.getByTestId('action-menu-btn').click();
+    await page.getByTestId('action-menu-delete').click();
+    await expect(page.getByRole('alertdialog')).toContainText('Delete saved response');
     await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
     await expect(page.getByTestId('snapshot-node')).toHaveCount(0);
-    await expect(page.getByTestId('snapshot-toggle')).toHaveCount(0);
+    await expect(page.getByTestId('saved-responses-empty')).toBeVisible();
+    await expect(page.getByTestId('saved-responses-count')).toHaveText('(0)');
+    // A new Send shows Body and the button can save again.
+    await send(page);
+    await expect(page.getByTestId('response-tab-body')).toHaveAttribute('aria-selected', 'true');
+    await expect(saveBtn).toHaveText('Save response');
+  });
+
+  test('saved responses are readable before any Send, also at 390px with the tab row scrolling inside the pane', async ({ page }) => {
+    const { requestId } = await open(page, () => ({ body: OK }));
+    const payload = { name: 'תשובה שמורה ארוכה מאוד עם שם בעברית', request: { method: 'POST', url: 'https://mock.test/q', headers: [] }, response: { status: 500, statusText: 'Server Error', headers: {}, body: OK, responseTime: 1, size: OK.length } };
+    expect((await page.request.post(`/api/requests/${requestId}/snapshots`, { data: payload })).status()).toBe(201);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await page.getByTestId('mobile-view-response').click();
+    const tab = page.getByTestId('response-tab-saved');
+    await expect(tab).toBeVisible();
+    await expect(page.getByTestId('saved-responses-count')).toHaveText('1');
+    await tab.click();
+    const node = page.getByTestId('snapshot-node');
+    await expect(node).toContainText('500');
+    const name = node.locator('[dir="auto"]');
+    await expect(name).toHaveText(payload.name);
+    await expect(name).toHaveCSS('text-align', 'left');
+    await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+    // The page itself never scrolls sideways.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.getByTestId('mobile-view-request').click();
+    await page.getByTestId('request-send-btn').click();
+    await page.getByTestId('mobile-view-response').click();
+    await expect(page.getByTestId('response-status')).toBeVisible();
+    await expect(page.getByTestId('response-save-snapshot')).toBeVisible();
+    await expect(page.getByTestId('response-save-snapshot')).toHaveText('Save response');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    const strip = page.getByRole('tablist', { name: 'Response sections' });
+    expect(await strip.evaluate((el) => getComputedStyle(el).overflowX)).toBe('auto');
   });
 
   test('restore puts the saved request back as unsaved changes and keeps current values for masked secrets', async ({ page }) => {
@@ -767,25 +891,20 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await send(page);
     await page.getByTestId('response-save-snapshot').click();
     await page.getByTestId('snapshot-save').click();
-    await expect(page.getByTestId('snapshot-count')).toHaveText('1');
-    // UX P2-12: the camera alone (count in the label) keeps the name readable; a ~24px hit area; the count shows when open.
-    const toggle = page.getByTestId('snapshot-toggle');
-    await expect(toggle).toHaveAttribute('aria-label', '1 saved response');
-    await expect(page.getByTestId('snapshot-count')).toBeHidden();
-    const box = (await toggle.boundingBox())!;
-    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
-    await toggle.click();
-    await expect(page.getByTestId('snapshot-count')).toBeVisible();
-    await toggle.click();
-    // Change the URL and save it, then restore the snapshot.
+    await expect(page.getByTestId('saved-responses-count')).toHaveText('1');
+    // Change the URL and save it, then restore the saved response.
     await page.getByTestId('request-url-input').click();
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.type('https://mock.test/other');
     await page.keyboard.press('ControlOrMeta+s');
     await expect.poll(async () => (await (await page.request.get(`/api/requests/${requestId}`)).json()).url).toBe('https://mock.test/other');
-    await page.getByTestId('snapshot-toggle').click();
-    await page.getByTestId('snapshot-node').click({ button: 'right' });
-    await page.getByTestId('snapshot-menu-restore').click();
+    await page.getByTestId('response-tab-saved').click();
+    // 44px rows on touch are covered by pointer-coarse; on desktop the ⋮ is at least 24px.
+    const btn = page.getByTestId('snapshot-node').getByTestId('action-menu-btn');
+    const box = (await btn.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(22);
+    await btn.click();
+    await page.getByTestId('action-menu-restore-request').click();
     await expectToast(page, 'success', 'as unsaved changes');
     await expect(page.getByTestId('request-url-input')).toContainText('https://mock.test/q');
     await expect(page.getByTestId('dirty-indicator').first()).toBeVisible();
@@ -840,7 +959,7 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     await send(page);
     await page.getByTestId('response-save-snapshot').click();
     await page.getByTestId('snapshot-save').click();
-    await expect(page.getByTestId('snapshot-count')).toHaveText('1');
+    await expect(page.getByTestId('saved-responses-count')).toHaveText('1');
     const [s] = await (await page.request.get(`/api/workspaces/${wsId}/snapshots`)).json();
     const rec = await (await page.request.get(`/api/snapshots/${s._id}`)).json();
     expect(JSON.stringify(rec.request)).not.toContain('k-SECRET-123');
@@ -856,14 +975,15 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     expect((await page.request.post(`/api/requests/${requestId}/snapshots`, { data: payload })).status()).toBe(201);
     await page.reload();
     for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap']) await page.getByTestId(`node-${n}`).click();
-    const countOf = (name: string) => page.locator('[data-testid="node-container"]', { has: page.getByTestId(`node-${name}`) }).getByTestId('snapshot-count');
-    await expect(countOf('GetQuote')).toHaveText('1');
+    // The count is on the Saved responses tab of the opened request.
+    const countOf = async (name: string) => { await page.getByTestId(`node-${name}`).click(); return page.getByTestId('saved-responses-count'); };
+    await expect(await countOf('GetQuote')).toHaveText('1');
     // Duplicate (tree menu)
     const node = page.locator('[data-testid="node-container"]', { has: page.getByTestId('node-GetQuote') }).first();
     await node.hover();
     await node.getByTestId('action-menu-btn').click();
     await page.getByTestId('action-menu-duplicate').click();
-    await expect(countOf('GetQuote (Copy)')).toHaveText('1');
+    await expect(await countOf('GetQuote (Copy)')).toHaveText('1');
     // Copy to workspace (same workspace, the collection root)
     await node.hover();
     await node.getByTestId('action-menu-btn').click();

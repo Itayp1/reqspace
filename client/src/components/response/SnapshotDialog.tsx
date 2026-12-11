@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { X, Camera, TriangleAlert } from 'lucide-react';
+import { X, Bookmark, TriangleAlert } from 'lucide-react';
 import { DialogPanel } from '../ui/Dialog';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useEscape } from '../../hooks/useEscape';
@@ -18,10 +18,12 @@ export function defaultSnapshotName(res: ResponseData, sampleElement?: string | 
 }
 
 /**
- * Save the current response to the request (new snapshot), or rename / describe an existing one (`edit`).
+ * Save the current response under the request (a new saved response), or rename / describe an existing one (`edit`).
  */
-export function SnapshotDialog({ onClose, request, response, sampleElement, edit }: {
+export function SnapshotDialog({ onClose, onSaved, request, response, sampleElement, edit }: {
   onClose: () => void;
+  /** Called after a new saved response was stored. */
+  onSaved?: () => void;
   request?: ActiveRequest; response?: ResponseData; sampleElement?: string | null;
   edit?: SnapshotSummary;
 }) {
@@ -54,15 +56,16 @@ export function SnapshotDialog({ onClose, request, response, sampleElement, edit
       if (edit) {
         const res = await api.patch(`/snapshots/${edit._id}`, { name: name.trim(), description: description.trim() || null });
         useSnapshotStore.getState().upsert(res.data);
-        toast('success', 'Snapshot updated');
+        toast('success', 'Saved response updated');
       } else if (request && response) {
         await saveSnapshot(request, response, { name: name.trim(), description: description.trim() || undefined, includeSecrets, isSample: sampleElement !== undefined });
-        toast('success', `Saved to ${request.name || 'the request'}`);
+        // No toast: the button turns into "Response saved" and the Saved responses tab counts it.
+        onSaved?.();
       }
       onClose();
     } catch (err: any) {
       setBusy(false);
-      toast('error', err?.response?.data?.message || 'The snapshot could not be saved');
+      toast('error', err?.response?.data?.message || 'The response could not be saved');
     }
   };
 
@@ -72,19 +75,19 @@ export function SnapshotDialog({ onClose, request, response, sampleElement, edit
         <form ref={formRef} onSubmit={submit} onKeyDown={trapTab}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-border">
             <h2 id="snapshot-dialog-title" className="font-semibold flex items-center gap-2">
-              <Camera size={16} aria-hidden="true" />{edit ? 'Rename snapshot' : 'Save response to request'}
+              <Bookmark size={16} aria-hidden="true" />{edit ? 'Rename saved response' : 'Save this response'}
             </h2>
             <button type="button" onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-hover"><X size={16} aria-hidden="true" /></button>
           </div>
           <div className="p-4 flex flex-col gap-3 text-sm">
             <label className="flex flex-col gap-1">
               <span className="font-medium">Name</span>
-              <input ref={nameRef} data-testid="snapshot-name" autoFocus maxLength={120} value={name} onChange={(e) => setName(e.target.value)}
+              <input ref={nameRef} data-testid="snapshot-name" dir="auto" autoFocus maxLength={120} value={name} onChange={(e) => setName(e.target.value)}
                 className="bg-background border border-border rounded px-2 py-1.5 focus:border-primary outline-none" />
             </label>
             <label className="flex flex-col gap-1">
               <span className="font-medium">Description <span className="text-text-muted font-normal">(optional)</span></span>
-              <textarea data-testid="snapshot-description-input" maxLength={2000} rows={3} value={description} onChange={(e) => setDescription(e.target.value)}
+              <textarea data-testid="snapshot-description-input" dir="auto" maxLength={2000} rows={3} value={description} onChange={(e) => setDescription(e.target.value)}
                 className="bg-background border border-border rounded px-2 py-1.5 focus:border-primary outline-none resize-y" />
             </label>
             {!edit && (
@@ -106,13 +109,14 @@ export function SnapshotDialog({ onClose, request, response, sampleElement, edit
                 ) : (
                   <p data-testid="snapshot-size-note" className="text-xs text-text-muted">The request as written and the whole response are saved. Up to 50 per request.</p>
                 )}
+                <p data-testid="snapshot-where-note" className="text-xs text-text-muted">Find it later in the Saved responses tab of this request.</p>
               </>
             )}
           </div>
           <div className="flex justify-end gap-2 px-4 py-3 border-t border-border">
             <button type="button" data-testid="snapshot-cancel" onClick={onClose} className="px-3 py-1.5 rounded border border-border hover:bg-hover text-sm">Cancel</button>
             <button type="submit" data-testid="snapshot-save" disabled={!name.trim() || busy} className="px-3 py-1.5 rounded bg-primary-strong text-white text-sm font-medium disabled:opacity-50">
-              {busy ? 'Saving…' : 'Save'}
+              {busy ? 'Saving…' : edit ? 'Save' : 'Save response'}
             </button>
           </div>
         </form>

@@ -109,6 +109,8 @@ test('"Send Cookies Automatically" is off by default', async ({ page }) => {
   await registerUser(page, 'cookiedef');
   await page.getByTestId('settings-btn').click();
   await expect(page.locator('#sendCookies')).not.toBeChecked();
+  // [COOKIE-NOTE] a plain browser cannot do it, and says so.
+  await expect(page.getByTestId('cookies-browser-warning')).toBeVisible();
 });
 
 

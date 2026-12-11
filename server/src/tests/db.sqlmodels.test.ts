@@ -29,6 +29,7 @@ jest.mock('../db/connect', () => ({
 }));
 
 import {
+  SqlFileBlob,
   SqlUser, SqlWorkspace, SqlCollection,
   SqlFolder, SqlRequest, SqlEnvironment,
   SqlGlobalEnvironment, SqlHistory, SqlAuditLog,
@@ -536,6 +537,49 @@ describe('startup indexes (SCALE-6)', () => {
     expect(await duplicates()).toEqual([]);
   }, 30_000);
 
+  it('starts again once files are attached (FILE-BOOT)', async () => {
+    const { connectDb } = jest.requireActual('../db/connect.ts');
+    // Two files in one workspace and the same file in two: unique only as a pair.
+    for (const [ws, sha] of [['w1', 'a'], ['w1', 'b'], ['w2', 'a']]) {
+      await SqlFileBlob.create({ id: uuidv4(), workspaceId: ws, sha256: sha.repeat(64), sizeBytes: 1, contentType: 'text/plain', createdBy: 'u' });
+    }
+    await connectDb({ type: 'sqlite', storagePath: file } as any);
+    expect(await SqlFileBlob.count()).toBe(3);
+  }, 30_000);
+
+  it('a second start keeps pair-unique indexes as pairs, and repairs a database already damaged (ALTER-UNIQUE)', async () => {
+    const { connectDb } = jest.requireActual('../db/connect.ts');
+    const { SqlForkItemHash, SqlLocalVariable, SqlWorkspaceInvite } = require('../db/sql-models');
+    const singles = async () => {
+      const out: string[] = [];
+      for (const t of ['fork_item_hashes', 'local_variables', 'workspace_invites']) {
+        for (const ix of (await sq.getQueryInterface().showIndex(t)) as any[]) {
+          if (ix.unique && !ix.primary && ix.fields.length === 1 && ix.fields[0].attribute !== 'id') out.push(`${t}.${ix.fields[0].attribute}`);
+        }
+      }
+      return out;
+    };
+    const hash = (forkId: string, sourceItemId: string) => SqlForkItemHash.create({ id: uuidv4(), forkId, itemType: 'request', itemId: uuidv4(), sourceItemId, baseHash: 'h' });
+    await hash('f1', 's1');
+    await connectDb({ type: 'sqlite', storagePath: file } as any);
+    expect(await singles()).toEqual([]);
+
+    // What the old `alter` left behind: every column of the pair unique on its own.
+    await sq.query('CREATE UNIQUE INDEX damaged_forkId ON fork_item_hashes (forkId)');
+    const [[{ sql }]] = (await sq.query("SELECT sql FROM sqlite_master WHERE name = 'local_variables'")) as any;
+    await sq.query('DROP TABLE local_variables');
+    await sq.query(sql.replace(/`userId`([^,]*)/, '`userId`$1 UNIQUE'));
+    await SqlLocalVariable.create({ id: uuidv4(), workspaceId: 'w1', userId: 'u1', variables: '[]' });
+
+    await connectDb({ type: 'sqlite', storagePath: file } as any);
+    expect(await singles()).toEqual([]);
+    await hash('f1', 's2');
+    await SqlLocalVariable.create({ id: uuidv4(), workspaceId: 'w2', userId: 'u1', variables: '[]' });
+    expect(await SqlForkItemHash.count()).toBe(2);
+    expect(await SqlLocalVariable.count()).toBe(2);
+    expect(await SqlWorkspaceInvite.count()).toBe(0);
+  }, 30_000);
+
   it('migration 031 adds the share-link variable columns to a table that lacks them, and is idempotent', async () => {
     const qi = sq.getQueryInterface();
     const mig = require('../db/migrations/031-share-link-variables');
@@ -563,5 +607,67 @@ describe('startup indexes (SCALE-6)', () => {
     expect(names).toContain('requests_collection_id');
     const links = ((await qi.showIndex('shared_links')) as any[]).filter((i) => i.unique && i.fields[0].attribute === 'shortId');
     expect(links.length).toBe(1);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MYSQL-BODY-TEXT: MySQL TEXT stops at 64 KB
+// ─────────────────────────────────────────────────────────────────────────────
+describe('columns holding user content are LONGTEXT on MySQL', () => {
+  const WIDE: Record<string, string[]> = {
+    requests: ['url', 'params', 'headers', 'auth', 'body', 'settings', 'preRequestScript', 'testScript', 'description', 'comments'],
+    history: ['url', 'requestData', 'responseData'],
+    collections: ['description', 'variables', 'auth', 'preRequestScript', 'testScript'],
+    folders: ['description', 'auth', 'preRequestScript', 'testScript'],
+    workspaces: ['description'],
+    environments: ['variables'],
+    global_environments: ['variables'],
+    local_variables: ['variables'],
+    user_profile_variables: ['variables'],
+    shared_links: ['variables'],
+    users: ['clientCertificates'],
+    request_snapshots: ['description'],
+  };
+
+  it('a new MySQL database gets LONGTEXT, with no DEFAULT (MySQL rejects one there)', () => {
+    const sqlite = sq;
+    sq = new Sequelize('x', 'x', 'x', { dialect: 'mysql', logging: false });
+    try {
+      initSqlModels();
+      const generator = (sq.getQueryInterface() as any).queryGenerator;
+      for (const [table, columns] of Object.entries(WIDE)) {
+        const model = Object.values(sq.models).find((m) => m.getTableName() === table)!;
+        const sql = generator.attributesToSQL(model.getAttributes(), { context: 'createTable' });
+        for (const column of columns) {
+          expect(`${table}.${column} ${sql[column]}`).toContain(`${column} LONGTEXT`);
+          expect(`${table}.${column} ${sql[column]}`).not.toContain('DEFAULT');
+        }
+      }
+    } finally {
+      sq = sqlite;
+      initSqlModels();
+    }
+  });
+
+  it('migration 037 widens an existing MySQL database, keeping NOT NULL, and does nothing elsewhere', async () => {
+    const { up } = require('../db/migrations/037-longtext-user-content');
+    const run = async (dialect: string, type: string) => {
+      const queries: string[] = [];
+      await up({
+        context: {
+          sequelize: { getDialect: () => dialect, query: async (q: string) => { queries.push(q); } },
+          describeTable: async (t: string) => Object.fromEntries(WIDE[t].map((c) => [c, { type, allowNull: c !== 'body' }])),
+        },
+      });
+      return queries;
+    };
+    const mysql = await run('mysql', 'TEXT');
+    expect(mysql).toHaveLength(Object.keys(WIDE).length); // one ALTER (one table rebuild) per table
+    for (const [table, columns] of Object.entries(WIDE)) {
+      const alter = mysql.find((q) => q.startsWith(`ALTER TABLE \`${table}\` `))!;
+      for (const c of columns) expect(alter).toContain(`MODIFY \`${c}\` LONGTEXT ${c === 'body' ? 'NOT NULL' : 'NULL'}`);
+    }
+    expect(await run('mysql', 'LONGTEXT')).toEqual([]);
+    for (const dialect of ['sqlite', 'postgres', 'mssql']) expect(await run(dialect, 'TEXT')).toEqual([]);
   });
 });

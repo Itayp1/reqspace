@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useRequestStore, liveConnectionTabs, type ConnectionSettings } from '../../store/requestStore';
 import { Play, Square, Trash2, Save } from 'lucide-react';
 import { SaveRequestModal } from './SaveRequestModal';
+import { useSaveAndClose, closeIfSaved } from '../../hooks/useSaveAndClose';
 import { toRequestPayload } from '../../utils/requestPayload';
 import { useToastStore } from '../../store/toastStore';
 import api from '../../api/axios';
@@ -246,7 +247,7 @@ export const ConnectionEditor: React.FC = () => {
 
   const connect = () => {
     if (connected) return;
-    const url = resolve(rawUrl);
+    const url = resolveAllVariables(rawUrl, activeRequest?.collectionId, undefined, undefined, { url: true });
 
     if (protocol === 'WS' && (conn.wsAuthType && conn.wsAuthType !== 'none' || conn.wsVerifySsl === false)) {
       const api = desktop();
@@ -454,18 +455,27 @@ export const ConnectionEditor: React.FC = () => {
   }, []);
 
   // Save the connection (type, URL, headers, settings, draft message) as a request in the tree.
-  const saveConnection = async () => {
-    if (!activeRequest) return;
-    if (!activeRequest._id || !activeRequest.collectionId) { setSaveOpen(true); return; }
+  const saveConnection = async (): Promise<boolean> => {
+    if (!activeRequest) return false;
+    if (!activeRequest._id || !activeRequest.collectionId) { setSaveOpen(true); return false; }
     try {
       const res = await api.put(`/requests/${activeRequest._id}`, { ...toRequestPayload(activeRequest), folderId: activeRequest.folderId ?? null });
       updateActiveRequest({ updatedAt: res.data.updatedAt, version: res.data.version, updatedBy: res.data.updatedBy ?? null, updatedBySession: res.data.updatedBySession ?? null });
       useRequestStore.getState().markSaved();
       useToastStore.getState().addToast('success', 'Connection saved');
+      return true;
     } catch (err: any) {
       useToastStore.getState().addToast('error', `Save failed: ${err?.response?.data?.message || err?.message || 'unknown error'}`);
+      return false;
     }
   };
+
+  // "Save and close": a never-saved connection closes once the Save dialog saved it.
+  const closeAfterDialog = useRef(false);
+  useSaveAndClose(activeRequest?.tabId, () => {
+    closeAfterDialog.current = true;
+    return saveConnection();
+  });
 
   const noSend = !connected || protocol === 'SSE';
 
@@ -509,7 +519,10 @@ export const ConnectionEditor: React.FC = () => {
           <Save size={14} aria-hidden="true" /> Save
         </button>
       </div>
-      {saveOpen && <SaveRequestModal onClose={() => setSaveOpen(false)} />}
+      {saveOpen && <SaveRequestModal
+        onSaved={() => { if (closeAfterDialog.current && activeRequest?.tabId) closeIfSaved(activeRequest.tabId); }}
+        onClose={() => { closeAfterDialog.current = false; setSaveOpen(false); }}
+      />}
 
       {protocol === 'KAFKA' && (
         <div className="px-3 py-2 border-b border-border text-xs flex flex-col gap-2">

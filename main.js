@@ -1,13 +1,18 @@
 const { app, BrowserWindow, ipcMain, shell, dialog, Menu, net } = require('electron');
-const { sendRequest: nodeSendRequest } = require('./electron/httpRequest');
+const { sendRequest: nodeSendRequest, sameHost, certificateLoader } = require('./electron/httpRequest');
 const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
+const { fileURLToPath } = require('url');
 
 let mainWindow;
 
-// IPC is answered only for the app's own top-level page, never for a sub-frame or another window.
-const fromAppFrame = (e) => !!mainWindow && e.sender === mainWindow.webContents && e.senderFrame === mainWindow.webContents.mainFrame;
+// IPC is answered only for the app's own top-level page, never for a sub-frame, another window, or another
+// site shown in this window (an identity provider gets the preload bridge too).
+const isTrustedPage = (url) => {
+  try { return new URL(url).protocol === 'file:' ? fileURLToPath(url) === path.join(__dirname, 'setup.html') : isAppUrl(url); } catch { return false; }
+};
+const fromAppFrame = (e) => !!mainWindow && e.sender === mainWindow.webContents && e.senderFrame === mainWindow.webContents.mainFrame && isTrustedPage(e.senderFrame.url);
 for (const m of ['handle', 'on', 'once']) {
   const orig = ipcMain[m].bind(ipcMain);
   ipcMain[m] = (channel, fn) => orig(channel, (e, ...a) => {
@@ -16,6 +21,40 @@ for (const m of ['handle', 'on', 'once']) {
   });
 }
 let serverProcess;
+// Offline mode: the embedded server signs in only requests carrying this (server/src/middleware/auth.ts).
+// New on every launch, never written to disk; only the app's own window gets it attached.
+const OFFLINE_SECRET = require('crypto').randomBytes(32).toString('hex');
+// The embedded server's origin in local mode, else nothing.
+const localServerOrigin = () => ((readConfig() || {}).mode === 'local' ? appOrigin() : undefined);
+// Offline mode: the system browser would get 403 on the API description, so the docs get their own window,
+// with no preload (no desktop bridge) and no way to leave the docs page.
+let docsWindow = null;
+function openApiDocs() {
+  if (docsWindow) return docsWindow.focus();
+  const url = `${appOrigin()}/api/docs/`;
+  docsWindow = new BrowserWindow({ width: 1100, height: 800, title: 'reqSpace API docs', autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
+  docsWindow.webContents.setWindowOpenHandler((d) => { openExternally(d.url); return { action: 'deny' }; });
+  const stay = (event, to) => { if (to.split('#')[0] !== url) event.preventDefault(); };
+  docsWindow.webContents.on('will-navigate', stay);
+  docsWindow.webContents.on('will-redirect', stay);
+  docsWindow.on('closed', () => { docsWindow = null; });
+  docsWindow.loadURL(url);
+}
+function attachOfflineSecret(session) {
+  session.webRequest.onBeforeSendHeaders({ urls: ['http://localhost:3005/*'] }, (details, callback) => {
+    const wc = mainWindow && mainWindow.webContents;
+    // Not for sub-frames: a previewed response must not act as the signed-in user.
+    if (wc && details.webContentsId === wc.id && (!details.frame || details.frame === wc.mainFrame) && localServerOrigin()) {
+      details.requestHeaders['X-Reqspace-Offline'] = OFFLINE_SECRET;
+    }
+    // The API docs window reads the API description and nothing else: "Try it out" there stays refused.
+    if (docsWindow && details.webContentsId === docsWindow.webContents.id && details.method === 'GET'
+      && new URL(details.url).pathname === '/api/openapi.json' && localServerOrigin()) {
+      details.requestHeaders['X-Reqspace-Offline'] = OFFLINE_SECRET;
+    }
+    callback({ requestHeaders: details.requestHeaders });
+  });
+}
 
 // ── Single instance (T10.1) ──────────────────────────────────────────────────
 // A second launch would open a second window and, in local mode, a second server on the
@@ -78,10 +117,14 @@ async function isConfiguredCustomIdp(url) {
     return (u.protocol === 'https:' || u.protocol === 'http:') && u.origin === configured.origin && u.pathname === configured.pathname;
   } catch { return false; }
 }
+// The app's own origin, or its https upgrade when the configured http address redirects to TLS.
+function isAppUrl(url) {
+  try { return sameHost(new URL(appOrigin()), new URL(url)); } catch { return false; }
+}
 function isAllowedNavigation(url) {
   try {
     const u = new URL(url);
-    if (u.origin === appOrigin()) return true;
+    if (isAppUrl(url)) return true;
     return u.protocol === 'https:' && IDENTITY_PROVIDER_HOSTS.has(u.hostname);
   } catch { return false; }
 }
@@ -185,6 +228,7 @@ function startLocalServer(onReady) {
       DB_STORAGE_PATH: sqliteDbPath,
       JWT_SECRET: keys.jwtSecret,
       CERT_ENCRYPTION_KEY: keys.certKey,
+      REQSPACE_OFFLINE_SECRET: OFFLINE_SECRET,
     },
   });
 
@@ -235,10 +279,11 @@ function createWindow() {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    openExternally(url);
+    if (localServerOrigin() && url === `${appOrigin()}/api/docs/`) openApiDocs();
+    else openExternally(url);
     return { action: 'deny' };
   });
-  mainWindow.webContents.on('will-navigate', (event, url) => {
+  const lockNavigation = (event, url) => {
     if (isAllowedNavigation(url)) return;
     // The window only ever shows the app or an allowed identity provider, so moving within the page's own
     // origin (the IdP's login form, MFA step…) must stay here: the OAuth state cookie lives in this window.
@@ -248,6 +293,12 @@ function createWindow() {
       if (isIdp && mainWindow) mainWindow.loadURL(url);
       else openExternally(url);
     });
+  };
+  mainWindow.webContents.on('will-navigate', lockNavigation);
+  // A server redirect must not get around the lock. Only redirects that leave the app's page are checked:
+  // an identity provider's own chain, and a server behind a sign-in proxy on first load, keep working.
+  mainWindow.webContents.on('will-redirect', (event, url, _isInPlace, isMainFrame) => {
+    if (isMainFrame && isAppUrl(mainWindow.webContents.mainFrame.url)) lockNavigation(event, url);
   });
 
   const savedConfig = readConfig();
@@ -267,7 +318,7 @@ function createWindow() {
     });
   }
 
-  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.on('closed', () => { mainWindow = null; docsWindow?.close(); });
   // A reload / navigation / renderer crash skips React's unmount cleanup, so close the live
   // connections here; a Kafka consumer left running would auto-commit messages the page never shows.
   mainWindow.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) void require('./electron/connections').closeAll(); });
@@ -402,11 +453,27 @@ const inflightRequests = new Map();
 const MAX_RESPONSE_BYTES = 200 * 1024 * 1024;
 const oversizedBodies = new Map();
 let nextOversized = 0;
+// Client certificates (mTLS) are kept by the server; this process reads them itself, so the page never holds a key.
+const loadCertificates = certificateLoader(async () => {
+  const headers = { 'Sec-Reqspace-Desktop': '1' };
+  if (localServerOrigin()) headers['X-Reqspace-Offline'] = OFFLINE_SECRET;
+  const res = await mainWindow.webContents.session.fetch(`${appOrigin()}/api/auth/certificates/material`, { credentials: 'include', headers });
+  if (!res.ok) throw new Error(`certificates: ${res.status}`);
+  return res.json();
+});
+async function withClientCertificates(payload) {
+  const origin = appOrigin();
+  if (!origin) return payload;
+  const token = await mainWindow.webContents.session.cookies.get({ url: origin, name: 'token' });
+  // Never taken from the page: it could name any key and file it likes.
+  return { ...payload, clientCertificates: await loadCertificates(`${origin} ${token[0] ? token[0].value : ''}`) };
+}
+ipcMain.on('reqspace:certificates-changed', () => loadCertificates.forget());
 ipcMain.handle('reqspace:send-request', async (_e, payload, requestId) => {
   const controller = new AbortController();
   if (requestId) inflightRequests.set(requestId, controller);
   try {
-    const out = await nodeSendRequest(payload, { signal: controller.signal, maxBytes: MAX_RESPONSE_BYTES });
+    const out = await nodeSendRequest(await withClientCertificates(payload), { signal: controller.signal, maxBytes: MAX_RESPONSE_BYTES, blockedOrigin: localServerOrigin() });
     if (out.oversized) {
       const id = `big-${Date.now()}-${nextOversized++}`;
       oversizedBodies.set(id, out.oversized);
@@ -461,6 +528,7 @@ ipcMain.handle('reqspace:conn-commit', wrap((id, m) => conns.commit(id, m)));
 ipcMain.handle('reqspace:kafka-list', wrap((cfg) => conns.kafkaList(cfg)));
 
 app.whenReady().then(() => {
+  attachOfflineSecret(require('electron').session.defaultSession);
   buildMenu(); createWindow();
   // Packaged builds only; downloads a new GitHub Release in the background and installs it on quit.
   if (app.isPackaged) require('electron-updater').autoUpdater.checkForUpdatesAndNotify().catch(() => {});

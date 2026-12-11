@@ -1,26 +1,37 @@
 import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/admin.schemas';
-import express, { Router, Response } from 'express';
+import { Router, Response } from 'express';
 import { authenticate, AuthRequest, requireSuperAdmin, createPersonalWorkspace } from '../middleware/auth';
 import { invalidateCache, disconnectUserSockets, closeUserTransports, emitToUser, emitToWorkspace, emitWorkspaceDeleted } from '../socketUtils';
 import { UserRepository } from '../repositories/UserRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { logAudit, AuditLogRepository } from '../repositories/AuditLogRepository';
-import { SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment } from '../db/sql-models';
+import { SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlApiSchema, SqlRequestSnapshot } from '../db/sql-models';
+import { maskSnapshot } from '../repositories/SnapshotRepository';
+import { allowLongUpload } from '../utils/requestDeadline';
 import { FpErrorRepository } from '../repositories/FpErrorRepository';
 import { CascadeRepository } from '../repositories/CascadeRepository';
 import { planUserDeletion, deleteUserAccount, UserDeletionError, UserDeletionResult } from '../repositories/UserDeletionRepository';
 import { listErrorsQuerySchema } from '../schemas/errors.schemas';
 import { isValidId } from '../utils/ids';
-import { openRowSecrets } from '../utils/fieldSecrets';
+import { openRowSecrets, maskRowSecrets } from '../utils/fieldSecrets';
 import { secretsStatus, resealAllSecrets } from '../utils/sealAtRest';
 import { getCertKey } from '../utils/secrets';
-import { buildDump, encryptDump, decryptDump, previewImport, applyImport, TransferError } from '../utils/systemTransfer';
+import { assertExportable, exportRecords, encryptRecords, openBackup, previewImport, applyImport, encryptStream, TransferError } from '../utils/systemTransfer';
+import crypto from 'crypto';
+import os from 'os';
+import { join } from 'path';
+import { createWriteStream } from 'fs';
+import { rm } from 'fs/promises';
+import { Readable, Transform } from 'stream';
+import { pipeline, finished } from 'stream/promises';
 import { systemConfigCache } from '../utils/cache';
 import { likeAnyColumn, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
 import { isPrivateOrReservedHost, SsrfBlockedError } from '../utils/ssrf';
 import { Op, fn, col, literal } from 'sequelize';
+import { FileRepository, bodyHashes } from '../repositories/FileRepository';
+import { importWorkspaceFile, WORKSPACE_FORMAT, WORKSPACE_VERSION } from '../utils/workspaceImport';
 import { OAUTH_PROVIDERS, OAUTH_HOST_FIELD, configKey, missingOAuthFields } from '../utils/oauthProviders';
 import { testRedis } from '../utils/redisAdapter';
 import { buildServerEnvironment } from '../utils/serverEnvironment';
@@ -500,7 +511,7 @@ async function runSmtpTest(req: AuthRequest, res: Response) {
 // OAuth/SMTP secrets and client certificates). Secrets sealed with this server's CERT_ENCRYPTION_KEY are
 // written in plaintext *inside* the encrypted file and sealed again with the target server's key.
 const transferErr = (res: Response, e: unknown) => {
-  if (e instanceof TransferError) return res.status(e.status).json({ message: e.message });
+  if (e instanceof TransferError) return res.status(e.status).json({ message: e.message, ...(e.code ? { code: e.code } : {}) });
   throw e;
 };
 const transferPassword = (req: AuthRequest): string | null => {
@@ -513,73 +524,195 @@ router.post('/system/export', validate(schemas.systemExportSchema), async (req: 
   const { password, includeHistory } = req.body ?? {};
   if (typeof password !== 'string' || password.length < 8) return res.status(400).json({ message: 'Choose a password of at least 8 characters.' });
   try {
-    const file = await encryptDump(await buildDump({ includeHistory: includeHistory === true }), password);
-    await logAudit(req.user!._id as any, 'admin.export.system', { ip: req.ip, details: { includeHistory: includeHistory === true } });
-    res.setHeader('Content-Disposition', `attachment; filename="reqspace-system-${new Date().toISOString().slice(0, 10)}.rqsx"`);
-    res.setHeader('Content-Type', 'application/octet-stream');
-    return res.send(file);
+    await assertExportable();
   } catch (e) { return transferErr(res, e); }
-});
-
-// The body is the raw file. rawBackup runs after the superadmin check above, so an anonymous request never gets its body read (SEC09).
-const rawBackup = express.raw({ type: () => true, limit: process.env.SYSTEM_IMPORT_MAX_SIZE || '500mb' });
-router.post('/system/import/preview', rawBackup, validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
-  const pw = transferPassword(req);
-  if (!pw || !Buffer.isBuffer(req.body)) return res.status(400).json({ message: 'A file and its password are required.' });
+  await logAudit(req.user!._id as any, 'admin.export.system', { ip: req.ip, details: { includeHistory: includeHistory === true } });
+  res.setHeader('Content-Disposition', `attachment; filename="reqspace-system-${new Date().toISOString().slice(0, 10)}.rqsx"`);
+  res.setHeader('Content-Type', 'application/octet-stream');
   try {
-    return res.json(await previewImport(await decryptDump(req.body, pw), req.query.mode === 'merge' ? 'merge' : 'replace'));
-  } catch (e) { return transferErr(res, e); }
+    await pipeline(Readable.from(encryptRecords(exportRecords({ includeHistory: includeHistory === true }), password)), res);
+  } catch (e) {
+    // Bytes are already on the way: pipeline cut the connection, so the download fails instead of looking whole.
+    console.error('System export failed:', (e as Error).message);
+  }
 });
 
-router.post('/system/import', rawBackup, validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
+// The body is the raw file, written to a temp file as it arrives (after the superadmin check above, so an
+// anonymous request never gets its body read, SEC09). The preview keeps it under an id, so the import that
+// follows does not send it again.
+const UPLOAD_TTL_MS = 30 * 60 * 1000;
+const uploads = new Map<string, { path: string; userId: string; timer: NodeJS.Timeout }>();
+
+const DEFAULT_IMPORT_LIMIT = '4gb';
+const importLimit = () => {
+  const parse = (v: string) => /^\s*([\d.]+)\s*(b|kb|mb|gb)?\s*$/i.exec(v);
+  const text = parse(process.env.SYSTEM_IMPORT_MAX_SIZE || '') ? process.env.SYSTEM_IMPORT_MAX_SIZE!.trim() : DEFAULT_IMPORT_LIMIT;
+  const m = parse(text)!;
+  return { text, bytes: Number(m[1]) * 1024 ** ['b', 'kb', 'mb', 'gb'].indexOf((m[2] || 'b').toLowerCase()) };
+};
+
+async function receiveBackup(req: AuthRequest): Promise<string> {
+  const { text, bytes: limit } = importLimit();
+  const path = join(os.tmpdir(), `reqspace-restore-${crypto.randomUUID()}`);
+  let size = 0;
+  try {
+    // The rest of an oversized body is read and thrown away, so the client gets the 413 instead of a reset.
+    await pipeline(req, new Transform({
+      transform(c, _enc, cb) { size += c.length; cb(null, size <= limit ? c : undefined); },
+    }), createWriteStream(path, { mode: 0o600 }));
+    if (size > limit) throw new TransferError(`The file is larger than this server accepts (${text}). Raise SYSTEM_IMPORT_MAX_SIZE to import it.`, 413);
+    if (!size) throw new TransferError('A file is required.');
+    return path;
+  } catch (e) {
+    await rm(path, { force: true });
+    if ((e as NodeJS.ErrnoException).code === 'ENOSPC') throw new TransferError('The server has no disk space left in its temp folder for this file.', 507);
+    throw e;
+  }
+}
+
+function dropUpload(id: string) {
+  const u = uploads.get(id);
+  if (!u) return;
+  uploads.delete(id);
+  clearTimeout(u.timer);
+  rm(u.path, { force: true }).catch(() => {});
+}
+
+// A large backup takes longer than the usual request limit to arrive. After the router's super admin check only.
+const longUpload = (req: AuthRequest, _res: Response, next: () => void) => { allowLongUpload(req); next(); };
+
+router.post('/system/import/preview', longUpload, validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
   const pw = transferPassword(req);
-  if (!pw || !Buffer.isBuffer(req.body)) return res.status(400).json({ message: 'A file and its password are required.' });
+  if (!pw) return res.status(400).json({ message: 'A file and its password are required.' });
+  let path: string | undefined;
+  try {
+    path = await receiveBackup(req);
+    const preview = await previewImport(await openBackup(path, pw), req.query.mode === 'merge' ? 'merge' : 'replace');
+    const uploadId = crypto.randomUUID();
+    const userId = String(req.user!._id);
+    for (const [id, u] of uploads) if (u.userId === userId) dropUpload(id); // one waiting file per admin
+    uploads.set(uploadId, { path, userId, timer: setTimeout(() => dropUpload(uploadId), UPLOAD_TTL_MS).unref() });
+    path = undefined;
+    return res.json({ ...preview, uploadId });
+  } catch (e) { return transferErr(res, e); } finally { if (path) await rm(path, { force: true }); }
+});
+
+router.post('/system/import', longUpload, validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
+  const pw = transferPassword(req);
+  if (!pw) return res.status(400).json({ message: 'A file and its password are required.' });
   const mode = req.query.mode === 'merge' ? 'merge' : 'replace';
   const onConflict = req.query.onConflict === 'keep' || req.query.onConflict === 'overwrite' ? req.query.onConflict : undefined;
+  const uploadId = typeof req.query.uploadId === 'string' ? req.query.uploadId : null;
+  let path: string | undefined;
   try {
-    const result = await applyImport(await decryptDump(req.body, pw), { mode, applyConfig: req.query.applyConfig === 'true', onConflict });
+    const kept = uploadId ? uploads.get(uploadId) : undefined;
+    // Gone after a restart, after 30 minutes, or the request reached another replica: the client sends the file again.
+    if (uploadId && kept?.userId !== String(req.user!._id)) return res.status(410).json({ message: 'The uploaded file is no longer here. Preview it again.' });
+    path = kept ? undefined : await receiveBackup(req);
+    const result = await applyImport(await openBackup(kept?.path ?? path!, pw), { mode, applyConfig: req.query.applyConfig === 'true', onConflict });
+    if (uploadId) dropUpload(uploadId);
     await logAudit(req.user!._id as any, 'admin.import.system', { ip: req.ip, details: { mode, onConflict, ...result } });
     return res.json(result);
-  } catch (e) { return transferErr(res, e); }
+  } catch (e) { return transferErr(res, e); } finally { if (path) await rm(path, { force: true }); }
 });
 
-router.get('/export/:workspaceId', async (req: AuthRequest, res: Response) => {
-  const workspaceId = req.params.workspaceId;
-  const workspace = await WorkspaceRepository.findById(workspaceId);
-  const open = (table: string) => (r: any) => openRowSecrets(table, r);
-  const collections = (await SqlCollection.findAll({ where: { workspaceId }, raw: true })).map(open('collections'));
-  const collectionIds = collections.map(c => c.id);
-  const folders = collectionIds.length > 0 ? (await SqlFolder.findAll({ where: { collectionId: collectionIds }, raw: true })).map(open('folders')) : [];
-  const requests = collectionIds.length > 0 ? (await SqlRequest.findAll({ where: { collectionId: collectionIds }, raw: true })).map(open('requests')) : [];
-  let environments: any[] = (await SqlEnvironment.findAll({ where: { workspaceId }, raw: true })).map(open('environments'));
+const EXPORT_PAGE = 100;
 
-  // Secret variables leave the server blank unless the admin explicitly asks
-  // for them: a dump is a file that gets copied, mailed and left in Downloads.
-  const includeSecrets = req.query.includeSecrets === 'true';
-  if (!includeSecrets) {
-    environments = environments.map(env => {
-      let vars: any;
-      try { vars = JSON.parse(env.variables); } catch { return env; }
-      if (!Array.isArray(vars)) return env;
-      const stripped = vars.map((v: any) => (v && (v.isSecret === true || v.type === 'secret'))
-        ? { ...v, value: '', initialValue: '', currentValue: '' }
-        : v);
-      return { ...env, variables: JSON.stringify(stripped) };
-    });
+/** A saved response without its secrets; the columns are JSON text. */
+function withoutSnapshotSecrets(row: any) {
+  const m = maskSnapshot(parseBody(row.request) ?? { method: 'GET', url: '' }, parseBody(row.responseHeaders) ?? {}, row.responseBody ?? null);
+  return { ...row, request: JSON.stringify(m.request), responseHeaders: JSON.stringify(m.headers), responseBody: m.body, secretsIncluded: false };
+}
+
+// The dump is written a page of rows (and one attached file) at a time, so its size is not held in memory.
+async function* workspaceDump(workspaceId: string, includeSecrets: boolean) {
+  const hashes = new Set<string>();
+  const collectionIds: string[] = [];
+  yield `{"workspace":${JSON.stringify(await WorkspaceRepository.findById(workspaceId))}`;
+
+  // The ids first, in the order the database lists them; then the rows themselves, page by page.
+  async function* section(name: string, model: any, where: any, each: (row: any) => any, size = EXPORT_PAGE) {
+    const ids: string[] = (await model.findAll({ attributes: ['id'], where, raw: true })).map((r: any) => r.id);
+    yield `,"${name}":[`;
+    let sep = '';
+    for (let i = 0; i < ids.length; i += size) {
+      const page = ids.slice(i, i + size);
+      const rows = new Map((await model.findAll({ where: { id: page }, raw: true })).map((r: any) => [r.id, r]));
+      for (const id of page) {
+        const row = rows.get(id);
+        if (!row) continue; // deleted while exporting
+        const opened = openRowSecrets(model.getTableName(), row as any);
+        // Without secrets nothing credential-like leaves: a dump is a file that gets copied, mailed and left in Downloads.
+        // Saved responses are masked by their own rule (`each`).
+        yield sep + JSON.stringify(each(includeSecrets || model === SqlRequestSnapshot ? opened : maskRowSecrets(model.getTableName(), opened)));
+        sep = ',';
+      }
+    }
+    yield ']';
   }
 
-  const dump = { workspace, collections, folders, requests, environments };
-  await logAudit(req.user!._id as any, includeSecrets ? 'admin.export.secrets' : 'admin.export', { ip: req.ip, targetId: workspaceId as any });
-  // The client triggers this via `window.location.href` (not fetch+blob) —
-  // without Content-Disposition: attachment, the browser just navigates to
-  // and renders the JSON instead of downloading it, abandoning the SPA.
+  yield* section('collections', SqlCollection, { workspaceId }, (r) => { collectionIds.push(r.id); return r; });
+  yield* section('folders', SqlFolder, { collectionId: collectionIds }, (r) => r);
+  yield* section('requests', SqlRequest, { collectionId: collectionIds }, (r) => {
+    for (const hash of bodyHashes(parseBody(r.body))) hashes.add(hash);
+    return r;
+  });
+  // Imported WSDLs (requests link to them by id) and saved responses; both can be large, so smaller pages.
+  yield* section('apiSchemas', SqlApiSchema, { collectionId: collectionIds }, (r) => r, 5);
+  yield* section('requestSnapshots', SqlRequestSnapshot, { collectionId: collectionIds }, (r) => {
+    for (const hash of bodyHashes(parseBody(r.request)?.body)) hashes.add(hash);
+    return includeSecrets ? r : withoutSnapshotSecrets(r);
+  }, 20);
+  yield* section('environments', SqlEnvironment, { workspaceId }, (r) => r);
+
+  // Attached files travel once each, by sha256.
+  yield ',"files":{';
+  let sep = '';
+  for (const hash of hashes) {
+    const file = await FileRepository.get(workspaceId, hash);
+    if (!file) continue;
+    yield `${sep}${JSON.stringify(hash)}:${JSON.stringify({ contentType: file.contentType, data: file.data.toString('base64') })}`;
+    sep = ',';
+  }
+  yield '}}';
+}
+
+// Without secrets: plain JSON (a GET, so the browser downloads it itself). With secrets: a POST that carries the
+// password in its body, never in a URL, and the whole file is encrypted like a system backup.
+router.get('/export/:workspaceId', async (req: AuthRequest, res: Response) => {
+  const workspaceId = req.params.workspaceId;
+  if (req.query.includeSecrets === 'true') return res.status(400).json({ message: 'An export with secrets is encrypted: send a POST with a password.' });
+  await logAudit(req.user!._id as any, 'admin.export', { ip: req.ip, targetId: workspaceId as any });
+  // Content-Disposition: attachment, or the browser would navigate to the JSON and abandon the SPA.
   res.setHeader('Content-Disposition', `attachment; filename="reqspace-export-${workspaceId}.json"`);
-  return res.json(dump);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  try {
+    await pipeline(Readable.from(workspaceDump(workspaceId, false)), res);
+  } catch (e) {
+    // The status is already sent: pipeline cut the connection, so the download fails instead of looking whole.
+    console.error('Workspace export failed:', (e as Error).message);
+  }
 });
 
-router.post('/import/:workspaceId', validate(schemas.importDumpSchema), async (req: AuthRequest, res: Response) => {
+router.post('/export/:workspaceId', validate(schemas.workspaceExportSchema), async (req: AuthRequest, res: Response) => {
   const workspaceId = req.params.workspaceId;
-  const dump = req.body;
+  const { password } = req.body ?? {};
+  if (typeof password !== 'string' || password.length < 8) return res.status(400).json({ message: 'Choose a password of at least 8 characters.' });
+  await logAudit(req.user!._id as any, 'admin.export.secrets', { ip: req.ip, targetId: workspaceId as any });
+  res.setHeader('Content-Disposition', `attachment; filename="reqspace-export-${encodeURIComponent(workspaceId)}.rqsw"`);
+  res.setHeader('Content-Type', 'application/octet-stream');
+  try {
+    await pipeline(Readable.from(encryptStream(workspaceDump(workspaceId, true), password, WORKSPACE_FORMAT, WORKSPACE_VERSION)), res);
+  } catch (e) {
+    console.error('Workspace export failed:', (e as Error).message);
+  }
+});
+
+const parseBody = (body: unknown): any => { try { return typeof body === 'string' ? JSON.parse(body) : body; } catch { return null; } };
+
+// The body is the export file itself: written to disk like a system backup, then read in pieces (see index.ts).
+router.post('/import/:workspaceId', longUpload, validate(schemas.systemImportSchema), async (req: AuthRequest, res: Response) => {
+  const workspaceId = req.params.workspaceId;
 
   // Importing into a workspace that already has data needs an explicit choice,
   // otherwise every collection and environment silently doubles.
@@ -587,6 +720,7 @@ router.post('/import/:workspaceId', validate(schemas.importDumpSchema), async (r
   const oldEnvironments = await SqlEnvironment.findAll({ where: { workspaceId }, attributes: ['id'], raw: true }) as Array<{ id: string }>;
   const mode = req.query.mode;
   if (oldCollections.length + oldEnvironments.length > 0 && mode !== 'append' && mode !== 'overwrite') {
+    await finished(req.resume()); // read the file away, so the client gets the answer instead of a reset
     return res.status(409).json({
       code: 'WORKSPACE_NOT_EMPTY',
       message: 'Workspace is not empty. Retry with ?mode=append to add to it or ?mode=overwrite to replace its collections and environments.',
@@ -594,67 +728,12 @@ router.post('/import/:workspaceId', validate(schemas.importDumpSchema), async (r
       environments: oldEnvironments.length,
     });
   }
-  const crypto = await import('crypto');
-  const uuidv4 = crypto.randomUUID;
 
-  const idMap = new Map<string, string>();
-  
+  let path: string | undefined;
   try {
-   await SqlCollection.sequelize!.transaction(async (t) => {
-    if (dump.collections) {
-      const mapped = dump.collections.map((c: any) => {
-        const newId = uuidv4();
-        idMap.set(c.id, newId);
-        return { ...c, workspaceId, id: newId };
-      });
-      await SqlCollection.bulkCreate(mapped, { transaction: t });
-    }
-    
-    if (dump.folders) {
-      const mapped = dump.folders.map((f: any) => {
-        const newId = uuidv4();
-        idMap.set(f.id, newId);
-        return { 
-          ...f, 
-          id: newId,
-          collectionId: idMap.get(f.collectionId) || f.collectionId,
-          parentFolderId: f.parentFolderId ? (idMap.get(f.parentFolderId) || f.parentFolderId) : null
-        };
-      });
-      // Check for dangling parentFolderIds
-      for (const f of mapped) {
-        if (f.parentFolderId && !mapped.find((x: any) => x.id === f.parentFolderId)) {
-          throw new Error('Dangling parentFolderId');
-        }
-      }
-      await SqlFolder.bulkCreate(mapped, { transaction: t });
-    }
-    
-    if (dump.requests) {
-      const mapped = dump.requests.map((r: any) => {
-        const newId = uuidv4();
-        idMap.set(r.id, newId);
-        return { 
-          ...r, 
-          id: newId,
-          collectionId: idMap.get(r.collectionId) || r.collectionId,
-          folderId: r.folderId ? (idMap.get(r.folderId) || r.folderId) : null
-        };
-      });
-      await SqlRequest.bulkCreate(mapped, { transaction: t });
-    }
-    
-    if (dump.environments) {
-      const mapped = dump.environments.map((e: any) => {
-        const newId = uuidv4();
-        return { ...e, workspaceId, id: newId };
-      });
-      await SqlEnvironment.bulkCreate(mapped, { transaction: t });
-    }
-   });
-  } catch (err) {
-    return res.status(400).json({ message: 'Import failed due to constraints', error: String(err) });
-  }
+    path = await receiveBackup(req);
+    await importWorkspaceFile(path, workspaceId, String(req.user!._id), transferPassword(req) ?? undefined);
+  } catch (e) { return transferErr(res, e); } finally { if (path) await rm(path, { force: true }); }
 
   // Replace: the dump is already in, so a failed import never loses the old data.
   if (mode === 'overwrite') {

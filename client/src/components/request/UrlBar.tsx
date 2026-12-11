@@ -1,4 +1,5 @@
 import type React from 'react';
+import { withoutFileContent } from '../../utils/historySnapshot';
 import { matchesShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { runValidation, afterResponse } from '../../validation/run';
 import { useSampleStore } from '../../store/sampleStore';
@@ -6,17 +7,20 @@ import { saveShortcutClaimed } from '../../hooks/useSaveShortcut';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
+import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
 import { useConflictBanner, savedByLabel, serverFields } from '../../store/conflictStore';
 import { confirmDiscardEdits } from '../../utils/dialog';
-import { useCollectionStore, type Folder } from '../../store/collectionStore';
+import { useCollectionStore, useLoadedTree, type Folder } from '../../store/collectionStore';
+import { useFindReplace, useCanBulkEdit } from '../collection/FindReplaceDialog';
 import { revealState } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
-import { useSettingsStore, getLocalProxyConfig } from '../../store/settingsStore';
-import { Save, Play, Code2, Cookie, Activity, ChevronDown, MoreHorizontal, FileCheck2 } from 'lucide-react';
+import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
+import { Save, Play, Code2, Cookie, Activity, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
 import api from '../../api/axios';
 import { IconButton } from '../ui/Button';
+import { useSaveAndClose, closeIfSaved } from '../../hooks/useSaveAndClose';
 import { SaveRequestModal } from './SaveRequestModal';
 import { LoadTestModal } from './LoadTestModal';
 import { CodeGenModal } from './CodeGenModal';
@@ -24,19 +28,22 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { CookieManagerModal } from '../common/CookieManagerModal';
 import type { KeyValueItem } from '../../store/requestStore';
 
-import { fileToBase64 } from '../../utils/fileToBase64';
-import { parseUrlParams } from '../../utils/urlParams';
-import { resolveAllVariables, variableLookup } from '../../utils/variables';
-import { applyRequestAuth, folderChainClosestFirst, resolveInheritedAuth } from '../../utils/requestAuth';
+import { missingFileKey } from '../../utils/fileBody';
+import { bodyWithoutFiles } from '../../utils/historySnapshot';
+import { waitForUploads } from '../../store/fileStore';
+import { buildUrlWithParams, parseUrlParams } from '../../utils/urlParams';
+import { prepareRequest, scriptChain, scriptRequest } from '../../utils/prepareRequest';
+import { appRequestContext } from '../../utils/appRequestContext';
+import { variableLookup } from '../../utils/variables';
+import { folderChainClosestFirst } from '../../utils/requestAuth';
 import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
-import { stripJsonComments } from '../../utils/jsonComments';
 import { toRequestPayload } from '../../utils/requestPayload';
 import { useToastStore } from '../../store/toastStore';
 import { notifyHistoryUpdated } from '../../utils/historySync';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { findMissingVariables, type MissingVariable } from '../../utils/missingVariables';
 import { MissingVariablesModal } from '../collection/MissingVariablesModal';
-import { isExtensionInstalled } from '../../transport/extension';
+import { isExtensionInstalled, getExtensionTransportWarnings } from '../../transport/extension';
 import { useExtensionStore } from '../../store/extensionStore';
 
 function ViewerForkModal({ onClose, onCopy }: { onClose: () => void, onCopy: () => void }) {
@@ -64,20 +71,6 @@ const SHOWN_TRANSPORT_WARNINGS = new Set<string>();
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
 
 // ── URL ↔ Params Sync ─────────────────────────────────────────────────────────
-
-function buildUrlWithParams(baseUrl: string, params: KeyValueItem[]): string {
-  const hashIdx = baseUrl.indexOf('#');
-  const hash = hashIdx === -1 ? '' : baseUrl.slice(hashIdx);
-  baseUrl = hashIdx === -1 ? baseUrl : baseUrl.slice(0, hashIdx);
-  const enabledParams = params.filter(p => p.enabled && p.key.trim());
-  if (enabledParams.length === 0) {
-    return baseUrl.split('?')[0] + hash;
-  }
-  const queryString = enabledParams
-    .map(p => `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value)}`)
-    .join('&');
-  return `${baseUrl.split('?')[0]}?${queryString}${hash}`;
-}
 
 // Headers the network layer adds itself; surfaced in the Console for debugging.
 function withAutoHeaders(headers: Record<string, string>, body: unknown): Record<string, string> {
@@ -146,22 +139,42 @@ function describeNetworkError(url: string, corsBlocked = false): string {
     out.push('', 'Mixed content: if this app is opened over HTTPS, the browser blocks requests to plain HTTP URLs like this one (it reports this as a generic network failure). Use an HTTPS URL, or send the request with the Desktop App or Browser Extension.');
   }
   if (isHttps) {
-    out.push('', 'SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in the request Settings (or Global Settings) to skip certificate validation - the web browser itself cannot honor it, so send the request with the Desktop App or Browser Extension.');
+    out.push('', 'SSL/certificate error: for a self-signed or expired certificate the browser blocks the request and cannot say why. Hint: turn off "Verify SSL" in the request Settings (or Global Settings) to skip certificate validation - neither the web browser nor the extension can honor it, so send the request with the Desktop App.');
   }
   out.push('', 'Other likely causes: the server blocks cross-origin (CORS) requests, a wrong URL or DNS failure, no network, or an ad blocker. Install the browser extension to send requests to servers that block CORS.');
   return out.join('\n');
 }
 
+/** Find and replace in the folder (or collection) of the open request; editors only. */
+function FindReplaceButton() {
+  const collectionId = useRequestStore((s) => (s.activeRequest?._id ? s.activeRequest.collectionId : undefined));
+  const folderId = useRequestStore((s) => s.activeRequest?.folderId);
+  const collection = useCollectionStore((s) => s.collections.find((c) => c._id === collectionId));
+  const folderName = useLoadedTree().folders.find((f) => f._id === folderId)?.name;
+  const canBulkEdit = useCanBulkEdit()(collection);
+  if (!collection || !canBulkEdit) return null;
+  const label = `Find and replace in ${(folderId && folderName) || collection.name}…`;
+  return (
+    <IconButton data-testid="url-find-replace" title={label} aria-label={label} className="text-text-muted max-sm:hidden"
+      onClick={() => useFindReplace.getState().open({ collectionId: collection._id, folderId: folderId || null, mode: 'text' })}>
+      <Replace size={16} />
+    </IconButton>
+  );
+}
+
 export function UrlBar() {
   const crumbCollections = useCollectionStore(st => st.collections);
   const crumbFolders = useCollectionStore(st => st.foldersByCollection);
+  // Favorites are personal (per user, per workspace), so viewers can star too.
+  const favWsId = useAuthStore(s => s.activeWorkspace?._id);
+  const favIds = useFavoriteIds('request', favWsId);
   const { activeWorkspace } = useAuthStore();
   const {
     activeRequest,
     updateActiveRequest,
     setResponseForTab,
-    setIsLoading,
-    isLoading,
+    setSending,
+    sendingTabs,
     markSaved,
   } = useRequestStore();
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
@@ -187,6 +200,7 @@ export function UrlBar() {
   const [isViewerForkModalOpen, setIsViewerForkModalOpen] = useState(false);
 
   const isDirty = !!activeRequest?.isDirty;
+  const sending = sendingTabs[activeRequest?.tabId ?? ''];
 
   useEffect(() => {
     if (!isSaveMenuOpen) return;
@@ -236,7 +250,14 @@ export function UrlBar() {
   // Ask once about names no scope defines; "Run Anyway" is remembered for the session.
   const [missing, setMissing] = useState<MissingVariable[] | null>(null);
   const handleSend = () => {
-    if (!activeRequest) return;
+    // One Send per tab at a time (the shortcut reaches here while Cancel is showing).
+    if (!activeRequest || useRequestStore.getState().sendingTabs[activeRequest.tabId!]) return;
+    // A file row with nothing to send stops the Send; sending without the file would look like success.
+    const missingKey = missingFileKey(activeRequest.body);
+    if (missingKey !== null) {
+      useToastStore.getState().addToast('error', `The file for "${missingKey}" was not saved. Choose it again, or turn the row off.`, undefined, 'Not sent');
+      return;
+    }
     const env = useEnvironmentStore.getState();
     const col = useCollectionStore.getState().collections.find(c => c._id === activeRequest.collectionId);
     const keys = [
@@ -269,6 +290,7 @@ export function UrlBar() {
     // Set once the request is fully built, so a failed send can still be logged.
     let sentSnapshot: Record<string, unknown> | null = null;
     let historyRecorded = false;
+    const abortController = new AbortController();
     // The URL after variable resolution, for error messages.
     let sentUrl = activeRequest.url;
     const recordHistory = (payload: Record<string, unknown>) => {
@@ -276,12 +298,12 @@ export function UrlBar() {
       historyRecorded = true;
       const workspaceId = useAuthStore.getState().activeWorkspace?._id;
       if (useSettingsStore.getState().settings.saveHistory === false || !workspaceId || !sentSnapshot) return;
-      api.post(`/workspaces/${workspaceId}/history`, { requestSnapshot: sentSnapshot, testResults: [], ...payload })
+      api.post(`/workspaces/${workspaceId}/history`, { requestSnapshot: withoutFileContent(sentSnapshot), testResults: [], ...payload })
         .then(() => notifyHistoryUpdated())
         .catch(err => console.error('Failed to save history', err));
     };
     try {
-      setIsLoading(true);
+      setSending(tabId, abortController);
 
       const { collections, foldersByCollection } = useCollectionStore.getState();
       // There's no flat top-level folders list — each bucket is keyed by
@@ -290,207 +312,32 @@ export function UrlBar() {
       const colId = activeRequest.collectionId;
       const collection = collections.find(c => c._id === colId);
 
-      const preScripts: string[] = [];
-      const testScripts: string[] = [];
-
-      if (collection) {
-        if (collection.preRequestScript) preScripts.push(collection.preRequestScript);
-        if (collection.testScript) testScripts.push(collection.testScript);
-      }
-
-      const requestFolders = [];
-      let currFolderId = activeRequest.folderId;
-      while (currFolderId) {
-        const f = allFolders.find(f => f._id === currFolderId);
-        if (f) {
-          requestFolders.unshift(f);
-          currFolderId = f.parentFolderId;
-        } else {
-          break;
-        }
-      }
-
-      for (const f of requestFolders) {
-        if (f.preRequestScript) preScripts.push(f.preRequestScript);
-        if (f.testScript) testScripts.push(f.testScript);
-      }
-
-      if (activeRequest.preRequestScript) preScripts.push(activeRequest.preRequestScript);
-      if (activeRequest.testScript) testScripts.push(activeRequest.testScript);
+      const scripts = scriptChain(activeRequest, collection, allFolders);
 
       // Local variables map spanning pre-request and test scripts
       const localVariables = new Map<string, string>();
 
       // 1. Run combined Pre-request script
-      const rawBodyMode = activeRequest.body?.mode;
-      const origRequest = {
-        url: activeRequest.url,
-        method: activeRequest.method,
-        headers: (activeRequest.headers || []).reduce((acc: Record<string, string>, h: any) => {
-          if (h.key && h.enabled) acc[h.key] = h.value;
-          return acc;
-        }, {}),
-        body: rawBodyMode === 'raw' ? ((activeRequest.body as any)?.raw ?? '') : undefined,
-        id: activeRequest._id, name: activeRequest.name, bodyDef: activeRequest.body, auth: activeRequest.auth,
-      };
-      const preResult = await runPreRequestScript(preScripts.join('\n\n'), colId, undefined, localVariables, origRequest);
+      const origRequest = scriptRequest(activeRequest);
+      const preResult = await runPreRequestScript(scripts.preRequest, colId, undefined, localVariables, origRequest, abortController.signal);
 
-      // 2. Resolve all variables in URL, headers, and body
+      // 2. Variables, params, auth, body and settings, the same way the runner and load tester do it.
       // pm.request changes made by the pre-request script (F1.2)
       const mods = diffRequestMods(origRequest, preResult?.requestMods);
-      const urlTemplate = mods.url ?? activeRequest.url;
-      let resolvedUrl = resolveAllVariables(urlTemplate, colId, undefined, localVariables);
-      // Saved params the URL does not carry (no "?") would otherwise never be sent.
-      if (!urlTemplate.includes('?')) {
-        resolvedUrl = buildUrlWithParams(resolvedUrl, (activeRequest.params || []).map((p) => ({
-          ...p,
-          key: resolveAllVariables(p.key, colId, undefined, localVariables),
-          value: resolveAllVariables(p.value, colId, undefined, localVariables),
-        })));
-      }
-      let finalUrl = resolvedUrl;
-      sentUrl = resolvedUrl;
-      const reqMethod = mods?.method || activeRequest.method;
-      const bodyMode = activeRequest.body?.mode;
-      let requestBody: any = (activeRequest.body as any)?.[bodyMode as any] || '';
-      if (bodyMode === 'raw' && (activeRequest.body?.rawLanguage ?? 'json') === 'json' && typeof requestBody === 'string') {
-        requestBody = stripJsonComments(requestBody);
-      }
-      // Raw bodies carry {{vars}} too; urlencoded/form-data/graphql resolve per field below.
-      if (bodyMode === 'raw' && typeof requestBody === 'string') {
-        requestBody = resolveAllVariables(requestBody, colId, undefined, localVariables);
-      }
-
-      // Rows with the same header name (any case) are folded into one
-      // comma-separated value (RFC 7230 s3.2.2) instead of the last one winning.
-      let reqHeaders: Record<string, string> = (activeRequest.headers || []).reduce((acc: Record<string, string>, h: any) => {
-        if (!h.key || !h.enabled) return acc;
-        const value = resolveAllVariables(h.value, colId, undefined, localVariables);
-        const existing = Object.keys(acc).find((k) => k.toLowerCase() === h.key.toLowerCase());
-        if (existing) acc[existing] = `${acc[existing]}, ${value}`;
-        else acc[h.key] = value;
-        return acc;
-      }, {});
-
-      const sendCookies = useSettingsStore.getState().settings.sendCookies === true;
-      const cookieVal = sendCookies ? useCookieStore.getState().getCookiesHeaderForUrl(resolvedUrl) : '';
-      if (cookieVal && !reqHeaders['Cookie'] && !reqHeaders['cookie']) {
-        reqHeaders['Cookie'] = cookieVal;
-      }
-
-      // Auth and body are independent. They used to share one else-if chain,
-      // so a Bearer/Basic/API-key/OAuth request never encoded form-data,
-      // urlencoded, or GraphQL.
-      const auth = resolveInheritedAuth(activeRequest.auth, [...requestFolders].reverse(), collection);
-      const appliedAuth = applyRequestAuth({
-        auth,
-        headers: reqHeaders,
-        url: finalUrl,
-        resolve: (value) => resolveAllVariables(value, colId, undefined, localVariables),
-      });
-      reqHeaders = appliedAuth.headers;
-      finalUrl = appliedAuth.url;
-
-      // The body mode decides the Content-Type; drop a differently-cased manual one so it cannot be sent twice.
-      if (bodyMode === 'graphql' || bodyMode === 'urlencoded') {
-        Object.keys(reqHeaders).filter((k) => k.toLowerCase() === 'content-type').forEach((k) => delete reqHeaders[k]);
-      }
-      if (bodyMode === 'graphql') {
-        const query = resolveAllVariables(activeRequest.body?.graphql?.query || '', colId, undefined, localVariables);
-        const varsStr = resolveAllVariables(activeRequest.body?.graphql?.variables || '{}', colId, undefined, localVariables);
-        try {
-          const variables = JSON.parse(varsStr);
-          requestBody = JSON.stringify({ query, variables });
-        } catch {
-          requestBody = JSON.stringify({ query, variables: varsStr });
-        }
-        reqHeaders['Content-Type'] = 'application/json';
-      } else if (bodyMode === 'urlencoded') {
-        const params = new URLSearchParams();
-        activeRequest.body?.urlencoded?.filter(i => i.enabled && i.key).forEach(i => {
-          params.append(i.key, resolveAllVariables(i.value, colId, undefined, localVariables));
-        });
-        requestBody = params.toString();
-        reqHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
-      } else if (bodyMode === 'form-data') {
-        const formDataPayload = [];
-        for (const item of (activeRequest.body?.formData || [])) {
-          if (!item.enabled || !item.key) continue;
-          if (item.type === 'file' && !item.file) {
-            // Only the file name survives a save/reload; never send it as if it were the content.
-            useConsoleStore.getState().addLog({ type: 'warn', message: `form-data field "${item.key}": file "${item.value || ''}" is not attached (files are not saved with the request) - skipped` });
-            continue;
-          }
-          if (item.type === 'file' && item.file) {
-            const base64 = await fileToBase64(item.file);
-            formDataPayload.push({ type: 'file', key: item.key, filename: item.file.name, content: base64.split(',')[1] });
-          } else {
-            formDataPayload.push({ type: 'text', key: item.key, value: resolveAllVariables(item.value, colId, undefined, localVariables) });
-          }
-        }
-        // The transport sets multipart/form-data with its own boundary; a manual Content-Type would break it.
-        Object.keys(reqHeaders).filter((k) => k.toLowerCase() === 'content-type').forEach((k) => delete reqHeaders[k]);
-        // No rows: send no body rather than a boundary-only multipart payload.
-        requestBody = formDataPayload.length ? { _isFormData: true, items: formDataPayload } : undefined;
-      }
-
-      // A raw body with no stored language is shown as JSON, so send it as JSON too.
-      // Without this fetch() labels the string text/plain. A Content-Type the user set wins.
-      if (bodyMode === 'raw' && (activeRequest.body?.rawLanguage ?? 'json') === 'json' && !Object.keys(reqHeaders).some((k) => k.toLowerCase() === 'content-type')) {
-        reqHeaders['Content-Type'] = 'application/json';
-      }
-
-      if (mods?.headers) {
-        Object.entries(mods.headers).forEach(([k, v]) => {
-          const ex = Object.keys(reqHeaders).find((hk) => hk.toLowerCase() === k.toLowerCase());
-          if (ex) delete reqHeaders[ex];
-          reqHeaders[k] = resolveAllVariables(String(v), colId, undefined, localVariables);
-        });
-      }
-      mods.removedHeaders?.forEach((k) => {
-        const ex = Object.keys(reqHeaders).find((hk) => hk.toLowerCase() === k.toLowerCase());
-        if (ex) delete reqHeaders[ex];
-      });
-      if (mods?.body !== undefined && typeof requestBody === 'string' && bodyMode === 'raw') requestBody = mods.body;
-      if (preResult?.headerWrites) {
-        Object.entries(preResult.headerWrites).forEach(([k, v]) => {
-          reqHeaders[k] = v;
-        });
-      }
-      if (preResult?.removedHeaders) {
-        preResult.removedHeaders.forEach((k) => {
-          const keyToRemove = Object.keys(reqHeaders).find((hk) => hk.toLowerCase() === k.toLowerCase());
-          if (keyToRemove) delete reqHeaders[keyToRemove];
-        });
-      }
-
-      const abortController = new AbortController();
-      (window as any).__abortController = abortController;
-
-      if (activeRequest.settings?.encodeUrl === true) {
-        try { finalUrl = new URL(finalUrl).href; } catch { /* not an absolute URL: send as typed */ }
-      }
+      const { payload, baseUrl } = await prepareRequest(activeRequest, appRequestContext(colId, { collection, folders: allFolders, mods, scriptHeaders: preResult }, { localVariables }));
+      sentUrl = baseUrl;
+      const { method: reqMethod, url: finalUrl, headers: reqHeaders, body: requestBody } = payload as typeof payload & { headers: Record<string, string> };
 
       // name/rawUrl: restoring or saving from History must give back the {{variable}} form, not the resolved URL.
       sentSnapshot = { method: reqMethod, url: finalUrl, rawUrl: activeRequest.url, name: activeRequest.name, requestId: activeRequest._id, headers: reqHeaders, body: requestBody };
-      const { sendRequest, getTransport, BrowserTransport, getBrowserTransportWarnings } = await import('../../transport');
-      const reqPayload = {
-        method: reqMethod,
-        url: finalUrl,
-        headers: reqHeaders,
-        body: requestBody,
-        // Per-request settings (Settings tab) override the global ones.
-        followRedirects: activeRequest.settings?.followRedirects ?? useSettingsStore.getState().settings.followRedirects,
-        verifySsl: activeRequest.settings?.verifySsl ?? useSettingsStore.getState().settings.verifySsl,
-        timeout: activeRequest.settings?.timeout ?? useSettingsStore.getState().settings.timeout ?? 0,
-        localProxy: getLocalProxyConfig(),
-        signal: abortController.signal,
-      };
+      const { sendRequest, getTransport, BrowserTransport, ExtensionTransport, getBrowserTransportWarnings } = await import('../../transport');
+      const reqPayload = { ...payload, signal: abortController.signal };
       
       // A plain browser fetch() silently ignores forbidden headers, SSL
       // verification being off and proxy settings - say so instead.
-      if (getTransport() instanceof BrowserTransport) {
-        const warnings = getBrowserTransportWarnings(reqPayload);
+      const transport = getTransport();
+      if (transport instanceof BrowserTransport || transport instanceof ExtensionTransport) {
+        const warnings = transport instanceof BrowserTransport ? getBrowserTransportWarnings(reqPayload) : getExtensionTransportWarnings(reqPayload);
         // "Verify SSL is off" is logged once until the Console is cleared; other warnings on every send.
         warnings.forEach((message) => {
           const dup = message.startsWith('"Verify SSL" is off') && useConsoleStore.getState().logs.some(l => l.type === 'warn' && l.message === message);
@@ -528,16 +375,16 @@ export function UrlBar() {
 
 
       // 3. Run combined Test script
-      const scriptReturn = await runTestScript(testScripts.join('\n\n'), {
+      const scriptReturn = await runTestScript(scripts.test, {
         status: res.status,
         statusText: res.statusText,
         headers: res.headers || {},
         body: responseBody,
         time: responseTime,
       }, colId, undefined, localVariables, {
-        ...origRequest, url: reqPayload.url, method: reqPayload.method, headers: reqPayload.headers,
+        ...origRequest, url: reqPayload.url, method: reqPayload.method, headers: reqPayload.headers || {},
         body: typeof requestBody === 'string' ? requestBody : undefined,
-      });
+      }, abortController.signal);
 
       const testResults = [
         ...(preResult?.testResults || []),
@@ -554,6 +401,7 @@ export function UrlBar() {
         responseTime,
         size: res.size || 0,
         oversized: res.oversized,
+        blob: res.blob,
         testResults,
         visualizerData,
       } as any);
@@ -578,7 +426,7 @@ export function UrlBar() {
         // form-data mode makes requestBody a {_isFormData, items} object.
         // The drawer renders this straight into a <pre>, and React throws on
         // an object child — so it has to be a string by the time it lands.
-        requestBody: typeof requestBody === 'string' ? requestBody : JSON.stringify(requestBody, null, 2),
+        requestBody: typeof requestBody === 'string' ? requestBody : JSON.stringify(bodyWithoutFiles(requestBody), null, 2),
         responseHeaders: res.headers || {},
         responseBody,
       });
@@ -638,7 +486,7 @@ export function UrlBar() {
         responseBody: errorBody,
       });
     } finally {
-      setIsLoading(false);
+      setSending(tabId, null);
     }
   };
 
@@ -675,12 +523,16 @@ export function UrlBar() {
     }
   };
 
-  const handleSaveClick = async (isAutoSave = false) => {
-    if (!activeRequest) return;
+  // "Save and close" on a never-saved request: close its tab once the Save dialog saved it.
+  const closeAfterDialog = useRef<string | null>(null);
+
+  /** Resolves true only when the server has the changes. */
+  const handleSaveClick = async (isAutoSave = false): Promise<boolean> => {
+    if (!activeRequest) return false;
     const canSave = !activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || useAuthStore.getState().user?.isSuperAdmin;
     if (!canSave) {
       if (!isAutoSave) setIsViewerForkModalOpen(true);
-      return;
+      return false;
     }
 
     if (activeRequest.collectionId && activeRequest._id) {
@@ -703,6 +555,7 @@ export function UrlBar() {
           });
         };
 
+        await waitForUploads();
         // The server's update schema is `.strict()` and only accepts these
         // request fields — sending the whole tab object (tabId, isDirty,
         // isConflicted, collectionId, _id, a form-data row's File, ...) gets
@@ -722,12 +575,16 @@ export function UrlBar() {
         } catch (err: any) {
           const remoteReq = err?.response?.status === 409 && err.response.data?.code === 'STALE' ? err.response.data.current : null;
           if (!remoteReq) throw err;
-          if (isAutoSave) { markTabDirty(savingTabId); return; } // Silent abort for auto-save conflict
-          const who = savedByLabel(remoteReq, useAuthStore.getState().user?.id);
+          if (isAutoSave) { markTabDirty(savingTabId); return false; } // Silent abort for auto-save conflict
+          const me = useAuthStore.getState().user?.id;
+          // A find and replace is named as such, not as "you in another browser".
+          const replacedBy = savingTabId ? (useRefreshBanner.getState().byTab[savingTabId]?.request ?? useConflictBanner.getState().byTab[savingTabId]?.server) : null;
+          const bulk = replacedBy?.version === remoteReq.version ? replacedBy?._bulkReplace : null;
+          const who = !bulk ? savedByLabel(remoteReq, me) : bulk.byUserId === me ? 'your find and replace' : `${bulk.by || 'another user'} (find and replace)`;
           // Cancel: the tab stays marked and its banner offers the server version later.
           const keepConflict = () => {
             updateActiveRequest({ isConflicted: true, isDirty: true }); // revert isDirty so user can decide
-            if (savingTabId) useConflictBanner.getState().put(savingTabId, { by: who, server: remoteReq });
+            if (savingTabId) useConflictBanner.getState().put(savingTabId, { by: who, server: bulk ? { ...remoteReq, _bulkReplace: bulk } : remoteReq });
           };
 
           setConfirmConfig({
@@ -758,10 +615,11 @@ export function UrlBar() {
               keepConflict();
             }
           });
-          return;
+          return false;
         }
         confirmSaved(res.data);
         if (!isAutoSave) useToastStore.getState().addToast('success', 'Request saved');
+        return true;
       } catch (err) {
         if (!isAutoSave) reportSaveFailure(err, savingTabId);
         else markTabDirty(savingTabId);
@@ -769,7 +627,13 @@ export function UrlBar() {
     } else if (!isAutoSave) {
       setIsSaveModalOpen(true);
     }
+    return false;
   };
+
+  useSaveAndClose(activeRequest?.tabId, () => {
+    if (!activeRequest?._id || !activeRequest.collectionId) closeAfterDialog.current = activeRequest?.tabId ?? null;
+    return handleSaveClick();
+  });
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -831,6 +695,8 @@ export function UrlBar() {
       crumbs.push(...chain);
     }
   }
+  const canFavorite = !!activeRequest._id && !!activeRequest.collectionId && (activeRequest.tabType ?? 'request') === 'request';
+  const isFavorite = canFavorite && favIds.includes(activeRequest._id!);
   // Expands the tree down to the clicked segment and scrolls to it.
   const revealCrumb = (index: number) => {
     const target = crumbs[index];
@@ -849,7 +715,7 @@ export function UrlBar() {
             <ol className="flex items-center gap-1.5 min-w-0 text-sm text-text-muted">
               {crumbs.map((c, i) => (
                 <li key={c.id} className="flex items-center gap-1.5 min-w-0">
-                  <button type="button" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-primary">{c.name}</button>
+                  <button type="button" dir="auto" onClick={() => revealCrumb(i)} title={`Show ${c.name} in the tree`} className="truncate text-left max-w-[10rem] hover:text-text hover:underline rounded focus-visible:ring-1 focus-visible:ring-primary">{c.name}</button>
                   <span aria-hidden="true">/</span>
                 </li>
               ))}
@@ -874,7 +740,8 @@ export function UrlBar() {
         ) : (
           <span
             aria-current="page"
-            className="text-sm font-medium text-text cursor-pointer hover:text-text select-none max-w-xs truncate"
+            dir="auto"
+            className="text-sm font-medium text-text cursor-pointer hover:text-text select-none max-w-xs truncate text-left"
             onDoubleClick={handleTitleDoubleClick}
             title="Double-click to rename"
           >
@@ -883,7 +750,16 @@ export function UrlBar() {
           </span>
         )}
         {isUnsaved && !isRenamingTitle && (
-          <span className="text-xs text-text-muted">{activeRequest.collectionId ? 'Unsaved changes' : 'Unsaved'}</span>
+          <span className="text-xs text-text-muted shrink-0 max-sm:hidden">{activeRequest.collectionId ? 'Unsaved changes' : 'Unsaved'}</span>
+        )}
+        {canFavorite && (
+          <button type="button" data-testid="request-favorite-btn" aria-pressed={isFavorite}
+            title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+            onClick={() => toggleFavorite('request', favWsId, activeRequest._id!)}
+            className={`ml-auto shrink-0 inline-flex items-center gap-1 px-2 h-7 pointer-coarse:h-8 rounded text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${isFavorite ? 'text-text' : 'text-text-muted hover:text-text'}`}>
+            <Star size={14} aria-hidden="true" className={isFavorite ? 'fill-current text-warning' : ''} />
+            Favorite
+          </button>
         )}
       </div>
 
@@ -924,6 +800,8 @@ export function UrlBar() {
         <IconButton onClick={() => setIsCookieModalOpen(true)} title="Manage Cookies" aria-label="Manage Cookies" className="text-text-muted max-sm:hidden">
           <Cookie size={16} />
         </IconButton>
+
+        <FindReplaceButton />
 
         {/* Code Gen Button */}
         <IconButton data-testid="codegen-btn" onClick={() => setIsCodeGenOpen(true)} title="Code snippet" aria-label="Generate code" className="text-text-muted max-sm:hidden">
@@ -1020,14 +898,9 @@ export function UrlBar() {
 
         {/* Send Button */}
         <div className="flex gap-1">
-          {isLoading ? (
+          {sending ? (
             <button
-              onClick={() => {
-                if ((window as any).__abortController) {
-                  (window as any).__abortController.abort();
-                  (window as any).__abortController = null;
-                }
-              }}
+              onClick={() => sending.abort()}
               className="bg-danger text-white hover:opacity-90 flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-1"
             >
               <Activity size={16} className="opacity-0" />
@@ -1053,7 +926,10 @@ export function UrlBar() {
       </div>
 
       {isSaveModalOpen && (
-        <SaveRequestModal onClose={() => setIsSaveModalOpen(false)} />
+        <SaveRequestModal
+          onSaved={() => { if (closeAfterDialog.current) closeIfSaved(closeAfterDialog.current); }}
+          onClose={() => { closeAfterDialog.current = null; setIsSaveModalOpen(false); }}
+        />
       )}
       {missing && (
         <MissingVariablesModal

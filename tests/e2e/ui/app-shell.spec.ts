@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '../fixtures';
 import { registerUser, openNewWorkspace, treeNode, activeWorkspaceId } from '../helpers';
-import { mockServer } from '../scene';
+import { mockServer, scene } from '../scene';
 import fs from 'fs';
 import path from 'path';
 
@@ -477,6 +477,42 @@ test.describe('Tab close and context menu', () => {
     await expect(page.getByTestId('create-request-btn')).toBeVisible();
   });
 
+  // UI-SAVE-CLOSE: the dialog only offered to throw the changes away.
+  test('[UI-SAVE-CLOSE] a dirty tab can be saved and closed; Enter saves, a new request asks where first', async ({ page }) => {
+    const { colId, reqId } = await scene(page);
+    const urlBox = page.getByTestId('request-url-input');
+    await urlBox.fill('https://mock.test/changed');
+    const tab = tabs(page).filter({ hasText: 'Req' });
+    await tab.getByTestId('close-tab-btn').click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('"Req" has changes that are not saved.');
+    await expect(dialog.getByTestId('confirm-btn')).toHaveText('Close without saving');
+    await expect(dialog.getByTestId('confirm-save-btn')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(tab).toHaveCount(0);
+    expect((await (await page.request.get(`/api/requests/${reqId}`)).json()).url).toBe('https://mock.test/changed');
+
+    // Never saved: the Save dialog opens; cancelling it keeps the tab, saving closes it.
+    await page.getByTestId('new-tab-btn').click();
+    await urlBox.fill('https://mock.test/new');
+    const fresh = tabs(page).filter({ hasText: 'New Request' });
+    await fresh.getByTestId('close-tab-btn').click();
+    await dialog.getByTestId('confirm-save-btn').click();
+    await page.getByRole('dialog', { name: 'Save Request' }).getByRole('button', { name: 'Close' }).click();
+    await expect(fresh).toHaveCount(1);
+    await fresh.getByTestId('close-tab-btn').click();
+    await dialog.getByTestId('confirm-save-btn').click();
+    const save = page.getByRole('dialog', { name: 'Save Request' });
+    await save.getByTestId('save-req-name-input').fill('Saved on close');
+    await save.getByRole('button', { name: 'Col', exact: true }).click();
+    await save.getByTestId('save-req-submit-btn').click();
+    // The tab closes only after the save lands (it is still called "New Request" until then).
+    await expect(fresh).toHaveCount(0);
+    await expect(tabs(page).filter({ hasText: 'Saved on close' })).toHaveCount(0);
+    const rows = await (await page.request.get(`/api/collections/${colId}/requests`)).json();
+    expect(rows.map((r: any) => r.name)).toContain('Saved on close');
+  });
+
   test('the tab context menu closes others / to the right / to the left, confirming unsaved ones', async ({ page }) => {
     await openTabs(page, ['https://a.example.test', 'https://b.example.test', 'https://c.example.test', 'https://d.example.test']);
 
@@ -577,16 +613,78 @@ test.describe('Tab reorder and limit', () => {
     await openFromTree(page, ['First']);
     await newTabs(page, 14);
     await strip(page).evaluate((el) => { el.scrollLeft = 0; });
+    // Tabs fully in view before the drag: the drop must land past them.
+    const inView = await strip(page).evaluate((el) => { const r = el.getBoundingClientRect(); return [...el.querySelectorAll('[data-tab-id]')].filter((t) => t.getBoundingClientRect().right <= r.right).length; });
     const src = (await barTabs(page).first().boundingBox())!;
     const sb = (await strip(page).boundingBox())!;
     await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
     await page.mouse.down();
     await page.mouse.move(src.x + src.width / 2 + 30, src.y + src.height / 2, { steps: 5 });
     await page.mouse.move(sb.x + sb.width - 6, src.y + src.height / 2, { steps: 10 });
-    for (let i = 0; i < 10; i++) { await page.mouse.move(sb.x + sb.width - 6 - (i % 2), src.y + src.height / 2); await page.waitForTimeout(100); }
-    expect(await strip(page).evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    for (let i = 0; i < 3; i++) { await page.mouse.move(sb.x + sb.width - 6 - (i % 2), src.y + src.height / 2); await page.waitForTimeout(100); }
+    // Release while the strip is still scrolling: the element under the still pointer changes between drag updates,
+    // so Chromium answers with dragenter instead of dragover and the drop is only accepted if dragenter is too.
+    const sc = await strip(page).evaluate((el) => ({ left: el.scrollLeft, max: el.scrollWidth - el.clientWidth }));
+    expect(sc.left).toBeGreaterThan(0);
+    expect(sc.left).toBeLessThan(sc.max);
     await page.mouse.up();
-    await expect.poll(async () => (await names(page)).indexOf('First')).toBeGreaterThan(8);
+    await expect.poll(async () => (await names(page)).indexOf('First')).toBeGreaterThan(inView - 1);
+  });
+
+  test('T2b leaving the bar mid-drag stops the auto-scroll and hides the drop line', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await seedRequests(page, 'tabs_t2b', ['First']);
+    await openFromTree(page, ['First']);
+    await newTabs(page, 14);
+    await strip(page).evaluate((el) => { el.scrollLeft = 0; });
+    const src = (await barTabs(page).first().boundingBox())!;
+    const sb = (await strip(page).boundingBox())!;
+    const url = (await page.getByTestId('request-url-input').boundingBox())!;
+    await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(src.x + src.width / 2 + 30, src.y + src.height / 2, { steps: 5 });
+    await page.mouse.move(sb.x + sb.width - 6, src.y + src.height / 2, { steps: 10 });
+    await page.mouse.move(sb.x + sb.width - 7, src.y + src.height / 2);
+    await expect.poll(() => strip(page).evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    // Straight down onto the URL field, same x: out of the bar.
+    await page.mouse.move(sb.x + sb.width - 6, url.y + url.height / 2, { steps: 5 });
+    await expect(page.getByTestId('tabs-drop-line')).toHaveCount(0);
+    const left = await strip(page).evaluate((el) => el.scrollLeft);
+    await page.waitForTimeout(500);
+    expect(await strip(page).evaluate((el) => el.scrollLeft)).toBe(left);
+    await page.mouse.up();
+  });
+
+  test('T2c a tab closed while it is dragged ends the drag', async ({ page }) => {
+    await seedRequests(page, 'tabs_t2c', ['One', 'Two', 'Three']);
+    await openFromTree(page, ['One', 'Two', 'Three']);
+    const src = (await barTabs(page).first().boundingBox())!;
+    await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(src.x + src.width / 2 + 60, src.y + src.height / 2, { steps: 5 });
+    await expect(page.getByTestId('tabs-drop-line')).toHaveCount(1);
+    // Closed from elsewhere mid-drag (as when another client deletes its request); a script click stands in.
+    await barTabs(page).first().locator('xpath=..').getByTestId('close-tab-btn').evaluate((b: HTMLElement) => b.click());
+    await expect(barTabs(page)).toHaveCount(2);
+    await expect(page.getByTestId('tabs-drop-line')).toHaveCount(0);
+    await expect(barTabs(page).first().locator('xpath=..')).toHaveCSS('cursor', 'grab');
+    await page.mouse.up();
+  });
+
+  test('T2d on an overflowing strip, a drop on + goes to the end', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await seedRequests(page, 'tabs_t2d', ['First']);
+    await openFromTree(page, ['First']);
+    await newTabs(page, 14);
+    await strip(page).evaluate((el) => { el.scrollLeft = 0; });
+    const src = (await barTabs(page).first().boundingBox())!;
+    const plus = (await page.getByTestId('new-tab-btn').boundingBox())!;
+    await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(src.x + src.width / 2 + 30, src.y + src.height / 2, { steps: 5 });
+    await page.mouse.move(plus.x + plus.width / 2, plus.y + plus.height / 2, { steps: 3 });
+    await page.mouse.up();
+    await expect.poll(async () => (await names(page)).indexOf('First')).toBe(14);
   });
 
   test('T3 keyboard: tablist roles, roving focus, Enter, Delete', async ({ page }) => {
@@ -677,6 +775,18 @@ test.describe('Tab reorder and limit', () => {
     await expect(page.getByTestId('tabs-scroll-right')).toBeEnabled();
     await page.getByTestId('tabs-scroll-right').click();
     await expect.poll(() => strip(page).evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  });
+
+  // UI-TAB-REVEAL: the active tab ended up under the arrow button or fade at the edge.
+  test('[UI-TAB-REVEAL] a newly opened tab is fully visible, clear of the strip edge', async ({ page }) => {
+    await registerUser(page, 'reveal');
+    for (let i = 0; i < 9; i++) await page.getByTestId('new-tab-btn').click();
+    const active = strip(page).locator('[data-tab-id]', { has: page.locator('[aria-selected="true"]') });
+    await expect.poll(async () => {
+      const s = (await strip(page).boundingBox())!;
+      const t = (await active.boundingBox())!;
+      return t.x >= s.x - 0.5 && t.x + t.width <= s.x + s.width + 0.5;
+    }).toBe(true);
   });
 
   test('T7 tab list filters, selects and shows the count', async ({ page }) => {
@@ -838,9 +948,13 @@ test.describe('Tab reorder and limit', () => {
     await barTabs(page).first().click({ button: 'right' });
     await page.getByTestId('tab-menu-duplicate').click();
     await gate();
-    await treeNode(page, 'Already open').getByTestId('snapshot-toggle').click();
+    // A saved response opens inside the request's Saved responses tab, not as an editor tab: no limit dialog.
+    await treeNode(page, 'Already open').click();
+    await page.getByTestId('response-tab-saved').click();
     await page.getByTestId('snapshot-node').first().click();
-    await gate();
+    await expect(page.getByTestId('snapshot-banner')).toContainText('Snap one');
+    await expect(dialog(page)).toBeHidden();
+    await expect(barTabs(page)).toHaveCount(20);
     await page.getByTestId('tab-environments').click();
     await page.getByTestId('env-node-GateEnv').click();
     await gate();
@@ -1080,4 +1194,22 @@ test.describe('Theme follows the system and the editor', () => {
     await expect.poll(isDarkEditor).toBe(!startsDark);
   });
 });
+});
+
+// UI-HEBREW-NAMES: a truncated Hebrew name was cut at its beginning; every name element takes its direction from the name.
+test('UI-HEBREW-NAMES: tab, tab list, search and breadcrumb cut a Hebrew name at its end', async ({ page }) => {
+  const name = 'בקשה לבדיקת חשבון הלקוח עם שם ארוך מאוד שלא נכנס בלשונית';
+  const { colId } = await scene(page);
+  expect((await page.request.post(`/api/collections/${colId}/requests`, { data: { name, method: 'GET', url: 'https://mock.test/x' } })).ok()).toBeTruthy();
+  await page.getByTestId(`node-${name}`).click();
+  const expectCut = async (el: Locator) => {
+    await expect(el).toHaveAttribute('dir', 'auto');
+    await expect(el).toHaveCSS('text-align', 'left');
+    await expect(el).toHaveCSS('direction', 'rtl');
+  };
+  await expectCut(page.getByTestId('open-tabs-strip').getByText(name, { exact: true }));
+  await expect(page.getByTestId('request-breadcrumb').locator('xpath=..').locator('[aria-current="page"]')).toHaveCSS('text-align', 'left');
+  await page.keyboard.press('Control+k');
+  await page.getByPlaceholder('Search collections, folders, requests, or URLs…').fill('חשבון');
+  await expectCut(page.getByRole('option').locator('[dir="auto"]').first());
 });

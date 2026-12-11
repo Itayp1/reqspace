@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { toRequestPayload } from '../utils/requestPayload';
-import { persist, createJSONStorage } from 'zustand/middleware';
-import { onUserScopeChange, scopedKey, userScopedStorage } from './userScope';
+import { persist } from 'zustand/middleware';
+import { onUserScopeChange, scopedKey, deferredUserStorage } from './userScope';
 import { useAuthStore } from './authStore';
 import type { OversizedResponse } from '../transport/types';
 import { getMaxOpenTabs } from './settingsStore';
@@ -12,8 +12,15 @@ export interface KeyValueItem {
   description?: string;
   enabled: boolean;
   type?: 'text' | 'file';
-  file?: File;
+  /** File rows: see store/fileStore. `value` is the file name. */
+  fileId?: string;
+  sha256?: string;
+  size?: number;
+  contentType?: string;
 }
+
+/** The file that is the whole body. */
+export interface BinaryFile { filename: string; fileId?: string; sha256?: string; size?: number; contentType?: string }
 
 export interface RequestBody {
   mode: 'none' | 'raw' | 'form-data' | 'urlencoded' | 'binary' | 'graphql';
@@ -22,6 +29,7 @@ export interface RequestBody {
   formData?: KeyValueItem[];
   urlencoded?: KeyValueItem[];
   graphql?: { query: string; variables: string };
+  binary?: BinaryFile;
 }
 
 export interface RequestAuth {
@@ -80,6 +88,8 @@ export interface RequestSettings {
   schema?: { id: string; operation: string; generated?: { hash: string; at: string } };
   /** Validate the response against the WSDL after every send; unset = the global setting. */
   validateResponse?: boolean;
+  /** Values for the `:name` segments of the URL path; an empty one falls back to the variable of that name. */
+  pathVariables?: { key: string; value: string }[];
 }
 
 export interface ConnectionSettings {
@@ -131,6 +141,8 @@ export interface ResponseData {
   visualizerData?: { template: string; data?: any };
   fromHistory?: boolean;
   oversized?: OversizedResponse;
+  /** A big body, kept as bytes for the download (`body` is then empty). */
+  blob?: Blob;
 }
 
 /** TABS-LIMIT: what a full tab bar holds back until the limit dialog closes tabs (or is cancelled). */
@@ -155,7 +167,8 @@ interface RequestStore {
   // tab before it completed. `activeResponse` mirrors the active tab's entry
   // here for existing readers (ResponseViewer etc).
   responsesByTab: Record<string, ResponseData | null>;
-  isLoading: boolean;
+  /** Tabs with a Send in flight, each with what cancels it. */
+  sendingTabs: Record<string, AbortController>;
 
   /** Opens (or selects) a tab. Returns false when the tab limit held it back for the limit dialog. */
   setActiveRequest: (req: ActiveRequest | null, opts?: OpenTabOptions) => boolean;
@@ -169,7 +182,7 @@ interface RequestStore {
   updateTab: (tabId: string, updates: Partial<ActiveRequest>) => void;
   setActiveResponse: (res: ResponseData | null) => void;
   setResponseForTab: (tabId: string, res: ResponseData | null) => void;
-  setIsLoading: (loading: boolean) => void;
+  setSending: (tabId: string, controller: AbortController | null) => void;
   /** Marks the active tab clean. `pending`: a save is in flight, so the last-saved reference waits for confirmSaved. */
   markSaved: (pending?: boolean) => void;
   /** The server stored `saved`: it becomes the tab's last-saved reference; `updates` (updatedAt, ...) are applied. */
@@ -340,7 +353,7 @@ export const useRequestStore = create<RequestStore>()(
       activeRequest: null,
       activeResponse: null,
       responsesByTab: {},
-      isLoading: false,
+      sendingTabs: {},
 
       tabLimit: null,
 
@@ -534,7 +547,12 @@ export const useRequestStore = create<RequestStore>()(
         };
       }),
 
-      setIsLoading: (isLoading) => set({ isLoading }),
+      setSending: (tabId, controller) => set((state) => {
+        const sendingTabs = { ...state.sendingTabs };
+        if (controller) sendingTabs[tabId] = controller;
+        else delete sendingTabs[tabId];
+        return { sendingTabs };
+      }),
 
       markSaved: (pending) => set((state) => {
         if (!pending && state.activeTabId && state.activeRequest) savedMap[state.activeTabId] = fingerprint(state.activeRequest);
@@ -726,7 +744,7 @@ export const useRequestStore = create<RequestStore>()(
     }),
     {
       name: 'request-storage',
-      storage: createJSONStorage(() => userScopedStorage),
+      storage: deferredUserStorage,
       version: 1,
       // Wipes secrets already sitting in existing users' browsers from before
       // this fix, not just new writes going forward.

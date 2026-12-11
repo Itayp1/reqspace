@@ -1,16 +1,24 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { KeyValueItem } from '../../store/requestStore';
 import { Trash2 } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
-import { FilePicker } from '../common/FilePicker';
+import { FileCell, useCanEditFiles, savedFileCount } from './FileField';
+import { attachFile } from '../../store/fileStore';
+import type { RequestBody } from '../../store/requestStore';
 
 interface KeyValueEditorProps {
   items: KeyValueItem[];
   onChange: (items: KeyValueItem[]) => void;
   allowFiles?: boolean;
+  /** The whole body, so the per-request file limit counts every saved file. */
+  body?: RequestBody;
 }
 
-export function KeyValueEditor({ items = [], onChange, allowFiles = false }: KeyValueEditorProps) {
+export function KeyValueEditor({ items = [], onChange, allowFiles = false, body }: KeyValueEditorProps) {
+  const canEditFiles = useCanEditFiles();
+  // Hashing a picked file takes a moment: write it into the rows as they are by then.
+  const latest = useRef(items);
+  latest.current = items;
   const [isBulkEdit, setIsBulkEdit] = useState(false);
   const [bulkText, setBulkText] = useState('');
 
@@ -59,7 +67,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
   const displayItems = [...items];
   const lastItem = displayItems[displayItems.length - 1];
   
-  if (!isBulkEdit && (!lastItem || (lastItem.key !== '' || lastItem.value !== ''))) {
+  if (!isBulkEdit && (!lastItem || lastItem.key !== '' || lastItem.value !== '' || lastItem.type === 'file')) {
     displayItems.push({ key: '', value: '', description: '', enabled: false });
   }
 
@@ -74,8 +82,19 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
 
     // Filter out completely empty trailing rows from the saved state, 
     // but we pass the actual items up to keep them in sync.
-    const toSave = newItems.filter((item, i) => i !== newItems.length - 1 || item.key !== '' || item.value !== '');
+    const toSave = newItems.filter((item, i) => i !== newItems.length - 1 || item.key !== '' || item.value !== '' || item.type === 'file');
     onChange(toSave);
+  };
+
+  const noFile = { value: '', fileId: undefined, sha256: undefined, size: undefined, contentType: undefined };
+  const patchRow = (index: number, patch: Partial<KeyValueItem>) => {
+    const next = [...latest.current];
+    next[index] = { ...(next[index] ?? { key: '', value: '', enabled: true, type: 'file' }), ...patch };
+    onChange(next);
+  };
+  const pickFile = async (index: number, file: File) => {
+    const ref = await attachFile(file, savedFileCount(body ?? { mode: 'form-data', formData: items }, latest.current[index]));
+    patchRow(index, { ...ref, value: file.name, enabled: true });
   };
 
   const deleteItem = (index: number) => {
@@ -84,6 +103,8 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
   };
 
   const cell = 'border-r border-border';
+  // With files, Value gets most of a wide table, so a file's "Not saved" line stays on one line.
+  const columns = `grid-cols-[2.5rem_1fr_1fr_1fr_2.5rem] @max-[480px]:grid-cols-[2.5rem_1fr_1fr_2.5rem] ${allowFiles ? '@min-[800px]:grid-cols-[2.5rem_1fr_4fr_1fr_2.5rem]' : ''}`;
   const field = 'w-full p-2 bg-transparent text-text placeholder:text-text-muted focus-visible:bg-surface focus-visible:-outline-offset-2';
 
   return (
@@ -112,7 +133,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
         </div>
       ) : (
         <div className="flex flex-col min-h-0 max-h-full border border-border rounded-md overflow-hidden">
-          <div className="grid grid-cols-[2.5rem_1fr_1fr_1fr_2.5rem] @max-[480px]:grid-cols-[2.5rem_1fr_1fr_2.5rem] border-b border-border bg-surface text-text-muted text-xs font-medium shrink-0">
+          <div className={`grid ${columns} border-b border-border bg-surface text-text-muted text-xs font-medium shrink-0`}>
             <div className={`${cell} p-2`}></div>
             <div className={`${cell} p-2`}>Key</div>
             <div className={`${cell} p-2`}>Value</div>
@@ -126,7 +147,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
               const rowName = item.key || `row ${i + 1}`;
 
               return (
-                <div key={i} className={`grid grid-cols-[2.5rem_1fr_1fr_1fr_2.5rem] @max-[480px]:grid-cols-[2.5rem_1fr_1fr_2.5rem] border-b border-border last:border-b-0 group text-text ${!isLast && !item.enabled ? 'opacity-50' : ''}`}>
+                <div key={i} className={`grid ${columns} border-b border-border last:border-b-0 group text-text ${!isLast && !item.enabled ? 'opacity-50' : ''}`}>
                   <div className={`${cell} p-2 flex justify-center items-center`}>
                     {!isLast && (
                       <input
@@ -138,7 +159,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                       />
                     )}
                   </div>
-                  <div className={`${cell} relative flex group/key`}>
+                  <div className={`${cell} relative flex ${item.type === 'file' ? '@max-[480px]:col-span-2' : ''}`}>
                     <input
                       type="text"
                       data-testid={`kv-key-${i}`}
@@ -150,41 +171,32 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                       onChange={(e) => updateItem(i, 'key', e.target.value)}
                       className={`${field} font-sans text-sm`}
                     />
-                    {allowFiles && (
+                    {allowFiles && canEditFiles && (
                       <select
                         aria-label={`Type, row ${i + 1}`}
                         value={item.type || 'text'}
-                        onChange={(e) => updateItem(i, 'type', e.target.value)}
-                        className="absolute right-1 top-1.5 text-2xs bg-surface text-text-muted rounded opacity-0 group-hover/key:opacity-100 focus-visible:opacity-100"
+                        onChange={(e) => {
+                          const type = e.target.value as 'text' | 'file';
+                          if (type !== (item.type || 'text')) patchRow(i, { ...noFile, type, enabled: !isLast && item.enabled });
+                        }}
+                        className="self-center mr-1 shrink-0 text-2xs bg-surface text-text-muted border border-border rounded cursor-pointer pointer-coarse:min-h-8"
                       >
                         <option value="text">Text</option>
                         <option value="file">File</option>
                       </select>
                     )}
                   </div>
-                  <div className={`${cell} flex`}>
+                  <div className={`${cell} flex min-w-0 ${item.type === 'file' ? '@max-[480px]:col-start-2 @max-[480px]:col-span-3 @max-[480px]:row-start-2 @max-[480px]:border-t' : ''}`}>
                     {item.type === 'file' ? (
-                      <div className="w-full flex flex-col">
-                        <FilePicker
-                          id={`kv-file-${i}`}
-                          testId={`kv-file-${i}`}
-                          label={`File, row ${i + 1}`}
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) {
-                              const newItems = [...items];
-                              // The File object itself is not persisted; keep its name in `value`.
-                              newItems[i] = { ...newItems[i], file, value: file.name };
-                              onChange(newItems);
-                            }
-                          }}
-                        />
-                        {!item.file && item.value && (
-                          <span data-testid={`kv-file-missing-${i}`} className="px-1 pb-1 text-2xs text-warning" title="File contents are not saved with the request">
-                            {item.value} - not saved, re-select the file before sending
-                          </span>
-                        )}
-                      </div>
+                      <FileCell
+                        index={i}
+                        name={item.value}
+                        fileRef={item}
+                        canEdit={canEditFiles}
+                        onFile={(file) => pickFile(i, file)}
+                        onRemove={() => patchRow(i, noFile)}
+                        onDeleteRow={() => deleteItem(i)}
+                      />
                     ) : (
                       <VariableInput
                         data-testid={`kv-val-${i}`}
@@ -208,7 +220,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false }: Key
                       className={`${field} text-text-muted`}
                     />
                   </div>
-                  <div className="p-2 flex justify-center items-center">
+                  <div className={`p-2 flex justify-center items-center ${item.type === 'file' && item.value ? '@max-[480px]:hidden' : ''}`}>
                     {!isLast && (
                       <button
                         type="button"

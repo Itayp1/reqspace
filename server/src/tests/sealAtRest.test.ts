@@ -8,7 +8,7 @@ jest.mock('../db/sequelize', () => {
   return { ...actual, getSequelize: () => sq, initSequelize: () => sq };
 });
 
-import { initSqlModels, SqlSystemConfig } from '../db/sql-models';
+import { initSqlModels, SqlHistory, SqlSystemConfig } from '../db/sql-models';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { systemConfigCache } from '../utils/cache';
 import { sealSystemConfig, sealPendingSecrets, secretsStatus, resealAllSecrets, sealPendingSecretsAtBoot } from '../utils/sealAtRest';
@@ -228,6 +228,29 @@ describe('sealing secrets inside JSON columns', () => {
     expect(after.plaintext).toBe(0);
     expect(after.pending).toBe(0);
     expect(JSON.parse((await SqlEnvironment.findByPk(env.id)).variables)[1].value).toBe('tok-123');
+  });
+});
+
+describe('history request headers', () => {
+  const data = JSON.stringify({ method: 'GET', url: 'http://x', headers: { Authorization: 'Bearer tok-live', 'X-Api-Key': 'key-live', Accept: 'application/json' } });
+  const raw = async (id: string) => {
+    const [rows] = await sq.query('SELECT "requestData" AS v FROM history WHERE id = :id', { replacements: { id } });
+    return (rows as any[])[0].v as string;
+  };
+
+  it('are sealed at rest and read back in clear; rows from before are sealed by the boot pass', async () => {
+    process.env.CERT_ENCRYPTION_KEY = KEY_A;
+    const row = await SqlHistory.create({ userId: 'u1', workspaceId: 'w1', method: 'GET', url: 'http://x', requestData: data });
+    const stored = await raw(row.id);
+    expect(stored).not.toContain('tok-live');
+    expect(stored).not.toContain('key-live');
+    expect(stored).toContain('application/json');
+    expect((await SqlHistory.findByPk(row.id))!.toJSON().requestData).toBe(data);
+
+    await sq.query('UPDATE history SET "requestData" = :data WHERE id = :id', { replacements: { data, id: row.id } });
+    await sealPendingSecrets();
+    expect(await raw(row.id)).not.toContain('tok-live');
+    expect((await secretsStatus()).plaintext).toBe(0);
   });
 });
 

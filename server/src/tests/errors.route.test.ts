@@ -107,9 +107,9 @@ describe('POST /api/errors', () => {
 
 describe('rate limiter store', () => {
   const instances: any[] = require('ioredis').__instances;
-  const makeApp = () => {
+  const makeApp = (name = 'store-test') => {
     const a = express();
-    a.use(rateLimit({ windowMs: 60_000, max: 2, message: 'store-test' }), (_req, res) => { res.sendStatus(200); });
+    a.use(rateLimit({ name, windowMs: 60_000, max: 2, message: 'store-test' }), (_req, res) => { res.sendStatus(200); });
     return a;
   };
   let dbNo = 0; // a new URL per test = a new Redis config, so each test gets a fresh client
@@ -151,6 +151,16 @@ describe('rate limiter store', () => {
     expect(await hit(a)).toBe(429); // memory 3
     expect(warn.mock.calls.filter(c => String(c[0]).includes('Rate limit store'))).toHaveLength(1);
     warn.mockRestore();
+  });
+
+  it('two limiters with the same window and message count apart, by name', async () => {
+    process.env.REDIS_URL = `redis://redis:6379/${++dbNo}`;
+    const first = makeApp('first');
+    const second = makeApp('second');
+    await hit(first);
+    instances[instances.length - 1].fire('ready');
+    expect([await hit(first), await hit(first), await hit(first)]).toEqual([200, 200, 429]);
+    expect(await hit(second)).toBe(200);
   });
 
   it('goes back to memory when Redis is no longer configured', async () => {

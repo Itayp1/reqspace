@@ -38,6 +38,8 @@ export interface TransportResponse {
   responseTime: number;
   size: number;
   oversized?: OversizedResponse;
+  /** A big body (see bufferedBody): the bytes, for the download; `body` is then empty. */
+  blob?: Blob;
 }
 
 export interface Transport {
