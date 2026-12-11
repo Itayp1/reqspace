@@ -25,10 +25,14 @@ async function resolve(req: AuthRequest, res: Response) {
   const link = TOKEN_RE.test(req.params.token) ? await WorkspaceRepository.findInviteLinkByToken(req.params.token) : null;
   const ws = link ? await WorkspaceRepository.findById(link.workspaceId) : null;
   if (!link || !ws) { res.status(404).json({ message: 'Invite not found' }); return null; }
-  const problem = WorkspaceRepository.inviteLinkProblem(link);
-  if (problem) { res.status(410).json({ message: GONE[problem] }); return null; }
-  if (!(await WorkspaceRepository.inviterCanGrant(ws, link.createdBy))) { res.status(410).json({ message: GONE.inviterRemoved }); return null; }
-  return { link, ws, member: ws.members.find(m => String(m.userId) === String(req.user!._id)) };
+  // INVITE-MEMBER: a member has nothing to redeem, so a used, revoked or expired link does not matter to them.
+  const member = ws.members.find(m => String(m.userId) === String(req.user!._id));
+  if (!member) {
+    const problem = WorkspaceRepository.inviteLinkProblem(link);
+    if (problem) { res.status(410).json({ message: GONE[problem] }); return null; }
+    if (!(await WorkspaceRepository.inviterCanGrant(ws, link.createdBy))) { res.status(410).json({ message: GONE.inviterRemoved }); return null; }
+  }
+  return { link, ws, member };
 }
 
 router.get('/:token', limiter, async (req: AuthRequest, res: Response) => {
