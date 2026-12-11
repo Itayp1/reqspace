@@ -153,6 +153,16 @@ test.describe('URL, headers and body of a sent request', () => {
     await expect(page.getByTestId('kv-val-2')).toHaveValue('x=y');
   });
 
+  test('[QUERY-VAR] a {{var}} typed in the Params tab stays readable in the URL and is substituted on send', async ({ page }) => {
+    await scene(page, { url: `${base()}/q` }, [envVar('term', 'hello'), envVar('name', 'q')]);
+    await page.getByTestId('req-tab-params').click();
+    await page.getByTestId('kv-key-0').fill('{{name}}');
+    await page.getByTestId('kv-val-0').fill('a&b {{term}}');
+    await expect(page.getByTestId('request-url-input')).toHaveValue(`${base()}/q?{{name}}=a%26b%20{{term}}`);
+    await send(page);
+    expect(hitsOn('/q')[0].url).toBe('/q?q=a%26b%20hello');
+  });
+
   test('[D1.5] URL without scheme gets http://; javascript: gets a clear "unsupported protocol" error', async ({ page }) => {
     await newRequestPage(page);
     await setUrl(page, `localhost:${PORT}/noscheme`);

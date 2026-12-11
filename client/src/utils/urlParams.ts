@@ -22,6 +22,9 @@ export function parseUrlParams(url: string): KeyValueItem[] {
   }
 }
 
+/** encodeURIComponent that leaves {{variables}} as they are, so they are still substituted on send. */
+const encodeKeepingVars = (s: string) => s.split(/(\{\{[^{}]*\}\})/).map((part, i) => (i % 2 ? part : encodeURIComponent(part))).join('');
+
 /** The URL with its query string replaced by the enabled Params rows. */
 export function buildUrlWithParams(baseUrl: string, params: KeyValueItem[]): string {
   const hashIdx = baseUrl.indexOf('#');
@@ -32,7 +35,7 @@ export function buildUrlWithParams(baseUrl: string, params: KeyValueItem[]): str
     return baseUrl.split('?')[0] + hash;
   }
   const queryString = enabledParams
-    .map(p => `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value)}`)
+    .map(p => `${encodeKeepingVars(p.key)}=${encodeKeepingVars(p.value)}`)
     .join('&');
   return `${baseUrl.split('?')[0]}?${queryString}${hash}`;
 }
