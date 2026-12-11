@@ -36,6 +36,7 @@ const LOCK_TABLE = 'reqspace_migration_lock';
 const LOCK_ID = 2;
 export const SHARE_PURGE_LOCK_ID = 3;
 export const FILE_GC_LOCK_ID = 4;
+export const FOLDER_MOVE_LOCK_ID = 5;
 const LOCK_STALE_MS = 30 * 60 * 1000;
 
 /**

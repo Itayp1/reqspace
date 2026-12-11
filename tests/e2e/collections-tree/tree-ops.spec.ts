@@ -863,3 +863,20 @@ test.describe('Find and replace', () => {
     expect(outside.testScript || '').toBe('');
   });
 });
+
+// FOLDER-CYCLE: two opposite moves at once both passed the "not into itself" check, and both folders left the tree.
+test('[FOLDER-CYCLE] moving two folders into each other at the same moment keeps both reachable', async ({ page }) => {
+  await registerUser(page, 'foldercycle');
+  const api = page.request;
+  const ws = (await (await api.get('/api/workspaces')).json())[0]._id;
+  const col = (await (await api.post(`/api/workspaces/${ws}/collections`, { data: { name: 'Cycle' } })).json())._id;
+  const mk = async (name: string) => (await (await api.post(`/api/collections/${col}/folders`, { data: { name } })).json())._id;
+  for (let i = 0; i < 3; i++) {
+    const a = await mk(`a${i}`), b = await mk(`b${i}`);
+    const moves = await Promise.all([
+      api.put(`/api/folders/${a}`, { data: { parentFolderId: b } }),
+      api.put(`/api/folders/${b}`, { data: { parentFolderId: a } }),
+    ]);
+    expect(moves.map(r => r.status()).sort()).toEqual([200, 400]);
+  }
+});

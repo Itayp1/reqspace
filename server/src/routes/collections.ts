@@ -18,7 +18,7 @@ import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository, StaleVersionError } from '../repositories/RequestRepository';
 import { UserRepository } from '../repositories/UserRepository';
-import { logAudit } from '../repositories/AuditLogRepository';
+import { logAudit, withDbLock, FOLDER_MOVE_LOCK_ID } from '../repositories/AuditLogRepository';
 export type UserRole = 'viewer' | 'editor' | 'owner';
 import { emitToWorkspace } from '../socketUtils';
 import { workspaceIdCache } from '../utils/cache';
@@ -300,7 +300,17 @@ router.post('/collections/:collectionId/folders', validate(schemas.createFolderS
   return res.status(201).json(folder);
 });
 
+// FOLDER-CYCLE: moves run one at a time (across pods), so the "not into itself" check still holds when it writes.
 router.put('/folders/:id', validate(schemas.updateFolderSchema), checkPermission('folder', 'editor'), async (req: AuthRequest, res: Response) => {
+  if (req.body.parentFolderId === undefined && req.body.collectionId === undefined) return updateFolder(req, res);
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await withDbLock(FOLDER_MOVE_LOCK_ID, async () => { await updateFolder(req, res); return true; })) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  return res.status(409).json({ message: 'Another folder move is still running. Try again.' });
+});
+
+async function updateFolder(req: AuthRequest, res: Response) {
   const { name, description, parentFolderId, auth, preRequestScript, testScript, order, collectionId } = req.body;
   const patch: any = {};
   for (const [k, v] of Object.entries({ name, description, parentFolderId, auth, preRequestScript, testScript, order })) { if (v !== undefined) patch[k] = v; }
@@ -357,7 +367,7 @@ router.put('/folders/:id', validate(schemas.updateFolderSchema), checkPermission
   }
   syncForksAsync(folder.collectionId);
   return res.json(folder);
-});
+}
 
 router.delete('/folders/:id', checkPermission('folder', 'editor'), async (req: AuthRequest, res: Response) => {
   const folder = await FolderRepository.findById(req.params.id);
