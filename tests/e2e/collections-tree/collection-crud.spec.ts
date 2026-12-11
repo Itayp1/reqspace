@@ -750,6 +750,7 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
       name: 'List items', method: 'POST', url: '{{baseUrl}}/items', description: 'Lists the items.',
       headers: [{ key: 'Authorization', value: 'Bearer HDRSECRET42', enabled: true }, { key: 'X-Tenant', value: '{{tenant}}', enabled: true }],
       body: { mode: 'raw', raw: '{"q":"</script><b>x</b>"}', rawLanguage: 'json' },
+      auth: { type: 'bearer', bearer: { token: 'BEARERLIT77' } },
     } })).json();
     expect((await api.post(`/api/requests/${idOf(req)}/snapshots`, { data: {
       name: 'Happy path', request: { method: 'POST', url: '{{baseUrl}}/items' },
@@ -758,6 +759,7 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     const env = await (await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Staging', variables: [
       { key: 'baseUrl', currentValue: 'https://docs-try.test', type: 'default', enabled: true },
       { key: 'tenant', currentValue: 'ENVSECRET999', type: 'secret', enabled: true },
+      { key: 'unusedVar', currentValue: 'nobody-uses-me', type: 'default', enabled: true },
     ] } })).json();
     await page.reload();
     await openNodeMenu(page, 'DocsHtml');
@@ -771,6 +773,8 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     expect(html).not.toContain('HDRSECRET42');
     expect(html).not.toContain('ENVSECRET999');
     expect(html).not.toContain('</script><b>');
+    expect(html).not.toContain('BEARERLIT77');
+    expect(html, 'variables no request uses stay out').not.toContain('unusedVar');
 
     // Opened from disk, with no reqspace server behind it.
     await page.route('https://docs-try.test/**', route => route.fulfill({ status: 201, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: '{"created":true}' }));
@@ -785,7 +789,13 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     await expect(page.getByTestId('var-baseUrl')).toHaveValue('https://docs-try.test');
     await expect(page.getByTestId('var-tenant')).toHaveValue('');
     await page.getByTestId('var-tenant').fill('acme');
+    // The removed bearer token comes back as a {{token}} the reader fills in.
+    await expect(panel.getByTestId('try-headers')).toHaveValue(/Authorization: Bearer \{\{token\}\}/);
+    await page.getByTestId('var-token').fill('reader-token');
+    const sent = page.waitForRequest('https://docs-try.test/**');
     await panel.getByTestId('try-send').click();
+    expect((await sent).headers()['authorization']).toBe('Bearer reader-token');
+    await expect(panel.getByTestId('try-result')).toContainText('Live response');
     await expect(panel.getByTestId('try-result')).toContainText('201');
     await expect(panel.getByTestId('try-result')).toContainText('"created": true');
 
@@ -804,6 +814,7 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Create order', method: 'POST', url: 'https://o.test/orders', folderId: idOf(folder) } });
     await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Refund order', method: 'POST', url: 'https://o.test/refunds', folderId: idOf(sub) } });
     await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Outside', method: 'GET', url: 'https://o.test/outside' } });
+    const localEnv = await (await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Laptop', variables: [{ key: 'baseUrl', currentValue: 'http://localhost:8080', type: 'default', enabled: true }] } })).json();
     await page.reload();
     await treeNode(page, 'DocsFol').click();
     await openNodeMenu(page, 'Orders');
@@ -813,6 +824,11 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     await expect(modal.getByTestId('doc-request-Refund order')).toBeVisible();
     await expect(modal.getByTestId('doc-request-Outside')).toHaveCount(0);
     await expect(modal.getByTestId('docs-share-link-btn')).toHaveCount(0);
+    // An environment that points at localhost would not work on the reader's computer: say so.
+    await expect(modal.getByTestId('docs-local-warning')).toHaveCount(0);
+    await modal.getByTestId('docs-env-select').selectOption(idOf(localEnv));
+    await expect(modal.getByTestId('docs-local-warning')).toContainText('localhost');
+    await modal.getByTestId('docs-env-select').selectOption('');
     const [download] = await Promise.all([page.waitForEvent('download'), modal.getByTestId('docs-download-html-btn').click()]);
     expect(download.suggestedFilename()).toBe('DocsFol_Orders-api-docs.html');
     const file = test.info().outputPath('folder-docs.html');

@@ -165,7 +165,7 @@
     });
     function show(ex) { view.replaceChildren.apply(view, [ex.description ? h('p', { class: 'desc', text: ex.description }) : null].concat(responseView(ex.response)).filter(Boolean)); }
     show(r.examples[0]);
-    box.append(h('h4', { text: 'Example responses' }), tabs, view);
+    box.append(h('h4', { text: 'Example responses (saved earlier)' }), tabs, view);
     return box;
   }
 
@@ -190,7 +190,7 @@
       fetch(b.url, init).then(function (res) {
         return res.text().then(function (body) {
           var hs = {}; res.headers.forEach(function (v, k) { hs[k] = v; });
-          result.replaceChildren.apply(result, responseView({ status: res.status, statusText: res.statusText, headers: hs, body: body, responseTime: Math.round(performance.now() - t0) }));
+          result.replaceChildren.apply(result, [h('h4', { text: 'Live response (just now)' })].concat(responseView({ status: res.status, statusText: res.statusText, headers: hs, body: body, responseTime: Math.round(performance.now() - t0) })));
         });
       }).catch(function (e) {
         result.replaceChildren(h('div', { class: 'alert', role: 'alert', 'data-testid': 'try-blocked' },
@@ -246,11 +246,25 @@
     h('div', { class: 'meta', text: 'API documentation · exported ' + new Date(data.exportedAt).toLocaleString() + (data.environmentName ? ' · environment: ' + data.environmentName : '') }),
     data.collection.description ? h('p', { class: 'desc', text: data.collection.description }) : null));
 
-  if (data.variables && data.variables.length) {
+  // Placeholders the Try it forms need but the export did not list (a removed bearer token becomes {{token}}).
+  var listed = {};
+  (data.variables || []).forEach(function (v) { listed[v.key] = true; });
+  data.variables = (data.variables || []).slice();
+  data.requests.forEach(function (r) {
+    var d = draft(r), re = /\{\{\s*([^{}$()]+?)\s*\}\}/g, m;
+    while ((m = re.exec(d.url + '\n' + d.headers + '\n' + d.body))) {
+      if (listed[m[1]]) continue;
+      listed[m[1]] = true;
+      data.variables.push({ key: m[1], value: '', secret: /token|key|secret|pass|auth/i.test(m[1]) });
+      if (!(m[1] in vars)) vars[m[1]] = '';
+    }
+  });
+
+  if (data.variables.length) {
     var rows = data.variables.map(function (v) {
       var input = h('input', { value: vars[v.key] || '', 'aria-label': v.key, type: v.secret ? 'password' : 'text', autocomplete: 'off', 'data-testid': 'var-' + v.key,
         oninput: function () { vars[v.key] = input.value; saveVars(); } });
-      return h('tr', null, h('td', { class: 'k', text: v.key }), h('td', null, input), h('td', null, v.secret ? h('span', { class: 'secret', text: 'secret: fill in yourself' }) : null));
+      return h('tr', null, h('td', { class: 'k', text: v.key }), h('td', null, input), h('td', null, v.secret ? h('span', { class: 'secret', text: 'secret: fill in yourself' }) : !vars[v.key] ? h('span', { class: 'secret', text: 'fill in' }) : null));
     });
     main.append(h('details', { class: 'panel vars', open: true }, h('summary', null, h('span', { class: 'name', text: 'Variables' }),
       h('span', { class: 'url', text: 'Used by Try it in place of {{name}}. Kept in this browser only.' })),

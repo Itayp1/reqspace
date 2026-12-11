@@ -46,6 +46,8 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
   const activeEnvironmentId = useEnvironmentStore(s => s.activeEnvironmentId);
   const [envId, setEnvId] = useState(activeEnvironmentId || '');
   const [downloading, setDownloading] = useState(false);
+  const chosenEnv = environments.find(e => e._id === envId);
+  const localEnv = chosenEnv && chosenEnv.variables?.some((v: any) => /(^|\/\/)(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(String(v.currentValue || v.initialValue || v.value || ''))) ? chosenEnv.name : null;
   const download = async () => {
     setDownloading(true);
     try {
@@ -212,7 +214,14 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             <option value="">No environment</option>
             {environments.map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
           </select>
-          <span className="text-text-muted hidden sm:inline" title="Secret values and secret-looking headers, auth and body values are always left out">Secrets are left out.</span>
+          <span className="text-text-muted basis-full sm:basis-auto order-last sm:order-none" data-testid="docs-download-note">
+            The file leaves out secret variables, auth, credential headers, card numbers and secret-looking values in URLs and bodies (this preview still shows them).
+          </span>
+          {localEnv && (
+            <span role="note" data-testid="docs-local-warning" className="text-warning basis-full order-last">
+              “{localEnv}” points to this computer (localhost), so Try it will not reach it from the reader’s computer. Pick an environment with a public address.
+            </span>
+          )}
           <div className="flex items-center gap-2 ml-auto">
             {onShare && (
               <button type="button" data-testid="docs-share-link-btn" onClick={onShare} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-border text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
