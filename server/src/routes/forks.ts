@@ -41,7 +41,7 @@ import { maskSecretVariables } from './environments';
 import { SqlCollectionFork, SqlForkItemHash, SqlEnvironment, SqlCollection } from '../db/sql-models';
 import { SnapshotRepository } from '../repositories/SnapshotRepository';
 import { emitToWorkspace, emitToUser } from '../socketUtils';
-import type { DetachedFork } from '../repositories/CascadeRepository';
+import { CascadeRepository, type DetachedFork } from '../repositories/CascadeRepository';
 import { logAudit } from '../repositories/AuditLogRepository';
 import { createHash } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
@@ -626,17 +626,11 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
           if (forkedFolder) {
             const currentHash = hashFolder(forkedFolder);
             if (currentHash === hashEntry.baseHash) {
-              // Unmodified → delete from fork, mirroring the cascade the real
-              // DELETE /folders/:id route performs (direct child folders +
-              // requests), so sync doesn't leave orphaned children behind.
-              const childFolderIds = forkedFolders.filter(f => f.parentFolderId === forkedFolder._id).map(f => f._id);
-              const childRequestIds = forkedRequests.filter(r => r.folderId === forkedFolder._id).map(r => r._id);
-              await FolderRepository.deleteByParent(forkedFolder._id);
-              await RequestRepository.deleteByFolder(forkedFolder._id);
-              await FolderRepository.delete(forkedFolder._id);
-              await SqlForkItemHash.destroy({
-                where: { itemId: { [Op.in]: [forkedFolder._id, ...childFolderIds, ...childRequestIds] } },
-              });
+              // Unmodified → delete the whole subtree, as DELETE /folders/:id does (FORK-ORPHAN: one level
+              // was not enough).
+              const removed = await CascadeRepository.deleteFolderTree(forkedFolder._id);
+              const requestIds = forkedRequests.filter(r => r.folderId && removed.includes(r.folderId)).map(r => r._id);
+              await SqlForkItemHash.destroy({ where: { itemId: { [Op.in]: [...removed, ...requestIds] } } });
             }
             // Modified → keep
           }

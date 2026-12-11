@@ -152,6 +152,24 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     expect(forkedRequests).toHaveLength(0); // cascaded, not left orphaned
   });
 
+  // FORK-ORPHAN: the sync removed one level only, so deeper items stayed in the database with no parent.
+  it('leaves no orphan below a folder deleted upstream, even under a subfolder the fork owner added', async () => {
+    const { col, folderA, folderA1, reqInA1 } = await makeSourceCollection();
+    const forkedColId = await doFork(col._id);
+    const forkedA1 = (await FolderRepository.findByCollection(forkedColId)).find(f => f.name === 'Folder A.1')!;
+    const mine = await FolderRepository.create({ collectionId: forkedColId, parentFolderId: forkedA1._id, name: 'Mine' });
+    await RequestRepository.create({ collectionId: forkedColId, folderId: mine._id, name: 'My req', method: 'GET', url: 'http://x/m', createdBy: user.id });
+
+    await RequestRepository.delete(reqInA1._id);
+    await FolderRepository.delete(folderA1._id);
+    await FolderRepository.delete(folderA._id);
+    await syncForksOfCollection(col._id);
+
+    const folderIds = new Set((await FolderRepository.findByCollection(forkedColId)).map(f => f._id));
+    const orphans = (await RequestRepository.findByCollection(forkedColId)).filter(r => r.folderId && !folderIds.has(r.folderId));
+    expect(orphans.map(r => r.name)).toEqual([]);
+  });
+
   it('does not duplicate a new item when two syncs of the same collection race', async () => {
     const { col } = await makeSourceCollection();
     const forkedColId = await doFork(col._id);
