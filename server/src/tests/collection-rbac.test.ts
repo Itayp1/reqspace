@@ -258,7 +258,8 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       const big = (mb: number) => ({ info: { name: `big ${mb}` }, item: [{ name: 'r', request: { method: 'GET', url: 'http://x.test', description: 'x'.repeat(mb * 1024 * 1024) } }] });
       expect((await importFile(big(6))).status).toBe(200);
       expect((await importFile(big(51))).status).toBe(413);
-      const anonymous = await request(server).post('/api/collections/import').send({ workspaceId: workspace.id, collection: big(1) });
+      // A small body: the 401 comes without reading it, and a large one still being written gets ECONNRESET.
+      const anonymous = await request(server).post('/api/collections/import').send({ workspaceId: workspace.id, collection: big(0) });
       expect(anonymous.status).toBe(401);
       expect((await importFile({ info: { name: 'nul\u0000' }, item: [] })).status).toBe(400);
     });
