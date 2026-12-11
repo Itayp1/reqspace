@@ -30,3 +30,6 @@ export function serverFields(r: any) {
     version: r.version, updatedBy: r.updatedBy ?? null, updatedBySession: r.updatedBySession ?? null, isConflicted: false, isDirty: false,
   };
 }
+
+/** SAVE-ECHO: tabs with a save on the way, and how many. Their own echoes are older than what the tab shows. */
+export const savesInFlight = new Map<string, number>();

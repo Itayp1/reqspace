@@ -8,7 +8,7 @@ import { useToastStore } from '../../store/toastStore';
 import { useSnapshotStore } from '../../store/snapshotStore';
 import api from '../../api/axios';
 import { isOwnVersion } from '../../utils/clientSession';
-import { useConflictBanner, savedByLabel } from '../../store/conflictStore';
+import { useConflictBanner, savedByLabel, savesInFlight } from '../../store/conflictStore';
 import { useCollectionSchemas } from '../collection/SoapOperationPicker';
 import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
 
@@ -239,7 +239,8 @@ export function SocketSync() {
          // CONFLICT-SESSION: a version this same client session wrote (another window or tab of it) is never a conflict.
          const me = useAuthStore.getState().user?.id;
          const own = isOwnVersion(updatedRequest, me);
-         if (isNewer(updatedRequest, tab)) {
+         // SAVE-ECHO: the echo of an earlier save can arrive while a later one is on the way.
+         if (isNewer(updatedRequest, tab) && !(own && savesInFlight.has(tabId))) {
            if (!tab.isDirty) {
               // No local edits: take the remote version silently (no conflict, no dialog).
               requestStore.takeServerVersion(tabId, freshFields(updatedRequest));

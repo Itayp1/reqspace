@@ -8,7 +8,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
-import { useConflictBanner, savedByLabel, serverFields } from '../../store/conflictStore';
+import { useConflictBanner, savedByLabel, serverFields, savesInFlight } from '../../store/conflictStore';
 import { confirmDiscardEdits } from '../../utils/dialog';
 import { useCollectionStore, useLoadedTree, type Folder } from '../../store/collectionStore';
 import { useFindReplace, useCanBulkEdit } from '../collection/FindReplaceDialog';
@@ -537,6 +537,8 @@ export function UrlBar() {
 
     if (activeRequest.collectionId && activeRequest._id) {
       const savingTabId = activeRequest.tabId;
+      const inFlight = savingTabId ?? '';
+      savesInFlight.set(inFlight, (savesInFlight.get(inFlight) ?? 0) + 1);
       try {
         // 1. Instant local DB save
         import('../../db').then(({ db }) => {
@@ -623,6 +625,10 @@ export function UrlBar() {
       } catch (err) {
         if (!isAutoSave) reportSaveFailure(err, savingTabId);
         else markTabDirty(savingTabId);
+      } finally {
+        const left = (savesInFlight.get(inFlight) ?? 1) - 1;
+        if (left) savesInFlight.set(inFlight, left);
+        else savesInFlight.delete(inFlight);
       }
     } else if (!isAutoSave) {
       setIsSaveModalOpen(true);

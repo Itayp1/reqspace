@@ -882,6 +882,43 @@ test('[D8.3] user B with a clean open tab gets user A saved change silently (no 
   await ctxB.close();
 });
 
+// SAVE-ECHO: on a slow network the echo of an earlier save arrived after the next one and put the older text back.
+test('[SAVE-ECHO] a late echo of my earlier save does not put the older text back', async ({ page }) => {
+  let hold = false;
+  const echoes: Array<() => void> = [];
+  const responses: Array<() => void> = [];
+  await page.routeWebSocket(/\/ws\//, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((m) => {
+      if (hold && String(m).includes('request:updated')) echoes.push(() => ws.send(m));
+      else ws.send(m);
+    });
+  });
+  const { id } = await openTeamRequest(page, 'saveecho');
+  await page.route(`**/api/requests/${id}`, async (route) => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const response = await route.fetch();
+    responses.push(() => void route.fulfill({ response }));
+  });
+  hold = true;
+  const url = page.getByTestId('request-url-input');
+  await url.fill('https://mock.test/first');
+  await page.keyboard.press('Control+s');
+  await expect.poll(() => echoes.length).toBe(1);
+  await url.fill('https://mock.test/second');
+  await page.keyboard.press('Control+s');
+  await expect.poll(() => responses.length).toBe(2);
+
+  echoes[0](); // the first save's echo, late
+  await page.waitForTimeout(500);
+  await expect(url).toHaveValue('https://mock.test/second', { timeout: 100 });
+
+  responses.forEach((release) => release());
+  echoes.slice(1).forEach((release) => release());
+  await expect(url).toHaveValue('https://mock.test/second');
+  await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+});
+
 // SAVE-FALSE-CONFLICT-2: after a clean tab silently took another window's save, Ctrl+Z brought back the
 // tab's own older text, and the next Ctrl+S overwrote the other window's change with no conflict prompt.
 test('undo cannot step back past a version taken from another window', async ({ page, browser }) => {

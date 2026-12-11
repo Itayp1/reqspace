@@ -30,6 +30,11 @@ import { useWsdlRefresh } from './WsdlRefreshDialog';
 import { useFindReplace, useCanBulkEdit } from './FindReplaceDialog';
 import { operationLabel, severalServices } from '../../validation';
 import { exportCollection } from '../../utils/exportFiles';
+import { savesInFlight } from '../../store/conflictStore';
+
+// SAVE-ECHO: a load that started before a save must not put the older text back once the tab looks clean again.
+const outdated = (loaded: { version?: number }, tab: { tabId?: string; version?: number }) =>
+  savesInFlight.has(tab.tabId ?? '') || (loaded.version ?? 0) < (tab.version ?? 0);
 
 // The hover "+" on folder rows is hidden on touch, so there the ⋮ menu offers "New Request".
 const isTouch = () => !!window.matchMedia?.('(pointer: coarse)').matches;
@@ -270,7 +275,7 @@ export const openTreeRequest = async (request: ApiRequest, navigate: (to: string
       try {
         const res = await api.get(`/requests/${request._id}`);
         const current = useRequestStore.getState().activeRequest;
-        if (current?._id === request._id && !current.isDirty) setActiveRequest({ ...res.data, tabId: openTab.tabId });
+        if (current?._id === request._id && !current.isDirty && !outdated(res.data, current)) setActiveRequest({ ...res.data, tabId: openTab.tabId });
       } catch {
         // keep what the tab already shows
       }
@@ -305,7 +310,7 @@ export const openTreeRequest = async (request: ApiRequest, navigate: (to: string
       // Only apply if they haven't switched away, and haven't started editing
       // the stub in the meantime.
       const current = useRequestStore.getState().activeRequest;
-      if (current?._id === request._id && !current.isDirty) {
+      if (current?._id === request._id && !current.isDirty && !outdated(res.data, current)) {
         setActiveRequest(res.data);
       }
     } catch (err) {
