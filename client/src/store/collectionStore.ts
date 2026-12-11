@@ -248,12 +248,17 @@ async function syncOpenTabsLocation() {
 // A request renamed or deleted in the tree must be reflected in its open tab:
 // the tab title follows the new name (unsaved edits are untouched) and a tab of
 // a deleted request is closed so it cannot be "saved" back as a 404.
-async function syncOpenTabsRequest(id: string, change: { name: string } | 'deleted') {
+async function syncOpenTabsRequest(id: string, change: { name: string } | 'deleted' | 'deleted-remotely') {
   const { useRequestStore } = await import('./requestStore');
   const state = useRequestStore.getState();
   const isTarget = (t: { _id?: string; tabType?: string }) => t._id === id && t.tabType !== 'environment';
-  if (change === 'deleted') {
-    for (const t of state.tabs.filter(isTarget)) if (t.tabId) state.closeTab(t.tabId);
+  if (change === 'deleted' || change === 'deleted-remotely') {
+    for (const t of state.tabs.filter(isTarget)) {
+      // DELETE-DRAFT: someone else's delete never throws unsaved edits away; Save then offers "Save as new".
+      if (change === 'deleted-remotely' && t.isDirty) {
+        useToastStore.getState().addToast('info', `"${t.name}" was deleted. Your unsaved changes are still in its tab; Save keeps them as a new request.`);
+      } else if (t.tabId) state.closeTab(t.tabId);
+    }
     return;
   }
   const rename = <T extends { _id?: string; tabType?: string; name: string }>(t: T): T =>
@@ -351,7 +356,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     });
   },
   applyRequestDeleted: (id) => {
-    void syncOpenTabsRequest(id, 'deleted');
+    void syncOpenTabsRequest(id, 'deleted-remotely');
     set((state) => {
     const nextR = { ...state.requestsByFolder };
     for (const key of Object.keys(nextR)) {

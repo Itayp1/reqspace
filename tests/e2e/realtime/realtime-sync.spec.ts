@@ -919,6 +919,24 @@ test('[SAVE-ECHO] a late echo of my earlier save does not put the older text bac
   await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
 });
 
+// DELETE-DRAFT: a teammate deleting a request closed my tab and threw my unsaved edits away without a word.
+test.describe('save after delete', () => {
+  test.use({ allowFpErrors: [/status code 404/] }); // the Save after the delete is answered 404 on purpose
+
+test('[DELETE-DRAFT] a request deleted by a teammate keeps my unsaved tab and offers to save it as new', async ({ page }) => {
+  const { id, bob } = await openTeamRequest(page, 'deldraft');
+  const url = page.getByTestId('request-url-input');
+  await url.fill('https://mock.test/my-draft');
+  expect((await bob.delete(`/api/requests/${id}`)).ok()).toBeTruthy();
+  await expect(page.getByTestId('node-Req26')).toHaveCount(0, { timeout: 15000 });
+  await expect(page.getByText('"Req26" was deleted')).toBeVisible();
+  await expect(url).toHaveValue('https://mock.test/my-draft');
+
+  await page.getByTestId('request-save-btn').click();
+  await expect(page.locator('#confirm-modal-description')).toContainText('Save your version as a new request?');
+});
+});
+
 // SAVE-FALSE-CONFLICT-2: after a clean tab silently took another window's save, Ctrl+Z brought back the
 // tab's own older text, and the next Ctrl+S overwrote the other window's change with no conflict prompt.
 test('undo cannot step back past a version taken from another window', async ({ page, browser }) => {
