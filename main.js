@@ -468,6 +468,8 @@ async function withClientCertificates(payload) {
   // Never taken from the page: it could name any key and file it likes.
   return { ...payload, clientCertificates: await loadCertificates(`${origin} ${token[0] ? token[0].value : ''}`) };
 }
+// Settings > About and What's new: the desktop app's own version, and whether it shows a remote server's client.
+ipcMain.handle('reqspace:desktop-info', () => ({ version: app.getVersion(), remote: (readConfig() || {}).mode === 'remote' }));
 ipcMain.on('reqspace:certificates-changed', () => loadCertificates.forget());
 ipcMain.handle('reqspace:send-request', async (_e, payload, requestId) => {
   const controller = new AbortController();

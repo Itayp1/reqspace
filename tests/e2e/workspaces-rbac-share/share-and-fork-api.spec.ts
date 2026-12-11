@@ -59,6 +59,38 @@ test.describe('Share links and forks (API + share page)', () => {
     for (const s of ['SUPERSECRET', 'BEARERSECRET', 'HDRSECRET']) expect(text, s).not.toContain(s);
   });
 
+  test('[DOCS-HTML] the documentation export is for workspace members only and leaves secrets out', async () => {
+    const u = await newUser('docsx');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'DocsX', [{
+      name: 'S', url: 'http://x.test/a?access_token=QSECRET', auth: { type: 'bearer', bearer: { token: 'BEARERSECRET' } },
+      body: { mode: 'raw', rawLanguage: 'json', raw: '{"sku":"PEN-1","card":{"number":"4111 1111 1111 1111","cvv":"CVV987"},"ref":"4111111111111112"}' },
+    }]);
+    const res = await u.ctx.get(`/api/share/collection/${colId}/docs-export`);
+    expect(res.status()).toBe(200);
+    const text = await res.text();
+    // Card numbers (Luhn-valid digits) and card codes are secrets too; other long numbers stay.
+    for (const s of ['QSECRET', 'BEARERSECRET', '4111 1111 1111 1111', 'CVV987']) expect(text, s).not.toContain(s);
+    expect(text).toContain('PEN-1');
+    expect(text).toContain('4111111111111112');
+    const doc = await res.json();
+    expect(doc.requests[0].name).toBe('S');
+    // A removed value becomes a {{name}} the reader fills in (a share link keeps it empty).
+    expect(doc.requests[0].url).toBe('http://x.test/a?access_token={{access_token}}');
+    expect(doc.requests[0].body.raw).toContain('"number": "{{number}}"');
+    expect(doc.variables.map((v: any) => v.key)).toEqual(expect.arrayContaining(['access_token', 'number', 'cvv']));
+    expect(doc.variables.find((v: any) => v.key === 'access_token').secret).toBe(true);
+    const stranger = await newUser('docsy');
+    expect((await stranger.ctx.get(`/api/share/collection/${colId}/docs-export`)).status()).toBe(404);
+    expect((await (await newCtx()).get(`/api/share/collection/${colId}/docs-export`)).status()).toBe(401);
+    // A folder id from elsewhere is not found; a real one limits the export to that folder.
+    expect((await u.ctx.get(`/api/share/collection/${colId}/docs-export?folderId=nope`)).status()).toBe(404);
+    const fol = await (await u.ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'F' } })).json();
+    await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'InF', method: 'GET', url: 'http://x.test/f', folderId: idOf(fol) } });
+    const onlyF = await (await u.ctx.get(`/api/share/collection/${colId}/docs-export?folderId=${idOf(fol)}`)).json();
+    expect(onlyF.requests.map((r: any) => r.name)).toEqual(['InF']);
+    expect(onlyF.requests[0].folder).toBeNull();
+  });
+
   test('[M1.3] anonymous holder of a share link cannot write', async () => {
     const u = await newUser('m13');
     const { colId, reqs } = await mkCollection(u.ctx, u.wsId, 'Shared', [{ name: 'S', url: 'http://x.test' }]);
@@ -1114,4 +1146,38 @@ test('[SHARE-mobile-link] on a phone the generated link wraps, so its start is n
   expect(fit).toEqual({ across: true, down: true, top: 0 });
   expect(await box.inputValue()).toContain('/share/');
 });
+});
+
+test('[FILE-VARS] a share link lists a file variable as Not shared: its name and size, never its content or sha256; a file field never carries its file name', async () => {
+  const u = await makeUser('shfv');
+  const ws = (await (await u.ctx.get('/api/workspaces')).json()).find((w: any) => w.isPersonal);
+  const wsId = ws.id ?? ws._id;
+  const data = Buffer.from('SECRET-FILE-CONTENT');
+  const sha256 = (await import('crypto')).createHash('sha256').update(data).digest('hex');
+  expect((await u.ctx.put(`/api/workspaces/${wsId}/files/${sha256}`, { data, headers: { 'Content-Type': 'application/octet-stream', 'X-File-Type': 'text/plain' } })).ok()).toBeTruthy();
+  const env = await (await u.ctx.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'QA', variables: [
+    { key: 'baseUrl', value: 'https://qa.example.test', type: 'default', enabled: true },
+    { key: 'contract', type: 'file', enabled: true, file: { sha256, name: 'contract.txt', contentType: 'text/plain', mode: 'asis' } },
+  ] } })).json();
+  const col = await (await u.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Shared' } })).json();
+  const colId = col.id ?? col._id;
+  expect((await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'Up', method: 'POST', url: '{{baseUrl}}/up', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true, var: 'contract' }, { key: 'att', value: 'salary-2026-private.pdf', type: 'file', enabled: true }] } } })).ok()).toBeTruthy();
+  const link = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false }, variables: { mode: 'environment', environmentId: env._id ?? env.id, items: [{ key: 'baseUrl' }, { key: 'contract' }] } } })).json();
+
+  const anon = await pwRequest.newContext({ baseURL: API_URL });
+  try {
+    const res = await anon.get(`/api/share/${link.shortId}`);
+    expect(res.ok()).toBeTruthy();
+    const text = await res.text();
+    const page = JSON.parse(text);
+    expect(page.variables).toEqual([
+      { key: 'baseUrl', value: 'https://qa.example.test', secret: false },
+      { key: 'contract', value: null, secret: false, file: { name: 'contract.txt', size: data.length }, notShared: true },
+    ]);
+    // A file field travels as its key (and the variable it is sent from): never a file name.
+    expect(page.requests[0].body.formData).toEqual([{ key: 'doc', enabled: true, type: 'file', var: 'contract' }, { key: 'att', enabled: true, type: 'file' }]);
+    expect(text).not.toContain('salary-2026-private.pdf');
+    expect(text).not.toContain(sha256);
+    expect(text).not.toContain('SECRET-FILE-CONTENT');
+  } finally { await anon.dispose(); }
 });

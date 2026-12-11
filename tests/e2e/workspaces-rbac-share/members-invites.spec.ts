@@ -592,6 +592,27 @@ test.describe('invite links API', () => {
     expect((await joiner.ctx.get('/api/invite-links/short')).status()).toBe(404);
   });
 
+  // INVITE-MEMBER: a member who opened a used or revoked link got an error instead of "already a member".
+  test('[INVITE-MEMBER] a member opening a used or revoked link is told they are already a member', async () => {
+    const owner = await makeUser('mem_owner');
+    const joiner = await makeUser('mem_joiner');
+    const outsider = await makeUser('mem_outsider');
+    const ws = await makeWorkspace(owner.ctx);
+    const { link, token } = await createLink(owner.ctx, ws, { singleUse: true });
+    expect((await joiner.ctx.post(`/api/invite-links/${token}/accept`)).ok()).toBeTruthy();
+    const alreadyMember = async () => {
+      const info = await joiner.ctx.get(`/api/invite-links/${token}`);
+      expect(info.status()).toBe(200);
+      expect((await info.json()).alreadyMember).toBe(true);
+      expect((await (await joiner.ctx.post(`/api/invite-links/${token}/accept`)).json()).alreadyMember).toBe(true);
+    };
+    await alreadyMember();
+    expect((await outsider.ctx.get(`/api/invite-links/${token}`)).status()).toBe(410);
+    await owner.ctx.delete(`/api/workspaces/${ws}/invite-links/${link.id}`);
+    await alreadyMember();
+    expect((await outsider.ctx.post(`/api/invite-links/${token}/accept`)).status()).toBe(410);
+  });
+
   test('only owners manage links; input is validated; anonymous is 401', async () => {
     const owner = await makeUser('perm_owner');
     const editor = await makeUser('perm_editor');

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import type { KeyValueItem } from '../../store/requestStore';
 import { Trash2 } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
-import { FileCell, useCanEditFiles, savedFileCount } from './FileField';
+import { FileCell, useCanEditFiles, savedFileCount, formatFileSize } from './FileField';
 import { attachFile } from '../../store/fileStore';
 import type { RequestBody } from '../../store/requestStore';
 
@@ -86,7 +86,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
     onChange(toSave);
   };
 
-  const noFile = { value: '', fileId: undefined, sha256: undefined, size: undefined, contentType: undefined };
+  const noFile = { value: '', fileId: undefined, sha256: undefined, size: undefined, contentType: undefined, var: undefined };
   const patchRow = (index: number, patch: Partial<KeyValueItem>) => {
     const next = [...latest.current];
     next[index] = { ...(next[index] ?? { key: '', value: '', enabled: true, type: 'file' }), ...patch };
@@ -94,7 +94,8 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
   };
   const pickFile = async (index: number, file: File) => {
     const ref = await attachFile(file, savedFileCount(body ?? { mode: 'form-data', formData: items }, latest.current[index]));
-    patchRow(index, { ...ref, value: file.name, enabled: true });
+    patchRow(index, ref.var ? { ...noFile, var: ref.var, enabled: true } : { ...noFile, ...ref, value: file.name, enabled: true });
+    return !ref.var;
   };
 
   const deleteItem = (index: number) => {
@@ -187,13 +188,21 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
                     )}
                   </div>
                   <div className={`${cell} flex min-w-0 ${item.type === 'file' ? '@max-[480px]:col-start-2 @max-[480px]:col-span-3 @max-[480px]:row-start-2 @max-[480px]:border-t' : ''}`}>
-                    {item.type === 'file' ? (
+                    {item.type === 'file' && !allowFiles ? (
+                      // A share link: the row is listed; the file and its name never travel.
+                      <div className="w-full min-w-0 flex items-center gap-1.5 p-2 text-xs">
+                        {item.var ? <span className="shrink-0 rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-primary-strong dark:text-primary">{`{{${item.var}}}`}</span> : <span className="shrink-0">File</span>}
+                        {typeof item.size === 'number' && <span className="shrink-0 text-text-muted">{`· ${formatFileSize(item.size)}`}</span>}
+                        <span data-testid="not-shared" title="Files are not included in share links." className="shrink-0 text-text-muted">· Not shared</span>
+                      </div>
+                    ) : item.type === 'file' ? (
                       <FileCell
                         index={i}
                         name={item.value}
                         fileRef={item}
-                        canEdit={canEditFiles}
+                        body={body ?? { mode: 'form-data', formData: items }}
                         onFile={(file) => pickFile(i, file)}
+                        onVar={(key) => patchRow(i, { ...noFile, var: key, type: 'file', enabled: true })}
                         onRemove={() => patchRow(i, noFile)}
                         onDeleteRow={() => deleteItem(i)}
                       />
@@ -220,7 +229,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
                       className={`${field} text-text-muted`}
                     />
                   </div>
-                  <div className={`p-2 flex justify-center items-center ${item.type === 'file' && item.value ? '@max-[480px]:hidden' : ''}`}>
+                  <div className={`p-2 flex justify-center items-center ${item.type === 'file' && (item.value || item.var) ? '@max-[480px]:hidden' : ''}`}>
                     {!isLast && (
                       <button
                         type="button"

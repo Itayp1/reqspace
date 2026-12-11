@@ -2,6 +2,7 @@ import { test, expect, API_URL, registerApi, type Page } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
 import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi } from '../helpers';
 import { io } from 'socket.io-client';
+import { createHash } from 'crypto';
 import { mockServer, scene, envVar } from '../scene';
 
 
@@ -144,6 +145,7 @@ test.describe('WebSocket Advanced Sync', () => {
     await pageA.getByTestId('tab-environments').click();
     await pageA.getByTestId('env-globals-btn').click();
     await pageA.getByTestId('add-env-var-btn').click();
+    await pageA.getByTestId('add-var-text').click();
     await pageA.getByTestId('env-var-key-0').fill('GlobalKey');
     await pageA.getByTestId('env-var-current-0').fill('GlobalVal');
     await pageA.getByTestId('env-save-btn').click();
@@ -204,6 +206,54 @@ test('a request and a folder moved by a teammate appear once, in their new place
   expect((await a.put(`/api/folders/${sub._id}`, { data: { parentFolderId: to._id } })).status()).toBe(200);
   await expect(toFolder.getByTestId('node-Sub Folder')).toBeVisible();
   await expect(page.getByTestId('node-Sub Folder')).toHaveCount(1);
+  await a.dispose();
+});
+
+
+/** FILE-VARS: a file variable saved by a teammate shows up live, and the event carries its description only. */
+test('[FILE-VARS] a teammate adds a file variable: the open editor shows it, and the socket event has no file content', async ({ page, browser }) => {
+  const ts = Date.now();
+  // What the observer's sockets receive (registered before the app connects).
+  const frames: string[] = [];
+  page.on('websocket', (ws) => ws.on('framereceived', (f) => frames.push(String(f.payload))));
+  page.on('response', (r) => { if (r.url().includes('/socket.io/')) r.text().then((t) => frames.push(t)).catch(() => {}); }); // before the upgrade to a websocket
+  const emailB = await registerUser(page, 'file_observer', 'Observer');
+  const ctxA = await browser.newContext();
+  const pageA = await ctxA.newPage();
+  const emailA = await registerUser(pageA, 'file_actor', 'Actor');
+  await ctxA.close();
+
+  const a = await apiAs(emailA);
+  const ws = await (await a.post('/api/workspaces', { data: { name: `File WS ${ts}` } })).json();
+  expect((await a.post(`/api/workspaces/${ws._id}/members`, { data: { email: emailB, role: 'editor' } })).status()).toBe(201);
+  await page.reload();
+  await selectWorkspace(page, ws._id);
+  await page.getByTestId('tab-environments').click();
+  await page.getByTestId('env-globals-btn').click();
+  await expect(page.getByTestId('env-save-help')).toBeVisible();
+
+  // The actor uploads the bytes and saves the variable (what the editor does).
+  const content = 'SECRET-FILE-CONTENT-' + 'x'.repeat(2000);
+  const sha256 = createHash('sha256').update(content).digest('hex');
+  expect((await a.put(`/api/workspaces/${ws._id}/files/${sha256}`, { data: Buffer.from(content), headers: { 'Content-Type': 'application/octet-stream', 'X-File-Type': 'text/plain' } })).ok()).toBeTruthy();
+  expect((await a.patch(`/api/workspaces/${ws._id}/global-environment/variables`, { data: { key: 'terms', set: { key: 'terms', enabled: true, file: { sha256, name: 'terms.txt', contentType: 'text/plain', mode: 'asis' } } } })).ok()).toBeTruthy();
+
+  const row = page.getByTestId('env-file-row-terms');
+  await expect(row).toContainText('terms.txt', { timeout: 15000 });
+  await expect(row.getByTestId('var-size')).toHaveText('2 KB');
+  await expect(row.getByTestId('var-sha')).toHaveText(`sha ${sha256.slice(0, 8)}`);
+  await expect(row.locator('[aria-pressed="true"]')).toHaveText('as is');
+  await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+
+  const event = frames.find((f) => f.includes('environment:updated') && f.includes('terms.txt'));
+  expect(event, 'the environment:updated event').toBeTruthy();
+  expect(event).toContain(sha256);
+  expect(frames.join('\n')).not.toContain('SECRET-FILE-CONTENT');
+  expect(frames.join('\n')).not.toContain(Buffer.from(content).toString('base64').slice(0, 40));
+
+  // Removed by the teammate: gone here too.
+  expect((await a.patch(`/api/workspaces/${ws._id}/global-environment/variables`, { data: { key: 'terms', remove: true } })).ok()).toBeTruthy();
+  await expect(row).toHaveCount(0, { timeout: 15000 });
   await a.dispose();
 });
 
@@ -881,6 +931,87 @@ test('[D8.3] user B with a clean open tab gets user A saved change silently (no 
   await expect(pageB.getByTestId('conflict-indicator')).toHaveCount(0);
   await ctxB.close();
 });
+
+// SAVE-ECHO: on a slow network the echo of an earlier save arrived after the next one and put the older text back.
+test('[SAVE-ECHO] a late echo of my earlier save does not put the older text back', async ({ page }) => {
+  let hold = false;
+  const echoes: Array<() => void> = [];
+  const responses: Array<() => void> = [];
+  await page.routeWebSocket(/\/ws\//, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((m) => {
+      if (hold && String(m).includes('request:updated')) echoes.push(() => ws.send(m));
+      else ws.send(m);
+    });
+  });
+  const { id } = await openTeamRequest(page, 'saveecho');
+  await page.route(`**/api/requests/${id}`, async (route) => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const response = await route.fetch();
+    responses.push(() => void route.fulfill({ response }));
+  });
+  hold = true;
+  const url = page.getByTestId('request-url-input');
+  await url.fill('https://mock.test/first');
+  await page.keyboard.press('Control+s');
+  await expect.poll(() => echoes.length).toBe(1);
+  await url.fill('https://mock.test/second');
+  await page.keyboard.press('Control+s');
+  await expect.poll(() => responses.length).toBe(2);
+
+  echoes[0](); // the first save's echo, late
+  await page.waitForTimeout(500);
+  await expect(url).toHaveValue('https://mock.test/second', { timeout: 100 });
+
+  responses.forEach((release) => release());
+  echoes.slice(1).forEach((release) => release());
+  await expect(url).toHaveValue('https://mock.test/second');
+  await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+});
+
+// DELETE-DRAFT: a teammate deleting a request closed my tab and threw my unsaved edits away without a word.
+test.describe('save after delete', () => {
+  test.use({ allowFpErrors: [/status code 404/] }); // the Save after the delete is answered 404 on purpose
+
+test('[DELETE-DRAFT] a request deleted by a teammate keeps my unsaved tab and offers to save it as new', async ({ page }) => {
+  const { id, bob } = await openTeamRequest(page, 'deldraft');
+  const url = page.getByTestId('request-url-input');
+  await url.fill('https://mock.test/my-draft');
+  expect((await bob.delete(`/api/requests/${id}`)).ok()).toBeTruthy();
+  await expect(page.getByTestId('node-Req26')).toHaveCount(0, { timeout: 15000 });
+  await expect(page.getByText('"Req26" was deleted')).toBeVisible();
+  await expect(url).toHaveValue('https://mock.test/my-draft');
+
+  await page.getByTestId('request-save-btn').click();
+  await expect(page.locator('#confirm-modal-description')).toContainText('Save your version as a new request?');
+});
+});
+
+// FOLDER-DELETE-TABS: deleting a folder or collection left the tabs of its requests open, pointing at nothing.
+for (const what of ['folder', 'collection'] as const) {
+  test(`[FOLDER-DELETE-TABS] a ${what} deleted by a teammate closes its clean tabs and keeps the unsaved one`, async ({ page }) => {
+    const { id, bob } = await openTeamRequest(page, `del${what}`);
+    const open = await (await bob.get(`/api/requests/${id}`)).json();
+    const folder = await (await bob.post(`/api/collections/${open.collectionId}/folders`, { data: { name: 'Gone' } })).json();
+    for (const name of ['CleanOne', 'DraftOne']) {
+      await bob.post(`/api/collections/${open.collectionId}/requests`, { data: { name, folderId: folder._id, method: 'GET', url: `https://mock.test/${name}` } });
+    }
+    await page.getByTestId('node-Gone').click();
+    await page.getByTestId('node-CleanOne').click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://mock.test/CleanOne');
+    await page.getByTestId('node-DraftOne').click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://mock.test/DraftOne');
+    await page.getByTestId('request-url-input').fill('https://mock.test/unsaved');
+
+    const target = what === 'folder' ? `/api/folders/${folder._id}` : `/api/collections/${open.collectionId}`;
+    expect((await bob.delete(target)).ok()).toBeTruthy();
+    await expect(page.getByText('"DraftOne" was deleted')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://mock.test/unsaved');
+    await expect(page.getByRole('tab', { name: /CleanOne/ })).toHaveCount(0);
+    // The request outside the folder stays; one in a deleted collection goes with it.
+    await expect(page.getByRole('tab', { name: /Req26/ })).toHaveCount(what === 'folder' ? 1 : 0);
+  });
+}
 
 // SAVE-FALSE-CONFLICT-2: after a clean tab silently took another window's save, Ctrl+Z brought back the
 // tab's own older text, and the next Ctrl+S overwrote the other window's change with no conflict prompt.

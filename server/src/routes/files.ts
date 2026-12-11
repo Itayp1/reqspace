@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { validate } from '../middleware/validate';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { requireWorkspaceRole } from '../middleware/rbac';
-import { FileRepository, FileQuotaError, SHA256_RE, MAX_FILES_PER_REQUEST, maxFileBytes, workspaceFileQuota, sha256Of } from '../repositories/FileRepository';
+import { FileRepository, FileQuotaError, SHA256_RE, MAX_FILES_PER_REQUEST, fileLimit, workspaceFileQuota, sha256Of } from '../repositories/FileRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 
 const router = Router();
@@ -24,15 +24,17 @@ function uploadSlot(req: AuthRequest, res: Response, next: NextFunction) {
   waiting.push(start);
 }
 
-// Read per request, so the limit follows the environment.
+// Read per request, so the limit follows the environment. The larger of the two: what a file is used for is known
+// only when it is saved (a request checks its own limit then).
 const rawFile = (req: AuthRequest, res: Response, next: NextFunction) =>
-  express.raw({ type: 'application/octet-stream', limit: maxFileBytes() })(req, res, next);
+  express.raw({ type: 'application/octet-stream', limit: Math.max(fileLimit('request'), fileLimit('variable')) })(req, res, next);
 
 router.get('/workspaces/:workspaceId/files', authenticate, requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
   return res.json({
     usedBytes: await FileRepository.usedBytes(req.params.workspaceId),
     quotaBytes: workspaceFileQuota(),
-    maxFileBytes: maxFileBytes(),
+    maxFileBytes: fileLimit('request'),
+    maxVariableBytes: fileLimit('variable'),
     maxFilesPerRequest: MAX_FILES_PER_REQUEST,
   });
 });

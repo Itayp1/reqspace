@@ -16,10 +16,15 @@ export function collectionWrites(localVariables: Map<string, string>): Map<strin
   return writes;
 }
 
+/** A file variable as resolution and the scripts see it: never the content. No sha256 = not set. */
+export interface FileValue { type: 'file'; name: string; size: number; sha256?: string; contentType: string; mode: 'base64' | 'asis'; /** Set on a temporary file variable of the window: its full name (`temp.x`). */ temp?: string }
+export type ScopeValue = string | FileValue;
+const isFile = (v: unknown): v is FileValue => !!v && typeof v === 'object' && (v as any).type === 'file';
+
 /** The stored scopes as `{{var}}` and the scripts see them: enabled variables only, with the same value fallbacks. */
-export function scopeValues(lists: ScopeLists, localVariables?: Map<string, string>): Record<VarScope, Record<string, string>> {
-  const pick = (vars: any[] | undefined, value: (v: any) => string): Record<string, string> =>
-    Object.fromEntries((vars || []).filter(v => v.enabled && v.key).map(v => [v.key, value(v)]));
+export function scopeValues(lists: ScopeLists, localVariables?: Map<string, string>): Record<VarScope, Record<string, ScopeValue>> {
+  const pick = (vars: any[] | undefined, value: (v: any) => string): Record<string, ScopeValue> =>
+    Object.fromEntries((vars || []).filter(v => v.enabled && v.key).map(v => [v.key, v.type === 'file' ? { size: 0, contentType: 'application/octet-stream', mode: 'base64', ...v.file, type: 'file' } : value(v)]));
   const current = (v: any) => v.currentValue || v.initialValue || '';
 
   return {
@@ -30,23 +35,26 @@ export function scopeValues(lists: ScopeLists, localVariables?: Map<string, stri
   };
 }
 
-/** Every variable's winning value: the stored scopes by SCOPE_ORDER, then iteration data, then runtime locals. */
-export function varMap(scopes: Record<VarScope, Record<string, string>>, iterationData?: Record<string, any>, localVariables?: Map<string, string>): Map<string, string> {
-  const vars = new Map<string, string>([...SCOPE_ORDER].reverse().flatMap((s) => Object.entries(scopes[s])));
-
+function winners(scopes: Record<VarScope, Record<string, ScopeValue>>, iterationData?: Record<string, any>, localVariables?: Map<string, string>): Map<string, ScopeValue> {
+  const vars = new Map<string, ScopeValue>([...SCOPE_ORDER].reverse().flatMap((s) => Object.entries(scopes[s])));
   // Iteration data overrides every stored scope
-  if (iterationData) {
-    for (const [key, value] of Object.entries(iterationData)) {
-      vars.set(key, String(value));
-    }
-  }
-
+  if (iterationData) for (const [key, value] of Object.entries(iterationData)) vars.set(key, String(value));
   // Runtime local variables override everything
-  if (localVariables) {
-    for (const [key, value] of localVariables.entries()) {
-      vars.set(key, String(value));
-    }
-  }
+  if (localVariables) for (const [key, value] of localVariables.entries()) vars.set(key, String(value));
+  return vars;
+}
+
+/**
+ * Every variable's winning value: the stored scopes by SCOPE_ORDER, then iteration data, then runtime locals.
+ * A name whose winning row is a file variable is left out (it also hides a text row of a weaker scope), so
+ * `{{name}}` stays as written; `files` holds those rows for prepareRequest's wire().
+ */
+export function varMap(scopes: Record<VarScope, Record<string, ScopeValue>>, iterationData?: Record<string, any>, localVariables?: Map<string, string>, temp?: Record<string, Omit<FileValue, 'type' | 'temp'>>): Map<string, string> & { files: Map<string, FileValue> } {
+  const vars = new Map<string, string>() as Map<string, string> & { files: Map<string, FileValue> };
+  vars.files = new Map();
+  for (const [k, v] of winners(scopes, iterationData, localVariables)) if (isFile(v)) vars.files.set(k, v); else vars.set(k, v);
+  // Temporary file variables are the lowest layer: any stored or runtime variable of that name wins.
+  for (const [k, t] of Object.entries(temp || {})) if (!vars.has(k) && !vars.files.has(k)) vars.files.set(k, { type: 'file', name: t.name, size: t.size, contentType: t.contentType, mode: t.mode, temp: k });
   return vars;
 }
 

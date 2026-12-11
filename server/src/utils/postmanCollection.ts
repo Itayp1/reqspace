@@ -209,11 +209,12 @@ function parseBody(raw: any): any {
           .filter((i: any) => i && i.key != null && String(i.key) !== '')
           .map((i: any) => i.type === 'file'
             // The file itself never travels in a collection file.
-            ? { key: String(i.key), value: '', enabled: !i.disabled, type: 'file' }
+            ? { key: String(i.key), value: '', enabled: !i.disabled, type: 'file', ...(typeof i.var === 'string' && i.var ? { var: i.var } : {}) }
             : { key: String(i.key), value: str(i.value), enabled: !i.disabled, type: 'text' }),
       };
     case 'file':
-      return { mode: 'binary', ...(raw.file?.src ? { binary: { filename: String(raw.file.src).split(/[\\/]/).pop() } } : {}) };
+      // `var`: the file variable the body is sent from (a reqSpace export).
+      return { mode: 'binary', ...(typeof raw.file?.var === 'string' && raw.file.var ? { binary: { var: raw.file.var } } : raw.file?.src ? { binary: { filename: String(raw.file.src).split(/[\\/]/).pop() } } : {}) };
     case 'graphql':
       return {
         mode: 'graphql',
@@ -421,11 +422,13 @@ function bodyOut(body: any) {
       formdata: (body.formData || []).filter((i: any) => i && i.key).map((i: any) => {
         const out: any = { key: i.key, value: i.value ?? '', type: i.type === 'file' ? 'file' : 'text' };
         if (i.enabled === false) out.disabled = true;
+        // A row sent from a file variable keeps its name (the command-line runner fills it).
+        if (i.type === 'file' && i.var) { out.var = i.var; out.value = ''; }
         return out;
       }),
     };
     // The file itself never travels in a collection file.
-    case 'binary': return { mode: 'file', file: { src: body.binary?.filename ?? '' } };
+    case 'binary': return { mode: 'file', file: body.binary?.var ? { src: '', var: body.binary.var } : { src: body.binary?.filename ?? '' } };
     case 'graphql': return { mode: 'graphql', graphql: { query: body.graphql?.query ?? '', variables: body.graphql?.variables ?? '' } };
     default: return undefined;
   }

@@ -1,13 +1,21 @@
 import { useEscape } from '../../hooks/useEscape';
 import { ModalOverlay } from '../common/ModalOverlay';
 import React, { useEffect, useState } from 'react';
-import { X, BookOpen, Folder as FolderIcon, Eye, EyeOff } from 'lucide-react';
+import { X, BookOpen, Folder as FolderIcon, Eye, EyeOff, Download, Link2 } from 'lucide-react';
 import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
+import { useEnvironmentStore } from '../../store/environmentStore';
+import { useToastStore } from '../../store/toastStore';
+import { downloadDocsHtml } from '../../utils/docsHtml';
 
 interface DocumentationModalProps {
   collectionId: string;
   collectionName: string;
   onClose: () => void;
+  /** Editors only: opens the existing Share dialog for this collection. */
+  onShare?: () => void;
+  /** Only this folder and what is under it. */
+  folderId?: string;
+  folderName?: string;
 }
 
 const SENSITIVE_KEY = /authorization|cookie|token|secret|password|passwd|api[-_]?key|apikey|auth/i;
@@ -32,8 +40,23 @@ const MaskedValue: React.FC<{ name: string; value: string }> = ({ name, value })
   );
 };
 
-export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collectionId, collectionName, onClose }) => {
+export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collectionId, collectionName, onClose, onShare, folderId, folderName }) => {
   useEscape(onClose);
+  const environments = useEnvironmentStore(s => s.environments);
+  const activeEnvironmentId = useEnvironmentStore(s => s.activeEnvironmentId);
+  const [envId, setEnvId] = useState(activeEnvironmentId || '');
+  const [downloading, setDownloading] = useState(false);
+  const chosenEnv = environments.find(e => e._id === envId);
+  const localEnv = chosenEnv && chosenEnv.variables?.some((v: any) => /(^|\/\/)(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(String(v.currentValue || v.initialValue || v.value || ''))) ? chosenEnv.name : null;
+  const download = async () => {
+    setDownloading(true);
+    try {
+      await downloadDocsHtml(collectionId, folderName ? `${collectionName} ${folderName}` : collectionName, envId || undefined, folderId);
+      useToastStore.getState().addToast('success', `Downloaded the documentation of “${folderName || collectionName}”`);
+    } catch (err: any) {
+      useToastStore.getState().addToast('error', err?.response?.data?.message || 'Download failed');
+    } finally { setDownloading(false); }
+  };
   const { collections, loadCollectionChildren, loadFolderChildren } = useCollectionStore();
   const { folders, requests } = useLoadedTree();
 
@@ -156,28 +179,61 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
 
   if (!collection) return null;
 
-  const rootFolders = folders.filter(f => f.collectionId === collectionId && !f.parentFolderId);
-  const rootRequests = requests.filter(r => r.collectionId === collectionId && !r.folderId);
+  const rootFolders = folderId ? folders.filter(f => f.parentFolderId === folderId) : folders.filter(f => f.collectionId === collectionId && !f.parentFolderId);
+  const rootRequests = folderId ? requests.filter(r => r.folderId === folderId) : requests.filter(r => r.collectionId === collectionId && !r.folderId);
+  const title = folderName ? `${collectionName} / ${folderName}` : collectionName;
 
   return (
     <ModalOverlay data-testid="documentation-modal" onClick={onClose}>
       <div 
         role="dialog"
         aria-modal="true"
-        aria-label={`${collectionName} documentation`}
+        aria-label={`${title} documentation`}
         className="bg-background text-text border border-border rounded-lg shadow-2xl w-full max-w-4xl flex flex-col h-[90vh] overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border shrink-0">
           <h2 className="text-base font-semibold text-text flex items-center gap-2 min-w-0">
             <BookOpen className="text-text-muted shrink-0" size={18} aria-hidden="true" />
-            <span className="truncate" title={collectionName}>{collectionName} Documentation</span>
+            <span className="truncate" title={title}>{title} Documentation</span>
           </h2>
           <button data-testid="documentation-close-btn" aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-2 rounded text-text-muted hover:text-text hover:bg-surface transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
             <X size={18} aria-hidden="true" />
           </button>
         </div>
         
+        <div className="flex flex-wrap items-center gap-2 px-5 py-2.5 border-b border-border bg-surface shrink-0 text-xs">
+          <label htmlFor="docs-env" className="text-text-muted">Variable values from</label>
+          <select
+            id="docs-env"
+            data-testid="docs-env-select"
+            value={envId}
+            onChange={e => setEnvId(e.target.value)}
+            className="bg-background border border-border rounded px-2 py-1 text-xs text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            <option value="">No environment</option>
+            {environments.map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
+          </select>
+          <span className="text-text-muted basis-full sm:basis-auto order-last sm:order-none" data-testid="docs-download-note">
+            The file leaves out secret variables, auth, credential headers, card numbers and secret-looking values in URLs and bodies (this preview still shows them).
+          </span>
+          {localEnv && (
+            <span role="note" data-testid="docs-local-warning" className="text-warning basis-full order-last">
+              “{localEnv}” points to this computer (localhost), so Try it will not reach it from the reader’s computer. Pick an environment with a public address.
+            </span>
+          )}
+          <div className="flex items-center gap-2 ml-auto">
+            {onShare && (
+              <button type="button" data-testid="docs-share-link-btn" onClick={onShare} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-border text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                <Link2 size={14} aria-hidden="true" /> Share link…
+              </button>
+            )}
+            <button type="button" data-testid="docs-download-html-btn" onClick={download} disabled={downloading} title="One HTML file people can open in a browser, read and try the requests, without reqspace" className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-primary-strong hover:bg-primary-strong-hover text-white disabled:opacity-60 outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+              <Download size={14} aria-hidden="true" /> {downloading ? 'Preparing…' : 'Download HTML'}
+            </button>
+          </div>
+        </div>
+
         <div className="p-4 sm:p-8 overflow-y-auto flex-1 bg-background">
           <div className="max-w-3xl mx-auto">
             {rootFolders.map(f => renderFolderDocs(f._id, 0))}
@@ -185,7 +241,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
             
             {rootFolders.length === 0 && rootRequests.length === 0 && (
               <div className="text-center text-text-muted text-sm mt-20">
-                This collection is empty. Add a request or folder to it and the documentation appears here.
+                This {folderId ? 'folder' : 'collection'} is empty. Add a request or folder to it and the documentation appears here.
               </div>
             )}
           </div>

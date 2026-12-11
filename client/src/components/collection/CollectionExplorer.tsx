@@ -30,6 +30,11 @@ import { useWsdlRefresh } from './WsdlRefreshDialog';
 import { useFindReplace, useCanBulkEdit } from './FindReplaceDialog';
 import { operationLabel, severalServices } from '../../validation';
 import { exportCollection } from '../../utils/exportFiles';
+import { savesInFlight } from '../../store/conflictStore';
+
+// SAVE-ECHO: a load that started before a save must not put the older text back once the tab looks clean again.
+const outdated = (loaded: { version?: number }, tab: { tabId?: string; version?: number }) =>
+  savesInFlight.has(tab.tabId ?? '') || (loaded.version ?? 0) < (tab.version ?? 0);
 
 // The hover "+" on folder rows is hidden on touch, so there the ⋮ menu offers "New Request".
 const isTouch = () => !!window.matchMedia?.('(pointer: coarse)').matches;
@@ -270,7 +275,7 @@ export const openTreeRequest = async (request: ApiRequest, navigate: (to: string
       try {
         const res = await api.get(`/requests/${request._id}`);
         const current = useRequestStore.getState().activeRequest;
-        if (current?._id === request._id && !current.isDirty) setActiveRequest({ ...res.data, tabId: openTab.tabId });
+        if (current?._id === request._id && !current.isDirty && !outdated(res.data, current)) setActiveRequest({ ...res.data, tabId: openTab.tabId });
       } catch {
         // keep what the tab already shows
       }
@@ -305,7 +310,7 @@ export const openTreeRequest = async (request: ApiRequest, navigate: (to: string
       // Only apply if they haven't switched away, and haven't started editing
       // the stub in the meantime.
       const current = useRequestStore.getState().activeRequest;
-      if (current?._id === request._id && !current.isDirty) {
+      if (current?._id === request._id && !current.isDirty && !outdated(res.data, current)) {
         setActiveRequest(res.data);
       }
     } catch (err) {
@@ -556,6 +561,10 @@ const FolderNodeImpl = ({
     }},
     ...(canBulkEdit ? findReplaceItems(collectionId, folder._id) : []),
     { label: 'Duplicate', onClick: () => onDuplicate('folder', folder._id) },
+    { label: 'View Documentation', separator: true, onClick: () => {
+      const name = useCollectionStore.getState().collections.find(c => c._id === collectionId)?.name || '';
+      window.dispatchEvent(new CustomEvent('view-documentation', { detail: { id: collectionId, name, folderId: folder._id, folderName: folder.name } }));
+    }},
     { label: 'Delete', onClick: () => onDelete('folder', folder._id, folder.name), danger: true, separator: true },
   ]);
 
@@ -1174,7 +1183,7 @@ export const CollectionExplorer: React.FC = () => {
     sourceId: '',
     sourceName: '',
   });
-  const [docsConfig, setDocsConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string }>({
+  const [docsConfig, setDocsConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; folderId?: string; folderName?: string }>({
     isOpen: false,
     collectionId: '',
     collectionName: '',
@@ -1237,8 +1246,8 @@ export const CollectionExplorer: React.FC = () => {
       setCopyToWorkspaceConfig({ isOpen: true, type: ev.detail.type, sourceId: ev.detail.id, sourceName: ev.detail.name });
     };
     const handleViewDocumentation = (e: Event) => {
-      const { id, name } = (e as CustomEvent).detail;
-      setDocsConfig({ isOpen: true, collectionId: id, collectionName: name });
+      const { id, name, folderId, folderName } = (e as CustomEvent).detail;
+      setDocsConfig({ isOpen: true, collectionId: id, collectionName: name, folderId, folderName });
     };
     const handleShareCollection = (e: Event) => {
       const { id, name } = (e as CustomEvent).detail;
@@ -1286,7 +1295,7 @@ export const CollectionExplorer: React.FC = () => {
     setConfirmConfig({
       isOpen: true,
       title: 'Delete Collection',
-      message: <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? All folders and requests inside will be permanently removed.</>,
+      message: <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
       onConfirm: () => {
         setConfirmConfig(c => ({ ...c, isOpen: false }));
         deleteCollection(id);
@@ -1518,6 +1527,9 @@ export const CollectionExplorer: React.FC = () => {
           collectionId={docsConfig.collectionId}
           collectionName={docsConfig.collectionName}
           onClose={() => setDocsConfig({ ...docsConfig, isOpen: false })}
+          folderId={docsConfig.folderId}
+          folderName={docsConfig.folderName}
+          onShare={canEdit && !docsConfig.folderId ? () => setShareConfig({ isOpen: true, collectionId: docsConfig.collectionId, collectionName: docsConfig.collectionName }) : undefined}
         />
       )}
 

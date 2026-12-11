@@ -6,13 +6,12 @@ import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { promisify } from 'util';
 import { Model, ModelStatic, Op, Transaction, fn, col, literal } from 'sequelize';
-import { v4 as uuidv4 } from 'uuid';
 import {
   SqlUser, SqlWorkspace, SqlWorkspaceMember, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlGlobalEnvironment,
   SqlLocalVariable, SqlUserProfileVariable, SqlSharedLink, SqlCollectionFork, SqlForkItemHash, SqlHistory, SqlAccessToken,
-  SqlFileBlob, SqlFileBlobData, SqlFileRef, SqlRequestSnapshot, SqlApiSchema,
+  SqlFileBlob, SqlRequestSnapshot, SqlApiSchema, SqlTrashEntry, SqlTrashItem,
 } from '../db/sql-models';
-import { FileRepository, sha256Of, bodyHashes } from '../repositories/FileRepository';
+import { FileRepository, sha256Of } from '../repositories/FileRepository';
 import { getSequelize } from '../db/sequelize';
 import { readWorkspaceMembers, writeManyWorkspaceMembers } from '../db/workspaceMembersSync';
 import { SystemConfigRepository, sealSecret } from '../repositories/SystemConfigRepository';
@@ -236,8 +235,8 @@ export async function* exportRecords(opts: { includeHistory: boolean }): AsyncGe
   // Attached files, one row at a time.
   for await (const blobs of pages(SqlFileBlob, 50)) {
     for (const { id, ...blob } of blobs) {
-      const row = await SqlFileBlobData.findByPk(id, { raw: true }) as any;
-      if (row) yield { blob: { ...blob, data: Buffer.from(row.data).toString('base64') } };
+      const data = await FileRepository.bytes(id);
+      if (data) yield { blob: { ...blob, data: data.toString('base64') } };
     }
   }
 }
@@ -363,8 +362,6 @@ export async function previewImport(source: TransferSource, mode: 'merge' | 'rep
   };
 }
 
-const parseJson = (v: unknown): any => { try { return typeof v === 'string' ? JSON.parse(v) : v; } catch { return null; } };
-
 /** One attached file of the backup. The same content in the same workspace is already stored: leave it. */
 async function importBlob(blob: any, t: Transaction): Promise<void> {
   const data = Buffer.from(String(blob?.data ?? ''), 'base64');
@@ -372,27 +369,9 @@ async function importBlob(blob: any, t: Transaction): Promise<void> {
   if (typeof workspaceId !== 'string' || sha256 !== sha256Of(data)) throw new TransferError('The export file is damaged (an attached file).');
   if (!(await SqlWorkspace.count({ where: { id: workspaceId }, transaction: t }))) return;
   if (await SqlFileBlob.count({ where: { workspaceId, sha256 }, transaction: t })) return;
-  const id = uuidv4();
-  await SqlFileBlob.create({ ...pick(SqlFileBlob, blob), id, sizeBytes: data.length } as any, { transaction: t });
-  await SqlFileBlobData.create({ blobId: id, data }, { transaction: t });
+  await FileRepository.restore(pick(SqlFileBlob, blob), data, t);
 }
 
-/**
- * Replacing from a file without saved responses: the ones whose request was restored stay (their file references
- * were cleared with the rest, so they are written again), the others go.
- */
-async function keepSnapshots(t: Transaction): Promise<void> {
-  await SqlRequestSnapshot.destroy({ where: { requestId: { [Op.notIn]: literal('(SELECT id FROM requests)') } }, transaction: t });
-  for (let after = ''; ;) {
-    const rows = await SqlRequestSnapshot.findAll({ attributes: ['id', 'workspaceId', 'request'], where: { id: { [Op.gt]: after } }, order: [['id', 'ASC']], limit: 20, raw: true, transaction: t }) as any[];
-    if (!rows.length) return;
-    after = rows[rows.length - 1].id;
-    for (const r of rows) {
-      const body = parseJson(r.request)?.body;
-      if (bodyHashes(body).length) await FileRepository.setRefs(r.workspaceId, 'snapshot', r.id, body, t);
-    }
-  }
-}
 
 export async function applyImport(source: TransferSource, opts: { mode: 'merge' | 'replace'; applyConfig: boolean; onConflict?: OnConflict }): Promise<ImportResult> {
   if (opts.mode === 'merge' && !opts.onConflict) {
@@ -416,10 +395,10 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
    await sq.transaction(async (t: Transaction) => {
     let keptWs = new Set<string>(); // workspaces that already exist here and stay as they are (keep)
     const remap = new Map<string, string>(); // merge: id of an account in the file -> the account here with the same email
-    const workspaceOfCollection = new Map<string, string>();
+    const restoredWs = new Set<string>(); // every workspace the file names
 
     if (opts.mode === 'replace') {
-      for (const model of [SqlFileRef, SqlFileBlobData, SqlFileBlob]) await model.destroy({ where: {}, transaction: t });
+      await FileRepository.deleteAll(t);
       for (const [name, model] of [...TABLES].reverse()) if (!OPTIONAL.has(name)) await model.destroy({ where: {}, transaction: t });
       await SqlWorkspaceMember.destroy({ where: {}, transaction: t });
       // tokens are not in the dump: a restore must not leave tokens minted after the backup alive
@@ -434,6 +413,8 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
         hasSchemas = !!b.meta.includesApiSchemas;
         if (opts.mode === 'replace' && hasSnapshots) await SqlRequestSnapshot.destroy({ where: {}, transaction: t });
         if (opts.mode === 'replace' && hasSchemas) await SqlApiSchema.destroy({ where: {}, transaction: t });
+        // The recycle bin is not part of a backup, and its entries mean nothing in the replaced data.
+        if (opts.mode === 'replace') { await SqlTrashItem.destroy({ where: {}, transaction: t }); await SqlTrashEntry.destroy({ where: {}, transaction: t }); }
         continue;
       }
       const { name } = b;
@@ -490,11 +471,6 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
         }
       }
       if (name === 'folders') rows = foldersParentsFirst(rows);
-      // keep: a request that is already here keeps its own body, so its file references stay as they are.
-      const here = keep && (name === 'requests' || name === 'requestSnapshots')
-        ? new Set((await (model as any).findAll({ attributes: ['id'], where: { id: rows.map(r => r.id) }, raw: true, transaction: t }) as any[]).map(r => r.id))
-        : new Set<string>();
-
       let n = 0;
       for (const part of chunk(rows)) {
         if (overwrite) {
@@ -515,24 +491,14 @@ export async function applyImport(source: TransferSource, opts: { mode: 'merge' 
 
       // Members travel as an array on each workspace (a JSON string in files from older versions); they go into workspace_members.
       if (name === 'workspaces') await writeManyWorkspaceMembers(new Map(rows.filter(w => !keptWs.has(w.id)).map(w => [w.id, w.members])), t);
-      if (name === 'collections') for (const r of rows) workspaceOfCollection.set(r.id, r.workspaceId);
-      if (name === 'requests') {
-        for (const r of rows) {
-          const workspaceId = workspaceOfCollection.get(r.collectionId);
-          const body = parseJson(r.body);
-          if (workspaceId && !here.has(r.id) && (overwrite || bodyHashes(body).length)) await FileRepository.setRefs(workspaceId, 'request', r.id, body, t);
-        }
-      }
-      if (name === 'requestSnapshots') {
-        for (const r of rows) {
-          const body = parseJson(r.request)?.body;
-          if (!here.has(r.id) && (overwrite || bodyHashes(body).length)) await FileRepository.setRefs(r.workspaceId, 'snapshot', r.id, body, t);
-        }
-      }
+      if (name === 'workspaces') for (const r of rows) restoredWs.add(r.id);
     }
-    if (opts.mode === 'replace' && !hasSnapshots) await keepSnapshots(t);
+    // Replacing from a file without saved responses: the ones whose request was restored stay, the others go.
+    if (opts.mode === 'replace' && !hasSnapshots) await SqlRequestSnapshot.destroy({ where: { requestId: { [Op.notIn]: literal('(SELECT id FROM requests)') } }, transaction: t });
     // Like saved responses: the WSDL schemas of restored collections stay, the others go.
     if (opts.mode === 'replace' && !hasSchemas) await SqlApiSchema.destroy({ where: { collectionId: { [Op.notIn]: literal('(SELECT id FROM collections)') } }, transaction: t });
+    // File references are written again from the rows, for every owner type at once.
+    for (const id of restoredWs) await FileRepository.rebuildWorkspaceRefs(id, t);
    });
   } catch (err) {
     if (err instanceof TransferError) throw err;

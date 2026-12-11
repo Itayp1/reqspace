@@ -35,7 +35,8 @@ export const ENV_REGISTRY: EnvVarSpec[] = [
   { name: 'MAX_BODY_SIZE', group: 'HTTP limits', kind: 'plain', default: '5mb', description: 'Largest JSON request body (a collection file import accepts at least 50mb)' },
   { name: 'SYSTEM_IMPORT_MAX_SIZE', group: 'HTTP limits', kind: 'plain', default: '4gb', description: 'Largest backup or workspace export file that can be imported (kept in the temp folder while importing)' },
   { name: 'FILES_MAX_FILE_KB', group: 'HTTP limits', kind: 'plain', default: '1024', description: 'Largest attached file saved with a request, in KB' },
-  { name: 'FILES_MAX_WORKSPACE_MB', group: 'HTTP limits', kind: 'plain', default: '100', description: 'Saved attached files per workspace, in MB' },
+  { name: 'FILES_MAX_VARIABLE_KB', group: 'HTTP limits', kind: 'plain', default: '6144', description: 'Largest file held by a file variable, in KB' },
+  { name: 'FILES_MAX_WORKSPACE_MB', group: 'HTTP limits', kind: 'plain', default: '200', description: 'Saved attached files per workspace, in MB' },
   { name: 'CLIENT_DIST_PATH', group: 'Paths', kind: 'plain', default: '../client/dist', description: 'Built web client served by the API' },
   { name: 'EXTENSION_KEY_PATH', group: 'Paths', kind: 'plain', description: 'Browser-extension signing key file (path only)' },
 ];

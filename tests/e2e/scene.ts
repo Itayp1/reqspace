@@ -1,5 +1,6 @@
 import { expect, type Page } from './fixtures';
 import { pickOption, registerUser } from './helpers';
+import { createHash } from 'crypto';
 
 /** Routes https://mock.test/** (answers CORS too) and records what the browser actually sent. */
 export async function mockServer(page: Page) {
@@ -41,3 +42,18 @@ export async function scene(page: Page, request: Record<string, unknown> = {}, e
 }
 
 export const envVar = (key: string, val: string) => ({ key, value: val, initialValue: val, currentValue: val, enabled: true });
+
+/**
+ * Stores `data` as the file variable `key` (FILE-VARS): uploaded, then saved with the one-variable PATCH.
+ * `envId` = that environment; without it, Globals. Returns the sha256.
+ */
+export async function fileVar(page: Page, wsId: string, key: string, data: Buffer, opts: { envId?: string; name?: string; contentType?: string; mode?: 'base64' | 'asis' } = {}) {
+  const sha256 = createHash('sha256').update(data).digest('hex');
+  const contentType = opts.contentType ?? 'application/octet-stream';
+  const up = await page.request.put(`/api/workspaces/${wsId}/files/${sha256}`, { data, headers: { 'Content-Type': 'application/octet-stream', 'X-File-Type': contentType } });
+  expect(up.ok(), 'upload ' + (await up.text())).toBeTruthy();
+  const url = opts.envId ? `/api/environments/${opts.envId}/variables` : `/api/workspaces/${wsId}/global-environment/variables`;
+  const res = await page.request.patch(url, { data: { key, set: { key, enabled: true, file: { sha256, name: opts.name ?? `${key}.bin`, contentType, mode: opts.mode ?? 'base64' } } } });
+  expect(res.ok(), 'file variable ' + (await res.text())).toBeTruthy();
+  return sha256;
+}

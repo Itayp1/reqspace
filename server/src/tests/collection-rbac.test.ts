@@ -1,13 +1,15 @@
 import { loopbackServer } from './setupEnv';
 import request from 'supertest';
 import { app, _setDbStatusForTest, io } from '../index';
-import { SqlUser, SqlWorkspace, SqlCollection, initSqlModels } from '../db/sql-models';
+import { SqlUser, SqlWorkspace, SqlCollection, SqlRequest, initSqlModels } from '../db/sql-models';
+import { TrashRepository } from '../repositories/TrashRepository';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
 import { getSequelize, initSequelize } from '../db/sequelize';
 import { getJwtSecret } from '../utils/secrets';
 import { sign } from 'jsonwebtoken';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
-import { randomUUID } from 'crypto';
+import { randomUUID, createHash } from 'crypto';
+import { FileRepository } from '../repositories/FileRepository';
 import { workspaceRoleCache, superAdminCache } from '../utils/cache';
 import { redisState } from '../utils/redisAdapter';
 import { generatedHash } from '../utils/wsdlRefresh';
@@ -258,7 +260,8 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       const big = (mb: number) => ({ info: { name: `big ${mb}` }, item: [{ name: 'r', request: { method: 'GET', url: 'http://x.test', description: 'x'.repeat(mb * 1024 * 1024) } }] });
       expect((await importFile(big(6))).status).toBe(200);
       expect((await importFile(big(51))).status).toBe(413);
-      const anonymous = await request(server).post('/api/collections/import').send({ workspaceId: workspace.id, collection: big(1) });
+      // A small body: the 401 comes without reading it, and a large one still being written gets ECONNRESET.
+      const anonymous = await request(server).post('/api/collections/import').send({ workspaceId: workspace.id, collection: big(0) });
       expect(anonymous.status).toBe(401);
       expect((await importFile({ info: { name: 'nul\u0000' }, item: [] })).status).toBe(400);
     });
@@ -306,6 +309,89 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       while (allowed < 100 && (await post(`/api/collections/${col.id}/find-replace/preview`, { target: 'all', op })).status === 200) allowed++;
       expect(allowed).toBeGreaterThanOrEqual(25);
       expect(allowed).toBeLessThanOrEqual(40);
+    });
+  });
+
+  describe('recycle bin', () => {
+    const api = (method: 'get' | 'post' | 'put' | 'delete', url: string) => request(server)[method](url).set('Cookie', `token=${token}`);
+    const bin = async () => (await api('get', `/api/workspaces/${workspace.id}/trash`).expect(200)).body as any[];
+    const restore = (id: string) => api('post', `/api/workspaces/${workspace.id}/trash/${id}/restore`);
+    const make = async (name: string) => {
+      const col = (await SqlCollection.create({ workspaceId: workspace.id, name, createdBy: editorUser.id, roles: '[]' })).id as string;
+      const folder = (await api('post', `/api/collections/${col}/folders`).send({ name: 'Outer' }).expect(201)).body._id as string;
+      const inner = (await api('post', `/api/collections/${col}/folders`).send({ name: 'Inner', parentFolderId: folder }).expect(201)).body._id as string;
+      const auth = { type: 'bearer', bearer: { token: 'KEEP-ME' } };
+      const req = (await api('post', `/api/collections/${col}/requests`).send({ name: 'Deep', method: 'GET', url: 'http://x.test', folderId: inner, auth }).expect(201)).body._id as string;
+      return { col, folder, inner, req };
+    };
+
+    it('keeps a deleted folder with everything inside, and restores it as it was', async () => {
+      const { col, folder, inner, req } = await make('Bin folder');
+      const before = (await api('get', `/api/requests/${req}`).expect(200)).body;
+      await api('delete', `/api/folders/${folder}`).expect(200);
+      await api('get', `/api/requests/${req}`).expect(404);
+
+      const entry = (await bin()).find((e) => e.itemId === folder);
+      expect(entry).toMatchObject({ itemType: 'folder', name: 'Outer', location: 'Bin folder', requestCount: 1, deletedByName: 'Editor User' });
+      await restore(entry._id).expect(200);
+
+      const after = (await api('get', `/api/requests/${req}`).expect(200)).body;
+      expect(after).toMatchObject({ name: 'Deep', folderId: inner, auth: before.auth, createdAt: before.createdAt });
+      const folders = (await api('get', `/api/collections/${col}/folders`).expect(200)).body;
+      expect(folders.map((f: any) => f.name).sort()).toEqual(['Inner', 'Outer']);
+      expect((await bin()).find((e) => e.itemId === folder)).toBeUndefined();
+      await restore(entry._id).expect(404);
+    });
+
+    it('restores a request to the collection root when its folder is gone, and a collection before what was in it', async () => {
+      const { col, folder, req } = await make('Bin collection');
+      await api('delete', `/api/requests/${req}`).expect(200);
+      await api('delete', `/api/folders/${folder}`).expect(200);
+      const reqEntry = (await bin()).find((e) => e.itemId === req);
+      expect(reqEntry.location).toBe('Bin collection / Outer / Inner');
+      await restore(reqEntry._id).expect(200);
+      expect((await api('get', `/api/requests/${req}`).expect(200)).body.folderId ?? null).toBeNull();
+
+      await api('delete', `/api/requests/${req}`).expect(200);
+      await api('delete', `/api/collections/${col}`).expect(200);
+      const entries = await bin();
+      const inCol = entries.find((e) => e.itemId === req);
+      const refused = await restore(inCol._id).expect(409);
+      expect(refused.body.message).toContain('Bin collection');
+      await restore(entries.find((e) => e.itemId === col)._id).expect(200);
+      await restore(inCol._id).expect(200);
+      expect((await api('get', `/api/requests/${req}`).expect(200)).body.name).toBe('Deep');
+    });
+
+    it('keeps the attached files of a deleted request through the file cleanup', async () => {
+      const col = (await SqlCollection.create({ workspaceId: workspace.id, name: 'Bin files', createdBy: editorUser.id, roles: '[]' })).id as string;
+      const data = Buffer.from('attachment');
+      const sha256 = createHash('sha256').update(data).digest('hex');
+      await FileRepository.put(workspace.id, sha256, data, 'text/plain', editorUser.id);
+      const body = { mode: 'binary', binary: { sha256, filename: 'a.txt' } };
+      const id = (await api('post', `/api/collections/${col}/requests`).send({ name: 'With file', method: 'POST', url: 'http://x.test', body }).expect(201)).body._id;
+      await api('delete', `/api/requests/${id}`).expect(200);
+      await FileRepository.collectGarbage(0);
+      expect(await FileRepository.get(workspace.id, sha256)).not.toBeNull();
+      await restore((await bin()).find((e) => e.itemId === id)._id).expect(200);
+      await FileRepository.collectGarbage(0);
+      expect(await FileRepository.get(workspace.id, sha256)).not.toBeNull();
+      expect([...(await FileRepository.refHashes('request', id))]).toEqual([sha256]);
+    });
+
+    it('keeps the last 100 deletions, and only an owner removes them for good', async () => {
+      const col = (await SqlCollection.create({ workspaceId: workspace.id, name: 'Bin rotate', createdBy: editorUser.id, roles: '[]' })).id as string;
+      for (let i = 0; i < 101; i++) {
+        // Straight to the repository: 200 API calls would hit the write rate limit.
+        const row = await SqlRequest.create({ collectionId: col, name: `r${i}`, createdBy: editorUser.id });
+        await TrashRepository.moveToTrash('request', row.getDataValue('id'), editorUser.id);
+      }
+      const entries = await bin();
+      expect(entries).toHaveLength(100);
+      expect(entries[0].name).toBe('r100');
+      expect(entries.some((e) => e.name === 'r0')).toBe(false);
+      await api('delete', `/api/workspaces/${workspace.id}/trash/${entries[0]._id}`).expect(403);
+      await api('delete', `/api/workspaces/${workspace.id}/trash`).expect(403);
     });
   });
 

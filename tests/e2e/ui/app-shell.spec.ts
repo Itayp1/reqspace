@@ -1213,3 +1213,16 @@ test('UI-HEBREW-NAMES: tab, tab list, search and breadcrumb cut a Hebrew name at
   await page.getByPlaceholder('Search collections, folders, requests, or URLs…').fill('חשבון');
   await expectCut(page.getByRole('option').locator('[dir="auto"]').first());
 });
+
+test('[FILE-VARS] the top bar says which environment requests are sent with, and the sidebar tab is "Environments"', async ({ page }) => {
+  await scene(page, {}, [{ key: 'host', value: 'h', initialValue: 'h', currentValue: 'h', enabled: true }]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator('label[for="env-select"]')).toHaveText('Using');
+  await expect(page.getByTestId('env-using-dot')).toHaveClass(/bg-success/); // an environment is chosen
+  await expect(page.getByTestId('tab-environments')).toHaveText('Environments');
+  await page.getByTestId('env-select').click();
+  await expect(page.getByTestId('env-select-header')).toHaveText('Send requests with');
+  await expect(page.getByTestId('env-manage')).toHaveText('Edit environments…');
+  await page.getByTestId('env-select-list').getByTestId('env-select-option-none').click();
+  await expect(page.getByTestId('env-using-dot')).not.toHaveClass(/bg-success/);
+});

@@ -127,4 +127,19 @@ describe('sandbox worker', () => {
     expect(r.testResults[0].error).toContain('Invalid XML');
     expect(r.testResults[1].error).toContain('unknown namespace prefix "nope"');
   });
+
+  it('[FILE-VARS] a file variable is a read-only description; replaceIn leaves {{name}} as written', async () => {
+    const meta = { type: 'file', name: 'contract.xml', size: 9, sha256: 'c'.repeat(64), contentType: 'application/xml' };
+    const r = await run(`
+      const f = pm.environment.get('contract');
+      try { f.name = 'other'; } catch (e) {}
+      console.log(JSON.stringify(f), pm.variables.get('contract').size, pm.variables.replaceIn('<a>{{contract}}</a>{{a}}'));
+      pm.environment.set('contract', 'text now');
+      console.log(pm.variables.replaceIn('{{contract}}'));`,
+      { variables: { environment: { a: '1', contract: meta }, globals: { contract: 'global text' }, local: {} } });
+    expect(r.type).toBe('result');
+    // The environment's file row hides the Global text of the same name; a set makes it a text variable.
+    expect(r.consoleLines.map((l: any) => l.args)).toEqual([[JSON.stringify(meta), '9', '<a>{{contract}}</a>1'], ['text now']]);
+    expect(r.variableWrites).toEqual([{ scope: 'environment', action: 'set', key: 'contract', value: 'text now' }]);
+  });
 });

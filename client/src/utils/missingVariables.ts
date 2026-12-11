@@ -61,6 +61,40 @@ export function findMissingVariables(
     .map(([name, where]) => ({ name, usedIn: [...where] }));
 }
 
+/** A request as the scans below read it (a saved one or an open tab). */
+interface Scanned { url?: unknown; params?: unknown; headers?: unknown; body?: any }
+
+/**
+ * Every variable name a request uses: `{{name}}` in the URL, params, headers and body text (names trimmed),
+ * plus the file variable each form-data File row and the binary body names (`{ var: name }`).
+ */
+export function usedVariableNames(req: Scanned | null | undefined): Set<string> {
+  const names = new Set<string>();
+  if (!req) return names;
+  for (const part of [req.url, req.params, req.headers, req.body]) {
+    if (part == null || part === '') continue;
+    for (const m of (typeof part === 'string' ? part : JSON.stringify(part)).matchAll(/\{\{([^{}]+)\}\}/g)) { const n = m[1].trim(); if (n && !n.startsWith('$')) names.add(n); }
+  }
+  for (const row of Array.isArray(req.body?.formData) ? req.body.formData : []) if (row?.type === 'file' && typeof row.var === 'string' && row.var) names.add(row.var);
+  if (typeof req.body?.binary?.var === 'string' && req.body.binary.var) names.add(req.body.binary.var);
+  return names;
+}
+
+/** The fields of `req` that change when the variable `from` is renamed to `to` (text and file rows), or null. */
+export function renameVariable<T extends Scanned>(req: T, from: string, to: string): Partial<T> | null {
+  if (!usedVariableNames(req).has(from)) return null;
+  const text = (s: string) => s.replace(/\{\{([^{}]+)\}\}/g, (all, n) => (n.trim() === from ? `{{${to}}}` : all));
+  const walk = (v: any): any => (typeof v === 'string' ? text(v) : Array.isArray(v) ? v.map(walk)
+    : v && typeof v === 'object' && !(v instanceof Blob) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'var' && x === from ? to : walk(x)])) : v);
+  const out: any = {};
+  for (const k of ['url', 'params', 'headers', 'body'] as const) {
+    if ((req as any)[k] == null) continue;
+    const next = walk((req as any)[k]);
+    if (JSON.stringify(next) !== JSON.stringify((req as any)[k])) out[k] = next;
+  }
+  return out;
+}
+
 // ---- Public share page ------------------------------------------------------------------------
 // The recipient of a share link has no workspace: values come from the link (frozen at creation),
 // and from what they type, kept in this browser tab only (sessionStorage, never sent anywhere).

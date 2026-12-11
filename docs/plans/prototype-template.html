@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reqSpace prototype template</title>
+<!--
+  reqSpace PROTOTYPE TEMPLATE. Rebuilt 2026-12-11 from the running app: server + Vite client started on a fresh SQLite
+  database, screens captured headless with Playwright (request editor in raw / form-data / binary, right-click menu of the
+  body editor, Globals and environment editor, phone width 390px). Tokens copied from client/src/index.css; layout
+  measured from the rendered pages (TopBar 51px, sidebar 256px, tab bar 36px, request tabs, env table, phone below 768px).
+
+  How to use: copy to docs/plans/<feature>-prototype.html, change SEED and add the feature. Keep this file generic.
+  Plain JS, no build step, no network. Every control has a data-testid. The "Prototype" button (bottom right) holds
+  the role switch, phone width, theme and the States panel.
+-->
+<style>
+:root{
+  --color-primary:#ff6c37;--color-primary-strong:#c2410c;--color-primary-strong-hover:#9a3412;
+  --color-background:#fff;--color-surface:#f9f9f9;--color-border:#e6e6e6;--color-hover:#f0f0f0;
+  --color-text:#212121;--color-text-muted:#636363;
+  --color-get:#0a7d37;--color-post:#946200;--color-put:#0b69c7;--color-patch:#212121;--color-delete:#c8190f;
+  --color-success:#15803d;--color-success-subtle:#dcfce7;--color-warning:#b45309;--color-warning-subtle:#fef3c7;
+  --color-danger:#c8190f;--color-danger-subtle:#fee2e2;--color-danger-strong:#991b1b;--color-info:#1d4ed8;--color-info-subtle:#dbeafe;
+  --color-surface-raised:#fff;--color-overlay:rgb(0 0 0/.4);--shadow-raised:0 8px 24px rgb(0 0 0/.12),0 2px 6px rgb(0 0 0/.08);
+  --font-sans:"Inter Variable",Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --font-mono:"JetBrains Mono Variable",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+html.dark{
+  --color-background:#121417;--color-surface:#1e2227;--color-border:#2d333b;--color-hover:#262b31;--color-text:#e6edf3;--color-text-muted:#959ea8;
+  --color-get:#0cbb52;--color-post:#ffb400;--color-put:#5aaeff;--color-delete:#ff6b5e;--color-patch:#c9a0ff;
+  --color-success:#3fb950;--color-success-subtle:rgb(63 185 80/.15);--color-warning:#d29922;--color-warning-subtle:rgb(210 153 34/.15);
+  --color-danger:#f85149;--color-danger-subtle:rgb(248 81 73/.15);--color-info:#58a6ff;--color-info-subtle:rgb(88 166 255/.15);
+  --color-surface-raised:#1c2128;--color-overlay:rgb(0 0 0/.6);color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--color-background);color:var(--color-text);font:14px/1.5 var(--font-sans);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+input,select,textarea{font:inherit;color:inherit}
+.ic{width:16px;height:16px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ic.sm{width:14px;height:14px}.ic.lg{width:20px;height:20px}
+.mono{font-family:var(--font-mono)}
+.muted{color:var(--color-text-muted)}
+.hide{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* ---------- app shell ---------- */
+.app{display:grid;grid-template-columns:256px minmax(0,1fr);height:calc(100vh - 28px);overflow:hidden;background:var(--color-background)}
+.side{background:var(--color-surface);border-right:1px solid var(--color-border);display:flex;flex-direction:column;min-height:0}
+.ws{height:56px;display:flex;align-items:center;gap:10px;padding:0 8px}
+.logo{width:32px;height:32px;border-radius:8px;border:1px solid var(--color-border);background:#fff;display:grid;place-items:center}
+.ws .name{flex:1;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.iconbtn{display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:28px;padding:0 4px;border:0;background:transparent;border-radius:4px;color:var(--color-text-muted)}
+.iconbtn:hover{background:var(--color-hover);color:var(--color-text)}
+.inviterow{display:flex;align-items:center;gap:6px;padding:0 8px 8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:6px;border:1px solid var(--color-border);background:var(--color-background);font-size:14px;font-weight:500;white-space:nowrap}
+.btn:hover{background:var(--color-hover)}
+.btn.sm{height:28px;padding:0 8px;font-size:13px}
+.btn.pri{background:var(--color-primary-strong);border-color:transparent;color:#fff}.btn.pri:hover{background:var(--color-primary-strong-hover)}
+.btn.danger{background:var(--color-danger-strong);border-color:transparent;color:#fff}
+.btn.ghost{background:transparent;border-color:transparent}
+.btn.link{border:0;background:none;color:var(--color-primary-strong);padding:0;height:auto;font-weight:500}
+.btn:disabled{opacity:.5;cursor:default}
+.stabs{display:flex;border-bottom:1px solid var(--color-border)}
+.stabs button{flex:1;height:36px;border:0;background:none;font-size:13px;color:var(--color-text-muted);border-bottom:2px solid transparent}
+.stabs button.on{color:var(--color-text);border-bottom-color:var(--color-primary)}
+.filter{display:flex;align-items:center;gap:6px;padding:8px}
+.filter .in{flex:1;display:flex;align-items:center;gap:4px;height:26px;padding:0 6px;background:var(--color-hover);border-radius:4px;font-size:13px;color:var(--color-text-muted)}
+.tree{flex:1;overflow:auto;padding:4px 8px}
+.node{display:flex;align-items:center;gap:6px;height:32px;padding:0 6px;border-radius:6px;font-size:15px;cursor:pointer;white-space:nowrap}
+.node:hover{background:var(--color-hover)}
+.node.req{margin-left:18px;border-left:2px solid transparent;border-radius:0 6px 6px 0}
+.node.req.on{background:var(--color-hover);border-left-color:var(--color-primary)}
+.node .t{flex:1;overflow:hidden;text-overflow:ellipsis}
+.m{font:600 10px var(--font-mono);width:42px;flex-shrink:0}
+.m.GET{color:var(--color-get)}.m.POST{color:var(--color-post)}.m.PUT{color:var(--color-put)}.m.DELETE{color:var(--color-delete)}.m.PATCH{color:var(--color-patch)}
+.envhead{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 12px;font-weight:600;font-size:15px;border-bottom:1px solid var(--color-border)}
+.user{border-top:1px solid var(--color-border);display:flex;align-items:center;gap:10px;padding:10px 14px;font-size:12px}
+.avatar{width:28px;height:28px;border-radius:50%;background:var(--color-primary-strong);color:#fff;display:grid;place-items:center;font-weight:600;font-size:13px}
+.user b{display:block;font-size:14px}
+
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.top{min-height:51px;display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:8px 16px;background:var(--color-surface);border-bottom:1px solid var(--color-border);font-size:12px;color:var(--color-text-muted)}
+.top .tb{display:inline-flex;align-items:center;gap:4px;border:0;background:none;color:var(--color-text-muted);padding:6px;border-radius:4px}
+.top .tb:hover{background:var(--color-border);color:var(--color-text)}
+.envsel{display:flex;align-items:center;height:34px;border:1px solid var(--color-border);border-radius:6px;background:var(--color-background)}
+.envsel button{border:0;background:none;display:flex;align-items:center;gap:6px;height:100%;padding:0 10px;font-size:14px;color:var(--color-text)}
+.envsel .lbl{color:var(--color-text-muted);font-size:13px}
+.envsel .eye{border-left:1px solid var(--color-border);color:var(--color-text-muted)}
+.sep{width:1px;height:20px;background:var(--color-border)}
+.tabbar{height:36px;display:flex;align-items:flex-end;gap:2px;padding:0 8px;background:var(--color-surface);border-bottom:1px solid var(--color-border);overflow-x:auto;scrollbar-width:none}
+.tab{height:30px;display:flex;align-items:center;gap:6px;padding:0 10px;font-size:13px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0;white-space:nowrap;cursor:pointer;color:var(--color-text-muted);max-width:220px}
+.tab.on{background:var(--color-background);border-color:var(--color-border);border-top:2px solid var(--color-primary);color:var(--color-text)}
+.tab .m{width:auto;font-size:11px}
+.tab .dot{width:7px;height:7px;border-radius:50%;background:var(--color-primary-strong)}
+.tab .x{color:var(--color-text-muted);font-size:12px;border:0;background:none;padding:0 2px}
+.tabbar .right{margin-left:auto;display:flex;align-items:center;gap:8px;height:100%;font-size:12px;color:var(--color-text-muted)}
+.content{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.console{height:24px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;border-top:1px solid var(--color-border);font-size:12px;color:var(--color-text-muted);background:var(--color-surface)}
+
+/* ---------- request ---------- */
+.crumb{height:40px;display:flex;align-items:center;gap:6px;padding:0 16px;font-size:15px;border-bottom:1px solid var(--color-border)}
+.crumb .c{color:var(--color-text-muted)}
+.crumb .unsaved{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--color-text-muted)}
+.crumb .unsaved i{width:9px;height:9px;border-radius:50%;background:var(--color-primary-strong)}
+.crumb .fav{margin-left:auto;font-size:13px;color:var(--color-text-muted);display:flex;align-items:center;gap:4px}
+.urlrow{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--color-border)}
+.url{flex:1;display:flex;height:38px;border:1px solid var(--color-border);border-radius:6px;background:var(--color-surface);min-width:0}
+.url select{width:110px;border:0;border-right:1px solid var(--color-border);background:transparent;padding:0 12px;font-weight:600;font-size:14px}
+.url .u{flex:1;display:flex;align-items:center;padding:0 16px;font:15px var(--font-mono);white-space:nowrap;overflow:hidden}
+.v{color:var(--color-primary-strong);text-decoration:underline dotted;text-underline-offset:3px}
+.split{display:flex}.split .btn:first-child{border-radius:6px 0 0 6px}.split .btn:last-child{border-radius:0 6px 6px 0;border-left:0;padding:0 6px}
+.send{height:32px;min-width:106px}
+.rtabs{display:flex;gap:0;padding:0 12px;border-bottom:1px solid var(--color-border);overflow-x:auto;scrollbar-width:none}
+.rtabs button{height:36px;border:0;background:none;padding:0 12px;font-size:15px;color:var(--color-text-muted);border-bottom:2px solid transparent;white-space:nowrap}
+.rtabs button.on{color:var(--color-text);font-weight:600;border-bottom-color:var(--color-primary-strong)}
+.rbody{flex:1;min-height:0;overflow:auto;padding:12px 16px;display:flex;flex-direction:column;gap:12px}
+.modes{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:15px}
+.modes label{display:flex;gap:6px;align-items:center;cursor:pointer}
+input[type=radio]{appearance:none;width:16px;height:16px;border:1.5px solid var(--color-text-muted);border-radius:50%;display:inline-grid;place-content:center;margin:0}
+input[type=radio]:checked{border-color:var(--color-primary)}input[type=radio]:checked::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--color-primary)}
+input[type=checkbox]{accent-color:var(--color-primary);width:15px;height:15px;margin:0}
+.sel{height:30px;border:1px solid var(--color-border);border-radius:4px;background:var(--color-background);padding:0 8px;font-size:14px}
+.editor{flex:1;min-height:220px;display:flex;border:1px solid var(--color-border);border-radius:6px;overflow:hidden;background:var(--color-background)}
+.gutter{padding:8px 0;width:48px;text-align:right;font:12px/18px var(--font-mono);color:var(--color-text-muted);user-select:none;flex-shrink:0;overflow:hidden}
+.gutter div{padding-right:12px}
+.code{flex:1;border:0;outline:0;resize:none;padding:8px 12px;font:13px/18px var(--font-mono);background:transparent;white-space:pre;overflow:auto;min-width:0}
+.card{border:1px solid var(--color-border);border-radius:6px;padding:16px}
+/* key/value table (form-data, params, headers) */
+.kv{border:1px solid var(--color-border);border-radius:6px;font-size:14px}
+.kv .h,.kv .r{display:grid;grid-template-columns:40px minmax(140px,170px) minmax(0,1fr) minmax(120px,170px) 40px}
+.kv .h{background:var(--color-surface);color:var(--color-text-muted);font-size:12px;font-weight:500;border-bottom:1px solid var(--color-border)}
+.kv .h>div,.kv .r>div{padding:8px;border-right:1px solid var(--color-border);min-width:0}
+.kv .h>div:last-child,.kv .r>div:last-child{border-right:0}
+.kv .r{border-bottom:1px solid var(--color-border)}.kv .r:last-child{border-bottom:0}
+.kv input.cell{width:100%;border:0;background:transparent;outline:0;padding:0}
+.kv .cb{display:flex;justify-content:center;padding-top:12px!important}
+.type{height:22px;font-size:11px;border:1px solid var(--color-border);border-radius:4px;background:var(--color-surface);color:var(--color-text-muted)}
+.kfoot{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--color-text-muted)}
+.dropzone{border:2px dashed var(--color-border);border-radius:8px;padding:40px 16px;text-align:center;color:var(--color-text-muted);display:flex;flex-direction:column;align-items:center;gap:10px}
+.dropzone.over{border-color:var(--color-primary);background:#fff7f3;color:var(--color-primary-strong)}
+.fileline{display:flex;align-items:center;gap:8px;min-width:0}
+.fname{display:flex;min-width:0;font-weight:500}.fname .stem{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}.fname .ext{flex-shrink:0;white-space:pre}
+.size{color:var(--color-text-muted);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.st{display:flex;align-items:flex-start;gap:6px;font-size:12px;margin-top:4px;line-height:1.4}
+.st.ok{color:var(--color-success)}.st.warn{color:var(--color-warning)}.st.err{color:var(--color-danger)}.st.info{color:var(--color-info)}
+.st.box{border-radius:4px;padding:4px 8px}.st.warn.box{background:var(--color-warning-subtle)}.st.err.box{background:var(--color-danger-subtle)}.st.info.box{background:var(--color-info-subtle)}
+/* response */
+.resp{border-top:1px solid var(--color-border);display:flex;flex-direction:column;min-height:40px;max-height:45%}
+.resp .bar{height:40px;display:flex;align-items:center;gap:10px;padding:0 14px;flex-shrink:0}
+.resp .bar b{font-size:15px}
+.resp .bar .hint{font-size:13px;color:var(--color-text-muted)}
+.resp .ok{color:var(--color-success);font-weight:600;font-size:13px}
+.resp pre{margin:0;padding:8px 14px 14px;font:12px/18px var(--font-mono);overflow:auto;white-space:pre-wrap;word-break:break-all}
+
+/* ---------- environment editor ---------- */
+.envpage{flex:1;overflow:auto;padding:16px}
+.envtitle{display:flex;align-items:center;gap:8px;margin-bottom:16px;min-height:34px}
+.envtitle h2{margin:0;font-size:18px;flex:1}
+.vt{border:1px solid var(--color-border);border-radius:6px;font-size:14px}
+.vt .h,.vt .r{display:grid;grid-template-columns:32px minmax(160px,1fr) 96px minmax(0,1fr) minmax(0,1.2fr) 36px}
+.vt .h{background:var(--color-surface);font-size:12px;font-weight:600;border-bottom:1px solid var(--color-border)}
+.vt .h>div,.vt .r>div{padding:8px;border-right:1px solid var(--color-border);min-width:0;display:flex;align-items:center}
+.vt .h>div:last-child,.vt .r>div:last-child{border-right:0}
+.vt .r{border-bottom:1px solid var(--color-border)}
+.vt .r input.cell{width:100%;border:0;background:transparent;outline:0;font:14px var(--font-mono)}
+.vt .plain{font-size:12px;color:var(--color-text-muted);gap:4px;justify-content:center}
+.vt .add{display:flex;align-items:center;gap:6px;padding:8px 8px 8px 42px;color:var(--color-text-muted);font-size:14px;border:0;background:none}
+
+/* ---------- layers: menus, dialogs, toasts ---------- */
+.menu{position:fixed;z-index:50;min-width:200px;background:var(--color-surface-raised);border:1px solid var(--color-border);border-radius:6px;box-shadow:var(--shadow-raised);padding:4px 0;font-size:13px}
+.menu button,.menu .mi{display:flex;width:100%;align-items:center;gap:8px;border:0;background:none;padding:6px 12px;text-align:left;min-height:30px}
+.menu button:hover:not(:disabled){background:var(--color-hover)}
+.menu button:disabled{opacity:.55;cursor:default}
+.menu hr{border:0;border-top:1px solid var(--color-border);margin:4px 0}
+.menu .head{padding:6px 12px 2px;font-size:11px;font-weight:600;color:var(--color-text-muted);text-transform:uppercase;letter-spacing:.03em}
+.menu .note{padding:4px 12px 6px;font-size:12px;color:var(--color-text-muted);max-width:320px}
+.overlay{position:fixed;inset:0;z-index:60;background:var(--color-overlay);display:flex;align-items:center;justify-content:center;padding:16px}
+.dialog{background:var(--color-surface-raised);border-radius:12px;box-shadow:var(--shadow-raised);width:480px;max-width:100%;max-height:calc(100vh - 32px);overflow:auto}
+.dialog .dh{display:flex;align-items:center;gap:8px;padding:16px 20px 8px;font-size:16px;font-weight:600}
+.dialog .dh .iconbtn{margin-left:auto}
+.dialog .db{padding:4px 20px 12px;display:flex;flex-direction:column;gap:12px;font-size:14px}
+.dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px 16px;flex-wrap:wrap}
+.field{display:flex;flex-direction:column;gap:4px}
+.field>span{font-size:13px;font-weight:500}
+.field .help{font-size:12px;color:var(--color-text-muted)}
+.input{height:34px;border:1px solid var(--color-border);border-radius:6px;padding:0 10px;background:var(--color-background);width:100%}
+.input:focus,.sel:focus{outline:2px solid var(--color-primary);outline-offset:-1px}
+.toasts{position:fixed;z-index:70;right:16px;bottom:64px;display:flex;flex-direction:column;gap:8px;width:360px;max-width:calc(100vw - 32px)}
+.toast{background:var(--color-surface-raised);border:1px solid var(--color-border);border-left:4px solid var(--color-info);border-radius:8px;box-shadow:var(--shadow-raised);padding:10px 12px;font-size:13px}
+.toast.ok{border-left-color:var(--color-success)}.toast.err{border-left-color:var(--color-danger)}.toast.warn{border-left-color:var(--color-warning)}
+.toast b{display:block;font-size:14px}
+
+/* ---------- phone (< 768px, like the app's md breakpoint) ---------- */
+.app.phone{grid-template-columns:minmax(0,1fr)}
+.app.phone .side{position:fixed;z-index:40;left:0;top:0;bottom:0;width:300px;transform:translateX(-100%);transition:transform .18s}
+.app.phone.drawer .side{transform:none;box-shadow:var(--shadow-raised)}
+.app.phone .top{gap:4px;padding:8px}
+.app.phone .desk{display:none}
+.app .top .phoneonly{display:none}
+.app.phone .top .phoneonly{display:inline-flex}
+.app.phone .envsel .lbl{display:none}
+.app.phone .envsel{margin-right:auto}
+.app.phone .tabbar .right .desk{display:none}
+.app.phone .pr-switch{display:flex}
+.pr-switch{display:none;border-bottom:1px solid var(--color-border)}
+.pr-switch button{flex:1;height:40px;border:0;background:none;font-weight:500;border-bottom:2px solid transparent;color:var(--color-text-muted)}
+.pr-switch button.on{color:var(--color-text);border-bottom-color:var(--color-primary)}
+.app.phone .urlrow{flex-wrap:wrap}
+.app.phone .url{flex:1 1 100%}
+.app.phone .urlrow .desk{display:none}
+.app.phone .urlrow .tools{margin-left:auto}
+.app.phone .crumb .fav span{display:none}
+.app.phone .kv .h{display:none}
+.app.phone .kv .r{grid-template-columns:36px minmax(0,1fr) 36px}
+.app.phone .kv .r>.vcell{grid-column:2/3}
+.app.phone .kv .r>.dcell{display:none}
+.app.phone .kv .r>div{border-right:0}
+.app.phone .vt .h{display:none}
+.app.phone .vt .r{grid-template-columns:32px minmax(0,1fr) auto 36px;grid-auto-rows:auto}
+.app.phone .vt .r>div{border-right:0}
+.app.phone .vt .r>div:last-child{grid-column:4;grid-row:1}
+.app.phone .vt .r>.c-init,.app.phone .vt .r>.c-cur{grid-column:2/5}
+.app.phone .vt .r>.c-init::before{content:"Initial";color:var(--color-text-muted);font:13px var(--font-sans);width:56px;flex-shrink:0}
+.app.phone .vt .r>.c-cur::before{content:"Current";color:var(--color-text-muted);font:13px var(--font-sans);width:56px;flex-shrink:0}
+.app.phone .resp{max-height:none;flex:1}
+.app.phone .content.show-resp .reqpart{display:none}
+.app.phone .content:not(.show-resp) .resp{display:none}
+.app.phone .envtitle{flex-wrap:wrap}
+.app.phone .envtitle h2{flex:1 1 100%}
+body.force-phone{background:#d5d8dc}
+body.force-phone .app{width:390px;margin:0 auto;border-left:1px solid var(--color-border);border-right:1px solid var(--color-border);position:relative;transform:translateZ(0)}
+body.force-phone .app .side{position:absolute}
+
+/* ---------- prototype tools (not part of the app) ---------- */
+/* docked under the app, never over it */
+.proto-btn{position:fixed;z-index:90;left:0;right:0;bottom:0;height:28px;background:#1f2937;color:#e5e7eb;border:0;border-radius:0;padding:0 12px;font-size:12px;font-weight:600;text-align:left}
+.proto{position:fixed;z-index:91;left:0;bottom:28px;width:330px;max-width:100vw;max-height:calc(100vh - 40px);overflow:auto;background:#111827;color:#e5e7eb;border-radius:10px;padding:12px;font-size:12px;box-shadow:0 8px 30px rgb(0 0 0/.4)}
+.proto h4{margin:10px 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#9ca3af}
+.proto h4:first-child{margin-top:0}
+.proto .seg{display:flex;gap:4px;flex-wrap:wrap}
+.proto button{background:#374151;color:#f9fafb;border:0;border-radius:5px;padding:5px 8px;font-size:12px;text-align:left}
+.proto button.on{background:#c2410c}
+.proto .states{display:flex;flex-direction:column;gap:3px}
+.proto .states button{background:transparent;padding:4px 6px}.proto .states button:hover{background:#374151}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-chevr" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-dchev" viewBox="0 0 24 24"><path d="m11 17-5-5 5-5M18 17l-5-5 5-5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></symbol>
+  <symbol id="i-hdots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></symbol>
+  <symbol id="i-braces" viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7M7 3v4a1 1 0 0 0 1 1h7"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3l14 9-14 9V3z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M8 16H3v5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></symbol>
+  <symbol id="i-cookie" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><path d="M8.5 8.5v.01M16 15.5v.01M12 12v.01M11 17v.01M7 14v.01"/></symbol>
+  <symbol id="i-paste" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></symbol>
+</svg>
+
+<div id="app" class="app" data-testid="app"></div>
+<div id="layer"></div>
+<div class="toasts" id="toasts" data-testid="toasts"></div>
+<button class="proto-btn" data-testid="proto-toggle" data-act="protoToggle">Prototype tools (not part of the app) ▴</button>
+<div class="proto hide" id="proto" data-testid="proto-panel"></div>
+
+<script>
+'use strict';
+/* ============================== helpers ============================== */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ic = (id, cls = '') => `<svg class="ic ${cls}"><use href="#i-${id}"/></svg>`;
+const MB = 1024 * 1024, KB = 1024;
+const fmtSize = (n) => n >= 1024 * MB ? `${(n / 1024 / MB).toFixed(1)} GB` : n >= MB ? `${(n / MB).toFixed(1)} MB` : n >= KB ? `${Math.round(n / KB)} KB` : `${n} B`;
+const uid = () => Math.random().toString(36).slice(2, 9);
+/** Name stem truncates, extension stays visible. */
+const fileName = (name) => { const d = name.lastIndexOf('.'); const cut = d > 0 && name.length - d <= 10 ? d : name.length;
+  return `<span class="fname" title="${esc(name)}" data-testid="file-name"><span class="stem" dir="auto">${esc(name.slice(0, cut))}</span><span class="ext">${esc(name.slice(cut))}</span></span>`; };
+const hlVars = (s) => esc(s).replace(/\{\{([^}]+)\}\}/g, '<span class="v">{{$1}}</span>');
+
+/* ============================== seed (replace per feature) ============================== */
+let SEED = () => ({
+  workspace: 'Acme team', user: 'Dana Levi', role: 'editor',
+  collections: [
+    { id: 'c1', name: 'Orders API', open: true, items: [
+      { id: 'r1', name: 'Create order', method: 'POST', url: '{{baseUrl}}/orders', bodyMode: 'raw', lang: 'JSON',
+        raw: '{\n  "customer": "{{customerId}}",\n  "items": [ { "sku": "A-100", "qty": 2 } ]\n}', form: [], binary: null },
+      { id: 'r2', name: 'Upload receipt', method: 'POST', url: '{{baseUrl}}/receipts', bodyMode: 'form-data', raw: '', lang: 'JSON',
+        form: [{ id: 'f1', on: true, key: 'note', type: 'text', value: 'March receipts' }, { id: 'f2', on: true, key: 'file', type: 'file', file: null }], binary: null },
+      { id: 'r3', name: 'Get order', method: 'GET', url: '{{baseUrl}}/orders/7', bodyMode: 'none', raw: '', lang: 'JSON', form: [], binary: null },
+    ] },
+  ],
+  globals: { name: 'Globals (Common)', vars: [ { id: 'g1', on: true, key: 'customerId', init: 'C-2041', cur: '' } ] },
+  envs: [
+    { id: 'e1', name: 'dev', vars: [ { id: 'v1', on: true, key: 'baseUrl', init: 'https://dev.api.test', cur: '' } ] },
+    { id: 'e2', name: 'prod', vars: [ { id: 'v2', on: true, key: 'baseUrl', init: 'https://api.test', cur: '' } ] },
+  ],
+  activeEnv: null,
+  tabs: [{ kind: 'req', id: 'r1' }], active: 0,
+  sideTab: 'collections', reqTab: 'Body', drawer: false, showResp: false, resp: {}, dirty: {},
+});
+let S = SEED();
+
+/* ============================== lookups ============================== */
+const allReqs = () => S.collections.flatMap((c) => c.items.map((r) => Object.assign(r, { _col: c })));
+const reqById = (id) => allReqs().find((r) => r.id === id);
+const envById = (id) => id === 'global' ? S.globals : S.envs.find((e) => e.id === id);
+const activeTab = () => S.tabs[S.active];
+const curReq = () => activeTab()?.kind === 'req' ? reqById(activeTab().id) : null;
+const canEdit = () => S.role !== 'viewer';
+const isPhone = () => document.body.classList.contains('force-phone') || innerWidth < 768;
+
+/* ============================== render ============================== */
+function render() {
+  const app = $('#app');
+  app.classList.toggle('phone', isPhone());
+  app.classList.toggle('drawer', !!S.drawer);
+  app.innerHTML = renderSide() + `<div class="main">${renderTop()}${renderTabbar()}<div class="content ${S.showResp ? 'show-resp' : ''}" data-testid="content">${renderContent()}</div>${renderConsole()}</div>`;
+  afterRender();
+}
+let afterRenderHooks = [];
+function afterRender() { afterRenderHooks.forEach((f) => f()); }
+
+function renderSide() {
+  const t = S.sideTab;
+  let body = '';
+  if (t === 'collections') {
+    body = `<div class="filter"><div class="in">${ic('search', 'sm')} Filter requests…</div><span class="muted" style="font-size:13px">Manual</span>${ic('chev', 'sm')}<button class="iconbtn" data-testid="side-add" title="New">${ic('plus')}</button></div>
+    <div class="tree" data-testid="tree">${S.collections.map((c) => `
+      <div class="node" data-act="toggleCol" data-id="${c.id}" data-testid="col-${c.id}">${ic(c.open ? 'chev' : 'chevr', 'sm')}${ic('folder', 'sm')}<span class="t" style="font-weight:500">${esc(c.name)}</span>${ic('dots', 'sm')}</div>
+      ${c.open ? c.items.map((r) => `<div class="node req ${curReq()?.id === r.id ? 'on' : ''}" data-act="openReq" data-id="${r.id}" data-testid="tree-req-${r.id}"><span class="m ${r.method}">${r.method}</span><span class="t" dir="auto">${esc(r.name)}</span></div>`).join('') : ''}`).join('')}</div>`;
+  } else if (t === 'envs') {
+    const a = activeTab();
+    const row = (id, icon, name, testid) => `<div class="node ${a?.kind === 'env' && a.id === id ? 'req on' : ''}" style="margin:2px 0" data-act="openEnv" data-id="${id}" data-testid="${testid}">${ic(icon, 'sm')}<span class="t" dir="auto">${esc(name)}</span>${id !== 'global' ? ic('dots', 'sm') : ''}</div>`;
+    body = `<div class="envhead">Environments <button class="iconbtn" data-testid="env-add" title="New environment">${ic('plus')}</button></div>
+    <div class="tree">${row('global', 'globe', S.globals.name, 'side-globals')}<div class="node" style="margin:2px 0">${ic('braces', 'sm')}<span class="t">Profile Variables</span></div>${S.envs.map((e) => row(e.id, 'layers', e.name, 'side-env-' + e.name)).join('')}</div>`;
+  } else body = `<div class="tree muted" style="padding:16px;font-size:13px">No history yet.</div>`;
+  return `<aside class="side" data-testid="sidebar">
+    <div class="ws"><div class="logo">${ic('layers')}</div><div class="name">${esc(S.workspace)}</div>${ic('chev', 'sm')}<button class="iconbtn" data-act="drawer" title="Collapse">${ic('dchev')}</button></div>
+    <div class="inviterow"><button class="btn sm">${ic('user', 'sm')} Invite</button></div>
+    <div class="stabs">${[['collections', 'Collections'], ['envs', 'Envs'], ['history', 'History']].map(([k, l]) => `<button class="${t === k ? 'on' : ''}" data-act="sideTab" data-id="${k}" data-testid="side-tab-${k}">${l}</button>`).join('')}</div>
+    ${body}
+    <div class="user"><div class="avatar">${esc(S.user[0])}</div><div style="flex:1"><b>${esc(S.user)}</b><span class="muted">${S.role === 'viewer' ? 'Workspace viewer' : 'Workspace editor'}</span></div></div>
+  </aside>`;
+}
+
+function renderTop() {
+  const env = S.envs.find((e) => e.id === S.activeEnv);
+  return `<header class="top" data-testid="topbar">
+    <button class="tb phoneonly" data-act="drawer" data-testid="hamburger" title="Menu" style="margin-right:auto">${ic('menu', 'lg')}</button>
+    <button class="tb desk" title="Theme" data-act="theme">${ic('moon')}</button>
+    <button class="tb desk">${ic('cookie')} Cookies</button>
+    <button class="tb desk">${ic('down')} Get app</button>
+    <span class="sep desk"></span>
+    <div class="envsel"><button data-act="envMenu" data-testid="env-select"><span class="lbl">Env:</span> ${env ? esc(env.name) : 'No environment'} ${ic('chev', 'sm')}</button><button class="eye" title="Quick look">${ic('eye')}</button></div>
+    <span class="sep desk"></span>
+    <button class="tb" title="Search">${ic('search', 'lg')}</button>
+    <button class="tb" title="Settings" data-act="settings" data-testid="settings-btn">${ic('gear', 'lg')}</button>
+  </header>`;
+}
+
+function renderTabbar() {
+  return `<div class="tabbar" data-testid="tabbar">${S.tabs.map((t, i) => {
+    const on = i === S.active ? 'on' : '';
+    if (t.kind === 'req') { const r = reqById(t.id); return `<div class="tab ${on}" data-act="tab" data-i="${i}" data-testid="tab-${t.id}"><span class="m ${r.method}">${r.method}</span><span dir="auto" style="overflow:hidden;text-overflow:ellipsis">${esc(r.name)}</span>${S.dirty[t.id] ? '<span class="dot"></span>' : ''}<button class="x" data-act="closeTab" data-i="${i}" title="Close">✕</button></div>`; }
+    const e = envById(t.id); return `<div class="tab ${on}" data-act="tab" data-i="${i}" data-testid="tab-env-${t.id}">${ic(t.id === 'global' ? 'globe' : 'layers', 'sm')}<span dir="auto">${esc(e.name)}</span>${S.dirty['env:' + t.id] ? '<span class="dot"></span>' : ''}<button class="x" data-act="closeTab" data-i="${i}" title="Close">✕</button></div>`;
+  }).join('')}<div class="right"><span>${S.tabs.length}</span><button class="iconbtn" title="New tab">${ic('plus', 'sm')}</button><span class="desk">Connection</span></div></div>`;
+}
+
+function renderContent() {
+  const t = activeTab();
+  if (!t) return `<div style="padding:40px;text-align:center" class="muted">No open tabs.</div>`;
+  return t.kind === 'req' ? renderRequest(reqById(t.id)) : renderEnv(t.id);
+}
+
+function renderRequest(r) {
+  const tabs = ['Params', 'Authorization', 'Headers', 'Body', 'Pre-request Script', 'Tests', 'Comments', 'Settings'];
+  return `<div class="pr-switch"><button class="${!S.showResp ? 'on' : ''}" data-act="showResp" data-id="0" data-testid="phone-request">Request</button><button class="${S.showResp ? 'on' : ''}" data-act="showResp" data-id="1" data-testid="phone-response">Response</button></div>
+  <div class="reqpart" style="display:flex;flex-direction:column;flex:1;min-height:0">
+    <div class="crumb"><span class="c">${esc(r._col.name)}</span><span class="c">/</span><span dir="auto">${esc(r.name)}</span>${S.dirty[r.id] ? '<span class="unsaved"><i></i>Unsaved changes</span>' : ''}<span class="fav">${ic('star', 'sm')}<span>Favorite</span></span></div>
+    <div class="urlrow">
+      <div class="url"><select aria-label="Method" data-testid="method"><option>${r.method}</option></select><div class="u" data-testid="url">${hlVars(r.url)}</div></div>
+      <span class="tools"><button class="iconbtn desk" title="Generate code">&lt;/&gt;</button></span>
+      ${canEdit() ? `<div class="split"><button class="btn" data-act="saveReq" data-testid="save">${ic('save')} Save</button><button class="btn">${ic('chev', 'sm')}</button></div>` : ''}
+      <button class="btn pri send" data-act="send" data-testid="send">${ic('play', 'sm')} Send</button>
+    </div>
+    <div class="rtabs" role="tablist">${tabs.map((t) => `<button class="${S.reqTab === t ? 'on' : ''}" data-act="reqTab" data-id="${t}" data-testid="rtab-${t.replace(/\W/g, '')}">${t}${t === 'Body' && r.bodyMode !== 'none' ? ' <span style="color:var(--color-text-muted)">•</span>' : ''}</button>`).join('')}</div>
+    <div class="rbody" data-testid="rbody">${S.reqTab === 'Body' ? renderBody(r) : `<div class="muted" style="font-size:13px">${esc(S.reqTab)}: not part of this prototype.</div>`}</div>
+  </div>
+  ${renderResponse(r)}`;
+}
+
+function renderBody(r) {
+  const modes = ['none', 'form-data', 'x-www-form-urlencoded', 'raw', 'binary', 'GraphQL'];
+  const radios = `<div class="modes" data-testid="body-modes">${modes.map((m) => `<label><input type="radio" name="bm" ${r.bodyMode === m ? 'checked' : ''} ${canEdit() ? '' : 'disabled'} data-act="bodyMode" data-id="${m}" data-testid="bm-${m}">${m}</label>`).join('')}
+    ${r.bodyMode === 'raw' ? `<select class="sel" style="width:108px"><option>${r.lang}</option></select><button class="btn sm">Beautify</button>` : ''}</div>`;
+  if (r.bodyMode === 'raw') return radios + renderRawEditor(r);
+  if (r.bodyMode === 'form-data') return radios + renderFormData(r);
+  if (r.bodyMode === 'binary') return radios + renderBinary(r);
+  return radios + `<div class="muted" style="font-size:13px">This request has no body.</div>`;
+}
+
+function renderRawEditor(r) {
+  const lines = r.raw.split('\n').length;
+  return `<div class="editor" data-testid="body-editor"><div class="gutter" data-testid="gutter">${Array.from({ length: Math.max(lines, 1) }, (_, i) => `<div>${i + 1}</div>`).join('')}</div>
+    <textarea class="code" spellcheck="false" data-testid="body-raw" data-id="${r.id}" ${canEdit() ? '' : 'readonly'}>${esc(r.raw)}</textarea></div>`;
+}
+
+function renderFormData(r) {
+  return `<div class="kv" data-testid="formdata"><div class="h"><div></div><div>Key</div><div>Value</div><div>Description</div><div></div></div>
+    ${r.form.map((row, i) => `<div class="r" data-testid="fd-row-${i}">
+      <div class="cb"><input type="checkbox" ${row.on ? 'checked' : ''}></div>
+      <div style="display:flex;gap:6px;align-items:flex-start"><input class="cell" value="${esc(row.key)}" placeholder="Key" data-testid="fd-key-${i}">${canEdit() ? `<select class="type"><option ${row.type === 'text' ? 'selected' : ''}>Text</option><option ${row.type === 'file' ? 'selected' : ''}>File</option></select>` : ''}</div>
+      <div class="vcell">${row.type === 'file' ? renderFileCell(r, row, i) : `<input class="cell" value="${esc(row.value)}" placeholder="Value">`}</div>
+      <div class="dcell"><input class="cell" placeholder="Description"></div>
+      <div style="display:flex;justify-content:center">${canEdit() ? `<button class="iconbtn" title="Delete row">${ic('trash', 'sm')}</button>` : ''}</div>
+    </div>`).join('')}
+    ${canEdit() ? `<div class="r"><div></div><div><input class="cell" placeholder="Key"></div><div class="vcell"><input class="cell" placeholder="Value"></div><div class="dcell"><input class="cell" placeholder="Description"></div><div></div></div>` : ''}
+  </div>
+  <div class="kfoot" data-testid="fd-footer"><span>${r.form.filter((x) => x.type === 'file' && x.file?.saved).length} of 5 files saved with this request · up to 1 MB each</span></div>`;
+}
+/** Template version of the form-data File cell (form-data-files-spec.md). Features override it. */
+function renderFileCell(r, row, i) {
+  if (!row.file) return canEdit() ? `<div class="fileline"><button class="btn sm" data-testid="fd-choose-${i}">Choose file</button><span class="muted desk">or drop it here</span></div>` : '<span class="muted">No file</span>';
+  return `<div class="fileline">${ic('file', 'sm')}${fileName(row.file.name)}<span class="size">${fmtSize(row.file.size)}</span></div><div class="st ok">${ic('check', 'sm')} Saved with the request</div>`;
+}
+function renderBinary(r) {
+  if (!r.binary) return `<div class="dropzone" data-testid="binary-drop"><span class="desk">Drop a file here</span>${canEdit() ? '<button class="btn" data-testid="binary-choose">Choose file</button>' : ''}<span style="font-size:12px">Files up to 1 MB are saved with the request. Bigger files are sent, but not saved.</span></div>`;
+  return `<div class="card" data-testid="binary-card"><div class="fileline">${ic('file', 'lg')}${fileName(r.binary.name)}<span class="size">${fmtSize(r.binary.size)}</span></div><div class="st ok">${ic('check', 'sm')} Saved with the request</div></div>`;
+}
+
+function renderResponse(r) {
+  const x = S.resp[r.id];
+  if (!x) return `<div class="resp" data-testid="response"><div class="bar"><b>Response</b><span class="hint">Hit Send to get a response · ⌘↵</span></div></div>`;
+  return `<div class="resp" data-testid="response"><div class="bar"><b>Response</b><span class="ok">${x.status}</span><span class="hint">${x.time} ms · ${x.size}</span></div><pre data-testid="response-body">${esc(x.body)}</pre></div>`;
+}
+
+function renderEnv(id) {
+  const e = envById(id);
+  return `<div class="envpage" data-testid="env-editor-${id}">
+    <div class="envtitle"><h2 dir="auto">${id === 'global' ? '' : esc(e.name)}</h2>
+      ${canEdit() ? `<button class="btn" data-act="saveEnv" data-id="${id}" data-testid="env-save" ${S.dirty['env:' + id] ? '' : 'disabled'}>${ic('save')} Save</button><button class="btn" disabled>Persist all</button>` : ''}
+      <button class="btn" data-act="exportEnv" data-id="${id}" data-testid="env-export">${ic('down')} Export</button></div>
+    <div class="vt" data-testid="var-table"><div class="h"><div></div><div>Variable</div><div style="justify-content:center">Masked</div><div>Initial value</div><div>Current value</div><div></div></div>
+      ${e.vars.map((v, i) => renderVarRow(id, v, i)).join('')}
+      ${canEdit() ? renderAddVar(id) : ''}
+    </div>${renderEnvFooter(id)}</div>`;
+}
+function renderVarRow(envId, v, i) {
+  return `<div class="r" data-testid="var-row-${v.key || i}">
+    <div><input type="checkbox" ${v.on ? 'checked' : ''} ${canEdit() ? '' : 'disabled'}></div>
+    <div><input class="cell" value="${esc(v.key)}" placeholder="Variable" data-testid="var-key-${i}" data-env="${envId}" data-vid="${v.id}" data-field="key" ${canEdit() ? '' : 'readonly'}></div>
+    <div class="plain">${ic('eye', 'sm')} Plain</div>
+    <div class="c-init"><input class="cell" value="${esc(v.init)}" placeholder="Value" data-testid="var-init-${i}" data-env="${envId}" data-vid="${v.id}" data-field="init" ${canEdit() ? '' : 'readonly'}></div>
+    <div class="c-cur"><input class="cell" value="${esc(v.cur)}" placeholder="(uses initial)" data-env="${envId}" data-vid="${v.id}" data-field="cur"></div>
+    <div>${canEdit() ? `<button class="iconbtn" title="Delete variable">${ic('trash', 'sm')}</button>` : ''}</div></div>`;
+}
+function renderAddVar(id) { return `<button class="add" data-act="addVar" data-id="${id}" data-testid="add-var">${ic('plus', 'sm')} Add variable</button>`; }
+function renderEnvFooter() { return ''; }
+
+function renderConsole() { return `<div class="console"><span>›_ Console</span><span>Online</span></div>`; }
+
+/* ============================== layers ============================== */
+function closeLayer() { $('#layer').innerHTML = ''; }
+function menu(anchor, html, testid = 'menu') {
+  const r = anchor.getBoundingClientRect();
+  $('#layer').innerHTML = `<div class="menu" data-testid="${testid}" role="menu">${html}</div>`;
+  const m = $('#layer .menu');
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+  m.style.top = (r.bottom + 4 + h > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+}
+function menuAt(x, y, html, testid = 'menu') {
+  $('#layer').innerHTML = `<div class="menu" data-testid="${testid}" role="menu">${html}</div>`;
+  const m = $('#layer .menu');
+  m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + 'px';
+  m.style.top = Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 8)) + 'px';
+}
+function dialog(title, body, foot, testid = 'dialog') {
+  $('#layer').innerHTML = `<div class="overlay" data-act="overlay"><div class="dialog" role="dialog" aria-modal="true" aria-label="${esc(title)}" data-testid="${testid}">
+    <div class="dh">${esc(title)}<button class="iconbtn" data-act="close" title="Close" data-testid="dialog-close">${ic('x')}</button></div>
+    <div class="db">${body}</div><div class="df">${foot}</div></div></div>`;
+  const f = $('#layer .dialog input:not([type=radio]):not([type=checkbox]), #layer .dialog select, #layer .dialog textarea'); if (f) f.focus();
+}
+function toast(title, text = '', kind = 'info') {
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`; el.setAttribute('data-testid', 'toast'); el.setAttribute('role', 'status');
+  el.innerHTML = `<b>${esc(title)}</b>${text ? `<span>${text}</span>` : ''}`;
+  $('#toasts').appendChild(el); setTimeout(() => el.remove(), 6000);
+}
+
+/* ============================== actions ============================== */
+const A = {
+  protoToggle() { $('#proto').classList.toggle('hide'); renderProto(); },
+  close: closeLayer,
+  overlay(el, ev) { if (ev.target === el) closeLayer(); },
+  drawer() { S.drawer = !S.drawer; render(); },
+  theme() { document.documentElement.classList.toggle('dark'); },
+  sideTab(el) { S.sideTab = el.dataset.id; render(); },
+  toggleCol(el) { const c = S.collections.find((x) => x.id === el.dataset.id); c.open = !c.open; render(); },
+  openReq(el) { openTab({ kind: 'req', id: el.dataset.id }); },
+  openEnv(el) { openTab({ kind: 'env', id: el.dataset.id }); },
+  tab(el, ev) { if (ev.target.closest('[data-act=closeTab]')) return; S.active = +el.dataset.i; render(); },
+  closeTab(el) { S.tabs.splice(+el.dataset.i, 1); S.active = Math.min(S.active, S.tabs.length - 1); render(); },
+  reqTab(el) { S.reqTab = el.dataset.id; render(); },
+  showResp(el) { S.showResp = el.dataset.id === '1'; render(); },
+  bodyMode(el) { const r = curReq(); r.bodyMode = el.dataset.id; S.dirty[r.id] = true; render(); },
+  saveReq() { const r = curReq(); delete S.dirty[r.id]; toast('Saved', esc(r.name), 'ok'); render(); },
+  saveEnv(el) { delete S.dirty['env:' + el.dataset.id]; toast('Saved', esc(envById(el.dataset.id).name), 'ok'); render(); },
+  exportEnv() { toast('Exported', 'The environment was downloaded as JSON.', 'ok'); },
+  addVar(el) { const e = envById(el.dataset.id); e.vars.push({ id: uid(), on: true, key: '', init: '', cur: '' }); S.dirty['env:' + el.dataset.id] = true; render(); },
+  envMenu(el) {
+    menu(el, `<button data-act="pickEnv" data-id="" data-testid="env-opt-none">No environment</button>${S.envs.map((e) => `<button data-act="pickEnv" data-id="${e.id}" data-testid="env-opt-${e.name}">${S.activeEnv === e.id ? ic('check', 'sm') : '<span style="width:14px"></span>'}${esc(e.name)}</button>`).join('')}`, 'env-menu');
+  },
+  pickEnv(el) { S.activeEnv = el.dataset.id || null; closeLayer(); render(); },
+  send() { const r = curReq(); S.resp[r.id] = { status: '200 OK', time: 143, size: '312 B', body: sendPreview(r) }; if (isPhone()) S.showResp = true; render(); },
+  settings() { dialog('Settings', '<div class="muted">Settings: not part of this prototype.</div>', '<button class="btn" data-act="close">Close</button>', 'settings'); },
+};
+function sendPreview(r) { return JSON.stringify({ method: r.method, url: resolveText(r.url), bodyMode: r.bodyMode }, null, 2); }
+/** Resolves {{var}} with the active scopes: environment overrides global (client/src/utils/varScopes.ts). */
+function scopeVars() { const m = new Map(); S.globals.vars.filter((v) => v.on && v.key).forEach((v) => m.set(v.key, { v, scope: 'Global' }));
+  const e = S.envs.find((x) => x.id === S.activeEnv); if (e) e.vars.filter((v) => v.on && v.key).forEach((v) => m.set(v.key, { v, scope: e.name })); return m; }
+function resolveText(s) { const m = scopeVars(); return s.replace(/\{\{([^}]+)\}\}/g, (all, k) => { const x = m.get(k); return x ? (x.v.cur || x.v.init) : all; }); }
+function openTab(t) { const i = S.tabs.findIndex((x) => x.kind === t.kind && x.id === t.id); if (i >= 0) S.active = i; else { S.tabs.push(t); S.active = S.tabs.length - 1; } S.drawer = false; S.showResp = false; render(); }
+
+document.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-act]');
+  if (!el) { if (!ev.target.closest('.menu')) { const m = $('#layer .menu'); if (m) closeLayer(); } return; }
+  if (el.tagName === 'INPUT' && el.type === 'radio' && !el.checked) return;
+  const f = A[el.dataset.act]; if (f) { if ($('#layer .menu') && el.dataset.act !== 'envMenu') closeLayer(); f(el, ev); }
+});
+document.addEventListener('input', (ev) => {
+  const t = ev.target;
+  if (t.matches('[data-testid=body-raw]')) { const r = reqById(t.dataset.id); r.raw = t.value; S.dirty[r.id] = true; const g = $('[data-testid=gutter]'); const n = t.value.split('\n').length; if (g && g.children.length !== n) g.innerHTML = Array.from({ length: n }, (_, i) => `<div>${i + 1}</div>`).join(''); }
+  if (t.dataset.field && t.dataset.env) { const v = envById(t.dataset.env).vars.find((x) => x.id === t.dataset.vid); v[t.dataset.field] = t.value; S.dirty['env:' + t.dataset.env] = true; const s = $('[data-testid=env-save]'); if (s) s.disabled = false; }
+});
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeLayer(); });
+addEventListener('resize', () => { const p = isPhone(); if (p !== $('#app').classList.contains('phone')) render(); });
+
+/* ============================== prototype tools + States ============================== */
+let STATES = [
+  ['Request: raw body', () => { S.tabs = [{ kind: 'req', id: 'r1' }]; S.active = 0; S.reqTab = 'Body'; }],
+  ['Request: form-data', () => { openTabQuiet({ kind: 'req', id: 'r2' }); }],
+  ['Request: binary, empty', () => { openTabQuiet({ kind: 'req', id: 'r2' }); reqById('r2').bodyMode = 'binary'; }],
+  ['Request: after Send', () => { openTabQuiet({ kind: 'req', id: 'r1' }); A.send(); }],
+  ['Globals editor', () => { S.sideTab = 'envs'; openTabQuiet({ kind: 'env', id: 'global' }); }],
+  ['Environment editor (dev)', () => { S.sideTab = 'envs'; openTabQuiet({ kind: 'env', id: 'e1' }); }],
+  ['Dialog', () => dialog('Example dialog', '<p>Body text.</p>', '<button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="close">OK</button>')],
+  ['Toast', () => toast('Saved', 'Example toast.', 'ok')],
+];
+function openTabQuiet(t) { const i = S.tabs.findIndex((x) => x.kind === t.kind && x.id === t.id); if (i >= 0) S.active = i; else { S.tabs.push(t); S.active = S.tabs.length - 1; } S.reqTab = 'Body'; }
+let protoExtra = () => '';
+function renderProto() {
+  const p = $('#proto'); if (p.classList.contains('hide')) return;
+  const phone = document.body.classList.contains('force-phone');
+  p.innerHTML = `<h4>Role</h4><div class="seg"><button class="${S.role === 'editor' ? 'on' : ''}" data-act="pRole" data-id="editor" data-testid="proto-role-editor">Editor</button><button class="${S.role === 'viewer' ? 'on' : ''}" data-act="pRole" data-id="viewer" data-testid="proto-role-viewer">Viewer</button></div>
+    <h4>Width</h4><div class="seg"><button class="${!phone ? 'on' : ''}" data-act="pPhone" data-id="0" data-testid="proto-width-auto">Window width</button><button class="${phone ? 'on' : ''}" data-act="pPhone" data-id="1" data-testid="proto-width-phone">Phone 390px</button><button data-act="theme">Light / dark</button></div>
+    ${protoExtra()}
+    <h4>States</h4><div class="states">${STATES.map(([n], i) => `<button data-act="pState" data-i="${i}" data-testid="state-${i}">${esc(n)}</button>`).join('')}</div>
+    <h4>Reset</h4><div class="seg"><button data-act="pReset" data-testid="proto-reset">Reset all data</button></div>`;
+}
+Object.assign(A, {
+  pRole(el) { S.role = el.dataset.id; render(); renderProto(); },
+  pPhone(el) { document.body.classList.toggle('force-phone', el.dataset.id === '1'); render(); renderProto(); },
+  pState(el) { closeLayer(); const role = S.role; S = SEED(); S.role = role; STATES[+el.dataset.i][1](); render(); renderProto(); },
+  pReset() { closeLayer(); S = SEED(); render(); renderProto(); },
+});
+
+render();
+</script>
+</body>
+</html>

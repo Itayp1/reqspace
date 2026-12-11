@@ -3,6 +3,7 @@ import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed, registerUser
 import { request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
 import http from 'node:http';
 import { seedRequest } from '../requests/seed';
+import { fileVar } from '../scene';
 test.describe("History Logging", () => {
   test.describe.configure({ mode: "serial" });
   const timestamp = Date.now();
@@ -198,6 +199,41 @@ test('history restore keeps {{baseUrl}} and names the tab after the request', as
   await expect(page.locator('[data-testid^="tab-"]').filter({ hasText: 'qa-host.example.test' })).toHaveCount(0);
 });
 
+
+test('[FILE-VARS] history keeps {{name}} of a file variable as written, never the file content or its base64', async ({ page }) => {
+  await registerUser(page, 'hist_file');
+  let sent = '';
+  await page.route('http://qa-host.example.test/**', (route) => { sent = route.request().postData() ?? ''; return route.fulfill({ status: 200, body: 'ok' }); });
+  const ws = (await (await page.request.get('/api/workspaces')).json()).find((w: any) => w.isPersonal)._id;
+  const bytes = Buffer.from('FILE-CONTENT-'.repeat(40));
+  await fileVar(page, ws, 'doc', bytes, { name: 'doc.bin' });
+  const col = await (await page.request.post(`/api/workspaces/${ws}/collections`, { data: { name: 'File Col' } })).json();
+  await page.request.post(`/api/collections/${col._id}/requests`, {
+    data: { name: 'Upload', method: 'POST', url: 'http://qa-host.example.test/up', headers: [{ key: 'X-Doc', value: '{{doc}}', enabled: true }], body: { mode: 'raw', raw: '{"file":"{{doc}}"}', rawLanguage: 'json' } },
+  });
+  await page.reload();
+  await page.getByTestId('node-File Col').click();
+  await page.getByTestId('node-Upload').click();
+  const saved = page.waitForResponse((r) => /\/history$/.test(r.url()) && r.request().method() === 'POST');
+  await page.getByTestId('request-send-btn').click();
+  const posted = (await saved).request().postData() ?? '';
+  await expect(page.getByTestId('response-status')).toContainText('200');
+
+  const b64 = bytes.toString('base64');
+  expect(sent).toBe(`{"file":"${b64}"}`); // the server got the file
+  // What is stored is the request as written.
+  expect(posted).toContain('{{doc}}');
+  expect(posted).not.toContain(b64.slice(0, 40));
+  const list = await (await page.request.get(`/api/workspaces/${ws}/history`)).json();
+  const entry = await (await page.request.get(`/api/history/${(list.items ?? list)[0]._id}`)).text();
+  expect(entry).toContain('{{doc}}');
+  expect(entry).not.toContain(b64.slice(0, 40));
+
+  // Restoring it gives the name back, and the Console shows the name too.
+  await page.getByTestId('tab-history').click();
+  await page.getByTestId('history-item').first().click();
+  await expect(page.locator('body')).not.toContainText(b64.slice(0, 40));
+});
 
 test('history Save/Delete buttons become visible when keyboard focus lands in the row', async ({ page }) => {
   await registerUser(page, 'hist_kbd');
@@ -742,7 +778,8 @@ test('[HISTORY-FILE-413] a send with a 5 MB form-data file is still recorded, wi
     const items = (await (await page.request.get(`/api/workspaces/${ws.id ?? ws._id}/history`)).json()).items;
     expect(items).toHaveLength(1);
     const entry = await (await page.request.get(`/api/history/${items[0]._id}`)).json();
-    expect(entry.requestSnapshot.body.items[0]).toEqual({ type: 'file', key: 'doc', filename: 'big.bin', size: 5 * 1024 * 1024 });
+    // FILE-VARS: a picked file over 1 MB is a temporary file of the window, and history keeps the name as written ({{temp.big}}); still no content.
+    expect(entry.requestSnapshot.body.items[0]).toEqual({ type: 'file', key: 'doc', filename: 'big.bin', size: 5 * 1024 * 1024, var: 'temp.big' });
   } finally {
     srv.close();
   }

@@ -1,9 +1,10 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
 import { pickOption, registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, apiAs } from '../helpers';
-import { mockServer, scene, envVar } from '../scene';
+import { mockServer, scene, envVar, fileVar } from '../scene';
 import { request as pwRequest } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
+import { createHash } from 'crypto';
 
 test.describe('Environments Operations', () => {
   // Run serially to reuse state
@@ -60,6 +61,7 @@ test.describe('Environments Operations', () => {
 
     // Add a variable
     await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('add-var-text').click();
     await page.getByTestId('env-var-key-0').fill('baseUrl');
     await page.getByTestId('env-var-initial-0').fill('https://api.staging.example.com');
     // Save the environment
@@ -88,6 +90,7 @@ test.describe('Environments Operations', () => {
     // 1. Setup Globals
     await page.getByText('Globals (Common)').click();
     await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('add-var-text').click();
     await page.getByTestId('env-var-key-0').fill('api_key');
     await page.getByTestId('env-var-initial-0').fill('global_secret');
 
@@ -122,6 +125,7 @@ test.describe('Environments Operations', () => {
     await expect(page.getByTestId('env-node-Precedence Env')).toBeVisible();
 
     await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('add-var-text').click();
     await page.getByTestId('env-var-key-0').fill('api_key');
     await page.getByTestId('env-var-initial-0').fill('env_secret');
     await page.getByTestId('env-save-btn').click();
@@ -168,6 +172,7 @@ test.describe('Add variable focuses the key input', () => {
     await page.getByTestId('prompt-input').press('Enter');
     await expect(page.getByTestId('env-node-Focus Env')).toBeVisible();
     await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('add-var-text').click();
     await page.keyboard.type('tmpvar');
     await expect(page.getByTestId('env-var-key-0')).toHaveValue('tmpvar');
   });
@@ -193,6 +198,7 @@ test('environment Save confirms with a toast and is disabled when clean', async 
   const save = page.getByTestId('env-save-btn');
   await expect(save).toBeDisabled();
   await page.getByTestId('add-env-var-btn').click();
+  await page.getByTestId('add-var-text').click();
   await page.getByTestId('env-var-key-0').fill('k');
   await expect(save).toBeEnabled();
   await save.click();
@@ -330,6 +336,7 @@ test('environment tab: adding a row and never filling it leaves the tab clean', 
   await page.getByTestId('prompt-input').press('Enter');
   await expect(page.getByTestId('env-node-Dirty Env')).toBeVisible();
   await page.getByTestId('add-env-var-btn').click();
+  await page.getByTestId('add-var-text').click();
   await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
   await expect(page.getByTestId('env-save-btn')).toBeDisabled();
 });
@@ -364,6 +371,7 @@ test('QA-Q5: Initial and Current value headers explain the difference', async ({
   await page.getByTestId('prompt-input').fill('Tips');
   await page.getByTestId('prompt-submit').click();
   await page.getByTestId('add-env-var-btn').click();
+  await page.getByTestId('add-var-text').click();
   // ENV-WORDING: both values are saved with the workspace (owner decision); Current is not per-device.
   await expect(page.getByTestId('env-initial-header')).toHaveAttribute('title', 'Saved with the workspace; used when Current is empty.');
   await expect(page.getByTestId('env-current-header')).toHaveAttribute('title', 'Saved with the workspace and visible to its members (secret values: editors and owners only). Overrides Initial when set; leave empty to use Initial.');
@@ -391,6 +399,7 @@ test.describe('Environment sidebar actions', () => {
     await page.getByTestId('prompt-input').press('Enter');
     await expect(page.getByTestId(`env-node-${name}`)).toBeVisible();
     await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('add-var-text').click();
     await page.getByTestId('env-var-key-0').fill(key);
     await page.getByTestId('env-var-initial-0').fill(value);
     await page.getByTestId('env-save-btn').click();
@@ -564,6 +573,96 @@ test.describe('Environments API: duplicate names and secrets', () => {
     const asOwner = await (await owner.ctx.get(`/api/workspaces/${wsId}/environments`)).text();
     expect(asOwner).toContain('TOPSECRET');
   });
+  // FILE-VARS phase 1: the server side of file variables.
+  const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+  async function newWorkspace(ctx: import('@playwright/test').APIRequestContext) {
+    const ws = await (await ctx.post('/api/workspaces', { data: { name: uniq('ws') } })).json();
+    return ws.id ?? ws._id;
+  }
+  async function upload(ctx: import('@playwright/test').APIRequestContext, wsId: string, data: Buffer) {
+    const res = await ctx.put(`/api/workspaces/${wsId}/files/${sha(data)}`, { data, headers: { 'Content-Type': 'application/octet-stream', 'X-File-Type': 'text/plain' } });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    return sha(data);
+  }
+  const fileOf = (sha256: string, extra: Record<string, unknown> = {}) => ({ sha256, name: 'a.txt', contentType: 'text/plain', mode: 'asis', ...extra });
+
+  test('[FILE-VARS] PATCH saves one file variable on the server\'s own list: add, replace, rename, disable, remove', async () => {
+    const { ctx } = await newUser('fv1');
+    const wsId = await newWorkspace(ctx);
+    const first = Buffer.from('first file'), second = Buffer.from('the second file');
+    const a = await upload(ctx, wsId, first), b = await upload(ctx, wsId, second);
+    const env = await (await ctx.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Files', variables: [v('TEXT', 'saved')] } })).json();
+    const url = `/api/environments/${env.id ?? env._id}/variables`;
+    const stored = async () => (await (await ctx.get(`/api/workspaces/${wsId}/environments`)).json())[0];
+
+    // Add: the size is the server's, the other row is untouched, and the answer is the one row (not the scope).
+    const add = await ctx.patch(url, { data: { key: 'doc', set: { key: 'doc', enabled: true, file: fileOf(a, { size: 123456 }) } } });
+    expect(add.status(), await add.text()).toBe(200);
+    expect(await add.json()).toEqual({ variable: { key: 'doc', type: 'file', enabled: true, file: fileOf(a, { size: first.length }) }, version: 1, usedBytes: first.length + second.length });
+    expect((await stored()).variables).toEqual([v('TEXT', 'saved'), { key: 'doc', type: 'file', enabled: true, file: fileOf(a, { size: first.length }) }]);
+
+    // Replace the file, then rename; a name that is taken is refused.
+    const replace = await (await ctx.patch(url, { data: { key: 'doc', set: { key: 'doc', enabled: true, file: fileOf(b, { mode: 'base64' }) } } })).json();
+    expect(replace.variable.file).toEqual(fileOf(b, { mode: 'base64', size: second.length }));
+    expect((await ctx.patch(url, { data: { key: 'doc', set: { key: 'TEXT', file: fileOf(b) } } })).status()).toBe(409);
+    expect((await ctx.patch(url, { data: { key: 'doc', set: { key: 'contract', enabled: false, file: fileOf(b) } } })).status()).toBe(200);
+    expect((await stored()).variables.map((x: any) => [x.key, x.enabled])).toEqual([['TEXT', true], ['contract', false]]);
+
+    // Refused: a file the workspace does not hold, a name kept for temporary files, a body with neither set nor remove.
+    expect((await ctx.patch(url, { data: { key: 'contract', set: { key: 'contract', file: fileOf('c'.repeat(64)) } } })).status()).toBe(400);
+    expect((await ctx.patch(url, { data: { key: 'x', set: { key: 'temp.x', file: fileOf(a) } } })).status()).toBe(400);
+    expect((await ctx.patch(url, { data: { key: 'contract' } })).status()).toBe(400);
+    expect((await stored()).version).toBe(3);
+
+    // A full save on the version from before the file saves is a conflict, as after anybody's save.
+    const stale = await ctx.put(`/api/environments/${env.id ?? env._id}`, { data: { variables: [v('TEXT', 'late')], baseVersion: 0 } });
+    expect(stale.status()).toBe(409);
+    expect((await stale.json()).code).toBe('STALE');
+
+    expect((await ctx.patch(url, { data: { key: 'contract', remove: true } })).status()).toBe(200);
+    expect((await stored()).variables).toEqual([v('TEXT', 'saved')]);
+    expect((await ctx.patch(url, { data: { key: 'contract', remove: true } })).status()).toBe(404);
+
+    // Globals take the same save.
+    const globals = await ctx.patch(`/api/workspaces/${wsId}/global-environment/variables`, { data: { key: 'g', set: { key: 'g', enabled: true, file: fileOf(a) } } });
+    expect(globals.status(), await globals.text()).toBe(200);
+    expect((await (await ctx.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables).toEqual([{ key: 'g', type: 'file', enabled: true, file: fileOf(a, { size: first.length }) }]);
+  });
+
+  test('[FILE-VARS] a full save checks its file rows; a file of 1 to 6 MB is for a variable, not for a request', async () => {
+    const { ctx } = await newUser('fv2');
+    const wsId = await newWorkspace(ctx);
+    const limits = await (await ctx.get(`/api/workspaces/${wsId}/files`)).json();
+    expect(limits).toMatchObject({ maxFileBytes: 1024 * 1024, maxVariableBytes: 6144 * 1024, quotaBytes: 200 * 1024 * 1024 });
+
+    const big = Buffer.alloc(1536 * 1024, 'a');
+    const sha256 = await upload(ctx, wsId, big);
+    const tooBig = await ctx.put(`/api/workspaces/${wsId}/files/${sha(Buffer.alloc(6145 * 1024, 'b'))}`, { data: Buffer.alloc(6145 * 1024, 'b'), headers: { 'Content-Type': 'application/octet-stream' } });
+    expect(tooBig.status()).toBe(413);
+
+    const fileVar = (hash: string) => ({ key: 'doc', type: 'file', enabled: true, file: fileOf(hash) });
+    const made = await ctx.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Files', variables: [fileVar(sha256)] } });
+    expect(made.status(), await made.text()).toBe(201);
+    const env = await made.json();
+    expect(env.variables[0].file.size).toBe(big.length);
+    const unknown = await ctx.put(`/api/environments/${env.id ?? env._id}`, { data: { variables: [fileVar('c'.repeat(64))] } });
+    expect(unknown.status()).toBe(400);
+    expect((await unknown.json()).message).toBe('An attached file is not stored in this workspace');
+    expect((await ctx.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [fileVar(sha256)] } })).status()).toBe(200);
+
+    // The same stored file cannot be saved with a request: those keep the 1 MB limit.
+    const col = await (await ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
+    const req = await ctx.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'R', method: 'POST', url: 'http://example.com', body: { mode: 'binary', binary: { filename: 'a.txt', size: big.length, sha256 } } } });
+    expect(req.status()).toBe(400);
+    expect((await req.json()).message).toBe('An attached file is too big to be saved with a request');
+
+    // A copy into another workspace takes the file along.
+    const target = await newWorkspace(ctx);
+    const copy = await (await ctx.post(`/api/environments/${env.id ?? env._id}/duplicate`, { data: { workspaceId: target } })).json();
+    expect(copy.variables[0].file).toEqual(fileOf(sha256, { size: big.length }));
+    expect((await ctx.get(`/api/workspaces/${target}/files/${sha256}`)).status()).toBe(200);
+  });
+
   test('[SEC-ENC1] secret values are sealed in the database file but read back as plaintext', async () => {
     const dbPath = process.env.REQSPACE_E2E_DB_PATH;
     test.skip(!dbPath || !fs.existsSync(dbPath) || (process.env.DB_TYPE || 'sqlite') !== 'sqlite', 'needs the e2e SQLite file');
@@ -623,7 +722,7 @@ test.describe('ENV-PERSIST-ALL: Persist all current values', () => {
       ev('usesInitial', 'keep', ''),
     ]);
     const btn = page.getByTestId('env-persist-all-btn');
-    await expect(btn).toHaveAttribute('title', 'Copy every current value into its initial value');
+    await expect(btn).toHaveAttribute('title', 'Copies every Current value into its Initial value. Text variables only; files are not touched.');
     await expect(btn).toBeEnabled();
 
     // Cancel changes nothing.
@@ -718,6 +817,7 @@ test.describe('ENV-CTRL-S: the save shortcut in the environment editor', () => {
       await page.getByTestId('prompt-input').press('Enter');
       await expect(page.getByTestId('env-node-KeyEnv')).toBeVisible();
       await page.getByTestId('add-env-var-btn').click();
+      await page.getByTestId('add-var-text').click();
       await page.getByTestId('env-var-key-0').fill('k');
       await page.getByTestId('env-var-initial-0').fill('v1');
       await page.getByTestId('env-var-initial-0').press(combo);
@@ -730,8 +830,11 @@ test.describe('ENV-CTRL-S: the save shortcut in the environment editor', () => {
       await page.keyboard.press(combo);
       await expect(page.getByTestId('env-save-btn')).toBeDisabled();
       await expect(page.getByTestId('save-req-name-input')).toHaveCount(0);
-      const envs = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
-      expect(envs.find((e: any) => e.name === 'KeyEnv').variables[0]).toEqual(expect.objectContaining({ key: 'k', initialValue: 'v2' }));
+      // The button is also disabled while the save is in flight, so poll the server.
+      await expect.poll(async () => {
+        const envs = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
+        return envs.find((e: any) => e.name === 'KeyEnv').variables[0];
+      }).toEqual(expect.objectContaining({ key: 'k', initialValue: 'v2' }));
     });
   }
 
@@ -745,6 +848,7 @@ test.describe('ENV-CTRL-S: the save shortcut in the environment editor', () => {
     await page.getByTestId('prompt-input').press('Enter');
     await expect(page.getByTestId('env-node-HebEnv')).toBeVisible();
     await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('add-var-text').click();
     await page.getByTestId('env-var-key-0').fill('k');
     await page.getByTestId('env-var-initial-0').fill('v1');
     const prevented = await page.getByTestId('env-var-initial-0').evaluate((el) => {
@@ -817,6 +921,50 @@ test.describe('environment conflicts across client sessions', () => {
     expect(await stored(page, wsId)).toBe('mine');
   });
 
+  // FILE-VARS: a file variable is saved at once with its own small PATCH, beside unsaved text edits.
+  const xml = { name: 'contract.xml', mimeType: 'application/xml', buffer: Buffer.from('<contract><id>42</id></contract>') };
+  async function addFileVariable(page: import('@playwright/test').Page) {
+    await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('add-var-file').click();
+    await page.getByTestId('env-var-file-1').setInputFiles(xml);
+    await expect(page.getByTestId('env-file-row-contract')).toContainText('contract.xml');
+    await expect(page.getByTestId('env-file-row-contract').getByTestId('var-sha')).toBeVisible();
+  }
+
+  test('[FILE-VARS] my own file variable under unsaved text edits is no conflict, and Save then goes through', async ({ page }) => {
+    const { wsId } = await openEnv(page, 'envfileown');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    await addFileVariable(page);
+    await page.waitForTimeout(1500); // the socket echo of the patch has arrived
+    await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
+    expect(await stored(page, wsId)).toBe('one'); // the text edit is still a draft; only the file was saved
+    await page.getByTestId('env-save-btn').click();
+    await expectToast(page, 'success', 'Environment saved');
+    await expect(page.getByText('Conflict Detected')).toHaveCount(0);
+    const env = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).find((e: any) => e.name === 'Shared');
+    expect(env.variables.map((x: any) => [x.key, x.type === 'file' ? x.file.name : x.initialValue])).toEqual([['host', 'mine'], ['contract', 'contract.xml']]);
+  });
+
+  test('[FILE-VARS] a file added on a stale buffer does not hide the other user\'s save', async ({ page }) => {
+    const { wsId, envId } = await openEnv(page, 'envfilestale');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible({ timeout: 15000 });
+    // The file is added all the same (a patch of one variable merges), and the text draft stays.
+    await addFileVariable(page);
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible();
+    expect(await stored(page, wsId)).toBe('theirs');
+    // Save still asks: the patch did not move this buffer past the other save.
+    await page.getByTestId('env-save-btn').click();
+    await expect(page.getByText('Conflict Detected')).toBeVisible();
+    await page.getByTestId('confirm-btn').click(); // Overwrite
+    await expect.poll(() => stored(page, wsId)).toBe('mine');
+    const env = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).find((e: any) => e.name === 'Shared');
+    expect(env.variables.map((x: any) => x.key)).toEqual(['host', 'contract']); // the overwrite carries the file row
+  });
+
   test('a clean environment tab takes another session\'s save', async ({ page }) => {
     const { envId } = await openEnv(page, 'envclean');
     expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
@@ -828,6 +976,7 @@ test.describe('environment conflicts across client sessions', () => {
     const { wsId } = await openEnv(page, 'globsess');
     await page.getByText('Globals (Common)').click();
     await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('add-var-text').click();
     await page.getByTestId('env-var-key-0').fill('g');
     await page.getByTestId('env-var-initial-0').fill('mine');
     expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [ev('g', 'theirs')] } })).ok()).toBeTruthy();
@@ -859,6 +1008,35 @@ test.describe('environment conflicts across client sessions', () => {
     await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
     await expect(page.getByTestId('env-save-btn')).toBeDisabled();
     await expect(banner).toHaveCount(0);
+  });
+
+  // ENV-DRAFT: the unsaved rows lived in the editor only, so switching to another tab threw them away silently.
+  test('[ENV-DRAFT] unsaved environment edits survive switching tabs, and Save still asks about a newer version', async ({ page }) => {
+    const { wsId, envId } = await openEnv(page, 'envdraft');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    await page.getByTestId('new-tab-btn').click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveCount(0);
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await page.waitForTimeout(1000);
+    await page.getByTestId('env-node-Shared').click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible();
+    await page.getByTestId('env-save-btn').click();
+    await expect(page.getByTestId('confirm-extra-btn')).toHaveText('Load server version');
+    expect(await stored(page, wsId)).toBe('theirs');
+  });
+
+  test('[ENV-DRAFT] unsaved profile variables survive switching tabs', async ({ page }) => {
+    await openEnv(page, 'profdraft');
+    await page.getByTestId('env-profile-variables-btn').click();
+    const editor = page.getByTestId('profile-variables-editor');
+    await editor.getByRole('button', { name: /add variable/i }).first().click();
+    await editor.getByPlaceholder('New variable').last().fill('draft_key');
+    await page.getByTestId('new-tab-btn').click();
+    await expect(editor).toHaveCount(0);
+    await page.getByTestId('env-profile-variables-btn').click();
+    await expect(editor.getByPlaceholder('New variable').last()).toHaveValue('draft_key');
+    await expect(editor.getByTestId('env-save-btn')).toBeEnabled();
   });
 
   test('the conflict dialog loads the server version', async ({ page }) => {
@@ -904,6 +1082,225 @@ test.describe('environment conflicts across client sessions', () => {
 });
 
 // UI-ENV-TOOLBAR: Save came last, after the copy-to-workspace controls.
+/** FILE-VARS phase 2: the file row of the Globals / environment editor. Every change is saved at once. */
+test.describe('[FILE-VARS] file variables in the editor', () => {
+  const xml = (name = 'contract.xml', text = '<contract><id>42</id></contract>') => ({ name, mimeType: 'application/xml', buffer: Buffer.from(text) });
+
+  async function open(page: import('@playwright/test').Page, prefix: string, envs: string[] = ['dev']) {
+    await registerUser(page, prefix);
+    const wsList = await (await page.request.get('/api/workspaces')).json();
+    const wsId = (wsList.find((w: any) => w.isPersonal) ?? wsList[0])._id as string;
+    const ids: Record<string, string> = {};
+    for (const name of envs) {
+      const e = await (await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name, variables: [{ key: 'baseUrl', initialValue: `https://${name}.test`, currentValue: '', enabled: true, isSecret: false }] } })).json();
+      ids[name] = e._id ?? e.id;
+    }
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId(`env-node-${envs[0]}`).click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue(`https://${envs[0]}.test`);
+    return { wsId, ids };
+  }
+  const rows = async (page: import('@playwright/test').Page, wsId: string, name: string) =>
+    (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).find((e: any) => e.name === name).variables;
+  async function addFile(page: import('@playwright/test').Page, index: number, file: { name: string; mimeType: string; buffer: Buffer }) {
+    await page.getByTestId('add-env-var-btn').click();
+    await expect(page.getByTestId('add-var-menu')).toContainText('Text variable');
+    await page.getByTestId('add-var-file').click();
+    await page.getByTestId(`env-var-file-${index}`).setInputFiles(file);
+  }
+
+  test('Add variable > File variable: chosen, saved at once, then mode, rename, disable, replace, download and delete', async ({ page }) => {
+    const { wsId } = await open(page, 'fvedit');
+    await expect(page.getByTestId('env-save-help')).toHaveText('File variables are saved as soon as you change them. Text variables are saved with Save.');
+
+    // A new File row is empty until a file is chosen; it is never an unsaved change.
+    await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('add-var-file').click();
+    await expect(page.getByTestId('env-file-empty')).toContainText('Choose file');
+    await expect(page.getByTestId('env-file-empty')).toContainText('Paste base64');
+    await expect(page.getByTestId('env-save-btn')).toBeDisabled();
+    await page.getByTestId('env-var-file-1').setInputFiles(xml());
+
+    const row = page.getByTestId('env-file-row-contract');
+    await expect(row).toContainText('contract.xml');
+    await expect(row.getByTestId('var-size')).toHaveText('32 B');
+    await expect(row.getByTestId('var-sha')).toHaveText(/^sha [0-9a-f]{8}$/);
+    await expectToast(page, 'success', 'Files are saved at once. Requests can use it now.');
+    await expect(page.getByText('Saved {{contract}} in dev')).toBeVisible();
+    await expect(page.getByTestId('env-save-btn')).toBeDisabled(); // nothing to Save: the file is already stored
+    await expect(page.getByTestId('env-files-footer')).toContainText('1 file variable here · up to 6 MB each');
+    await expect(page.getByTestId('env-workspace-storage')).toHaveText('Workspace files: 32 B of 200 MB');
+    let saved = (await rows(page, wsId, 'dev'))[1];
+    expect(saved).toMatchObject({ key: 'contract', type: 'file', enabled: true, file: { name: 'contract.xml', size: 32, contentType: 'application/xml', mode: 'base64' } });
+    expect(saved.file.sha256).toMatch(/^[0-9a-f]{64}$/);
+
+    // In a text body: base64 / as is, with the sizes it gives.
+    await expect(row.getByTestId('env-var-mode-help')).toHaveText('In a text body {{contract}} gives base64 text: 32 B becomes 44 B. File fields get the file as is.');
+    await row.getByRole('button', { name: 'as is' }).click();
+    await expect(row.getByTestId('env-var-mode-help')).toHaveText('In a text body {{contract}} gives the content exactly as it is (32 B). File fields get the file as is.');
+    await expect.poll(async () => (await rows(page, wsId, 'dev'))[1].file.mode).toBe('asis');
+
+    // Rename: saved when the field is left, with Undo. A bad name is refused and the cell goes back.
+    const name = page.getByTestId('env-var-key-1');
+    await expect(name).toHaveAttribute('title', 'Click to rename. Saved when you leave the field.');
+    await name.fill('my contract');
+    await name.press('Enter');
+    await expect(page.getByText('Not renamed')).toBeVisible();
+    await expect(page.getByText('Use letters, digits, and _ - . only.')).toBeVisible();
+    await expect(name).toHaveValue('contract');
+    await name.fill('temp.contract');
+    await name.blur();
+    await expect(page.getByText('Names starting with temp. are for temporary files. Choose another name.')).toBeVisible();
+    await name.fill('agreement');
+    await name.blur();
+    await expect(page.getByText('Renamed {{contract}} to {{agreement}} in dev')).toBeVisible();
+    await expect.poll(async () => (await rows(page, wsId, 'dev'))[1].key).toBe('agreement');
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(async () => (await rows(page, wsId, 'dev'))[1].key).toBe('contract');
+    await expect(page.getByTestId('env-var-key-1')).toHaveValue('contract');
+
+    // Enable / disable: saved at once.
+    await row.getByRole('checkbox').uncheck();
+    await expect(page.getByText('{{contract}} turned off in dev')).toBeVisible();
+    await expect.poll(async () => (await rows(page, wsId, 'dev'))[1].enabled).toBe(false);
+    await row.getByRole('checkbox').check();
+    await expect.poll(async () => (await rows(page, wsId, 'dev'))[1].enabled).toBe(true);
+
+    // Replace keeps the name and the mode.
+    await page.getByTestId('env-var-file-1').setInputFiles(xml('contract-v2.xml', '<contract><id>43</id><v>2</v></contract>'));
+    await expect(row).toContainText('contract-v2.xml');
+    // The row shows the new name while it uploads; the save lands a moment later.
+    await expect.poll(async () => (await rows(page, wsId, 'dev'))[1].file.name).toBe('contract-v2.xml');
+    saved = (await rows(page, wsId, 'dev'))[1];
+    expect(saved).toMatchObject({ key: 'contract', file: { name: 'contract-v2.xml', mode: 'asis' } });
+
+    // Download gives the stored bytes under the file's name.
+    const download = page.waitForEvent('download');
+    await page.getByTestId('env-var-download-1').click();
+    const got = await download;
+    expect(got.suggestedFilename()).toBe('contract-v2.xml');
+    expect(fs.readFileSync((await got.path())!, 'utf8')).toBe('<contract><id>43</id><v>2</v></contract>');
+
+    // Delete always asks; then it is gone from the server at once. The tab was never dirty.
+    await page.getByTestId('env-var-delete-1').click();
+    await expect(page.getByText('Delete {{contract}}?')).toBeVisible();
+    await page.getByTestId('confirm-cancel-btn').click();
+    expect((await rows(page, wsId, 'dev')).length).toBe(2);
+    await page.getByTestId('env-var-delete-1').click();
+    await page.getByTestId('confirm-btn').click();
+    await expect(page.getByText('Deleted {{contract}} from dev')).toBeVisible();
+    await expect(page.getByTestId('env-file-row-contract')).toHaveCount(0);
+    expect((await rows(page, wsId, 'dev')).map((x: any) => x.key)).toEqual(['baseUrl']);
+    await expect(page.getByTestId('env-save-btn')).toBeDisabled();
+  });
+
+  test('a file kept per environment gets the name the other environments use, and says it switches with the environment', async ({ page }) => {
+    const { wsId, ids } = await open(page, 'fvname', ['prod', 'dev']);
+    await fileVar(page, wsId, 'contract', Buffer.from('<contract env="dev"/>'), { envId: ids.dev, name: 'contract.xml', contentType: 'application/xml' });
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-node-prod').click();
+    await addFile(page, 1, xml('contract-prod.xml', '<contract env="prod"/>'));
+    // contract-prod.xml is named {{contract}}, as in dev, not {{contractProd}}.
+    const row = page.getByTestId('env-file-row-contract');
+    await expect(row).toContainText('contract-prod.xml');
+    await expect(row.getByTestId('env-var-same-name')).toHaveText('Same name as {{contract}} in dev, so it switches with the environment.');
+    expect((await rows(page, wsId, 'prod'))[1]).toMatchObject({ key: 'contract', file: { name: 'contract-prod.xml' } });
+
+    // Under another name the row offers the name the other environment uses; one click renames, saved at once.
+    await page.getByTestId('env-var-key-1').fill('agreement');
+    await page.getByTestId('env-var-key-1').blur();
+    const other = page.getByTestId('env-file-row-agreement');
+    // The name is a button between the two parts of the sentence.
+    await expect(other.getByTestId('env-var-name-chips')).toContainText('Other environments name their file');
+    await expect(other.getByTestId('env-var-use-name-contract')).toHaveText('{{contract}}');
+    await expect(other.getByTestId('env-var-name-chips')).toContainText('. Use the same name so it switches with the environment.');
+    await other.getByTestId('env-var-use-name-contract').click();
+    await expect.poll(async () => (await rows(page, wsId, 'prod'))[1].key).toBe('contract');
+
+    // Globals says which environments have their own.
+    await fileVar(page, wsId, 'contract', Buffer.from('<contract env="all"/>'), { name: 'contract-all.xml', contentType: 'application/xml' });
+    await page.getByText('Globals (Common)').click();
+    await expect(page.getByTestId('env-file-row-contract').getByTestId('env-var-same-name')).toHaveText('prod, dev have their own {{contract}}; there it wins over Global.');
+  });
+
+  test('Paste base64: not valid is refused in the dialog; valid text is saved as a file', async ({ page }) => {
+    const { wsId } = await open(page, 'fvpaste');
+    await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('add-var-file').click();
+    await page.getByTestId('env-var-paste-1').click();
+    const dialog = page.getByTestId('paste-b64-dialog');
+    await expect(dialog).toContainText('Paste base64');
+    await expect(dialog).toContainText('Used when the file is downloaded or sent in a file field.');
+    await page.getByTestId('paste-b64-text').fill('this is not base64!');
+    await page.getByTestId('paste-b64-save').click();
+    await expect(page.getByTestId('paste-b64-error')).toHaveText('This is not valid base64.');
+    await page.getByTestId('paste-b64-text').fill(Buffer.from('<a>hi</a>').toString('base64'));
+    await page.getByTestId('paste-b64-name').fill('pasted.xml');
+    await page.getByTestId('paste-b64-save').click();
+    await expect(page.getByTestId('env-file-row-pasted')).toContainText('pasted.xml');
+    const saved = (await rows(page, wsId, 'dev'))[1];
+    expect(saved).toMatchObject({ key: 'pasted', file: { name: 'pasted.xml', size: 9, contentType: 'application/xml' } });
+    const bytes = await page.request.get(`/api/workspaces/${wsId}/files/${saved.file.sha256}`);
+    expect(await bytes.text()).toBe('<a>hi</a>');
+  });
+
+  test('a file over the variable limit is refused with both sizes, and nothing is saved', async ({ page }) => {
+    const { wsId } = await open(page, 'fvbig');
+    await addFile(page, 1, { name: 'scan-big.tiff', mimeType: 'image/tiff', buffer: Buffer.alloc(7 * 1024 * 1024, 1) });
+    await expect(page.getByTestId('env-var-error')).toHaveText('Not saved: a file variable can be up to 6 MB. This file is 7.0 MB.');
+    await expect(page.getByTestId('env-file-empty')).toBeVisible(); // the row stays, still empty
+    expect((await rows(page, wsId, 'dev')).length).toBe(1);
+    // An empty File row is never saved, not by Save either.
+    await page.getByTestId('env-var-initial-0').fill('https://changed.test');
+    await expect(page.getByTestId('env-unsaved')).toHaveText('Not saved yet: {{baseUrl}}. Requests do not use these changes until you Save.');
+    await page.getByTestId('env-save-btn').click();
+    await expectToast(page, 'success', 'Environment saved');
+    expect((await rows(page, wsId, 'dev')).map((x: any) => x.key)).toEqual(['baseUrl']);
+  });
+
+  test('a viewer sees the file and can download it, and nothing else', async ({ page }) => {
+    const { wsId, ids } = await open(page, 'fvview');
+    await fileVar(page, wsId, 'contract', Buffer.from('<c/>'), { envId: ids.dev, name: 'contract.xml', contentType: 'application/xml', mode: 'asis' });
+    await page.route(/\/api\/workspaces$/, async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: (await res.json()).map((w: any) => ({ ...w, myRole: 'viewer' })) });
+    });
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-node-dev').click();
+    const row = page.getByTestId('env-file-row-contract');
+    await expect(row).toContainText('contract.xml');
+    await expect(page.getByTestId('env-viewer-note')).toHaveText('You can view and download files. Only editors can add or change them.');
+    await expect(row.getByTestId('env-var-mode-ro')).toHaveText('In a text body: as is');
+    await expect(row.getByTestId('env-var-download-1')).toBeVisible();
+    await expect(row.getByTestId('env-var-replace-1')).toHaveCount(0);
+    await expect(row.getByTestId('env-var-delete-1')).toHaveCount(0);
+    await expect(page.getByTestId('env-var-key-1')).toHaveAttribute('readonly', '');
+    await expect(page.getByTestId('add-env-var-btn')).toHaveCount(0);
+  });
+
+  test('on a phone the row is a card and its actions are in the ⋮ menu', async ({ page }) => {
+    const { wsId, ids } = await open(page, 'fvphone');
+    await fileVar(page, wsId, 'contract', Buffer.from('<c/>'), { envId: ids.dev, name: 'contract.xml', contentType: 'application/xml' });
+    await page.reload();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-node-dev').click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const row = page.getByTestId('env-file-row-contract');
+    await expect(row).toContainText('contract.xml');
+    await expect(row.getByTestId('env-var-replace-1')).toBeHidden();
+    await row.getByTestId('env-var-more-1').click();
+    const menu = page.getByTestId('env-var-more-menu');
+    await expect(menu.getByRole('menuitem')).toHaveText(['Replace file', 'Download', 'Delete variable']);
+    await menu.getByRole('menuitem', { name: 'Delete variable' }).click();
+    await expect(page.getByText('Delete {{contract}}?')).toBeVisible();
+    const box = await row.boundingBox();
+    expect(box!.width).toBeLessThanOrEqual(390); // no sideways scroll
+  });
+});
+
 test('UI-ENV-TOOLBAR: the environment toolbar reads Save, Persist all, Export, then Copy', async ({ page }) => {
   await scene(page, {}, [envVar('a', '1')]);
   // A second workspace, so "Copy to workspace" is offered.
@@ -915,4 +1312,55 @@ test('UI-ENV-TOOLBAR: the environment toolbar reads Save, Persist all, Export, t
   await expect(page.getByTestId('env-save-btn')).toBeVisible();
   const order = await page.locator(ids.map((i) => `[data-testid="${i}"]`).join(',')).evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
   expect(order).toEqual(ids);
+});
+
+/** FILE-VARS phase 4: the too-long text row, and who uses a file variable. */
+test.describe('[FILE-VARS] too-long values and "Used by"', () => {
+  const openGlobals = async (page: import('@playwright/test').Page) => {
+    await page.reload();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await page.getByTestId('node-Col').click();
+    await page.getByTestId('node-Req').click();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-globals-btn').click();
+  };
+
+  test('[FILE-VARS] a text value over 256 KB is not saved: the row offers to save it as a file variable', async ({ page }) => {
+    const { wsId } = await scene(page);
+    expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [envVar('long', 'short')] } })).ok()).toBeTruthy();
+    await openGlobals(page);
+    await page.getByTestId('env-var-current-0').fill('a b,'.repeat(75 * 1024)); // 300 KB, not base64
+    await expect(page.getByTestId('env-var-too-long-0')).toContainText('This value is too long for a variable (300 KB). Save it as a file variable.');
+    await page.getByTestId('env-save-btn').click();
+    await expect(page.getByTestId('toast-error')).toContainText('Not saved');
+    expect((await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables[0].currentValue).toBe('short');
+
+    await page.getByTestId('env-var-save-as-file-0').click();
+    const dialog = page.getByTestId('save-var-dialog');
+    await expect(dialog).toContainText('{{long}} becomes a file variable with this value. Requests keep using {{long}}.');
+    await dialog.getByTestId('save-var-save').click();
+    // The name exists (the text variable): replacing it is confirmed.
+    await expect(page.getByTestId('replace-dialog')).toContainText('Replace {{long}} in Global?');
+    await page.getByTestId('replace-confirm').click();
+    await expect(page.getByTestId('replace-dialog')).toBeHidden({ timeout: 20_000 });
+    await expect.poll(async () => (await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables.map((v: any) => [v.key, v.type, v.file?.size])).toEqual([['long', 'file', 300 * 1024]]);
+    await expect(page.getByTestId('env-var-too-long-0')).toHaveCount(0);
+  });
+
+  test('[FILE-VARS] a file variable shows the requests that use it, and deleting it names them', async ({ page }) => {
+    const { wsId } = await scene(page, { method: 'POST', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true, var: 'contract' }] } });
+    await fileVar(page, wsId, 'contract', Buffer.from('<doc/>'), { name: 'contract.xml', contentType: 'application/xml', mode: 'asis' });
+    await fileVar(page, wsId, 'unused', Buffer.from('nobody'), { name: 'u.txt', contentType: 'text/plain', mode: 'asis' });
+    await openGlobals(page);
+    await expect(page.getByTestId('env-var-used-by-0')).toHaveText('Used by 1 request');
+    await expect(page.getByTestId('env-var-used-by-1')).toHaveText('Used by 0 requests');
+    await page.getByTestId('env-var-used-by-0').click();
+    await expect(page.getByTestId('env-var-used-by-list')).toContainText('Req');
+    await page.keyboard.press('Escape');
+    await page.getByTestId('env-var-delete-0').click();
+    const confirm = page.getByRole('alertdialog', { name: 'Delete {{contract}}?' });
+    await expect(confirm).toContainText('1 request uses it: Req. It will show {{contract}} as not set.');
+    await page.getByTestId('confirm-cancel-btn').click();
+    expect((await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables).toHaveLength(2);
+  });
 });

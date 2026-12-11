@@ -22,7 +22,7 @@ export const useToastStore = create<ToastState>((set, get) => ({
   toasts: [],
   addToast: (type, message, action, title) => {
     // Identical toast already showing: refresh its timer instead of stacking a duplicate.
-    const dup = get().toasts.find((t) => t.type === type && t.message === message);
+    const dup = get().toasts.find((t) => t.type === type && t.message === message && t.title === title);
     if (dup) clearTimeout(timers.get(dup.id));
     const id = dup ? dup.id : crypto.randomUUID();
     if (!dup) set((state) => ({ toasts: [...state.toasts, { id, type, message, action, title }] }));

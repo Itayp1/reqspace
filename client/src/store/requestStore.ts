@@ -1,3 +1,4 @@
+import { responseAt } from '../utils/notSent';
 import { create } from 'zustand';
 import { toRequestPayload } from '../utils/requestPayload';
 import { persist } from 'zustand/middleware';
@@ -17,10 +18,12 @@ export interface KeyValueItem {
   sha256?: string;
   size?: number;
   contentType?: string;
+  /** File rows: the file comes from this file variable, by name (`temp.x`: a temporary one of this window). */
+  var?: string;
 }
 
-/** The file that is the whole body. */
-export interface BinaryFile { filename: string; fileId?: string; sha256?: string; size?: number; contentType?: string }
+/** The file that is the whole body. `var`: it comes from that file variable, by name. */
+export interface BinaryFile { filename?: string; fileId?: string; sha256?: string; size?: number; contentType?: string; var?: string }
 
 export interface RequestBody {
   mode: 'none' | 'raw' | 'form-data' | 'urlencoded' | 'binary' | 'graphql';
@@ -539,6 +542,7 @@ export const useRequestStore = create<RequestStore>()(
       // mirrors it into `activeResponse` when that tab is still the active one.
       setResponseForTab: (tabId, res) => set((state) => {
         // A replaced oversized response would otherwise keep its download open and its chunks in memory.
+        if (res) responseAt.set(res, Date.now());
         const prev = state.responsesByTab[tabId];
         if (prev?.oversized && prev.oversized !== res?.oversized) prev.oversized.discard();
         return {

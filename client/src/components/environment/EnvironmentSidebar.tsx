@@ -2,7 +2,8 @@
 import { useState } from 'react';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useRequestStore } from '../../store/requestStore';
-import { Plus, MoreVertical, Globe, Braces, Layers } from 'lucide-react';
+import { Plus, MoreVertical, Globe, Braces, Layers, Upload } from 'lucide-react';
+import { importEnvironmentFile } from './EnvTransfer';
 import api from '../../api/axios';
 import { useToastStore } from '../../store/toastStore';
 import { useAuthStore } from '../../store/authStore';
@@ -82,6 +83,11 @@ export default function EnvironmentSidebar() {
       {/* Same header style as the Collections panel (UX-033). */}
       <div className="p-3 flex justify-between items-center border-b border-border font-semibold text-sm text-text">
         <span>Environments</span>
+        {canWrite && <label data-testid="env-import" title="Import environment" className="ml-auto p-1 pointer-coarse:p-2.5 hover:bg-hover rounded text-text-muted hover:text-text transition-colors cursor-pointer focus-within:outline-2 focus-within:outline-primary">
+          <Upload size={16} aria-hidden="true" />
+          <input type="file" accept=".json,application/json" data-testid="env-import-input" aria-label="Import environment" title="Import an environment" className="sr-only"
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importEnvironmentFile(f); }} />
+        </label>}
         {canWrite && <button
           data-testid="new-env-btn"
           className="p-1 pointer-coarse:p-2.5 hover:bg-hover rounded text-text-muted hover:text-text transition-colors"

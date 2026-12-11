@@ -3,7 +3,7 @@ import { type Page, request as pwRequest, type APIRequestContext } from '@playwr
 import http from 'http';
 import { type AddressInfo } from 'net';
 import { registerUser } from '../helpers';
-import { mockServer, scene, envVar } from '../scene';
+import { mockServer, scene, envVar, fileVar } from '../scene';
 
 test.describe('URL, headers and body of a sent request', () => {
   interface Seen { method: string; url: string; headers: Record<string, string | string[] | undefined>; body: string }
@@ -153,6 +153,16 @@ test.describe('URL, headers and body of a sent request', () => {
     await expect(page.getByTestId('kv-val-2')).toHaveValue('x=y');
   });
 
+  test('[QUERY-VAR] a {{var}} typed in the Params tab stays readable in the URL and is substituted on send', async ({ page }) => {
+    await scene(page, { url: `${base()}/q` }, [envVar('term', 'hello'), envVar('name', 'q')]);
+    await page.getByTestId('req-tab-params').click();
+    await page.getByTestId('kv-key-0').fill('{{name}}');
+    await page.getByTestId('kv-val-0').fill('a&b {{term}}');
+    await expect(page.getByTestId('request-url-input')).toHaveValue(`${base()}/q?{{name}}=a%26b%20{{term}}`);
+    await send(page);
+    expect(hitsOn('/q')[0].url).toBe('/q?q=a%26b%20hello');
+  });
+
   test('[D1.5] URL without scheme gets http://; javascript: gets a clear "unsupported protocol" error', async ({ page }) => {
     await newRequestPage(page);
     await setUrl(page, `localhost:${PORT}/noscheme`);
@@ -278,7 +288,7 @@ test.describe('URL, headers and body of a sent request', () => {
     await fileRow(page, '/formfile');
     await page.locator('input[type=file]').first().setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello-saved-file') });
     await expect(page.getByTestId('kv-file-state-0')).toHaveText('Saved with the request');
-    await expect(page.getByTestId('body-files-footer')).toContainText('1 of 5 files saved with this request · up to 1 MB each');
+    await expect(page.getByTestId('body-files-footer')).toContainText('This request keeps 1 of 5 files, up to 1 MB each. A bigger file is sent from this window only, or save it as a file variable (up to 6 MB).');
     await saveAndReopen(page, 'FormFileReq');
     await expect(page.getByTestId('kv-file-state-0')).toHaveText('Saved with the request');
     await send(page);
@@ -291,21 +301,33 @@ test.describe('URL, headers and body of a sent request', () => {
     expect((await download).suggestedFilename()).toBe('a.txt');
   });
 
-  test('[FILE-ATTACH] a file over 1 MB is sent from this tab but not saved; after reload Send is blocked', async ({ page }) => {
+  test('[FILE-ATTACH][FILE-VARS] a file over 1 MB becomes a temporary file of this window: sent, never saved; after reload it is not set and Send is blocked', async ({ page }) => {
     await fileRow(page, '/formbig');
-    await page.locator('input[type=file]').first().setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(1024 * 1024 + 5, 'b') });
-    await expect(page.getByTestId('kv-file-state-0')).toHaveText('Not saved: the file is over 1 MB. It is sent only from this tab, until you close it.');
-    // UI-FILE-LAYOUT: at 1280x800 that line fits on one line (one line of text-xs plus padding and border).
-    await page.setViewportSize({ width: 1280, height: 800 });
-    expect((await page.getByTestId('kv-file-state-0').boundingBox())!.height).toBeLessThan(32);
+    await page.getByTestId('kv-file-0').setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(1024 * 1024 + 5, 'b') });
+    await expect(page.getByTestId('file-var-chip')).toHaveText('{{temp.big}}');
+    await expect(page.getByTestId('file-temp')).toContainText('Temporary · this window: sent from this window only, never uploaded. Gone when you close or reload it. Over 1 MB, so the request cannot keep it.');
+    await expect(page.getByTestId('body-files-footer')).toContainText('This request keeps 0 of 5 files, up to 1 MB each.');
     await send(page);
     await expect(page.getByTestId('response-status')).toContainText('200');
     expect(hitsOn('/formbig')[0]?.body.length ?? 0).toBeGreaterThan(1024 * 1024);
-    await saveAndReopen(page, 'BigFileReq');
-    await expect(page.getByTestId('kv-file-missing-0')).toContainText('This file was not saved. Choose it again to send it.');
+    // Saving warns: the request keeps the name only.
+    await page.getByTestId('request-save-btn').click();
+    const warn = page.getByTestId('save-temps-dialog');
+    await expect(warn.getByTestId('save-temps-text')).toHaveText('It uses 1 temporary file of this window. The request keeps its name only: after you close or reload this window the file is gone, and sending shows it as not set.');
+    await expect(warn.getByTestId('save-temps-row-0')).toContainText('{{temp.big}}');
+    await expect(warn.getByTestId('save-temps-row-0')).toContainText('big.txt · 1.0 MB');
+    await warn.getByTestId('save-temps-without').click(); // Save the request without the file
+    await page.getByTestId('save-req-name-input').fill('BigFileReq');
+    await page.getByTestId('save-req-submit-btn').click();
+    await expect(page.getByTestId('save-req-name-input')).toBeHidden();
+    await page.reload();
+    await page.getByTestId('node-FormCol').click();
+    await page.getByTestId('node-BigFileReq').click();
+    await page.getByTestId('req-tab-body').click();
+    await expect(page.getByTestId('file-var-missing')).toHaveText('{{temp.big}} was a temporary file of a window that was closed or reloaded. Choose the file again.');
     await page.getByTestId('request-send-btn').click();
     await expect(page.getByTestId('toast-error')).toContainText('Not sent');
-    await expect(page.getByTestId('toast-error')).toContainText('The file for "doc" was not saved. Choose it again, or turn the row off.');
+    await expect(page.getByTestId('toast-error')).toContainText('was a temporary file of a window that was closed or reloaded');
     expect(hitsOn('/formbig')).toHaveLength(1);
   });
 
@@ -393,8 +415,9 @@ test.describe('URL, headers and body of a sent request', () => {
       await expect(btn(page)).toHaveAttribute('aria-description', 'JavaScript object detected');
       await expect(btn(page)).toHaveAttribute('title', /This body is a JavaScript object, not JSON\. Convert object to JSON \(/);
       expect([await beautify(page).boundingBox(), await page.getByTestId('body-raw-language-select').boundingBox()]).toEqual(before);
-      // Last item of the row: right after Beautify.
-      expect(await beautify(page).evaluate((b) => b.nextElementSibling?.getAttribute('data-testid'))).toBe('body-object-to-json-btn');
+      // Last item of the row: after Beautify and the "Insert file…" button that now follows it (FILE-VARS round 6).
+      expect(await beautify(page).evaluate((b) => [b.nextElementSibling?.getAttribute('data-testid'), b.nextElementSibling?.nextElementSibling?.getAttribute('data-testid')])).toEqual(['body-insert-file', 'body-object-to-json-btn']);
+      expect(await btn(page).evaluate((b) => b.nextElementSibling)).toBeNull();
     });
 
     test('[P2][P3] converts in place as one undo step; Ctrl/Cmd+Z and the toast Undo restore it and the button returns', async ({ page }) => {
@@ -800,4 +823,248 @@ test.describe('Q7.7 fork / request update-delete never answer 5xx', () => {
     }
   });
 });
+});
+
+/** FILE-VARS phase 3: a file field or the binary body sent from a file variable. */
+test.describe('[FILE-VARS] file variables in file fields', () => {
+  const xml = Buffer.from('<doc>contract</doc>');
+  const reopen = async (page: Page) => {
+    await page.reload();
+    await page.getByTestId('node-Col').click();
+    await page.getByTestId('node-Req').click();
+    await page.getByTestId('req-tab-body').click();
+  };
+
+  test('[FILE-VARS] Choose file lists the file variables; the row and the binary body send the variable\'s file, and the request keeps the name only', async ({ page }) => {
+    const seen = await mockServer(page);
+    const { wsId, reqId } = await scene(page, { method: 'POST', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true }] } });
+    await fileVar(page, wsId, 'contract', xml, { name: 'contract.xml', contentType: 'application/xml', mode: 'asis' });
+    await reopen(page);
+    await page.getByTestId('kv-file-0-btn').click();
+    const menu = page.getByTestId('choose-menu');
+    await expect(menu.getByTestId('choose-computer')).toHaveText('From computer…');
+    await expect(menu.getByTestId('choose-var-contract')).toContainText('{{contract}}');
+    await expect(menu.getByTestId('choose-var-contract')).toContainText('contract.xml · 19 B · Global');
+    await menu.getByTestId('choose-var-contract').click();
+    await expect(page.getByTestId('file-var-chip')).toHaveText('{{contract}}');
+    await expect(page.getByTestId('file-var-from')).toHaveText('From the variable, in Global');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    expect(seen.at(-1)!.body).toContain('filename="contract.xml"');
+    expect(seen.at(-1)!.body).toContain('<doc>contract</doc>');
+
+    await page.getByTestId('request-save-btn').click();
+    await expect.poll(async () => (await (await page.request.get(`/api/requests/${reqId}`)).json()).body?.formData?.[0]).toEqual({ key: 'doc', value: '', enabled: true, type: 'file', var: 'contract' });
+    await reopen(page);
+    await expect(page.getByTestId('file-var-chip')).toHaveText('{{contract}}');
+
+    await page.getByTestId('body-mode-binary').click();
+    await page.getByTestId('body-binary-choose').click();
+    await page.getByTestId('choose-var-contract').click();
+    await expect(page.getByTestId('body-binary-card')).toContainText('From the variable, in Global');
+    await expect(page.getByTestId('body-binary-type')).toHaveText('Content-Type: application/xml · from the file');
+    await page.getByTestId('request-send-btn').click();
+    await expect.poll(() => seen.at(-1)!.body).toBe('<doc>contract</doc>');
+    expect(seen.at(-1)!.headers['content-type']).toBe('application/xml');
+  });
+
+  test('[FILE-VARS] a row whose variable is not set in the chosen environment says so, and Send is blocked', async ({ page }) => {
+    const seen = await mockServer(page);
+    const { wsId } = await scene(page, { method: 'POST', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true, var: 'contract' }] } }, [envVar('host', 'h')]);
+    const envId = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json())[0]._id;
+    expect((await page.request.patch(`/api/environments/${envId}/variables`, { data: { key: 'contract', set: { key: 'contract', enabled: true, file: { name: 'contract.xml', contentType: 'application/xml', mode: 'base64' } } } })).ok()).toBeTruthy();
+    await reopen(page);
+    await expect(page.getByTestId('file-var-missing')).toHaveText('{{contract}} is not set in EnvA. Choose an environment that has it, or another file.');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('toast-error')).toContainText('Not sent');
+    expect(seen).toHaveLength(0);
+  });
+
+  test('[FILE-VARS] the server counts files a request keeps and variables it names together, up to 5; temporary names do not count', async ({ page }) => {
+    const { reqId } = await scene(page, { method: 'POST' });
+    const rows = (names: string[]) => ({ mode: 'form-data', formData: names.map((n, i) => ({ key: `f${i}`, value: '', type: 'file', enabled: true, var: n })) });
+    const six = await page.request.put(`/api/requests/${reqId}`, { data: { body: rows(['a', 'b', 'c', 'd', 'e', 'f']) } });
+    expect(six.status()).toBe(400);
+    expect((await six.json()).message).toMatch(/up to 5 files/);
+    expect((await page.request.put(`/api/requests/${reqId}`, { data: { body: rows(['a', 'b', 'c', 'd', 'e', 'temp.x', 'temp.y']) } })).ok()).toBeTruthy();
+  });
+
+  // ---- Round 6: finding a file from the right-click menu ----
+  const savedRaw = async (page: Page, reqId: string) => (await (await page.request.get(`/api/requests/${reqId}`)).json()).body?.raw;
+  /** Right-clicks in the body editor at `line` (1-based), `x` pixels into the text, and returns the entries of Monaco's menu. */
+  const editorMenu = async (page: Page, line: number, x: number) => {
+    const lines = page.locator('.view-lines').first();
+    const height = (await page.locator('.view-line').first().boundingBox())!.height;
+    await lines.click({ button: 'right', position: { x, y: height * (line - 0.5) } });
+    const labels = page.locator('.monaco-menu .action-label');
+    await expect(labels.first()).toBeVisible();
+    return labels;
+  };
+  /** Puts the caret at the end of `line`. */
+  const caretAtEnd = async (page: Page, line: number) => {
+    const height = (await page.locator('.view-line').first().boundingBox())!.height;
+    await page.locator('.view-lines').first().click({ position: { x: 400, y: height * (line - 0.5) } });
+  };
+  const pickEntry = async (page: Page, testId: string) => {
+    const item = page.getByTestId(testId);
+    await item.hover();
+    await page.waitForTimeout(300); // Monaco's menu ignores a click that comes right after it opens
+    await item.click();
+  };
+
+  test('[FILE-VARS] right-click in a text body: Insert file… and Insert variable… come first; inside a {{token}} it is Put a file here…, and the whole token is replaced', async ({ page }) => {
+    const { wsId, reqId } = await scene(page, { method: 'POST', body: { mode: 'raw', rawLanguage: 'text', raw: '{{terms}}\nend' } });
+    await fileVar(page, wsId, 'terms', Buffer.from('terms-file'), { name: 'terms.pdf', contentType: 'application/pdf' });
+    await fileVar(page, wsId, 'logo', Buffer.from('logo-file'), { name: 'logo.png', contentType: 'image/png' });
+    await reopen(page);
+    await expect(page.locator('.view-lines').first()).toContainText('{{terms}}');
+
+    // Inside the token (a few characters in): the first entry replaces it whole.
+    let labels = await editorMenu(page, 1, 30);
+    await expect(labels.nth(0)).toHaveText('Put a file here…');
+    await expect(labels.nth(1)).toHaveText('Insert variable…');
+    await pickEntry(page, 'ctx-insert-file');
+    const list = page.getByTestId('insert-file-menu');
+    await expect(list).toContainText('Put a file here, instead of {{terms}}');
+    await expect(list.getByTestId('insert-file-computer')).toBeFocused();
+    await expect(list.getByTestId('insert-file-logo')).toContainText('logo.png · 9 B · 12 B as base64 · Global');
+    await list.getByTestId('insert-file-logo').click();
+    await expect(page.getByTestId('toast-success').filter({ hasText: 'Replaced {{terms}} with {{logo}}' })).toBeVisible();
+    await page.getByTestId('request-save-btn').click();
+    await expect.poll(() => savedRaw(page, reqId)).toBe('{{logo}}\nend');
+
+    // On plain text: Insert file… at the caret; Escape gives the editor back.
+    labels = await editorMenu(page, 2, 400);
+    await expect(labels.nth(0)).toHaveText('Insert file…');
+    await expect(labels.nth(1)).toHaveText('Insert variable…');
+    await pickEntry(page, 'ctx-insert-file');
+    await expect(list).toContainText('Insert file');
+    await page.keyboard.press('Escape');
+    await expect(list).toBeHidden();
+    await caretAtEnd(page, 2);
+    await page.keyboard.type('!');
+    await editorMenu(page, 2, 400);
+    await pickEntry(page, 'ctx-insert-file');
+    await list.getByTestId('insert-file-terms').click();
+    await expect(page.getByTestId('toast-success').filter({ hasText: 'Inserted {{terms}}' })).toBeVisible();
+    await page.getByTestId('request-save-btn').click();
+    await expect.poll(() => savedRaw(page, reqId)).toBe('{{logo}}\nend!{{terms}}');
+  });
+
+  test('[FILE-VARS] Insert variable… closed with nothing picked leaves no "{{" behind', async ({ page }) => {
+    const { reqId } = await scene(page, { method: 'POST', body: { mode: 'raw', rawLanguage: 'text', raw: 'start' } }, [envVar('host', 'h')]);
+    await page.getByTestId('req-tab-body').click();
+    await expect(page.locator('.view-lines').first()).toContainText('start');
+    await editorMenu(page, 1, 400);
+    await pickEntry(page, 'ctx-insert-variable');
+    await expect(page.locator('.suggest-widget')).toBeVisible();
+    await expect(page.locator('.view-lines')).toContainText('start{{');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.suggest-widget')).toBeHidden();
+    await expect(page.locator('.view-lines')).toHaveText('start');
+    // Picking a name still works.
+    await editorMenu(page, 1, 400);
+    await pickEntry(page, 'ctx-insert-variable');
+    await expect(page.locator('.suggest-widget')).toBeVisible();
+    await page.keyboard.type('hos');
+    await page.keyboard.press('Enter');
+    await page.getByTestId('request-save-btn').click();
+    await expect.poll(() => savedRaw(page, reqId)).toBe('start{{host}}');
+  });
+
+  test('[FILE-VARS] with no file variables the Insert file list says what one is, and Open Globals opens the Add variable menu', async ({ page }) => {
+    await scene(page, { method: 'POST', body: { mode: 'raw', rawLanguage: 'json', raw: '{}' } });
+    await page.getByTestId('req-tab-body').click();
+    const button = page.getByTestId('body-insert-file');
+    await expect(button).toHaveText('Insert file…');
+    await expect(button).toHaveAttribute('title', 'Put a file into the body at the cursor. Also on the right-click menu.');
+    await button.click();
+    const list = page.getByTestId('insert-file-menu');
+    await expect(list.getByTestId('insert-file-computer')).toHaveText('From computer…');
+    const empty = list.getByTestId('insert-no-vars');
+    await expect(empty).toContainText('No file variables yet');
+    await expect(empty).toContainText('A file variable keeps a file once, so every request can use it by name.');
+    await expect(empty).toContainText('To add one, choose From computer… above, then "As a variable". Or add it in Globals.');
+    await list.getByTestId('insert-open-globals').click();
+    await expect(list).toBeHidden();
+    await expect(page.getByTestId('add-var-menu')).toBeVisible();
+    await expect(page.getByTestId('add-var-file')).toBeVisible();
+  });
+
+  test('[FILE-VARS] a file written out as base64 gets a bar: Put a file here… replaces the whole run with the variable', async ({ page }) => {
+    const run = Buffer.alloc(300, 'x').toString('base64');
+    const { wsId, reqId } = await scene(page, { method: 'POST', body: { mode: 'raw', rawLanguage: 'json', raw: `{\n  "doc": "${run}"\n}` } });
+    await fileVar(page, wsId, 'terms', Buffer.from('terms-file'), { name: 'terms.pdf', contentType: 'application/pdf' });
+    await reopen(page);
+    const bar = page.getByTestId('b64-hint-body');
+    await expect(bar).toContainText('Line 2 has a file written out as base64 (300 B · 400 B as base64).');
+    await expect(bar.getByTestId('b64-keep-body')).toHaveText('Keep this one as a variable');
+    await bar.getByTestId('b64-replace-body').click();
+    const list = page.getByTestId('insert-file-menu');
+    await expect(list).toContainText('Put a file here, instead of the base64');
+    await list.getByTestId('insert-file-terms').click();
+    await expect(page.getByTestId('toast-success').filter({ hasText: 'Replaced the base64 on line 2 with {{terms}}' })).toBeVisible();
+    await expect(bar).toHaveCount(0);
+    await page.getByTestId('request-save-btn').click();
+    await expect.poll(() => savedRaw(page, reqId)).toBe('{\n  "doc": "{{terms}}"\n}');
+  });
+
+  test('[FILE-VARS] the "as is" warnings switch the variable to base64 in place, for every request, with Undo', async ({ page }) => {
+    const { wsId } = await scene(page, { method: 'POST', body: { mode: 'raw', rawLanguage: 'json', raw: '{ "stamp": "{{stamp}}", "contract": "{{contract}}" }' } });
+    await fileVar(page, wsId, 'stamp', Buffer.from('png-bytes'), { name: 'stamp.png', contentType: 'image/png', mode: 'asis' });
+    await fileVar(page, wsId, 'contract', xml, { name: 'contract.xml', contentType: 'application/xml', mode: 'asis' });
+    await reopen(page);
+    const modeOf = async (key: string) => (await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables.find((v: any) => v.key === key)?.file?.mode;
+    // Not a text file: Send would stop.
+    const notText = page.getByTestId('asis-warning');
+    await expect(notText).toContainText('{{stamp}} is set to "as is", but it is not a text file (image/png). Send stops until you switch it to base64.');
+    await expect(notText.getByTestId('asis-to-b64-stamp')).toHaveText('Switch {{stamp}} to base64');
+    // A text file between JSON quotes: a warning only.
+    const inJson = page.getByTestId('asis-in-json-warning');
+    await expect(inJson).toContainText('{{contract}} goes in as is, inside quotes in a JSON body. Quotes or line breaks in contract.xml will break the JSON.');
+
+    await inJson.getByTestId('asis-to-b64-contract').click();
+    const done = page.getByTestId('toast-success').filter({ hasText: '{{contract}} now gives base64' });
+    await expect(done).toContainText('Changed in Global, for every request that uses it.');
+    await expect.poll(() => modeOf('contract')).toBe('base64');
+    await expect(inJson).toHaveCount(0);
+    await done.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => modeOf('contract')).toBe('asis');
+    await expect(inJson).toBeVisible();
+
+    await notText.getByTestId('asis-to-b64-stamp').click();
+    await expect.poll(() => modeOf('stamp')).toBe('base64');
+    await expect(notText).toHaveCount(0);
+  });
+
+  test('[FILE-VARS] right-click on a form-data file field or the binary body opens the Choose file list, with its heading and the empty state', async ({ page }) => {
+    await scene(page, { method: 'POST', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true }] } });
+    await page.getByTestId('req-tab-body').click();
+    await page.getByTestId('kv-file-0-btn').click({ button: 'right' });
+    const menu = page.getByTestId('choose-menu');
+    await expect(menu.getByTestId('choose-menu-head')).toHaveText('Choose file');
+    await expect(menu.getByTestId('choose-computer')).toHaveText('From computer…');
+    const empty = menu.getByTestId('choose-no-vars');
+    await expect(empty).toContainText('No file variables yet');
+    await expect(empty).toContainText('To add one, choose From computer… above, then "Save as variable". Or add it in Globals.');
+    await expect(menu.getByTestId('choose-open-globals')).toHaveText('Open Globals');
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    // The button itself opens the list with no heading.
+    await page.getByTestId('kv-file-0-btn').click();
+    await expect(menu).toBeVisible();
+    await expect(menu.getByTestId('choose-menu-head')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    await page.getByTestId('kv-file-0').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('aaa') });
+    await page.getByTestId('file-name').click({ button: 'right' });
+    await expect(menu.getByTestId('choose-menu-head')).toHaveText('Replace the file');
+    await page.keyboard.press('Escape');
+
+    await page.getByTestId('body-mode-binary').click();
+    await page.getByTestId('body-binary').click({ button: 'right' });
+    await expect(menu.getByTestId('choose-menu-head')).toHaveText('Choose file');
+    await menu.getByTestId('choose-open-globals').click();
+    await expect(page.getByTestId('add-var-menu')).toBeVisible();
+  });
 });

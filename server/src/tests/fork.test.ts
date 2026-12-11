@@ -9,6 +9,8 @@ import { sign } from 'jsonwebtoken';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
+import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
+import { FileRepository, sha256Of } from '../repositories/FileRepository';
 import { syncForksOfCollection } from '../routes/forks';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { applyCacheInvalidation } from '../utils/cache';
@@ -152,6 +154,24 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
     expect(forkedRequests).toHaveLength(0); // cascaded, not left orphaned
   });
 
+  // FORK-ORPHAN: the sync removed one level only, so deeper items stayed in the database with no parent.
+  it('leaves no orphan below a folder deleted upstream, even under a subfolder the fork owner added', async () => {
+    const { col, folderA, folderA1, reqInA1 } = await makeSourceCollection();
+    const forkedColId = await doFork(col._id);
+    const forkedA1 = (await FolderRepository.findByCollection(forkedColId)).find(f => f.name === 'Folder A.1')!;
+    const mine = await FolderRepository.create({ collectionId: forkedColId, parentFolderId: forkedA1._id, name: 'Mine' });
+    await RequestRepository.create({ collectionId: forkedColId, folderId: mine._id, name: 'My req', method: 'GET', url: 'http://x/m', createdBy: user.id });
+
+    await RequestRepository.delete(reqInA1._id);
+    await FolderRepository.delete(folderA1._id);
+    await FolderRepository.delete(folderA._id);
+    await syncForksOfCollection(col._id);
+
+    const folderIds = new Set((await FolderRepository.findByCollection(forkedColId)).map(f => f._id));
+    const orphans = (await RequestRepository.findByCollection(forkedColId)).filter(r => r.folderId && !folderIds.has(r.folderId));
+    expect(orphans.map(r => r.name)).toEqual([]);
+  });
+
   it('does not duplicate a new item when two syncs of the same collection race', async () => {
     const { col } = await makeSourceCollection();
     const forkedColId = await doFork(col._id);
@@ -227,6 +247,51 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
 
     const copies = await SqlEnvironment.findAll({ where: { workspaceId: wsB.id } });
     expect(copies.map(e => e.name)).toEqual(['Fork Env (Fork)']);
+  });
+
+  it('[FILE-VARS] a fork and a copy to another workspace carry the files of file variables', async () => {
+    const { col } = await makeSourceCollection();
+    const data = Buffer.from('a variable file that travels'), sha256 = sha256Of(data);
+    await FileRepository.put(wsA.id, sha256, data, 'text/plain', user.id);
+    const fileVar = { key: 'doc', type: 'file', enabled: true, file: { sha256, name: 'a.txt', contentType: 'text/plain', mode: 'asis' } };
+    const env = await EnvironmentRepository.create({ workspaceId: wsA.id, name: 'File Env', createdBy: user.id, variables: [{ key: 'k', value: 'v' }, fileVar] as any });
+    expect((await FileRepository.existing(wsB.id, [sha256])).size).toBe(0);
+
+    await doFork(col._id, { copyEnvironmentId: env.id });
+    const forked = (await EnvironmentRepository.findByWorkspace(wsB.id)).find((e) => e.name === 'File Env (Fork)')!;
+    expect(forked.variables).toEqual([{ key: 'k', value: 'v' }, { ...fileVar, file: { ...fileVar.file, size: data.length } }]);
+    expect((await FileRepository.get(wsB.id, sha256))?.data.equals(data)).toBe(true);
+    expect([...await FileRepository.refHashes('environment', forked.id)]).toEqual([sha256]);
+    await FileRepository.collectGarbage(0);
+    expect(await FileRepository.get(wsB.id, sha256)).not.toBeNull();
+
+    // "Copy to Workspace"; what does not fit the target's storage stays as a variable that is not set.
+    const copyTo = async (workspaceId: string) => (await request(server).post(`/api/environments/${env.id}/duplicate`).set('Cookie', `token=${token}`).send({ workspaceId })).body;
+    const wsC = await SqlWorkspace.create({ name: 'Workspace C', ownerId: user.id });
+    await writeWorkspaceMembers(wsC.id, [{ userId: user.id, role: 'owner' }]);
+    const copied = await copyTo(wsC.id);
+    expect(copied.variables[1].file.sha256).toBe(sha256);
+    expect([...await FileRepository.refHashes('environment', copied.id)]).toEqual([sha256]);
+    expect(await FileRepository.usedBytes(wsC.id)).toBe(data.length);
+
+    // "Duplicate workspace": environments and Globals keep their files in the copy.
+    await EnvironmentRepository.upsertGlobal(wsA.id, [{ ...fileVar, key: 'g' }] as any);
+    const dup = (await request(server).post(`/api/workspaces/${wsA.id}/duplicate`).set('Cookie', `token=${token}`).send({ name: 'Workspace A copy' })).body;
+    const dupEnv = (await EnvironmentRepository.findByWorkspace(dup._id)).find((e) => e.name === 'File Env')!;
+    const dupGlobals = (await EnvironmentRepository.findGlobal(dup._id))!;
+    expect([(dupEnv.variables[1] as any).file.sha256, (dupGlobals.variables[0] as any).file.sha256]).toEqual([sha256, sha256]);
+    expect([...await FileRepository.refHashes('environment', dupEnv.id), ...await FileRepository.refHashes('global', dupGlobals.id)]).toEqual([sha256, sha256]);
+    expect(await FileRepository.usedBytes(dup._id)).toBe(data.length);
+    await EnvironmentRepository.upsertGlobal(wsA.id, []);
+
+    const wsFull = await SqlWorkspace.create({ name: 'Workspace Full', ownerId: user.id });
+    await writeWorkspaceMembers(wsFull.id, [{ userId: user.id, role: 'owner' }]);
+    process.env.FILES_MAX_WORKSPACE_MB = '0.000001';
+    try {
+      const unset = await copyTo(wsFull.id);
+      expect(unset.variables[1]).toEqual({ ...fileVar, file: { name: 'a.txt', contentType: 'text/plain', mode: 'asis', size: data.length } }); // name and size stay
+      expect(await FileRepository.usedBytes(wsFull.id)).toBe(0);
+    } finally { delete process.env.FILES_MAX_WORKSPACE_MB; }
   });
 
   it('honors copyVariables: false, and upstream variable changes still sync in afterward', async () => {

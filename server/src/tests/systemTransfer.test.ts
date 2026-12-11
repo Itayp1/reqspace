@@ -25,6 +25,7 @@ import {
   buildDump, decryptDump, previewImport, applyImport, TransferError, SystemDump, exportRecords, encryptRecords, openBackup,
 } from '../utils/systemTransfer';
 import { FileRepository, sha256Of } from '../repositories/FileRepository';
+import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import crypto from 'crypto';
 import zlib from 'zlib';
 import fs from 'fs';
@@ -226,6 +227,25 @@ describe('system transfer', () => {
     expect(await FileRepository.usedBytes(ids.ws)).toBe(data.length);
   });
 
+  it('[FILE-VARS] a file held only by a file variable survives a restore and the garbage collector', async () => {
+    const data = Buffer.from('held by a variable'), other = Buffer.from('held by Globals');
+    for (const d of [data, other]) await FileRepository.put(ids.ws, sha256Of(d), d, 'text/plain', ids.bob);
+    const fileVar = (d: Buffer) => [{ key: 'doc', type: 'file', enabled: true, file: { sha256: sha256Of(d), name: 'a.txt', contentType: 'text/plain', mode: 'asis' } }] as any;
+    const env = await EnvironmentRepository.create({ workspaceId: ids.ws, name: 'Files', createdBy: ids.bob, variables: fileVar(data) });
+    const globals = await EnvironmentRepository.upsertGlobal(ids.ws, fileVar(other));
+    const source = await openBackup(onDisk(await streamed('pw-12345')), 'pw-12345');
+
+    await FileRepository.deleteByWorkspace(ids.ws);
+    await applyImport(source, { mode: 'replace', applyConfig: false });
+    expect([...await FileRepository.refHashes('environment', env.id)]).toEqual([sha256Of(data)]);
+    expect([...await FileRepository.refHashes('global', globals.id)]).toEqual([sha256Of(other)]);
+    await FileRepository.collectGarbage(0);
+    for (const d of [data, other]) expect((await FileRepository.get(ids.ws, sha256Of(d)))?.data.equals(d)).toBe(true);
+    // A merge writes the references again as well.
+    await applyImport(source, { mode: 'merge', applyConfig: false, onConflict: 'keep' });
+    expect([...await FileRepository.refHashes('environment', env.id)]).toEqual([sha256Of(data)]);
+  });
+
   it('[STREAM-BACKUP] a wrong password, a changed tag or a cut file is refused and nothing changes', async () => {
     const file = await streamed('pw-12345');
     await expect(previewImport(await openBackup(onDisk(file), 'nope-nope'), 'replace')).rejects.toMatchObject({ status: 422 });
@@ -331,6 +351,70 @@ describe('[BACKUP-LIMIT] workspace import takes what the export writes', () => {
     const requests = await SqlRequest.findAll({ where: { collectionId: made.id } });
     expect(requests.map(r => r.url)).toEqual(Array(12).fill(tricky));
     expect([...await FileRepository.refHashes('request', requests[0].id)]).toEqual([sha256]);
+  });
+
+  it('[FILE-VARS] the export carries the files of file variables and the Globals; append adds missing names, overwrite replaces', async () => {
+    const data = Buffer.from('of an environment'), other = Buffer.from('of Globals');
+    const fileVar = (key: string, d: Buffer) => ({ key, type: 'file', enabled: true, file: { sha256: sha256Of(d), name: 'a.txt', contentType: 'text/plain', mode: 'asis' } }) as any;
+    const source = await newWorkspace();
+    for (const d of [data, other]) await FileRepository.put(source, sha256Of(d), d, 'text/plain', ids.admin);
+    await EnvironmentRepository.create({ workspaceId: source, name: 'Files', createdBy: ids.admin, variables: [fileVar('doc', data)] });
+    await EnvironmentRepository.upsertGlobal(source, [{ key: 'shared', initialValue: 'from-file', currentValue: 'from-file', enabled: true } as any, fileVar('logo', other)]);
+    const dump = (await request(app).get(`/api/admin/export/${source}`).buffer(true).parse((res, done) => { let s = ''; res.on('data', (c) => { s += c; }); res.on('end', () => done(null, s)); })).body as string;
+    const parsed = JSON.parse(dump);
+    expect(Object.keys(parsed.files).sort()).toEqual([sha256Of(data), sha256Of(other)].sort());
+    expect(JSON.parse(parsed.globals[0].variables).map((v: any) => v.key)).toEqual(['shared', 'logo']);
+
+    const target = await newWorkspace();
+    await EnvironmentRepository.upsertGlobal(target, [{ key: 'shared', initialValue: 'mine', currentValue: 'mine', enabled: true } as any, { key: 'own', initialValue: '1', currentValue: '1', enabled: true } as any]);
+    expect((await send(target, dump).query({ mode: 'append' })).body).toEqual({ message: 'Import successful' });
+    let globals = (await EnvironmentRepository.findGlobal(target))!;
+    expect((globals.variables as any[]).map((v) => [v.key, v.currentValue ?? v.file?.sha256])).toEqual([['shared', 'mine'], ['own', '1'], ['logo', sha256Of(other)]]);
+    expect([...await FileRepository.refHashes('global', globals.id)]).toEqual([sha256Of(other)]);
+    await FileRepository.collectGarbage(0);
+    expect((await FileRepository.get(target, sha256Of(other)))?.data.equals(other)).toBe(true);
+
+    expect((await send(target, dump).query({ mode: 'overwrite' })).body).toEqual({ message: 'Import successful' });
+    globals = (await EnvironmentRepository.findGlobal(target))!;
+    expect((globals.variables as any[]).map((v) => v.key)).toEqual(['shared', 'logo']);
+    expect((globals.variables as any[])[0].currentValue).toBe('from-file');
+    // An older export has no "globals": the Global variables stay as they are.
+    const { globals: _g, ...old } = parsed;
+    expect((await send(target, JSON.stringify(old)).query({ mode: 'append' })).body).toEqual({ message: 'Import successful' });
+    expect(((await EnvironmentRepository.findGlobal(target))!.variables as any[]).map((v) => v.key)).toEqual(['shared', 'logo']);
+  });
+
+  it('[FILE-VARS] the size limit of an imported file is by its use: 3 MB in a file variable is stored, 3 MB on a request is not', async () => {
+    const ofVariable = Buffer.alloc(3 * 1024 * 1024, 7), ofRequest = Buffer.alloc(3 * 1024 * 1024, 8);
+    const col = uuidv4(), lost = 'c'.repeat(64);
+    const file = (sha256: string) => ({ sha256, name: 'big.bin', contentType: 'application/octet-stream', mode: 'base64', size: 1 });
+    const dump = {
+      workspace: { id: 'w', name: 'W' },
+      collections: [{ id: col, name: 'Imported', createdBy: ids.admin }],
+      requests: [{ id: uuidv4(), collectionId: col, name: 'r', method: 'POST', url: 'http://a', createdBy: ids.admin, body: JSON.stringify({ mode: 'binary', binary: { filename: 'b', sha256: sha256Of(ofRequest) } }) }],
+      environments: [{ id: uuidv4(), name: 'Files', createdBy: ids.admin, variables: JSON.stringify([
+        { key: 'TEXT', value: 'v', enabled: true },
+        { key: 'doc', type: 'file', enabled: true, file: file(sha256Of(ofVariable)) },
+        { key: 'gone', type: 'file', enabled: true, file: file(lost) },
+      ]) }],
+      files: Object.fromEntries([ofVariable, ofRequest].map((d) => [sha256Of(d), { contentType: 'application/octet-stream', data: d.toString('base64') }])),
+    };
+    const workspaceId = await newWorkspace();
+    expect((await send(workspaceId, JSON.stringify(dump))).body).toEqual({ message: 'Import successful' });
+
+    const [env] = await SqlEnvironment.findAll({ where: { workspaceId } });
+    const [text, doc, gone] = JSON.parse(env.variables);
+    expect(text).toEqual({ key: 'TEXT', value: 'v', enabled: true });
+    expect(doc.file).toEqual({ ...file(sha256Of(ofVariable)), size: ofVariable.length });
+    expect(gone.file).toEqual({ name: 'big.bin', contentType: 'application/octet-stream', mode: 'base64', size: 1 }); // not set
+    expect([...await FileRepository.refHashes('environment', env.id)]).toEqual([sha256Of(ofVariable)]);
+    await FileRepository.collectGarbage(0);
+    expect((await FileRepository.get(workspaceId, sha256Of(ofVariable)))?.data.equals(ofVariable)).toBe(true);
+    // The request keeps its row; the file is marked not saved.
+    expect((await FileRepository.existing(workspaceId, [sha256Of(ofRequest)])).size).toBe(0);
+    const [madeCol] = await SqlCollection.findAll({ where: { workspaceId } });
+    const [madeReq] = await SqlRequest.findAll({ where: { collectionId: madeCol.id } });
+    expect(JSON.parse(madeReq.body).binary).toEqual({ filename: 'b' });
   });
 
   it('refuses a file above the ceiling or a cut file with a clear message and imports nothing', async () => {

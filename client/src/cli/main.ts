@@ -1,6 +1,8 @@
 /** reqspace: run a collection without the browser. Usage and flags: README.md, "Command-line runner". */
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 // @ts-expect-error CommonJS module shared with the Electron main process
@@ -48,17 +50,28 @@ const readJson = (file: string) => {
 function variableFile(file: string): any[] {
   const values = readJson(file)?.values;
   if (!Array.isArray(values)) throw new Error(`${file} is not an environment file: it has no "values" list`);
+  // An export with Include files carries the bytes: they go to the cache the file parts are read from.
+  for (const [sha, entry] of Object.entries<any>(readJson(file)?._reqSpace_files || {})) {
+    const data = Buffer.from(String(entry?.data ?? ''), 'base64');
+    if (/^[0-9a-f]{64}$/.test(sha) && createHash('sha256').update(data).digest('hex') === sha) { mkdirSync(FILE_CACHE, { recursive: true }); writeFileSync(join(FILE_CACHE, sha), data); }
+  }
   return values.filter((v) => v?.key).map((v) => {
+    if (v.type === 'file' && v.file) return { key: String(v.key), type: 'file', enabled: v.enabled !== false, file: v.file };
     const value = String(v.value ?? '');
     return { key: String(v.key), initialValue: value, currentValue: value, enabled: v.enabled !== false, isSecret: v.type === 'secret' };
   });
 }
 
+/** The files of file variables, by sha256: only these paths may be read into a request. */
+const FILE_CACHE = join(tmpdir(), 'reqspace-cli');
+const cached = (path: unknown) => typeof path === 'string' && dirname(path) === FILE_CACHE && /^[0-9a-f]{64}$/.test(path.slice(FILE_CACHE.length + 1)) && existsSync(path);
+
 function send(request: TransportRequest) {
   // The transport reads a file part from its path on disk. A command-line run has no files of its own, so a
   // body naming one was put together by a script.
   const body = request.body as any;
-  if (body?._isBinary || (body?._isFormData && body.items?.some((item: any) => item?.type !== 'text'))) {
+  // The one exception: a file variable's file in the cache, put there by this run.
+  if ((body?._isBinary && !cached(body.filePath)) || (body?._isFormData && body.items?.some((item: any) => item?.type !== 'text' && !cached(item?.filePath)))) {
     return Promise.reject(new Error('Files cannot be sent from the command line'));
   }
   const { url, headers } = prepareUrl(request);
@@ -99,6 +112,7 @@ async function fromServer(server: string, token: string, wanted: { collection: s
   }
   return {
     exported,
+    files: { base, token, workspace: String(collection.workspace) },
     environment,
     global: (await get(`/api/workspaces/${collection.workspace}/global-environment`)).variables || [],
     profile: (await get('/api/user-profile-variables')).variables || [],
@@ -149,6 +163,7 @@ async function main(argv: string[]): Promise<number> {
 
   let environment: any[] = [];
   let global: any[] = [];
+  let remoteFiles: { base: string; token: string; workspace: string } | undefined;
   let profile: any[] = [];
   let parsed: ParsedCollection;
   const envFile = values.environment && (!values.server || (values.environment.endsWith('.json') && existsSync(values.environment)));
@@ -157,6 +172,7 @@ async function main(argv: string[]): Promise<number> {
     if (!token) throw new Error('An access token is needed: set REQSPACE_TOKEN (Settings > Access tokens)');
     const remote = await fromServer(values.server, token, { collection: values.collection!, workspace: values.workspace, environment: envFile ? undefined : values.environment }, verifySsl);
     ({ environment, global, profile } = remote);
+    remoteFiles = remote.files;
     parsed = parsePostmanCollection(remote.exported);
     if (JSON.stringify(remote.exported).includes('"STRIPPED"')) console.warn('Warning: this token has view-only access, so secrets were left out of the collection.');
   } else {
@@ -189,6 +205,22 @@ async function main(argv: string[]): Promise<number> {
     createWorker: sandboxFactory(dirname(fileURLToPath(import.meta.url))),
     log: (level, message) => console.log(`        [${level}] ${clean(message)}`),
     onResult: printResult,
+    readFile: (path) => readFileSync(path),
+    // From the environment file (already in the cache) or, with --server, fetched once per file.
+    filePath: async (file) => {
+      const sha = String(file.sha256 || '');
+      if (!/^[0-9a-f]{64}$/.test(sha)) return null;
+      const path = join(FILE_CACHE, sha);
+      if (existsSync(path) && createHash('sha256').update(readFileSync(path)).digest('hex') === sha) return path;
+      if (!remoteFiles) return null;
+      const res = await fetch(`${remoteFiles.base}/api/workspaces/${remoteFiles.workspace}/files/${sha}`, { headers: { Authorization: `Bearer ${remoteFiles.token}` } }).catch(() => null);
+      if (!res?.ok) return null;
+      const data = Buffer.from(await res.arrayBuffer());
+      if (createHash('sha256').update(data).digest('hex') !== sha) return null;
+      mkdirSync(FILE_CACHE, { recursive: true });
+      writeFileSync(path, data);
+      return path;
+    },
   });
   if (!results.length) throw new Error('The collection has no requests');
 

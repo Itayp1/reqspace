@@ -1,6 +1,6 @@
 import { test, expect } from '../fixtures';
 import { registerUser, treeNode, startNewRequest, createCollectionUi } from '../helpers';
-import { mockServer, scene } from '../scene';
+import { mockServer, scene, fileVar } from '../scene';
 
 // UX pass on the request editor screens (QA-08, QA-50, QA-57, script snippets, a11y names).
 test.describe('request editor UX', () => {
@@ -531,5 +531,108 @@ test.describe('WSDL validate', () => {
     await page.getByTestId('body-mode-raw').click();
     await page.getByTestId('body-raw-language-select').selectOption('xml');
     await expect(page.getByTestId('body-validate-btn')).toHaveCount(0);
+  });
+});
+
+/** FILE-VARS phase 4: a file dropped on the window, the pick prompt, and the "same file" hint. */
+test.describe('[FILE-VARS] file intake in the request editor', () => {
+  const formRow = { method: 'POST', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true }] } };
+
+  test('[FILE-VARS] a file dropped on the window asks how to keep it: for now in this window, or as a variable', async ({ page }) => {
+    const seen = await mockServer(page);
+    await scene(page, formRow);
+    await page.getByTestId('req-tab-body').click();
+    const dt = await page.evaluateHandle(() => { const d = new DataTransfer(); d.items.add(new File(['dropped-bytes'], 'dropped.txt', { type: 'text/plain' })); return d; });
+    await page.dispatchEvent('body', 'dragenter', { dataTransfer: dt });
+    await page.dispatchEvent('body', 'dragover', { dataTransfer: dt });
+    await expect(page.getByTestId('window-drop-overlay')).toHaveText('Drop the file to use it');
+    await page.dispatchEvent('body', 'drop', { dataTransfer: dt });
+    const dialog = page.getByTestId('save-var-dialog');
+    await expect(dialog).toContainText('Use dropped.txt');
+    await expect(dialog).toContainText('For now, in this window');
+    await expect(dialog).toContainText('Not uploaded. Gone when you close or reload this window.');
+    await expect(dialog).toContainText('As a variable');
+    await expect(dialog).toContainText('Stored in the workspace. Every request and teammate can use it.');
+    await dialog.getByTestId('save-how-temp').check();
+    await expect(dialog.getByTestId('save-var-temp-name')).toContainText('{{temp.dropped}}');
+    await expect(dialog.getByTestId('save-var-save')).toHaveText('Use for now');
+    await dialog.getByTestId('save-var-save').click();
+    await expect(page.getByTestId('toast-info').filter({ hasText: 'Using {{temp.dropped}} for now' })).toBeVisible();
+    await expect(page.getByTestId('file-var-chip')).toHaveText('{{temp.dropped}}');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    expect(seen.at(-1)!.body).toContain('dropped-bytes');
+  });
+
+  test('[FILE-VARS] a .json or .yaml dropped on the window opens Import only when Import takes its content; any other one is a file to use', async ({ page }) => {
+    await scene(page, formRow);
+    await page.getByTestId('req-tab-body').click();
+    const drop = async (name: string, text: string) => {
+      const dt = await page.evaluateHandle(([n, t]) => { const d = new DataTransfer(); d.items.add(new File([t], n, { type: n.endsWith('.json') ? 'application/json' : 'application/yaml' })); return d; }, [name, text]);
+      await page.dispatchEvent('body', 'dragover', { dataTransfer: dt });
+      await page.dispatchEvent('body', 'drop', { dataTransfer: dt });
+    };
+    // Plain data: the file dialog, not Import.
+    await drop('payload.json', JSON.stringify({ customer: 'c-1', amount: 12 }));
+    const dialog = page.getByTestId('save-var-dialog');
+    await expect(dialog).toContainText('Use payload.json');
+    await expect(page.getByTestId('import-detected-format')).toHaveCount(0);
+    await dialog.getByTestId('save-var-cancel').click();
+    await drop('config.yaml', 'retries: 3\nhosts:\n  - a\n  - b\n');
+    await expect(dialog).toContainText('Use config.yaml');
+    await dialog.getByTestId('save-var-cancel').click();
+    // Not JSON at all, whatever its name says: a file.
+    await drop('notes.json', 'not json {');
+    await expect(dialog).toContainText('Use notes.json');
+    await dialog.getByTestId('save-var-cancel').click();
+
+    // A collection and an OpenAPI document: Import.
+    await drop('col.json', JSON.stringify({ info: { name: 'Dropped Col', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' }, item: [] }));
+    await expect(page.getByTestId('import-name-0')).toHaveValue('Dropped Col');
+    await expect(dialog).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('import-name-0')).toHaveCount(0);
+    await drop('api.yml', 'openapi: 3.0.0\ninfo:\n  title: Dropped API\n  version: "1"\npaths: {}\n');
+    await expect(page.getByTestId('import-detected-format')).toContainText('OpenAPI');
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test('[FILE-VARS] after a pick the row asks once to save the file as a variable; "Don\'t ask" stops the question', async ({ page }) => {
+    await scene(page, formRow);
+    await page.getByTestId('req-tab-body').click();
+    await page.getByTestId('kv-file-0').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('first') });
+    const prompt = page.getByTestId('save-prompt');
+    await expect(prompt).toContainText('Save this file as a variable too?');
+    await expect(prompt).toContainText('Then every request can use it.');
+    await expect(page.getByTestId('save-prompt-never-help')).toHaveText('"Don\'t ask" stops only this question. Save as variable stays on the file\'s status line.');
+    await page.getByTestId('save-prompt-never').check();
+    await page.getByTestId('save-prompt-no').click();
+    await expect(prompt).toBeHidden();
+    expect(await page.evaluate(() => localStorage.getItem('reqspace.askSaveFileAsVar'))).toBe('0');
+    await page.getByTestId('file-replace-0').click();
+    await page.getByTestId('choose-computer').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByTestId('kv-file-0').setInputFiles({ name: 'b.txt', mimeType: 'text/plain', buffer: Buffer.from('second') });
+    await expect(page.getByTestId('kv-file-state-0')).toHaveText('Saved with the request');
+    await expect(prompt).toHaveCount(0);
+    // Save as variable stays on the status line.
+    await page.getByTestId('file-state-saved').click();
+    await expect(page.getByTestId('saved-menu-note')).toHaveText('Kept with this request and sent every time. Other requests cannot use it.');
+    await expect(page.getByTestId('saved-menu-save-var')).toHaveText('Save as variable…');
+  });
+
+  test('[FILE-VARS] a picked file that is already a variable says so, and one click uses the variable', async ({ page }) => {
+    const { wsId } = await scene(page, formRow);
+    await fileVar(page, wsId, 'contract', Buffer.from('<doc>same</doc>'), { name: 'contract.xml', contentType: 'application/xml', mode: 'asis' });
+    await page.reload();
+    await page.getByTestId('node-Col').click();
+    await page.getByTestId('node-Req').click();
+    await page.getByTestId('req-tab-body').click();
+    await page.evaluate(() => localStorage.setItem('reqspace.askSaveFileAsVar', '0'));
+    await page.getByTestId('kv-file-0').setInputFiles({ name: 'copy.xml', mimeType: 'application/xml', buffer: Buffer.from('<doc>same</doc>') });
+    await expect(page.getByTestId('same-file-hint-0')).toContainText('This file is already saved as {{contract}} in Global.');
+    await page.getByTestId('same-file-use-0').click();
+    await expect(page.getByTestId('file-var-chip')).toHaveText('{{contract}}');
+    await expect(page.getByTestId('file-var-from')).toHaveText('From the variable, in Global');
   });
 });

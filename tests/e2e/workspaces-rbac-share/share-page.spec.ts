@@ -872,3 +872,40 @@ test.describe('Smart Fork (collection fork + auto-sync)', () => {
   });
 });
 });
+
+test('[FILE-VARS] the share page shows file variables and file fields as Not shared', async ({ browser }) => {
+  const u = await makeUser('shpfv');
+  const ws = (await (await u.ctx.get('/api/workspaces')).json()).find((w: any) => w.isPersonal);
+  const wsId = ws.id ?? ws._id;
+  const data = Buffer.from('file-of-the-owner');
+  const sha256 = (await import('crypto')).createHash('sha256').update(data).digest('hex');
+  expect((await u.ctx.put(`/api/workspaces/${wsId}/files/${sha256}`, { data, headers: { 'Content-Type': 'application/octet-stream', 'X-File-Type': 'text/plain' } })).ok()).toBeTruthy();
+  const env = await (await u.ctx.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'QA', variables: [
+    { key: 'contract', type: 'file', enabled: true, file: { sha256, name: 'contract.txt', contentType: 'text/plain', mode: 'asis' } },
+  ] } })).json();
+  const col = await (await u.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'WithFiles' } })).json();
+  const colId = col.id ?? col._id;
+  expect((await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'Up', method: 'POST', url: 'https://public.example.com/up', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true, var: 'contract' }, { key: 'att', value: 'salary-2026-private.pdf', type: 'file', enabled: true }] } } })).ok()).toBeTruthy();
+  const link = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false }, variables: { mode: 'environment', environmentId: env._id ?? env.id, items: [{ key: 'contract' }] } } })).json();
+
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  try {
+    await page.goto(`/share/${link.shortId}`);
+    await expect(page.getByTestId('shared-collection-name')).toHaveText('WithFiles');
+    await expect(page.getByTestId('share-bar')).toHaveText('Shared link · read-only. Files are not included: they show as Not shared.');
+    const card = page.getByTestId('share-var-not-shared');
+    await expect(card).toHaveText('contract.txt · 17 B · Not shared');
+    await expect(card).toHaveAttribute('title', 'Files are not included in share links.');
+    await expect(page.getByTestId('share-var-input-contract')).toHaveCount(0);
+    await page.getByTestId('shared-request-edit-toggle').click();
+    await page.getByRole('tab', { name: /^Body/ }).click();
+    // A field sent from a variable keeps the variable's name; a field with its own file reads "File · Not shared".
+    await expect(page.getByTestId('not-shared')).toHaveText(['· Not shared', '· Not shared']);
+    await expect(page.getByTestId('shared-request-row')).toContainText('{{contract}}');
+    const own = page.getByTestId('not-shared').nth(1).locator('xpath=..');
+    await expect(own).toContainText('File');
+    await expect(own).toContainText('· Not shared');
+    await expect(page.locator('body')).not.toContainText('salary-2026-private.pdf');
+  } finally { await ctx.close(); }
+});

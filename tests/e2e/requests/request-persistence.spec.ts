@@ -1,4 +1,5 @@
 import { test, expect } from '../fixtures';
+import { fileVar, mockServer, scene } from '../scene';
 import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace } from '../helpers';
 
 test.describe('Request Operations', () => {
@@ -399,4 +400,156 @@ test.describe('Request Operations', () => {
     await page.keyboard.press(`${modifier}+Z`);
     await expect(url).toHaveValue('https://httpbin.org/get');
   });
+});
+
+test('[FILE-VARS] "Keep it as a variable" on save turns a temporary file into a stored variable, and the request then names it', async ({ page }) => {
+  await mockServer(page);
+  const { wsId, reqId } = await scene(page, { method: 'POST', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true }] } });
+  await page.getByTestId('req-tab-body').click();
+  await page.getByTestId('kv-file-0').setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(1024 * 1024 + 5, 'b') });
+  await expect(page.getByTestId('file-var-chip')).toHaveText('{{temp.big}}');
+  await page.getByTestId('request-save-btn').click();
+  // One temporary file: the same list dialog, with one row.
+  const dialog = page.getByTestId('save-temps-dialog');
+  await expect(dialog.getByTestId('save-temps-text')).toContainText('It uses 1 temporary file of this window.');
+  await expect(dialog.getByTestId('save-temps-name-0')).toHaveValue('big');
+  await expect(dialog.getByTestId('save-temps-without')).toHaveText('Save the request without the file');
+  await expect(dialog.getByTestId('save-temps-keep')).toHaveText('Keep 1 as variable and save');
+  await dialog.getByTestId('save-temps-keep').click();
+  await expect(dialog).toBeHidden({ timeout: 20_000 });
+  await expect(page.getByTestId('toast-success').filter({ hasText: 'Req. Kept as variables: {{big}}.' })).toContainText('Saved');
+  // The open tab now names the stored variable, and that is what is saved.
+  await expect(page.getByTestId('file-var-chip')).toHaveText('{{big}}');
+  await expect.poll(async () => (await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables.map((v: any) => [v.key, v.type, v.file?.name])).toEqual([['big', 'file', 'big.txt']]);
+  await expect.poll(async () => (await (await page.request.get(`/api/requests/${reqId}`)).json()).body?.formData?.[0]?.var).toBe('big');
+  await page.reload();
+  await page.getByTestId('node-Col').click();
+  await page.getByTestId('node-Req').click();
+  await page.getByTestId('req-tab-body').click();
+  await expect(page.getByTestId('file-var-from')).toHaveText('From the variable, in Global');
+});
+
+// FILE-VARS round 6.2: saving a request that uses several temporary files.
+const MB1 = 1024 * 1024;
+const threeRows = { mode: 'form-data', formData: ['a', 'b', 'c'].map((key) => ({ key, value: '', type: 'file', enabled: true })) };
+const globalsOf = async (page: any, wsId: string) => (await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables.map((v: any) => [v.key, v.file?.name]);
+const rowVars = async (page: any, reqId: string) => ((await (await page.request.get(`/api/requests/${reqId}`)).json()).body?.formData ?? []).map((r: any) => r.var);
+
+test('[FILE-VARS] saving with several temporary files lists them all: a bumped name, one left out, one over 6 MB; the kept one becomes a variable', async ({ page }) => {
+  await mockServer(page);
+  const { wsId, reqId } = await scene(page, { method: 'POST', body: threeRows });
+  await fileVar(page, wsId, 'big', Buffer.from('already-there'), { name: 'old.bin' });
+  await page.reload();
+  await page.getByTestId('node-Col').click();
+  await page.getByTestId('node-Req').click();
+  await page.getByTestId('req-tab-body').click();
+  await page.getByTestId('kv-file-0').setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(MB1 + 5, 'b') });
+  await page.getByTestId('kv-file-1').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: Buffer.alloc(MB1 + 7, 'l') });
+  await page.getByTestId('kv-file-2').setInputFiles({ name: 'huge.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(6 * MB1 + 10, 'h') });
+  await expect(page.getByTestId('file-var-chip')).toHaveText(['{{temp.big}}', '{{temp.logo}}', '{{temp.huge}}']);
+
+  await page.getByTestId('request-save-btn').click();
+  const dialog = page.getByTestId('save-temps-dialog');
+  await expect(dialog).toContainText('Save "Req"?');
+  await expect(dialog.getByTestId('save-temps-text')).toHaveText('It uses 3 temporary files of this window. The request keeps their names only: after you close or reload this window the files are gone, and sending shows them as not set.');
+  await expect(dialog.getByTestId('save-temps-intro')).toHaveText('Keep the ones you need as variables. They are stored in the workspace (up to 6 MB each), and every request that uses them switches to the new name.');
+  // Row 0: Global already has {{big}}, so the name is bumped and the row says why.
+  await expect(dialog.getByTestId('save-temps-row-0')).toContainText('{{temp.big}}');
+  await expect(dialog.getByTestId('save-temps-row-0')).toContainText('big.txt · 1.0 MB');
+  await expect(dialog.getByTestId('save-temps-keep-0')).toBeChecked();
+  await expect(dialog.getByTestId('save-temps-name-0')).toHaveValue('big2');
+  await expect(dialog.getByTestId('save-temps-scope-0')).toHaveValue('global');
+  await expect(dialog.getByTestId('save-temps-bumped-0')).toHaveText('Global already has {{big}}, so this one is named {{big2}}. Type another name if you like.');
+  await expect(dialog.getByTestId('save-temps-name-1')).toHaveValue('logo');
+  // Row 2 is over 6 MB: it cannot be kept.
+  await expect(dialog.getByTestId('save-temps-keep-2')).toBeDisabled();
+  await expect(dialog.getByTestId('save-temps-keep-2')).not.toBeChecked();
+  await expect(dialog.getByTestId('save-temps-big-2')).toHaveText('Over 6 MB, so it cannot be a variable. Choose the file again each time you open the request.');
+  await expect(dialog.getByTestId('save-temps-keep')).toHaveText('Keep 2 as variables and save');
+  await expect(dialog.getByTestId('save-temps-without')).toHaveText('Save the request without the files');
+
+  // Two rows with one name: nothing is stored.
+  await dialog.getByTestId('save-temps-name-1').fill('big2');
+  await dialog.getByTestId('save-temps-keep').click();
+  await expect(dialog.getByTestId('save-temps-error-0')).toHaveText('Two files here are named {{big2}} in Global. Choose another name for one of them.');
+  await expect(dialog.getByTestId('save-temps-error-1')).toHaveText('Two files here are named {{big2}} in Global. Choose another name for one of them.');
+  expect(await globalsOf(page, wsId)).toEqual([['big', 'old.bin']]);
+
+  // Leave the second one out.
+  await dialog.getByTestId('save-temps-keep-1').uncheck();
+  await expect(dialog.getByTestId('save-temps-left-1')).toHaveText('Not kept: the request keeps the name {{temp.logo}} only.');
+  await expect(dialog.getByTestId('save-temps-left-note')).toHaveText('The ones you do not keep stay {{temp.…}}: after a reload the request shows them as not set.');
+  await expect(dialog.getByTestId('save-temps-keep')).toHaveText('Keep 1 as variable and save');
+  await dialog.getByTestId('save-temps-keep').click();
+  await expect(dialog).toBeHidden({ timeout: 20_000 });
+  const toast = page.getByTestId('toast-success').filter({ hasText: 'Kept as variables' });
+  await expect(toast).toContainText('Saved');
+  await expect(toast).toContainText('Req. Kept as variables: {{big2}}. {{temp.logo}}, {{temp.huge}} are saved as names only.');
+  await expect(page.getByTestId('file-var-chip')).toHaveText(['{{big2}}', '{{temp.logo}}', '{{temp.huge}}']);
+  await expect.poll(() => globalsOf(page, wsId)).toEqual([['big', 'old.bin'], ['big2', 'big.txt']]);
+  await expect.poll(() => rowVars(page, reqId)).toEqual(['big2', 'temp.logo', 'temp.huge']);
+});
+
+test('[FILE-VARS] the temporary files dialog: name errors per row, replace an existing name, a file that is already a variable; and saving without the files', async ({ page }) => {
+  await mockServer(page);
+  const { wsId, reqId } = await scene(page, { method: 'POST', body: { ...threeRows, formData: threeRows.formData.slice(0, 2) } });
+  const stamp = Buffer.alloc(MB1 + 9, 's');
+  await fileVar(page, wsId, 'stamp', stamp, { name: 'stamp.png', contentType: 'image/png' });
+  await page.reload();
+  await page.getByTestId('node-Col').click();
+  await page.getByTestId('node-Req').click();
+  await page.getByTestId('req-tab-body').click();
+  await page.getByTestId('kv-file-0').setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(MB1 + 5, 'b') });
+  await page.getByTestId('kv-file-1').setInputFiles({ name: 'copy.png', mimeType: 'image/png', buffer: stamp });
+  await expect(page.getByTestId('file-var-chip')).toHaveText(['{{temp.big}}', '{{temp.copy}}']);
+
+  await page.getByTestId('request-save-btn').click();
+  const dialog = page.getByTestId('save-temps-dialog');
+  // The same bytes are already a variable: no fields, the request will use it.
+  await expect(dialog.getByTestId('save-temps-dup-1')).toHaveText('Same file as {{stamp}} in Global. The request will use {{stamp}}; nothing new is stored.');
+  await expect(dialog.getByTestId('save-temps-name-1')).toHaveCount(0);
+
+  const name = dialog.getByTestId('save-temps-name-0');
+  const error = dialog.getByTestId('save-temps-error-0');
+  const keep = dialog.getByTestId('save-temps-keep');
+  await name.fill('');
+  await keep.click();
+  await expect(error).toHaveText('Enter a name.');
+  await name.fill('my big');
+  await keep.click();
+  await expect(error).toHaveText('Use letters, digits, and _ - . only.');
+  await name.fill('temp.big');
+  await keep.click();
+  await expect(error).toHaveText('Names starting with temp. are for temporary files. Choose another name.');
+  await name.fill('stamp');
+  await keep.click();
+  await expect(error).toHaveText('{{stamp}} is already in Global (stamp.png, 1.0 MB). Choose another name, or replace it.');
+  await dialog.getByTestId('save-temps-replace-0').click();
+  await expect(dialog.getByTestId('save-temps-replaces-0')).toContainText('Replaces {{stamp}} in Global.');
+  await dialog.getByTestId('save-temps-undo-replace-0').click();
+  await expect(dialog.getByTestId('save-temps-replaces-0')).toHaveCount(0);
+  // Nothing was stored or saved while the dialog had errors.
+  expect(await globalsOf(page, wsId)).toEqual([['stamp', 'stamp.png']]);
+
+  // Cancel changes nothing; Save without the files keeps the names only.
+  await dialog.getByTestId('save-temps-cancel').click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId('file-var-chip')).toHaveText(['{{temp.big}}', '{{temp.copy}}']);
+  await page.getByTestId('request-save-btn').click();
+  await dialog.getByTestId('save-temps-without').click();
+  const toast = page.getByTestId('toast-success').filter({ hasText: 'saved as names only' });
+  await expect(toast).toContainText('Saved');
+  await expect(toast).toContainText('Req. {{temp.big}}, {{temp.copy}} are saved as names only.');
+  await expect.poll(() => rowVars(page, reqId)).toEqual(['temp.big', 'temp.copy']);
+
+  // Saved once more, now keeping both: the copy uses the variable that already holds it.
+  await page.getByTestId('kv-key-0').fill('a2');
+  await page.getByTestId('request-save-btn').click();
+  await name.fill('bigfile');
+  await keep.click();
+  await expect(dialog).toBeHidden({ timeout: 20_000 });
+  await expect(page.getByTestId('toast-success').filter({ hasText: 'Req. Kept as variables: {{bigfile}}, {{stamp}}.' })).toBeVisible();
+  await expect(page.getByTestId('file-var-chip')).toHaveText(['{{bigfile}}', '{{stamp}}']);
+  await expect.poll(() => globalsOf(page, wsId)).toEqual([['stamp', 'stamp.png'], ['bigfile', 'big.txt']]);
+  await expect.poll(() => rowVars(page, reqId)).toEqual(['bigfile', 'stamp']);
 });

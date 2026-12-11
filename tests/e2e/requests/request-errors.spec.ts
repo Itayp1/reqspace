@@ -1,7 +1,8 @@
 import http from 'node:http';
 import { test, expect } from '../fixtures';
 import { type Page } from '@playwright/test';
-import { scene, mockServer } from '../scene';
+import { scene, mockServer, envVar, fileVar } from '../scene';
+import { pickOption } from '../helpers';
 import { seedRequest, registerAndOpenRequest } from './seed';
 import { registerUser } from '../helpers';
 
@@ -269,4 +270,33 @@ test('the Console height can be changed by dragging its top edge and with the ke
   await page.keyboard.press('ArrowDown');
   expect((await drawer.boundingBox())!.height).toBeLessThan(dragged);
 });
+});
+
+test('[FILE-VARS] a blocked Send keeps the last response on screen, marked "Not sent · showing the last response from hh:mm"', async ({ page }) => {
+  const seen = await mockServer(page);
+  const { wsId } = await scene(page, { method: 'POST', body: { mode: 'raw', raw: '{{contract}}', rawLanguage: 'text' } }, [envVar('host', 'h')]);
+  const envId = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json())[0]._id;
+  await fileVar(page, wsId, 'contract', Buffer.from('in-globals'), { name: 'c.txt', contentType: 'text/plain', mode: 'asis' });
+  // In EnvA the name has no file: there it is "not set".
+  expect((await page.request.patch(`/api/environments/${envId}/variables`, { data: { key: 'contract', set: { key: 'contract', enabled: true, file: { name: 'c.txt', contentType: 'text/plain', mode: 'asis' } } } })).ok()).toBeTruthy();
+  await page.reload();
+  await page.getByTestId('node-Col').click();
+  await page.getByTestId('node-Req').click();
+  await pickOption(page, 'env-select', { value: '' });
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200');
+  await expect(page.getByTestId('resp-stale')).toHaveCount(0);
+  expect(seen.at(-1)!.body).toBe('in-globals');
+
+  await pickOption(page, 'env-select', 'EnvA');
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('toast-error')).toContainText('{{contract}} is not set in EnvA. Choose an environment that has it.');
+  await expect(page.getByTestId('resp-stale')).toHaveText(/^Not sent · showing the last response from \d\d:\d\d$/);
+  await expect(page.getByTestId('response-status')).toContainText('200');
+  expect(seen).toHaveLength(1);
+  // The next real answer clears the marker.
+  await pickOption(page, 'env-select', { value: '' });
+  await page.getByTestId('request-send-btn').click();
+  await expect.poll(() => seen.length).toBe(2);
+  await expect(page.getByTestId('resp-stale')).toHaveCount(0);
 });

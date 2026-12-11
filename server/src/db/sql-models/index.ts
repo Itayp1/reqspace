@@ -260,6 +260,27 @@ export class SqlForkItemHash extends Model {
 // -------------------------------------------------
 // API SCHEMAS (imported WSDL: original documents + prepared validation set)
 // -------------------------------------------------
+/** Recycle bin: one row per deletion, and one `trash_items` row per record it removed. */
+export class SqlTrashEntry extends Model {
+  declare id: string;
+  declare workspaceId: string;
+  declare itemType: string;
+  declare itemId: string;
+  declare name: string;
+  declare collectionId: string;
+  declare location: string;
+  declare requestCount: number;
+  declare deletedBy: string;
+  declare deletedAt: Date;
+}
+
+export class SqlTrashItem extends Model {
+  declare id: number;
+  declare entryId: string;
+  declare kind: string;
+  declare payload: string;
+}
+
 export class SqlApiSchema extends Model {
   declare id: string;
   declare collectionId: string;
@@ -635,6 +656,26 @@ export function initSqlModels() {
     sourceKind: { type: DataTypes.STRING(16), allowNull: true },
   }, { sequelize: sq, tableName: 'api_schemas', timestamps: true,
     indexes: [{ fields: ['collectionId'], name: 'api_schemas_collection_id' }] });
+
+  SqlTrashEntry.init({
+    id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
+    workspaceId: { type: DataTypes.STRING(36), allowNull: false },
+    itemType: { type: DataTypes.STRING(16), allowNull: false },
+    itemId: { type: DataTypes.STRING(36), allowNull: false },
+    name: { type: DataTypes.STRING(255), allowNull: false },
+    collectionId: { type: DataTypes.STRING(36), allowNull: false },
+    location: { type: DataTypes.TEXT, allowNull: false },
+    requestCount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    deletedBy: { type: DataTypes.STRING(36), allowNull: false },
+    deletedAt: { type: DataTypes.DATE(3), allowNull: false },
+  }, { sequelize: sq, tableName: 'trash_entries', timestamps: false, indexes: [{ fields: ['workspaceId', 'deletedAt'] }] });
+
+  SqlTrashItem.init({
+    id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+    entryId: { type: DataTypes.STRING(36), allowNull: false },
+    kind: { type: DataTypes.STRING(16), allowNull: false },
+    payload: { type: DataTypes.TEXT('long'), allowNull: false },
+  }, { sequelize: sq, tableName: 'trash_items', timestamps: false, indexes: [{ fields: ['entryId'] }] });
 
   SqlRequestSnapshot.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },

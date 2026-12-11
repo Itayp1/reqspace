@@ -1,3 +1,4 @@
+import { fileVariables } from '../utils/variables';
 import { create } from 'zustand';
 import api from '../api/axios';
 import { useAuthStore } from './authStore';
@@ -114,6 +115,11 @@ export async function saveSnapshot(req: ActiveRequest, res: ResponseData, opts: 
   let p: any = toRequestPayload(req as any);
   // Without "Include secret values", a secret variable's value written out in the URL, a header or the body is saved as {{name}}.
   if (!opts.includeSecrets) p = { ...p, ...maskSecretValues({ url: p.url, params: p.params, headers: p.headers, auth: p.auth, body: p.body }, secretValues(req.collectionId)) };
+  // A file that came from a variable: the saved response keeps the exact file that was sent (name, size, sha256).
+  const files = fileVariables(req.collectionId);
+  const sent = (e: any, nameField: 'value' | 'filename') => { const f = e?.var ? files.get(e.var) : undefined; return f ? { ...e, [nameField]: f.name, size: f.size, ...(f.sha256 ? { sha256: f.sha256 } : {}) } : e; };
+  if (p.body?.formData) p = { ...p, body: { ...p.body, formData: p.body.formData.map((i: any) => sent(i, 'value')) } };
+  if (p.body?.binary) p = { ...p, body: { ...p.body, binary: sent(p.body.binary, 'filename') } };
   const body = res.isBase64 ? '' : capBody(String(res.body ?? ''));
   const headers: Record<string, string | string[]> = {};
   for (const [k, v] of Object.entries(res.headers || {})) headers[k] = Array.isArray(v) ? v.map(String) : String(v);

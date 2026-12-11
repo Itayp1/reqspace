@@ -2,7 +2,8 @@ import React from 'react';
 import { useAuthStore } from '../../store/authStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
-import { exportCollection, exportEnvironment } from '../../utils/exportFiles';
+import { exportCollection } from '../../utils/exportFiles';
+import { startEnvironmentExport } from '../environment/EnvTransfer';
 
 const DOCS_URL = 'https://reqspace-docs.aidigitalservices.org/command-line-runner';
 // The Docker image of this very version ships the command (README, "Command-line runner").
@@ -28,7 +29,7 @@ export const RunnerCliPanel: React.FC<{ id: string; collectionId: string; collec
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} onClick={() => void exportCollection(collectionId, collectionName, canEdit)}>Export collection</button>
         <button type="button" className={button} disabled={!environment} title={environment ? undefined : 'Select an environment first'}
-          onClick={() => environment && exportEnvironment(environment.name, environment.variables)}>Export environment</button>
+          onClick={() => environment && startEnvironmentExport(environment.name, false, environment.variables)}>Export environment</button>
       </div>
       <div className="flex items-start gap-2">
         <code data-testid="collection-runner-cli-command" dir="ltr" className="flex-1 min-w-0 break-all rounded border border-border bg-background p-2 font-mono text-text">{COMMAND}</code>

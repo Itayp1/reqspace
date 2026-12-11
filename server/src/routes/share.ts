@@ -30,7 +30,12 @@ const SHORT_ID_RE = /^[A-Za-z0-9_-]{20}$/;
 
 // Secrets people paste into URLs: ?access_token=..., ?api_key=..., user:pass@host.
 const SENSITIVE_QUERY_RE = /auth|token|key|secret|cookie|pass|signature|credential|session/i;
-function sanitizeSharedUrl(url: string): string {
+/** What a removed value becomes: nothing on a share link; a {{name}} to fill in, in the documentation file (DOCS-HTML). */
+type Fill = (key: string) => string;
+const BLANK: Fill = () => '';
+const PLACEHOLDER: Fill = (key) => `{{${key.replace(/[{}\s]/g, '') || 'value'}}}`;
+
+function sanitizeSharedUrl(url: string, fill: Fill = BLANK): string {
   if (!url) return url;
   const [base, ...rest] = url.split('?');
   const cleanBase = base.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@?#]*@/i, '$1');
@@ -43,7 +48,7 @@ function sanitizeSharedUrl(url: string): string {
     try { decoded = decodeURIComponent(key); } catch { /* keep raw */ }
     // A {{variable}} placeholder is not a secret; a literal value is.
     const isPlaceholder = eq !== -1 && /^(\{\{[^{}]+\}\}|%7B%7B.*%7D%7D)$/i.test(pair.slice(eq + 1));
-    return SENSITIVE_QUERY_RE.test(decoded) && eq !== -1 && !isPlaceholder ? `${key}=` : pair;
+    return SENSITIVE_QUERY_RE.test(decoded) && eq !== -1 && !isPlaceholder ? `${key}=${fill(decoded)}` : pair;
   }).join('&');
   return cleanBase + '?' + kept + (hash.length ? '#' + hash.join('#') : '');
 }
@@ -57,43 +62,66 @@ function placeholderOnly(v: unknown): boolean {
 }
 const SENSITIVE_HEADER_RE = /auth|token|key|secret|cookie|pass/i;
 
+// Payment card data: a card code by its key, a card number by its value (13-19 digits passing the Luhn check).
+const CARD_KEY_RE = /cvv|cvc|cvn|cid\b/i;
+function isCardNumber(v: unknown): boolean {
+  if (typeof v !== 'string' && typeof v !== 'number') return false;
+  const raw = String(v).trim();
+  if (!/^\d[\d -]{11,22}\d$/.test(raw)) return false;
+  const d = raw.replace(/[ -]/g, '');
+  if (d.length < 13 || d.length > 19) return false;
+  let sum = 0;
+  for (let i = 0; i < d.length; i++) {
+    let n = Number(d[d.length - 1 - i]);
+    if (i % 2) { n *= 2; if (n > 9) n -= 9; }
+    sum += n;
+  }
+  return sum % 10 === 0;
+}
+const cardSecret = (key: string, v: unknown) => !placeholderOnly(v) && ((CARD_KEY_RE.test(key) && v !== '' && v != null) || isCardNumber(v));
+
 type Item = { key?: string; value?: unknown; enabled?: boolean; type?: string };
 /** Enabled key/value rows with a literal value blanked when its key looks secret. Files are never shared. */
-function safeItems(items: unknown, sensitive: RegExp): { key: string; value: string; enabled: true }[] {
+function safeItems(items: unknown, sensitive: RegExp, fill: Fill = BLANK): { key: string; value: string; enabled: true }[] {
   if (!Array.isArray(items)) return [];
   return (items as Item[])
     .filter(i => i && typeof i.key === 'string' && i.enabled !== false && i.type !== 'file')
     .map(i => {
       const value = i.value == null ? '' : String(i.value);
-      return { key: i.key as string, value: sensitive.test(i.key as string) && value && !placeholderOnly(value) ? '' : value, enabled: true as const };
+      return { key: i.key as string, value: (sensitive.test(i.key as string) && value && !placeholderOnly(value)) || cardSecret(i.key as string, value) ? fill(i.key as string) : value, enabled: true as const };
     });
 }
 
 // Raw JSON bodies: blank string values whose key looks secret, unless the value is a {{placeholder}}.
-function blankSecretJson(node: any): any {
-  if (Array.isArray(node)) return node.map(blankSecretJson);
+function blankSecretJson(node: any, fill: Fill = BLANK, parent = 'value'): any {
+  if (Array.isArray(node)) return node.map(v => (isCardNumber(v) ? fill(parent) : blankSecretJson(v, fill, parent)));
   if (node && typeof node === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(node)) {
-      out[k] = typeof v === 'string' ? (SENSITIVE_QUERY_RE.test(k) && v && !placeholderOnly(v) ? '' : v) : blankSecretJson(v);
+      out[k] = cardSecret(k, v) ? fill(k) : typeof v === 'string' ? (SENSITIVE_QUERY_RE.test(k) && v && !placeholderOnly(v) ? fill(k) : v) : blankSecretJson(v, fill, k);
     }
     return out;
   }
   return node;
 }
 
-function safeBody(body: any) {
+function safeBody(body: any, fill: Fill = BLANK) {
   if (!body || typeof body !== 'object' || !body.mode || body.mode === 'none' || body.mode === 'binary') return { mode: 'none' };
   const out: Record<string, unknown> = { mode: body.mode };
   if (typeof body.raw === 'string') {
     let raw = body.raw;
-    try { raw = JSON.stringify(blankSecretJson(JSON.parse(raw)), null, 2); } catch { /* not JSON: shared as written */ }
+    try { raw = JSON.stringify(blankSecretJson(JSON.parse(raw), fill), null, 2); } catch { /* not JSON: shared as written */ }
     out.raw = raw;
   }
   if (body.rawLanguage) out.rawLanguage = body.rawLanguage;
-  if (Array.isArray(body.urlencoded)) out.urlencoded = safeItems(body.urlencoded, SENSITIVE_QUERY_RE);
-  // Attached file content never travels through a share link: only the row and the file name.
-  if (Array.isArray(body.formData)) out.formData = safeItems(body.formData.map(({ sha256: _s, content: _c, ...row }: any) => row), SENSITIVE_QUERY_RE);
+  if (Array.isArray(body.urlencoded)) out.urlencoded = safeItems(body.urlencoded, SENSITIVE_QUERY_RE, fill);
+  // Attached files never travel through a share link, and neither do their names: a file row is listed (its key, its
+  // size, and the variable it is sent from) and shown as "File · Not shared"; the page never sends it.
+  if (Array.isArray(body.formData)) {
+    out.formData = body.formData.filter((i: any) => i && typeof i.key === 'string' && i.enabled !== false).flatMap((i: any) => (i.type === 'file'
+      ? [{ key: i.key, enabled: true, type: 'file', ...(typeof i.var === 'string' ? { var: i.var } : {}), ...(typeof i.size === 'number' ? { size: i.size } : {}) }]
+      : safeItems([i], SENSITIVE_QUERY_RE, fill)));
+  }
   if (body.graphql && typeof body.graphql === 'object') out.graphql = { query: String(body.graphql.query ?? ''), variables: String(body.graphql.variables ?? '') };
   return out;
 }
@@ -116,15 +144,15 @@ function safeAuth(auth: any) {
 }
 
 // What an anonymous viewer (and a fork made from the link) gets of a request.
-function toSafeRequest(r: IRequestRecord) {
+function toSafeRequest(r: IRequestRecord, fill: Fill = BLANK) {
   return {
     name: r.name,
     method: r.method,
-    url: sanitizeSharedUrl(r.url),
+    url: sanitizeSharedUrl(r.url, fill),
     description: r.description,
     headers: r.headers?.filter(h => !SENSITIVE_HEADER_RE.test(h.key ?? '') || placeholderOnly(h.value)),
-    params: safeItems(r.params, SENSITIVE_QUERY_RE),
-    body: safeBody(r.body),
+    params: safeItems(r.params, SENSITIVE_QUERY_RE, fill),
+    body: safeBody(r.body, fill),
     auth: safeAuth(r.auth),
   };
 }
@@ -370,7 +398,7 @@ router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, 
     requests: safeRequests,
     note: link.label || null,
     sharedBy: link.showName === false ? null : await creatorName(link),
-    variables: linkVariables(link).map(v => ({ key: v.key, value: v.value ?? null, secret: !!v.secret })),
+    variables: linkVariables(link).map(v => ({ key: v.key, value: v.value ?? null, secret: !!v.secret, ...(v.notShared ? { file: v.file, notShared: true } : {}) })),
     usedVariables: usedVariableNames(safeRequests.map(({ snapshots: _s, ...r }) => r)),
     expiresAt: link.expiresAt,
     requiresCode: false,
@@ -414,7 +442,7 @@ const MAX_LINKS_PER_COLLECTION = 20;
 const MAX_LINKS_PER_USER = 100;
 const SECRET_NAME_RE = /key|token|secret|password|passwd|auth/i;
 
-interface IShareVar { key: string; value: string | null; secret: boolean; origin: 'environment' | 'custom' }
+interface IShareVar { key: string; value: string | null; secret: boolean; origin: 'environment' | 'custom'; /** A file variable: its name and size only. Files never travel in a link. */ file?: { name: string; size: number }; notShared?: true }
 
 /** The value the app uses for an environment variable everywhere: current, else initial (else the legacy `value`). */
 function envEffective(v: any): string {
@@ -489,6 +517,12 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     seen.add(item.key);
     const src = envByKey.get(item.key);
     const fromEnv = !!src;
+    // A file variable is frozen as what it is (name and size): no content, no sha256, no type. For the recipient it is not set.
+    if ((src as any)?.type === 'file') {
+      const f = (src as any).file ?? {};
+      stored.push({ key: item.key, value: null, secret: false, origin: 'environment', file: { name: String(f.name ?? ''), size: Number(f.size) || 0 }, notShared: true });
+      continue;
+    }
     const secret = fromEnv ? (src!.type === 'secret' || (src as any).isSecret === true) : item.secret === true;
     // An explicit value (also '') wins; otherwise the environment's own value. `prompt` always means "recipient fills in".
     let value: string | null = item.prompt ? null : item.value !== undefined ? item.value : (fromEnv ? envEffective(src!) : null);
@@ -594,6 +628,64 @@ router.get('/collection/:id/used-variables', authenticate, async (req: AuthReque
   return res.json(await usedNamesOf(String(collection.id)).catch(() => []));
 });
 
+// DOCS-HTML: what the downloadable documentation file holds. The same filter as a share link (secret headers, auth,
+// query and body values blanked, saved responses masked), so the file can be mailed. Any member may download it:
+// it carries nothing a viewer's export does not. Environment values are included only when not secret.
+router.get('/collection/:id/docs-export', authenticate, async (req: AuthRequest, res: Response) => {
+  res.set({ 'Cache-Control': 'no-store' });
+  const collection = await SqlCollection.findByPk(req.params.id);
+  if (!collection) return res.status(404).json({ message: 'Collection not found' });
+  if (!req.user!.isSuperAdmin && !(await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId)))) {
+    return res.status(404).json({ message: 'Collection not found' });
+  }
+  let env: IEnvironmentRecord | null = null;
+  if (typeof req.query.environmentId === 'string' && req.query.environmentId) {
+    env = await EnvironmentRepository.findById(req.query.environmentId);
+    if (!env || String(env.workspaceId) !== String(collection.workspaceId)) return res.status(404).json({ message: 'Environment not found' });
+  }
+  let rawFolders = await FolderRepository.findByCollection(String(collection.id));
+  let rawRequests = await RequestRepository.findByCollection(String(collection.id));
+  // One folder: it and everything under it, with that folder as the top level.
+  const rootId = typeof req.query.folderId === 'string' && req.query.folderId ? req.query.folderId : null;
+  let rootName: string | null = null;
+  if (rootId) {
+    const root = rawFolders.find(f => String(f.id) === rootId);
+    if (!root) return res.status(404).json({ message: 'Folder not found' });
+    rootName = root.name;
+    const inside = new Set([String(root.id)]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const f of rawFolders) if (f.parentFolderId != null && inside.has(String(f.parentFolderId)) && !inside.has(String(f.id))) { inside.add(String(f.id)); grew = true; }
+    }
+    rawFolders = rawFolders.filter(f => inside.has(String(f.id)) && String(f.id) !== rootId).map(f => (String(f.parentFolderId) === rootId ? { ...f, parentFolderId: null } : f));
+    rawRequests = rawRequests.filter(r => r.folderId != null && inside.has(String(r.folderId))).map(r => (String(r.folderId) === rootId ? { ...r, folderId: null } : r));
+  }
+  const folderIndex = new Map(rawFolders.map((f, i) => [f.id, i]));
+  const snapshots = await SnapshotRepository.listByCollections([String(collection.id)]);
+  const requests = rawRequests.map(r => ({
+    ...toSafeRequest(r, PLACEHOLDER),
+    folder: r.folderId != null ? (folderIndex.get(r.folderId) ?? null) : null,
+    order: r.order ?? 0,
+    examples: snapshots.filter(s => s.requestId === r.id).map(s => { const { key: _k, ...rest } = safeSnapshot('docs', s); return rest; }),
+  }));
+  const used = usedVariableNames(requests.map(({ examples: _e, ...r }) => r));
+  const envVars = (env?.variables ?? []).filter(v => v.enabled !== false && v.key);
+  // Only the names the requests use: the reader has no use for the rest, and their names say too much.
+  const variables = used.map(key => {
+    const v = envVars.find(e => e.key === key);
+    const secret = (!!v && (v.type === 'secret' || (v as any).isSecret === true)) || SECRET_NAME_RE.test(key) || SENSITIVE_QUERY_RE.test(key) || CARD_KEY_RE.test(key);
+    return { key, value: v && !secret ? envEffective(v) : '', secret };
+  });
+  return res.json({
+    collection: rootName ? { name: `${collection.name} / ${rootName}`, description: null } : { name: collection.name, description: collection.description },
+    folders: rawFolders.map((f, i) => ({ key: i, name: f.name, parent: f.parentFolderId != null ? (folderIndex.get(f.parentFolderId) ?? null) : null, order: f.order ?? 0 })),
+    requests,
+    variables,
+    environmentName: env?.name ?? null,
+    exportedAt: new Date().toISOString(),
+  });
+});
+
 // A signed-in user copies a shared collection into one of their workspaces.
 // Only the public view is copied (no auth values, no secret-looking headers).
 router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, async (req: AuthRequest, res: Response) => {
@@ -620,7 +712,7 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
   });
   const requests = await RequestRepository.findByCollection(String(source.id));
   let order = 0;
-  for (const r of requests.map(toSafeRequest)) {
+  for (const r of requests.map(r => toSafeRequest(r))) {
     await RequestRepository.create({
       collectionId: collection._id,
       folderId: null,

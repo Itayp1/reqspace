@@ -7,7 +7,7 @@ import { UserRepository } from '../repositories/UserRepository';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { logAudit, AuditLogRepository } from '../repositories/AuditLogRepository';
-import { SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlApiSchema, SqlRequestSnapshot } from '../db/sql-models';
+import { SqlUser, SqlWorkspace, SqlCollection, SqlFolder, SqlRequest, SqlEnvironment, SqlGlobalEnvironment, SqlApiSchema, SqlRequestSnapshot } from '../db/sql-models';
 import { maskSnapshot } from '../repositories/SnapshotRepository';
 import { allowLongUpload } from '../utils/requestDeadline';
 import { FpErrorRepository } from '../repositories/FpErrorRepository';
@@ -30,7 +30,8 @@ import { systemConfigCache } from '../utils/cache';
 import { likeAnyColumn, MAX_SEARCH_LENGTH } from '../utils/escapeLike';
 import { isPrivateOrReservedHost, SsrfBlockedError } from '../utils/ssrf';
 import { Op, fn, col, literal } from 'sequelize';
-import { FileRepository, bodyHashes } from '../repositories/FileRepository';
+import { FileRepository, bodyHashes, ownerHashes } from '../repositories/FileRepository';
+import { maskSecretVariables } from './environments';
 import { importWorkspaceFile, WORKSPACE_FORMAT, WORKSPACE_VERSION } from '../utils/workspaceImport';
 import { OAUTH_PROVIDERS, OAUTH_HOST_FIELD, configKey, missingOAuthFields } from '../utils/oauthProviders';
 import { testRedis } from '../utils/redisAdapter';
@@ -663,7 +664,11 @@ async function* workspaceDump(workspaceId: string, includeSecrets: boolean) {
     for (const hash of bodyHashes(parseBody(r.request)?.body)) hashes.add(hash);
     return includeSecrets ? r : withoutSnapshotSecrets(r);
   }, 20);
-  yield* section('environments', SqlEnvironment, { workspaceId }, (r) => r);
+  // File variables hold files too (environments and Globals).
+  const variableFiles = (owner: 'environment' | 'global') => (r: any) => { for (const hash of ownerHashes(owner, parseBody(r.variables))) hashes.add(hash); return r; };
+  yield* section('environments', SqlEnvironment, { workspaceId }, variableFiles('environment'));
+  // The Global variables: one row per workspace. An older export has no such section.
+  yield* section('globals', SqlGlobalEnvironment, { workspaceId }, variableFiles('global'));
 
   // Attached files travel once each, by sha256.
   yield ',"files":{';
@@ -732,7 +737,12 @@ router.post('/import/:workspaceId', longUpload, validate(schemas.systemImportSch
   let path: string | undefined;
   try {
     path = await receiveBackup(req);
-    await importWorkspaceFile(path, workspaceId, String(req.user!._id), transferPassword(req) ?? undefined);
+    const globals = await importWorkspaceFile(path, workspaceId, String(req.user!._id), transferPassword(req) ?? undefined, mode === 'overwrite' ? 'overwrite' : 'append');
+    // Open editors of Globals follow the import like any other save.
+    if (globals) {
+      // As the environments route sends it: secret values never travel on the socket.
+      emitToWorkspace(workspaceId, 'environment:updated', { ...globals, variables: maskSecretVariables(globals.variables, 'viewer'), isGlobal: true, updatedByName: req.user?.name });
+    }
   } catch (e) { return transferErr(res, e); } finally { if (path) await rm(path, { force: true }); }
 
   // Replace: the dump is already in, so a failed import never loses the old data.

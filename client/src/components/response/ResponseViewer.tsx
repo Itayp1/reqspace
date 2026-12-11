@@ -1,3 +1,4 @@
+import { useNotSent, staleLabel } from '../../utils/notSent';
 import { Tabs } from '../ui/Tabs';
 import { queryJsonPath, isMultiPath } from '../../utils/jsonPath';
 import { filterXml, parseXmlDocument } from '../../utils/xmlPath';
@@ -121,6 +122,9 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   }, [cookies, requestDomain]);
 
   const { status, statusText, headers, body, responseTime, size, testResults, oversized } = activeResponse || {};
+  // A blocked Send left this response on screen: it is not the answer to that Send.
+  const staleOf = useNotSent((s) => s.stale[activeRequest?.tabId ?? '']);
+  const stale = !snapshot && !sample && !!activeResponse && staleOf === activeResponse;
   // oversized.state is mutated by the transport, so re-render when it changes.
   const [, refresh] = useReducer((n: number) => n + 1, 0);
 
@@ -437,13 +441,14 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
 
         {/* The live response's status and actions belong to the other tabs, not to the saved ones. */}
         {activeTab !== 'saved' && <div data-testid="response-bar-actions" className="flex flex-wrap gap-x-3 gap-y-1 py-1 items-center text-xs min-w-0">
+          {stale && <span data-testid="resp-stale" className="font-medium text-danger">{staleLabel(activeResponse!)}</span>}
           {sample ? (
             <span data-testid="response-status" title="A sample built from the WSDL, not a real response" className="inline-flex items-center rounded-full px-2 h-6 font-semibold tabular-nums border border-dashed border-border text-text-muted">
               Sample · {status}
             </span>
           ) : (
-            <span data-testid="response-status" className={`inline-flex items-center rounded-md px-2 h-6 font-semibold tabular-nums ${getStatusColor(status || 0)}`}>
-              {networkError ? statusText : <>{status} {statusText}</>}
+            <span data-testid="response-status" className={`inline-flex items-center rounded-md px-2 h-6 font-semibold tabular-nums ${stale ? 'text-text-muted bg-surface' : getStatusColor(status || 0)}`}>
+              {networkError || (status === 0 && statusText === 'Not sent') ? statusText : <>{status} {statusText}</>}
             </span>
           )}
           {chip && (
@@ -607,7 +612,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
       <div className="flex-1 overflow-auto bg-background relative">
         {activeTab === 'saved' && savedPanel}
         {activeTab === 'body' && (
-          <div className="h-full" data-testid="response-body-viewer">
+          <div className={`h-full ${stale ? 'opacity-50' : ''}`} data-testid="response-body-viewer">
             {oversized ? (
               <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-background text-text">
                 <div role="alert" data-testid="oversized-response" className="bg-surface p-6 rounded-lg border border-border max-w-md text-center">

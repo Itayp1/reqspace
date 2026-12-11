@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
-import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus } from 'lucide-react';
+import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CollectionExplorer from '../collection/CollectionExplorer';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
 import HistorySidebar from '../history/HistorySidebar';
 import ImportModal from '../collection/ImportModal';
+import RecycleBinModal from '../workspace/RecycleBinModal';
 import EnvironmentSidebar from '../environment/EnvironmentSidebar';
 import api, { beginSignOut } from '../../api/axios';
 import { InlineNameInput } from '../common/InlineNameInput';
@@ -29,6 +30,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   }, []);
   const [showImportModal, setShowImportModal] = useState(false);
   const [importTab, setImportTab] = useState<'wsdl' | undefined>();
+  const [showRecycleBin, setShowRecycleBin] = useState(false);
   const [creatingWs, setCreatingWs] = useState(false);
   const [joiningByLink, setJoiningByLink] = useState(false);
   const [activeTab, setActiveTab] = useState<'collections' | 'history' | 'environments'>('collections');
@@ -52,24 +54,24 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
     return () => window.removeEventListener('open-import', h);
   }, []);
 
-  // Dropping .json/.yaml files anywhere on the window opens Import with them.
+  // Files dropped anywhere on the window that Import takes (WindowFileDrop looked at their content) open Import with them.
   useEffect(() => {
     const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
     // Drops on a file input are left alone: the input handles them itself.
     const onInput = (e: DragEvent) => (e.target as HTMLElement | null)?.tagName === 'INPUT';
-    const over = (e: DragEvent) => { if (hasFiles(e) && !onInput(e)) e.preventDefault(); };
-    const drop = (e: DragEvent) => {
-      if (!hasFiles(e) || onInput(e)) return;
-      e.preventDefault();
-      const files = Array.from(e.dataTransfer?.files ?? []).filter(f => /\.(json|ya?ml)$/i.test(f.name));
-      if (files.length === 0 || !canImportRef.current) return;
+    // Never let the browser open a dropped file in place of the app.
+    const keep = (e: DragEvent) => { if (hasFiles(e) && !onInput(e)) e.preventDefault(); };
+    const take = (e: Event) => {
+      if (!canImportRef.current) return;
+      e.preventDefault(); // taken
       setShowImportModal(false);
-      setDroppedFiles(files);
+      setDroppedFiles((e as CustomEvent).detail);
       setTimeout(() => setShowImportModal(true), 0); // remount so a second drop reloads the files
     };
-    window.addEventListener('dragover', over);
-    window.addEventListener('drop', drop);
-    return () => { window.removeEventListener('dragover', over); window.removeEventListener('drop', drop); };
+    window.addEventListener('dragover', keep);
+    window.addEventListener('drop', keep);
+    window.addEventListener('reqspace:import-files', take);
+    return () => { window.removeEventListener('dragover', keep); window.removeEventListener('drop', keep); window.removeEventListener('reqspace:import-files', take); };
   }, []);
 
   const handleLogout = async () => {
@@ -130,6 +132,15 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         >
           <DownloadCloud className="w-4 h-4" aria-hidden="true" />
         </IconButton>}
+        {activeWorkspace && <IconButton
+          data-testid="recycle-bin-btn"
+          className="text-text-muted hover:text-text"
+          title="Recycle bin"
+          aria-label="Recycle bin"
+          onClick={() => setShowRecycleBin(true)}
+        >
+          <Trash2 className="w-4 h-4" aria-hidden="true" />
+        </IconButton>}
         <IconButton
           data-testid="workspace-settings-btn"
           onClick={() => openWsModal('general')}
@@ -141,6 +152,14 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         </IconButton>
         </div>
       </div>
+      {showRecycleBin && activeWorkspace && (
+        <RecycleBinModal
+          workspaceId={activeWorkspace._id}
+          canRestore={['editor', 'owner'].includes(activeWorkspace.myRole) || !!user?.isSuperAdmin}
+          canPurge={activeWorkspace.myRole === 'owner' || !!user?.isSuperAdmin}
+          onClose={() => setShowRecycleBin(false)}
+        />
+      )}
       {creatingWs && (
         <div className="px-2 py-1.5 border-b border-border flex items-center">
           <InlineNameInput
@@ -153,10 +172,10 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         </div>
       )}
 
-      <Tabs ariaLabel="Sidebar panels" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} triggerClassName="flex-auto justify-center text-xs px-1.5"
+      <Tabs ariaLabel="Sidebar panels" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} triggerClassName="flex-auto justify-center text-xs px-1.5!"
         items={[
           { id: 'collections', domId: 'tab-collections', controls: 'panel-collections', testId: 'tab-collections', label: 'Collections' },
-          { id: 'environments', domId: 'tab-environments', controls: 'panel-environments', testId: 'tab-environments', label: 'Envs' },
+          { id: 'environments', domId: 'tab-environments', controls: 'panel-environments', testId: 'tab-environments', label: <span title="Edit Globals and environments">Environments</span> },
           { id: 'history', domId: 'tab-history', controls: 'panel-history', testId: 'tab-history', label: 'History' },
         ]} />
 

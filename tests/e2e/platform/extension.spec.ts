@@ -441,3 +441,27 @@ test('[PARALLEL] a request waiting for its turn on a URL can be canceled', async
     srv.close();
   }
 });
+
+test('[FILE-VARS] a full disk in the extension is "Not sent", with what to do, not a generic error', async ({ page }) => {
+  const srv = await hashServer();
+  try {
+    await seedRequest(page, 'extdisk', srv.url);
+    await page.getByTestId('method-select').selectOption('POST');
+    await page.getByTestId('req-tab-body').click();
+    await page.getByTestId('body-mode-binary').click();
+    await page.getByTestId('body-binary-input').setInputFiles({ name: 'blob.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(2048, 3) });
+    // The extension's own answer when it cannot stage the file on the browser's disk (extension/background.js).
+    await page.evaluate(() => window.addEventListener('message', (e) => {
+      if (e.data?.source === 'reqspace-client' && e.data.type === 'REQSPACE_SEND') window.postMessage({ source: 'reqspace-extension', type: 'REQSPACE_RESPONSE', id: e.data.id, response: { error: 'Not enough disk space to send this file through the extension.' } }, '*');
+    }));
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('Not sent');
+    await expect(page.getByTestId('toast-error')).toContainText('Not sent');
+    await expect(page.getByTestId('toast-error')).toContainText('Not enough disk space to send this file through the extension.');
+    const body = page.locator('.monaco-editor').last();
+    await expect(body).toContainText('The extension copies blob.bin (2 KB) to the browser\'s disk before it sends it, and the disk is too full.');
+    await expect(body).toContainText('Free up at least 2 KB of disk space and send again, or send it with the Desktop App.');
+  } finally {
+    srv.close();
+  }
+});

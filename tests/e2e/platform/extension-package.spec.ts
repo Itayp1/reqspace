@@ -143,7 +143,7 @@ test.describe('browser extension source checks', () => {
     expect(js).toContain('regexFilter');
     expect(js).not.toMatch(/^\s*urlFilter:/m);
     expect(js).toContain('nextRuleId++');
-    expect(js).toContain('removeRuleIds: [ruleId]');
+    expect(js).toContain('removeRuleIds: [id]');
     const esc = new Function(`${js.slice(js.indexOf('function escapeRegex'), js.indexOf('function isBinaryType'))}; return escapeRegex;`)();
     const url = 'https://a.com/p?x=1&y=*|^#z';
     expect(new RegExp('^' + esc(url) + '$').test(url)).toBe(true);

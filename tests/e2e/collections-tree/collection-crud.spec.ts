@@ -242,6 +242,7 @@ test.describe('Full CRUD / Rename Matrix', () => {
 
     // Add Variable
     await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('add-var-text').click();
     await page.getByTestId('env-var-key-0').fill('old_var');
     await page.getByTestId('env-var-initial-0').fill('value1');
     await page.getByTestId('env-save-btn').click();
@@ -743,6 +744,104 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     await expect(modal).toContainText('SUPERSECRETTOKEN123');
   });
 
+  test('[DOCS-HTML] Download HTML gives one offline file: requests, example responses, no secrets, and Try it', async ({ page }) => {
+    const { api, wsId } = await seedTreeUser(page, 'docshtml');
+    const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'DocsHtml' } })).json();
+    const req = await (await api.post(`/api/collections/${idOf(col)}/requests`, { data: {
+      name: 'List items', method: 'POST', url: '{{baseUrl}}/items', description: 'Lists the items.',
+      headers: [{ key: 'Authorization', value: 'Bearer HDRSECRET42', enabled: true }, { key: 'X-Tenant', value: '{{tenant}}', enabled: true }],
+      body: { mode: 'raw', raw: '{"q":"</script><b>x</b>"}', rawLanguage: 'json' },
+      auth: { type: 'bearer', bearer: { token: 'BEARERLIT77' } },
+    } })).json();
+    expect((await api.post(`/api/requests/${idOf(req)}/snapshots`, { data: {
+      name: 'Happy path', request: { method: 'POST', url: '{{baseUrl}}/items' },
+      response: { status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' }, body: '{"items":[{"id":1,"title":"Pen"}]}', responseTime: 5, size: 30 },
+    } })).status()).toBe(201);
+    const env = await (await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Staging', variables: [
+      { key: 'baseUrl', currentValue: 'https://docs-try.test', type: 'default', enabled: true },
+      { key: 'tenant', currentValue: 'ENVSECRET999', type: 'secret', enabled: true },
+      { key: 'unusedVar', currentValue: 'nobody-uses-me', type: 'default', enabled: true },
+    ] } })).json();
+    await page.reload();
+    await openNodeMenu(page, 'DocsHtml');
+    await menuItem(page, /documentation/i).click();
+    const modal = page.getByTestId('documentation-modal');
+    await modal.getByTestId('docs-env-select').selectOption(idOf(env));
+    await expect(modal.getByTestId('docs-share-link-btn')).toBeVisible();
+    const [download] = await Promise.all([page.waitForEvent('download'), modal.getByTestId('docs-download-html-btn').click()]);
+    expect(download.suggestedFilename()).toBe('DocsHtml-api-docs.html');
+    const html = require('fs').readFileSync(await download.path(), 'utf8');
+    expect(html).not.toContain('HDRSECRET42');
+    expect(html).not.toContain('ENVSECRET999');
+    expect(html).not.toContain('</script><b>');
+    expect(html).not.toContain('BEARERLIT77');
+    expect(html, 'variables no request uses stay out').not.toContain('unusedVar');
+
+    // Opened from disk, with no reqspace server behind it.
+    await page.route('https://docs-try.test/**', route => route.fulfill({ status: 201, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: '{"created":true}' }));
+    const file = test.info().outputPath('docs.html');
+    await download.saveAs(file);
+    await page.goto('file://' + file);
+    const panel = page.getByTestId('doc-request-List items');
+    await panel.locator('summary').click();
+    await expect(panel).toContainText('Lists the items.');
+    await expect(panel.getByTestId('doc-examples')).toContainText('Happy path');
+    await expect(panel.getByTestId('doc-examples')).toContainText('items[].title');
+    await expect(page.getByTestId('var-baseUrl')).toHaveValue('https://docs-try.test');
+    await expect(page.getByTestId('var-tenant')).toHaveValue('');
+    await page.getByTestId('var-tenant').fill('acme');
+    // The removed bearer token comes back as a {{token}} the reader fills in.
+    await expect(panel.getByTestId('try-headers')).toHaveValue(/Authorization: Bearer \{\{token\}\}/);
+    await page.getByTestId('var-token').fill('reader-token');
+    const sent = page.waitForRequest('https://docs-try.test/**');
+    await panel.getByTestId('try-send').click();
+    expect((await sent).headers()['authorization']).toBe('Bearer reader-token');
+    await expect(panel.getByTestId('try-result')).toContainText('Live response');
+    await expect(panel.getByTestId('try-result')).toContainText('201');
+    await expect(panel.getByTestId('try-result')).toContainText('"created": true');
+
+    // A server the browser cannot reach (or that refuses CORS) says so and points to cURL.
+    await page.unroute('https://docs-try.test/**');
+    await page.route('https://docs-try.test/**', route => route.abort('failed'));
+    await panel.getByTestId('try-send').click();
+    await expect(panel.getByTestId('try-blocked')).toContainText('Copy as cURL');
+  });
+
+  test('[DOCS-HTML-FOLDER] a folder\'s View Documentation shows and downloads only that folder', async ({ page }) => {
+    const { api, wsId } = await seedTreeUser(page, 'docsfolder');
+    const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'DocsFol' } })).json();
+    const folder = await (await api.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Orders' } })).json();
+    const sub = await (await api.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Refunds', parentFolderId: idOf(folder) } })).json();
+    await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Create order', method: 'POST', url: 'https://o.test/orders', folderId: idOf(folder) } });
+    await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Refund order', method: 'POST', url: 'https://o.test/refunds', folderId: idOf(sub) } });
+    await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Outside', method: 'GET', url: 'https://o.test/outside' } });
+    const localEnv = await (await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Laptop', variables: [{ key: 'baseUrl', currentValue: 'http://localhost:8080', type: 'default', enabled: true }] } })).json();
+    await page.reload();
+    await treeNode(page, 'DocsFol').click();
+    await openNodeMenu(page, 'Orders');
+    await menuItem(page, /documentation/i).click();
+    const modal = page.getByTestId('documentation-modal');
+    await expect(modal).toContainText('DocsFol / Orders Documentation');
+    await expect(modal.getByTestId('doc-request-Refund order')).toBeVisible();
+    await expect(modal.getByTestId('doc-request-Outside')).toHaveCount(0);
+    await expect(modal.getByTestId('docs-share-link-btn')).toHaveCount(0);
+    // An environment that points at localhost would not work on the reader's computer: say so.
+    await expect(modal.getByTestId('docs-local-warning')).toHaveCount(0);
+    await modal.getByTestId('docs-env-select').selectOption(idOf(localEnv));
+    await expect(modal.getByTestId('docs-local-warning')).toContainText('localhost');
+    await modal.getByTestId('docs-env-select').selectOption('');
+    const [download] = await Promise.all([page.waitForEvent('download'), modal.getByTestId('docs-download-html-btn').click()]);
+    expect(download.suggestedFilename()).toBe('DocsFol_Orders-api-docs.html');
+    const file = test.info().outputPath('folder-docs.html');
+    await download.saveAs(file);
+    await page.goto('file://' + file);
+    await expect(page.locator('h1')).toHaveText('DocsFol / Orders');
+    await expect(page.getByTestId('doc-request-Create order')).toBeVisible();
+    await expect(page.getByTestId('doc-folder-Refunds')).toBeVisible();
+    await expect(page.getByTestId('doc-request-Refund order')).toBeVisible();
+    await expect(page.getByTestId('doc-request-Outside')).toHaveCount(0);
+  });
+
   test('[C10.5] a failure part-way through Copy to Workspace leaves no partial collection', async ({ page }) => {
     const { api, wsId } = await seedTreeUser(page, 'c105');
     const target = await (await api.post('/api/workspaces', { data: { name: uniq('Target') } })).json();
@@ -826,5 +925,32 @@ test('UI-BDI-DIALOG: the delete dialog isolates the collection name', async ({ p
   await page.getByTestId('action-menu-delete').click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.locator('bdi')).toHaveText(name);
-  await expect(dialog).toContainText(`Delete "${name}"? All folders and requests inside will be permanently removed.`);
+  await expect(dialog).toContainText(`Delete "${name}"? It moves to the recycle bin with all its folders and requests.`);
+});
+
+test('a deleted collection comes back from the recycle bin, and the owner can empty it', async ({ page }) => {
+  await registerUser(page, 'recycle');
+  await createCollectionUi(page, 'Keep me');
+  const remove = async () => {
+    await openNodeMenu(page, 'Keep me');
+    await page.getByTestId('action-menu-delete').click();
+    await page.getByTestId('confirm-btn').click();
+    await expect(page.getByTestId('node-Keep me')).toHaveCount(0);
+  };
+  await remove();
+
+  await expect(page.getByTestId('recycle-bin-btn')).toBeVisible();
+  await page.getByTestId('recycle-bin-btn').click();
+  const bin = page.getByRole('dialog', { name: 'Recycle bin' });
+  await expect(bin.getByTestId('trash-entry')).toContainText('Keep me');
+  await bin.getByRole('button', { name: 'Restore Keep me' }).click();
+  await expect(bin).toContainText('The recycle bin is empty');
+  await bin.getByRole('button', { name: 'Close' }).last().click();
+  await expect(page.getByTestId('node-Keep me')).toBeVisible();
+
+  await remove();
+  await page.getByTestId('recycle-bin-btn').click();
+  await bin.getByRole('button', { name: 'Empty recycle bin' }).click();
+  await page.getByRole('alertdialog').getByTestId('confirm-btn').click();
+  await expect(bin).toContainText('The recycle bin is empty');
 });

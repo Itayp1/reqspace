@@ -41,7 +41,9 @@ import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
 import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
 import { CascadeRepository } from '../repositories/CascadeRepository';
-import { FileRepository, FileQuotaError, sha256Of } from '../repositories/FileRepository';
+import { FileRepository, FileQuotaError, sha256Of, fileLimit, workspaceFileQuota, OWNERS, ownerHashes, type Owner } from '../repositories/FileRepository';
+import { TrashRepository } from '../repositories/TrashRepository';
+import { SqlEnvironment, SqlFileRef } from '../db/sql-models';
 import { SnapshotRepository, SNAPSHOT_MASK, MAX_SNAPSHOT_BODY_BYTES, type SnapshotInput } from '../repositories/SnapshotRepository';
 import { buildWsdlImport, VALIDATION_FORMAT } from '../utils/wsdlImport';
 import { generatedHash, keepValues, keepValuesDetail, keepHeaders, diffSchemas, reviewRequests, plannedByKey, generatedMark, plannedAsRequest } from '../utils/wsdlRefresh';
@@ -864,6 +866,118 @@ describe('EnvironmentRepository (SQL)', () => {
     expect((await EnvironmentRepository.findGlobal(gws))!.variables[0].value).toBe('a');
   });
 
+  // FILE-VARS phase 1: file variables.
+  const fileWs = async () => (await WorkspaceRepository.create({ name: 'file vars', ownerId: userId, members: [{ userId, role: 'owner', joinedAt: new Date() }] } as any))._id;
+  const stored = async (ws: string, text: string) => { const data = Buffer.from(text); await FileRepository.put(ws, sha256Of(data), data, 'text/plain', userId); return sha256Of(data); };
+  const fileOf = (sha256: string, over: object = {}) => ({ sha256, name: 'a.txt', contentType: 'text/plain', mode: 'asis', ...over });
+
+  it('[FILE-VARS] a full save checks its file rows on the server and keeps their references with the row', async () => {
+    const ws = await fileWs();
+    const a = await stored(ws, 'file a');
+    const text = { key: 'TEXT', value: 'v', enabled: true };
+    // The size comes from the stored file, never from the client; a file row carries no value.
+    const env = await EnvironmentRepository.create({ workspaceId: ws, name: 'Files', createdBy: userId, variables: [text, { key: 'doc', type: 'file', enabled: true, value: 'x', file: fileOf(a, { size: 999999 }) }] as any });
+    expect(env.variables).toEqual([text, { key: 'doc', type: 'file', enabled: true, file: fileOf(a, { size: 6 }) }]);
+    expect([...await FileRepository.refHashes('environment', env.id)]).toEqual([a]);
+
+    const save = (variables: any[], opts: any = { origin: null }) => EnvironmentRepository.update(env.id, { variables }, opts);
+    await expect(save([{ key: 'doc', type: 'file', file: fileOf('c'.repeat(64)) }])).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/not stored in this workspace/) });
+    await expect(save([{ key: 'temp.doc', type: 'file', file: fileOf(a) }])).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/temp\./) });
+    await expect(save([{ key: 'doc', type: 'file', file: fileOf(a, { mode: 'zip' }) }])).rejects.toMatchObject({ status: 400 });
+    await expect(save([{ key: 'doc', type: 'file', file: fileOf(a, { name: 'a\u0000b' }) }])).rejects.toMatchObject({ status: 400 });
+    // A stale save changes neither the row nor its references.
+    await expect(save([text], { origin: { userId, session: 's' }, baseVersion: 7 })).rejects.toBeInstanceOf(EnvStaleVersionError);
+    expect([...await FileRepository.refHashes('environment', env.id)]).toEqual([a]);
+    // "Not set" (no sha256) is a valid file row; an old text variable named temp.* is left alone.
+    const saved = await save([{ key: 'later', type: 'file', file: { name: 'b.txt', contentType: 'text/plain', mode: 'base64' } }, { key: 'temp.old', value: '1' }]);
+    expect(saved!.variables).toHaveLength(2);
+    expect((await FileRepository.refHashes('environment', env.id)).size).toBe(0);
+
+    const g = await EnvironmentRepository.upsertGlobal(ws, [{ key: 'g', type: 'file', file: fileOf(a) }] as any, { origin: null });
+    expect([...await FileRepository.refHashes('global', g.id)]).toEqual([a]);
+    await save([{ key: 'doc', type: 'file', file: fileOf(a) }]);
+    await EnvironmentRepository.delete(env.id);
+    expect((await FileRepository.refHashes('environment', env.id)).size).toBe(0);
+  });
+
+  it('[FILE-VARS] one file variable is saved at once: add, replace, rename, enable, remove', async () => {
+    const ws = await fileWs();
+    const a = await stored(ws, 'first'), b = await stored(ws, 'second!');
+    const text = { key: 'TEXT', value: 'saved', enabled: true };
+    const env = await EnvironmentRepository.create({ workspaceId: ws, name: 'Patch', createdBy: userId, variables: [text] as any });
+    const patch = (key: string, change: any) => EnvironmentRepository.patchVariable({ id: env.id }, key, change, userId);
+    const refs = async () => [...await FileRepository.refHashes('environment', env.id)];
+
+    const added = (await patch('doc', { set: { key: 'doc', enabled: true, file: fileOf(a, { size: 1 }) } }))!;
+    expect(added.variable).toEqual({ key: 'doc', type: 'file', enabled: true, file: fileOf(a, { size: 5 }) });
+    expect(added.record).toMatchObject({ version: 1, updatedBy: userId, updatedBySession: null, variables: [text, added.variable] });
+    expect(await refs()).toEqual([a]);
+
+    const replaced = (await patch('doc', { set: { key: 'doc', enabled: true, file: fileOf(b, { name: 'b.txt', mode: 'base64' }) } }))!;
+    expect(replaced.variable.file).toEqual(fileOf(b, { name: 'b.txt', mode: 'base64', size: 7 }));
+    expect(replaced.record.variables).toHaveLength(2);
+    expect(await refs()).toEqual([b]);
+
+    await expect(patch('doc', { set: { key: 'TEXT', file: fileOf(b) } })).rejects.toMatchObject({ status: 409 }); // the name is taken
+    const renamed = (await patch('doc', { set: { key: 'contract', enabled: true, file: fileOf(b) } }))!;
+    expect(renamed.record.variables.map((v: any) => v.key)).toEqual(['TEXT', 'contract']);
+
+    const disabled = (await patch('contract', { set: { key: 'contract', enabled: false, file: fileOf(b) } }))!;
+    expect(disabled.record.variables[1]).toMatchObject({ key: 'contract', enabled: false });
+    expect(await refs()).toEqual([b]);
+
+    await expect(patch('contract', { set: { key: 'contract', file: fileOf('d'.repeat(64)) } })).rejects.toMatchObject({ status: 400 });
+    await expect(patch('x', { set: { key: 'temp.x', file: fileOf(a) } })).rejects.toMatchObject({ status: 400 });
+    await expect(patch('TEXT', { remove: true })).rejects.toMatchObject({ status: 404 }); // only file rows
+    const removed = (await patch('contract', { remove: true }))!;
+    expect(removed).toMatchObject({ variable: null, record: { version: 5, variables: [text] } });
+    expect(await refs()).toEqual([]);
+    await expect(patch('contract', { remove: true })).rejects.toMatchObject({ status: 404 });
+    expect(await EnvironmentRepository.patchVariable({ id: uuidv4() }, 'doc', { remove: true }, userId)).toBeNull();
+
+    // Globals take the same save.
+    await EnvironmentRepository.upsertGlobal(ws, [text] as any);
+    const g = (await EnvironmentRepository.patchVariable({ workspaceId: ws }, 'doc', { set: { key: 'doc', file: fileOf(a) } }, userId))!;
+    expect(g.record).toMatchObject({ updatedBySession: null, variables: [text, { key: 'doc', type: 'file' }] });
+    expect([...await FileRepository.refHashes('global', g.record.id)]).toEqual([a]);
+  });
+
+  it('[FILE-VARS] a single-variable save retries a lost version race, and gives up after three', async () => {
+    const ws = await fileWs();
+    const a = await stored(ws, 'raced');
+    const env = await EnvironmentRepository.create({ workspaceId: ws, name: 'Race', createdBy: userId });
+    const patch = () => EnvironmentRepository.patchVariable({ id: env.id }, 'doc', { set: { key: 'doc', file: fileOf(a) } }, userId);
+    // "Someone saved in between": the compare-and-set updates no row.
+    const update = jest.spyOn(SqlEnvironment, 'update');
+    try {
+      update.mockResolvedValueOnce([0] as any);
+      expect((await patch())!.record.version).toBe(1);
+      expect(update).toHaveBeenCalledTimes(2);
+      update.mockResolvedValue([0] as any);
+      await expect(patch()).rejects.toMatchObject({ status: 409 });
+      expect(update).toHaveBeenCalledTimes(5);
+    } finally { update.mockRestore(); }
+    expect((await EnvironmentRepository.findById(env.id))!.version).toBe(1);
+  });
+
+  it('[FILE-VARS] a single-variable save stamps a NULL session, so a full save on an older base is still refused', async () => {
+    const ws = await fileWs();
+    const a = await stored(ws, 'session');
+    const me = { userId, session: 'file-sess-mine-0123456789' };
+    const other = { userId: uuidv4(), session: 'file-sess-other-012345678' };
+    const v = (x: string) => [{ key: 'K', value: x, enabled: true }];
+    const env = await EnvironmentRepository.create({ workspaceId: ws, name: 'Session', createdBy: userId, variables: v('0') as any });
+    await EnvironmentRepository.update(env.id, { variables: v('mine') as any }, { origin: me, baseVersion: 0 }); // v1, my session
+    await EnvironmentRepository.update(env.id, { variables: v('theirs') as any }, { origin: other, baseVersion: 1 }); // v2
+    await EnvironmentRepository.patchVariable({ id: env.id }, 'doc', { set: { key: 'doc', file: fileOf(a) } }, userId); // v3, by me, no session
+    // My editor still holds base 1: the other user's save must not be hidden by my own file save.
+    await expect(EnvironmentRepository.update(env.id, { variables: v('late') as any }, { origin: me, baseVersion: 1 })).rejects.toBeInstanceOf(EnvStaleVersionError);
+    const now = (await EnvironmentRepository.findById(env.id))!;
+    expect(now).toMatchObject({ version: 3, updatedBy: userId, updatedBySession: null });
+    expect(now.variables.map((x: any) => x.key)).toEqual(['K', 'doc']);
+    expect((await EnvironmentRepository.update(env.id, { variables: now.variables }, { origin: me, baseVersion: 3 }))!.version).toBe(4);
+  });
+
   it('deletes environment', async () => {
     await EnvironmentRepository.delete(envId);
     expect(await EnvironmentRepository.findById(envId)).toBeNull();
@@ -1659,6 +1773,17 @@ describe('FileRepository (attached files)', () => {
     expect(await FileRepository.checkBody(ws, bodyWith(hash))).toBeNull();
     expect(await FileRepository.checkBody(await newWs(), bodyWith(hash))).toMatch(/not stored in this workspace/);
     expect(await FileRepository.checkBody(ws, { mode: 'form-data', formData: Array(6).fill(bodyWith(hash).formData[0]) })).toMatch(/up to 5 files/);
+    // FILE-VARS: a row that uses a file variable counts toward the 5 (it holds no file itself); a temporary one does not.
+    const row = bodyWith(hash).formData[0];
+    const fromVar = (name: string) => ({ key: 'f', value: '', type: 'file', var: name });
+    expect(await FileRepository.checkBody(ws, { mode: 'form-data', formData: [...Array(4).fill(row), fromVar('doc')] })).toBeNull();
+    expect(await FileRepository.checkBody(ws, { mode: 'form-data', formData: [...Array(4).fill(row), fromVar('doc'), fromVar('doc2')] })).toMatch(/up to 5 files/);
+    expect(await FileRepository.checkBody(ws, { mode: 'form-data', formData: [...Array(5).fill(row), fromVar('temp.big'), fromVar('temp.other')] })).toBeNull();
+    expect(await FileRepository.checkBody(ws, { mode: 'binary', binary: { var: 'doc' } })).toBeNull();
+    // By name only: a sha on such a row is not the request's file (not checked, not referenced).
+    expect(await FileRepository.checkBody(ws, { mode: 'binary', binary: { var: 'doc', sha256: 'f'.repeat(64) } })).toBeNull();
+    expect(ownerHashes('request', { mode: 'binary', binary: { var: 'doc', sha256: hash } })).toEqual([]);
+    expect(ownerHashes('snapshot', { mode: 'binary', binary: { var: 'doc', sha256: hash } })).toEqual([hash]);
   });
 
   it('refuses a file over the workspace quota and leaves the counter alone', async () => {
@@ -1695,6 +1820,72 @@ describe('FileRepository (attached files)', () => {
     expect(await FileRepository.collectGarbage(0)).toBe(1);
     expect(await FileRepository.usedBytes(ws)).toBe(0);
     expect(await FileRepository.get(ws, hash)).toBeNull();
+  });
+
+  // Fails when an owner type is added without the rebuild knowing its rows: its file would be collected here.
+  it('[FILE-VARS] the owner-type test: with file_refs wiped, the garbage collector keeps the file of every owner type', async () => {
+    const ws = await newWs();
+    const col = await CollectionRepository.create({ name: 'c', workspaceId: ws, createdBy: user });
+    const fileVar = (sha256: string) => [{ key: 'doc', type: 'file', enabled: true, file: { sha256, name: 'a.bin', contentType: 'a/b', mode: 'base64' } }] as any;
+    const request = (sha256: string) => RequestRepository.create({ name: 'r', collectionId: col._id, createdBy: user, body: bodyWith(sha256) });
+    // One row per owner type, each holding its own file.
+    const hold: Record<Owner, (sha256: string) => Promise<unknown>> = {
+      request,
+      snapshot: async (sha256) => SnapshotRepository.create({ requestId: (await request(sha256))._id, collectionId: col._id, workspaceId: ws, createdBy: user }, {
+        name: 's', request: { method: 'POST', url: 'http://x', body: bodyWith(sha256) }, response: { status: 200, statusText: 'OK', headers: {}, body: '', responseTime: 1, size: 0 },
+      }),
+      environment: (sha256) => EnvironmentRepository.create({ workspaceId: ws, name: 'e', createdBy: user, variables: fileVar(sha256) }),
+      global: (sha256) => EnvironmentRepository.upsertGlobal(ws, fileVar(sha256)),
+      trash: async (sha256) => TrashRepository.moveToTrash('request', (await request(sha256))._id, user),
+    };
+    const types = Object.keys(OWNERS).sort() as Owner[];
+    expect(Object.keys(hold).sort()).toEqual(types);
+    const hashes = new Map<Owner, string>();
+    for (const type of types) {
+      const data = Buffer.from(`the file of a ${type}`);
+      hashes.set(type, sha256Of(data));
+      await FileRepository.put(ws, sha256Of(data), data, 'a/b', user);
+      await hold[type](sha256Of(data));
+    }
+    const owners = async () => (await SqlFileRef.findAll({ where: { workspaceId: ws }, raw: true }) as any[]).map((r) => `${r.ownerType} ${r.sha256}`).sort();
+    const before = await owners();
+    // The snapshot's and the bin's requests hold their file too.
+    expect(new Set(before.map((o) => o.split(' ')[0]))).toEqual(new Set(types));
+
+    await SqlFileRef.destroy({ where: { workspaceId: ws } });
+    await FileRepository.collectGarbage(0);
+    for (const [type, sha256] of hashes) expect([type, (await FileRepository.get(ws, sha256)) !== null]).toEqual([type, true]);
+    expect(await owners()).toEqual(before);
+    expect(await FileRepository.usedBytes(ws)).toBe([...hashes.keys()].reduce((n, type) => n + `the file of a ${type}`.length, 0));
+  });
+
+  it('[FILE-VARS] the garbage collector drops the references of deleted environments, then their files', async () => {
+    const ws = await newWs();
+    await FileRepository.put(ws, hash, content, 'a/b', user);
+    const env = await EnvironmentRepository.create({ workspaceId: ws, name: 'e', createdBy: user, variables: [{ key: 'doc', type: 'file', file: { sha256: hash, name: 'a.bin', contentType: 'a/b', mode: 'base64' } }] as any });
+    await FileRepository.collectGarbage(0);
+    expect(await FileRepository.get(ws, hash)).not.toBeNull();
+    await SqlEnvironment.destroy({ where: { id: env.id } }); // a path that forgot the references
+    await FileRepository.collectGarbage(0);
+    expect(await FileRepository.get(ws, hash)).toBeNull();
+    expect(await FileRepository.usedBytes(ws)).toBe(0);
+  });
+
+  it('[FILE-VARS] each use has its own size limit: 1 MB with a request, 6 MB in a file variable, 200 MB per workspace', async () => {
+    expect([fileLimit('request'), fileLimit('variable'), workspaceFileQuota()]).toEqual([1024 * 1024, 6144 * 1024, 200 * 1024 * 1024]);
+    const ws = await newWs();
+    process.env.FILES_MAX_FILE_KB = '1';
+    process.env.FILES_MAX_VARIABLE_KB = '2';
+    try {
+      const mid = Buffer.alloc(1500, 1), big = Buffer.alloc(3000, 2);
+      for (const data of [mid, big]) await FileRepository.put(ws, sha256Of(data), data, 'a/b', user);
+      const fileVar = (data: Buffer) => [{ key: 'doc', type: 'file', file: { sha256: sha256Of(data), name: 'a.bin', contentType: 'a/b', mode: 'base64' } }] as any;
+      // Stored (the upload takes the larger limit), but a request cannot keep it.
+      expect(await FileRepository.checkBody(ws, bodyWith(sha256Of(mid)))).toMatch(/too big to be saved with a request/);
+      const env = await EnvironmentRepository.create({ workspaceId: ws, name: 'sizes', createdBy: user, variables: fileVar(mid) });
+      expect(env.variables[0]).toMatchObject({ file: { size: 1500 } });
+      await expect(EnvironmentRepository.update(env.id, { variables: fileVar(big) }, { origin: null })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/too big for a file variable/) });
+    } finally { delete process.env.FILES_MAX_FILE_KB; delete process.env.FILES_MAX_VARIABLE_KB; }
   });
 
   it('copies files to another workspace, marking what does not fit as not saved', async () => {

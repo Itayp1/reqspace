@@ -64,17 +64,26 @@ chrome.runtime.onConnect?.addListener((port) => {
  * side never has more than a few in flight. Every chunk becomes a Blob at once, so Chrome can page it out.
  * A disconnect (cancel, or the tab closed) drops what arrived.
  */
+const DISK_FULL = 'Not enough disk space to send this file through the extension.';
 function receiveFiles(port, payload, files) {
   return new Promise((resolve, reject) => {
     let parts = files.map(() => []);
+    let got = files.map(() => 0);
+    // Chrome keeps big Blobs on disk: a Blob that cannot be written (or comes back short) means the disk is full.
+    const diskFull = () => { port.onMessage.removeListener(onMessage); parts = null; reject(new Error(DISK_FULL)); };
     const onMessage = (m) => {
       if (m.type === 'FILE_CHUNK') {
-        parts[m.index].push(new Blob([fromBase64(m.data)]));
+        let blob;
+        try { const bytes = fromBase64(m.data); blob = new Blob([bytes]); if (blob.size !== bytes.length) return diskFull(); got[m.index] += bytes.length; } catch (e) { return diskFull(); }
+        parts[m.index].push(blob);
         port.postMessage({ type: 'UPLOAD_ACK' });
       } else if (m.type === 'FILE_END') {
         port.onMessage.removeListener(onMessage);
-        const blobs = files.map((f, i) => new Blob(parts[i], { type: f.type }));
+        let blobs;
+        try { blobs = files.map((f, i) => new Blob(parts[i], { type: f.type })); } catch (e) { return diskFull(); }
         parts = null;
+        // Every byte arrived but the assembled Blob is short: it could not be stored.
+        if (blobs.some((b, i) => b.size !== files[i].size && got[i] === files[i].size)) return reject(new Error(DISK_FULL));
         if (blobs.some((b, i) => b.size !== files[i].size)) return reject(new Error('The file did not arrive in full. Send again.'));
         const attach = (p) => (p.fileIndex === undefined ? p : { ...p, blob: blobs[p.fileIndex] });
         payload.body = payload.body._isBinary ? attach(payload.body) : { ...payload.body, items: payload.body.items.map(attach) };

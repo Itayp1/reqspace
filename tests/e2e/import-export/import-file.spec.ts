@@ -1,7 +1,9 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
 import fs from 'fs';
-import { registerUser, treeNode, openNodeMenu, expectToast } from '../helpers';
+import { createHash } from 'crypto';
+import { scene, fileVar } from '../scene';
+import { registerUser, treeNode, openNodeMenu, expectToast, apiAsAdmin } from '../helpers';
 import http from 'http';
 import os from 'os';
 import path from 'path';
@@ -182,6 +184,7 @@ test.describe('Import', () => {
     await page.getByTestId('prompt-input').fill('Exported Env');
     await page.getByTestId('prompt-input').press('Enter');
     await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('add-var-text').click();
     await page.getByTestId('env-var-key-0').fill('apiHost');
     await page.getByTestId('env-var-initial-0').fill('https://env.example.test');
     await page.getByTestId('env-save-btn').click();
@@ -2404,4 +2407,124 @@ test('bulk edit "Reset all" headers keeps the SOAP headers of WSDL requests', as
   await dialog.getByTestId('fr-apply').click();
   await page.getByTestId('fr-confirm').getByTestId('confirm-btn').click();
   await expect.poll(async () => (await (await page.request.get(`/api/requests/${request._id}`)).json()).headers.map((h: any) => h.key)).toEqual(soapKeys);
+});
+
+/** FILE-VARS phase 6: an environment travels with its files (export with Include files, import with the quota checked first). */
+test.describe('[FILE-VARS] environment export and import with files', () => {
+  const sha = (d: Buffer) => createHash('sha256').update(d).digest('hex');
+  const xml = Buffer.from('<doc>contract</doc>');
+  const fileRow = (key: string, d: Buffer, name: string, sha256 = sha(d)) => ({ key, value: '', type: 'file', enabled: true, file: { name, size: d.length, contentType: 'application/xml', mode: 'asis', sha256 } });
+  const embedded = (...files: Buffer[]) => Object.fromEntries(files.map((d) => [sha(d), { contentType: 'application/xml', data: d.toString('base64') }]));
+  const importEnv = (page: Page, doc: unknown) => page.getByTestId('env-import-input').setInputFiles({ name: 'staging.reqspace_environment.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(doc)) });
+  const openEnvs = async (page: Page) => { await page.getByTestId('tab-environments').click(); await expect(page.getByTestId('env-import')).toHaveAttribute('title', 'Import environment'); };
+
+  test('[FILE-VARS] import: files are uploaded, a too-big or unreadable one comes in without its file and is listed; the same name becomes "staging 2"', async ({ page }) => {
+    const { wsId } = await scene(page);
+    await openEnvs(page);
+    const big = Buffer.alloc(6 * 1024 * 1024 + 10, 1);
+    const doc = {
+      name: 'staging', _postman_variable_scope: 'environment', _reqSpace_variable_scope: 'environment',
+      values: [
+        { key: 'host', value: 'h1', type: 'default', enabled: true },
+        fileRow('contract', xml, 'contract.xml'),
+        fileRow('huge', big, 'huge.bin'),
+        fileRow('broken', xml, 'broken.xml', 'a'.repeat(64)),
+      ],
+      _reqSpace_files: { ...embedded(xml, big), ['a'.repeat(64)]: { contentType: 'text/plain', data: '!!!' } },
+    };
+    await importEnv(page, doc);
+    const dialog = page.getByTestId('import-dialog');
+    await expect(dialog).toContainText('Imported "staging"', { timeout: 30_000 });
+    await expect(page.getByTestId('import-summary')).toHaveText('4 variables, 1 file (19 B).');
+    await expect(page.getByTestId('import-notes')).toContainText('{{huge}}: the file is 6.0 MB. A file variable can be up to 6 MB. Imported without its file.');
+    await expect(page.getByTestId('import-notes')).toContainText('{{broken}}: the file in the export cannot be read. Imported without its file.');
+    const envs = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
+    expect(envs.map((e: any) => e.name)).toEqual(['staging']);
+    expect(envs[0].variables.map((v: any) => [v.key, v.file?.sha256 ?? null])).toEqual([['host', null], ['contract', sha(xml)], ['huge', null], ['broken', null]]);
+    expect((await page.request.get(`/api/workspaces/${wsId}/files/${sha(xml)}`)).ok()).toBeTruthy();
+    await page.getByTestId('import-open').click();
+    await expect(page.getByTestId('env-var-error').first()).toHaveText('The file was not imported. Choose it again.');
+    await expect(page.getByTestId('env-var-error')).toHaveCount(2);
+
+    await importEnv(page, doc);
+    await expect(dialog).toContainText('Imported "staging 2"', { timeout: 30_000 });
+    await expect(page.getByTestId('import-open')).toHaveText('Open "staging 2"');
+    await page.getByTestId('import-close').click();
+    await expect(page.getByTestId('env-node-staging 2')).toBeVisible();
+  });
+
+  test('[FILE-VARS] import: the quota is checked first; nothing is created, and "Import without files" brings the names only', async ({ page }) => {
+    const { wsId } = await scene(page);
+    await openEnvs(page);
+    // The workspace is 5 bytes short of full.
+    await page.route('**/api/workspaces/*/files', async (route) => {
+      const res = await route.fetch({ headers: { ...route.request().headers(), origin: new URL(page.url()).origin } });
+      const limits = await res.json();
+      await route.fulfill({ response: res, json: { ...limits, usedBytes: limits.quotaBytes - 5 } });
+    });
+    await importEnv(page, { name: 'q', values: [fileRow('contract', xml, 'contract.xml')], _reqSpace_files: embedded(xml) });
+    const dialog = page.getByTestId('import-dialog');
+    await expect(dialog).toContainText('Not imported');
+    await expect(page.getByTestId('import-quota')).toContainText('The files need 19 B, but the workspace has 5 B free');
+    await expect(page.getByTestId('import-quota')).toContainText('Nothing was created.');
+    await expect(dialog).toContainText('Or import without the files: the file variables come in without their files.');
+    expect(await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).toHaveLength(0);
+    await page.getByTestId('import-without-files').click();
+    await expect(page.getByTestId('import-summary')).toHaveText('1 variable, 0 files (0 B).');
+    const [env] = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
+    expect(env.variables[0]).toMatchObject({ key: 'contract', type: 'file', file: { name: 'contract.xml', mode: 'asis' } });
+    expect(env.variables[0].file.sha256).toBeUndefined();
+  });
+
+  test('[FILE-VARS] export: Include files writes the bytes into the JSON; a Globals export merges back into Globals', async ({ page }) => {
+    const { wsId } = await scene(page);
+    await fileVar(page, wsId, 'logo', xml, { name: 'logo.xml', contentType: 'application/xml', mode: 'asis' });
+    await page.reload();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-globals-btn').click();
+    await page.getByTestId('env-export-btn').click();
+    const dialog = page.getByTestId('export-dialog');
+    await expect(dialog).toContainText('Include files (1 file, 19 B)');
+    await expect(dialog).toContainText('Files are written into the JSON as base64. Without them, file variables are exported by name only.');
+    await expect(page.getByTestId('export-include-files')).toBeChecked();
+    let dl = page.waitForEvent('download');
+    await page.getByTestId('export-go').click();
+    const withFiles = JSON.parse(fs.readFileSync((await (await dl).path())!, 'utf8'));
+    await expect(page.getByTestId('toast-success').filter({ hasText: 'The environment was downloaded as JSON.' })).toBeVisible();
+    expect(withFiles._reqSpace_variable_scope).toBe('globals');
+    expect(withFiles._reqSpace_files).toEqual(embedded(xml));
+    expect(withFiles.values[0]).toEqual({ key: 'logo', value: '', type: 'file', enabled: true, file: { name: 'logo.xml', size: 19, contentType: 'application/xml', mode: 'asis', sha256: sha(xml) } });
+
+    await page.getByTestId('env-export-btn').click();
+    await page.getByTestId('export-include-files').uncheck();
+    dl = page.waitForEvent('download');
+    await page.getByTestId('export-go').click();
+    const namesOnly = JSON.parse(fs.readFileSync((await (await dl).path())!, 'utf8'));
+    await expect(page.getByTestId('toast-success').filter({ hasText: 'File variables were exported by name only.' })).toBeVisible();
+    expect(namesOnly._reqSpace_files).toBeUndefined();
+    expect(namesOnly.values[0].file.sha256).toBeUndefined();
+
+    // Back into Globals: the same name is replaced, the rest stay.
+    expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [{ key: 'keep', initialValue: '1', currentValue: '1', enabled: true }, { key: 'logo', initialValue: 'text', currentValue: 'text', enabled: true }] } })).ok()).toBeTruthy();
+    await page.reload();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await page.getByTestId('tab-environments').click();
+    await importEnv(page, withFiles);
+    await expect(page.getByTestId('import-dialog')).toContainText('Imported Globals', { timeout: 30_000 });
+    await expect(page.getByTestId('import-summary')).toHaveText('1 variable, 1 file (19 B). Variables with the same name were replaced.');
+    const globals = await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json();
+    expect(globals.variables.map((v: any) => [v.key, v.type === 'file' ? 'file' : 'text', v.file?.sha256 ?? null])).toEqual([['keep', 'text', null], ['logo', 'file', sha(xml)]]);
+  });
+
+  test('[FILE-VARS] a workspace export carries the files of file variables and the Globals', async ({ page }) => {
+    const { wsId } = await scene(page);
+    await fileVar(page, wsId, 'logo', xml, { name: 'logo.xml', contentType: 'application/xml', mode: 'asis' });
+    const admin = await apiAsAdmin();
+    try {
+      const dump = await (await admin.get(`/api/admin/export/${wsId}`)).json();
+      expect(Object.keys(dump.files)).toEqual([sha(xml)]);
+      expect(JSON.parse(dump.globals[0].variables)[0]).toMatchObject({ key: 'logo', type: 'file', file: { sha256: sha(xml) } });
+    } finally { await admin.dispose(); }
+  });
 });

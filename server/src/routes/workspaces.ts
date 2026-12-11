@@ -9,7 +9,7 @@ import { UserRepository } from '../repositories/UserRepository';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { v4 as uuidv4 } from 'uuid';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
-import { SqlWorkspace, SqlUser, SqlGlobalEnvironment, SqlEnvironment, SqlCollection, SqlFolder, SqlRequest } from '../db/sql-models';
+import { SqlWorkspace, SqlUser, SqlCollection, SqlFolder, SqlRequest } from '../db/sql-models';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
@@ -165,7 +165,7 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
     // Rows are built first (ids are ours) and written in one transaction: all or nothing.
     const globals = includeEnvironments ? await EnvironmentRepository.findGlobal(req.params.id) : null;
     const envRows = includeEnvironments
-      ? (await EnvironmentRepository.findByWorkspace(req.params.id)).map((e) => ({ id: uuidv4(), workspaceId: copyId, name: e.name, variables: JSON.stringify(scrub(e.variables)), createdBy: userId }))
+      ? (await EnvironmentRepository.findByWorkspace(req.params.id)).map((e) => ({ workspaceId: copyId, name: e.name, variables: scrub(e.variables), createdBy: userId }))
       : [];
     const colRows: any[] = [], folderRows: any[] = [], reqRows: any[] = [];
     if (includeCollections) {
@@ -211,8 +211,9 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
         isPublic: includeMembers && src.isPublic, isPersonal: false,
       } as any, { transaction: t });
       await writeWorkspaceMembers(copyId, members, t);
-      await SqlGlobalEnvironment.create({ id: uuidv4(), workspaceId: copyId, variables: JSON.stringify(globals ? scrub(globals.variables) : []) } as any, { transaction: t });
-      await SqlEnvironment.bulkCreate(envRows as any[], { transaction: t });
+      // Through the repository, which copies the files of file variables along.
+      await EnvironmentRepository.upsertGlobal(copyId, globals ? scrub(globals.variables) : [], undefined, { transaction: t, from: req.params.id });
+      for (const e of envRows) await EnvironmentRepository.create(e, { transaction: t, from: req.params.id });
       await SqlCollection.bulkCreate(colRows, { transaction: t });
       await SqlFolder.bulkCreate(folderRows, { transaction: t });
       // Attached files come along; what does not fit the quota stays as a row marked not saved.

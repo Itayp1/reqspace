@@ -1,7 +1,7 @@
 import { test, expect } from '../fixtures';
 import { startNewRequest, registerUser, pickOption, apiAs, selectWorkspace, activeWorkspaceId, createCollectionUi, addViaMenu, treeNode, openNodeMenu } from '../helpers';
 import { type Page } from '@playwright/test';
-import { mockServer, scene, envVar } from '../scene';
+import { mockServer, scene, envVar, fileVar } from '../scene';
 
 /**
  * Variable scopes below the environment level had no e2e coverage:
@@ -454,6 +454,7 @@ test('variable name field suggests current-env names, then other sources, then s
 
   // A freshly added row shows the list on focus.
   await page.getByTestId('add-env-var-btn').click();
+  await page.getByTestId('add-var-text').click();
   await expect(page.getByTestId('env-var-key-2')).toBeFocused();
   await expect(options.first()).toContainText('tokenA');
   await page.getByTestId('env-var-key-2').press('Escape');
@@ -587,6 +588,57 @@ test.describe('Variable resolution on send', () => {
     expect(s.headers['x-h']).toBe('v-one');
     expect(s.body).toBe('b=v-one');
     expect(s.headers['authorization']).toBe('Bearer v-one');
+  });
+
+  test('[FILE-VARS] a file variable is filled into a text body on send: base64 or exactly as it is', async ({ page }) => {
+    const seen = await mockServer(page);
+    const xml = '<doc a="1">é {{hostv}}</doc>';
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00, 0x80]);
+    const { wsId } = await scene(page, {
+      method: 'POST',
+      url: 'https://mock.test/x',
+      headers: [{ key: 'X-Stamp', value: '{{stamp}}', enabled: true }],
+      body: { mode: 'raw', raw: '<e h="{{hostv}}"><doc>{{contract}}</doc><img>{{stamp}}</img></e>', rawLanguage: 'xml' },
+    }, [envVar('hostv', 'v-one'), envVar('contract', 'text of the same name in a weaker place')]);
+    const envId = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json())[0]._id;
+    await fileVar(page, wsId, 'stamp', png, { name: 'stamp.png', contentType: 'image/png' }); // Globals, base64
+    // In the environment a file variable replaces the text row of that name.
+    await fileVar(page, wsId, 'contract', Buffer.from(xml), { envId, name: 'contract.xml', contentType: 'application/xml', mode: 'asis' });
+    await page.reload();
+    await page.getByTestId('node-Col').click();
+    await page.getByTestId('node-Req').click();
+    await pickOption(page, 'env-select', 'EnvA');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    const s = seen.at(-1)!;
+    // "as is" is exact: {{hostv}} inside the file is not filled in. base64 for the other.
+    expect(s.body).toBe(`<e h="v-one"><doc>${xml}</doc><img>${png.toString('base64')}</img></e>`);
+    expect(s.headers['x-stamp']).toBe(png.toString('base64'));
+  });
+
+  test('[FILE-VARS] Not sent: a file variable that is not set here, and an "as is" file that is not text', async ({ page }) => {
+    const seen = await mockServer(page);
+    const { wsId } = await scene(page, { method: 'POST', url: 'https://mock.test/x', body: { mode: 'raw', raw: '{{contract}}', rawLanguage: 'text' } }, [envVar('hostv', 'v-one')]);
+    const envId = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json())[0]._id;
+    // The name with no file yet (as a copy to another workspace, or an import without files, leaves it).
+    expect((await page.request.patch(`/api/environments/${envId}/variables`, { data: { key: 'contract', set: { key: 'contract', enabled: true, file: { name: 'contract.xml', contentType: 'application/xml', mode: 'base64' } } } })).ok()).toBeTruthy();
+    await page.reload();
+    await page.getByTestId('node-Col').click();
+    await page.getByTestId('node-Req').click();
+    await pickOption(page, 'env-select', 'EnvA');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('toast-error')).toContainText('Not sent');
+    await expect(page.getByTestId('toast-error')).toContainText('{{contract}} is not set in EnvA. Choose an environment that has it.');
+
+    await fileVar(page, wsId, 'contract', Buffer.from([0xff, 0xfe, 0x00, 0x80]), { envId, name: 'contract.bin', mode: 'asis' });
+    await page.reload();
+    await page.getByTestId('node-Col').click();
+    await page.getByTestId('node-Req').click();
+    await pickOption(page, 'env-select', 'EnvA');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('toast-error').filter({ hasText: '{{contract}} is not a text file. Switch it to base64.' })).toBeVisible();
+    await expect(page.getByTestId('request-send-btn')).toBeEnabled();
+    expect(seen.length).toBe(0); // nothing reached the server either time
   });
 
   test('[G8.3] a dynamic variable inside an environment value is resolved on send', async ({ page }) => {

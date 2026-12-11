@@ -196,10 +196,11 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             if (preRes && preRes.nextRequest !== undefined) nextReqName = preRes.nextRequest;
             mods = diffRequestMods(orig, preRes?.requestMods);
           }
-          const { payload } = await prepareRequest(req, appRequestContext(collectionId, { collection, folders, mods, scriptHeaders: preRes }, { iterationData, localVariables }));
+          const { payload, wire } = await prepareRequest(req, appRequestContext(collectionId, { collection, folders, mods, scriptHeaders: preRes }, { iterationData, localVariables }));
           const { method: reqMethod, url: sentUrl, headers: sentHeaders = {}, body: requestBody } = payload;
 
-          const res = await sendRequest({ ...payload, signal: abortController.signal });
+          // The transport gets the file variables filled in; history and the scripts keep `payload` ({{name}} as written).
+          const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
           useCookieStore.getState().storeSetCookies(sentUrl, (res.headers as any)?.['set-cookie'] ?? (res.headers as any)?.['Set-Cookie']);
 
           const duration = Date.now() - startTime;

@@ -1,7 +1,8 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
-import { openNodeMenu, startNewRequest, registerUser, createCollectionUi, addViaMenu, treeNode } from '../helpers';
+import { openNodeMenu, startNewRequest, registerUser, createCollectionUi, addViaMenu, treeNode, pickOption } from '../helpers';
 import fs from 'fs';
+import { scene, fileVar, envVar } from '../scene';
 
 test.describe('runner controls: iterations, data files, stop, export', () => {
   // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
@@ -619,4 +620,30 @@ test('Escape closes the collection runner', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(runner).toBeHidden();
 });
+});
+
+test('[FILE-VARS][CLI-PANEL] what the command-line runner needs is in the exports: the collection names the file variable, the environment carries its file', async ({ page }) => {
+  const { wsId } = await scene(page, { method: 'POST', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true, var: 'contract' }] } }, [envVar('host', 'h')]);
+  const envId = (await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json())[0]._id;
+  const data = Buffer.from('<doc>cli</doc>');
+  const sha256 = await fileVar(page, wsId, 'contract', data, { envId, name: 'contract.xml', contentType: 'application/xml', mode: 'asis' });
+  await page.reload();
+  await expect(page.getByTestId('workspace-select')).toBeVisible();
+  await pickOption(page, 'env-select', 'EnvA');
+  await openNodeMenu(page, 'Col');
+  await page.getByTestId('action-menu-run-collection').click();
+  await page.getByTestId('collection-runner-cli-btn').click();
+  const panel = page.getByTestId('collection-runner-cli-panel');
+  let dl = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Export collection' }).click();
+  const collection = JSON.parse(fs.readFileSync((await (await dl).path())!, 'utf8'));
+  expect(collection.item[0].request.body.formdata[0]).toMatchObject({ key: 'doc', type: 'file', var: 'contract' });
+
+  await panel.getByRole('button', { name: 'Export environment' }).click();
+  await expect(page.getByTestId('export-dialog')).toContainText('Include files (1 file, 14 B)');
+  dl = page.waitForEvent('download');
+  await page.getByTestId('export-go').click();
+  const environment = JSON.parse(fs.readFileSync((await (await dl).path())!, 'utf8'));
+  expect(environment.values.find((v: any) => v.key === 'contract').file.sha256).toBe(sha256);
+  expect(environment._reqSpace_files[sha256]).toEqual({ contentType: 'application/xml', data: data.toString('base64') });
 });

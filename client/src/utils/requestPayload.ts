@@ -12,10 +12,12 @@ const RAW_LANGUAGES = new Set(['json', 'text', 'xml', 'html', 'javascript']);
 const BODY_MODES = new Set(['none', 'raw', 'urlencoded', 'form-data', 'binary', 'graphql']);
 const AUTH_TYPES = new Set(['none', 'basic', 'bearer', 'oauth2', 'apikey', 'ntlm', 'inherit']);
 
-export interface CleanItem { key: string; value: string; enabled?: boolean; type?: string; description?: string; sha256?: string; size?: number; contentType?: string }
+export interface CleanItem { key: string; value: string; enabled?: boolean; type?: string; description?: string; sha256?: string; size?: number; contentType?: string; var?: string }
 
 /** The saved-file fields of a file row / binary body. */
-function fileFields(i: any): { sha256?: string; size?: number; contentType?: string } {
+function fileFields(i: any): { sha256?: string; size?: number; contentType?: string; var?: string } {
+  // From a file variable: the reference is the name, nothing of the file is kept.
+  if (typeof i.var === 'string' && i.var) return { var: i.var };
   const sha256 = savedHash(i);
   return {
     ...(sha256 ? { sha256 } : {}),
@@ -33,7 +35,7 @@ export function cleanItems(items: unknown): CleanItem[] {
       if (typeof i.enabled === 'boolean') out.enabled = i.enabled;
       if (typeof i.type === 'string') out.type = i.type;
       if (typeof i.description === 'string' && i.description) out.description = i.description;
-      if (i.type === 'file') Object.assign(out, fileFields(i));
+      if (i.type === 'file') Object.assign(out, fileFields(i), i.var ? { value: '' } : {});
       return out;
     });
 }
@@ -46,7 +48,7 @@ export function cleanBody(body: Partial<RequestBody> | undefined | null): Record
   if (body.formData) out.formData = cleanItems(body.formData);
   if (body.urlencoded) out.urlencoded = cleanItems(body.urlencoded);
   // Kept while another body type is selected only until the request is saved in that type.
-  if (body.mode === 'binary' && body.binary) out.binary = { filename: body.binary.filename, ...fileFields(body.binary) };
+  if (body.mode === 'binary' && body.binary) out.binary = body.binary.var ? { var: body.binary.var } : { filename: body.binary.filename, ...fileFields(body.binary) };
   if (body.graphql) out.graphql = { query: String(body.graphql.query ?? ''), variables: String(body.graphql.variables ?? '') };
   return out;
 }

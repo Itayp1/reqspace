@@ -358,6 +358,31 @@ test.describe('proxy settings and mTLS', () => {
         expect(got[1].length).toBe(0);
       } finally { srv.close(); }
     });
+
+    test('[FILE-VARS] a big file with no path on disk (dragged from another app) is flagged, and Send is blocked until it is chosen from disk', async ({ page }) => {
+      test.setTimeout(120_000);
+      const got: number[] = [];
+      const srv = createServer((req, res) => { let n = 0; req.on('data', (c) => { n += c.length; }); req.on('end', () => { got.push(n); res.end('ok'); }); });
+      const url = `http://127.0.0.1:${await listen(srv)}/up`;
+      try {
+        await registerUser(page, 'pathless');
+        await page.getByTestId('new-tab-btn').click();
+        await page.getByTestId('method-select').selectOption('POST');
+        await page.getByTestId('request-url-input').fill(url);
+        await page.getByTestId('req-tab-body').click();
+        await page.getByTestId('body-mode-binary').click();
+        // A File made in the page has no path, like one dragged out of a mail client. Over 64 MB.
+        const dt = await page.evaluateHandle(() => { const d = new DataTransfer(); d.items.add(new File([new Uint8Array(64 * 1024 * 1024 + 1024)], 'mail-attachment.bin')); return d; });
+        await page.dispatchEvent('body', 'dragenter', { dataTransfer: dt });
+        await page.dispatchEvent('body', 'drop', { dataTransfer: dt });
+        await page.getByTestId('save-var-dialog').getByTestId('save-var-save').click(); // "Use for now": too big for a variable
+        await expect(page.getByTestId('file-pathless')).toContainText('mail-attachment.bin (64.0 MB) came from another app, so it is not a file on disk. The desktop app sends big files only from disk. Choose the file from disk.');
+        await expect(page.getByTestId('file-pathless-choose')).toHaveText('Choose the file from disk…');
+        await page.getByTestId('request-send-btn').click();
+        await expect(page.getByTestId('toast-error')).toContainText('Not sent');
+        expect(got).toHaveLength(0);
+      } finally { srv.close(); }
+    });
     });
 
     test('[P3.2] an invalid proxy URL (abc / empty) shows an inline error; a valid URL does not', async ({ page }) => {

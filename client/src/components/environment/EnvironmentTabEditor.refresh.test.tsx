@@ -29,6 +29,9 @@ vi.mock('../../store/authStore', () => ({
   }),
 }));
 
+// The request store is a double here: the used-by scan has nothing to read.
+vi.mock('../../utils/usedBy', () => ({ usedBy: () => [], renameInOpenTabs: () => 0 }));
+
 vi.mock('../../store/requestStore', () => ({
   useRequestStore: () => ({
     activeRequest: mocks.activeRequest,
@@ -145,5 +148,45 @@ describe('EnvironmentTabEditor refresh', () => {
     const refreshed = keyInput();
     expect(refreshed).toBe(input);
     expect(refreshed!.value).toBe('GLOBAL_NEW');
+  });
+
+  it('[FILE-VARS] file rows follow the store while unsaved text edits stay', async () => {
+    const fileRow = (key: string, mode: 'base64' | 'asis' = 'base64') => ({
+      key, type: 'file' as const, enabled: true,
+      file: { sha256: 'a'.repeat(64), name: 'contract.xml', size: 2048, contentType: 'application/xml', mode },
+    });
+    const store = (variables: any[], version: number) => useEnvironmentStore.getState().setEnvironments([{ _id: 'env-1', name: 'Dev', isGlobal: false, variables, version } as any]);
+    await renderEditor();
+
+    // An unsaved edit of a text row.
+    const initial = container.querySelector('[data-testid="env-var-initial-0"]') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(initial, 'my draft');
+      initial.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(mocks.updateActiveRequest).toHaveBeenLastCalledWith({ isDirty: true });
+    mocks.activeRequest.isDirty = true;
+
+    // A file variable is saved (this tab's patch, or anyone's): the row appears, the draft is kept.
+    await act(async () => { store([variable('OLD_KEY'), fileRow('contract')], 2); });
+    expect((container.querySelector('[data-testid="env-var-initial-0"]') as HTMLInputElement).value).toBe('my draft');
+    const row = container.querySelector('[data-testid="env-file-row-contract"]')!;
+    expect(row.textContent).toContain('contract.xml');
+    expect(row.textContent).toContain('2 KB');
+    expect(row.textContent).toContain('sha aaaaaaaa');
+    expect(row.querySelector('[aria-pressed="true"]')!.textContent).toBe('base64');
+    expect(container.querySelector('[data-testid="env-unsaved"]')!.textContent).toBe('Not saved yet: {{OLD_KEY}}. Requests do not use these changes until you Save.');
+
+    // The file row changes again in the store: the buffer takes it, still with the draft.
+    await act(async () => { store([variable('OLD_KEY'), fileRow('contractV2', 'asis')], 3); });
+    expect(container.querySelector('[data-testid="env-file-row-contract"]')).toBeNull();
+    expect(container.querySelector('[data-testid="env-file-row-contractV2"] [aria-pressed="true"]')!.textContent).toBe('as is');
+    expect((container.querySelector('[data-testid="env-var-initial-0"]') as HTMLInputElement).value).toBe('my draft');
+
+    // Removed in the store: gone from the buffer too.
+    await act(async () => { store([variable('OLD_KEY')], 4); });
+    expect(container.querySelector('[data-testid^="env-file-row-"]')).toBeNull();
+    expect((container.querySelector('[data-testid="env-var-initial-0"]') as HTMLInputElement).value).toBe('my draft');
+    mocks.activeRequest.isDirty = false;
   });
 });

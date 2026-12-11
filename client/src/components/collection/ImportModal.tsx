@@ -1,3 +1,4 @@
+import { hasFileRows, startEnvironmentImport } from '../environment/EnvTransfer';
 import { Button } from '../ui/Button';
 import { Tabs } from '../ui/Tabs';
 import { FilePicker } from '../common/FilePicker';
@@ -256,6 +257,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
 
   const importReqSpaceEnvironment = async (json: any) => {
     if (!activeWorkspace) return;
+    // File variables (or a Globals export): the import with its own dialogs (quota first, upload progress, summary).
+    if (hasFileRows(json) || json._reqSpace_variable_scope === 'globals') { void startEnvironmentImport(json); return; }
     try {
       const { setEnvironments, environments } = await import('../../store/environmentStore').then(m => m.useEnvironmentStore.getState());
       // Postman files list `values`; this app's own export keeps `variables`
