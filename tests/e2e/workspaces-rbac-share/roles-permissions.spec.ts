@@ -331,6 +331,32 @@ test.describe('Viewer demotion and tree menu', () => {
       await expect(menuItem(page, /refresh wsdl/i)).toHaveCount(0);
       await expect(menuItem(page, /run collection/i)).toHaveCount(1);
     });
+
+    test('a viewer has no find and replace entry point: tree menu, editor, Ctrl+K', async ({ page }) => {
+      const owner = await makeUser('fro');
+      const viewerEmail = await registerUser(page, 'frv');
+      const wsId = await makeWorkspace(owner.ctx);
+      await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } });
+      const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'NoFrCol' } })).json();
+      await owner.ctx.post(`/api/collections/${col._id}/requests`, { data: { name: 'NoFrReq', method: 'GET', url: 'http://x.test' } });
+      await page.reload();
+      await selectWorkspace(page, wsId);
+      await page.getByTestId('node-NoFrCol').click();
+      await page.getByTestId('node-NoFrReq').click();
+      await expect(page.getByTestId('view-only-note')).toBeVisible();
+      await expect(page.getByTestId('bulk-edit-link')).toHaveCount(0);
+      await expect(page.getByTestId('url-find-replace')).toHaveCount(0);
+      await openNodeMenu(page, 'NoFrCol');
+      await expect(menuItem(page, /run collection/i)).toHaveCount(1);
+      await expect(page.getByTestId('context-menu-find-replace')).toHaveCount(0);
+      await expect(page.getByTestId('context-menu-bulk-edit')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Control+k');
+      const search = page.getByRole('dialog', { name: 'Global search' });
+      await search.getByRole('combobox').fill('NoFrCol');
+      await expect(search.getByRole('option', { name: 'collection: NoFrCol' })).toBeVisible();
+      await expect(search.getByTestId('gs-action')).toHaveCount(0);
+    });
   });
 
   test.describe('API', () => {
@@ -347,6 +373,17 @@ test.describe('Viewer demotion and tree menu', () => {
       expect((await member.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'ok', method: 'GET', url: 'http://x' } })).status()).toBe(201);
       await owner.ctx.put(`/api/workspaces/${wsId}/members/${member.id}`, { data: { role: 'viewer' } });
       expect((await member.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'no', method: 'GET', url: 'http://x' } })).status()).toBe(403);
+    });
+
+    test('a viewer cannot preview or apply find and replace', async () => {
+      const owner = await makeUser('frapio');
+      const member = await makeUser('frapim');
+      const wsId = await makeWorkspace(owner.ctx);
+      await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: member.email, role: 'viewer' } });
+      const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C' } })).json();
+      const preview = await member.ctx.post(`/api/collections/${col._id}/find-replace/preview`, { data: { target: 'all', op: { kind: 'text', find: 'a', replace: 'b', matchCase: false, wholeWord: false, regex: false } } });
+      expect(preview.status()).toBe(403);
+      expect((await member.ctx.post(`/api/collections/${col._id}/find-replace/apply`, { data: { previewId: 'x' } })).status()).toBe(403);
     });
   });
 });

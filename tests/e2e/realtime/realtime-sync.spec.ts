@@ -261,6 +261,47 @@ test('a teammate refreshes the WSDL: toast, "Not in WSDL" badge, and a banner in
   await a.dispose();
 });
 
+/** Find and replace by a teammate: a clean tab follows, a tab with unsaved edits gets a banner, one toast. */
+test('a teammate find and replace: toast, clean tab updates, banner instead of overwriting unsaved edits', async ({ page, browser }) => {
+  const emailB = await registerUser(page, 'fr_observer', 'Observer');
+  const ctxA = await browser.newContext();
+  const emailA = await registerUser(await ctxA.newPage(), 'fr_actor', 'Dana Replace');
+  await ctxA.close();
+  const a = await apiAs(emailA);
+  const ws = await (await a.post('/api/workspaces', { data: { name: `FR WS ${Date.now()}` } })).json();
+  expect((await a.post(`/api/workspaces/${ws._id}/members`, { data: { email: emailB, role: 'editor' } })).status()).toBe(201);
+  const col = await (await a.post(`/api/workspaces/${ws._id}/collections`, { data: { name: 'LiveFR' } })).json();
+  for (const name of ['CleanOne', 'DirtyOne']) {
+    await a.post(`/api/collections/${col._id}/requests`, { data: { name, method: 'GET', url: `http://old.example.test/${name}` } });
+  }
+
+  await page.reload();
+  await selectWorkspace(page, ws._id);
+  await page.getByTestId('node-LiveFR').click();
+  for (const name of ['CleanOne', 'DirtyOne']) {
+    const loaded = page.waitForResponse((r) => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'GET');
+    await page.getByTestId(`node-${name}`).click();
+    await loaded;
+  }
+  await page.getByTestId('request-url-input').fill('http://old.example.test/local-edit');
+  await page.waitForLoadState('networkidle');
+
+  const preview = await (await a.post(`/api/collections/${col._id}/find-replace/preview`, { data: { target: 'url', op: { kind: 'text', find: 'old.example', replace: 'new.example', matchCase: false, wholeWord: false, regex: false } } })).json();
+  const res = await a.post(`/api/collections/${col._id}/find-replace/apply`, { data: { previewId: preview.previewId } });
+  expect(res.status(), await res.text()).toBe(200);
+
+  await expect(page.getByTestId('toast-info').filter({ hasText: 'Dana Replace replaced 2 matches in LiveFR' })).toBeVisible({ timeout: 15000 });
+  const banner = page.getByTestId('bulk-replace-banner');
+  await expect(banner).toContainText('Find and replace changed this request.');
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://old.example.test/local-edit');
+  await banner.getByRole('button', { name: 'Load new version' }).click();
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://new.example.test/DirtyOne');
+  await page.getByTestId('node-CleanOne').click();
+  await expect(page.getByTestId('request-url-input')).toHaveValue('http://new.example.test/CleanOne');
+  await a.dispose();
+});
+
 test.describe('Socket events coverage', () => {
   test('Cover all 13 event families via direct socket connection', async ({ request, baseURL }) => {
     // 1. Login as admin and get cookie

@@ -7,14 +7,16 @@ import { saveShortcutClaimed } from '../../hooks/useSaveShortcut';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
+import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
 import { useConflictBanner, savedByLabel, serverFields } from '../../store/conflictStore';
 import { confirmDiscardEdits } from '../../utils/dialog';
-import { useCollectionStore, type Folder } from '../../store/collectionStore';
+import { useCollectionStore, useLoadedTree, type Folder } from '../../store/collectionStore';
+import { useFindReplace, useCanBulkEdit } from '../collection/FindReplaceDialog';
 import { revealState } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
-import { Save, Play, Code2, Cookie, Activity, ChevronDown, MoreHorizontal, FileCheck2, Star } from 'lucide-react';
+import { Save, Play, Code2, Cookie, Activity, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
 import api from '../../api/axios';
 import { IconButton } from '../ui/Button';
@@ -141,6 +143,23 @@ function describeNetworkError(url: string, corsBlocked = false): string {
   }
   out.push('', 'Other likely causes: the server blocks cross-origin (CORS) requests, a wrong URL or DNS failure, no network, or an ad blocker. Install the browser extension to send requests to servers that block CORS.');
   return out.join('\n');
+}
+
+/** Find and replace in the folder (or collection) of the open request; editors only. */
+function FindReplaceButton() {
+  const collectionId = useRequestStore((s) => (s.activeRequest?._id ? s.activeRequest.collectionId : undefined));
+  const folderId = useRequestStore((s) => s.activeRequest?.folderId);
+  const collection = useCollectionStore((s) => s.collections.find((c) => c._id === collectionId));
+  const folderName = useLoadedTree().folders.find((f) => f._id === folderId)?.name;
+  const canBulkEdit = useCanBulkEdit()(collection);
+  if (!collection || !canBulkEdit) return null;
+  const label = `Find and replace in ${(folderId && folderName) || collection.name}…`;
+  return (
+    <IconButton data-testid="url-find-replace" title={label} aria-label={label} className="text-text-muted max-sm:hidden"
+      onClick={() => useFindReplace.getState().open({ collectionId: collection._id, folderId: folderId || null, mode: 'text' })}>
+      <Replace size={16} />
+    </IconButton>
+  );
 }
 
 export function UrlBar() {
@@ -557,11 +576,15 @@ export function UrlBar() {
           const remoteReq = err?.response?.status === 409 && err.response.data?.code === 'STALE' ? err.response.data.current : null;
           if (!remoteReq) throw err;
           if (isAutoSave) { markTabDirty(savingTabId); return false; } // Silent abort for auto-save conflict
-          const who = savedByLabel(remoteReq, useAuthStore.getState().user?.id);
+          const me = useAuthStore.getState().user?.id;
+          // A find and replace is named as such, not as "you in another browser".
+          const replacedBy = savingTabId ? (useRefreshBanner.getState().byTab[savingTabId]?.request ?? useConflictBanner.getState().byTab[savingTabId]?.server) : null;
+          const bulk = replacedBy?.version === remoteReq.version ? replacedBy?._bulkReplace : null;
+          const who = !bulk ? savedByLabel(remoteReq, me) : bulk.byUserId === me ? 'your find and replace' : `${bulk.by || 'another user'} (find and replace)`;
           // Cancel: the tab stays marked and its banner offers the server version later.
           const keepConflict = () => {
             updateActiveRequest({ isConflicted: true, isDirty: true }); // revert isDirty so user can decide
-            if (savingTabId) useConflictBanner.getState().put(savingTabId, { by: who, server: remoteReq });
+            if (savingTabId) useConflictBanner.getState().put(savingTabId, { by: who, server: bulk ? { ...remoteReq, _bulkReplace: bulk } : remoteReq });
           };
 
           setConfirmConfig({
@@ -777,6 +800,8 @@ export function UrlBar() {
         <IconButton onClick={() => setIsCookieModalOpen(true)} title="Manage Cookies" aria-label="Manage Cookies" className="text-text-muted max-sm:hidden">
           <Cookie size={16} />
         </IconButton>
+
+        <FindReplaceButton />
 
         {/* Code Gen Button */}
         <IconButton data-testid="codegen-btn" onClick={() => setIsCodeGenOpen(true)} title="Code snippet" aria-label="Generate code" className="text-text-muted max-sm:hidden">

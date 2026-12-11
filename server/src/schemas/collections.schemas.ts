@@ -209,3 +209,30 @@ export const updateSnapshotSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   description: z.string().max(2000).nullable().optional()
 }).strict();
+
+// Find and replace / bulk edit (utils/findReplace.ts has the contract).
+const findKey = z.string().min(1).max(1000);
+export const findReplacePreviewSchema = z.object({
+  folderId: z.string().max(36).nullable().optional(),
+  target: z.enum(['url', 'query', 'headers', 'auth', 'body', 'preRequestScript', 'testScript', 'all']),
+  op: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('text'), find: findKey, replace: z.string().max(10_000), matchCase: z.boolean(), wholeWord: z.boolean(), regex: z.boolean() }).strict(),
+    z.object({ kind: z.literal('addOrSet'), key: findKey, value: z.string().max(10_000), mode: z.enum(['orCreate', 'existingOnly']) }).strict(),
+    z.object({ kind: z.literal('removeKey'), key: findKey }).strict(),
+    z.object({ kind: z.literal('reset'), removeSoapHeaders: z.boolean().optional() }).strict(),
+    z.object({
+      kind: z.literal('setAuth'),
+      auth: requestAuthSchema.extend({ type: z.enum(['inherit', 'none', 'bearer', 'basic', 'apikey']) }).strict(),
+      onlyIfType: z.array(z.enum(['hasCredentials', 'inherit', 'none', 'bearer', 'basic', 'apikey', 'oauth2', 'ntlm', 'header'])).max(9).optional(),
+    }).strict(),
+    z.object({ kind: z.literal('clearScript') }).strict(),
+    z.object({ kind: z.literal('addSnippet'), code: z.string().min(1).max(100_000), position: z.enum(['start', 'end', 'replace']) }).strict(),
+  ]),
+  dirtyRequestIds: z.array(z.string().max(36)).max(1000).optional(),
+}).strict();
+
+export const findReplaceApplySchema = z.object({
+  previewId: z.string().min(1).max(64),
+  include: z.record(z.string().max(36), z.union([z.literal('all'), z.array(z.string().max(100)).max(20_000)])).optional(),
+  exclude: z.array(z.string().max(36)).max(5000).optional(),
+}).strict();

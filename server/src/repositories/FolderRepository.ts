@@ -34,8 +34,8 @@ export const FolderRepository = {
     const f = await SqlFolder.findByPk(id); return f ? sqlToRecord(f) : null;
   },
 
-  async findByCollection(collectionId: string): Promise<IFolderRecord[]> {
-    return (await SqlFolder.findAll({ where: { collectionId }, order: [['order', 'ASC']] })).map(sqlToRecord);
+  async findByCollection(collectionId: string, transaction?: Transaction): Promise<IFolderRecord[]> {
+    return (await SqlFolder.findAll({ where: { collectionId }, order: [['order', 'ASC']], transaction })).map(sqlToRecord);
   },
 
   async findByCollections(collectionIds: string[]): Promise<IFolderRecord[]> {

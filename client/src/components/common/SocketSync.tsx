@@ -217,10 +217,17 @@ export function SocketSync() {
       }
     });
 
+    const toldBatches = new Set<string>(); // one toast per find-and-replace, not one per request
     // For request update, we handle live conflict checking
     socket.on('request:updated', (updatedRequest: any) => {
       // First update the collection store to reflect the new name/method in the sidebar
       useCollectionStore.getState().applyRequestUpserted(updatedRequest);
+
+      const bulk = updatedRequest._bulkReplace;
+      if (bulk && bulk.byUserId !== useAuthStore.getState().user?.id && !toldBatches.has(bulk.batchId)) {
+        toldBatches.add(bulk.batchId);
+        useToastStore.getState().addToast('info', `${bulk.by || 'Someone'} replaced ${bulk.matches} match${bulk.matches === 1 ? '' : 'es'} in ${bulk.collectionName}`);
+      }
 
       // Check if it affects open tabs
       const requestStore = useRequestStore.getState();
@@ -237,6 +244,9 @@ export function SocketSync() {
               // No local edits: take the remote version silently (no conflict, no dialog).
               requestStore.takeServerVersion(tabId, freshFields(updatedRequest));
               useConflictBanner.getState().drop(tabId);
+           } else if (updatedRequest._bulkReplace) {
+              // Find and replace changed it under unsaved edits (also when this user ran it): the banner asks.
+              useRefreshBanner.getState().put(tabId, { by: updatedRequest._bulkReplace.by || 'Someone', request: updatedRequest });
            } else if (updatedRequest._wsdlRefresh) {
               // A WSDL refresh changed it under unsaved edits: a banner offers the new version; the body stays as it is.
               const by = own ? 'You'

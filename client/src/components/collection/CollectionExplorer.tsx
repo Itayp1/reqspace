@@ -27,6 +27,7 @@ import {
 import { useSampleStore } from '../../store/sampleStore';
 import { SoapOperationPicker, useCollectionSchemas, notInWsdl } from './SoapOperationPicker';
 import { useWsdlRefresh } from './WsdlRefreshDialog';
+import { useFindReplace, useCanBulkEdit } from './FindReplaceDialog';
 import { operationLabel, severalServices } from '../../validation';
 import { exportCollection } from '../../utils/exportFiles';
 
@@ -192,7 +193,7 @@ const InlineCreateRow = ({
 // server would answer 403 "Requires editor role").
 const EDITOR_ONLY_ACTIONS = new Set([
   'New Folder', 'Rename', 'Edit settings', 'Duplicate', 'Move to…', 'Delete',
-  'New SOAP request…', 'Restore request', 'Duplicate as request', 'Detach from source', 'Refresh WSDL…',
+  'New SOAP request…', 'Restore request', 'Find and replace…', 'Bulk edit…', 'Duplicate as request', 'Detach from source', 'Refresh WSDL…',
 ]);
 
 // Mounting thousands of rows in one commit froze the UI for 1-2 s (opening a big collection, clearing the filter).
@@ -231,6 +232,11 @@ const openSoapPicker = (collectionId: string, folderId: string | null) =>
 /** Opens Workspace settings on Members: sharing is per workspace, not per folder. */
 const openMembers = () => window.dispatchEvent(new CustomEvent('open-workspace-members'));
 
+const findReplaceItems = (collectionId: string, folderId: string | null) => [
+  { label: 'Find and replace…', testId: 'context-menu-find-replace', onClick: () => useFindReplace.getState().open({ collectionId, folderId, mode: 'text' }) },
+  { label: 'Bulk edit…', testId: 'context-menu-bulk-edit', onClick: () => useFindReplace.getState().open({ collectionId, folderId, mode: 'bulk' }) },
+];
+
 export const forRole = <T extends { label: string }>(canEdit: boolean, options: T[]) =>
   canEdit ? options : options.filter(o => !EDITOR_ONLY_ACTIONS.has(o.label));
 
@@ -248,7 +254,7 @@ export const getMethodColor = (method: string) => {
 // ג”€ג”€ Request Node ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
 
 /** Opens a tree request in its tab (the tree row and the Favorites section). */
-const openTreeRequest = async (request: ApiRequest, navigate: (to: string) => void) => {
+export const openTreeRequest = async (request: ApiRequest, navigate: (to: string) => void) => {
     const { setActiveRequest } = useRequestStore.getState();
 
     // Already open in a tab: just switch to it. Re-opening it from the tree
@@ -535,6 +541,7 @@ const FolderNodeImpl = ({
 
   const flagged = useCollectionStore((st) => !!(st.collections.find((c) => c._id === collectionId) as any)?.hasSchemas);
   const hasSchemas = useCollectionSchemas((st) => (st.byCollection[collectionId] ? st.byCollection[collectionId].length > 0 : flagged));
+  const canBulkEdit = useCanBulkEdit()(useCollectionStore((st) => st.collections.find((c) => c._id === collectionId)));
   const menuOptions = forRole(canEdit, [
     ...(isTouch() ? [{ label: 'New Request', onClick: () => { setIsOpen(true); setCreating('request'); } }] : []),
     { label: 'New Folder', onClick: () => { setIsOpen(true); setCreating('folder'); } },
@@ -547,6 +554,7 @@ const FolderNodeImpl = ({
       const event = new CustomEvent('edit-group', { detail: { type: 'folder', id: folder._id, name: folder.name } });
       window.dispatchEvent(event);
     }},
+    ...(canBulkEdit ? findReplaceItems(collectionId, folder._id) : []),
     { label: 'Duplicate', onClick: () => onDuplicate('folder', folder._id) },
     { label: 'Delete', onClick: () => onDelete('folder', folder._id, folder.name), danger: true, separator: true },
   ]);
@@ -773,6 +781,7 @@ const CollectionNodeImpl = ({
   const hasSchemas = useCollectionSchemas((st) => (st.byCollection[collection._id] ? st.byCollection[collection._id].length > 0 : !!(collection as any).hasSchemas));
   // The stored WSDLs decide whether "New SOAP request…" is offered; read once the collection is opened.
   useEffect(() => { if (isOpen) void useCollectionSchemas.getState().load(collection._id); }, [isOpen, collection._id]);
+  const canBulkEdit = useCanBulkEdit()(collection);
   const menuOptions = forRole(canEdit, [
     ...(isTouch() ? [{ label: 'New Request', onClick: () => { if (!isOpen) onToggle(); setCreating('request'); } }] : []),
     { label: 'New Folder', onClick: () => { if (!isOpen) onToggle(); setCreating('folder'); } },
@@ -786,6 +795,7 @@ const CollectionNodeImpl = ({
       const event = new CustomEvent('edit-group', { detail: { type: 'collection', id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
+    ...(canBulkEdit ? findReplaceItems(collection._id, null) : []),
     { label: 'Duplicate', separatorBefore: true, onClick: () => onDuplicate('collection', collection._id) },
     // Smart fork only makes sense from a shared workspace — the server
     // enforces "shared → the fork owner's own personal workspace" (see

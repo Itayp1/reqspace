@@ -102,6 +102,50 @@ test.describe('URL, headers and body of a sent request', () => {
     await expect(url).toBeVisible();
   }
 
+  test('bulk edit from the editor: the section link, reset headers keeps Authorization, the open URL follows', async ({ page }) => {
+    await registerUser(page, 'bulklink');
+    const wsId = await personalWorkspaceId(page);
+    const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'LinkCol' } })).json();
+    const folder = await (await page.request.post(`/api/collections/${col._id}/folders`, { data: { name: 'LinkFolder' } })).json();
+    const created = await page.request.post(`/api/collections/${col._id}/requests`, { data: {
+      name: 'LinkReq', method: 'GET', url: `${base()}/bulk`, folderId: folder._id,
+      headers: [{ key: 'X-Saved', value: '1', enabled: true }], auth: { type: 'bearer', bearer: { token: 'tkn' } },
+    } });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    await page.reload();
+    await page.getByTestId('node-LinkCol').click();
+    await page.getByTestId('node-LinkFolder').click();
+    await page.getByTestId('node-LinkReq').click();
+    const dialog = page.getByTestId('find-replace-dialog');
+    const apply = async () => {
+      await dialog.getByTestId('fr-apply').click();
+      await page.getByTestId('fr-confirm').getByTestId('confirm-btn').click();
+      await expect(page.getByTestId('fr-confirm')).toHaveCount(0);
+      await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+    };
+
+    await page.getByTestId('req-tab-headers').click();
+    await expect(page.getByTestId('bulk-edit-link')).toHaveText('Bulk edit headers in LinkFolder…');
+    await page.getByTestId('bulk-edit-link').click();
+    await dialog.getByRole('button', { name: 'Reset all' }).click();
+    await apply();
+    await expect(page.getByTestId('kv-key-0')).toHaveValue('');
+    await send(page);
+    const hit = hitsOn('/bulk').at(-1)!;
+    expect(hit.headers.authorization).toBe('Bearer tkn');
+    expect(hit.headers['x-saved']).toBeUndefined();
+
+    await page.getByTestId('req-tab-params').click();
+    await page.getByTestId('bulk-edit-link').click();
+    await dialog.getByLabel('Param name').fill('limit');
+    await dialog.getByLabel('Value', { exact: true }).fill('7');
+    await apply();
+    // Typed values: closing asks first.
+    await page.getByRole('button', { name: 'Discard' }).click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue(`${base()}/bulk?limit=7`);
+    await expect(page.getByTestId('kv-key-0')).toHaveValue('limit');
+  });
+
   test('[D1.3] a #fragment is not leaked into the last query-param value', async ({ page }) => {
     await newRequestPage(page);
     await setUrl(page, `${base()}/echo?flag&empty=&eq=x=y#section`);

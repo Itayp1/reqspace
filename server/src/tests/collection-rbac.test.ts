@@ -274,6 +274,41 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     });
   });
 
+  describe('find and replace', () => {
+    const post = (url: string, body: object) => request(server).post(url).set('Cookie', `token=${token}`).send(body);
+    const op = { kind: 'text', find: 'NEEDLE-FIND', replace: 'NEEDLE-REPLACE', matchCase: false, wholeWord: false, regex: false };
+
+    it('is refused for a user a collection role lowers to viewer', async () => {
+      await post(`/api/collections/${collNarrowed.id}/find-replace/preview`, { target: 'all', op }).expect(403);
+      await post(`/api/collections/${collNarrowed.id}/find-replace/apply`, { previewId: 'x' }).expect(403);
+    });
+
+    it('writes one audit entry with counts and field names, no values', async () => {
+      const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Replace audit', createdBy: editorUser.id, roles: '[]' });
+      await post(`/api/collections/${col.id}/requests`, { name: 'R', method: 'GET', url: 'http://NEEDLE-FIND.example/x', auth: { type: 'bearer', bearer: { token: 'S3CRET-NEEDLE-FIND' } } }).expect(201);
+      const preview = (await post(`/api/collections/${col.id}/find-replace/preview`, { target: 'all', op }).expect(200)).body;
+      expect((await post(`/api/collections/${col.id}/find-replace/apply`, { previewId: preview.previewId }).expect(200)).body).toEqual({ changed: { requests: 1, matches: 2 } });
+
+      const { SqlAuditLog } = await import('../db/sql-models');
+      let rows: any[] = [];
+      for (let i = 0; i < 40 && !rows.length; i++) { // logAudit is fire-and-forget
+        rows = (await SqlAuditLog.findAll({ where: { targetId: workspace.id, action: 'collection.findReplace' }, raw: true })).filter((r: any) => String(r.details).includes(col.id));
+        if (!rows.length) await new Promise(r => setTimeout(r, 25));
+      }
+      expect(rows).toHaveLength(1);
+      expect(JSON.parse(rows[0].details)).toEqual({ collectionId: col.id, folderId: null, tab: 'findReplace', target: 'all', op: 'text', requests: 1, matches: 2, fields: ['url', 'auth.bearer.token'] });
+      expect(String(rows[0].details)).not.toMatch(/NEEDLE|S3CRET/);
+    });
+
+    it('limits previews to a rate a debounced typist stays under', async () => {
+      const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Replace rate', createdBy: editorUser.id, roles: '[]' });
+      let allowed = 0;
+      while (allowed < 100 && (await post(`/api/collections/${col.id}/find-replace/preview`, { target: 'all', op })).status === 200) allowed++;
+      expect(allowed).toBeGreaterThanOrEqual(25);
+      expect(allowed).toBeLessThanOrEqual(40);
+    });
+  });
+
   describe('audit log of collection changes', () => {
     const auditFor = async (action: string, id: string) => {
       const { SqlAuditLog } = await import('../db/sql-models');

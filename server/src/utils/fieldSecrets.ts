@@ -9,7 +9,7 @@ import { seal, open, isEncrypted, needsReseal } from './cryptoBox';
  */
 export type SecretJsonKind = 'variables' | 'auth' | 'settings' | 'shareVariables' | 'snapshotRequest' | 'historyRequest';
 
-const AUTH_SECRET_FIELDS: Record<string, string[]> = {
+export const AUTH_SECRET_FIELDS: Record<string, string[]> = {
   bearer: ['token'],
   basic: ['password'],
   apikey: ['value'],

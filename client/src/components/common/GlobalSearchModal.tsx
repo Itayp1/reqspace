@@ -3,7 +3,8 @@ import { ModalOverlay } from './ModalOverlay';
 import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import { revealState, getMethodColor } from '../collection/CollectionExplorer';
-import { Search, X, Folder, FileJson } from 'lucide-react';
+import { Search, X, Folder, FileJson, Replace } from 'lucide-react';
+import { useFindReplace, useCanBulkEdit } from '../collection/FindReplaceDialog';
 
 /** Wraps the first match of `q` in a <mark> (UX-063); text content stays the same. */
 function highlight(text: string, q: string) {
@@ -74,11 +75,30 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
   };
 
   const q = query.trim().toLowerCase();
-  const results = !q ? [] : [
+  const canBulkEdit = useCanBulkEdit();
+  // U-3: actions on the collections / folders whose name matches, for editors.
+  const actions = !q ? [] : [
+    ...collections.filter(c => c.name.toLowerCase().includes(q) && canBulkEdit(c)).map(c => ({ collectionId: c._id, folderId: null as string | null, label: c.name })),
+    ...folders.filter(f => f.name.toLowerCase().includes(q) && canBulkEdit(collections.find(c => c._id === f.collectionId)))
+      .map(f => ({ collectionId: f.collectionId, folderId: f._id as string | null, label: `${collections.find(c => c._id === f.collectionId)?.name} › ${f.name}` })),
+  ].slice(0, 5).flatMap(s => (['text', 'bulk'] as const).map(mode => ({
+    ...s, mode, type: 'action' as const, _id: `action-${mode}-${s.folderId ?? s.collectionId}`,
+    name: mode === 'text' ? `Find and replace in ${s.label}…` : `Bulk edit requests in ${s.label}…`,
+  })));
+  const found = !q ? [] : [
     ...collections.filter(c => c.name.toLowerCase().includes(q)).map(c => ({ ...c, type: 'collection' })),
     ...folders.filter(f => f.name.toLowerCase().includes(q)).map(f => ({ ...f, type: 'folder' })),
     ...requests.filter(r => r.name.toLowerCase().includes(q) || r.url?.toLowerCase().includes(q) || r.method?.toLowerCase() === q).map(r => ({ ...r, type: 'request' }))
   ].slice(0, 50); // limit to 50 results
+  const results = [...found, ...actions];
+
+  const pick = (item: any) => {
+    if (item.type === 'request') handleOpenRequest(item._id);
+    else if (item.type === 'action') {
+      onClose();
+      useFindReplace.getState().open({ collectionId: item.collectionId, folderId: item.folderId, mode: item.mode });
+    } else handleReveal(item);
+  };
 
   useEffect(() => {
     // Reset active index when results change
@@ -115,8 +135,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
       e.preventDefault();
       if (activeIndex >= 0 && activeIndex < results.length) {
         const item = results[activeIndex] as any;
-        if (item.type === 'request') handleOpenRequest(item._id);
-        else handleReveal(item);
+        pick(item);
       }
     }
   };
@@ -186,10 +205,12 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
               data-index={index}
               role="option"
               aria-selected={index === activeIndex}
-              onClick={() => (item.type === 'request' ? handleOpenRequest(item._id) : handleReveal(item))}
+              onClick={() => pick(item)}
+              data-testid={item.type === 'action' ? 'gs-action' : undefined}
               className={`p-3 mx-2 my-1 rounded-md flex items-center gap-3 cursor-pointer ${index === activeIndex ? 'bg-primary/15 ring-2 ring-primary' : 'hover:bg-surface'}`}
               aria-label={`${item.type}: ${item.name}${item.url ? ` — ${item.url}` : ''}`}
             >
+              {item.type === 'action' && <Replace className="text-text-muted w-5 h-5" aria-hidden="true" />}
               {item.type === 'collection' && <Folder className="text-primary-strong dark:text-primary w-5 h-5" aria-hidden="true" />}
               {item.type === 'folder' && <Folder className="text-text-muted w-5 h-5" aria-hidden="true" />}
               {item.type === 'request' && <FileJson className="text-text-muted w-5 h-5" aria-hidden="true" />}
@@ -203,7 +224,7 @@ export default function GlobalSearchModal({ onClose }: GlobalSearchModalProps) {
                     </span>
                   )}
                 </div>
-                {item.type !== 'collection' && pathOf(item) && (
+                {item.type !== 'collection' && item.type !== 'action' && pathOf(item) && (
                   <div data-testid="search-result-path" dir="auto" className="text-xs text-text-muted truncate text-left mt-0.5">{pathOf(item)}</div>
                 )}
                 {item.type === 'request' && item.url && (

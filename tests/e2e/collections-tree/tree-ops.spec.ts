@@ -737,3 +737,129 @@ test('"Refresh WSDL…" is in the menu of a WSDL collection and its folders, aft
   await expect(page.getByTestId('context-menu-refresh-wsdl')).toHaveCount(0);
 });
 });
+
+test.describe('Find and replace', () => {
+  /** FRCol with "FR Root" at the top and "FR Nested" inside FRFolder, both on old.example.test. */
+  async function seed(page: import('@playwright/test').Page) {
+    await registerUser(page, 'findreplace');
+    const wss = await (await page.request.get('/api/workspaces')).json();
+    const wsId = (wss.find((w: any) => w.isPersonal) ?? wss[0])._id;
+    const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'FRCol' } })).json();
+    const folder = await (await page.request.post(`/api/collections/${col._id}/folders`, { data: { name: 'FRFolder' } })).json();
+    const make = async (data: object) => {
+      const res = await page.request.post(`/api/collections/${col._id}/requests`, { data });
+      expect(res.ok(), await res.text()).toBeTruthy();
+      return (await res.json())._id as string;
+    };
+    const header = { key: 'X-Old', value: '1', enabled: true };
+    const root = await make({ name: 'FR Root', method: 'GET', url: 'http://old.example.test/a', headers: [header] });
+    const nested = await make({ name: 'FR Nested', method: 'GET', url: 'http://old.example.test/b', folderId: folder._id, headers: [header] });
+    await page.reload();
+    await page.getByTestId('node-FRCol').click();
+    await expect(page.getByTestId('node-FRFolder')).toBeVisible();
+    const stored = async (id: string) => (await page.request.get(`/api/requests/${id}`)).json();
+    return { root, nested, stored };
+  }
+  const menu = async (page: import('@playwright/test').Page, node: string, item: 'find-replace' | 'bulk-edit') => {
+    await page.getByTestId(`node-${node}`).click({ button: 'right' });
+    await page.getByTestId(`context-menu-${item}`).click();
+    await expect(page.getByTestId('find-replace-dialog')).toBeVisible();
+  };
+
+  test('both menu items open the dialog; URL text: dismiss, replace one, then Replace All after a confirm', async ({ page }) => {
+    const { root, nested, stored } = await seed(page);
+    const dialog = page.getByTestId('find-replace-dialog');
+    for (const node of ['FRCol', 'FRFolder']) {
+      await menu(page, node, 'bulk-edit');
+      await expect(dialog.getByTestId('bulk-pick-headers')).toBeVisible();
+      await page.keyboard.press('Escape'); // empty form: closes at once
+      await expect(dialog).toHaveCount(0);
+      await menu(page, node, 'find-replace');
+      await expect(dialog.getByLabel('Find', { exact: true })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+    }
+
+    await menu(page, 'FRCol', 'find-replace');
+    await dialog.getByLabel('Find', { exact: true }).fill('old.example.test');
+    await dialog.getByLabel('Replace with').fill('new.example.test');
+    const count = dialog.getByTestId('fr-count');
+    await expect(count).toHaveText('2 matches in 2 requests');
+
+    await dialog.getByRole('button', { name: 'Dismiss match' }).first().click();
+    await expect(count).toHaveText('1 match in 1 request');
+    await dialog.getByRole('button', { name: 'Show again' }).click();
+    await expect(count).toHaveText('2 matches in 2 requests');
+
+    // A dismissal survives the new search that follows a single Replace.
+    await dialog.getByRole('region', { name: 'FR Nested' }).getByRole('button', { name: 'Dismiss match' }).click();
+    await dialog.getByRole('region', { name: 'FR Root' }).getByRole('button', { name: 'Replace', exact: true }).click();
+    await expect(count).toHaveText('0 matches in 0 requests');
+    await expect(dialog.getByTestId('fr-replace-all')).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Show again' }).click();
+    await expect(count).toHaveText('1 match in 1 request');
+    expect((await stored(root)).url).toBe('http://new.example.test/a');
+    expect((await stored(nested)).url).toBe('http://old.example.test/b');
+
+    await dialog.getByTestId('fr-replace-all').click();
+    const confirm = page.getByTestId('fr-confirm');
+    await expect(confirm).toContainText('Replace 1 match in 1 request');
+    await expect(confirm).toContainText('This cannot be undone.');
+    await expect(confirm.getByTestId('confirm-cancel-btn')).toBeFocused();
+    await page.keyboard.press('Escape'); // closes only the confirm
+    await expect(confirm).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId('fr-replace-all').click();
+    await confirm.getByTestId('confirm-btn').click();
+    await expect(dialog.getByText('No results', { exact: true })).toBeVisible();
+    expect((await stored(nested)).url).toBe('http://new.example.test/b');
+
+    await page.keyboard.press('Escape'); // typed values: asks first
+    await page.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Discard' }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test('bulk edit: folder scope, query add and reset, headers reset, set auth, add a snippet', async ({ page }) => {
+    const { root, nested, stored } = await seed(page);
+    const dialog = page.getByTestId('find-replace-dialog');
+    const apply = async () => {
+      await expect(dialog.getByTestId('fr-apply')).toHaveText('Apply to 1 request');
+      await dialog.getByTestId('fr-apply').click();
+      await page.getByTestId('fr-confirm').getByTestId('confirm-btn').click();
+      await expect(page.getByTestId('fr-confirm')).toHaveCount(0);
+    };
+    await menu(page, 'FRFolder', 'bulk-edit');
+
+    await dialog.getByTestId('bulk-pick-query').click();
+    await dialog.getByLabel('Param name').fill('limit');
+    await dialog.getByLabel('Value', { exact: true }).fill('5');
+    await apply();
+    await expect.poll(async () => (await stored(nested)).url).toBe('http://old.example.test/b?limit=5');
+    await dialog.getByRole('button', { name: 'Reset all' }).click();
+    await apply();
+    await expect.poll(async () => (await stored(nested)).url).toBe('http://old.example.test/b');
+
+    await dialog.getByRole('radio', { name: 'Headers' }).click();
+    await apply();
+    await expect.poll(async () => (await stored(nested)).headers.length).toBe(0);
+
+    await dialog.getByRole('radio', { name: 'Auth' }).click();
+    await dialog.getByRole('textbox', { name: 'Token' }).fill('{{token}}');
+    await apply();
+    await expect.poll(async () => (await stored(nested)).auth.bearer?.token).toBe('{{token}}');
+
+    await dialog.getByRole('radio', { name: 'Tests' }).click();
+    await dialog.getByLabel('Code to add').fill('console.log("added")');
+    await apply();
+    await expect.poll(async () => (await stored(nested)).testScript).toBe('console.log("added")');
+
+    // Everything stayed inside the folder.
+    const outside = await stored(root);
+    expect(outside.url).toBe('http://old.example.test/a');
+    expect(outside.headers).toHaveLength(1);
+    expect(outside.testScript || '').toBe('');
+  });
+});

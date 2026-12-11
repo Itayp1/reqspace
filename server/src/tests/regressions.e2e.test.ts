@@ -13,10 +13,10 @@ jest.setTimeout(60_000);
 
 type Json = any;
 
-async function call(method: string, path: string, cookie: string, body?: unknown): Promise<{ status: number; data: Json }> {
+async function call(method: string, path: string, cookie: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; data: Json }> {
   const res = await fetch(`${BASE_URL}/api${path}`, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(cookie ? { cookie } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(cookie ? { cookie } : {}), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
@@ -1143,4 +1143,139 @@ describe('SEC-10: Rate limiting', () => {
     expect(hit429).toBe(true);
   }, 30000);
 });
+});
+
+describe('find and replace / bulk edit', () => {
+  // Its own per-IP write bucket, so these fixtures do not use up the suite's.
+  const write = (method: string, path: string, cookie: string, body?: unknown, headers: Record<string, string> = {}) =>
+    call(method, path, cookie, body, { 'x-forwarded-for': '10.88.0.1', ...headers });
+  const text = (find: string, replace: string, regex = false) => ({ kind: 'text', find, replace, matchCase: false, wholeWord: false, regex });
+
+  async function fixture() {
+    const ws = (await write('POST', '/workspaces', admin, { name: `find-replace-${Date.now()}-${Math.random()}` })).data._id;
+    const col = (await write('POST', `/workspaces/${ws}/collections`, admin, { name: 'Orders' })).data._id;
+    await write('PUT', `/collections/${col}`, admin, { auth: { type: 'bearer', bearer: { token: 'old-collection' } }, testScript: '// old collection' });
+    const folder = async (name: string, parentFolderId: string | null = null) => (await write('POST', `/collections/${col}/folders`, admin, { name, parentFolderId })).data._id;
+    const v2 = await folder('v2');
+    const deep = await folder('deep', v2);
+    const sibling = await folder('v3');
+    await write('PUT', `/folders/${v2}`, admin, { auth: { type: 'basic', basic: { username: 'old-user', password: 'old-folder' } }, preRequestScript: '// old folder' });
+    const make = async (name: string, folderId: string) => (await write('POST', `/collections/${col}/requests`, admin, {
+      name, folderId, method: 'GET', url: `http://old.example/${name}`, auth: { type: 'bearer', bearer: { token: 'TopSecret-old-value' } }, testScript: '// old',
+    })).data._id;
+    const ids = { a: await make('a', v2), b: await make('b', deep), c: await make('c', sibling) };
+    const url = (action: string) => `/collections/${col}/find-replace/${action}`;
+    const preview = (body: object) => write('POST', url('preview'), admin, body);
+    const apply = (body: object) => write('POST', url('apply'), admin, body);
+    const requests = async () => {
+      const tree = (await write('GET', `/workspaces/${ws}/tree?full=1`, admin)).data;
+      return { tree, byId: new Map<string, any>(tree.requests.map((r: any) => [r._id, r])) };
+    };
+    return { col, v2, deep, sibling, ids, preview, apply, requests };
+  }
+
+  it('changes the requests of the folder and its subfolders only, never folders or the collection, and masks secrets', async () => {
+    const f = await fixture();
+    const before = await f.requests();
+    const p = await f.preview({ folderId: f.v2, target: 'all', op: text('old', 'new') });
+    expect(p.status).toBe(200);
+    expect(p.data.totals).toEqual({ matches: 6, requests: 2, unchanged: 0, scope: 2 });
+    expect(p.data.items.map((i: any) => [i.name, i.path])).toEqual(expect.arrayContaining([['a', 'v2'], ['b', 'v2 / deep']]));
+    expect(JSON.stringify(p.data)).not.toContain('TopSecret');
+    expect(await f.apply({ previewId: p.data.previewId })).toEqual({ status: 200, data: { changed: { requests: 2, matches: 6 } } });
+    const after = await f.requests();
+    expect(after.byId.get(f.ids.a)).toMatchObject({ url: 'http://new.example/a', testScript: '// new', auth: { bearer: { token: 'TopSecret-new-value' } } });
+    expect(after.byId.get(f.ids.b).url).toBe('http://new.example/b');
+    expect(after.byId.get(f.ids.c).url).toBe('http://old.example/c');
+    expect(after.tree.folders).toEqual(before.tree.folders);
+    expect(after.tree.collections).toEqual(before.tree.collections);
+    // A preview is applied once.
+    const again = await f.apply({ previewId: p.data.previewId });
+    expect([again.status, again.data.code]).toEqual([409, 'PREVIEW_EXPIRED']);
+  });
+
+  it('is all or nothing: a request saved after the search is 409 and nothing changes', async () => {
+    const f = await fixture();
+    const p = await f.preview({ target: 'url', op: text('old.example', 'new.example') });
+    await write('PUT', `/requests/${f.ids.c}`, admin, { testScript: '// edited meanwhile' });
+    const r = await f.apply({ previewId: p.data.previewId });
+    expect([r.status, r.data.code]).toEqual([409, 'REQUESTS_CHANGED']);
+    for (const x of (await f.requests()).byId.values()) expect(x.url).toContain('old.example');
+  });
+
+  it('replaces a single match, and answers 409 for a deleted request', async () => {
+    const f = await fixture();
+    let p = await f.preview({ target: 'url', op: text('e', 'E') });
+    const item = p.data.items.find((i: any) => i.id === f.ids.a);
+    expect((await f.apply({ previewId: p.data.previewId, include: { [f.ids.a]: [item.matches[0].matchId] } })).data).toEqual({ changed: { requests: 1, matches: 1 } });
+    expect((await f.requests()).byId.get(f.ids.a).url).toBe('http://old.Example/a');
+    p = await f.preview({ target: 'url', op: text('old', 'new') });
+    await write('DELETE', `/requests/${f.ids.b}`, admin);
+    const r = await f.apply({ previewId: p.data.previewId });
+    expect([r.status, r.data.code]).toEqual([409, 'REQUESTS_CHANGED']);
+  });
+
+  const session = { 'x-client-session': 'find-replace-test-session-0001' };
+
+  it('is 409 when a selected request was saved after the search, even by the same session', async () => {
+    const f = await fixture();
+    const p = await write('POST', `/collections/${f.col}/find-replace/preview`, admin, { target: 'url', op: text('old', 'new') }, session);
+    await write('PUT', `/requests/${f.ids.a}`, admin, { url: 'http://old.example/old/old' }, session);
+    const r = await write('POST', `/collections/${f.col}/find-replace/apply`, admin, { previewId: p.data.previewId }, session);
+    expect([r.status, r.data.code]).toEqual([409, 'REQUESTS_CHANGED']);
+    expect((await f.requests()).byId.get(f.ids.b).url).toBe('http://old.example/b');
+  });
+
+  it('a tab that was open before the replace cannot silently save over it, also in the same session', async () => {
+    const f = await fixture();
+    await write('PUT', `/requests/${f.ids.a}`, admin, { testScript: '// mine' }, session);
+    const version = (await f.requests()).byId.get(f.ids.a).version;
+    const p = await write('POST', `/collections/${f.col}/find-replace/preview`, admin, { target: 'url', op: text('old', 'new') }, session);
+    expect((await write('POST', `/collections/${f.col}/find-replace/apply`, admin, { previewId: p.data.previewId }, session)).status).toBe(200);
+    const stale = await write('PUT', `/requests/${f.ids.a}`, admin, { url: 'http://old.example/a', baseVersion: version }, session);
+    expect([stale.status, stale.data.code]).toEqual([409, 'STALE']);
+    expect((await f.requests()).byId.get(f.ids.a).url).toBe('http://new.example/a');
+  });
+
+  it('is 409 when a request or its folder left the chosen folder after the search', async () => {
+    for (const move of ['request', 'folder']) {
+      const f = await fixture();
+      const p = await f.preview({ folderId: f.v2, target: 'url', op: text('old', 'new') });
+      if (move === 'request') await write('PUT', `/requests/${f.ids.a}`, admin, { folderId: f.sibling });
+      else expect((await write('PUT', `/folders/${f.deep}`, admin, { parentFolderId: f.sibling })).status).toBe(200);
+      const r = await f.apply({ previewId: p.data.previewId });
+      expect([move, r.status, r.data.code]).toEqual([move, 409, 'REQUESTS_CHANGED']);
+      for (const x of (await f.requests()).byId.values()) expect(x.url).toContain('old.example');
+    }
+  });
+
+  it('refuses to apply a cut preview as a whole', async () => {
+    const f = await fixture();
+    await write('PUT', `/requests/${f.ids.a}`, admin, { testScript: 'z'.repeat(20_001) });
+    const p = await f.preview({ target: 'testScript', op: text('z', 'y') });
+    expect(p.data.truncated).toBe(true);
+    const r = await f.apply({ previewId: p.data.previewId });
+    expect([r.status, r.data.code]).toEqual([413, 'TOO_LARGE']);
+  });
+
+  it('Set auth reports what Inherit will use and keeps new secrets out of the preview', async () => {
+    const f = await fixture();
+    let p = await f.preview({ target: 'auth', op: { kind: 'setAuth', auth: { type: 'inherit' }, onlyIfType: ['hasCredentials'] } });
+    expect(p.data.items.find((i: any) => i.id === f.ids.b).inheritsFrom).toEqual({ type: 'basic', name: 'v2', kind: 'folder' });
+    p = await f.preview({ target: 'auth', op: { kind: 'setAuth', auth: { type: 'bearer', bearer: { token: 'Brand-New-Secret' } } } });
+    expect(p.data.totals.requests).toBe(3);
+    expect(JSON.stringify(p.data)).not.toMatch(/Brand-New-Secret|TopSecret/);
+  });
+
+  it('refuses a foreign folder, a wrong operation, oversized input, a bad regex and a catastrophic one', async () => {
+    const f = await fixture();
+    const other = await fixture();
+    const code = async (body: object) => { const r = await f.preview(body); return [r.status, r.data.code]; };
+    expect(await code({ folderId: other.v2, target: 'url', op: text('a', 'b') })).toEqual([400, 'BAD_FOLDER']);
+    expect(await code({ target: 'url', op: { kind: 'reset' } })).toEqual([400, 'BAD_OPERATION']);
+    expect((await f.preview({ target: 'url', op: text('x'.repeat(1001), '') })).status).toBe(400);
+    expect(await code({ target: 'url', op: text('(', '', true) })).toEqual([400, 'INVALID_REGEX']);
+    await write('PUT', `/requests/${f.ids.a}`, admin, { testScript: `${'a'.repeat(60)}!` });
+    expect(await code({ target: 'testScript', op: text('(a+)+$', '', true) })).toEqual([400, 'PATTERN_TIMEOUT']);
+  });
 });

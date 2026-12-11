@@ -6,6 +6,12 @@ interface ConfirmModalProps {
   title: string;
   message: React.ReactNode;
   confirmLabel?: string;
+  cancelLabel?: string;
+  testId?: string;
+  /** 'primary' for a confirm that destroys nothing. */
+  tone?: 'danger' | 'primary';
+  /** false: Enter only presses the focused button (Cancel), for actions that cannot be undone. */
+  enterConfirms?: boolean;
   children?: React.ReactNode;
   /** A third choice between Cancel and the confirm button (e.g. a conflict's "Load server version"). */
   extraAction?: { label: string; onClick: () => void };
@@ -19,6 +25,10 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   title,
   message,
   confirmLabel = 'Delete',
+  cancelLabel = 'Cancel',
+  testId,
+  tone = 'danger',
+  enterConfirms = true,
   children,
   extraAction,
   saveAction,
@@ -48,7 +58,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
     (saveBtnRef.current ?? cancelBtnRef.current)?.focus();
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); onCancel(); } // lets an outer useEscape dialog stay open
-      else if (e.key === 'Enter') {
+      else if (e.key === 'Enter' && enterConfirms) {
         e.preventDefault();
         e.stopPropagation();
         enterRef.current();
@@ -56,7 +66,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [onCancel]);
+  }, [onCancel, enterConfirms]);
 
   return (
     <ModalOverlay
@@ -67,6 +77,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
     >
       <div
         role="alertdialog"
+        data-testid={testId}
         aria-modal="true"
         aria-labelledby="confirm-modal-title"
         aria-describedby="confirm-modal-description"
@@ -97,7 +108,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             onClick={onCancel}
             className="px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border transition-colors max-md:min-h-11"
           >
-            Cancel
+            {cancelLabel}
           </button>
           {extraAction && (
             <button
@@ -121,7 +132,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             <button
               data-testid="confirm-btn"
               onClick={confirmOnce}
-              className="px-4 py-2 text-sm rounded-lg bg-danger hover:opacity-90 text-white font-medium transition-colors max-md:min-h-11"
+              className={`px-4 py-2 text-sm rounded-lg ${tone === 'danger' ? 'bg-danger hover:opacity-90' : 'bg-primary-strong hover:bg-primary-strong-hover'} text-white font-medium transition-colors max-md:min-h-11`}
             >
               {confirmLabel}
             </button>

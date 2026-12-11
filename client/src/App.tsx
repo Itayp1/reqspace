@@ -17,6 +17,7 @@ import { rememberReturnTo } from './utils/returnTo';
 import { ToastContainer } from './components/common/ToastContainer';
 import { ExtensionDownloadModal } from './components/common/ExtensionDownloadModal';
 import { WsdlRefreshHost } from './components/collection/WsdlRefreshDialog';
+import { FindReplaceHost } from './components/collection/FindReplaceDialog';
 import { installUnauthorizedSessionListener } from './utils/unauthorizedSession';
 import { hasSessionFlag } from './utils/sessionFlag';
 
@@ -228,6 +229,7 @@ function App() {
       <WsdlRefreshHost />
       <ContextMenuProvider>
         <BrowserRouter>
+          <FindReplaceHost />
           <Routes>
             <Route path="/login" element={<GuestGuard><LoginPage /></GuestGuard>} />
             <Route path="/register" element={<GuestGuard><RegisterPage /></GuestGuard>} />

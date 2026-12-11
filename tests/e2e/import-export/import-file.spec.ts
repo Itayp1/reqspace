@@ -2375,3 +2375,33 @@ ${body}
     });
   });
 }
+
+test('bulk edit "Reset all" headers keeps the SOAP headers of WSDL requests', async ({ page }) => {
+  await registerUser(page, 'soapreset');
+  const wss = await (await page.request.get('/api/workspaces')).json();
+  const wsId = (wss.find((w: any) => w.isPersonal) ?? wss[0])._id;
+  const wsdl = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:r" targetNamespace="urn:r" name="ResetSvc">
+    <wsdl:types><xs:schema targetNamespace="urn:r"><xs:element name="Ping" type="xs:string"/></xs:schema></wsdl:types>
+    <wsdl:message name="In"><wsdl:part name="p" element="q:Ping"/></wsdl:message>
+    <wsdl:portType name="PT"><wsdl:operation name="Ping"><wsdl:input message="q:In"/></wsdl:operation></wsdl:portType>
+    <wsdl:binding name="B" type="q:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/><wsdl:operation name="Ping"><soap:operation soapAction="urn:Ping"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation></wsdl:binding>
+    <wsdl:service name="S"><wsdl:port name="P" binding="q:B"><soap:address location="http://r.test/s"/></wsdl:port></wsdl:service></wsdl:definitions>`;
+  const imp = await page.request.post('/api/import/wsdl', { data: { workspaceId: wsId, main: 'f0', files: [{ id: 'f0', name: 'r.wsdl', content: wsdl }] } });
+  expect(imp.ok(), await imp.text()).toBeTruthy();
+  const { collectionId } = await imp.json();
+  const [request] = await (await page.request.get(`/api/collections/${collectionId}/requests`)).json();
+  const soapKeys = request.headers.map((h: any) => h.key);
+  expect(soapKeys.length).toBeGreaterThan(0);
+  await page.request.put(`/api/requests/${request._id}`, { data: { headers: [...request.headers, { key: 'X-Extra', value: '1', enabled: true }] } });
+
+  await page.reload();
+  await page.getByTestId('node-ResetSvc').click({ button: 'right' });
+  await page.getByTestId('context-menu-bulk-edit').click();
+  const dialog = page.getByTestId('find-replace-dialog');
+  await dialog.getByTestId('bulk-pick-headers').click();
+  await dialog.getByRole('button', { name: 'Reset all' }).click();
+  await expect(dialog.getByLabel('Also remove SOAP headers (Content-Type, SOAPAction)')).not.toBeChecked();
+  await dialog.getByTestId('fr-apply').click();
+  await page.getByTestId('fr-confirm').getByTestId('confirm-btn').click();
+  await expect.poll(async () => (await (await page.request.get(`/api/requests/${request._id}`)).json()).headers.map((h: any) => h.key)).toEqual(soapKeys);
+});

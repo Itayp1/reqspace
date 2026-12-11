@@ -221,3 +221,18 @@ test.describe('Global search path and method', () => {
     await expect(dialog.getByRole('option', { name: /request: DeepReq/ })).toBeVisible();
   });
 });
+
+test('Ctrl+K offers "Find and replace in <collection>…" and opens the dialog', async ({ page }) => {
+  await registerUser(page, 'gsfr');
+  const wss = await (await page.request.get('/api/workspaces')).json();
+  const wsId = (wss.find((w: any) => w.isPersonal) ?? wss[0])._id;
+  await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'ReplaceCol' } });
+  await page.reload();
+  await expect(page.getByTestId('node-ReplaceCol')).toBeVisible();
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Global search' });
+  await search.getByRole('combobox').fill('ReplaceCol');
+  await search.getByRole('option', { name: 'action: Find and replace in ReplaceCol…' }).click();
+  await expect(search).toBeHidden();
+  await expect(page.getByTestId('find-replace-dialog')).toContainText('Find and replace in ReplaceCol');
+});

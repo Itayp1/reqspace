@@ -1,0 +1,1199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reqSpace</title>
+<style>
+/* Tokens copied from client/src/index.css (light) */
+:root{
+  --color-primary:#ff6c37;--color-primary-strong:#c2410c;--color-primary-strong-hover:#9a3412;
+  --color-background:#ffffff;--color-surface:#f9f9f9;--color-border:#e6e6e6;--color-hover:#f0f0f0;
+  --color-text:#212121;--color-text-muted:#636363;
+  --color-get:#0a7d37;--color-post:#946200;--color-put:#0b69c7;--color-patch:#212121;--color-delete:#c8190f;
+  --color-success:#15803d;--color-success-subtle:#dcfce7;--color-warning:#b45309;--color-warning-subtle:#fef3c7;
+  --color-danger:#c8190f;--color-danger-subtle:#fee2e2;--color-danger-strong:#991b1b;--color-danger-strong-hover:#7f1d1d;
+  --color-info:#1d4ed8;--color-info-subtle:#dbeafe;
+  --color-surface-raised:#ffffff;--color-overlay:rgb(0 0 0 / .4);
+  --shadow-raised:0 8px 24px rgb(0 0 0 / .12),0 2px 6px rgb(0 0 0 / .08);
+  --font-sans:"Inter Variable",Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --font-mono:"JetBrains Mono Variable",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%}
+body{font-family:var(--font-sans);font-size:14px;color:var(--color-text);background:var(--color-background);-webkit-font-smoothing:antialiased;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;padding:0}
+:focus{outline:none}:focus-visible{outline:2px solid var(--color-primary);outline-offset:1px}
+.mono{font-family:var(--font-mono)}.muted{color:var(--color-text-muted)}
+svg.i{width:16px;height:16px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+svg.i12{width:12px;height:12px}svg.i13{width:13px;height:13px}svg.i14{width:14px;height:14px}svg.i20{width:20px;height:20px}
+
+/* atoms */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:6px;font-weight:500;white-space:nowrap;height:32px;padding:0 12px;font-size:13px}
+.btn-primary{background:var(--color-primary-strong);color:#fff}.btn-primary:hover{background:var(--color-primary-strong-hover)}
+.btn-danger{background:var(--color-danger-strong);color:#fff}.btn-danger:hover{background:var(--color-danger-strong-hover)}
+.btn-secondary{background:var(--color-background);border:1px solid var(--color-border)}.btn-secondary:hover{background:var(--color-hover)}
+.btn-ghost{color:var(--color-text-muted)}.btn-ghost:hover{background:var(--color-hover);color:var(--color-text)}
+.btn-sm{height:26px;padding:0 8px;font-size:12px}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.ibtn{width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;color:var(--color-text-muted)}.ibtn:hover{background:var(--color-hover);color:var(--color-text)}
+.badge{display:inline-flex;align-items:center;gap:4px;border-radius:6px;padding:0 6px;height:18px;font-size:11px;font-weight:500;white-space:nowrap}
+.b-neutral{background:var(--color-hover);color:var(--color-text-muted)}.b-warning{background:var(--color-warning-subtle);color:var(--color-warning)}
+.b-danger{background:var(--color-danger-subtle);color:var(--color-danger)}.b-info{background:var(--color-info-subtle);color:var(--color-info)}
+.inp{height:32px;padding:0 10px;border:1px solid var(--color-border);border-radius:6px;background:var(--color-background);color:var(--color-text);font-size:13px;width:100%;min-width:0}
+.inp:focus{border-color:var(--color-primary)}
+.inp.err{border-color:var(--color-danger)}
+textarea.inp{height:84px;padding:8px 10px;resize:vertical;font-family:var(--font-mono);font-size:12px;line-height:18px}
+select.inp{padding:0 6px}
+input[type=checkbox],input[type=radio]{width:15px;height:15px;accent-color:var(--color-primary-strong);margin:0;flex-shrink:0}
+.m-GET{color:var(--color-get)}.m-POST{color:var(--color-post)}.m-PUT{color:var(--color-put)}.m-PATCH{color:var(--color-patch)}.m-DELETE{color:var(--color-delete)}.m-WS{color:var(--color-text-muted)}
+
+/* app shell */
+.top{height:48px;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--color-border);background:var(--color-surface)}
+.logo{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px}
+.logo i{width:22px;height:22px;border-radius:6px;background:var(--color-primary);display:inline-block}
+.gsearch{margin-left:16px;display:flex;align-items:center;gap:8px;height:30px;width:300px;padding:0 10px;border:1px solid var(--color-border);border-radius:6px;background:var(--color-background);color:var(--color-text-muted);font-size:13px}
+.gsearch{cursor:pointer}.gsearch:hover{border-color:var(--color-text-muted)}
+.gs{position:fixed;inset:0;background:var(--color-overlay);z-index:45;display:flex;justify-content:center;align-items:flex-start;padding-top:80px}
+.gsbox{width:600px;max-width:94vw;background:var(--color-surface-raised);border:1px solid var(--color-border);border-radius:12px;box-shadow:var(--shadow-raised);overflow:hidden}
+.gsbox .inp{border:0;border-bottom:1px solid var(--color-border);border-radius:0;height:46px;font-size:14px;padding:0 16px}
+.gslist{max-height:420px;overflow:auto;padding:6px}
+.gsh{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--color-text-muted);padding:8px 10px 4px}
+.gsi{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 10px;border-radius:6px;font-size:13px}
+.gsi .sub{margin-left:auto;font-size:12px;color:var(--color-text-muted)}
+.gsi[aria-selected=true],.gsi:hover{background:rgb(255 108 55 / .12)}
+.gsearch kbd{margin-left:auto;font-size:11px;border:1px solid var(--color-border);border-radius:4px;padding:0 4px}
+.top .right{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:13px}
+.envsel{display:flex;align-items:center;gap:6px;height:30px;border:1px solid var(--color-border);border-radius:4px;padding:0 8px;background:var(--color-surface)}
+.envsel select{border:0;background:transparent;font-size:13px}
+.avatar{width:28px;height:28px;border-radius:9999px;background:#6366f1;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.app{display:grid;grid-template-columns:280px 1fr;height:calc(100vh - 48px)}
+.side{border-right:1px solid var(--color-border);background:var(--color-surface);display:flex;flex-direction:column;min-height:0}
+.ws{display:flex;align-items:center;gap:6px;padding:10px 12px 6px;font-weight:600;font-size:13px}
+.stabs{display:flex;border-bottom:1px solid var(--color-border);padding:0 8px}
+.stabs span{flex:1;text-align:center;font-size:12px;font-weight:500;color:var(--color-text-muted);padding:8px 4px;border-bottom:2px solid transparent}
+.stabs span.on{color:var(--color-text);border-color:var(--color-primary)}
+.sfilter{display:flex;gap:6px;padding:8px;align-items:center}
+.sfilter .inp{height:28px;font-size:12.5px}
+.tree{flex:1;overflow:auto;padding:0 6px 12px}
+.node{display:flex;align-items:center;gap:4px;height:28px;padding:0 4px 0 6px;font-size:13px;border-radius:4px;cursor:pointer;user-select:none}
+.node:hover{background:var(--color-hover)}.node.active{background:rgb(255 108 55 / .12)}
+.node .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.node .acts{display:flex;align-items:center;opacity:.6}
+.node:hover .acts,.node:focus-within .acts{opacity:1}
+.node .hov{display:none}.node:hover .hov{display:inline-flex}
+.node .ibtn{width:22px;height:22px}
+.node.col .nm{font-weight:500}
+.meth{font-family:var(--font-mono);font-size:10px;font-weight:700;width:42px;flex-shrink:0;text-align:left}
+.kids{margin-left:10px;padding-left:6px;border-left:1px solid var(--color-border)}
+.empty-f{font-size:12px;color:var(--color-text-muted);padding:4px 8px 4px 24px}
+
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tabbar{display:flex;align-items:flex-end;gap:2px;height:38px;border-bottom:1px solid var(--color-border);padding:0 8px;background:var(--color-surface);overflow-x:auto}
+.rtab{display:flex;align-items:center;gap:6px;height:30px;padding:0 6px 0 10px;border-radius:6px 6px 0 0;border:1px solid transparent;border-bottom:0;font-size:12.5px;white-space:nowrap;cursor:pointer;color:var(--color-text-muted);max-width:220px}
+.rtab:hover{background:var(--color-hover)}
+.rtab[aria-selected=true]{background:var(--color-background);border-color:var(--color-border);color:var(--color-text);box-shadow:inset 0 2px 0 var(--color-primary)}
+.rtab .tn{overflow:hidden;text-overflow:ellipsis}
+.rtab .dot{width:7px;height:7px;border-radius:9999px;background:var(--color-primary)}
+.rtab .ibtn{width:20px;height:20px}
+.page{flex:1;overflow:auto;padding:14px 18px;display:flex;flex-direction:column;gap:12px}
+.crumb{font-size:12px;color:var(--color-text-muted);display:flex;gap:4px;align-items:center}
+.crumb b{color:var(--color-text);font-weight:600;font-size:14px}
+.urlrow{display:flex;gap:8px}
+.urlbox{flex:1;display:flex;min-width:0}
+.method{height:34px;border:1px solid var(--color-border);border-right:0;border-radius:6px 0 0 6px;padding:0 12px;display:flex;align-items:center;font-weight:700;font-size:13px;background:var(--color-surface)}
+.urlbox input{flex:1;height:34px;border:1px solid var(--color-border);border-radius:0 6px 6px 0;padding:0 10px;font-family:var(--font-mono);font-size:12.5px;min-width:0;background:var(--color-background)}
+.urlbox input:focus{border-color:var(--color-primary)}
+.subtabs{display:flex;gap:2px;border-bottom:1px solid var(--color-border);flex-wrap:wrap}
+.subtabs button{height:34px;padding:0 12px;display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:500;color:var(--color-text-muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.subtabs button:hover{color:var(--color-text)}
+.subtabs button[aria-selected=true]{color:var(--color-text);border-color:var(--color-primary)}
+.subtabs .sublink{margin-left:auto;align-self:center;font-weight:500;border-bottom:0;height:26px}
+.subtabs .cnt{font-size:11px;color:var(--color-primary-strong)}
+.kv{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed}
+.kv th{font-size:11px;font-weight:600;color:var(--color-text-muted);text-align:left;padding:6px 8px;border:1px solid var(--color-border);background:var(--color-surface)}
+.kv td{padding:6px 8px;border:1px solid var(--color-border);font-family:var(--font-mono);overflow-wrap:anywhere}
+.kv td.c{width:34px;text-align:center}
+.kv th.c{width:34px}
+.kv tr.off td{color:var(--color-text-muted)}
+.kv tr.off td.k,.kv tr.off td.v{text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--color-text-muted) 50%,transparent)}
+.sectl{font-size:12px;font-weight:600;color:var(--color-text-muted);margin:4px 0}
+.code{border:1px solid var(--color-border);border-radius:6px;font-family:var(--font-mono);font-size:12px;line-height:19px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--color-background);min-height:60px}
+.code.empty{color:var(--color-text-muted);font-style:italic}
+.authgrid{display:grid;grid-template-columns:140px minmax(0,420px);gap:10px 12px;align-items:center;font-size:13px}
+.authgrid label{color:var(--color-text-muted);font-weight:500}
+.authgrid .val{height:32px;border:1px solid var(--color-border);border-radius:6px;padding:0 10px;display:flex;align-items:center;font-family:var(--font-mono);font-size:12.5px;overflow:hidden;white-space:nowrap}
+.infobox{padding:14px;background:var(--color-surface);border-radius:8px;font-size:13px;color:var(--color-text-muted)}
+.radiosrow{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;align-items:center}
+.radiosrow label{display:inline-flex;align-items:center;gap:6px;color:var(--color-text-muted)}
+.radiosrow label.on{color:var(--color-text);font-weight:500}
+.banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:8px 12px;border:1px solid color-mix(in srgb,var(--color-info) 35%,transparent);background:var(--color-info-subtle);border-radius:6px;font-size:13px}
+.banner .txt{flex:1 1 260px}
+.welcome{margin:auto;text-align:center;color:var(--color-text-muted);font-size:13px}
+
+/* context menu */
+.cmenu{position:fixed;z-index:9999;width:200px;padding:4px 0;background:var(--color-background);border:1px solid var(--color-border);border-radius:6px;box-shadow:0 20px 25px -5px rgb(0 0 0 / .1),0 8px 10px -6px rgb(0 0 0 / .1)}
+.cmenu button{width:100%;display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:14px;text-align:left;white-space:nowrap}
+.cmenu button:hover,.cmenu button:focus-visible{background:rgb(255 108 55 / .15);color:var(--color-primary-strong);outline:none}
+.cmenu .danger{color:var(--color-danger)}
+.cmenu hr{border:0;border-top:1px solid var(--color-border);margin:4px 0}
+
+/* toasts */
+.toasts{position:fixed;left:16px;bottom:16px;z-index:10001;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.toast{display:flex;align-items:center;gap:12px;min-width:280px;max-width:448px;padding:12px;border-radius:8px;background:var(--color-surface);border:1px solid var(--color-border);border-left:4px solid #16a34a;box-shadow:0 10px 15px -3px rgb(0 0 0 / .15);font-size:14px}
+
+/* dialog */
+.overlay{position:fixed;inset:0;background:var(--color-overlay);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
+.overlay.confirm{z-index:60}
+.dialog{background:var(--color-surface-raised);border:1px solid var(--color-border);border-radius:12px;box-shadow:var(--shadow-raised);width:100%;max-width:940px;height:min(740px,94vh);display:flex;flex-direction:column;overflow:hidden}
+.dhead{display:flex;align-items:flex-start;gap:12px;padding:14px 14px 10px 20px}
+.dhead h2{margin:0;font-size:16px;font-weight:600}
+.dhead h2 .sc{font-weight:400;color:var(--color-text-muted)}
+.dhead h2 .sc b{color:var(--color-text);font-weight:600}
+.dhead .ibtn{margin-left:auto}
+.frtop{padding:0 20px 12px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--color-border)}
+.targets{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.targets .lab{font-size:12px;color:var(--color-text-muted);font-weight:500;margin-right:2px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:9999px;border:1px solid var(--color-border);font-size:12.5px;background:var(--color-background)}
+.chip:hover{background:var(--color-hover)}
+.chip[aria-checked=true]{border-color:var(--color-primary);background:rgb(255 108 55 / .1);color:var(--color-primary-strong);font-weight:500}
+.chip .n{font-size:11px;font-variant-numeric:tabular-nums;color:var(--color-text-muted);font-weight:500}
+.chip[aria-checked=true] .n{color:var(--color-primary-strong)}
+.seg{display:inline-flex;border:1px solid var(--color-border);border-radius:6px;overflow:hidden;background:var(--color-background)}
+.seg button{height:30px;padding:0 12px;font-size:12.5px;color:var(--color-text-muted);border-left:1px solid var(--color-border);white-space:nowrap;font-weight:500}
+.seg button:first-child{border-left:0}
+.seg button[aria-checked=true]{background:var(--color-primary-strong);color:#fff}
+.seg button:not([aria-checked=true]):hover{background:var(--color-hover);color:var(--color-text)}
+.seg.sm button{height:26px;padding:0 10px;font-size:12px}
+.frow{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+.fld{display:flex;flex-direction:column;gap:4px;font-size:12px;flex:1 1 200px;min-width:0}
+.fld > span{font-weight:500;color:var(--color-text-muted)}
+.fld.narrow{flex:0 0 auto}
+.findwrap{position:relative;display:flex;align-items:center}
+.findwrap .inp{padding-right:92px}
+.toggles{position:absolute;right:4px;display:flex;gap:2px}
+.tg{width:26px;height:24px;border-radius:4px;font-family:var(--font-mono);font-size:12px;color:var(--color-text-muted);border:1px solid transparent}
+.tg:hover{background:var(--color-hover);color:var(--color-text)}
+.tg[aria-pressed=true]{background:rgb(255 108 55 / .14);border-color:var(--color-primary);color:var(--color-primary-strong)}
+.ferr{font-size:12px;color:var(--color-danger)}
+.status{font-size:12.5px;color:var(--color-text-muted);min-height:18px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.status b{color:var(--color-text);font-weight:600}
+.note{font-size:12px;color:var(--color-text-muted);display:flex;gap:6px;align-items:flex-start}
+.chk{display:inline-flex;gap:8px;align-items:center;font-size:13px;cursor:pointer}
+.dbody{flex:1;overflow:auto;min-height:0;background:var(--color-background)}
+.warns{display:flex;flex-direction:column;gap:6px;padding:10px 16px 0}
+.warn{display:flex;gap:8px;align-items:flex-start;padding:7px 10px;border-radius:6px;font-size:12.5px;background:var(--color-warning-subtle);color:var(--color-text);border:1px solid color-mix(in srgb,var(--color-warning) 35%,transparent)}
+.warn svg{color:var(--color-warning);margin-top:1px}
+.warn.info{background:var(--color-info-subtle);border-color:color-mix(in srgb,var(--color-info) 30%,transparent)}.warn.info svg{color:var(--color-info)}
+.grp{border-bottom:1px solid var(--color-border)}
+.ghead{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 16px;background:var(--color-surface);font-size:12.5px;position:sticky;top:0;z-index:1}
+.ghead .gname{font-weight:600;font-size:13px;color:var(--color-text);text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
+.ghead button.gname:hover{text-decoration:underline}
+.ghead .path{color:var(--color-text-muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+.ghead .meth{width:auto}
+.ghead .right{margin-left:auto;display:flex;align-items:center;gap:4px;flex-shrink:0}
+.mrow{display:grid;grid-template-columns:200px minmax(0,1fr) auto;gap:10px;align-items:center;padding:5px 10px 5px 16px;font-size:12.5px;border-top:1px solid color-mix(in srgb,var(--color-border) 60%,transparent)}
+.mrow:hover{background:var(--color-hover)}
+.mrow .fl{color:var(--color-text-muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;gap:6px;align-items:center}
+.mrow .ctx{font-family:var(--font-mono);font-size:12px;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.mrow .acts{display:flex;gap:2px;opacity:.55}
+.mrow:hover .acts,.mrow:focus-within .acts{opacity:1}
+del{color:var(--color-danger);background:var(--color-danger-subtle);text-decoration:line-through}
+ins{color:var(--color-success);background:var(--color-success-subtle);text-decoration:none}
+.secret{display:inline-flex;align-items:center;gap:4px}
+.chg{padding:4px 16px 8px 16px;display:flex;flex-direction:column;gap:3px;font-size:12.5px}
+.chg .ln{display:grid;grid-template-columns:200px minmax(0,1fr);gap:10px;align-items:baseline}
+.chg .k{color:var(--color-text-muted);font-size:12px}
+.chg .vv{font-family:var(--font-mono);font-size:12px;overflow-wrap:anywhere}
+.chg .vv del,.chg .vv ins{padding:0 2px;border-radius:2px}
+.arrow{color:var(--color-text-muted);margin:0 6px;font-family:var(--font-sans)}
+.collapse{display:flex;align-items:center;gap:6px;width:100%;padding:9px 16px;font-size:12.5px;color:var(--color-text-muted);border-bottom:1px solid var(--color-border);text-align:left}
+.collapse:hover{background:var(--color-hover)}
+.unch{display:flex;gap:8px;align-items:center;padding:5px 16px 5px 36px;font-size:12.5px}
+.unch .why{color:var(--color-text-muted);margin-left:auto;font-size:12px}
+.emptyst{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;height:100%;min-height:200px;color:var(--color-text-muted);font-size:13px;text-align:center;padding:20px}
+.emptyst h3{margin:0;color:var(--color-text);font-size:14px;font-weight:600}
+.dfoot{display:flex;align-items:center;gap:8px;padding:12px 20px;border-top:1px solid var(--color-border)}
+.dfoot .sp{flex:1}
+.more{display:block;margin:10px auto;}
+
+/* mode tabs + picker */
+.mtabs{display:flex;gap:2px;padding:0 20px;border-bottom:1px solid var(--color-border);margin-bottom:12px}
+.mtabs button{height:36px;padding:0 14px;display:inline-flex;align-items:center;gap:8px;font-size:13.5px;font-weight:500;color:var(--color-text-muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.mtabs button:hover{color:var(--color-text)}
+.mtabs button[aria-selected=true]{color:var(--color-text);border-color:var(--color-primary)}
+.picker{padding:18px 20px}
+.picker h3{margin:0 0 12px;font-size:14px;font-weight:600}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.card{display:flex;flex-direction:column;gap:4px;text-align:left;padding:14px;border:1px solid var(--color-border);border-radius:8px;background:var(--color-background)}
+.card:hover,.card:focus-visible{border-color:var(--color-primary);background:rgb(255 108 55 / .06)}
+.card b{font-size:14px}.card span{font-size:12.5px;color:var(--color-text-muted)}
+/* confirm */
+.cdlg{background:var(--color-background);border:1px solid var(--color-border);border-radius:8px;box-shadow:0 25px 50px -12px rgb(0 0 0 / .25);width:100%;max-width:560px;padding:24px}
+.cdlg .h{display:flex;gap:12px;align-items:center;margin-bottom:14px}
+.cdlg .h .ic{background:var(--color-danger-subtle);color:var(--color-danger);padding:8px;border-radius:8px;display:inline-flex}
+.cdlg .h.info .ic{background:var(--color-warning-subtle);color:var(--color-warning)}
+.cdlg h2{margin:0;font-size:16px;font-weight:600}
+.cdlg .sum{font-size:14px;margin:0 0 6px}
+.cdlg .brk{font-size:12.5px;color:var(--color-text-muted);margin:0 0 10px}
+.cdlg ul{margin:0 0 10px;padding-left:18px;font-size:13px;display:flex;flex-direction:column;gap:3px}
+.cdlg ul.destr li{color:var(--color-danger);font-weight:600}
+.cdlg ul.wl li{color:var(--color-warning)}
+.cdlg .undo{font-size:13px;font-weight:600;margin:10px 0 0}
+.cdlg .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="logo"><i></i>reqSpace</div>
+  <div class="gsearch" id="gsearch" role="button" tabindex="0" aria-label="Search (Ctrl+K)"><svg class="i i14" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>Search<kbd>Ctrl K</kbd></div>
+  <div class="right">
+    <span class="muted">Cookies</span>
+    <div class="envsel"><span class="muted" style="font-size:12px">Env:</span><select aria-label="Environment"><option>Staging</option></select></div>
+    <span class="avatar" title="Dana Levi">DL</span>
+  </div>
+</header>
+<div class="app">
+  <aside class="side">
+    <div class="ws">Acme Team <svg class="i i14 muted" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></div>
+    <div class="stabs"><span class="on">Collections</span><span>Envs</span><span>History</span></div>
+    <div class="sfilter"><input class="inp" id="treeFilter" placeholder="Filter collections" aria-label="Filter collections"><button class="ibtn" title="New collection" aria-label="New collection"><svg class="i i14" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button></div>
+    <div class="tree" id="tree" role="tree" aria-label="Collections"></div>
+  </aside>
+  <main class="main">
+    <div class="tabbar" id="tabbar" role="tablist" aria-label="Open requests"></div>
+    <div class="page" id="page"></div>
+  </main>
+</div>
+<div id="gsRoot"></div>
+<div id="dlgRoot"></div>
+<div id="confirmRoot"></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+'use strict';
+/* ---------- icons ---------- */
+const IC={
+  cr:'<path d="m9 18 6-6-6-6"/>',cd:'<path d="m6 9 6 6 6-6"/>',
+  folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  more:'<circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>',
+  x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',plus:'<path d="M5 12h14"/><path d="M12 5v14"/>',
+  fork:'<circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/>',
+  warn:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  info:'<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  lock:'<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
+  check:'<path d="M20 6 9 17l-5-5"/>',edit:'<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  file:'<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>'
+};
+const ic=(n,c='i14')=>`<svg class="i ${c}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clone=o=>JSON.parse(JSON.stringify(o));
+const $=s=>document.querySelector(s);
+const plural=(n,w,p)=>`${n} ${n===1?w:(p||w+'s')}`;
+
+/* ---------- data ---------- */
+const kv=(key,value,enabled=true,extra={})=>({key,value,enabled,description:'',...extra});
+function initialState(){
+  const soapXml=`<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ord="http://example.com/orders">
+  <soapenv:Header/>
+  <soapenv:Body>
+    <ord:GetOrderStatus>
+      <ord:OrderId>1001</ord:OrderId>
+      <ord:Tenant>acme</ord:Tenant>
+    </ord:GetOrderStatus>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+  return {
+    env:{name:'Staging',vars:{baseUrl:'https://api.staging.example.com',token:'eyJhbGciOi…',apiKey:'k_9d2f…',user:'qa-bot',pass:'••••',tenant:'acme',orderId:'1001'}},
+    globals:{},
+    collections:[
+      {id:'c1',name:'Orders API',role:'editor',fork:false,auth:{type:'bearer',bearer:{token:'{{token}}',prefix:'Bearer'}},
+        preRequestScript:"pm.environment.set('ts', Date.now());",testScript:'',variables:{version:'v2'}},
+      {id:'c2',name:'Payments',role:'editor',fork:true,auth:{type:'oauth2',oauth2:{clientId:'payments-web',clientSecret:'pm_cs_8Kq2xLw',accessTokenUrl:'https://auth.example.com/oauth/token',scope:'payments'}},
+        preRequestScript:'',testScript:'',variables:{}},
+      {id:'c3',name:'Partner API',role:'viewer',fork:false,auth:{type:'apikey',apikey:{key:'X-Partner-Key',value:'{{partnerKey}}',in:'header'}},
+        preRequestScript:'',testScript:'',variables:{partnerKey:'pk_…'}}
+    ],
+    folders:[
+      {id:'f1',collectionId:'c1',parentFolderId:null,name:'v1',auth:{type:'inherit'},preRequestScript:'',testScript:''},
+      {id:'f2',collectionId:'c1',parentFolderId:null,name:'v2',auth:{type:'basic',basic:{username:'svc-orders',password:'S3cr3t!2026'}},
+        preRequestScript:"pm.request.headers.add({ key: 'X-Api-Version', value: '2' });",
+        testScript:"pm.test('Status is 2xx', () => pm.response.to.be.success);"},
+      {id:'f3',collectionId:'c1',parentFolderId:'f2',name:'admin',auth:{type:'apikey',apikey:{key:'X-Admin-Key',value:'adm_7f3c9e21',in:'header'}},preRequestScript:'',testScript:''},
+      {id:'f4',collectionId:'c1',parentFolderId:null,name:'Legacy SOAP',auth:{type:'inherit'},preRequestScript:'',testScript:''},
+      {id:'f5',collectionId:'c1',parentFolderId:null,name:'Drafts',auth:{type:'inherit'},preRequestScript:'',testScript:''},
+      {id:'f6',collectionId:'c2',parentFolderId:null,name:'Refunds',auth:{type:'inherit'},preRequestScript:'',testScript:"pm.test('Refund ok', () => pm.response.to.have.status(200));"}
+    ],
+    requests:[
+      {id:'r1',collectionId:'c1',folderId:'f1',name:'List orders',method:'GET',url:'{{baseUrl}}/v1/orders?status=open&limit=20',
+        params:[kv('status','open'),kv('limit','20'),kv('debug','true',false)],headers:[kv('Accept','application/json'),kv('X-Tenant','{{tenant}}'),kv('X-Debug','true',false)],
+        auth:{type:'inherit'},body:{mode:'none'},preRequestScript:'',testScript:"pm.test('Status code is 200', () => {\n  pm.response.to.have.status(200);\n});",settings:{}},
+      {id:'r2',collectionId:'c1',folderId:'f1',name:'Get order',method:'GET',url:'{{baseUrl}}/v1/orders/:orderId',
+        params:[],headers:[kv('Accept','application/json')],auth:{type:'inherit'},body:{mode:'none'},preRequestScript:'',testScript:'',settings:{pathVariables:{orderId:'{{orderId}}'}}},
+      {id:'r3',collectionId:'c1',folderId:'f1',name:'Get customer',method:'GET',url:'https://api.old.example.com/v1/customers/42?expand=orders',
+        params:[kv('expand','orders')],headers:[kv('Accept','application/json'),kv('X-Tenant','acme')],
+        auth:{type:'apikey',apikey:{key:'api_key',value:'{{apiKey}}',in:'query'}},body:{mode:'none'},preRequestScript:'',testScript:'',settings:{}},
+      {id:'r4',collectionId:'c1',folderId:'f1',name:'Create order',method:'POST',url:'{{baseUrl}}/v1/orders',
+        params:[],headers:[kv('Content-Type','application/json'),kv('X-Tenant','{{tenant}}'),kv('X-Trace-Id','abc123',false)],
+        auth:{type:'bearer',bearer:{token:'{{token}}',prefix:'Bearer'}},
+        body:{mode:'raw',rawLanguage:'json',raw:'{\n  "customerId": 42,\n  "items": [{ "sku": "SKU-1001", "qty": 2 }],\n  "currency": "USD",\n  "callbackUrl": "https://api.old.example.com/hooks/orders"\n}'},
+        preRequestScript:"const id = Date.now();\npm.variables.set('idempotencyKey', `order-${id}`);",
+        testScript:"pm.test('Order created', () => {\n  pm.response.to.have.status(201);\n  pm.environment.set('orderId', pm.response.json().id);\n});",settings:{}},
+      {id:'r5',collectionId:'c1',folderId:'f2',name:'List orders v2',method:'GET',url:'https://api.old.example.com/v2/orders?page=1&pageSize=50&sort=-createdAt',
+        params:[kv('page','1'),kv('pageSize','50'),kv('sort','-createdAt'),kv('status','open',false)],
+        headers:[kv('Accept','application/json'),kv('X-Tenant','acme'),kv('Cache-Control','no-cache',false)],auth:{type:'inherit'},body:{mode:'none'},preRequestScript:'',testScript:'',settings:{}},
+      {id:'r6',collectionId:'c1',folderId:'f2',name:'Replace order',method:'PUT',url:'{{baseUrl}}/v2/orders/:orderId',
+        params:[],headers:[kv('Content-Type','application/json'),kv('If-Match','W/"3"')],auth:{type:'inherit'},
+        body:{mode:'raw',rawLanguage:'json',raw:'{\n  "status": "confirmed",\n  "currency": "USD",\n  "notes": "Replaced via API"\n}'},preRequestScript:'',testScript:'',settings:{pathVariables:{orderId:'{{orderId}}'}}},
+      {id:'r7',collectionId:'c1',folderId:'f2',name:'Upload invoice',method:'POST',url:'{{baseUrl}}/v2/orders/{{orderId}}/invoice',
+        params:[],headers:[kv('X-Tenant','acme')],auth:{type:'bearer',bearer:{token:'eyJhbGciOiJIUzI1NiJ9.c2VydmljZQ.k3Yp',prefix:'Bearer'}},
+        body:{mode:'form-data',formData:[kv('file','invoice-1001.pdf',true,{type:'file'}),kv('orderId','{{orderId}}',true,{type:'text'}),kv('note','Q4 invoice',true,{type:'text'}),kv('currency','USD',false,{type:'text'})]},
+        preRequestScript:'',testScript:'',settings:{}},
+      {id:'r8',collectionId:'c1',folderId:'f2',name:'Search orders (GraphQL)',method:'POST',url:'{{baseUrl}}/graphql',
+        params:[],headers:[kv('Content-Type','application/json')],auth:{type:'inherit'},
+        body:{mode:'graphql',graphql:{query:'query Orders($status: String!) {\n  orders(status: $status) {\n    id\n    total\n    currency\n  }\n}',variables:'{\n  "status": "open"\n}'}},preRequestScript:'',testScript:'',settings:{}},
+      {id:'r9',collectionId:'c1',folderId:'f2',name:'Get invoice PDF',method:'GET',url:'https://api.old.example.com/v2/orders/:orderId/invoice.pdf',
+        params:[],headers:[kv('Accept','application/pdf')],auth:{type:'inherit'},body:{mode:'none'},preRequestScript:'',testScript:'',settings:{pathVariables:{orderId:'1001'}}},
+      {id:'r10',collectionId:'c1',folderId:'f3',name:'Delete order',method:'DELETE',url:'{{baseUrl}}/v2/admin/orders/:orderId',
+        params:[],headers:[kv('X-Reason','cleanup')],auth:{type:'inherit'},body:{mode:'none'},preRequestScript:'',testScript:'',settings:{pathVariables:{orderId:'{{orderId}}'}}},
+      {id:'r11',collectionId:'c1',folderId:'f3',name:'Update order status',method:'PATCH',url:'{{baseUrl}}/v2/admin/orders/:orderId/status',
+        params:[],headers:[kv('Content-Type','application/x-www-form-urlencoded')],auth:{type:'inherit'},
+        body:{mode:'urlencoded',urlencoded:[kv('status','shipped'),kv('notify','true'),kv('carrier','UPS',false)]},preRequestScript:'',testScript:'',settings:{pathVariables:{orderId:'{{orderId}}'}}},
+      {id:'r12',collectionId:'c1',folderId:'f4',name:'GetOrderStatus',method:'POST',soap:true,url:'https://soap.old.example.com/OrderService.svc',
+        params:[],headers:[kv('Content-Type','text/xml; charset=utf-8'),kv('SOAPAction','"http://example.com/orders/GetOrderStatus"')],
+        auth:{type:'basic',basic:{username:'soap-user',password:'Legacy#Pass1'}},body:{mode:'raw',rawLanguage:'xml',raw:soapXml},preRequestScript:'',testScript:'',settings:{schema:{wsdl:'OrderService.wsdl'}}},
+      {id:'r13',collectionId:'c1',folderId:null,name:'Login',method:'POST',url:'{{baseUrl}}/auth/login',
+        params:[],headers:[kv('Content-Type','application/json')],auth:{type:'none'},
+        body:{mode:'raw',rawLanguage:'json',raw:'{\n  "username": "{{user}}",\n  "password": "{{pass}}"\n}'},preRequestScript:'',
+        testScript:"pm.environment.set('token', pm.response.json().accessToken);",settings:{}},
+      {id:'r14',collectionId:'c1',folderId:null,name:'Health check',method:'GET',url:'https://api.old.example.com/health',
+        params:[],headers:[],auth:{type:'none'},body:{mode:'none'},preRequestScript:'',testScript:"pm.test('Service is up', () => pm.response.to.have.status(200));",settings:{}},
+      {id:'r15',collectionId:'c1',folderId:null,name:'Order events',method:'WS',connection:true,url:'wss://api.old.example.com/ws/orders',
+        params:[],headers:[],auth:{type:'none'},body:{mode:'raw',rawLanguage:'json',raw:'{"subscribe": "orders"}'},preRequestScript:'',testScript:'',settings:{}},
+      {id:'p1',collectionId:'c2',folderId:'f6',name:'Create refund',method:'POST',url:'https://pay.example.com/v1/refunds',
+        params:[],headers:[kv('Content-Type','application/json'),kv('Idempotency-Key','{{$guid}}')],auth:{type:'inherit'},
+        body:{mode:'raw',rawLanguage:'json',raw:'{\n  "paymentId": "pay_123",\n  "amount": 1999\n}'},preRequestScript:'',testScript:'',settings:{}},
+      {id:'p2',collectionId:'c2',folderId:null,name:'List payments',method:'GET',url:'https://pay.example.com/v1/payments?limit=10',
+        params:[kv('limit','10')],headers:[kv('Accept','application/json')],auth:{type:'oauth2',oauth2:{clientId:'payments-web',clientSecret:'pm_cs_8Kq2xLw',accessTokenUrl:'https://auth.example.com/oauth/token',scope:'payments'}},body:{mode:'none'},preRequestScript:'',testScript:'',settings:{}},
+      {id:'p3',collectionId:'c2',folderId:null,name:'Get payment',method:'GET',url:'https://pay.example.com/v1/payments/:paymentId',
+        params:[],headers:[kv('Accept','application/json')],auth:{type:'inherit'},body:{mode:'none'},preRequestScript:'',testScript:'',settings:{pathVariables:{paymentId:'pay_123'}}},
+      {id:'x1',collectionId:'c3',folderId:null,name:'Partner catalog',method:'GET',url:'https://partners.example.com/catalog',
+        params:[],headers:[kv('Accept','application/json')],auth:{type:'inherit'},body:{mode:'none'},preRequestScript:'',testScript:'',settings:{}},
+      {id:'x2',collectionId:'c3',folderId:null,name:'Partner webhook',method:'POST',url:'https://partners.example.com/webhook',
+        params:[],headers:[kv('Content-Type','application/json')],auth:{type:'inherit'},body:{mode:'raw',rawLanguage:'json',raw:'{ "event": "order.created" }'},preRequestScript:'',testScript:'',settings:{}}
+    ]
+  };
+}
+const S=initialState();
+window.__state=S;
+window.__log=[];
+const log=(type,data={})=>{window.__log.push({type,at:new Date().toISOString(),...clone(data)});};
+
+const colById=id=>S.collections.find(c=>c.id===id);
+const folderById=id=>S.folders.find(f=>f.id===id);
+const reqById=id=>S.requests.find(r=>r.id===id);
+const itemById=id=>reqById(id)||folderById(id)||colById(id);
+const childFolders=(cid,pid)=>S.folders.filter(f=>f.collectionId===cid&&f.parentFolderId===pid);
+const childReqs=(cid,fid)=>S.requests.filter(r=>r.collectionId===cid&&r.folderId===fid);
+function pathOf(item){ // breadcrumb names (collection › folders), excluding the item itself
+  const parts=[];let fid=item.folderId!==undefined?item.folderId:item.parentFolderId;
+  while(fid){const f=folderById(fid);parts.unshift(f.name);fid=f.parentFolderId;}
+  parts.unshift(colById(item.collectionId).name);return parts;
+}
+
+/* ---------- url / params ---------- */
+function splitUrl(url){let hash='';const h=url.indexOf('#');if(h>=0){hash=url.slice(h);url=url.slice(0,h);}
+  const q=url.indexOf('?');return q>=0?{base:url.slice(0,q),query:url.slice(q+1),hash}:{base:url,query:null,hash};}
+function parseQuery(q){if(q==null||q==='')return [];return q.split('&').map(p=>{const e=p.indexOf('=');return e>=0?kv(p.slice(0,e),p.slice(e+1)):kv(p,'');});}
+function buildUrl(url,params){const {base,hash}=splitUrl(url);const on=params.filter(p=>p.enabled);
+  return base+(on.length?'?'+on.map(p=>p.value===''&&!p.key?'':`${p.key}=${p.value}`).join('&'):'')+hash;}
+function syncParamsFromUrl(r){ // enabled rows follow the URL; disabled rows are kept (merge)
+  const fresh=parseQuery(splitUrl(r.url).query);const out=[];
+  for(const p of r.params){if(!p.enabled)out.push(p);else if(fresh.length){const n=fresh.shift();n.description=p.description;out.push(n);}}
+  r.params=out.concat(fresh);
+}
+function syncPathVars(r){const names=[...splitUrl(r.url).base.matchAll(/\/:([A-Za-z_][\w-]*)/g)].map(m=>m[1]);
+  const old=(r.settings&&r.settings.pathVariables)||{};const nv={};names.forEach(n=>nv[n]=old[n]??'');
+  r.settings=r.settings||{};if(names.length)r.settings.pathVariables=nv;else delete r.settings.pathVariables;}
+
+/* ---------- auth ---------- */
+const AUTH_NAMES={inherit:'Inherit auth from parent',none:'No Auth',bearer:'Bearer Token',basic:'Basic Auth',apikey:'API Key',oauth2:'OAuth 2.0',ntlm:'NTLM'};
+const SHORT_AUTH={inherit:'Inherit',none:'No Auth',bearer:'Bearer',basic:'Basic',apikey:'API Key',oauth2:'OAuth 2.0',ntlm:'NTLM'};
+const isVar=v=>/^\s*\{\{[^{}]+\}\}\s*$/.test(v||'');
+const mask=v=>isVar(v)?v:'••••••';
+const AUTH_FIELDS={
+  bearer:[['token','Token',true],['prefix','Prefix',false]],
+  basic:[['username','Username',false],['password','Password',true]],
+  apikey:[['key','Key',false],['value','Value',true]],
+  oauth2:[['clientId','Client ID',false],['clientSecret','Client Secret',true],['accessTokenUrl','Access Token URL',false],['scope','Scope',false]]
+};
+function authSummary(a,{maskSecrets=true}={}){
+  if(!a||!AUTH_FIELDS[a.type])return AUTH_NAMES[a&&a.type]||'No Auth';
+  const o=a[a.type]||{};
+  const bits=AUTH_FIELDS[a.type].filter(([k])=>o[k]).filter(([k])=>!(a.type==='bearer'&&k==='prefix')&&k!=='accessTokenUrl'&&k!=='scope')
+    .map(([k,,sec])=>sec&&maskSecrets?mask(o[k]):o[k]);
+  let s=AUTH_NAMES[a.type]+(bits.length?' · '+bits.join(' / '):'');
+  if(a.type==='apikey')s+=` (in ${o.in==='query'?'query':'header'})`;
+  return s;
+}
+function resolveAuth(item,getFolder=folderById,getCol=colById){
+  // returns {auth, from} for an item whose auth may be inherit
+  if(item.auth.type!=='inherit')return {auth:item.auth,from:null};
+  let fid=item.folderId!==undefined?item.folderId:item.parentFolderId;
+  while(fid){const f=getFolder(fid);if(f.auth.type!=='inherit')return {auth:f.auth,from:`folder ${f.name}`};fid=f.parentFolderId;}
+  const c=getCol(item.collectionId);return {auth:c.auth,from:`collection ${c.name}`};
+}
+
+/* ---------- variables ---------- */
+function definedVars(cid){const c=colById(cid);return new Set([...Object.keys(S.env.vars),...Object.keys(S.globals),...Object.keys(c.variables||{})]);}
+function undefinedVarsIn(str,cid){const d=definedVars(cid);const out=[];
+  for(const m of String(str||'').matchAll(/\{\{\s*([^{}\s]+)\s*\}\}/g)){if(!d.has(m[1])&&!m[1].startsWith('$')&&!out.includes(m[1]))out.push(m[1]);}return out;}
+
+/* ---------- scope ---------- */
+function scopeItems(cid,fid){ // DFS: folder settings row, its sub-folders, then its requests
+  const out=[];
+  const walkFolder=f=>{ /* folders themselves are never edited (owner decision) */childFolders(cid,f.id).forEach(walkFolder);childReqs(cid,f.id).forEach(r=>out.push({kind:'request',obj:r}));};
+  if(fid)walkFolder(folderById(fid));
+  else{childFolders(cid,null).forEach(walkFolder);childReqs(cid,null).forEach(r=>out.push({kind:'request',obj:r}));}
+  return out;
+}
+
+/* ---------- searchable fields ---------- */
+const TARGETS=[['all','All'],['url','URL'],['query','Query'],['headers','Headers'],['auth','Auth'],['body','Body'],['preRequestScript','Pre-request Script'],['testScript','Tests']];
+const TNAME=Object.fromEntries(TARGETS);
+function fieldsOf(it,target){
+  const F=[];const T=t=>target==='all'||target===t;const o=it.obj;
+  const add=(group,key,label,get,set,extra={})=>F.push({group,key,label,get,set,...extra});
+  const authF=(prefix)=>{const a=o.auth;if(!AUTH_FIELDS[a.type])return;const ob=a[a.type];
+    AUTH_FIELDS[a.type].forEach(([k,lab,sec])=>{if(typeof ob[k]!=='string')return;add(prefix,'auth.'+k,`Auth › ${lab}`,()=>ob[k],v=>{ob[k]=v;},{secret:sec});});};
+  if(it.kind==='folder'){
+    if(T('auth'))authF('Folder auth');
+    if(T('preRequestScript'))add('Folder pre-request script','pre','Pre-request Script',()=>o.preRequestScript,v=>{o.preRequestScript=v;});
+    if(T('testScript'))add('Folder tests','test','Tests',()=>o.testScript,v=>{o.testScript=v;});
+    return F;
+  }
+  if(T('url'))add('URL','url','URL',()=>o.url,v=>{o.url=v;o._url=true;});
+  if(!o.connection&&(target==='query'||target==='all'))o.params.forEach((p,i)=>{
+    if(target==='all'&&p.enabled)return; // enabled params are already inside the URL
+    const nm=p.key||'(empty)';
+    add('Query','q'+i+'k',`Query › ${nm} (key)`,()=>p.key,v=>{p.key=v;o._params=true;},{disabled:!p.enabled});
+    add('Query','q'+i+'v',`Query › ${nm} (value)`,()=>p.value,v=>{p.value=v;o._params=true;},{disabled:!p.enabled});
+  });
+  if(T('headers'))o.headers.forEach((h,i)=>{
+    add('Headers','h'+i+'k',`Headers › ${h.key} (key)`,()=>h.key,v=>{h.key=v;},{disabled:!h.enabled});
+    add('Headers','h'+i+'v',`Headers › ${h.key} (value)`,()=>h.value,v=>{h.value=v;},{disabled:!h.enabled});
+  });
+  if(!o.connection&&T('auth'))authF('Auth');
+  if(T('body')){const b=o.body;
+    if(b.mode==='raw')add('Body','raw',o.connection?'Message':`Body › ${b.rawLanguage==='xml'?'XML':b.rawLanguage==='json'?'JSON':'raw'}`,()=>b.raw,v=>{b.raw=v;},{json:b.rawLanguage==='json'});
+    if(b.mode==='graphql'){add('Body','gq','Body › Query',()=>b.graphql.query,v=>{b.graphql.query=v;});add('Body','gv','Body › Variables',()=>b.graphql.variables,v=>{b.graphql.variables=v;},{json:true});}
+    const rows=b.mode==='form-data'?b.formData:b.mode==='urlencoded'?b.urlencoded:null;
+    if(rows)rows.forEach((r,i)=>{if(r.type==='file')return;
+      add('Body','b'+i+'k',`Body › ${r.key} (key)`,()=>r.key,v=>{r.key=v;},{disabled:!r.enabled});
+      add('Body','b'+i+'v',`Body › ${r.key} (value)`,()=>r.value,v=>{r.value=v;},{disabled:!r.enabled});});
+  }
+  if(!o.connection&&T('preRequestScript'))add('Pre-request Script','pre','Pre-request Script',()=>o.preRequestScript,v=>{o.preRequestScript=v;});
+  if(!o.connection&&T('testScript'))add('Tests','test','Tests',()=>o.testScript,v=>{o.testScript=v;});
+  return F;
+}
+function postSync(r){
+  if(r._url){syncParamsFromUrl(r);syncPathVars(r);}else if(r._params){r.url=buildUrl(r.url,r.params);}
+  delete r._url;delete r._params;
+}
+
+/* ---------- regex ---------- */
+function buildRe(o){
+  if(!o.find)return {};
+  let src=o.regex?o.find:o.find.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  if(o.wholeWord)src='(?<![A-Za-z0-9_])(?:'+src+')(?![A-Za-z0-9_])';
+  try{return {re:new RegExp(src,'g'+(o.matchCase?'':'i')+(o.regex?'m':''))};}catch(e){return {err:e.message.replace(/^Invalid regular expression: /,'')};}
+}
+function expand(tpl,m){
+  return tpl.replace(/\$(\$|&|\d{1,2}|<[^>]+>)/g,(all,t)=>t==='$'?'$':t==='&'?m[0]:t[0]==='<'?((m.groups||{})[t.slice(1,-1)]??''):(+t<m.length?(m[+t]??''):all));
+}
+function findIn(s,re,replaceTpl,isRegex){
+  const out=[];let zero=0;re.lastIndex=0;let m,guard=0;
+  while((m=re.exec(s))&&guard++<20000){
+    if(m[0].length===0){zero++;re.lastIndex++;continue;}
+    out.push({idx:m.index,len:m[0].length,text:m[0],repl:isRegex?expand(replaceTpl,m):replaceTpl});
+  }
+  return {list:out,zero};
+}
+const applyMatches=(s,ms)=>{let out='',p=0;[...ms].sort((a,b)=>a.idx-b.idx).forEach(m=>{out+=s.slice(p,m.idx)+m.repl;p=m.idx+m.len;});return out+s.slice(p);};
+
+/* ---------- open tabs / drafts ---------- */
+const UI={expanded:new Set(['c1','f1','f2']),tabs:[{id:'r1',kind:'request'},{id:'r4',kind:'request',draft:null}],active:'r1',sub:{},filter:''};
+// Create order has an unsaved edit in its tab (D-2 demo)
+(function(){const t=UI.tabs[1];t.draft=clone(reqById('r4'));t.draft.url='{{baseUrl}}/v1/orders?dryRun=true';syncParamsFromUrl(t.draft);})();
+const tabOf=id=>UI.tabs.find(t=>t.id===id);
+const isDirty=id=>{const t=tabOf(id);return !!(t&&t.draft);};
+
+/* ---------- tree ---------- */
+function methodLabel(m){return `<span class="meth m-${esc(m)}">${esc(m==='DELETE'?'DEL':m)}</span>`;}
+function renderTree(){
+  const f=UI.filter.trim().toLowerCase();
+  const reqMatch=r=>!f||r.name.toLowerCase().includes(f)||r.url.toLowerCase().includes(f);
+  const folderHas=(fo)=>!f||fo.name.toLowerCase().includes(f)||childReqs(fo.collectionId,fo.id).some(reqMatch)||childFolders(fo.collectionId,fo.id).some(folderHas);
+  const reqRow=r=>reqMatch(r)?`<div class="node ${UI.active===r.id?'active':''}" role="treeitem" data-node="request" data-id="${r.id}" tabindex="0">${methodLabel(r.method)}<span class="nm" data-testid="node-${esc(r.name)}">${esc(r.name)}</span><span class="acts"><button class="ibtn" data-act="kebab" aria-label="Item actions" aria-haspopup="menu">${ic('more')}</button></span></div>`:'';
+  const folderRow=fo=>{if(!folderHas(fo))return '';const open=UI.expanded.has(fo.id)||!!f;const kids=childFolders(fo.collectionId,fo.id).map(folderRow).join('')+childReqs(fo.collectionId,fo.id).map(reqRow).join('');
+    const col=colById(fo.collectionId);
+    return `<div class="node" role="treeitem" aria-expanded="${open}" data-node="folder" data-id="${fo.id}" tabindex="0"><span class="muted">${ic(open?'cd':'cr','i13')}</span>${ic('folder','i13')}<span class="nm" data-testid="node-${esc(fo.name)}">${esc(fo.name)}</span><span class="acts">${col.role==='editor'?`<button class="ibtn hov" data-act="add" aria-label="Add request to ${esc(fo.name)}" title="Add request">${ic('plus','i13')}</button>`:''}<button class="ibtn" data-act="kebab" aria-label="Item actions" aria-haspopup="menu">${ic('more')}</button></span></div>`+(open?`<div class="kids" role="group">${kids||'<div class="empty-f">Empty folder</div>'}</div>`:'');};
+  $('#tree').innerHTML=S.collections.map(c=>{
+    const open=UI.expanded.has(c.id)||!!f;
+    const kids=childFolders(c.id,null).map(folderRow).join('')+childReqs(c.id,null).map(reqRow).join('');
+    if(f&&!kids&&!c.name.toLowerCase().includes(f))return '';
+    return `<div class="node col" role="treeitem" aria-expanded="${open}" data-node="collection" data-id="${c.id}" tabindex="0"><span class="muted">${ic(open?'cd':'cr','i13')}</span><span class="nm" data-testid="node-${esc(c.name)}">${esc(c.name)}</span>${c.fork?`<span class="muted" title="Fork: syncs automatically from its source" style="display:inline-flex">${ic('fork','i12')}</span>`:''}<span class="acts">${c.role==='editor'?`<button class="ibtn hov" data-act="settings" aria-label="Settings for ${esc(c.name)}" title="Collection Settings">${ic('gear','i12')}</button><button class="ibtn hov" data-act="add" aria-label="Add request to ${esc(c.name)}" title="Add request">${ic('plus','i13')}</button>`:''}<button class="ibtn" data-act="kebab" aria-label="Item actions" aria-haspopup="menu">${ic('more')}</button></span></div>`+(open?`<div class="kids" role="group" style="margin-left:14px">${kids}</div>`:'');
+  }).join('');
+}
+$('#treeFilter').addEventListener('input',e=>{UI.filter=e.target.value;renderTree();});
+$('#tree').addEventListener('click',e=>{
+  const row=e.target.closest('.node');if(!row)return;const {node,id}=row.dataset;
+  const act=e.target.closest('[data-act]');
+  if(act){e.stopPropagation();
+    if(act.dataset.act==='kebab'){const r=act.getBoundingClientRect();openMenu(node,id,{x:Math.max(8,r.right-200),y:r.bottom+4},'kebab');}
+    else if(act.dataset.act==='settings')openSettings(node,id);
+    else log('click',{what:act.dataset.act,node,id});
+    return;}
+  if(node==='request')openRequest(id);
+  else{UI.expanded.has(id)?UI.expanded.delete(id):UI.expanded.add(id);renderTree();}
+});
+$('#tree').addEventListener('contextmenu',e=>{const row=e.target.closest('.node');if(!row)return;e.preventDefault();openMenu(row.dataset.node,row.dataset.id,{x:e.clientX,y:e.clientY},'right-click');});
+$('#tree').addEventListener('keydown',e=>{const row=e.target.closest('.node');if(!row||e.target!==row)return;
+  if(e.key==='Enter'){row.click();}
+  if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();const r=row.getBoundingClientRect();openMenu(row.dataset.node,row.dataset.id,{x:r.left+40,y:r.bottom},'keyboard');}});
+
+/* ---------- context menu ---------- */
+let menuEl=null;
+function closeMenu(){if(menuEl){menuEl.remove();menuEl=null;}}
+function openMenu(node,id,pos,via){
+  closeMenu();const item=itemById(id);const col=colById(node==='collection'?id:item.collectionId);const canEdit=col.role==='editor';
+  log('context-menu',{node,id,via});
+  const fr={label:'Find and replace…',testId:'context-menu-find-replace',run:()=>openFR(col.id,node==='folder'?id:null)};
+  const settings={label:'Edit settings',run:()=>openSettings(node,id)};
+  const be={label:'Bulk edit…',testId:'context-menu-bulk-edit',run:()=>openFR(col.id,node==='folder'?id:null,{mode:'struct',via:'menu-bulk-edit'})};
+  const noop=l=>({label:l,run:()=>log('menu-item',{label:l,node,id})});
+  let items=[];
+  if(node==='collection'){
+    items=[...(canEdit?[noop('New Folder'),{sep:1},noop('Rename')]:[]),noop('Add to favorites'),...(canEdit?[settings,fr,be]:[]),{sep:1},noop('Duplicate'),
+      ...(col.fork?[noop('Detach from source')]:[noop('Fork (Auto-sync)')]),{sep:1},noop('Run collection'),noop('Share…'),noop('View Documentation'),{sep:1},noop('Copy to workspace'),noop('Export'),
+      ...(canEdit?[{sep:1},{label:'Delete',danger:1,run:()=>log('menu-item',{label:'Delete',node,id})}]:[])];
+  }else if(node==='folder'){
+    const hasSoap=S.requests.some(r=>r.folderId===id&&r.soap);
+    items=canEdit?[noop('New Folder'),...(hasSoap?[noop('New SOAP request…'),noop('Refresh WSDL…')]:[]),{sep:1},noop('Rename'),settings,fr,be,noop('Duplicate'),{sep:1},{label:'Delete',danger:1,run:()=>log('menu-item',{label:'Delete',node,id})}]
+                 :[noop('Run folder')];
+  }else{
+    items=[noop('Add to favorites'),...(canEdit?[{sep:1},noop('Rename'),noop('Duplicate'),noop('Move to…')]:[]),noop('Copy to workspace'),...(canEdit?[{sep:1},{label:'Delete',danger:1,run:()=>log('menu-item',{label:'Delete',node,id})}]:[])];
+  }
+  menuEl=document.createElement('div');menuEl.className='cmenu';menuEl.setAttribute('role','menu');menuEl.setAttribute('aria-label','Item actions menu');
+  menuEl.innerHTML=items.map((it,i)=>it.sep?'<hr>':`<button role="menuitem" data-i="${i}" ${it.testId?`data-testid="${it.testId}"`:''} class="${it.danger?'danger':''}">${esc(it.label)}</button>`).join('');
+  document.body.appendChild(menuEl);
+  const h=menuEl.offsetHeight;menuEl.style.left=Math.min(pos.x,innerWidth-208)+'px';menuEl.style.top=Math.max(8,Math.min(pos.y,innerHeight-h-8))+'px';
+  menuEl.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const it=items[+b.dataset.i];closeMenu();it.run();});
+  menuEl.querySelector('button').focus();
+}
+document.addEventListener('mousedown',e=>{if(menuEl&&!menuEl.contains(e.target))closeMenu();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&menuEl){closeMenu();}});
+
+/* ---------- main area: tabs + editors ---------- */
+function openRequest(id){if(!tabOf(id))UI.tabs.push({id,kind:'request',draft:null});UI.active=id;log('open-request',{id,name:reqById(id).name});renderTabs();renderPage();renderTree();}
+function openSettings(node,id){if(node==='request'){openRequest(id);return;}const tid='set:'+id;if(!tabOf(tid))UI.tabs.push({id:tid,kind:node,ref:id});UI.active=tid;log('open-settings',{node,id});renderAll();}
+function renderTabs(){
+  $('#tabbar').innerHTML=UI.tabs.map(t=>{let label,pre='';
+    if(t.kind==='request'){const r=reqById(t.id);label=r.name;pre=methodLabel(r.method).replace('class="meth','style="width:auto" class="meth');}
+    else{label=itemById(t.ref).name;pre=`<span class="muted" style="display:inline-flex">${ic(t.kind==='folder'?'folder':'gear','i12')}</span>`;}
+    return `<div class="rtab" role="tab" aria-selected="${UI.active===t.id}" data-tab="${t.id}" title="${esc(label)}">${pre}<span class="tn">${esc(label)}</span>${t.draft?'<span class="dot" title="Unsaved changes" aria-label="Unsaved changes"></span>':''}<button class="ibtn" data-close="${t.id}" aria-label="Close tab">${ic('x','i12')}</button></div>`;}).join('');
+}
+$('#tabbar').addEventListener('click',e=>{const c=e.target.closest('[data-close]');if(c){e.stopPropagation();const i=UI.tabs.findIndex(t=>t.id===c.dataset.close);UI.tabs.splice(i,1);if(UI.active===c.dataset.close)UI.active=(UI.tabs[i]||UI.tabs[i-1]||{}).id;renderTabs();renderPage();renderTree();return;}
+  const t=e.target.closest('[data-tab]');if(t){UI.active=t.dataset.tab;renderTabs();renderPage();renderTree();}});
+
+function kvTable(rows,{type=false}={}){
+  if(!rows.length)return '<div class="infobox">None</div>';
+  return `<table class="kv"><thead><tr><th class="c"></th><th>Key</th><th>Value</th>${type?'<th style="width:70px">Type</th>':''}</tr></thead><tbody>${rows.map(r=>`<tr class="${r.enabled?'':'off'}"><td class="c"><input type="checkbox" ${r.enabled?'checked':''} disabled aria-label="Enabled"></td><td class="k">${esc(r.key)}</td><td class="v">${r.type==='file'?`${ic('file','i12')} ${esc(r.value)}`:esc(r.value)}</td>${type?`<td>${r.type==='file'?'File':'Text'}</td>`:''}</tr>`).join('')}</tbody></table>`;
+}
+function authView(item,isReq){
+  const a=item.auth;
+  let h=`<div class="authgrid"><label>Type</label><div class="val" style="font-family:var(--font-sans)">${esc(AUTH_NAMES[a.type])}</div>`;
+  if(AUTH_FIELDS[a.type]){const o=a[a.type];AUTH_FIELDS[a.type].forEach(([k,lab,sec])=>{h+=`<label>${lab}</label><div class="val" data-field="auth.${k}">${esc(sec&&!isVar(o[k])?'•'.repeat(Math.min(12,(o[k]||'').length)):o[k]||'')}</div>`;});
+    if(a.type==='apikey')h+=`<label>Add to</label><div class="val" style="font-family:var(--font-sans)">${o.in==='query'?'Query Params':'Header'}</div>`;}
+  h+='</div>';
+  if(a.type==='inherit'){const r=resolveAuth(item);h+=`<div class="infobox">This ${isReq?'request':'folder'} will inherit authorization from its parent folder or collection. Currently: <b style="color:var(--color-text)">${esc(authSummary(r.auth))}</b> from ${esc(r.from)}.</div>`;}
+  if(a.type==='none')h+='<div class="infobox">This request does not use any authorization. You can set an authorization type using the dropdown above.</div>';
+  return h;
+}
+const codeView=s=>s?`<div class="code">${esc(s)}</div>`:'<div class="code empty">No script</div>';
+function renderPage(){
+  const p=$('#page');const t=tabOf(UI.active);
+  if(!t){p.innerHTML='<div class="welcome">Open a request from the sidebar.</div>';return;}
+  if(t.kind!=='request'){
+    const it=itemById(t.ref);const isCol=t.kind==='collection';
+    const subs=['Authorization','Pre-request Script','Tests',...(isCol?['Variables']:[])];const sub=UI.sub[t.id]&&subs.includes(UI.sub[t.id])?UI.sub[t.id]:'Authorization';
+    let body='';
+    if(sub==='Authorization')body=authView(it,false);
+    if(sub==='Pre-request Script')body=codeView(it.preRequestScript);
+    if(sub==='Tests')body=codeView(it.testScript);
+    if(sub==='Variables')body=kvTable(Object.entries(it.variables).map(([k,v])=>kv(k,v)));
+    const canEdit=colById(isCol?it.id:it.collectionId).role==='editor';
+    const bulkT={Authorization:['auth','Bulk edit auth of the requests in'],'Pre-request Script':['preRequestScript','Bulk edit Pre-request Scripts of the requests in'],Tests:['testScript','Bulk edit Tests of the requests in']}[sub];
+    const bulk=canEdit&&bulkT?`<button class="btn btn-ghost btn-sm sublink" data-bulk="${bulkT[0]}" data-col="${isCol?it.id:it.collectionId}" data-fid="${isCol?'':it.id}">${ic('edit','i12')}${bulkT[1]} ${esc(it.name)}…</button>`:'';
+    p.innerHTML=`<div class="crumb">${esc((isCol?[]:pathOf(it)).join(' / '))}${isCol?'':' / '}<b>${esc(it.name)}</b><span class="badge b-neutral" style="margin-left:6px">${isCol?'Collection settings':'Folder settings'}</span></div>
+      <div class="subtabs" role="tablist">${subs.map(s=>`<button role="tab" aria-selected="${s===sub}" data-sub="${s}">${s}</button>`).join('')}${bulk}</div><div id="subbody" style="display:flex;flex-direction:column;gap:10px">${body}</div>`;
+    return;
+  }
+  const live=reqById(t.id);const r=t.draft||live;
+  const subs=['Params','Authorization','Headers','Body','Pre-request Script','Tests','Comments','Settings'];const sub=UI.sub[t.id]||'Params';
+  const cnt={Params:r.params.filter(x=>x.enabled).length,Headers:r.headers.filter(x=>x.enabled).length};
+  const dotOf={'Pre-request Script':r.preRequestScript,'Tests':r.testScript};
+  let body='';
+  if(sub==='Params'){body=`<div class="sectl">Query Params</div>${kvTable(r.params)}`;const pv=r.settings&&r.settings.pathVariables;if(pv)body+=`<div class="sectl">Path Variables</div>${kvTable(Object.entries(pv).map(([k,v])=>kv(k,v)))}`;}
+  if(sub==='Authorization')body=r.connection?'<div class="infobox">Connection auth is set in Settings.</div>':authView(r,true);
+  if(sub==='Headers')body=kvTable(r.headers);
+  if(sub==='Body'){const b=r.body;const modes=[['none','none'],['form-data','form-data'],['urlencoded','x-www-form-urlencoded'],['raw','raw'],['binary','binary'],['graphql','GraphQL']];
+    body=r.connection?'':`<div class="radiosrow">${modes.map(([m,l])=>`<label class="${b.mode===m?'on':''}"><input type="radio" disabled ${b.mode===m?'checked':''}>${l}</label>`).join('')}${b.mode==='raw'?`<span class="badge b-neutral">${esc((b.rawLanguage||'text').toUpperCase())}</span>`:''}</div>`;
+    if(b.mode==='none')body+='<div class="infobox">This request does not have a body</div>';
+    if(b.mode==='raw')body+=`<div class="code">${esc(b.raw)}</div>`;
+    if(b.mode==='graphql')body+=`<div class="sectl">Query</div><div class="code">${esc(b.graphql.query)}</div><div class="sectl">GraphQL Variables</div><div class="code">${esc(b.graphql.variables)}</div>`;
+    if(b.mode==='form-data')body+=kvTable(b.formData,{type:true});
+    if(b.mode==='urlencoded')body+=kvTable(b.urlencoded);}
+  if(sub==='Pre-request Script')body=codeView(r.preRequestScript);
+  if(sub==='Tests')body=codeView(r.testScript);
+  if(sub==='Comments')body='<div class="infobox">No comments yet.</div>';
+  if(sub==='Settings')body='<div class="infobox">Follow redirects · Verify SSL · Encode URL</div>';
+  const ban=t.banner?`<div class="banner" role="status" data-testid="bulk-replace-banner">${ic('info')}<span class="txt"><b>Find and replace changed this request.</b> You have unsaved edits in this tab.</span><button class="btn btn-secondary btn-sm" data-act="load-new">Load new version</button><button class="btn btn-ghost btn-sm" data-act="keep-mine">Keep my edits</button></div>`:'';
+  p.innerHTML=`${ban}<div class="crumb">${esc(pathOf(live).join(' / '))} / <b>${esc(live.name)}</b>${live.soap?'<span class="badge b-info" style="margin-left:6px">SOAP</span>':''}</div>
+    <div class="urlrow"><div class="urlbox"><div class="method m-${esc(r.method)}">${esc(r.method)}</div><input id="urlInput" aria-label="Request URL" value="${esc(r.url)}" spellcheck="false"></div>
+    <button class="btn btn-primary" data-act="send">Send</button><button class="btn btn-secondary" data-act="save" ${t.draft?'':'disabled'}>Save</button>${colById(live.collectionId).role==='editor'?`<button class="ibtn" style="width:34px;height:34px;border:1px solid var(--color-border)" data-bulk-fr="${live.id}" title="Find and replace in ${esc(live.folderId?folderById(live.folderId).name:colById(live.collectionId).name)}…" aria-label="Find and replace in ${esc(live.folderId?folderById(live.folderId).name:colById(live.collectionId).name)}…" data-testid="url-find-replace"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11"/><path d="M3 12h7"/><path d="M3 17h7"/><circle cx="17" cy="15" r="3"/><path d="m21 19-1.8-1.8"/></svg></button>`:''}</div>
+    <div class="subtabs" role="tablist">${subs.map(s=>`<button role="tab" aria-selected="${s===sub}" data-sub="${s}">${s}${cnt[s]?`<span class="cnt">${cnt[s]}</span>`:''}${dotOf[s]?'<span class="cnt">●</span>':''}</button>`).join('')}${reqBulk(live,sub)}</div>
+    <div id="subbody" style="display:flex;flex-direction:column;gap:10px">${body}</div>`;
+}
+$('#page').addEventListener('click',e=>{
+  const fb=e.target.closest('[data-bulk-fr]');if(fb){const r=reqById(fb.dataset.bulkFr);openFR(r.collectionId,r.folderId||null,{via:'url-bar'});return;}
+  const bk=e.target.closest('[data-bulk]');if(bk){openFR(bk.dataset.col,bk.dataset.fid||null,{mode:'struct',target:bk.dataset.bulk,via:'editor-link'});return;}
+  const s=e.target.closest('[data-sub]');if(s){UI.sub[UI.active]=s.dataset.sub;renderPage();return;}
+  const a=e.target.closest('[data-act]');if(!a)return;const t=tabOf(UI.active);
+  if(a.dataset.act==='save'&&t.draft){const i=S.requests.findIndex(r=>r.id===t.id);S.requests[i]=t.draft;t.draft=null;t.banner=false;log('save-request',{id:t.id});toast('Request saved');renderAll();}
+  if(a.dataset.act==='load-new'){t.draft=null;t.banner=false;log('banner-load-new',{id:t.id});renderAll();}
+  if(a.dataset.act==='keep-mine'){t.banner=false;log('banner-keep-mine',{id:t.id});renderPage();}
+  if(a.dataset.act==='send'){log('send',{id:t.id});}
+});
+$('#page').addEventListener('input',e=>{if(e.target.id!=='urlInput')return;const t=tabOf(UI.active);if(!t.draft)t.draft=clone(reqById(t.id));t.draft.url=e.target.value;syncParamsFromUrl(t.draft);syncPathVars(t.draft);renderTabs();
+  const sv=$('#page [data-act=save]');if(sv)sv.disabled=false;});
+$('#page').addEventListener('change',e=>{if(e.target.id==='urlInput')renderPage();});
+function reqBulk(r,sub){
+  const m={Params:['query','query params'],Headers:['headers','headers'],Authorization:['auth','auth'],Body:['body','body fields'],'Pre-request Script':['preRequestScript','Pre-request Scripts'],Tests:['testScript','Tests']}[sub];
+  if(!m||r.connection||colById(r.collectionId).role!=='editor')return '';
+  const where=r.folderId?folderById(r.folderId).name:colById(r.collectionId).name;
+  return `<button class="btn btn-ghost btn-sm sublink" data-bulk="${m[0]}" data-col="${r.collectionId}" data-fid="${r.folderId||''}" title="Change ${m[1]} in every request in ${esc(where)}">${ic('edit','i12')}Bulk edit ${m[1]} in ${esc(where)}…</button>`;
+}
+function renderAll(){renderTree();renderTabs();renderPage();}
+
+function toast(msg){const el=document.createElement('div');el.className='toast';el.innerHTML=`${ic('check')}<span>${esc(msg)}</span>`;const box=$('#toasts');box.appendChild(el);while(box.children.length>2)box.firstChild.remove();setTimeout(()=>el.remove(),4000);}
+
+/* ================= FIND AND REPLACE ================= */
+let F=null;
+const STRUCT_LABEL={headers:'Headers',query:'Query params',auth:'Auth',body:'Body fields',preRequestScript:'Pre-request Script',testScript:'Tests'};
+const STRUCT_DESC={headers:'Add, change or remove a header in every request, or reset all headers',query:'Add, change or remove a query param, or reset all params',
+  auth:'Set the auth type of every request',body:'Add, change or remove form-data / x-www-form-urlencoded fields',
+  preRequestScript:'Add code to the Pre-request Script, or clear it',testScript:'Add code to the Tests script, or clear it'};
+function openFR(cid,fid,opts={}){
+  const mode=opts.mode||'text';
+  F={cid,fid,target:mode==='struct'?(opts.target||null):'all',mode,find:'',replace:'',matchCase:false,wholeWord:false,regex:false,dismissed:new Set(),dismissedItems:new Set(),
+     keyAction:'set',key:'',value:'',keyMode:'create',soapToo:false,
+     authType:'bearer',af:{token:'',prefix:'Bearer',username:'',password:'',key:'',value:'',in:'header'},onlyIf:'any',authApplyTo:'both',
+     scriptAction:'add',code:'',position:'end',scriptApplyTo:'requests',showUnchanged:false,limit:500,result:null};
+  log('open-find-replace',{collectionId:cid,folderId:fid,scope:scopeName(),mode,target:F.target,via:opts.via||'menu'});
+  $('#dlgRoot').innerHTML=`<div class="overlay" id="frOverlay"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="frTitle" data-testid="find-replace-dialog">
+    <div class="dhead"><h2 id="frTitle"></h2><button class="ibtn" data-fr="close" aria-label="Close">${ic('x','i')}</button></div>
+    <div class="mtabs" role="tablist" aria-label="Mode"><button role="tab" data-mode="text" data-testid="fr-tab-find">${ic('search','i14')}Find and replace text</button><button role="tab" data-mode="struct" data-testid="fr-tab-bulk">${ic('edit','i14')}Bulk edit (set, add, remove)</button></div>
+    <div class="frtop"><div class="targets" id="frTargets" role="radiogroup"></div><div id="frForm" style="display:flex;flex-direction:column;gap:10px"></div><div class="status" id="frStatus" aria-live="polite"></div></div>
+    <div class="dbody" id="frPreview"></div>
+    <div class="dfoot" id="frFoot"></div></div></div>`;
+  renderFRAll();
+  focusFirst();
+}
+function scopeName(){const c=colById(F.cid);return c.name+(F.fid?' › '+folderById(F.fid).name:'');}
+function closeFR(){log('close-find-replace');$('#dlgRoot').innerHTML='';F=null;}
+const hasStruct=t=>!!STRUCT_LABEL[t];
+function renderFRAll(){renderHead();renderTargets();renderForm();refresh();}
+function renderHead(){
+  document.querySelector('.frtop').hidden=F.mode==='struct'&&!F.target;
+  const col=colById(F.cid);const fo=F.fid&&folderById(F.fid);
+  $('#frTitle').innerHTML=`${F.mode==='text'?'Find and replace':'Bulk edit'} <span class="sc">in <b>${esc(col.name)}</b>${fo?` › <b>${esc(fo.name)}</b>`:''}</span>`;
+  document.querySelectorAll('.mtabs [data-mode]').forEach(b=>b.setAttribute('aria-selected',b.dataset.mode===F.mode));
+}
+function renderTargets(){
+  const el=$('#frTargets');
+  if(F.mode==='struct'){
+    if(!F.target){el.hidden=true;el.innerHTML='';return;}
+    el.hidden=false;el.setAttribute('aria-label','What to change');
+    el.innerHTML=`<span class="lab">Change</span>`+Object.entries(STRUCT_LABEL).map(([k,l])=>`<button class="chip" role="radio" aria-checked="${F.target===k}" data-target="${k}">${l}</button>`).join('');
+    return;
+  }
+  el.hidden=false;el.setAttribute('aria-label','Search in');
+  const counts=F.find?countsPerTarget():{};
+  el.innerHTML=`<span class="lab">Search in</span>`+TARGETS.map(([k,l])=>`<button class="chip" role="radio" aria-checked="${F.target===k}" data-target="${k}">${l}${counts[k]!=null?`<span class="n">${counts[k]}</span>`:''}</button>`).join('');
+}
+function renderPicker(){
+  $('#frStatus').innerHTML='';
+  $('#frPreview').innerHTML=`<div class="picker"><h3>What do you want to change in ${esc(scopeName())}?</h3><div class="cards">${Object.entries(STRUCT_LABEL).map(([k,l])=>`<button class="card" data-target="${k}" data-testid="bulk-pick-${k}"><b>${l}</b><span>${STRUCT_DESC[k]}</span></button>`).join('')}</div></div>`;
+  foot(0);
+}
+const segH=(name,val,opts,cls='sm')=>`<div class="seg ${cls}" role="radiogroup">${opts.map(([v,l])=>`<button role="radio" aria-checked="${val===v}" data-set="${name}" data-val="${v}">${l}</button>`).join('')}</div>`;
+const applyToH=(name,val)=>`<label class="fld narrow"><span>Apply to</span>${segH(name,val,[['both','Requests and folders'],['requests','Requests only'],['folders','Folders only']])}</label>`;
+function renderForm(){
+  const el=$('#frForm');const t=F.target;
+  if(F.mode==='struct'&&!t){el.innerHTML='';return;}
+  if(F.mode==='text'){
+    el.innerHTML=`<div class="frow"><label class="fld"><span>Find</span><div class="findwrap"><input class="inp mono" id="frFind" data-f="find" value="${esc(F.find)}" placeholder="Find" spellcheck="false" autocomplete="off">
+      <span class="toggles"><button class="tg" data-tg="matchCase" aria-pressed="${F.matchCase}" title="Match case" aria-label="Match case">Aa</button><button class="tg" data-tg="wholeWord" aria-pressed="${F.wholeWord}" title="Whole word" aria-label="Whole word" style="text-decoration:underline">ab</button><button class="tg" data-tg="regex" aria-pressed="${F.regex}" title="Use regular expression" aria-label="Use regular expression">.*</button></span></div></label>
+      <label class="fld"><span>Replace with</span><input class="inp mono" id="frReplace" data-f="replace" value="${esc(F.replace)}" placeholder="Replace" spellcheck="false" autocomplete="off"></label></div><div class="ferr" id="frErr" hidden></div>`;
+    return;
+  }
+  if(t==='query'||t==='headers'||t==='body'){
+    const noun=t==='headers'?'Header':t==='query'?'Param':'Field';
+    const acts=[['set','Add or set'],['remove','Remove'],...(t!=='body'?[['reset','Reset all']]:[])];
+    let h=`<div class="frow"><label class="fld narrow"><span>Action</span>${segH('keyAction',F.keyAction,acts,'')}</label>`;
+    if(F.keyAction!=='reset')h+=`<label class="fld"><span>${noun} name</span><input class="inp mono" id="frKey" data-f="key" value="${esc(F.key)}" placeholder="${t==='headers'?'X-Tenant':t==='query'?'limit':'currency'}" spellcheck="false" autocomplete="off"></label>`;
+    if(F.keyAction==='set')h+=`<label class="fld"><span>Value</span><input class="inp mono" id="frValue" data-f="value" value="${esc(F.value)}" placeholder="value or {{variable}}" spellcheck="false" autocomplete="off"></label>`;
+    h+='</div>';
+    if(F.keyAction==='set')h+=`<div class="frow">${segH('keyMode',F.keyMode,[['create','Replace or create'],['existing','Replace existing only']])}</div>`;
+    if(F.keyAction==='reset'){
+      h+=`<div class="note">${ic('info','i14')}<span>${t==='headers'?'Deletes every saved header row. Headers added when sending (Authorization from Auth, Content-Type from Body, cookies) are not saved here and keep working.':'Deletes every query param and removes the query from the URL.'}</span></div>`;
+      if(t==='headers'&&scopeItems(F.cid,F.fid).some(i=>i.obj.soap))h+=`<label class="chk"><input type="checkbox" data-c="soapToo" ${F.soapToo?'checked':''}>Also remove SOAP headers (Content-Type, SOAPAction)</label>`;
+    }
+    if(t==='body')h+=`<div class="note">${ic('info','i14')}<span>Applies to form-data and x-www-form-urlencoded bodies.</span></div>`;
+    el.innerHTML=h;return;
+  }
+  if(t==='auth'){
+    const types=[['inherit','Inherit auth from parent'],['none','No Auth'],['bearer','Bearer Token'],['basic','Basic Auth'],['apikey','API Key']];
+    let h=`<div class="frow"><label class="fld narrow" style="min-width:220px"><span>Set auth to</span><select class="inp" data-f="authType" id="frAuthType">${types.map(([v,l])=>`<option value="${v}" ${F.authType===v?'selected':''}>${l}</option>`).join('')}</select></label>`;
+    const af=(k,l,ph,type='text')=>`<label class="fld"><span>${l}</span><input class="inp mono" type="${type}" data-af="${k}" value="${esc(F.af[k])}" placeholder="${ph}" spellcheck="false" autocomplete="off"></label>`;
+    if(F.authType==='bearer')h+=af('token','Token','{{token}}')+`<label class="fld" style="flex:0 0 120px"><span>Prefix</span><input class="inp mono" data-af="prefix" value="${esc(F.af.prefix)}" placeholder="Bearer"></label>`;
+    if(F.authType==='basic')h+=af('username','Username','{{user}}')+af('password','Password','{{pass}}');
+    if(F.authType==='apikey')h+=af('key','Key','X-API-Key')+af('value','Value','{{apiKey}}')+`<label class="fld narrow"><span>Add to</span><select class="inp" data-af="in"><option value="header" ${F.af.in==='header'?'selected':''}>Header</option><option value="query" ${F.af.in==='query'?'selected':''}>Query Params</option></select></label>`;
+    h+='</div>';
+    const filt=[['any','Any'],['inherit','Inherit'],['none','No Auth'],['bearer','Bearer'],['basic','Basic'],['apikey','API Key'],['oauth2','OAuth 2.0']];
+    h+=`<div class="frow"><label class="fld narrow"><span>Only requests whose auth is currently</span><select class="inp" data-f="onlyIf" style="width:180px">${filt.map(([v,l])=>`<option value="${v}" ${F.onlyIf===v?'selected':''}>${l}</option>`).join('')}</select></label></div>`;
+    el.innerHTML=h;return;
+  }
+  if(t==='preRequestScript'||t==='testScript'){
+    let h=`<div class="frow"><label class="fld narrow"><span>Action</span>${segH('scriptAction',F.scriptAction,[['add','Add code'],['clear','Clear script']],'')}</label>`;
+    if(F.scriptAction==='add')h+=`<label class="fld narrow"><span>Position</span>${segH('position',F.position,[['start','At the start'],['end','At the end'],['replace','Replace the script']],'')}</label>`;
+    h+='</div>';
+    if(F.scriptAction==='add')h+=`<textarea class="inp" id="frCode" data-f="code" placeholder="pm.test('Status is 200', () => pm.response.to.have.status(200));" spellcheck="false" aria-label="Code to add">${esc(F.code)}</textarea>`;
+    el.innerHTML=h;return;
+  }
+}
+
+/* ---- text search ---- */
+function textPreview(target=F.target,withDismissed=true){
+  const {re,err}=buildRe(F);
+  if(!F.find)return {empty:true};
+  if(err)return {err};
+  const items=[];let total=0,zero=0;
+  for(const it of scopeItems(F.cid,F.fid)){
+    if(withDismissed&&F.dismissedItems.has(it.obj.id))continue;
+    const ms=[];
+    for(const f of fieldsOf(it,target)){
+      const s=f.get();if(!s)continue;const r=findIn(s,re,F.replace,F.regex);zero+=r.zero;
+      const seen={};
+      r.list.forEach(m=>{const n=seen[m.text]=(seen[m.text]||0)+1;const key=`${it.obj.id}|${f.key}|${m.text}|${n}`;
+        if(withDismissed&&F.dismissed.has(key))return;ms.push({...m,key,field:f,s});});
+    }
+    if(ms.length){items.push({it,ms});total+=ms.length;}
+  }
+  return {items,total,zero};
+}
+function countsPerTarget(){const out={};TARGETS.forEach(([k])=>{const r=textPreview(k);out[k]=r.total||0;});return out;}
+function itemWarnings(it,ms){
+  const w=[];const o=it.obj;
+  if(isDirty(o.id))w.push('unsavedTab');
+  if(o.soap)w.push('soapEdited');
+  const undef=new Set();ms.forEach(m=>undefinedVarsIn(m.repl,o.collectionId).forEach(v=>undef.add(v)));
+  if(undef.size)w.push('undefinedVariable:'+[...undef].join(','));
+  // invalid JSON after replace
+  const byField={};ms.forEach(m=>{(byField[m.field.key]=byField[m.field.key]||{f:m.field,ms:[]}).ms.push(m);});
+  Object.values(byField).forEach(({f,ms})=>{if(!f.json)return;const before=f.get();const after=applyMatches(before,ms);if(okJson(before)&&!okJson(after))w.push('invalidJson');});
+  return w;
+}
+const okJson=s=>{try{JSON.parse(String(s).replace(/\{\{[^{}]+\}\}/g,'0'));return true;}catch{return false;}};
+const WARN_TEXT={unsavedTab:'unsaved changes in your tab',soapEdited:'WSDL request',invalidJson:'invalid JSON after replace'};
+function warnBadges(ws){return ws.map(w=>{if(w.startsWith('undefinedVariable:'))return `<span class="badge b-warning" title="Not defined in any scope">{{${esc(w.split(':')[1].split(',').join('}}, {{'))}}} not defined</span>`;
+  return `<span class="badge ${w==='invalidJson'||w==='unsavedTab'?'b-warning':'b-info'}">${WARN_TEXT[w]}</span>`;}).join('');}
+function ctxHtml(m){
+  if(m.field.secret&&!isVar(m.s))return `<span class="secret muted">${ic('lock','i12')}•••••• <span class="badge b-neutral">secret value</span></span>`;
+  const flat=s=>s.replace(/\n/g,'⏎').replace(/\t/g,' ');
+  const a=Math.max(0,m.idx-24),b=Math.min(m.s.length,m.idx+m.len+24);
+  return `${a>0?'…':''}${esc(flat(m.s.slice(a,m.idx)))}<del>${esc(flat(m.text))}</del>${m.repl?`<ins>${esc(flat(m.repl))}</ins>`:''}${esc(flat(m.s.slice(m.idx+m.len,b)))}${b<m.s.length?'…':''}`;
+}
+function itemHead(it,right,extraBadges=''){
+  const o=it.obj;const path=it.kind==='folder'?pathOf(o).join(' › '):pathOf(o).join(' › ');
+  const nameBtn=it.kind==='request'?`<button class="gname" data-open="${o.id}" title="Open ${esc(o.name)}">${esc(o.name)}</button>`:`<span class="gname">${esc(o.name)}</span>`;
+  return `<div class="ghead">${it.kind==='request'?methodLabel(o.method):`<span class="muted" style="display:inline-flex">${ic('folder','i13')}</span>`}${nameBtn}${it.kind==='folder'?'<span class="badge b-neutral">Folder settings</span>':''}<span class="path">${esc(path)}</span>${extraBadges}<span class="right">${right}</span></div>`;
+}
+function renderTextPreview(){
+  const r=F.result=textPreview();const pv=$('#frPreview');const st=$('#frStatus');const err=$('#frErr');
+  if(err){err.hidden=!r.err;err.textContent=r.err?`Invalid regular expression: ${r.err}`:'';const fi=$('#frFind');fi&&fi.classList.toggle('err',!!r.err);}
+  const scope=scopeItems(F.cid,F.fid);
+  if(!scope.some(i=>i.kind==='request')){st.innerHTML='';pv.innerHTML=`<div class="emptyst"><h3>No requests in this folder</h3></div>`;foot(0);return;}
+  if(r.empty){st.innerHTML='';pv.innerHTML=`<div class="emptyst">${ic('search','i20')}<span>Type above to search ${F.target==='all'?'URLs, params, headers, auth, bodies and scripts':TNAME[F.target]} in ${esc(scopeName())}.</span></div>`;foot(0);return;}
+  if(r.err){st.innerHTML='<b>0</b> matches';pv.innerHTML='';foot(0);return;}
+  const nReq=r.items.filter(i=>i.it.kind==='request').length,nF=r.items.length-nReq;
+  st.innerHTML=r.total?`<span data-testid="fr-count"><b>${r.total}</b> ${r.total===1?'match':'matches'} in <b>${r.items.length}</b> ${r.items.length===1?'request':'requests'}</span>${nF?`<span>(${plural(nReq,'request')}, ${plural(nF,'folder')})</span>`:''}`:'<span data-testid="fr-count"><b>0</b> matches</span>';
+  const nd=F.dismissed.size+F.dismissedItems.size;if(nd)st.innerHTML+=`<span>${nd} dismissed <button class="btn btn-ghost btn-sm" data-fr="undismissAll">Show again</button></span>`;
+  if(!r.total){
+    pv.innerHTML=`<div class="emptyst"><h3>No results</h3><span>${r.zero?'This pattern matches empty text.':'Search is on saved values; {{variables}} are not resolved.'}</span></div>`;foot(0);return;}
+  const col=colById(F.cid);const allW=new Set();let shown=0;
+  let h='';
+  const gw=[];if(col.fork)gw.push(['warn','This collection is a fork. Changed items stop receiving updates from the source collection.']);
+  for(const g of r.items){
+    if(shown>=F.limit)break;
+    const ws=itemWarnings(g.it,g.ms);ws.forEach(w=>allW.add(w.split(':')[0]));
+    const right=`<button class="btn btn-ghost btn-sm" data-replitem="${g.it.obj.id}">Replace in this ${g.it.kind}</button><button class="ibtn" data-dismissitem="${g.it.obj.id}" aria-label="Dismiss ${esc(g.it.obj.name)}" title="Dismiss">${ic('x')}</button>`;
+    h+=`<div class="grp" data-item="${g.it.obj.id}">${itemHead(g.it,right,warnBadges(ws))}`;
+    for(const m of g.ms){if(shown++>=F.limit)break;
+      h+=`<div class="mrow" data-key="${esc(m.key)}"><span class="fl" title="${esc(m.field.label)}">${esc(m.field.label)}${m.field.disabled?'<span class="badge b-neutral">disabled</span>':''}</span><span class="ctx">${ctxHtml(m)}</span><span class="acts"><button class="btn btn-ghost btn-sm" data-replone="${esc(m.key)}" title="Replace">Replace</button><button class="ibtn" data-dismiss="${esc(m.key)}" aria-label="Dismiss match" title="Dismiss">${ic('x')}</button></span></div>`;}
+    h+='</div>';
+  }
+  if(r.total>F.limit)h+=`<button class="btn btn-secondary more" data-fr="more">Show more</button>`;
+  if(allW.has('soapEdited'))gw.push(['info','These requests will count as edited in the next Refresh WSDL.']);
+  pv.innerHTML=(gw.length?`<div class="warns">${gw.map(([k,t])=>`<div class="warn ${k==='info'?'info':''}">${ic(k==='info'?'info':'warn')}<span>${esc(t)}</span></div>`).join('')}</div><div style="height:10px"></div>`:'')+h;
+  foot(r.total);
+}
+function foot(n){
+  const f=$('#frFoot');
+  if(F.mode==='text')f.innerHTML=`<span class="sp"></span><button class="btn btn-secondary" data-fr="close">Close</button><button class="btn btn-primary" data-fr="replaceAll" ${n?'':'disabled'} data-testid="fr-replace-all">Replace All</button>`;
+  else f.innerHTML=`<span class="sp"></span><button class="btn btn-secondary" data-fr="close">Close</button><button class="btn btn-primary" data-fr="apply" ${n?'':'disabled'} data-testid="fr-apply">Apply to ${plural(n,'request')}</button>`;
+}
+
+/* ---- structured ops ---- */
+function structOp(){ // describes the current structured operation (for logging + engine)
+  const t=F.target;
+  if(t==='query'||t==='headers'||t==='body'){
+    if(F.keyAction==='set')return {kind:'setKey',key:F.key.trim(),value:F.value,mode:F.keyMode==='existing'?'existingOnly':'orCreate'};
+    if(F.keyAction==='remove')return {kind:'removeKey',key:F.key.trim()};
+    return {kind:'reset',removeSoapHeaders:F.soapToo};
+  }
+  if(t==='auth'){const a={type:F.authType};if(F.authType==='bearer')a.bearer={token:F.af.token,prefix:F.af.prefix};if(F.authType==='basic')a.basic={username:F.af.username,password:F.af.password};if(F.authType==='apikey')a.apikey={key:F.af.key,value:F.af.value,in:F.af.in};
+    return {kind:'setAuth',auth:a,onlyIfType:F.onlyIf==='any'?null:[F.onlyIf],applyTo:'requests'};}
+  if(F.scriptAction==='clear')return {kind:'clearScript',applyTo:'requests'};
+  return {kind:'addSnippet',code:F.code,position:F.position,applyTo:'requests'};
+}
+function opReady(op){
+  if(op.kind==='setKey'||op.kind==='removeKey')return !!op.key;
+  if(op.kind==='addSnippet')return !!op.code.trim();
+  return true;
+}
+// runs op on an item (mutates `o`), returns {changed, reason, lines:[{label,before,after,del}], destr:{}}
+function runOp(op,it,o){
+  const t=F.target;const res={changed:false,lines:[],destr:{}};const R=reason=>({changed:false,reason,lines:[]});
+  const isFolder=it.kind==='folder';
+  if(t==='query'||t==='headers'||t==='body'){
+    if(o.connection&&t!=='headers')return R('connection request');
+    let rows,noun;
+    if(t==='query'){rows=o.params;noun='param';}
+    else if(t==='headers'){rows=o.headers;noun='header';}
+    else{if(o.body.mode!=='form-data'&&o.body.mode!=='urlencoded')return R('body is not form-data / urlencoded');rows=o.body.mode==='form-data'?o.body.formData:o.body.urlencoded;noun='field';}
+    const cmp=t==='headers'?(a,b)=>a.toLowerCase()===b.toLowerCase():(a,b)=>a===b;
+    const label=r=>`${t==='query'?'Query':t==='headers'?'Headers':'Body'} › ${r.key}`;
+    if(op.kind==='setKey'){
+      const hits=rows.filter(r=>cmp(r.key,op.key));const text=hits.filter(r=>r.type!=='file');
+      if(text.length){let any=false;text.forEach(r=>{if(r.value!==op.value){res.lines.push({label:label(r)+(r.enabled?'':' (disabled)'),before:r.value,after:op.value});r.value=op.value;any=true;}});
+        if(!any)return R('already has this value');}
+      else if(hits.length)return R(`“${op.key}” is a file field`);
+      else if(op.mode==='existingOnly')return R(`no “${op.key}” ${noun}`);
+      else{const nr=kv(op.key,op.value,true,t==='body'&&o.body.mode==='form-data'?{type:'text'}:{});rows.push(nr);res.lines.push({label:label(nr)+' (new)',before:null,after:op.value});}
+    }else if(op.kind==='removeKey'){
+      const keep=rows.filter(r=>!(cmp(r.key,op.key)&&r.type!=='file'));
+      if(keep.length===rows.length)return R(rows.some(r=>cmp(r.key,op.key))?`“${op.key}” is a file field`:`no “${op.key}” ${noun}`);
+      rows.filter(r=>!keep.includes(r)).forEach(r=>res.lines.push({label:label(r)+(r.enabled?'':' (disabled)'),before:r.value,after:null,del:true}));
+      rows.length=0;keep.forEach(r=>rows.push(r));
+      res.destr[t==='query'?'paramsDeleted':t==='headers'?'headersDeleted':'fieldsDeleted']=res.lines.length;
+    }else{ // reset
+      const keepSoap=t==='headers'&&o.soap&&!op.removeSoapHeaders;
+      const keep=rows.filter(r=>keepSoap&&/^(content-type|soapaction)$/i.test(r.key));
+      const gone=rows.filter(r=>!keep.includes(r));
+      if(!gone.length&&!(t==='query'&&splitUrl(o.url).query!=null))return R(keep.length?'only SOAP headers (kept)':`no ${noun}s`);
+      gone.forEach(r=>res.lines.push({label:label(r)+(r.enabled?'':' (disabled)'),before:r.value,after:null,del:true}));
+      rows.length=0;keep.forEach(r=>rows.push(r));
+      if(keep.length)res.lines.push({label:'Kept',before:null,after:keep.map(k=>k.key).join(', '),keep:true});
+      res.destr[t==='query'?'paramsDeleted':'headersDeleted']=gone.length;
+    }
+    if(t==='query'){const before=o.url;o.url=t==='query'&&op.kind==='reset'?(()=>{const s=splitUrl(o.url);return s.base+s.hash;})():buildUrl(o.url,o.params);if(before!==o.url)res.lines.push({label:'URL',before,after:o.url});}
+    res.changed=true;return res;
+  }
+  if(t==='auth'){
+    if(o.connection)return R('connection request');
+    const cur=o.auth.type;
+    if(op.onlyIfType&&!op.onlyIfType.includes(cur))return R(`auth is ${SHORT_AUTH[cur]}`);
+    const na=clone(op.auth);
+    if(JSON.stringify(stripAuth(o.auth))===JSON.stringify(stripAuth(na)))return R('already uses this auth');
+    res.lines.push({label:'Auth',before:authSummary(o.auth),after:authSummary(na)});
+    if(na.type==='none'&&cur!=='none')res.destr.authRemoved=1;
+    o.auth=na;res.changed=true;return res;
+  }
+  // scripts
+  const key=t;const cur=o[key]||'';
+  if(op.kind==='clearScript'){if(!cur.trim())return R('script is already empty');res.lines.push({label:TNAME[t],before:cur,after:null,del:true,code:true});o[key]='';res.destr.scriptsCleared=1;res.changed=true;return res;}
+  let nv;if(!cur.trim()||op.position==='replace')nv=op.code;else if(op.position==='start')nv=op.code+'\n\n'+cur;else nv=cur+'\n\n'+op.code;
+  if(nv===cur)return R('already has this code');
+  if(op.position==='replace'||!cur.trim())res.lines.push({label:TNAME[t],before:cur.trim()?cur:null,after:nv,code:true});
+  else res.lines.push({label:`${TNAME[t]} (added ${op.position==='start'?'at the start':'at the end'})`,before:null,after:op.code,code:true});
+  if(op.position==='replace'&&cur.trim())res.destr.scriptsReplaced=1;
+  o[key]=nv;res.changed=true;return res;
+}
+const stripAuth=a=>{const o={type:a.type};if(a[a.type])o[a.type]=a[a.type];return o;};
+function structPreview(){
+  const op=structOp();const t=F.target;
+  const scope=scopeItems(F.cid,F.fid).filter(it=>{
+    if(it.kind==='folder'){if(!['auth','preRequestScript','testScript'].includes(t))return false;const at=t==='auth'?op.applyTo:op.applyTo;return at!=='requests';}
+    if(['auth','preRequestScript','testScript'].includes(t)&&op.applyTo==='folders')return false;
+    return true;});
+  if(!opReady(op))return {op,notReady:true,scopeCount:scope.length};
+  // simulate on clones
+  const cf=new Map(S.folders.map(f=>[f.id,f]));const sim=[];
+  for(const it of scope){const c=clone(it.obj);const r=runOp(op,it,c);if(it.kind==='folder'&&r.changed&&!F.dismissedItems.has(it.obj.id))cf.set(c.id,c);sim.push({it,c,r});}
+  const changed=sim.filter(s=>s.r.changed&&!F.dismissedItems.has(s.it.obj.id));const unchanged=sim.filter(s=>!s.r.changed);
+  // inherited auth info, computed on the state after the change
+  if(t==='auth')sim.forEach(s=>{const target=s.r.changed?s.c:s.it.obj;if(target.auth.type==='inherit'){const ra=resolveAuth(target,id=>cf.get(id));s.inherit=`will use: ${authSummary(ra.auth)} (from ${ra.from})`;}});
+  // snippet runs N times
+  let runs=0;
+  if(op.kind==='addSnippet'){const fset=new Set(changed.filter(s=>s.it.kind==='folder').map(s=>s.it.obj.id));
+    changed.concat(scope.filter(i=>i.kind==='request').map(it=>({it,r:{changed:false}}))).forEach(s=>{if(s.it.kind!=='request')return;let n=changed.some(c=>c.it.obj.id===s.it.obj.id)?1:0;let fid=s.it.obj.folderId;while(fid){if(fset.has(fid))n++;fid=folderById(fid).parentFolderId;}runs=Math.max(runs,n);});}
+  return {op,sim,changed,unchanged,runs,scopeCount:sim.length};
+}
+function structWarnings(s){
+  const g=[];const col=colById(F.cid);
+  if(col.fork)g.push(['warn','This collection is a fork. Changed items stop receiving updates from the source collection.']);
+  if(s.runs>1)g.push(['warn',`This snippet will run ${s.runs} times for some requests (folder scripts run before each request inside them).`]);
+  const vals=s.op.kind==='setKey'?[s.op.value]:s.op.kind==='addSnippet'?[s.op.code]:s.op.kind==='setAuth'?Object.values(s.op.auth[s.op.auth.type]||{}):[];
+  const und=[...new Set(vals.flatMap(v=>undefinedVarsIn(v,F.cid)))];
+  if(und.length&&s.changed.length)g.push(['warn',`{{${und.join('}}, {{')}}} is not defined in any scope (collection, environment Staging, globals).`]);
+  if(s.changed.some(c=>c.it.obj.soap))g.push(['info','These requests will count as edited in the next Refresh WSDL.']);
+  return g;
+}
+function lineHtml(l){
+  const v=x=>x==null?'':esc(l.code?x:x);
+  if(l.keep)return `<div class="ln"><span class="k">${esc(l.label)}</span><span class="vv muted">${v(l.after)} (SOAP headers)</span></div>`;
+  const show=x=>l.code?`<span style="white-space:pre-wrap">${v(x)}</span>`:v(x);
+  let s;
+  if(l.before==null)s=`<ins>${show(l.after)}</ins>`;
+  else if(l.after==null)s=`<del>${show(l.before)}</del>${l.del?'<span class="arrow">deleted</span>':''}`;
+  else s=`<del>${show(l.before)}</del><span class="arrow">→</span><ins>${show(l.after)}</ins>`;
+  return `<div class="ln"><span class="k">${esc(l.label)}</span><span class="vv">${s}</span></div>`;
+}
+function renderStructPreview(){
+  const s=F.result=structPreview();const pv=$('#frPreview');const st=$('#frStatus');
+  if(!s.scopeCount&&!scopeItems(F.cid,F.fid).some(i=>i.kind==='request')){st.innerHTML='';pv.innerHTML='<div class="emptyst"><h3>No requests in this folder</h3></div>';foot(0);return;}
+  if(s.notReady){st.innerHTML='';const what=s.op.kind==='addSnippet'?'Write the code to add':'Enter a name';pv.innerHTML=`<div class="emptyst">${ic('search','i20')}<span>${what} to see which items change.</span></div>`;foot(0);return;}
+  st.innerHTML=`<span data-testid="fr-count">Will change <b>${s.changed.length}</b> of <b>${s.scopeCount}</b> ${s.scopeCount===1?'request':'requests'}</span>`;
+  const g=structWarnings(s);
+  let h=g.length?`<div class="warns">${g.map(([k,t])=>`<div class="warn ${k==='info'?'info':''}">${ic(k==='info'?'info':'warn')}<span>${esc(t)}</span></div>`).join('')}</div><div style="height:10px"></div>`:'';
+  for(const c of s.changed){
+    const ws=[];if(isDirty(c.it.obj.id))ws.push('unsavedTab');
+    h+=`<div class="grp" data-item="${c.it.obj.id}">${itemHead(c.it,`<button class="ibtn" data-dismissitem="${c.it.obj.id}" aria-label="Dismiss ${esc(c.it.obj.name)}" title="Dismiss">${ic('x')}</button>`,warnBadges(ws))}<div class="chg">${c.r.lines.map(lineHtml).join('')}${c.inherit?`<div class="ln"><span class="k"></span><span class="vv muted" style="font-family:var(--font-sans)">${esc(c.inherit)}</span></div>`:''}</div></div>`;
+  }
+  if(!s.changed.length)h+=`<div class="emptyst" style="min-height:120px;height:auto"><h3>Nothing to change</h3><span>No item in ${esc(scopeName())} needs this change.</span></div>`;
+  const dism=s.sim.filter(x=>x.r.changed&&F.dismissedItems.has(x.it.obj.id));
+  const un=s.unchanged.concat(dism.map(d=>({...d,r:{reason:'dismissed'}})));
+  if(un.length){
+    h+=`<button class="collapse" data-fr="toggleUnchanged" aria-expanded="${F.showUnchanged}">${ic(F.showUnchanged?'cd':'cr','i13')}Unchanged (${un.length})</button>`;
+    if(F.showUnchanged)h+=un.map(u=>`<div class="unch">${u.it.kind==='request'?methodLabel(u.it.obj.method):ic('folder','i13')}<span>${esc(u.it.obj.name)}</span>${u.it.kind==='folder'?'<span class="badge b-neutral">Folder settings</span>':''}<span class="why">${esc(u.r.reason)}${u.inherit?' · '+esc(u.inherit):''}</span>${u.r.reason==='dismissed'?`<button class="btn btn-ghost btn-sm" data-undismiss="${u.it.obj.id}">Restore</button>`:''}</div>`).join('');
+  }
+  pv.innerHTML=h;foot(s.changed.length);
+}
+
+let deb=null;
+function refresh(debounced){
+  clearTimeout(deb);
+  const run=()=>{if(!F)return;if(F.mode==='text'){renderTextPreview();renderTargets();}else if(!F.target)renderPicker();else renderStructPreview();};
+  if(debounced)deb=setTimeout(run,200);else run();
+}
+
+/* ---- apply ---- */
+function applyText(groups,how){
+  let nMatches=0;const changedIds=[];
+  for(const g of groups){
+    const o=g.it.obj;const byField={};
+    g.ms.forEach(m=>{(byField[m.field.key]=byField[m.field.key]||{ms:[]}).ms.push(m);});
+    // re-read live fields so setters point at the live object
+    const live=fieldsOf(g.it,F.target);
+    Object.entries(byField).forEach(([k,{ms}])=>{const f=live.find(x=>x.key===k);f.set(applyMatches(f.get(),ms));nMatches+=ms.length;});
+    if(g.it.kind==='request')postSync(o);
+    changedIds.push(o.id);
+  }
+  afterChange(changedIds);
+  log('apply',{how,scope:scopeName(),collectionId:F.cid,folderId:F.fid,target:F.target,op:{kind:'text',find:F.find,replace:F.replace,matchCase:F.matchCase,wholeWord:F.wholeWord,regex:F.regex},
+    changed:{requests:groups.filter(g=>g.it.kind==='request').length,folders:groups.filter(g=>g.it.kind==='folder').length,matches:nMatches},items:changedIds});
+  return nMatches;
+}
+function afterChange(ids){
+  ids.forEach(id=>{const t=tabOf(id);if(t&&t.draft)t.banner=true;});
+  renderAll();
+}
+function applyStruct(s){
+  const ids=[];
+  for(const c of s.changed){runOp(s.op,c.it,c.it.obj);if(F.target==='query'&&c.it.kind==='request')syncPathVars(c.it.obj);ids.push(c.it.obj.id);}
+  afterChange(ids);
+  log('apply',{how:'structured',scope:scopeName(),collectionId:F.cid,folderId:F.fid,target:F.target,op:s.op,
+    changed:{requests:s.changed.filter(c=>c.it.kind==='request').length,folders:s.changed.filter(c=>c.it.kind==='folder').length},items:ids});
+}
+
+/* ---- confirm ---- */
+function confirmBox({title,summary,breakdown,destr,warns,label,danger,onOk}){
+  log('confirm-open',{title,summary});
+  $('#confirmRoot').innerHTML=`<div class="overlay confirm" id="cfOverlay"><div class="cdlg" role="alertdialog" aria-modal="true" aria-labelledby="cfTitle" aria-describedby="cfDesc" data-testid="fr-confirm">
+    <div class="h ${danger?'':'info'}"><span class="ic">${ic('warn','i20')}</span><h2 id="cfTitle">${esc(title)}</h2></div>
+    <div id="cfDesc"><p class="sum">${summary}</p>${breakdown?`<p class="brk">${esc(breakdown)}</p>`:''}
+    ${destr.length?`<ul class="destr">${destr.map(d=>`<li>${esc(d)}</li>`).join('')}</ul>`:''}
+    ${warns.length?`<ul class="wl">${warns.map(d=>`<li>${esc(d)}</li>`).join('')}</ul>`:''}
+    <p class="undo">This cannot be undone.</p></div>
+    <div class="btns"><button class="btn btn-secondary" id="cfCancel">Cancel</button><button class="btn ${danger?'btn-danger':'btn-primary'}" id="cfOk">${esc(label)}</button></div></div></div>`;
+  const close=()=>{$('#confirmRoot').innerHTML='';};
+  $('#cfCancel').onclick=()=>{log('confirm-cancel',{title});close();};
+  $('#cfOverlay').onclick=e=>{if(e.target.id==='cfOverlay'){log('confirm-cancel',{title});close();}};
+  $('#cfOk').onclick=()=>{close();onOk();};
+  $('#cfCancel').focus();
+}
+const confirmOpen=()=>!!$('#cfOverlay');
+function textConfirm(groups,how){
+  const n=groups.reduce((a,g)=>a+g.ms.length,0);const nR=groups.filter(g=>g.it.kind==='request').length,nF=groups.length-nR;
+  const per={};groups.forEach(g=>g.ms.forEach(m=>{per[m.field.group]=(per[m.field.group]||0)+1;}));
+  const warns=[];const ws=new Set();groups.forEach(g=>itemWarnings(g.it,g.ms).forEach(w=>ws.add(w)));
+  const dirty=groups.filter(g=>isDirty(g.it.obj.id)).length;if(dirty)warns.push(`${plural(dirty,'request')} with unsaved changes in your tab. The tab will ask whether to load the new version.`);
+  if(colById(F.cid).fork)warns.push('This collection is a fork. Changed items stop receiving updates from the source collection.');
+  if(ws.has('soapEdited'))warns.push('WSDL requests will count as edited in the next Refresh WSDL.');
+  [...ws].filter(w=>w.startsWith('undefinedVariable:')).forEach(w=>warns.push(`{{${w.split(':')[1].split(',').join('}}, {{')}}} is not defined in any scope.`));
+  if(ws.has('invalidJson'))warns.push('Some JSON bodies become invalid JSON after the replace.');
+  const destr=F.replace===''?[`Deletes the found text (Replace is empty) in ${plural(n,'place')}`]:[];
+  const where=[nR?plural(nR,'request'):'',nF?plural(nF,'folder'):''].filter(Boolean).join(' and ');
+  confirmBox({title:how==='all'?'Replace all?':`Replace in ${groups[0].it.obj.name}?`,
+    summary:`Replace <b>${plural(n,'match','matches')}</b> in <b>${esc(where)}</b>`,
+    breakdown:Object.entries(per).map(([k,v])=>`${k}: ${v}`).join(' · '),destr,warns,label:'Replace',danger:F.replace==='',
+    onOk:()=>{const m=applyText(groups,how);toast(`Replaced ${plural(m,'match','matches')} in ${where}`);refresh();}});
+}
+function structConfirm(){
+  const s=structPreview();const op=s.op;const nR=s.changed.filter(c=>c.it.kind==='request').length,nF=s.changed.length-nR;
+  const where=[nR?plural(nR,'request'):'',nF?plural(nF,'folder'):''].filter(Boolean).join(' and ');
+  const tn=F.target==='query'?'query params':F.target==='headers'?'headers':F.target==='body'?'form fields':'';
+  let summary;
+  if(op.kind==='setKey')summary=`Set <b>${esc(op.key)}</b> = <b>${esc(op.value)}</b> in ${where}`;
+  else if(op.kind==='removeKey')summary=`Remove <b>${esc(op.key)}</b> from ${where}`;
+  else if(op.kind==='reset')summary=`Reset ${tn} in ${where}`;
+  else if(op.kind==='setAuth')summary=`Set auth to <b>${esc(AUTH_NAMES[op.auth.type])}</b> in ${where}`;
+  else if(op.kind==='clearScript')summary=`Clear the ${esc(TNAME[F.target])} script in ${where}`;
+  else summary=`Add code (${op.position==='start'?'at the start':op.position==='end'?'at the end':'replacing the script'}) to the ${esc(TNAME[F.target])} script in ${where}`;
+  const D={};s.changed.forEach(c=>Object.entries(c.r.destr).forEach(([k,v])=>{D[k]=(D[k]||0)+v;}));
+  const destr=[];
+  if(D.headersDeleted)destr.push(`Deletes ${plural(D.headersDeleted,'header')}`);
+  if(D.paramsDeleted)destr.push(`Deletes ${plural(D.paramsDeleted,'query param')}`);
+  if(D.fieldsDeleted)destr.push(`Deletes ${plural(D.fieldsDeleted,'form field')}`);
+  const cl=(k,verb)=>{const r=s.changed.filter(c=>c.r.destr[k]&&c.it.kind==='request').length,f=s.changed.filter(c=>c.r.destr[k]&&c.it.kind==='folder').length;if(r||f)destr.push(`${verb} ${[r?plural(r,'request'):'',f?plural(f,'folder'):''].filter(Boolean).join(' and ')}`);};
+  cl('scriptsCleared','Clears the script of');cl('scriptsReplaced','Replaces the whole script in');cl('authRemoved','Removes auth from');
+  const perF={};s.changed.forEach(c=>{const k=c.it.kind==='folder'?'Folder '+(F.target==='auth'?'auth':TNAME[F.target].toLowerCase()):TNAME[F.target];perF[k]=(perF[k]||0)+1;});
+  const warns=[];const dirty=s.changed.filter(c=>isDirty(c.it.obj.id)).length;
+  if(dirty)warns.push(`${plural(dirty,'request')} with unsaved changes in your tab. The tab will ask whether to load the new version.`);
+  structWarnings(s).forEach(([,t])=>warns.push(t));
+  const danger=destr.length>0||op.kind==='reset'||op.kind==='removeKey'||op.kind==='clearScript'||(op.kind==='addSnippet'&&op.position==='replace')||(op.kind==='setAuth'&&op.auth.type==='none');
+  confirmBox({title:'Apply changes?',summary,breakdown:Object.entries(perF).map(([k,v])=>`${k}: ${v}`).join(' · '),destr,warns,label:'Apply',danger,
+    onOk:()=>{applyStruct(s);toast(`Updated ${where}`);refresh();}});
+}
+
+/* ---- dialog events ---- */
+document.addEventListener('click',e=>{
+  if(!F||!e.target.closest('#frOverlay'))return;
+  if(e.target.id==='frOverlay')return; // clicking the backdrop does not close (prevents losing a search)
+  const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if(d.fr==='close'){closeFR();return;}
+  if(d.target){if(F.target===d.target)return;F.target=d.target;F.dismissed.clear();F.dismissedItems.clear();F.showUnchanged=false;log('target',{target:F.target,mode:F.mode});renderFRAll();focusFirst();return;}
+  if(d.mode){if(F.mode===d.mode)return;F.mode=d.mode;if(F.mode==='struct'&&!hasStruct(F.target))F.target=null;F.dismissedItems.clear();log('mode',{mode:F.mode,target:F.target});renderFRAll();focusFirst();return;}
+  if(d.tg){F[d.tg]=!F[d.tg];b.setAttribute('aria-pressed',F[d.tg]);F.dismissed.clear();log('toggle',{[d.tg]:F[d.tg]});refresh();return;}
+  if(d.set){F[d.set]=d.val;log('option',{[d.set]:d.val});renderForm();refresh();focusFirst(true);return;}
+  if(d.open){const id=d.open;openRequest(id);return;}
+  if(d.dismiss){F.dismissed.add(d.dismiss);log('dismiss-match',{key:d.dismiss});refresh();return;}
+  if(d.dismissitem){F.dismissedItems.add(d.dismissitem);log('dismiss-item',{id:d.dismissitem});refresh();return;}
+  if(d.undismiss){F.dismissedItems.delete(d.undismiss);refresh();return;}
+  if(d.replone){const r=textPreview();for(const g of r.items){const m=g.ms.find(x=>x.key===d.replone);if(m){applyText([{it:g.it,ms:[m]}],'single');toast('Replaced 1 match');refresh();break;}}return;}
+  if(d.replitem){const r=textPreview();const g=r.items.find(x=>x.it.obj.id===d.replitem);if(g)textConfirm([g],'item');return;}
+  if(d.fr==='replaceAll'){const r=textPreview();if(r.total)textConfirm(r.items,'all');return;}
+  if(d.fr==='apply'){structConfirm();return;}
+  if(d.fr==='toggleUnchanged'){F.showUnchanged=!F.showUnchanged;refresh();return;}
+  if(d.fr==='undismissAll'){F.dismissed.clear();F.dismissedItems.clear();refresh();return;}
+  if(d.fr==='more'){F.limit+=500;refresh();return;}
+});
+function focusFirst(keep){if(keep)return;setTimeout(()=>{const el=$('#frForm input:not([type=checkbox]),#frForm textarea')||$('#frPreview .card');el&&el.focus();},0);}
+document.addEventListener('input',e=>{
+  if(!F||!e.target.closest('#frOverlay'))return;const t=e.target;
+  if(t.dataset.f){F[t.dataset.f]=t.value;if(['find','replace','matchCase'].includes(t.dataset.f)){F.dismissed.clear();}
+    if(t.dataset.f==='authType'){renderForm();refresh();return;}
+    refresh(true);}
+  if(t.dataset.af){F.af[t.dataset.af]=t.value;refresh(true);}
+});
+document.addEventListener('change',e=>{
+  if(!F||!e.target.closest('#frOverlay'))return;const t=e.target;
+  if(t.dataset.c){F[t.dataset.c]=t.checked;log('option',{[t.dataset.c]:t.checked});refresh();}
+  if(t.tagName==='SELECT'){if(t.dataset.f){F[t.dataset.f]=t.value;log('option',{[t.dataset.f]:t.value});if(t.dataset.f==='authType')renderForm();refresh();}if(t.dataset.af){F.af[t.dataset.af]=t.value;refresh();}}
+  if(t.dataset.f==='find'||t.dataset.f==='replace'||t.dataset.f==='key'||t.dataset.f==='value'||t.dataset.f==='code')log('typed',{field:t.dataset.f,value:t.value});
+});
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape')return;
+  if(confirmOpen()){$('#cfCancel').click();e.stopPropagation();return;}
+  if(F&&!menuEl){e.preventDefault();if(hasTyped())askDiscard();else closeFR();}
+});
+function hasTyped(){return !!(F.find||F.replace||F.key||F.value||F.code||Object.entries(F.af).some(([k,v])=>v&&!(k==='prefix'&&v==='Bearer')&&!(k==='in')));}
+function askDiscard(){
+  log('discard-ask');
+  $('#confirmRoot').innerHTML=`<div class="overlay confirm" id="cfOverlay"><div class="cdlg" role="alertdialog" aria-modal="true" aria-labelledby="cfTitle" style="max-width:420px">
+    <div class="h info"><span class="ic">${ic('warn','i20')}</span><h2 id="cfTitle">Close ${F.mode==='text'?'Find and replace':'Bulk edit'}?</h2></div>
+    <p class="sum" style="font-size:13px">What you typed will be lost. Nothing was changed.</p>
+    <div class="btns"><button class="btn btn-secondary" id="cfCancel">Keep editing</button><button class="btn btn-primary" id="cfOk">Close</button></div></div></div>`;
+  const close=()=>{$('#confirmRoot').innerHTML='';};
+  $('#cfCancel').onclick=()=>{close();log('discard-cancel');};
+  $('#cfOverlay').onclick=e=>{if(e.target.id==='cfOverlay')close();};
+  $('#cfOk').onclick=()=>{close();closeFR();};
+  $('#cfCancel').focus();
+}
+
+/* ---- global search (Ctrl+K) ---- */
+let GS=null;
+function openGS(){if(F)return;log('open-global-search');GS={q:'',sel:0,list:[]};
+  $('#gsRoot').innerHTML=`<div class="gs" id="gsOverlay"><div class="gsbox" role="dialog" aria-label="Search"><input class="inp" id="gsInput" placeholder="Search requests, or find and replace…" autocomplete="off" spellcheck="false"><div class="gslist" id="gsList" role="listbox"></div></div></div>`;
+  renderGS();$('#gsInput').focus();}
+function closeGS(){$('#gsRoot').innerHTML='';GS=null;}
+function gsItems(){
+  const q=GS.q.trim().toLowerCase();const toks=q.split(/\s+/).filter(Boolean);const hit=txt=>toks.every(t=>txt.toLowerCase().includes(t));
+  const acts=[];
+  S.collections.filter(c=>c.role==='editor').forEach(c=>{
+    const kw=' find replace search text url host rename change';const kwB=' bulk edit set add remove reset header headers auth authorization params query body fields script scripts tests pre-request snippet all requests';
+    acts.push({kind:'act',label:`Find and replace in ${c.name}…`,run:()=>openFR(c.id,null,{via:'global-search'}),txt:`Find and replace in ${c.name}`+kw});
+    acts.push({kind:'act',label:`Bulk edit requests in ${c.name}…`,run:()=>openFR(c.id,null,{mode:'struct',via:'global-search'}),txt:`Bulk edit requests in ${c.name}`+kwB});
+    if(q)S.folders.filter(f=>f.collectionId===c.id&&toks.some(t=>f.name.toLowerCase().includes(t))).forEach(f=>{const nm=[...pathOf(f),f.name].join(' › ');
+      acts.push({kind:'act',label:`Find and replace in ${nm}…`,run:()=>openFR(c.id,f.id,{via:'global-search'}),txt:`Find and replace in ${nm}`+kw});
+      acts.push({kind:'act',label:`Bulk edit requests in ${nm}…`,run:()=>openFR(c.id,f.id,{mode:'struct',via:'global-search'}),txt:`Bulk edit requests in ${nm}`+kwB});});
+  });
+  const reqs=S.requests.filter(r=>q&&hit(r.name+' '+r.url)).slice(0,8).map(r=>({kind:'req',r,run:()=>openRequest(r.id)}));
+  return {reqs,acts:acts.filter(a=>!q||hit(a.txt))};
+}
+function renderGS(){const {reqs,acts}=gsItems();GS.list=[...reqs,...acts];GS.sel=Math.min(GS.sel,Math.max(0,GS.list.length-1));let i=0;
+  const row=it=>{const n=i++;return it.kind==='req'?`<button class="gsi" role="option" aria-selected="${n===GS.sel}" data-gs="${n}">${methodLabel(it.r.method)}<span>${esc(it.r.name)}</span><span class="sub">${esc(pathOf(it.r).join(' › '))}</span></button>`
+    :`<button class="gsi" role="option" aria-selected="${n===GS.sel}" data-gs="${n}" data-testid="gs-action">${ic(it.label.startsWith('Bulk')?'edit':'search','i14')}<span>${esc(it.label)}</span></button>`;};
+  $('#gsList').innerHTML=(reqs.length?`<div class="gsh">Requests</div>${reqs.map(row).join('')}`:'')+(acts.length?`<div class="gsh">Actions</div>${acts.map(row).join('')}`:'')+(!GS.list.length?'<div class="gsh">No results</div>':'');}
+$('#gsearch').addEventListener('click',openGS);
+$('#gsearch').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openGS();}});
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();GS?closeGS():openGS();return;}
+  if(!GS)return;
+  if(e.key==='Escape'){e.stopImmediatePropagation();closeGS();}
+  else if(e.key==='ArrowDown'){e.preventDefault();GS.sel=Math.min(GS.sel+1,GS.list.length-1);renderGS();}
+  else if(e.key==='ArrowUp'){e.preventDefault();GS.sel=Math.max(GS.sel-1,0);renderGS();}
+  else if(e.key==='Enter'){e.preventDefault();const it=GS.list[GS.sel];if(it){closeGS();log('global-search-pick',{label:it.label||it.r.name});it.run();}}
+},true);
+document.addEventListener('input',e=>{if(GS&&e.target.id==='gsInput'){GS.q=e.target.value;GS.sel=0;renderGS();}});
+document.addEventListener('click',e=>{if(!GS)return;if(e.target.id==='gsOverlay'){closeGS();return;}const b=e.target.closest('[data-gs]');if(b){const it=GS.list[+b.dataset.gs];closeGS();log('global-search-pick',{label:it.label||it.r.name});it.run();}});
+
+renderAll();
+</script>
+</body>
+</html>
