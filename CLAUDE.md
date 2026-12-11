@@ -57,7 +57,7 @@ For every assigned bug, you MUST adhere to the following sequence:
 - One tag per image: the exact `version` of root `package.json`. `.github/workflows/docker-publish.yml` runs only on `master` and `dev` and publishes (`itayp/reqspace`): `master` -> `X.Y.Z`; `dev` -> `X.Y.Z-dev`. No `latest`, no `sha-*`, no branch tags (only the `buildcache` tag stays, for build cache). `.github/workflows/deploy.yml` (master -> GHCR) uses the same `package.json` version.
 - **Always bump the tag (the patch of `version` in root `package.json`) before EVERY `git push`** (any branch, even a small follow-up or a docs/test-only commit): bump, commit, then push. Check `git show origin/dev:package.json` first so the number is higher than what is already on the remote; afterwards confirm local and `origin/dev` show the same version.
 - **When to promote:** `dev` after spot-check tests (the smallest slice covering the change). `master` only after the user has verified the Electron build AND the browser e2e suite; the user promotes master, never do it on your own.
-- To raise the minor/major, edit `version` in root `package.json` (`chore: release X.Y.0`). Electron releases trigger on an `X.Y.0` bump on master.
+- **Every promotion to `master` bumps the middle number (minor) and resets the patch** (e.g. `1.11.55` -> `1.12.0`, `chore: release X.Y.0`), because a promotion is a feature release. Every push to `dev` bumps only the last number (patch). Electron releases trigger on an `X.Y.0` bump on master. For a major, edit the first number the same way. Add a `## X.Y.0` line to `CHANGELOG.md` for the release.
 - After pushing, check the Actions run is green and the expected tag exists on Docker Hub.
 
 ## Finishing a worktree or branch

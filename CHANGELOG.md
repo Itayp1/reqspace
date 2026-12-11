@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.12.0 (2026-12-11)
+- File variables, temporary files, the What's new card and the new right-click file menus are now in the main release (details under 1.11.53 and 1.11.54).
+
 ## 1.11.54 (2026-12-11)
 - What's new: after an update a small card tells you so, and this list opens from it. You can open it any time from Settings > About (on a phone also from the top bar's "More actions" menu).
 - Right-click in a text body: "Insert file…" and "Insert variable…" are now at the top of the menu, and the body toolbar has an "Insert file…" button. On a file written out as base64, or inside a {{variable}}, "Put a file here…" replaces the whole of it.
