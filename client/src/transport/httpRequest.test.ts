@@ -268,6 +268,7 @@ describe('extension: request settings (EXT-SETTINGS)', () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync(new URL('../../../extension/background.js', import.meta.url), 'utf-8');
     let received: (d: any) => void = () => {};
+    let sending: (d: any) => void = () => {};
     const on = { addListener: () => {} };
     const chrome = {
       storage: { local: { get: async () => ({ originAllowlist: ['http://app'] }) }, session: { get: async () => ({}), set: async () => {} }, onChanged: on },
@@ -275,9 +276,16 @@ describe('extension: request settings (EXT-SETTINGS)', () => {
       scripting: { unregisterContentScripts: async () => {}, registerContentScripts: async () => {} },
       tabs: { query: async () => [] },
       declarativeNetRequest: { getSessionRules: async () => [], updateSessionRules: async () => {} },
-      webRequest: { onHeadersReceived: { addListener: (fn: (d: any) => void) => { received = fn; } } },
+      webRequest: {
+        onBeforeSendHeaders: { addListener: (fn: (d: any) => void) => { sending = fn; } },
+        onHeadersReceived: { addListener: (fn: (d: any) => void) => { received = fn; } },
+      },
     };
-    const handle = new Function('chrome', 'fetch', `${src}\nreturn handleRequest;`)(chrome, (url: string, init: any) => fetchImpl(url, init, received));
+    const handle = new Function('chrome', 'fetch', `${src}\nreturn handleRequest;`)(chrome, (url: string, init: any) => {
+      // As in Chrome: the request is seen leaving (with its headers) before its response arrives.
+      sending({ tabId: -1, requestId: '1', url, requestHeaders: [...init.headers].map(([name, value]) => ({ name, value })) });
+      return fetchImpl(url, init, (d) => received({ requestId: '1', ...d }));
+    });
     return (payload: object) => handle({ method: 'GET', url: 'http://t/x', headers: {}, ...payload }, 'http://app');
   }
 

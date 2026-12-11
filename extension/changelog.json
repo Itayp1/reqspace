@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.5.1",
+    "changes": [
+      "Requests sent at the same time to the same address no longer get each other's Cookie, User-Agent or Set-Cookie.",
+      "Set-Cookie is no longer lost when many responses arrive together.",
+      "A site allowed right after installing is picked up reliably."
+    ]
+  },
+  {
     "version": "1.5.0",
     "changes": [
       "The request timeout and \"Follow redirects: off\" are now honoured. A redirect that is not followed has its status and headers, but no body."
