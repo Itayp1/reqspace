@@ -937,6 +937,32 @@ test('[DELETE-DRAFT] a request deleted by a teammate keeps my unsaved tab and of
 });
 });
 
+// FOLDER-DELETE-TABS: deleting a folder or collection left the tabs of its requests open, pointing at nothing.
+for (const what of ['folder', 'collection'] as const) {
+  test(`[FOLDER-DELETE-TABS] a ${what} deleted by a teammate closes its clean tabs and keeps the unsaved one`, async ({ page }) => {
+    const { id, bob } = await openTeamRequest(page, `del${what}`);
+    const open = await (await bob.get(`/api/requests/${id}`)).json();
+    const folder = await (await bob.post(`/api/collections/${open.collectionId}/folders`, { data: { name: 'Gone' } })).json();
+    for (const name of ['CleanOne', 'DraftOne']) {
+      await bob.post(`/api/collections/${open.collectionId}/requests`, { data: { name, folderId: folder._id, method: 'GET', url: `https://mock.test/${name}` } });
+    }
+    await page.getByTestId('node-Gone').click();
+    await page.getByTestId('node-CleanOne').click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://mock.test/CleanOne');
+    await page.getByTestId('node-DraftOne').click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://mock.test/DraftOne');
+    await page.getByTestId('request-url-input').fill('https://mock.test/unsaved');
+
+    const target = what === 'folder' ? `/api/folders/${folder._id}` : `/api/collections/${open.collectionId}`;
+    expect((await bob.delete(target)).ok()).toBeTruthy();
+    await expect(page.getByText('"DraftOne" was deleted')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://mock.test/unsaved');
+    await expect(page.getByRole('tab', { name: /CleanOne/ })).toHaveCount(0);
+    // The request outside the folder stays; one in a deleted collection goes with it.
+    await expect(page.getByRole('tab', { name: /Req26/ })).toHaveCount(what === 'folder' ? 1 : 0);
+  });
+}
+
 // SAVE-FALSE-CONFLICT-2: after a clean tab silently took another window's save, Ctrl+Z brought back the
 // tab's own older text, and the next Ctrl+S overwrote the other window's change with no conflict prompt.
 test('undo cannot step back past a version taken from another window', async ({ page, browser }) => {

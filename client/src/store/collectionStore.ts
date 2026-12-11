@@ -269,6 +269,16 @@ async function syncOpenTabsRequest(id: string, change: { name: string } | 'delet
   }));
 }
 
+/** FOLDER-DELETE-TABS: a folder or collection is gone; ask the server which open requests went with it. */
+async function syncTabsAfterTreeDelete() {
+  const { useRequestStore } = await import('./requestStore');
+  for (const t of useRequestStore.getState().tabs) {
+    const id = t._id;
+    if (!id || t.tabType === 'environment') continue;
+    api.get(`/requests/${id}`).catch((e) => { if (e?.response?.status === 404) void syncOpenTabsRequest(id, 'deleted-remotely'); });
+  }
+}
+
 export const useCollectionStore = create<CollectionStore>((set, get) => ({
   collections: [],
   foldersByCollection: {},
@@ -290,6 +300,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     collections: state.collections.map(c => (c._id === id ? { ...c, isFork: false, forkSyncError: null } : c)),
   })),
   applyCollectionDeleted: (id) => set((state) => {
+    void syncTabsAfterTreeDelete();
     const nextF = { ...state.foldersByCollection };
     delete nextF[id];
     const nextR = { ...state.requestsByFolder };
@@ -324,6 +335,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     };
   }),
   applyFolderDeleted: (id) => set((state) => {
+    void syncTabsAfterTreeDelete();
     const nextF = { ...state.foldersByCollection };
     for (const key of Object.keys(nextF)) {
       if (Array.isArray(nextF[key])) {
