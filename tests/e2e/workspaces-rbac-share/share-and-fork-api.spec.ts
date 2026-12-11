@@ -63,12 +63,22 @@ test.describe('Share links and forks (API + share page)', () => {
     const u = await newUser('docsx');
     const { colId } = await mkCollection(u.ctx, u.wsId, 'DocsX', [{
       name: 'S', url: 'http://x.test/a?access_token=QSECRET', auth: { type: 'bearer', bearer: { token: 'BEARERSECRET' } },
+      body: { mode: 'raw', rawLanguage: 'json', raw: '{"sku":"PEN-1","card":{"number":"4111 1111 1111 1111","cvv":"CVV987"},"ref":"4111111111111112"}' },
     }]);
     const res = await u.ctx.get(`/api/share/collection/${colId}/docs-export`);
     expect(res.status()).toBe(200);
     const text = await res.text();
-    for (const s of ['QSECRET', 'BEARERSECRET']) expect(text, s).not.toContain(s);
-    expect((await res.json()).requests[0].name).toBe('S');
+    // Card numbers (Luhn-valid digits) and card codes are secrets too; other long numbers stay.
+    for (const s of ['QSECRET', 'BEARERSECRET', '4111 1111 1111 1111', 'CVV987']) expect(text, s).not.toContain(s);
+    expect(text).toContain('PEN-1');
+    expect(text).toContain('4111111111111112');
+    const doc = await res.json();
+    expect(doc.requests[0].name).toBe('S');
+    // A removed value becomes a {{name}} the reader fills in (a share link keeps it empty).
+    expect(doc.requests[0].url).toBe('http://x.test/a?access_token={{access_token}}');
+    expect(doc.requests[0].body.raw).toContain('"number": "{{number}}"');
+    expect(doc.variables.map((v: any) => v.key)).toEqual(expect.arrayContaining(['access_token', 'number', 'cvv']));
+    expect(doc.variables.find((v: any) => v.key === 'access_token').secret).toBe(true);
     const stranger = await newUser('docsy');
     expect((await stranger.ctx.get(`/api/share/collection/${colId}/docs-export`)).status()).toBe(404);
     expect((await (await newCtx()).get(`/api/share/collection/${colId}/docs-export`)).status()).toBe(401);
