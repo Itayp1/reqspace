@@ -861,6 +861,35 @@ test.describe('environment conflicts across client sessions', () => {
     await expect(banner).toHaveCount(0);
   });
 
+  // ENV-DRAFT: the unsaved rows lived in the editor only, so switching to another tab threw them away silently.
+  test('[ENV-DRAFT] unsaved environment edits survive switching tabs, and Save still asks about a newer version', async ({ page }) => {
+    const { wsId, envId } = await openEnv(page, 'envdraft');
+    await page.getByTestId('env-var-initial-0').fill('mine');
+    await page.getByTestId('new-tab-btn').click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveCount(0);
+    expect((await page.request.put(`/api/environments/${envId}`, { data: { name: 'Shared', variables: [ev('host', 'theirs')] } })).ok()).toBeTruthy();
+    await page.waitForTimeout(1000);
+    await page.getByTestId('env-node-Shared').click();
+    await expect(page.getByTestId('env-var-initial-0')).toHaveValue('mine');
+    await expect(page.getByTestId('conflict-indicator')).toBeVisible();
+    await page.getByTestId('env-save-btn').click();
+    await expect(page.getByTestId('confirm-extra-btn')).toHaveText('Load server version');
+    expect(await stored(page, wsId)).toBe('theirs');
+  });
+
+  test('[ENV-DRAFT] unsaved profile variables survive switching tabs', async ({ page }) => {
+    await openEnv(page, 'profdraft');
+    await page.getByTestId('env-profile-variables-btn').click();
+    const editor = page.getByTestId('profile-variables-editor');
+    await editor.getByRole('button', { name: /add variable/i }).first().click();
+    await editor.getByPlaceholder('New variable').last().fill('draft_key');
+    await page.getByTestId('new-tab-btn').click();
+    await expect(editor).toHaveCount(0);
+    await page.getByTestId('env-profile-variables-btn').click();
+    await expect(editor.getByPlaceholder('New variable').last()).toHaveValue('draft_key');
+    await expect(editor.getByTestId('env-save-btn')).toBeEnabled();
+  });
+
   test('the conflict dialog loads the server version', async ({ page }) => {
     const { envId } = await openEnv(page, 'envdlgload');
     await page.getByTestId('env-var-initial-0').fill('mine');

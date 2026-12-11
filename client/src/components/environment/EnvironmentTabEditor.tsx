@@ -15,6 +15,9 @@ import type { EnvironmentVariable } from '../../store/environmentStore';
 import { customConfirm, conflictChoice, confirmDiscardEdits } from '../../utils/dialog';
 import { useConflictBanner, savedByLabel } from '../../store/conflictStore';
 
+// ENV-DRAFT: unsaved rows per tab, so switching tabs does not drop them. Memory only: a reload starts clean.
+const drafts = new Map<string, { vars: EnvironmentVariable[]; name: string; base?: number }>();
+
 export function EnvironmentTabEditor() {
   const { activeRequest, updateActiveRequest, markSaved } = useRequestStore();
   const { environments, globalEnvironment, setEnvironments, setGlobalEnvironment } = useEnvironmentStore();
@@ -29,8 +32,9 @@ export function EnvironmentTabEditor() {
     ? globalEnvironment 
     : environments.find(e => e._id === envId);
 
-  const [localVars, setLocalVars] = useState<EnvironmentVariable[]>(env?.variables || []);
-  const [name, setName] = useState(env?.name || '');
+  const [draft] = useState(() => drafts.get(activeRequest?.tabId ?? ''));
+  const [localVars, setLocalVars] = useState<EnvironmentVariable[]>(draft?.vars ?? env?.variables ?? []);
+  const [name, setName] = useState(draft?.name ?? env?.name ?? '');
   const [revealedIndices, setRevealedIndices] = useState<Set<number>>(new Set());
   const [targetWorkspaceId, setTargetWorkspaceId] = useState<string>('');
   const [saving, setSaving] = useState(false);
@@ -44,13 +48,13 @@ export function EnvironmentTabEditor() {
   }, [localVars.length]);
 
   // CONFLICT-SESSION: the server version the buffer is based on, sent with Save.
-  const baseVersion = useRef<number | undefined>(env?.version);
+  const baseVersion = useRef<number | undefined>(draft ? draft.base : env?.version);
   // The env the buffer was filled from (none yet while the store is still loading, e.g. right after a reload).
-  const shownEnvId = useRef(env ? envId : undefined);
-  // CONFLICT-RELOAD: the buffer is editor state, so a freshly mounted editor holds no unsaved edits; a dirty or conflict
-  // flag persisted with the tab (page reload, tab switch) is stale.
+  const shownEnvId = useRef(env || draft ? envId : undefined);
+  // CONFLICT-RELOAD: with no draft there are no unsaved edits, so a dirty or conflict flag persisted with the tab
+  // (page reload) is stale.
   useEffect(() => {
-    if (!activeRequest?.isDirty && !activeRequest?.isConflicted) return;
+    if (draft || (!activeRequest?.isDirty && !activeRequest?.isConflicted)) return;
     if (activeRequest.tabId) useConflictBanner.getState().drop(activeRequest.tabId);
     updateActiveRequest({ isDirty: false, isConflicted: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -58,6 +62,11 @@ export function EnvironmentTabEditor() {
   const tabId = activeRequest?.tabId;
   const dirty = useRef(false);
   dirty.current = !!activeRequest?.isDirty;
+  useEffect(() => {
+    if (!tabId) return;
+    if (dirty.current) drafts.set(tabId, { vars: localVars, name, base: baseVersion.current });
+    else drafts.delete(tabId);
+  });
   useEffect(() => {
     if (env) {
       // A store replacement (socket or reload) refreshes a clean buffer; unsaved edits are kept (a save from another

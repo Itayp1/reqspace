@@ -1,4 +1,5 @@
 ﻿import { useEffect, useRef, useState } from 'react';
+import { useAuthStore } from '../../store/authStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import type { EnvironmentVariable } from '../../store/environmentStore';
 import { Save, Plus, Trash2, Eye, EyeOff, Lock, Download } from 'lucide-react';
@@ -145,14 +146,19 @@ function VariableTable({
   );
 }
 
+// ENV-DRAFT: unsaved rows survive switching tabs (memory only). Keyed by user, so they never cross a sign-out.
+const drafts = new Map<string, (EnvironmentVariable & { id: string })[]>();
+
 export default function ProfileVariablesEditor() {
+  const userId = useAuthStore(s => s.user?.id ?? '');
+  const [draft] = useState(() => drafts.get(userId));
   const { userProfileVariables, setUserProfileVariables } = useEnvironmentStore();
 
   const [vars, setVars] = useState<(EnvironmentVariable & { id: string })[]>(
-    userProfileVariables.map(v => ({ ...v, id: uuidv4() }))
+    () => draft ?? userProfileVariables.map(v => ({ ...v, id: uuidv4() }))
   );
   const [saving, setSaving] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(!!draft);
   const [showSecret, setShowSecret] = useState<Record<string, boolean>>({});
 
   // The initialiser above only runs on mount, but the list is fetched
@@ -162,13 +168,18 @@ export default function ProfileVariablesEditor() {
   // fetch and after a save, and not while editing.
   // Edits are counted so that a list arriving later (a save's answer, a refetch) never replaces rows the user
   // changed after that list was asked for: `synced` is the edit count the rows last matched the server at.
-  const edits = useRef(0);
+  const edits = useRef(draft ? 1 : 0);
   const synced = useRef(0);
   useEffect(() => {
     if (edits.current !== synced.current) return; // unsaved edits: keep them
     setVars(userProfileVariables.map(v => ({ ...v, id: uuidv4() })));
     setDirty(false);
   }, [userProfileVariables]);
+
+  useEffect(() => {
+    if (dirty) drafts.set(userId, vars);
+    else drafts.delete(userId);
+  }, [userId, dirty, vars]);
 
   const handleSave = async () => {
     setSaving(true);

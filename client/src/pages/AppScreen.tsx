@@ -126,7 +126,7 @@ export default function AppScreen() {
       <div className={`flex-[1_1_0%] flex md:min-h-[300px] ${showReq ? '' : 'hidden'}`}>
         <div className="flex-1 flex flex-col min-w-0">
           {isEnvTab ? (
-            activeRequest?.environmentId === 'profile-variables' ? <ProfileVariablesEditor /> : <EnvironmentTabEditor />
+            activeRequest?.environmentId === 'profile-variables' ? <ProfileVariablesEditor /> : <EnvironmentTabEditor key={activeRequest?.tabId} />
           ) : isConnTab ? (
             <ConnectionEditor key={activeRequest?.tabId} />
           ) : snapshotId ? <SnapshotRequestPane key={snapshotId} snapshotId={snapshotId} /> : <RequestEditor />}
