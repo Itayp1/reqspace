@@ -1,13 +1,18 @@
 import { useEscape } from '../../hooks/useEscape';
 import { ModalOverlay } from '../common/ModalOverlay';
 import React, { useEffect, useState } from 'react';
-import { X, BookOpen, Folder as FolderIcon, Eye, EyeOff } from 'lucide-react';
+import { X, BookOpen, Folder as FolderIcon, Eye, EyeOff, Download, Link2 } from 'lucide-react';
 import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
+import { useEnvironmentStore } from '../../store/environmentStore';
+import { useToastStore } from '../../store/toastStore';
+import { downloadDocsHtml } from '../../utils/docsHtml';
 
 interface DocumentationModalProps {
   collectionId: string;
   collectionName: string;
   onClose: () => void;
+  /** Editors only: opens the existing Share dialog for this collection. */
+  onShare?: () => void;
 }
 
 const SENSITIVE_KEY = /authorization|cookie|token|secret|password|passwd|api[-_]?key|apikey|auth/i;
@@ -32,8 +37,21 @@ const MaskedValue: React.FC<{ name: string; value: string }> = ({ name, value })
   );
 };
 
-export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collectionId, collectionName, onClose }) => {
+export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collectionId, collectionName, onClose, onShare }) => {
   useEscape(onClose);
+  const environments = useEnvironmentStore(s => s.environments);
+  const activeEnvironmentId = useEnvironmentStore(s => s.activeEnvironmentId);
+  const [envId, setEnvId] = useState(activeEnvironmentId || '');
+  const [downloading, setDownloading] = useState(false);
+  const download = async () => {
+    setDownloading(true);
+    try {
+      await downloadDocsHtml(collectionId, collectionName, envId || undefined);
+      useToastStore.getState().addToast('success', `Downloaded the documentation of “${collectionName}”`);
+    } catch (err: any) {
+      useToastStore.getState().addToast('error', err?.response?.data?.message || 'Download failed');
+    } finally { setDownloading(false); }
+  };
   const { collections, loadCollectionChildren, loadFolderChildren } = useCollectionStore();
   const { folders, requests } = useLoadedTree();
 
@@ -178,6 +196,31 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
           </button>
         </div>
         
+        <div className="flex flex-wrap items-center gap-2 px-5 py-2.5 border-b border-border bg-surface shrink-0 text-xs">
+          <label htmlFor="docs-env" className="text-text-muted">Variable values from</label>
+          <select
+            id="docs-env"
+            data-testid="docs-env-select"
+            value={envId}
+            onChange={e => setEnvId(e.target.value)}
+            className="bg-background border border-border rounded px-2 py-1 text-xs text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            <option value="">No environment</option>
+            {environments.map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
+          </select>
+          <span className="text-text-muted hidden sm:inline" title="Secret values and secret-looking headers, auth and body values are always left out">Secrets are left out.</span>
+          <div className="flex items-center gap-2 ml-auto">
+            {onShare && (
+              <button type="button" data-testid="docs-share-link-btn" onClick={onShare} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-border text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                <Link2 size={14} aria-hidden="true" /> Share link…
+              </button>
+            )}
+            <button type="button" data-testid="docs-download-html-btn" onClick={download} disabled={downloading} title="One HTML file people can open in a browser, read and try the requests, without reqspace" className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-primary-strong hover:bg-primary-strong-hover text-white disabled:opacity-60 outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+              <Download size={14} aria-hidden="true" /> {downloading ? 'Preparing…' : 'Download HTML'}
+            </button>
+          </div>
+        </div>
+
         <div className="p-4 sm:p-8 overflow-y-auto flex-1 bg-background">
           <div className="max-w-3xl mx-auto">
             {rootFolders.map(f => renderFolderDocs(f._id, 0))}

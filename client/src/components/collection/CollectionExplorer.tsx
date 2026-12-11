@@ -1523,6 +1523,7 @@ export const CollectionExplorer: React.FC = () => {
           collectionId={docsConfig.collectionId}
           collectionName={docsConfig.collectionName}
           onClose={() => setDocsConfig({ ...docsConfig, isOpen: false })}
+          onShare={canEdit ? () => setShareConfig({ isOpen: true, collectionId: docsConfig.collectionId, collectionName: docsConfig.collectionName }) : undefined}
         />
       )}
 

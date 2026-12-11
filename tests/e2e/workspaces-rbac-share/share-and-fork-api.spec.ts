@@ -59,6 +59,21 @@ test.describe('Share links and forks (API + share page)', () => {
     for (const s of ['SUPERSECRET', 'BEARERSECRET', 'HDRSECRET']) expect(text, s).not.toContain(s);
   });
 
+  test('[DOCS-HTML] the documentation export is for workspace members only and leaves secrets out', async () => {
+    const u = await newUser('docsx');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'DocsX', [{
+      name: 'S', url: 'http://x.test/a?access_token=QSECRET', auth: { type: 'bearer', bearer: { token: 'BEARERSECRET' } },
+    }]);
+    const res = await u.ctx.get(`/api/share/collection/${colId}/docs-export`);
+    expect(res.status()).toBe(200);
+    const text = await res.text();
+    for (const s of ['QSECRET', 'BEARERSECRET']) expect(text, s).not.toContain(s);
+    expect((await res.json()).requests[0].name).toBe('S');
+    const stranger = await newUser('docsy');
+    expect((await stranger.ctx.get(`/api/share/collection/${colId}/docs-export`)).status()).toBe(404);
+    expect((await (await newCtx()).get(`/api/share/collection/${colId}/docs-export`)).status()).toBe(401);
+  });
+
   test('[M1.3] anonymous holder of a share link cannot write', async () => {
     const u = await newUser('m13');
     const { colId, reqs } = await mkCollection(u.ctx, u.wsId, 'Shared', [{ name: 'S', url: 'http://x.test' }]);

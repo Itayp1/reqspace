@@ -594,6 +594,47 @@ router.get('/collection/:id/used-variables', authenticate, async (req: AuthReque
   return res.json(await usedNamesOf(String(collection.id)).catch(() => []));
 });
 
+// DOCS-HTML: what the downloadable documentation file holds. The same filter as a share link (secret headers, auth,
+// query and body values blanked, saved responses masked), so the file can be mailed. Any member may download it:
+// it carries nothing a viewer's export does not. Environment values are included only when not secret.
+router.get('/collection/:id/docs-export', authenticate, async (req: AuthRequest, res: Response) => {
+  res.set({ 'Cache-Control': 'no-store' });
+  const collection = await SqlCollection.findByPk(req.params.id);
+  if (!collection) return res.status(404).json({ message: 'Collection not found' });
+  if (!req.user!.isSuperAdmin && !(await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId)))) {
+    return res.status(404).json({ message: 'Collection not found' });
+  }
+  let env: IEnvironmentRecord | null = null;
+  if (typeof req.query.environmentId === 'string' && req.query.environmentId) {
+    env = await EnvironmentRepository.findById(req.query.environmentId);
+    if (!env || String(env.workspaceId) !== String(collection.workspaceId)) return res.status(404).json({ message: 'Environment not found' });
+  }
+  const rawFolders = await FolderRepository.findByCollection(String(collection.id));
+  const folderIndex = new Map(rawFolders.map((f, i) => [f.id, i]));
+  const snapshots = await SnapshotRepository.listByCollections([String(collection.id)]);
+  const requests = (await RequestRepository.findByCollection(String(collection.id))).map(r => ({
+    ...toSafeRequest(r),
+    folder: r.folderId != null ? (folderIndex.get(r.folderId) ?? null) : null,
+    order: r.order ?? 0,
+    examples: snapshots.filter(s => s.requestId === r.id).map(s => { const { key: _k, ...rest } = safeSnapshot('docs', s); return rest; }),
+  }));
+  const used = usedVariableNames(requests.map(({ examples: _e, ...r }) => r));
+  const envVars = (env?.variables ?? []).filter(v => v.enabled !== false && v.key);
+  const variables = [...new Set([...used, ...envVars.map(v => v.key)])].map(key => {
+    const v = envVars.find(e => e.key === key);
+    const secret = !!v && (v.type === 'secret' || (v as any).isSecret === true || SECRET_NAME_RE.test(key));
+    return { key, value: v && !secret ? envEffective(v) : '', secret };
+  });
+  return res.json({
+    collection: { name: collection.name, description: collection.description },
+    folders: rawFolders.map((f, i) => ({ key: i, name: f.name, parent: f.parentFolderId != null ? (folderIndex.get(f.parentFolderId) ?? null) : null, order: f.order ?? 0 })),
+    requests,
+    variables,
+    environmentName: env?.name ?? null,
+    exportedAt: new Date().toISOString(),
+  });
+});
+
 // A signed-in user copies a shared collection into one of their workspaces.
 // Only the public view is copied (no auth values, no secret-looking headers).
 router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, async (req: AuthRequest, res: Response) => {

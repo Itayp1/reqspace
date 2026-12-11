@@ -743,6 +743,59 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     await expect(modal).toContainText('SUPERSECRETTOKEN123');
   });
 
+  test('[DOCS-HTML] Download HTML gives one offline file: requests, example responses, no secrets, and Try it', async ({ page }) => {
+    const { api, wsId } = await seedTreeUser(page, 'docshtml');
+    const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'DocsHtml' } })).json();
+    const req = await (await api.post(`/api/collections/${idOf(col)}/requests`, { data: {
+      name: 'List items', method: 'POST', url: '{{baseUrl}}/items', description: 'Lists the items.',
+      headers: [{ key: 'Authorization', value: 'Bearer HDRSECRET42', enabled: true }, { key: 'X-Tenant', value: '{{tenant}}', enabled: true }],
+      body: { mode: 'raw', raw: '{"q":"</script><b>x</b>"}', rawLanguage: 'json' },
+    } })).json();
+    expect((await api.post(`/api/requests/${idOf(req)}/snapshots`, { data: {
+      name: 'Happy path', request: { method: 'POST', url: '{{baseUrl}}/items' },
+      response: { status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' }, body: '{"items":[{"id":1,"title":"Pen"}]}', responseTime: 5, size: 30 },
+    } })).status()).toBe(201);
+    const env = await (await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Staging', variables: [
+      { key: 'baseUrl', currentValue: 'https://docs-try.test', type: 'default', enabled: true },
+      { key: 'tenant', currentValue: 'ENVSECRET999', type: 'secret', enabled: true },
+    ] } })).json();
+    await page.reload();
+    await openNodeMenu(page, 'DocsHtml');
+    await menuItem(page, /documentation/i).click();
+    const modal = page.getByTestId('documentation-modal');
+    await modal.getByTestId('docs-env-select').selectOption(idOf(env));
+    await expect(modal.getByTestId('docs-share-link-btn')).toBeVisible();
+    const [download] = await Promise.all([page.waitForEvent('download'), modal.getByTestId('docs-download-html-btn').click()]);
+    expect(download.suggestedFilename()).toBe('DocsHtml-api-docs.html');
+    const html = require('fs').readFileSync(await download.path(), 'utf8');
+    expect(html).not.toContain('HDRSECRET42');
+    expect(html).not.toContain('ENVSECRET999');
+    expect(html).not.toContain('</script><b>');
+
+    // Opened from disk, with no reqspace server behind it.
+    await page.route('https://docs-try.test/**', route => route.fulfill({ status: 201, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: '{"created":true}' }));
+    const file = test.info().outputPath('docs.html');
+    await download.saveAs(file);
+    await page.goto('file://' + file);
+    const panel = page.getByTestId('doc-request-List items');
+    await panel.locator('summary').click();
+    await expect(panel).toContainText('Lists the items.');
+    await expect(panel.getByTestId('doc-examples')).toContainText('Happy path');
+    await expect(panel.getByTestId('doc-examples')).toContainText('items[].title');
+    await expect(page.getByTestId('var-baseUrl')).toHaveValue('https://docs-try.test');
+    await expect(page.getByTestId('var-tenant')).toHaveValue('');
+    await page.getByTestId('var-tenant').fill('acme');
+    await panel.getByTestId('try-send').click();
+    await expect(panel.getByTestId('try-result')).toContainText('201');
+    await expect(panel.getByTestId('try-result')).toContainText('"created": true');
+
+    // A server the browser cannot reach (or that refuses CORS) says so and points to cURL.
+    await page.unroute('https://docs-try.test/**');
+    await page.route('https://docs-try.test/**', route => route.abort('failed'));
+    await panel.getByTestId('try-send').click();
+    await expect(panel.getByTestId('try-blocked')).toContainText('Copy as cURL');
+  });
+
   test('[C10.5] a failure part-way through Copy to Workspace leaves no partial collection', async ({ page }) => {
     const { api, wsId } = await seedTreeUser(page, 'c105');
     const target = await (await api.post('/api/workspaces', { data: { name: uniq('Target') } })).json();
