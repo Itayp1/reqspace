@@ -609,10 +609,26 @@ router.get('/collection/:id/docs-export', authenticate, async (req: AuthRequest,
     env = await EnvironmentRepository.findById(req.query.environmentId);
     if (!env || String(env.workspaceId) !== String(collection.workspaceId)) return res.status(404).json({ message: 'Environment not found' });
   }
-  const rawFolders = await FolderRepository.findByCollection(String(collection.id));
+  let rawFolders = await FolderRepository.findByCollection(String(collection.id));
+  let rawRequests = await RequestRepository.findByCollection(String(collection.id));
+  // One folder: it and everything under it, with that folder as the top level.
+  const rootId = typeof req.query.folderId === 'string' && req.query.folderId ? req.query.folderId : null;
+  let rootName: string | null = null;
+  if (rootId) {
+    const root = rawFolders.find(f => String(f.id) === rootId);
+    if (!root) return res.status(404).json({ message: 'Folder not found' });
+    rootName = root.name;
+    const inside = new Set([String(root.id)]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const f of rawFolders) if (f.parentFolderId != null && inside.has(String(f.parentFolderId)) && !inside.has(String(f.id))) { inside.add(String(f.id)); grew = true; }
+    }
+    rawFolders = rawFolders.filter(f => inside.has(String(f.id)) && String(f.id) !== rootId).map(f => (String(f.parentFolderId) === rootId ? { ...f, parentFolderId: null } : f));
+    rawRequests = rawRequests.filter(r => r.folderId != null && inside.has(String(r.folderId))).map(r => (String(r.folderId) === rootId ? { ...r, folderId: null } : r));
+  }
   const folderIndex = new Map(rawFolders.map((f, i) => [f.id, i]));
   const snapshots = await SnapshotRepository.listByCollections([String(collection.id)]);
-  const requests = (await RequestRepository.findByCollection(String(collection.id))).map(r => ({
+  const requests = rawRequests.map(r => ({
     ...toSafeRequest(r),
     folder: r.folderId != null ? (folderIndex.get(r.folderId) ?? null) : null,
     order: r.order ?? 0,
@@ -626,7 +642,7 @@ router.get('/collection/:id/docs-export', authenticate, async (req: AuthRequest,
     return { key, value: v && !secret ? envEffective(v) : '', secret };
   });
   return res.json({
-    collection: { name: collection.name, description: collection.description },
+    collection: rootName ? { name: `${collection.name} / ${rootName}`, description: null } : { name: collection.name, description: collection.description },
     folders: rawFolders.map((f, i) => ({ key: i, name: f.name, parent: f.parentFolderId != null ? (folderIndex.get(f.parentFolderId) ?? null) : null, order: f.order ?? 0 })),
     requests,
     variables,

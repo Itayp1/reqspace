@@ -561,6 +561,10 @@ const FolderNodeImpl = ({
     }},
     ...(canBulkEdit ? findReplaceItems(collectionId, folder._id) : []),
     { label: 'Duplicate', onClick: () => onDuplicate('folder', folder._id) },
+    { label: 'View Documentation', separator: true, onClick: () => {
+      const name = useCollectionStore.getState().collections.find(c => c._id === collectionId)?.name || '';
+      window.dispatchEvent(new CustomEvent('view-documentation', { detail: { id: collectionId, name, folderId: folder._id, folderName: folder.name } }));
+    }},
     { label: 'Delete', onClick: () => onDelete('folder', folder._id, folder.name), danger: true, separator: true },
   ]);
 
@@ -1179,7 +1183,7 @@ export const CollectionExplorer: React.FC = () => {
     sourceId: '',
     sourceName: '',
   });
-  const [docsConfig, setDocsConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string }>({
+  const [docsConfig, setDocsConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; folderId?: string; folderName?: string }>({
     isOpen: false,
     collectionId: '',
     collectionName: '',
@@ -1242,8 +1246,8 @@ export const CollectionExplorer: React.FC = () => {
       setCopyToWorkspaceConfig({ isOpen: true, type: ev.detail.type, sourceId: ev.detail.id, sourceName: ev.detail.name });
     };
     const handleViewDocumentation = (e: Event) => {
-      const { id, name } = (e as CustomEvent).detail;
-      setDocsConfig({ isOpen: true, collectionId: id, collectionName: name });
+      const { id, name, folderId, folderName } = (e as CustomEvent).detail;
+      setDocsConfig({ isOpen: true, collectionId: id, collectionName: name, folderId, folderName });
     };
     const handleShareCollection = (e: Event) => {
       const { id, name } = (e as CustomEvent).detail;
@@ -1523,7 +1527,9 @@ export const CollectionExplorer: React.FC = () => {
           collectionId={docsConfig.collectionId}
           collectionName={docsConfig.collectionName}
           onClose={() => setDocsConfig({ ...docsConfig, isOpen: false })}
-          onShare={canEdit ? () => setShareConfig({ isOpen: true, collectionId: docsConfig.collectionId, collectionName: docsConfig.collectionName }) : undefined}
+          folderId={docsConfig.folderId}
+          folderName={docsConfig.folderName}
+          onShare={canEdit && !docsConfig.folderId ? () => setShareConfig({ isOpen: true, collectionId: docsConfig.collectionId, collectionName: docsConfig.collectionName }) : undefined}
         />
       )}
 

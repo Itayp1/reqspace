@@ -72,6 +72,13 @@ test.describe('Share links and forks (API + share page)', () => {
     const stranger = await newUser('docsy');
     expect((await stranger.ctx.get(`/api/share/collection/${colId}/docs-export`)).status()).toBe(404);
     expect((await (await newCtx()).get(`/api/share/collection/${colId}/docs-export`)).status()).toBe(401);
+    // A folder id from elsewhere is not found; a real one limits the export to that folder.
+    expect((await u.ctx.get(`/api/share/collection/${colId}/docs-export?folderId=nope`)).status()).toBe(404);
+    const fol = await (await u.ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'F' } })).json();
+    await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'InF', method: 'GET', url: 'http://x.test/f', folderId: idOf(fol) } });
+    const onlyF = await (await u.ctx.get(`/api/share/collection/${colId}/docs-export?folderId=${idOf(fol)}`)).json();
+    expect(onlyF.requests.map((r: any) => r.name)).toEqual(['InF']);
+    expect(onlyF.requests[0].folder).toBeNull();
   });
 
   test('[M1.3] anonymous holder of a share link cannot write', async () => {

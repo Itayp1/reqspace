@@ -39,13 +39,13 @@ export function docsFileName(collection: string): string {
   return (collection.replace(/[^\p{L}\p{N}._-]+/gu, '_') || 'collection') + '-api-docs.html';
 }
 
-export async function downloadDocsHtml(collectionId: string, collectionName: string, environmentId?: string) {
-  const res = await api.get(`/share/collection/${collectionId}/docs-export`, { params: environmentId ? { environmentId } : {} });
+export async function downloadDocsHtml(collectionId: string, fileTitle: string, environmentId?: string, folderId?: string) {
+  const res = await api.get(`/share/collection/${collectionId}/docs-export`, { params: { ...(environmentId ? { environmentId } : {}), ...(folderId ? { folderId } : {}) } });
   const blob = new Blob([buildDocsHtml(res.data)], { type: 'text/html;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = docsFileName(collectionName);
+  a.download = docsFileName(fileTitle);
   document.body.appendChild(a);
   a.click();
   a.remove();

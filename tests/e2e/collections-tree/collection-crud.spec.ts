@@ -796,6 +796,35 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     await expect(panel.getByTestId('try-blocked')).toContainText('Copy as cURL');
   });
 
+  test('[DOCS-HTML-FOLDER] a folder\'s View Documentation shows and downloads only that folder', async ({ page }) => {
+    const { api, wsId } = await seedTreeUser(page, 'docsfolder');
+    const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'DocsFol' } })).json();
+    const folder = await (await api.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Orders' } })).json();
+    const sub = await (await api.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Refunds', parentFolderId: idOf(folder) } })).json();
+    await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Create order', method: 'POST', url: 'https://o.test/orders', folderId: idOf(folder) } });
+    await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Refund order', method: 'POST', url: 'https://o.test/refunds', folderId: idOf(sub) } });
+    await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Outside', method: 'GET', url: 'https://o.test/outside' } });
+    await page.reload();
+    await treeNode(page, 'DocsFol').click();
+    await openNodeMenu(page, 'Orders');
+    await menuItem(page, /documentation/i).click();
+    const modal = page.getByTestId('documentation-modal');
+    await expect(modal).toContainText('DocsFol / Orders Documentation');
+    await expect(modal.getByTestId('doc-request-Refund order')).toBeVisible();
+    await expect(modal.getByTestId('doc-request-Outside')).toHaveCount(0);
+    await expect(modal.getByTestId('docs-share-link-btn')).toHaveCount(0);
+    const [download] = await Promise.all([page.waitForEvent('download'), modal.getByTestId('docs-download-html-btn').click()]);
+    expect(download.suggestedFilename()).toBe('DocsFol_Orders-api-docs.html');
+    const file = test.info().outputPath('folder-docs.html');
+    await download.saveAs(file);
+    await page.goto('file://' + file);
+    await expect(page.locator('h1')).toHaveText('DocsFol / Orders');
+    await expect(page.getByTestId('doc-request-Create order')).toBeVisible();
+    await expect(page.getByTestId('doc-folder-Refunds')).toBeVisible();
+    await expect(page.getByTestId('doc-request-Refund order')).toBeVisible();
+    await expect(page.getByTestId('doc-request-Outside')).toHaveCount(0);
+  });
+
   test('[C10.5] a failure part-way through Copy to Workspace leaves no partial collection', async ({ page }) => {
     const { api, wsId } = await seedTreeUser(page, 'c105');
     const target = await (await api.post('/api/workspaces', { data: { name: uniq('Target') } })).json();
