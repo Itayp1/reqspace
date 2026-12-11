@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { resolveDynamicVars, resolveAllVariables, variableLookup, resolveWithSource } from './variables';
+import { resolveDynamicVars, resolveAllVariables, variableLookup, resolveWithSource, fileVariables } from './variables';
 import { useConsoleStore } from '../store/consoleStore';
+import { useFileStore, addTemp, removeTemp, tempOfFile } from '../store/fileStore';
+import { prepareRequest } from './prepareRequest';
 
 vi.mock('../store/environmentStore', () => {
   const v = (key: string, value: string, extra = {}) => ({ key, currentValue: value, enabled: true, ...extra });
@@ -15,10 +17,13 @@ vi.mock('../store/environmentStore', () => {
           v('shared', 'env-shared'),
           v('withGuid', 'id-{{$guid}}'), v('hasSecret', 'Bearer {{tok}}'),
           v('fromProfile', '{{who}}@{{gateway}}'),
+          { key: 'contract', type: 'file', enabled: true, file: { sha256: 'c'.repeat(64), name: 'contract.xml', size: 9, contentType: 'application/xml', mode: 'asis' } },
+          v('wrapsFile', '<a>{{contract}}</a>'),
           ...Array.from({ length: 12 }, (_, i) => v(`deep${i}`, i === 11 ? 'bottom' : `{{deep${i + 1}}}`)),
         ] }],
         activeEnvironmentId: 'env1',
-        globalEnvironment: { variables: [v('globalKey', 'globalVal'), v('gateway', 'gw.test'), v('tok', 's3cret', { isSecret: true })] },
+        globalEnvironment: { variables: [v('globalKey', 'globalVal'), v('gateway', 'gw.test'), v('tok', 's3cret', { isSecret: true }), v('contract', 'global-text'),
+          { key: 'stamp', type: 'file', enabled: true, file: { name: 'stamp.png', contentType: 'image/png', mode: 'base64' } }, { key: 'offFile', type: 'file', enabled: false, file: { sha256: 'd'.repeat(64), name: 'x', size: 1, contentType: 'text/plain', mode: 'asis' } }] },
         userProfileVariables: [{ key: 'profileKey', value: 'profileVal', enabled: true }, { key: 'who', value: 'me', enabled: true }],
       }))
     }
@@ -91,5 +96,52 @@ describe('variables', () => {
     expect(resolveAllVariables('{{hasSecret}}')).toBe('Bearer s3cret');
     expect(variableLookup('col1')('gateway')).toBe('col-gw.test');
     expect(variableLookup()('nope')).toBeUndefined();
+  });
+
+  it('[FILE-VARS] a file variable stays written as {{name}} and hides a text variable of a weaker scope', () => {
+    // The environment's file row wins over the Global text row of the same name: the text is not used.
+    expect(resolveAllVariables('<doc>{{contract}}</doc>')).toBe('<doc>{{contract}}</doc>');
+    expect(resolveAllVariables('{{wrapsFile}}')).toBe('<a>{{contract}}</a>');
+    expect(variableLookup()('contract')).toBeUndefined();
+    const files = fileVariables();
+    expect([...files.keys()].sort()).toEqual(['contract', 'stamp']); // a disabled row is not in force
+    expect(files.get('contract')).toEqual({ type: 'file', sha256: 'c'.repeat(64), name: 'contract.xml', size: 9, contentType: 'application/xml', mode: 'asis' });
+    expect(files.get('stamp')?.sha256).toBeUndefined(); // not set
+    // Iteration data and runtime locals are text again: they win over the file row.
+    expect(resolveAllVariables('{{contract}}', undefined, { contract: 'row' })).toBe('row');
+    expect(fileVariables(undefined, undefined, new Map([['contract', 'local']])).has('contract')).toBe(false);
+  });
+
+  it('[FILE-VARS] temporary files are the lowest layer; a {{temp.x}} with no file here stops wire()', async () => {
+    const pdf = new File(['%PDF'], 'invoice.pdf', { type: 'application/pdf' });
+    expect(addTemp(pdf, 'invoice.pdf')).toBe('temp.invoice');
+    expect(addTemp(new File(['2'], 'invoice.pdf'), 'invoice.pdf')).toBe('temp.invoice2'); // another file of that name
+    expect(tempOfFile(pdf)).toBe('temp.invoice');
+    expect(useFileStore.getState().temp['temp.invoice'].file).toBe(pdf); // the File itself, never a copy
+    expect(fileVariables().get('temp.invoice')).toEqual({ type: 'file', name: 'invoice.pdf', size: 4, contentType: 'application/pdf', mode: 'base64', temp: 'temp.invoice' });
+    // Any stored or runtime variable of that name wins over the temporary file.
+    expect(fileVariables(undefined, { 'temp.invoice': 'row' }).has('temp.invoice')).toBe(false);
+    expect(resolveAllVariables('{{temp.invoice}}')).toBe('{{temp.invoice}}');
+
+    const ctx = (over: object = {}) => ({
+      resolve: (t: string) => t, folders: [], settings: {}, filePart: async () => ({}), binaryBody: async () => undefined,
+      files: () => fileVariables(), fileVarBytes: async (f: any) => new Uint8Array(await useFileStore.getState().temp[f.temp].file.arrayBuffer()), ...over,
+    });
+    const sent = await (await prepareRequest({ url: 'http://h/', body: { mode: 'raw', raw: '{"f":"{{temp.invoice}}"}' } as any }, ctx())).wire();
+    expect(sent.body).toBe(`{"f":"${btoa('%PDF')}"}`);
+    const gone = await prepareRequest({ url: 'http://h/', body: { mode: 'raw', raw: '{{temp.closed}}' } as any }, ctx());
+    expect(gone.payload.body).toBe('{{temp.closed}}');
+    await expect(gone.wire()).rejects.toMatchObject({ name: 'NotSentError', message: '{{temp.closed}} was a temporary file of a window that was closed or reloaded. Choose the file again.' });
+    // With no file variables at all, the name still must not go out as text; the CLI has its own words.
+    const cli = await prepareRequest({ url: 'http://h/?a={{temp.closed}}' }, ctx({ files: undefined, tempMissing: (n: string) => `"{{${n}}}" is a temporary file` }));
+    await expect(cli.wire()).rejects.toThrow('"{{temp.closed}}" is a temporary file');
+    // In a text body a temporary file is capped like a variable; an unreadable one says so.
+    useFileStore.setState((st) => ({ temp: { ...st.temp, 'temp.big': { file: pdf, name: 'big.bin', size: 7 * 1024 * 1024, contentType: 'application/octet-stream', mode: 'base64' } } }));
+    const big = await prepareRequest({ url: 'http://h/', body: { mode: 'raw', raw: '{{temp.big}}' } as any }, ctx());
+    await expect(big.wire()).rejects.toThrow('{{temp.big}} is 7.0 MB: too big for a text body (6 MB). Use it in a file field.');
+    const unreadable = await prepareRequest({ url: 'http://h/', body: { mode: 'raw', raw: '{{temp.invoice}}' } as any }, ctx({ fileVarBytes: async () => null }));
+    await expect(unreadable.wire()).rejects.toThrow('The file for {{temp.invoice}} can no longer be read. Choose it again.');
+    removeTemp('temp.invoice'); removeTemp('temp.invoice2'); removeTemp('temp.big');
+    expect(fileVariables().has('temp.invoice')).toBe(false);
   });
 });

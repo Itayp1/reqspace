@@ -8,6 +8,7 @@ import type { TransportRequest } from '../transport/types';
 import { applyRequestAuth, folderChainClosestFirst, resolveInheritedAuth } from './requestAuth';
 import { stripJsonComments } from './jsonComments';
 import { buildUrlWithParams } from './urlParams';
+import type { FileValue } from './varScopes';
 
 export interface RequestGroup {
   auth?: RequestAuth | null;
@@ -33,6 +34,91 @@ export interface PrepareContext {
   /** What the pre-request scripts changed: pm.request (diffRequestMods) and req.headers writes. */
   mods?: { url?: string; method?: string; headers?: Record<string, string>; removedHeaders?: string[]; body?: unknown };
   scriptHeaders?: { headerWrites?: Record<string, string>; removedHeaders?: string[] };
+  /** The file variables in force (varMap().files) and how to read one. Without them wire() changes nothing. */
+  files?: () => Map<string, FileValue>;
+  fileVarBytes?: (file: FileValue) => Promise<Uint8Array | null>;
+  /** The active environment's name, for the "not set" message. */
+  envName?: string;
+  /** What to say for a `{{temp.x}}` that has no file here (the CLI has its own words). */
+  tempMissing?: (name: string) => string;
+  /** The most bytes a file may have to go into a text (6 MB unless given). */
+  maxVariableBytes?: number;
+}
+
+/** A Send stopped before the transport: the message is for the user, nothing was sent. */
+export class NotSentError extends Error {
+  constructor(message: string) { super(message); this.name = 'NotSentError'; }
+}
+
+/** A text body after file variables are filled in may be this long (the transports copy it in one message). */
+export const MAX_TEXT_BODY_BYTES = 32 * 1024 * 1024;
+const MB = 1024 * 1024;
+const sizeLabel = (n: number) => (n >= MB ? `${(n / MB).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
+
+function bytesToBase64(bytes: Uint8Array): string {
+  if ((bytes as any).toBase64) return (bytes as any).toBase64(); // native in newer browsers
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000) as any);
+  return btoa(bin);
+}
+
+const FILE_NAME = /\{\{([^{}]+)\}\}/g;
+const FILE_NAME_ENCODED = /%7B%7B((?:(?!%7B|%7D).)+?)%7D%7D/gi;
+
+/**
+ * The payload with file variables filled in, for the transport only. One pass per text: what was inserted is
+ * never scanned again. Auth-made headers (`skip`) are left as they are.
+ */
+async function fillFiles<P extends { url: string; headers?: Record<string, string>; body?: any }>(payload: P, ctx: PrepareContext, urlencoded: boolean, skip: Set<string>): Promise<P> {
+  const files = ctx.files?.() ?? new Map<string, FileValue>();
+  // A `{{temp.x}}` with no file behind it (another window, after a reload) must not go out as literal text.
+  const tempGone = (name: string) => name.startsWith('temp.') && !files.has(name);
+  if (!files.size && !JSON.stringify([payload.url, payload.headers, payload.body?._isBinary ? '' : payload.body]).includes('temp.')) return payload;
+  const nameOf = (raw: string, encoded: boolean) => { try { return (encoded ? decodeURIComponent(raw) : raw).trim(); } catch { return ''; } };
+  const used = new Set<string>();
+  const scan = (text: unknown, encoded = false) => {
+    if (typeof text !== 'string' || !text) return;
+    for (const m of text.matchAll(encoded ? FILE_NAME_ENCODED : FILE_NAME)) {
+      const name = nameOf(m[1], encoded);
+      if (tempGone(name)) throw new NotSentError(ctx.tempMissing?.(name) ?? `{{${name}}} was a temporary file of a window that was closed or reloaded. Choose the file again.`);
+      if (files.has(name)) used.add(name);
+    }
+  };
+  const headers = Object.entries(payload.headers || {}).filter(([k]) => !skip.has(k));
+  const formItems: any[] | null = payload.body?._isFormData ? payload.body.items : null;
+  scan(payload.url);
+  headers.forEach(([, v]) => scan(v));
+  scan(payload.body, urlencoded);
+  formItems?.forEach((i) => i.type === 'text' && scan(i.value));
+  if (!used.size) return payload;
+
+  const text = new Map<string, string>();
+  for (const name of used) {
+    const file = files.get(name)!;
+    const max = ctx.maxVariableBytes ?? 6144 * 1024;
+    if (file.temp && file.size > max) throw new NotSentError(`{{${name}}} is ${sizeLabel(file.size)}: too big for a text body (${+(max / MB).toFixed(1)} MB). Use it in a file field.`);
+    const bytes = file.sha256 || file.temp ? await ctx.fileVarBytes?.(file) : null;
+    if (file.temp && !bytes) throw new NotSentError(`The file for {{${name}}} can no longer be read. Choose it again.`);
+    if (!file.sha256 && !file.temp) throw new NotSentError(`{{${name}}} is not set in ${ctx.envName || 'Global (no environment chosen)'}. Choose an environment that has it.`);
+    if (!bytes) throw new NotSentError(`The file of {{${name}}} is no longer stored. Choose it again.`);
+    if (file.mode === 'asis') {
+      try { text.set(name, new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } // drops a BOM
+      catch { throw new NotSentError(`{{${name}}} is not a text file. Switch it to base64.`); }
+    } else text.set(name, bytesToBase64(bytes));
+  }
+  // A urlencoded body holds the name percent-encoded (URLSearchParams), and takes the value the same way.
+  const fill = (value: string, encoded = false) => value.replace(encoded ? FILE_NAME_ENCODED : FILE_NAME, (m, raw) => {
+    const t = text.get(nameOf(raw, encoded));
+    return t === undefined ? m : encoded ? encodeURIComponent(t) : t;
+  });
+  const body = typeof payload.body === 'string' ? fill(payload.body, urlencoded)
+    : formItems ? { ...payload.body, items: formItems.map((i) => (i.type === 'text' && typeof i.value === 'string' ? { ...i, value: fill(i.value) } : i)) }
+    : payload.body;
+  if (typeof body === 'string' && body.length > MAX_TEXT_BODY_BYTES / 3) {
+    const size = new TextEncoder().encode(body).length;
+    if (size > MAX_TEXT_BODY_BYTES) throw new NotSentError(`The body is ${sizeLabel(size)} after variables are filled in. A text body can be up to 32 MB.`);
+  }
+  return { ...payload, url: fill(payload.url), headers: { ...payload.headers, ...Object.fromEntries(headers.map(([k, v]) => [k, fill(v)])) }, body };
 }
 
 /** Collection, then folders from the outermost in, then the request. */
@@ -83,7 +169,12 @@ function encodeUrlText(url: string): string {
   }
 }
 
-export async function prepareRequest(request: PreparableRequest, ctx: PrepareContext): Promise<{ payload: Omit<TransportRequest, 'signal'>; baseUrl: string }> {
+/**
+ * `payload` is the request as written (a file variable stays `{{name}}`): history, the Console and scripts get it.
+ * `wire()` is what the transport sends: the same payload with file variables filled in, or `payload` itself
+ * when the request names none.
+ */
+export async function prepareRequest(request: PreparableRequest, ctx: PrepareContext): Promise<{ payload: Omit<TransportRequest, 'signal'>; baseUrl: string; wire: () => Promise<Omit<TransportRequest, 'signal'>> }> {
   const { resolve, mods = {} } = ctx;
   const method = mods.method || request.method || 'GET';
 
@@ -109,6 +200,8 @@ export async function prepareRequest(request: PreparableRequest, ctx: PrepareCon
 
   const auth = resolveInheritedAuth(request.auth, folderChainClosestFirst(request.folderId, ctx.folders), ctx.collection);
   const applied = applyRequestAuth({ auth, headers, url: baseUrl, resolve: (v) => resolve(v) });
+  // Headers the auth made or changed: file variables are not filled inside them.
+  const authHeaders = new Set(Object.keys(applied.headers).filter((k) => applied.headers[k] !== headers[k]));
   headers = applied.headers;
   let url = applied.url;
 
@@ -158,9 +251,7 @@ export async function prepareRequest(request: PreparableRequest, ctx: PrepareCon
   // Off: sent as typed (the transport still encodes what HTTP itself cannot carry).
   if (request.settings?.encodeUrl ?? ctx.settings.encodeUrl ?? true) url = encodeUrlText(url);
 
-  return {
-    baseUrl,
-    payload: {
+  const payload: Omit<TransportRequest, 'signal'> = {
       method,
       url,
       headers,
@@ -169,6 +260,6 @@ export async function prepareRequest(request: PreparableRequest, ctx: PrepareCon
       verifySsl: request.settings?.verifySsl ?? ctx.settings.verifySsl,
       timeout: request.settings?.timeout ?? ctx.settings.timeout ?? 0,
       localProxy: ctx.localProxy,
-    },
   };
+  return { baseUrl, payload, wire: () => fillFiles(payload, ctx, mode === 'urlencoded', authHeaders) };
 }

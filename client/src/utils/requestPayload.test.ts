@@ -3,8 +3,9 @@ import { describe, it, expect, vi } from 'vitest';
 import { cleanSettings, cleanBody } from './requestPayload';
 import { prepareRequest, type PrepareContext } from './prepareRequest';
 import api from '../api/axios';
+import { filePart, binaryBody, fileProblem } from './fileBody';
 import { useAuthStore } from '../store/authStore';
-import { attachFile, savedHash, hasFile, useFileStore } from '../store/fileStore';
+import { attachFile, savedHash, hasFile, useFileStore, fileBytes, byteCacheKeys, BYTE_CACHE_MAX } from '../store/fileStore';
 import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from './objectToJson';
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
@@ -1016,6 +1017,131 @@ describe('prepareRequest (RUNNER-PREP): one preparation for Send, runner and loa
     );
     expect(payload.body).toBe('api.test');
     expect(payload.headers).toEqual({ 'content-type': 'text/x' });
+  });
+});
+
+describe('file variables in a request (FILE-VARS): wire() fills, payload does not', () => {
+  const file = (over: object = {}) => ({ type: 'file' as const, name: 'c.xml', size: 3, sha256: 'a'.repeat(64), contentType: 'application/xml', mode: 'base64' as const, ...over });
+  const bytes: Record<string, Uint8Array> = {
+    doc: new TextEncoder().encode('<a b="1">é&{{h}}</a>'),
+    bom: new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69]),
+    bin: new Uint8Array([0xff, 0xfe, 0x00, 0x80]),
+  };
+  const ctx = (files: Record<string, ReturnType<typeof file>>, over: Partial<PrepareContext> = {}): PrepareContext => ({
+    resolve: (t) => t.replace('{{h}}', 'api.test'),
+    folders: [], settings: {},
+    filePart: async () => ({}), binaryBody: async () => undefined,
+    files: () => new Map(Object.entries(files)),
+    fileVarBytes: async (f) => bytes[f.name] ?? null,
+    envName: 'prod',
+    ...over,
+  });
+  const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
+
+  it('base64 and "as is" in a raw body, a header and the URL; the payload keeps {{name}}', async () => {
+    const { payload, wire } = await prepareRequest({
+      method: 'POST', url: 'http://{{h}}/p?f={{bin}}',
+      headers: [{ key: 'X-Doc', value: 'v={{bin}}', enabled: true }],
+      body: { mode: 'raw', rawLanguage: 'xml', raw: '<e><f>{{doc}}</f><g>{{bin}}</g>{{bom}}{{unknown}}</e>' } as any,
+    }, ctx({ doc: file({ name: 'doc', mode: 'asis' }), bin: file({ name: 'bin' }), bom: file({ name: 'bom', mode: 'asis' }) }));
+    expect(payload.body).toBe('<e><f>{{doc}}</f><g>{{bin}}</g>{{bom}}{{unknown}}</e>');
+    expect(payload.url).toBe('http://api.test/p?f={{bin}}');
+    const sent = await wire();
+    // "as is" is exact: {{h}} inside the file is not filled in again; a BOM is dropped.
+    expect(sent.body).toBe(`<e><f><a b="1">é&{{h}}</a></f><g>${b64(bytes.bin)}</g>hi{{unknown}}</e>`);
+    expect(sent.headers).toMatchObject({ 'X-Doc': `v=${b64(bytes.bin)}` });
+    expect(sent.url).toBe(`http://api.test/p?f=${b64(bytes.bin)}`);
+    expect(payload.body).toContain('{{doc}}'); // untouched by wire()
+    expect(sent.method).toBe('POST');
+  });
+
+  it('a request that names no file variable is sent as the payload itself', async () => {
+    const { payload, wire } = await prepareRequest({ url: 'http://h/', body: { mode: 'raw', raw: '{{other}}' } as any }, ctx({ doc: file({ name: 'doc' }) }));
+    expect(await wire()).toBe(payload);
+    const none = await prepareRequest({ url: 'http://h/{{doc}}' }, { ...ctx({}), files: undefined });
+    expect(await none.wire()).toBe(none.payload);
+  });
+
+  it('urlencoded: the name arrives percent-encoded and the value goes in encoded; form-data text rows are filled', async () => {
+    const form = await prepareRequest({ url: 'http://h/', body: { mode: 'urlencoded', urlencoded: [{ key: 'a', value: '{{doc}}', enabled: true }, { key: 'b', value: 'x {{nope}}', enabled: true }] } as any }, ctx({ doc: file({ name: 'doc', mode: 'asis' }) }));
+    expect(form.payload.body).toBe('a=%7B%7Bdoc%7D%7D&b=x+%7B%7Bnope%7D%7D');
+    expect((await form.wire()).body).toBe(`a=${encodeURIComponent('<a b="1">é&{{h}}</a>')}&b=x+%7B%7Bnope%7D%7D`);
+    const multi = await prepareRequest({ url: 'http://h/', body: { mode: 'form-data', formData: [{ key: 't', value: '{{bin}}', enabled: true, type: 'text' }] } as any }, ctx({ bin: file({ name: 'bin' }) }));
+    expect((multi.payload.body as any).items[0].value).toBe('{{bin}}');
+    expect((await multi.wire()).body).toEqual({ _isFormData: true, items: [{ type: 'text', key: 't', value: b64(bytes.bin) }] });
+  });
+
+  it('auth fields are not filled', async () => {
+    const { wire } = await prepareRequest({ url: 'http://h/', auth: { type: 'bearer', bearer: { token: '{{bin}}' } } as any, headers: [{ key: 'X', value: '{{bin}}', enabled: true }] }, ctx({ bin: file({ name: 'bin' }) }));
+    expect((await wire()).headers).toEqual({ X: b64(bytes.bin), Authorization: 'Bearer {{bin}}' });
+  });
+
+  it('Not sent: "as is" that is not UTF-8, a variable that is not set, a file that is gone, a body over 32 MB', async () => {
+    const send = async (files: Record<string, ReturnType<typeof file>>, over: Partial<PrepareContext> = {}) =>
+      (await prepareRequest({ url: 'http://h/', body: { mode: 'raw', rawLanguage: 'text', raw: '{{x}}' } as any }, ctx(files, over))).wire();
+    await expect(send({ x: file({ name: 'bin', mode: 'asis' }) })).rejects.toMatchObject({ name: 'NotSentError', message: '{{x}} is not a text file. Switch it to base64.' });
+    await expect(send({ x: file({ sha256: undefined }) })).rejects.toThrow('{{x}} is not set in prod. Choose an environment that has it.');
+    await expect(send({ x: file({ sha256: undefined }) }, { envName: undefined })).rejects.toThrow('{{x}} is not set in Global (no environment chosen). Choose an environment that has it.');
+    await expect(send({ x: file({ name: 'gone' }) })).rejects.toThrow('The file of {{x}} is no longer stored. Choose it again.');
+    const big = new Uint8Array(25 * 1024 * 1024); // 25 MB of bytes is 33.3 MB of base64
+    await expect(send({ x: file() }, { fileVarBytes: async () => big })).rejects.toThrow('The body is 33.3 MB after variables are filled in. A text body can be up to 32 MB.');
+  });
+
+  it('the byte cache is bounded at 64 MB: the least recently used file goes first', async () => {
+    useAuthStore.setState({ activeWorkspace: { _id: 'wsCache' } as never });
+    const size = 24 * 1024 * 1024;
+    const get = vi.spyOn(api, 'get').mockImplementation(async () => ({ data: new Blob([new Uint8Array(size)]) }) as never);
+    const ref = (c: string) => ({ sha256: c.repeat(64) });
+    await fileBytes(ref('1')); await fileBytes(ref('2'));
+    await fileBytes(ref('1')); // used again: 2 is now the oldest
+    expect(get).toHaveBeenCalledTimes(2);
+    await fileBytes(ref('3')); // 72 MB would be held: 2 goes
+    const held = byteCacheKeys().filter((k) => k.startsWith('wsCache/'));
+    expect(held).toEqual([`wsCache/${'1'.repeat(64)}`, `wsCache/${'3'.repeat(64)}`]);
+    expect(held.length * size).toBeLessThanOrEqual(BYTE_CACHE_MAX);
+    get.mockRestore();
+  });
+});
+
+describe('file fields from variables and temporary files (FILE-VARS)', () => {
+  it('a row or binary body that uses a variable is saved by name only', () => {
+    const row = { key: 'f', value: 'old.txt', enabled: true, type: 'file' as const, var: 'contract', sha256: 'a'.repeat(64), size: 3, contentType: 'text/plain', fileId: 'x' };
+    expect(cleanBody({ mode: 'form-data', formData: [row] }).formData).toEqual([{ key: 'f', value: '', enabled: true, type: 'file', var: 'contract' }]);
+    expect(cleanBody({ mode: 'binary', binary: { var: 'temp.big', filename: 'x', sha256: 'a'.repeat(64) } })).toEqual({ mode: 'binary', binary: { var: 'temp.big' } });
+  });
+
+  it('a file the request cannot keep becomes a temporary variable: over 1 MB, or a sixth file', async () => {
+    useFileStore.setState({ temp: {}, local: {} });
+    const big = new File([new Uint8Array(1024 * 1024 + 1)], 'scan-big.pdf', { type: 'application/pdf' });
+    expect(await attachFile(big, 0)).toEqual({ var: 'temp.scanBig' });
+    expect(await attachFile(big, 0)).toEqual({ var: 'temp.scanBig' }); // the same file again: the same name
+    expect(useFileStore.getState().temp['temp.scanBig'].file).toBe(big);
+    const sixth = new File(['six'], 'six.txt', { type: 'text/plain' });
+    expect(await attachFile(sixth, 5)).toEqual({ var: 'temp.six' });
+    expect(useFileStore.getState().temp['temp.six'].mode).toBe('asis'); // text: as is
+    expect(useFileStore.getState().local).toEqual({}); // nothing is uploaded
+  });
+
+  it('file parts and the binary body take the picked File itself; a missing one stops the Send with the reason', async () => {
+    const file = new File(['abc'], 'a.bin', { type: 'application/x-a' });
+    useFileStore.setState({ temp: { 'temp.a': { file, name: 'a.bin', size: 3, contentType: 'application/x-a', mode: 'base64' } }, local: {} });
+    const part = await filePart('up', { value: '', var: 'temp.a' });
+    expect(part).toEqual({ type: 'file', key: 'up', filename: 'a.bin', blob: file, var: 'temp.a' });
+    expect(part.blob).toBe(file);
+    const headers: Record<string, string> = {};
+    const bin = await binaryBody({ mode: 'binary', binary: { var: 'temp.a' } }, headers);
+    expect(bin).toMatchObject({ _isBinary: true, filename: 'a.bin', contentType: 'application/x-a', var: 'temp.a' });
+    expect(bin!.blob).toBe(file);
+    expect(headers['Content-Type']).toBe('application/x-a');
+    expect(fileProblem({ mode: 'binary', binary: { var: 'temp.a' } })).toBeNull();
+
+    const closed = '{{temp.gone}} was a temporary file of a window that was closed or reloaded. Choose the file again.';
+    expect(fileProblem({ mode: 'form-data', formData: [{ key: 'up', value: '', enabled: true, type: 'file', var: 'temp.gone' }] })).toBe(closed);
+    await expect(filePart('up', { value: '', var: 'temp.gone' })).rejects.toMatchObject({ name: 'FileMissingError', message: closed });
+    expect(fileProblem({ mode: 'binary', binary: { var: 'contract' } })).toBe('The file for "binary body" comes from {{contract}}, which is not set in Global (no environment chosen).');
+    // A row that is off, or has no key, is not sent and stops nothing.
+    expect(fileProblem({ mode: 'form-data', formData: [{ key: 'up', value: '', enabled: false, type: 'file', var: 'temp.gone' }] })).toBeNull();
+    useFileStore.setState({ temp: {} });
   });
 });
 

@@ -143,13 +143,15 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         // The local read and the server fetch race; once the server has
         // answered, a late local read must not overwrite its fresher list.
         let serverAnswered = false;
+        // Globals have their own fetch: it can answer before the environments list does.
+        let globalAnswered = false;
 
         // Optimistic local load
         db.environments.where('workspaceId').equals(activeWorkspace._id).toArray().then(localEnvs => {
           if (serverAnswered) return;
           const globals = localEnvs.filter(e => e.isGlobal);
           const locals = localEnvs.filter(e => !e.isGlobal);
-          if (globals.length > 0) setGlobalEnvironment(globals[0]);
+          if (globals.length > 0 && !globalAnswered) setGlobalEnvironment(globals[0]);
           setEnvironments(locals);
         });
 
@@ -162,6 +164,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
           db.environments.bulkPut(res.data.map((e: any) => ({ ...e, workspaceId: activeWorkspace._id })));
         }).catch((err) => console.error('Failed to load environments', err));
         api.get(`/workspaces/${activeWorkspace._id}/global-environment`).then((res) => {
+          globalAnswered = true;
           const global = { ...res.data, isGlobal: true };
           setGlobalEnvironment(global);
           db.environments.put({ ...global, workspaceId: activeWorkspace._id });
@@ -240,8 +243,9 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         <div className="hidden sm:block h-4 w-px bg-border my-auto mx-1" aria-hidden="true" />
 
         {/* Unified Environment Selector & Quick Look */}
-        <div className="flex items-center gap-1 bg-surface border border-border rounded pl-1 sm:pl-2 relative min-w-0 flex-1 sm:flex-initial" ref={eyeRef}>
-          <label htmlFor="env-select" className="hidden lg:inline text-xs text-text-muted font-medium">Env:</label>
+        <div title="The environment your requests are sent with. To edit one, use Environments in the sidebar." className="flex items-center gap-1 bg-surface border border-border rounded pl-1 sm:pl-2 relative min-w-0 flex-1 sm:flex-initial" ref={eyeRef}>
+          <span aria-hidden="true" data-testid="env-using-dot" className={`shrink-0 w-2 h-2 rounded-full ${activeEnvironmentId ? 'bg-success' : 'bg-border'}`} />
+          <label htmlFor="env-select" className="hidden lg:inline text-xs text-text-muted font-medium">Using</label>
           <Listbox
             id="env-select"
             data-testid="env-select"
@@ -253,7 +257,8 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
             value={activeEnvironmentId || ''}
             onChange={(v) => setActiveEnvironmentId(v || null)}
             options={[{ value: '', label: 'No environment' }, ...environments.map((env) => { const n = env.variables.filter(v => v.enabled).length; return { value: env._id, label: env.name, description: `${n} variable${n === 1 ? '' : 's'}` }; })]}
-            footer={{ label: 'Manage environments…', testId: 'env-manage', onSelect: () => window.dispatchEvent(new Event('reqspace:open-environments')) }}
+            header="Send requests with"
+            footer={{ label: 'Edit environments…', testId: 'env-manage', onSelect: () => window.dispatchEvent(new Event('reqspace:open-environments')) }}
           />
 
           <div className="h-4 w-px bg-border my-auto mx-0.5 sm:mx-1 shrink-0" aria-hidden="true" />

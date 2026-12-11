@@ -153,15 +153,7 @@ window.addEventListener('message', (event) => {
     if (resolve) {
       pendingRequests.delete(id);
       if (res.error) {
-        resolve({
-          status: 0,
-          statusText: 'Error',
-          headers: {},
-          body: res.error,
-          isBase64: false,
-          responseTime: 0,
-          size: 0,
-        });
+        resolve(extensionFailure(res.error, sentBodies.get(id)));
       } else if (res.stream) {
         startStream(id, res, resolve);
       } else {
@@ -203,6 +195,22 @@ export function getExtensionTransportWarnings(req: Pick<TransportRequest, 'verif
   return warnings;
 }
 
+/** What the extension answers when it cannot stage a file on the browser's disk (extension/background.js). */
+export const EXTENSION_DISK_FULL = 'Not enough disk space to send this file through the extension.';
+const sizeText = (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
+// The body of each request in flight, for an error that has to name the file.
+const sentBodies = new Map<string, any>();
+
+/** The response shown for an error the extension reports. A full disk is "Not sent", with what to do about it. */
+export function extensionFailure(error: string, body?: any): TransportResponse {
+  const base = { status: 0, headers: {}, isBase64: false, responseTime: 0, size: 0 };
+  if (error !== EXTENSION_DISK_FULL) return { ...base, statusText: 'Error', body: error };
+  const files: { filename?: string; blob: Blob }[] = body?._isBinary ? [body] : body?._isFormData ? body.items.filter((i: any) => i.type === 'file' && i.blob) : [];
+  const big = files.sort((a, b) => b.blob.size - a.blob.size)[0];
+  const name = big?.filename || 'the file', size = sizeText(big?.blob.size ?? 0);
+  return { ...base, statusText: 'Not sent', body: `${EXTENSION_DISK_FULL}\n\nThe extension copies ${name} (${size}) to the browser's disk before it sends it, and the disk is too full.\nFree up at least ${size} of disk space and send again, or send it with the Desktop App.` };
+}
+
 export class ExtensionTransport implements Transport {
   async send(req: TransportRequest): Promise<TransportResponse> {
     if (!isExtensionInstalled()) {
@@ -216,7 +224,8 @@ export class ExtensionTransport implements Transport {
 
     return new Promise((resolve, reject) => {
       const id = Math.random().toString(36).substring(2);
-      pendingRequests.set(id, resolve);
+      if (sendsFiles(req.body)) sentBodies.set(id, req.body);
+      pendingRequests.set(id, (r: TransportResponse) => { sentBodies.delete(id); resolve(r); });
       if (req.signal) {
         const onAbort = () => {
           // Tell the extension to abort the in-flight fetch, and settle now.

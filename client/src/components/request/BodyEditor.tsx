@@ -20,6 +20,8 @@ import { getValidationSet, findOperation, operationLabel, severalServices as man
 import { useWsdlRefresh } from '../collection/WsdlRefreshDialog';
 import { useCollectionSchemas, notInWsdl } from '../collection/SoapOperationPicker';
 import { registerBodyEditor, setEditorTab, applyMarkers, clearMarkers } from '../../validation/editorBridge';
+import { setBodyEditor } from '../../utils/bodyInsert';
+import { BodyFileTools, registerInsertFile } from './BodyFileTools';
 
 const CONTENT_TYPE_MAP: Record<string, string> = {
   json: 'application/json',
@@ -328,6 +330,14 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
         </p>
       )}
 
+      {!controlled && allowFiles && body.mode !== 'raw' && body.mode !== 'none' && (body.raw || '').trim() && (
+        <p data-testid="body-kept-note" className="flex items-center gap-1.5 text-xs text-text-muted"><Info size={12} aria-hidden="true" />{`Your raw text is kept: switch back to raw to see it. Saving the request as ${body.mode} drops it.`}</p>
+      )}
+      {!controlled && allowFiles && body.mode !== 'binary' && body.binary && (
+        <p data-testid="body-kept-note" className="flex items-center gap-1.5 text-xs text-text-muted"><Info size={12} aria-hidden="true" />The binary file is kept until you save the request in another mode.</p>
+      )}
+      {!controlled && allowFiles && body.mode === 'raw' && <BodyFileTools body={body} canEdit={canEdit} />}
+
       <div className="flex-1 min-h-[200px] border border-border rounded-md overflow-hidden bg-background">
         {body.mode === 'none' && (
           <div className="flex items-center justify-center h-full text-text-muted text-sm text-center px-4">
@@ -381,7 +391,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
               onChange={(value) => updateActiveRequest({ body: { ...body, raw: value || '' } })}
               onMount={(ed: any, monaco: any) => {
                 registerBodyEditor(ed, monaco); setEditorTab(tabId); setMounted((n) => n + 1); setupVariableCompletion(ed, monaco);
-                edRef.current = ed; monRef.current = monaco;
+                edRef.current = ed; monRef.current = monaco; if (!controlled) { setBodyEditor(ed); if (allowFiles) registerInsertFile(ed); }
                 rawJsonKey.current = ed.createContextKey('reqspaceRawJson', rawJson);
                 // Right-click menu and F1 palette entry; always there in raw JSON, whatever the detection says.
                 ed.addAction({ id: 'reqspace.objectToJson', label: 'Convert object to JSON', contextMenuGroupId: '1_modification', precondition: 'reqspaceRawJson && !editorReadonly', run: () => convertRef.current('menu') });

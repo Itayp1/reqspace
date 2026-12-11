@@ -1,3 +1,4 @@
+import { ASK_SAVE_KEY, askSave } from '../request/FileField';
 import { DialogPanel } from '../ui/Dialog';
 import { Tabs } from '../ui/Tabs';
 import { useEscape } from '../../hooks/useEscape';
@@ -209,6 +210,7 @@ function ClientCertificatesManager() {
 }
 
 export default function GlobalSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'shared' }) {
+  const [askFile, setAskFile] = useState(askSave);
   // While a new access token value is on screen it can't be closed away: it is shown only once.
   const [tokenShown, setTokenShown] = useState(false);
   useEscape(() => { if (!tokenShown) onClose(); });
@@ -320,6 +322,19 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                   id="saveHistory"
                   checked={settings.saveHistory !== false}
                   onChange={(e) => updateSettings({ saveHistory: e.target.checked })}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-6">
+                <div>
+                  <label htmlFor="askSaveFileAsVar" className="text-sm font-medium block">Ask "Save this file as a variable too?" after I pick a file</label>
+                  <p className="text-xs text-text-muted">Kept in this browser only.</p>
+                </div>
+                <input
+                  type="checkbox" role="switch" className="ui-switch"
+                  id="askSaveFileAsVar" data-testid="settings-ask-save"
+                  checked={askFile}
+                  onChange={(e) => { localStorage.setItem(ASK_SAVE_KEY, e.target.checked ? '1' : '0'); setAskFile(e.target.checked); }}
                 />
               </div>
 

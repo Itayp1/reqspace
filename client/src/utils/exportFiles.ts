@@ -19,12 +19,20 @@ export async function exportCollection(id: string, name: string, canEdit: boolea
   }
 }
 
-export function exportEnvironment(name: string | undefined, variables: any[]) {
+/**
+ * `quiet`: the caller says what was exported. `files`: the bytes of the file variables, by sha256 (base64), written
+ * under `_reqSpace_files`; without them a file variable is exported by name only.
+ */
+export function exportEnvironment(name: string | undefined, variables: any[], isGlobal = false, quiet = false, files?: Record<string, { contentType: string; data: string }>) {
   // Postman's environment format, so the file opens there and comes back
   // through Import > File here.
   const exportable = {
     name: name || 'Globals',
-    values: variables.filter(v => v.key).map(v => ({
+    values: variables.filter(v => v.key).map(v => (v.type === 'file' ? {
+      // A file variable: what it is, never its bytes. The sha256 points into `_reqSpace_files` when files are included.
+      key: v.key, value: '', type: 'file', enabled: v.enabled !== false,
+      file: { name: v.file?.name ?? '', size: v.file?.size ?? 0, contentType: v.file?.contentType ?? 'application/octet-stream', mode: v.file?.mode ?? 'base64', ...(files && v.file?.sha256 ? { sha256: v.file.sha256 } : {}) },
+    } : {
       key: v.key,
       // Same precedence as resolution: an empty current value falls back to the initial one.
       value: v.currentValue || v.initialValue || v.value || '',
@@ -32,14 +40,18 @@ export function exportEnvironment(name: string | undefined, variables: any[]) {
       enabled: v.enabled !== false,
     })),
     _postman_variable_scope: 'environment',
-    _reqSpace_variable_scope: 'environment',
+    // A Globals export comes back into Globals.
+    _reqSpace_variable_scope: isGlobal ? 'globals' : 'environment',
+    ...(files ? { _reqSpace_files: files } : {}),
   };
-  const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(exportable, null, 2));
+  // A Blob and an object URL: a data: URL cannot hold megabytes of files.
+  const url = URL.createObjectURL(new Blob([JSON.stringify(exportable, null, 2)], { type: 'application/json' }));
   const a = document.createElement('a');
-  a.setAttribute("href", dataStr);
+  a.setAttribute("href", url);
   a.setAttribute("download", `${name}.reqspace_environment.json`);
   document.body.appendChild(a);
   a.click();
   a.remove();
-  useToastStore.getState().addToast('success', `Exported “${name || 'Globals'}”`);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  if (!quiet) useToastStore.getState().addToast('success', `Exported “${name || 'Globals'}”`);
 }

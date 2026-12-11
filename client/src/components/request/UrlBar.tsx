@@ -28,7 +28,12 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { CookieManagerModal } from '../common/CookieManagerModal';
 import type { KeyValueItem } from '../../store/requestStore';
 
-import { missingFileKey } from '../../utils/fileBody';
+import { fileProblem, tempGoneText } from '../../utils/fileBody';
+import { notSent } from '../../utils/notSent';
+import { usedVariableNames } from '../../utils/missingVariables';
+import { useFileStore } from '../../store/fileStore';
+import { keepTemp } from './FileDialog';
+import { formatFileSize } from './FileField';
 import { bodyWithoutFiles } from '../../utils/historySnapshot';
 import { waitForUploads } from '../../store/fileStore';
 import { buildUrlWithParams, parseUrlParams } from '../../utils/urlParams';
@@ -191,7 +196,7 @@ export function UrlBar() {
     document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
   }, [isMoreMenuOpen]);
-  const [confirmConfig, setConfirmConfig] = useState<{ isOpen: boolean; title: string; message: string; confirmLabel: string; details?: React.ReactNode; extraAction?: { label: string; onClick: () => void }; onConfirm: () => void; onCancel: () => void }>({ isOpen: false, title: '', message: '', confirmLabel: '', onConfirm: () => {}, onCancel: () => {} });
+  const [confirmConfig, setConfirmConfig] = useState<{ isOpen: boolean; testId?: string; tone?: 'danger' | 'primary'; title: string; message: string; confirmLabel: string; details?: React.ReactNode; extraAction?: { label: string; onClick: () => void }; onConfirm: () => void; onCancel: () => void }>({ isOpen: false, title: '', message: '', confirmLabel: '', onConfirm: () => {}, onCancel: () => {} });
   const [isLoadTestModalOpen, setIsLoadTestModalOpen] = useState(false);
   const [isCodeGenOpen, setIsCodeGenOpen] = useState(false);
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
@@ -253,11 +258,13 @@ export function UrlBar() {
     // One Send per tab at a time (the shortcut reaches here while Cancel is showing).
     if (!activeRequest || useRequestStore.getState().sendingTabs[activeRequest.tabId!]) return;
     // A file row with nothing to send stops the Send; sending without the file would look like success.
-    const missingKey = missingFileKey(activeRequest.body);
-    if (missingKey !== null) {
-      useToastStore.getState().addToast('error', `The file for "${missingKey}" was not saved. Choose it again, or turn the row off.`, undefined, 'Not sent');
-      return;
-    }
+    const fileWhy = fileProblem(activeRequest.body);
+    const last = useRequestStore.getState().responsesByTab[activeRequest.tabId!];
+    if (fileWhy !== null) { notSent(activeRequest.tabId, fileWhy, last); return; }
+    // A temporary file of a window that is gone: the same words wherever its name is used.
+    const temps = useFileStore.getState().temp;
+    const goneTemp = [...usedVariableNames(activeRequest)].find((n) => n.startsWith('temp.') && !temps[n]);
+    if (goneTemp) { notSent(activeRequest.tabId, tempGoneText(goneTemp), last); return; }
     const env = useEnvironmentStore.getState();
     const col = useCollectionStore.getState().collections.find(c => c._id === activeRequest.collectionId);
     const keys = [
@@ -265,7 +272,7 @@ export function UrlBar() {
       ...(env.environments.find(e => e._id === env.activeEnvironmentId)?.variables || []),
       ...(col?.variables || []),
       ...env.userProfileVariables,
-    ].map(v => v.key);
+    ].map(v => v.key).concat(Object.keys(temps));
     const r: any = activeRequest;
     // Collection and folder scripts run before the request and may define variables it uses.
     const { foldersByCollection } = useCollectionStore.getState();
@@ -324,7 +331,7 @@ export function UrlBar() {
       // 2. Variables, params, auth, body and settings, the same way the runner and load tester do it.
       // pm.request changes made by the pre-request script (F1.2)
       const mods = diffRequestMods(origRequest, preResult?.requestMods);
-      const { payload, baseUrl } = await prepareRequest(activeRequest, appRequestContext(colId, { collection, folders: allFolders, mods, scriptHeaders: preResult }, { localVariables }));
+      const { payload, baseUrl, wire } = await prepareRequest(activeRequest, appRequestContext(colId, { collection, folders: allFolders, mods, scriptHeaders: preResult }, { localVariables }));
       sentUrl = baseUrl;
       const { method: reqMethod, url: finalUrl, headers: reqHeaders, body: requestBody } = payload as typeof payload & { headers: Record<string, string> };
 
@@ -351,7 +358,8 @@ export function UrlBar() {
         });
       }
 
-      const res = await sendRequest(reqPayload);
+      // File variables are filled in only here, for the transport: history, the Console and the scripts keep `payload`.
+      const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
       // Capture Set-Cookie into the jar when the transport exposes it
       // (extension/desktop; a plain browser fetch() hides this header).
       useCookieStore.getState().storeSetCookies(finalUrl, (res.headers as any)?.['set-cookie'] ?? (res.headers as any)?.['Set-Cookie']);
@@ -405,6 +413,8 @@ export function UrlBar() {
         testResults,
         visualizerData,
       } as any);
+      // The transport could not send it at all (the extension's disk is full): the response area says why, and a toast.
+      if (res.status === 0 && res.statusText === 'Not sent') useToastStore.getState().addToast('error', String(responseBody).split('\n')[0], undefined, 'Not sent');
       // A real response replaces a sample shown in this tab; its old check no longer applies.
       useSampleStore.getState().close(tabId);
       afterResponse(tabId, activeRequest, { status: res.status, headers: res.headers || {}, body: responseBody, isBase64, oversized: res.oversized });
@@ -431,6 +441,11 @@ export function UrlBar() {
         responseBody,
       });
     } catch (err: any) {
+      // Stopped before the transport (a file variable that cannot be filled in): nothing was sent, the last response stays.
+      if (err?.name === 'NotSentError' || err?.name === 'FileMissingError') {
+        notSent(tabId, err.message, useRequestStore.getState().responsesByTab[tabId]);
+        return;
+      }
       if (err.name === 'CanceledError' || err.message === 'canceled') {
         setResponseForTab(tabId, {
           status: 0,
@@ -527,12 +542,35 @@ export function UrlBar() {
   const closeAfterDialog = useRef<string | null>(null);
 
   /** Resolves true only when the server has the changes. */
-  const handleSaveClick = async (isAutoSave = false): Promise<boolean> => {
+  const handleSaveClick = async (isAutoSave = false, keepTemps = false): Promise<boolean> => {
     if (!activeRequest) return false;
     const canSave = !activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || useAuthStore.getState().user?.isSuperAdmin;
     if (!canSave) {
       if (!isAutoSave) setIsViewerForkModalOpen(true);
       return false;
+    }
+
+    // A temporary file of this window is not saved with the request: say what will be lost, offer to keep it.
+    const tempFiles = useFileStore.getState().temp;
+    const usedTemps = isAutoSave || keepTemps ? [] : [...usedVariableNames(activeRequest)].filter((n) => tempFiles[n]);
+    if (usedTemps.length) {
+      const first = tempFiles[usedTemps[0]];
+      const canKeep = first.size <= useFileStore.getState().limits.maxVariableBytes;
+      const closeIt = () => setConfirmConfig((c) => ({ ...c, isOpen: false }));
+      const saveAnyway = () => { closeIt(); void handleSaveClick(false, true); };
+      return new Promise<boolean>((resolve) => setConfirmConfig({
+        isOpen: true,
+        testId: 'save-temp-dialog',
+        tone: 'primary',
+        title: `Save "${activeRequest.name || 'Untitled request'}"?`,
+        message: `It uses ${usedTemps.map((n) => `{{${n}}} (${tempFiles[n].name}, ${formatFileSize(tempFiles[n].size)})`).join(', ')}, a temporary file of this window. The request keeps the name only: after you close or reload this window the file is gone, and sending shows it as not set.`,
+        details: canKeep ? undefined : <p data-testid="save-temp-too-big" className="mt-2 text-sm text-text-muted">It is over 6 MB, so it cannot be a variable. Choose the file again each time you open the request.</p>,
+        confirmLabel: canKeep ? 'Keep it as a variable…' : 'Save the request without the file',
+        extraAction: canKeep ? { label: 'Save the request without the file', onClick: () => { saveAnyway(); resolve(false); } } : undefined,
+        // Keep: the dialog saves the variable and renames it in the open tabs; the request is saved after that (once the rename has rendered).
+        onConfirm: () => { if (canKeep) { closeIt(); keepTemp(usedTemps[0], () => setTimeout(() => window.dispatchEvent(new Event('reqspace:save-request')), 50)); } else saveAnyway(); resolve(false); },
+        onCancel: () => { closeIt(); resolve(false); },
+      }));
     }
 
     if (activeRequest.collectionId && activeRequest._id) {
@@ -665,8 +703,11 @@ export function UrlBar() {
         void runValidation('shortcut');
       }
     };
+    // "Save the request" in a toast, and the save that follows "Keep it as a variable".
+    const onSaveEvent = () => { void handleSaveClick(false); };
     window.addEventListener('keydown', handleKeyDown, { capture: true });
-    return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
+    window.addEventListener('reqspace:save-request', onSaveEvent);
+    return () => { window.removeEventListener('keydown', handleKeyDown, { capture: true }); window.removeEventListener('reqspace:save-request', onSaveEvent); };
   }, [activeRequest, handleSaveClick, handleSend]);
 
   if (!activeRequest) return null;
@@ -980,6 +1021,8 @@ export function UrlBar() {
           title={confirmConfig.title}
           message={confirmConfig.message}
           confirmLabel={confirmConfig.confirmLabel}
+          testId={confirmConfig.testId}
+          tone={confirmConfig.tone}
           extraAction={confirmConfig.extraAction}
           onConfirm={confirmConfig.onConfirm}
           onCancel={confirmConfig.onCancel}

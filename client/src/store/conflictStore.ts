@@ -33,3 +33,9 @@ export function serverFields(r: any) {
 
 /** SAVE-ECHO: tabs with a save on the way, and how many. Their own echoes are older than what the tab shows. */
 export const savesInFlight = new Map<string, number>();
+
+/**
+ * File-variable patches this tab sent: the scope key ('global' or the environment id) while one is on its way, and
+ * `key:version` once answered. Their socket echo carries no session, and must not read as somebody else's save.
+ */
+export const ownEnvPatches = new Set<string>();

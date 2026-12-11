@@ -1,3 +1,4 @@
+import { formatFileSize } from '../components/request/FileField';
 import { useState, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import api from '../api/axios';
@@ -18,7 +19,7 @@ import {
 } from '../utils/missingVariables';
 
 interface CodeGate { locked: boolean; attemptsUsed: number; maxAttempts: number; wrong?: boolean }
-interface LinkVar { key: string; value: string | null; secret: boolean }
+interface LinkVar { key: string; value: string | null; secret: boolean; /** A file variable of the shared environment: listed, never sent. */ file?: { name: string; size: number }; notShared?: boolean }
 
 const tokenKey = (id: string) => `reqspace.share.${id}.token`;
 const read = (k: string) => { try { return sessionStorage.getItem(k); } catch { return null; } };
@@ -28,7 +29,7 @@ const write = (k: string, v: string | null) => { try { v === null ? sessionStora
 function RequestSummary({ req }: { req: any }) {
   const headers = (Array.isArray(req.headers) ? req.headers : []).filter((h: any) => h && h.key && h.enabled !== false);
   const b = req.body ?? {};
-  const rows = (list: any) => (Array.isArray(list) ? list : []).filter((i: any) => i && i.key && i.enabled !== false).map((i: any) => `${i.key}: ${i.value ?? ''}`).join('\n');
+  const rows = (list: any) => (Array.isArray(list) ? list : []).filter((i: any) => i && i.key && i.enabled !== false).map((i: any) => `${i.key}: ${i.type === 'file' ? `${i.var ? `{{${i.var}}}` : i.value ?? ''} · Not shared` : i.value ?? ''}`).join('\n');
   const body = b.mode === 'raw' ? (b.raw ?? '')
     : b.mode === 'urlencoded' ? rows(b.urlencoded)
     : b.mode === 'form-data' ? rows(b.formData)
@@ -337,7 +338,7 @@ export default function SharedCollectionPage() {
   // The panel lists the link's variables, then any name the requests need, as edited in this tab, that nobody provided.
   const neededNames = [...new Set(requests.flatMap(r => usedIn(drafts.effective(r)).map(u => u.name)))];
   const panelNames = [...linkVars.map(v => v.key), ...neededNames.filter(u => !linkVars.some(v => v.key === u))];
-  const toFill = panelNames.filter(n => !lookup(n)).length;
+  const toFill = panelNames.filter(n => !lookup(n) && !linkVars.find(v => v.key === n)?.notShared).length;
 
   const renderRequest = (orig: any) => {
     const key: string = orig.key;
@@ -504,8 +505,10 @@ export default function SharedCollectionPage() {
                 const hiddenByLink = !!lv?.secret && !!lv.value && !session[name];
                 return (
                   <div key={name} data-testid="share-var-card" data-var-name={name} className="flex flex-col gap-1">
-                    <label htmlFor={`sv-${name}`} className="text-xs font-mono" translate="no">{name}<span className="font-sans text-text-muted">{session[name] ? ' · your value' : lv?.value ? ' · from the link' : ''}</span>{!lookup(name) && <span className="font-sans text-delete"> · fill in</span>}</label>
-                    {hiddenByLink ? (
+                    <label htmlFor={`sv-${name}`} className="text-xs font-mono" translate="no">{name}<span className="font-sans text-text-muted">{session[name] ? ' · your value' : lv?.value ? ' · from the link' : ''}</span>{!lookup(name) && !lv?.notShared && <span className="font-sans text-delete"> · fill in</span>}</label>
+                    {lv?.notShared ? (
+                      <div data-testid="share-var-not-shared" data-name={name} title="Files are not included in share links." className="flex-1 p-2 pointer-coarse:min-h-11 border border-border rounded bg-surface text-sm text-text-muted">{`${lv.file?.name ?? ''} · ${formatFileSize(lv.file?.size ?? 0)} · Not shared`}</div>
+                    ) : hiddenByLink ? (
                       <div className="flex gap-1">
                         <div data-testid="share-var-link-secret" data-name={name} className="flex-1 p-2 pointer-coarse:min-h-11 border border-border rounded bg-surface text-sm text-text-muted">Set by the link · hidden</div>
                       </div>
@@ -523,6 +526,10 @@ export default function SharedCollectionPage() {
               })}
             </div>
           </fieldset>
+        )}
+
+        {(linkVars.some(v => v.notShared) || data.requests.some((r: any) => (r.body?.formData ?? []).some((i: any) => i.type === 'file'))) && (
+          <p data-testid="share-bar" className="mb-4 rounded border border-border bg-surface px-3 py-2 text-sm text-text-muted">Shared link · read-only. Files are not included: they show as Not shared.</p>
         )}
 
         <div className="space-y-4">

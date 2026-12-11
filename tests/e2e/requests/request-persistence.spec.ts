@@ -1,4 +1,5 @@
 import { test, expect } from '../fixtures';
+import { mockServer, scene } from '../scene';
 import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace } from '../helpers';
 
 test.describe('Request Operations', () => {
@@ -399,4 +400,27 @@ test.describe('Request Operations', () => {
     await page.keyboard.press(`${modifier}+Z`);
     await expect(url).toHaveValue('https://httpbin.org/get');
   });
+});
+
+test('[FILE-VARS] "Keep it as a variable" on save turns a temporary file into a stored variable, and the request then names it', async ({ page }) => {
+  await mockServer(page);
+  const { wsId, reqId } = await scene(page, { method: 'POST', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true }] } });
+  await page.getByTestId('req-tab-body').click();
+  await page.getByTestId('kv-file-0').setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(1024 * 1024 + 5, 'b') });
+  await expect(page.getByTestId('file-var-chip')).toHaveText('{{temp.big}}');
+  await page.getByTestId('request-save-btn').click();
+  await page.getByTestId('save-temp-dialog').getByTestId('confirm-btn').click(); // Keep it as a variable…
+  const dialog = page.getByTestId('save-var-dialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByTestId('save-var-save').click();
+  await expect(dialog).toBeHidden({ timeout: 20_000 });
+  // The open tab now names the stored variable, and that is what is saved.
+  await expect(page.getByTestId('file-var-chip')).toHaveText('{{big}}');
+  await expect.poll(async () => (await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables.map((v: any) => [v.key, v.type, v.file?.name])).toEqual([['big', 'file', 'big.txt']]);
+  await expect.poll(async () => (await (await page.request.get(`/api/requests/${reqId}`)).json()).body?.formData?.[0]?.var).toBe('big');
+  await page.reload();
+  await page.getByTestId('node-Col').click();
+  await page.getByTestId('node-Req').click();
+  await page.getByTestId('req-tab-body').click();
+  await expect(page.getByTestId('file-var-from')).toHaveText('From the variable, in Global');
 });

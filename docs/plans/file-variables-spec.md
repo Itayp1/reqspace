@@ -80,6 +80,15 @@ Prototype: `docs/plans/file-variables-prototype.html` (built from `docs/plans/pr
 - **Request changes made by the app** (Use the variable, Save and use) say in the toast that the request is not saved yet, with `Save the request`.
 - **A blocked Send** (`Not sent`) keeps the last response but marks it: `Not sent · showing the last response from 14:02` beside `Response`, status greyed, body dimmed. A text body using a file variable that is not set in the active scope is blocked like a file field: `{{contract}} is not set in prod. Choose an environment that has it.`; an `as is` file that is not text: `{{name}} is not a text file. Switch it to base64.`
 - **A saved file in a form-data row equal to a variable** shows the same blue bar as the text body, with a `Use the variable` button.
+- **Send path messages (phase 5, architecture §10).**
+  - *Browser extension, disk too full to stage a big file:* the send starts and fails; the **response area** shows status `Not sent` (red) and the body text below, plus a `Not sent` toast. Nothing else changes.
+  - *Desktop app, a file over 64 MB with no path on disk* (dragged in from another app): the **file row** says so in advance (amber bar with `Choose the file from disk…`, which keeps the name `{{temp.x}}` and swaps in the file from disk); **Send** is blocked with a `Not sent` toast with the same text, and the last response is marked stale.
+  - Plain browser: no new message (the browser streams the `File` itself).
+- **Import an environment export with files (phase 6, architecture §11).** The Environments list has an import button (⇧, title `Import environment`; editors only). After the file is chosen:
+  - the quota is checked first; when the files do not fit: dialog `Not imported`, nothing is created; `Import without files` brings the variables in with file rows that need their files again;
+  - otherwise a progress dialog `Import "{name}"`: `Uploading files: {i} of {n} ({bytes} of {total})`, a bar, `Nothing is created until all files are in.`, `Cancel` (→ toast `Import stopped` / `Nothing was created.`);
+  - a file over 6 MB or a file that cannot be read does not stop the import: that variable comes in without its file and the summary lists it; the row shows `The file was not imported. Choose it again.`;
+  - summary dialog `Imported "{name}"`: `{n} variables, {m} files ({size}).` + the list, `Close` / `Open "{name}"`. A Globals export imported this way merges into Globals (`Variables with the same name were replaced.`). A name already in use gets a number (`staging 2`).
 - **Echo (Send)**: a base64-inserted file shows its first bytes and `…({size} of base64 in all)`, and `"size": "184 KB · 245 KB as base64"`; temporary files show `"from": "{{temp.x}} (this window, not uploaded)"`.
 - **File actions** labelled on desktop, ⋮ on the phone (adds `Save as variable…` and `Add for another environment…`). **Share link**: `Not shared`. **Settings**: brings the pick prompt back. **Viewer**: Download only.
 
@@ -104,7 +113,7 @@ Prototype: `docs/plans/file-variables-prototype.html` (built from `docs/plans/pr
 | Long text value | editor | `This value is too long for a variable ({size}). Save it as a file variable.` · `Save as a file variable…` → dialog `Save as a file variable`, intro `{{name}} becomes a file variable with this value. Requests keep using {{name}}.` |
 | Text value over 6 MB | editor | `This value is {size}: too long for a variable, and a file variable can be up to 6 MB.` |
 | Delete a file variable | editor | `Delete {{name}}?` · used: `{n} requests use it: {names}. They will show {{name}} as not set.` · unused: `No request uses it. The file is deleted from {scope} at once.` · `Cancel` / `Delete` → toast `Deleted {{name}} from {scope}` / `Saved at once.` |
-| Export | editor | `Include files ({n} files, {size})` · `Files are written into the JSON as base64. Without them, file variables are exported by name only.` · over 50 MB of files: `Too many files to export this environment ({size}). Use the workspace export.` · `Close` |
+| Export | editor | `Include files ({n} files, {size})` · `Files are written into the JSON as base64. Without them, file variables are exported by name only.` · over 50 MB of files: `Too many files to export this environment ({size}). Use the workspace export.` · `Close` / `Export without files` (→ toast `Exported` / `File variables were exported by name only.`) |
 | Viewer note | editor | `You can view and download files. Only editors can add or change them.` |
 | Window drag | window | `Drop the file to use it` |
 | File dialog | drop, Insert file, Save as variable, Keep, Add for another environment | title `Use {file}` (`Insert {file}` · `Put {file} on line {n}` · `Save {file} as a variable` · `Keep line {n} as a variable` · `Keep {file} as a variable` · `Add for another environment`) · `Keep it` · `For now, in this window` / `Not uploaded. Gone when you close or reload this window.` · `As a variable` / `Stored in the workspace. Every request and teammate can use it.` (over 6 MB, disabled: `A variable can be up to 6 MB. This file is {size}.`) · `Where` · `Global (every environment)` · `{env}` (+ `(in use)`) · `An environment overrides Global when it has the same name.` · `Name` (temporary: prefix `temp.`) · `You use it as {{temp.name}}. Requests you save keep the name, not the file.` / `You use it as {{name}}.` · `In a text body, {{name}} gives` · `base64 text` / `For a file inside a JSON, XML or SOAP field. {size} becomes {base64 size}.` · `The content as is` / `For XML, JSON or text you want pasted in unchanged.` · `Form-data and binary bodies always send the file as is.` · `Cancel` / `Use for now` or `Save variable` |
@@ -155,9 +164,23 @@ Prototype: `docs/plans/file-variables-prototype.html` (built from `docs/plans/pr
 | Temporary name | file dialog | `Name` `{{temp.name}}` `Change` · `"temp." means the file is kept only in this window. Use this name in a body or a file field.` (field help: `"temp." means the file is kept only in this window. You use it as {{temp.name}}.`) |
 | Temporary file unreadable | Not sent | `The file for {{temp.x}} can no longer be read. Choose it again.` (architecture 10A) |
 | History / Console | history, console | the text as written: `{{name}}` (never the file content or base64); a file part shows name and size |
+| Extension: disk full | response area + toast | status `Not sent` · body `Not enough disk space to send this file through the extension.` / `The extension copies {file} ({size}) to the browser's disk before it sends it, and the disk is too full.` / `Free up at least {size} of disk space and send again, or send it with the Desktop App.` · toast `Not sent` / `Not enough disk space to send this file through the extension.` |
+| Desktop app: no path on disk | file row + toast | `{file} ({size}) came from another app, so it is not a file on disk. The desktop app sends big files only from disk. Choose the file from disk.` · `Choose the file from disk…` → toast `{{temp.x}} is now {file}, from disk` / `The desktop app can send it now.` · Send: `Not sent` with the same text (files over 64 MB only) |
+| Import button | Environments list | icon button, title `Import environment` · picker title `Import an environment` |
+| Import, storage full | dialog | `Not imported` · `The files need {size}, but the workspace has {free} free ({used} of 200 MB used). Nothing was created.` · `Delete files you no longer use, or ask an admin to raise the limit. Or import without the files: the file variables come in without their files.` · `Close` / `Import without files` |
+| Import, uploading | dialog | `Import "{name}"` · `Uploading files: {i} of {n} ({bytes} of {total})` · `Nothing is created until all files are in.` · `Cancel` → toast `Import stopped` / `Nothing was created.` |
+| Import, done | dialog | `Imported "{name}"` (Globals: `Imported Globals`) · `{n} variables, {m} files ({size}).` (Globals: + ` Variables with the same name were replaced.`) · notes: `{{name}}: the file is {size}. A file variable can be up to 6 MB. Imported without its file.` · `{{name}}: the file in the export cannot be read. Imported without its file.` · `Close` / `Open "{name}"` |
+| Imported row without its file | editor | empty file cell + `The file was not imported. Choose it again.` |
+| CLI, temporary file | terminal (text only) | see the block under this table |
 | Echo | response | base64 file: first bytes + `…({base64 size} of base64 in all)`, `"size": "{size} · {base64 size} as base64"`; temporary: `"from": "{{temp.name}} (this window, not uploaded)"` |
-| Share link | shared request | bar `Shared link · read-only. Files are not included: they show as Not shared.` · per file `Not shared` (title `Files are not included in share links.`) |
+| Share link | shared request | bar `Shared link · read-only. Files are not included: they show as Not shared.` · per file `Not shared` (title `Files are not included in share links.`) · the shared environment's variable list shows a file variable as `{{name}}` · `{file} · {size}` · `Not shared` (no sha, no type); for the recipient `{{name}}` is not set |
 | Sizes | everywhere | `96 KB`, `1.2 MB`, `400.0 MB`, `1.2 GB`; wherever a base64 size appears both are shown: `184 KB · 245 KB as base64` |
+
+CLI (`reqspace run`), a saved request that uses a temporary file, for a text use and for a file field; the run goes on to the next request:
+```
+  FAIL  POST   SubmitInvoice  error  0 ms
+        FAIL  "{{temp.invoice}}" is a temporary file: it exists only in the app window that added it. In the app, use Save as variable on the file, then run again.
+```
 
 The numbers in strings (6 MB, 200 MB, 1 MB, 32 MB) are the configured / effective values: on MySQL with a small `max_allowed_packet` the server lowers the variable limit and reports it (architecture §13), and the strings show that value.
 
@@ -198,6 +221,9 @@ The numbers in strings (6 MB, 200 MB, 1 MB, 32 MB) are the configured / effectiv
 - [ ] Limits enforced on the server, with the exact strings: 6 MB per file variable (or the lower effective value), 200 MB per workspace (shared, counted once per sha), 5 files per request (variables count).
 - [ ] Files of any size attached to form-data / binary (as temporary variables above 1 MB) are sent, streamed from the `File` handle, through every transport (browser, extension, Electron), never uploaded to storage.
 - [ ] Export (`Include files` on by default, up to about 50 MB of files, else `Too many files to export this environment ({size}). Use the workspace export.`), workspace export / import (now with Global variables and their files), fork and copy carry the files; share links do not: files show `Not shared`. GC keeps blobs referenced by `environment` / `global` owners.
+- [ ] Send path: the extension's disk-full failure shows in the response area (`Not sent`, what to do) with a toast; the desktop app flags a pathless file over 64 MB on its row and blocks Send with `Choose the file from disk…`.
+- [ ] Environment / Globals import with files: quota checked first (nothing created, `Import without files`), progress with Cancel, files over 6 MB or unreadable come in without their file and are listed, summary with `Open`; rows without a file say so.
+- [ ] CLI: a request that uses `{{temp.x}}` fails with the temporary-file message and the run goes on.
 - [ ] Viewers: Download only; no add / replace / delete / mode / drop; a drop shows the viewer toast.
 - [ ] Every state in the table renders with its exact string on desktop and at 390px.
 - [ ] reqspaceDocs updated (file variables, limits, big files, share links).

@@ -2,6 +2,7 @@ import { test, expect, API_URL, registerApi, type Page } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
 import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi } from '../helpers';
 import { io } from 'socket.io-client';
+import { createHash } from 'crypto';
 import { mockServer, scene, envVar } from '../scene';
 
 
@@ -144,6 +145,7 @@ test.describe('WebSocket Advanced Sync', () => {
     await pageA.getByTestId('tab-environments').click();
     await pageA.getByTestId('env-globals-btn').click();
     await pageA.getByTestId('add-env-var-btn').click();
+    await pageA.getByTestId('add-var-text').click();
     await pageA.getByTestId('env-var-key-0').fill('GlobalKey');
     await pageA.getByTestId('env-var-current-0').fill('GlobalVal');
     await pageA.getByTestId('env-save-btn').click();
@@ -204,6 +206,54 @@ test('a request and a folder moved by a teammate appear once, in their new place
   expect((await a.put(`/api/folders/${sub._id}`, { data: { parentFolderId: to._id } })).status()).toBe(200);
   await expect(toFolder.getByTestId('node-Sub Folder')).toBeVisible();
   await expect(page.getByTestId('node-Sub Folder')).toHaveCount(1);
+  await a.dispose();
+});
+
+
+/** FILE-VARS: a file variable saved by a teammate shows up live, and the event carries its description only. */
+test('[FILE-VARS] a teammate adds a file variable: the open editor shows it, and the socket event has no file content', async ({ page, browser }) => {
+  const ts = Date.now();
+  // What the observer's sockets receive (registered before the app connects).
+  const frames: string[] = [];
+  page.on('websocket', (ws) => ws.on('framereceived', (f) => frames.push(String(f.payload))));
+  page.on('response', (r) => { if (r.url().includes('/socket.io/')) r.text().then((t) => frames.push(t)).catch(() => {}); }); // before the upgrade to a websocket
+  const emailB = await registerUser(page, 'file_observer', 'Observer');
+  const ctxA = await browser.newContext();
+  const pageA = await ctxA.newPage();
+  const emailA = await registerUser(pageA, 'file_actor', 'Actor');
+  await ctxA.close();
+
+  const a = await apiAs(emailA);
+  const ws = await (await a.post('/api/workspaces', { data: { name: `File WS ${ts}` } })).json();
+  expect((await a.post(`/api/workspaces/${ws._id}/members`, { data: { email: emailB, role: 'editor' } })).status()).toBe(201);
+  await page.reload();
+  await selectWorkspace(page, ws._id);
+  await page.getByTestId('tab-environments').click();
+  await page.getByTestId('env-globals-btn').click();
+  await expect(page.getByTestId('env-save-help')).toBeVisible();
+
+  // The actor uploads the bytes and saves the variable (what the editor does).
+  const content = 'SECRET-FILE-CONTENT-' + 'x'.repeat(2000);
+  const sha256 = createHash('sha256').update(content).digest('hex');
+  expect((await a.put(`/api/workspaces/${ws._id}/files/${sha256}`, { data: Buffer.from(content), headers: { 'Content-Type': 'application/octet-stream', 'X-File-Type': 'text/plain' } })).ok()).toBeTruthy();
+  expect((await a.patch(`/api/workspaces/${ws._id}/global-environment/variables`, { data: { key: 'terms', set: { key: 'terms', enabled: true, file: { sha256, name: 'terms.txt', contentType: 'text/plain', mode: 'asis' } } } })).ok()).toBeTruthy();
+
+  const row = page.getByTestId('env-file-row-terms');
+  await expect(row).toContainText('terms.txt', { timeout: 15000 });
+  await expect(row.getByTestId('var-size')).toHaveText('2 KB');
+  await expect(row.getByTestId('var-sha')).toHaveText(`sha ${sha256.slice(0, 8)}`);
+  await expect(row.locator('[aria-pressed="true"]')).toHaveText('as is');
+  await expect(page.getByTestId('conflict-indicator')).toHaveCount(0);
+
+  const event = frames.find((f) => f.includes('environment:updated') && f.includes('terms.txt'));
+  expect(event, 'the environment:updated event').toBeTruthy();
+  expect(event).toContain(sha256);
+  expect(frames.join('\n')).not.toContain('SECRET-FILE-CONTENT');
+  expect(frames.join('\n')).not.toContain(Buffer.from(content).toString('base64').slice(0, 40));
+
+  // Removed by the teammate: gone here too.
+  expect((await a.patch(`/api/workspaces/${ws._id}/global-environment/variables`, { data: { key: 'terms', remove: true } })).ok()).toBeTruthy();
+  await expect(row).toHaveCount(0, { timeout: 15000 });
   await a.dispose();
 });
 

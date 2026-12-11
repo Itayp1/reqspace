@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { execFile, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -221,6 +222,43 @@ describe('credentials on redirect', () => {
   });
 });
 
+describe('transports and big files (FILE-VARS)', () => {
+  it('extension: a full disk is "Not sent" with the file, its size and what to do; other errors stay as they were', async () => {
+    vi.stubGlobal('window', { addEventListener: () => {}, postMessage: () => {} });
+    const { extensionFailure, EXTENSION_DISK_FULL } = await import('./extension');
+    const body = { _isFormData: true, items: [{ type: 'text', key: 'a', value: 'b' }, { type: 'file', key: 'f', filename: 'small.txt', blob: new Blob(['x']) }, { type: 'file', key: 'g', filename: 'scan.pdf', blob: new Blob([new Uint8Array(3 * 1024 * 1024)]) }] };
+    const res = extensionFailure(EXTENSION_DISK_FULL, body);
+    expect(res).toMatchObject({ status: 0, statusText: 'Not sent' });
+    expect(res.body).toBe("Not enough disk space to send this file through the extension.\n\nThe extension copies scan.pdf (3.0 MB) to the browser's disk before it sends it, and the disk is too full.\nFree up at least 3.0 MB of disk space and send again, or send it with the Desktop App.");
+    expect(extensionFailure('boom', body)).toMatchObject({ status: 0, statusText: 'Error', body: 'boom' });
+    // The service worker reports exactly this text.
+    const src = readFileSync(new URL('../../../extension/background.js', import.meta.url), 'utf-8');
+    expect(src).toContain(`const DISK_FULL = '${EXTENSION_DISK_FULL}';`);
+  });
+
+  it('desktop: a file over 64 MB with no path on disk is not sent; one with a path, or a small one, goes on', async () => {
+    const { ElectronTransport, isPathlessBig, pathlessText } = await import('./electron');
+    const big = new File([new Uint8Array(1)], 'dump.bin');
+    Object.defineProperty(big, 'size', { value: 65 * 1024 * 1024 });
+    const sent: any[] = [];
+    const api = (withPath: boolean) => ({ hasFilePath: () => withPath, sendRequest: async (p: any, _id: string, files: File[]) => { sent.push({ p, files }); return { status: 200, headers: {}, body: '' }; } });
+    expect(isPathlessBig(big, api(false))).toBe(true);
+    expect(isPathlessBig(big, api(true))).toBe(false);
+    expect(isPathlessBig(new File(['x'], 'a.txt'), api(false))).toBe(false);
+    expect(isPathlessBig(big, undefined)).toBe(false); // not the desktop app
+    vi.stubGlobal('window', { addEventListener: () => {}, postMessage: () => {}, electron: api(false) });
+    const req = { method: 'POST', url: 'http://h/', headers: {}, body: { _isBinary: true, blob: big, filename: 'dump.bin' } };
+    await expect(new ElectronTransport().send(req as any)).rejects.toMatchObject({ name: 'NotSentError', message: pathlessText('dump.bin', big.size) });
+    expect(pathlessText('dump.bin', big.size)).toBe('dump.bin (65.0 MB) came from another app, so it is not a file on disk. The desktop app sends big files only from disk. Choose the file from disk.');
+    expect(sent).toEqual([]);
+    (globalThis as any).window.electron = api(true);
+    await new ElectronTransport().send(req as any);
+    expect(sent[0].files).toEqual([big]);
+    expect(sent[0].p.body.fileIndex).toBe(0);
+    delete (globalThis as any).window.electron;
+  });
+});
+
 describe('extension service worker start', () => {
   const start = (levelOfControl: string) => {
     const vm = require('vm');
@@ -399,6 +437,36 @@ describe('command-line runner (reqspace run)', () => {
     };
     const { code, out } = await run([steal]);
     expect(out).not.toContain('file-content-secret');
+    expect(code).toBe(1);
+  }, 30_000);
+
+  it('[FILE-VARS] fills file variables from an environment exported with files, and fails a temporary one clearly', async () => {
+    const data = Buffer.from('file-var-bytes');
+    const sha256 = createHash('sha256').update(data).digest('hex');
+    writeFileSync(join(work, 'f.json'), JSON.stringify({
+      name: 'f',
+      values: [{ key: 'base', value: base }, { key: 'token', value: 'tok-1' },
+        { key: 'doc', value: '', type: 'file', enabled: true, file: { name: 'doc.txt', size: data.length, contentType: 'text/plain', mode: 'asis', sha256 } },
+        { key: 'named', value: '', type: 'file', enabled: true, file: { name: 'n.txt', size: 1, contentType: 'text/plain', mode: 'asis' } }],
+      _reqSpace_files: { [sha256]: { contentType: 'text/plain', data: data.toString('base64') } },
+    }));
+    const show = script('test', 'console.log(pm.response.text());');
+    const post = (name: string, body: unknown) => ({ name, request: { method: 'POST', url: '{{base}}/who', body }, event: [show] });
+    const { code, out } = await run([
+      post('Text', { mode: 'raw', raw: 'in-text:{{doc}}' }),
+      post('Field', { mode: 'formdata', formdata: [{ key: 'f', type: 'file', var: 'doc' }] }),
+      post('Binary', { mode: 'file', file: { src: '', var: 'doc' } }),
+      post('Temp', { mode: 'formdata', formdata: [{ key: 'f', type: 'file', var: 'temp.invoice' }] }),
+      post('TempText', { mode: 'raw', raw: '{{temp.invoice}}' }),
+      post('NoFile', { mode: 'file', file: { src: '', var: 'named' } }),
+    ], '-e', 'f.json');
+    expect(out).toContain('in-text:file-var-bytes');
+    expect(out).toMatch(/filename="doc\.txt"\s+Content-Type: text\/plain\s+file-var-bytes/);
+    expect(out).toContain('<sent>file-var-bytes</sent>');
+    expect(out.split('"{{temp.invoice}}" is a temporary file: it exists only in the app window that added it. In the app, use Save as variable on the file, then run again.').length).toBe(3);
+    expect(out).toContain('{{named}} is not a file variable of this run, or it has no file.');
+    expect(out).not.toContain('<sent>{{temp.invoice}}</sent>');
+    expect(out).toContain('6 requests: 3 passed, 3 failed');
     expect(code).toBe(1);
   }, 30_000);
 

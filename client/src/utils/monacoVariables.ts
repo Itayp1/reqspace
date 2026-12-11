@@ -1,4 +1,5 @@
-import { listVariableNames } from './variables';
+import { listVariableNames, fileVariables } from './variables';
+import { base64Size, sizeLabel } from './saveVariable';
 
 const registered = new Set<string>();
 const LANGS = ['json', 'plaintext', 'text', 'html', 'xml', 'javascript', 'graphql'];
@@ -25,7 +26,11 @@ export function setupVariableCompletion(editor: any, monaco: any) {
         const item = (name: string, detail: string) => ({
           label: name, kind: monaco.languages.CompletionItemKind.Variable, detail, insertText: `${name}}}`, filterText: name, range,
         });
-        return { suggestions: [...env.map(n => item(n, 'Environment')), ...dynamic.map(n => item(n, 'Dynamic'))] };
+        // A file variable says what it gives in a text body; the temporary files of the window are offered too.
+        const files = fileVariables();
+        const fileDetail = (n: string) => { const f = files.get(n)!; return `${sizeLabel(f.size)} · ${f.mode === 'asis' ? 'as is' : `${sizeLabel(base64Size(f.size))} as base64`} · ${f.temp ? 'Temporary · this window' : 'File'}`; };
+        const temps = [...files.keys()].filter(n => files.get(n)!.temp);
+        return { suggestions: [...env.map(n => item(n, files.has(n) ? fileDetail(n) : 'Environment')), ...temps.map(n => item(n, fileDetail(n))), ...dynamic.map(n => item(n, 'Dynamic'))] };
       },
     });
   }

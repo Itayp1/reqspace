@@ -1,5 +1,5 @@
 import { useEscape } from '../../hooks/useEscape';
-import { missingFileKey, FileMissingError } from '../../utils/fileBody';
+import { fileProblem } from '../../utils/fileBody';
 import { prepareRequest } from '../../utils/prepareRequest';
 import { appRequestContext } from '../../utils/appRequestContext';
 import React, { useState } from 'react';
@@ -75,8 +75,8 @@ export function LoadTestModal({ onClose }: Props) {
     const error = validateLoadTestConfig(iterations, concurrency);
     setConfigError(error);
     if (error) return;
-    const missingKey = missingFileKey(activeRequest?.body);
-    if (missingKey !== null) { setConfigError(new FileMissingError(missingKey).message); return; }
+    const fileWhy = fileProblem(activeRequest?.body);
+    if (fileWhy !== null) { setConfigError(fileWhy); return; }
     setIsRunning(true);
     setProgress(0);
     setResults({ total: 0, success: 0, failed: 0, minTime: 0, maxTime: 0, avgTime: 0, p95Time: 0, rps: 0, times: [] });
@@ -98,8 +98,8 @@ export function LoadTestModal({ onClose }: Props) {
         const start = Date.now();
         try {
           // Built per iteration so {{$guid}}/{{$timestamp}} get a fresh value each time. No scripts run here.
-          const { payload } = await buildIterationRequest(activeRequest);
-          const res = await sendRequest({ ...payload, signal: abortControllerRef.current?.signal });
+          const { wire } = await buildIterationRequest(activeRequest);
+          const res = await sendRequest({ ...(await wire()), signal: abortControllerRef.current?.signal });
           // An HTTP error status is a failed request, not a success.
           if (res.status >= 400 || res.status === 0) failed++;
           else success++;

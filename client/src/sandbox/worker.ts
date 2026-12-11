@@ -98,6 +98,9 @@ self.onmessage = async (e) => {
     const byScope = { profile: profileState, environment: envState, collection: collState, global: globState };
     const chain = [localState, dataState, ...SCOPE_ORDER.map((s) => byScope[s])];
     const has = (s: Record<string, any>, k: string) => Object.prototype.hasOwnProperty.call(s, k);
+    // File variables arrive as a description ({ type: 'file', name, size, sha256, contentType }): read-only, never text.
+    const isFile = (v: any) => !!v && typeof v === 'object' && v.type === 'file';
+    for (const s of [envState, globState]) for (const v of Object.values(s)) if (isFile(v)) Object.freeze(v);
     const replaceDeep = (v: any, lookup: (k: string) => { found: boolean; value?: any }): any => {
       if (typeof v === 'string') {
         // Nested {{vars}} inside a value resolve too (same lookup, cycle-safe).
@@ -111,7 +114,7 @@ self.onmessage = async (e) => {
       get: (key: string) => (states.find((s) => has(s, key)) || {})[key],
       has: (key: string) => states.some((s) => has(s, key)),
       toObject: () => Object.assign({}, ...[...states].reverse()),
-      replaceIn: (tpl: any) => replaceDeep(tpl, (k) => { const s = states.find((x) => has(x, k)); return s ? { found: true, value: s[k] } : { found: false }; }),
+      replaceIn: (tpl: any) => replaceDeep(tpl, (k) => { const s = states.find((x) => has(x, k)); return s && !isFile(s[k]) ? { found: true, value: s[k] } : { found: false }; }),
     });
     const makeScope = (scope: string, state: Record<string, any>, readFrom: Record<string, any>[] = [state]) => ({
       ...readers(readFrom),

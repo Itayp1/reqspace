@@ -1147,3 +1147,35 @@ test('[SHARE-mobile-link] on a phone the generated link wraps, so its start is n
   expect(await box.inputValue()).toContain('/share/');
 });
 });
+
+test('[FILE-VARS] a share link lists a file variable as Not shared: its name and size, never its content or sha256', async () => {
+  const u = await makeUser('shfv');
+  const ws = (await (await u.ctx.get('/api/workspaces')).json()).find((w: any) => w.isPersonal);
+  const wsId = ws.id ?? ws._id;
+  const data = Buffer.from('SECRET-FILE-CONTENT');
+  const sha256 = (await import('crypto')).createHash('sha256').update(data).digest('hex');
+  expect((await u.ctx.put(`/api/workspaces/${wsId}/files/${sha256}`, { data, headers: { 'Content-Type': 'application/octet-stream', 'X-File-Type': 'text/plain' } })).ok()).toBeTruthy();
+  const env = await (await u.ctx.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'QA', variables: [
+    { key: 'baseUrl', value: 'https://qa.example.test', type: 'default', enabled: true },
+    { key: 'contract', type: 'file', enabled: true, file: { sha256, name: 'contract.txt', contentType: 'text/plain', mode: 'asis' } },
+  ] } })).json();
+  const col = await (await u.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Shared' } })).json();
+  const colId = col.id ?? col._id;
+  expect((await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'Up', method: 'POST', url: '{{baseUrl}}/up', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true, var: 'contract' }] } } })).ok()).toBeTruthy();
+  const link = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false }, variables: { mode: 'environment', environmentId: env._id ?? env.id, items: [{ key: 'baseUrl' }, { key: 'contract' }] } } })).json();
+
+  const anon = await pwRequest.newContext({ baseURL: API_URL });
+  try {
+    const res = await anon.get(`/api/share/${link.shortId}`);
+    expect(res.ok()).toBeTruthy();
+    const text = await res.text();
+    const page = JSON.parse(text);
+    expect(page.variables).toEqual([
+      { key: 'baseUrl', value: 'https://qa.example.test', secret: false },
+      { key: 'contract', value: null, secret: false, file: { name: 'contract.txt', size: data.length }, notShared: true },
+    ]);
+    expect(page.requests[0].body.formData[0]).toMatchObject({ key: 'doc', type: 'file', var: 'contract' });
+    expect(text).not.toContain(sha256);
+    expect(text).not.toContain('SECRET-FILE-CONTENT');
+  } finally { await anon.dispose(); }
+});

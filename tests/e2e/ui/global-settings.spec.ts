@@ -630,3 +630,22 @@ test.describe('Extension install prompt', () => {
   });
 });
 });
+
+test('[FILE-VARS] Settings has the switch for "ask to save a picked file as a variable"; off means the row does not ask', async ({ page }) => {
+  await seedRequest(page, 'asksave', 'https://mock.test/x');
+  await page.getByTestId('settings-btn').click();
+  const toggle = page.getByTestId('settings-ask-save');
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  expect(await page.evaluate(() => localStorage.getItem('reqspace.askSaveFileAsVar'))).toBe('0');
+  await page.keyboard.press('Escape');
+  await page.getByTestId('method-select').selectOption('POST');
+  await page.getByTestId('req-tab-body').click();
+  await page.getByTestId('body-mode-form-data').click();
+  await page.getByTestId('kv-key-0').fill('doc');
+  await page.getByLabel('Type, row 1').selectOption('file');
+  await page.getByTestId('kv-file-0').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await expect(page.getByTestId('kv-file-state-0')).toHaveText('Saved with the request');
+  await expect(page.getByTestId('save-prompt')).toHaveCount(0);
+});

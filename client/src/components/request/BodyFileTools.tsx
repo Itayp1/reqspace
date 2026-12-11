@@ -1,0 +1,167 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { create } from 'zustand';
+import { File as FileIcon, Info, Upload } from 'lucide-react';
+import type { RequestBody } from '../../store/requestStore';
+import { useEnvironmentStore } from '../../store/environmentStore';
+import { useFileStore } from '../../store/fileStore';
+import { useToastStore } from '../../store/toastStore';
+import { fileVariables } from '../../utils/variables';
+import type { FileValue } from '../../utils/varScopes';
+import { base64Size, isTextType, limitLabel, scopeFiles, sizeLabel } from '../../utils/saveVariable';
+import { insertInBody, lineOf, undoBody, type TextRange } from '../../utils/bodyInsert';
+import { sha256Hex } from '../../utils/sha256';
+import { customConfirm } from '../../utils/dialog';
+import { fileFromBase64 } from '../environment/FileVariableRow';
+import { openFileDialog } from './FileDialog';
+import { TEMP_SCOPE } from './FileField';
+
+/** A file written out in a text body: a long run of base64. */
+const B64_RUN = /[A-Za-z0-9+/]{120,}={0,2}/g;
+export const base64Runs = (raw: string): (TextRange & { text: string })[] => [...raw.matchAll(B64_RUN)].map((m) => ({ start: m.index!, end: m.index! + m[0].length, text: m[0] }));
+
+/** The "Insert file" list of the raw body editor: where it opens, and the base64 run it replaces (if any). */
+const useInsertFile = create<{ at: { x: number; y: number; range?: TextRange; line?: number } | null }>(() => ({ at: null }));
+
+const undo = { label: 'Undo', run: undoBody };
+const toast = (message: string) => useToastStore.getState().addToast('success', message, undo);
+
+/** Right-click entries of the raw body editor: `Insert file…`, or `Put a file here…` on a written-out base64 run. */
+export function registerInsertFile(ed: any) {
+  const onRun = ed.createContextKey('reqspaceOnBase64Run', false);
+  const runAtCursor = () => {
+    const m = ed.getModel();
+    const off = m ? m.getOffsetAt(ed.getPosition()) : -1;
+    return m ? base64Runs(m.getValue()).find((r) => off >= r.start && off <= r.end) : undefined;
+  };
+  ed.onDidChangeCursorPosition(() => onRun.set(!!runAtCursor()));
+  const open = (replace: boolean) => {
+    const pos = ed.getPosition();
+    const at = ed.getScrolledVisiblePosition(pos);
+    const box = ed.getDomNode().getBoundingClientRect();
+    const run = replace ? runAtCursor() : undefined;
+    useInsertFile.setState({ at: { x: box.left + (at?.left ?? 0), y: box.top + (at?.top ?? 0) + (at?.height ?? 18), range: run && { start: run.start, end: run.end }, line: run ? pos.lineNumber : undefined } });
+  };
+  ed.addAction({ id: 'reqspace.insertFile', label: 'Insert file…', contextMenuGroupId: '9_cutcopypaste', contextMenuOrder: 0.1, precondition: '!reqspaceOnBase64Run && !editorReadonly', run: () => open(false) });
+  ed.addAction({ id: 'reqspace.putFileHere', label: 'Put a file here…', contextMenuGroupId: '9_cutcopypaste', contextMenuOrder: 0.1, precondition: 'reqspaceOnBase64Run && !editorReadonly', run: () => open(true) });
+}
+
+const tooBig = (name: string, size: number, max: number) =>
+  void customConfirm('File too big for a text body', `${name} is ${sizeLabel(size)}. A text body can take a file up to ${limitLabel(max)}. Send bigger files as a form-data file or as the binary body.`, 'OK');
+
+/** Above the raw editor: written-out base64 files, "as is" files that are not text; and the Insert file list. */
+export function BodyFileTools({ body, canEdit }: { body: RequestBody; canEdit: boolean }) {
+  const at = useInsertFile((s) => s.at);
+  const environments = useEnvironmentStore((s) => s.environments);
+  const active = useEnvironmentStore((s) => s.activeEnvironmentId);
+  const globals = useEnvironmentStore((s) => s.globalEnvironment);
+  const temp = useFileStore((s) => s.temp);
+  const max = useFileStore((s) => s.limits.maxVariableBytes);
+  const input = useRef<HTMLInputElement>(null);
+  const raw = body.mode === 'raw' ? body.raw || '' : '';
+  const files = useMemo(() => fileVariables(), [environments, active, globals, temp]); // eslint-disable-line react-hooks/exhaustive-deps
+  const env = environments.find((e) => e._id === active);
+  const scopeOf = (name: string, f: FileValue) => (f.temp ? TEMP_SCOPE : env?.variables?.some((v) => v.key === name && v.type === 'file') ? env.name : 'Global');
+  const close = () => useInsertFile.setState({ at: null });
+  useEffect(() => () => close(), []);
+
+  // The written-out files (the first few), and which saved variable holds the same bytes. Looked at after typing stops.
+  const [runs, setRuns] = useState<(TextRange & { text: string; line: number; size: number; same?: { key: string; scope: string } })[]>([]);
+  useEffect(() => {
+    if (!canEdit || raw.length < 120) { setRuns([]); return; }
+    let live = true;
+    const t = setTimeout(async () => {
+      const saved = scopeFiles();
+      const found = await Promise.all(base64Runs(raw).slice(0, 3).map(async (r) => {
+        const file = fileFromBase64(r.text, 'file.bin');
+        const sha = file && saved.length ? await sha256Hex(file).catch(() => '') : '';
+        const hit = sha ? saved.find((x) => x.file.sha256 === sha && files.get(x.key)?.sha256 === sha) ?? saved.find((x) => x.file.sha256 === sha) : undefined;
+        return { ...r, line: lineOf(raw, r.start), size: file?.size ?? Math.floor(r.text.length * 3 / 4), same: hit && { key: hit.key, scope: hit.scope } };
+      }));
+      if (live) setRuns(found);
+    }, 300);
+    return () => { live = false; clearTimeout(t); };
+  }, [raw, canEdit, files]);
+
+  const openAt = (el: HTMLElement, r: TextRange, line: number) => { const b = el.getBoundingClientRect(); useInsertFile.setState({ at: { x: b.left, y: b.bottom + 4, range: { start: r.start, end: r.end }, line } }); };
+  const put = (key: string) => {
+    const where = at; close();
+    insertInBody(`{{${key}}}`, where?.range);
+    toast(where?.range ? `Replaced the base64 on line ${where.line} with {{${key}}}` : `Inserted {{${key}}}`);
+  };
+  const fromComputer = async (file: File) => {
+    const where = at; close();
+    if (file.size > max) return tooBig(file.name, file.size, max);
+    // Already a variable (the same bytes): it is used, nothing is asked.
+    const sha = await sha256Hex(file).catch(() => '');
+    const hit = scopeFiles().find((x) => x.file.sha256 === sha && files.get(x.key)?.sha256 === sha);
+    if (hit) { insertInBody(`{{${hit.key}}}`, where?.range); toast(`Used {{${hit.key}}}: this file is already saved in ${hit.scope}`); return; }
+    const held = Object.entries(temp).find(([, t]) => t.name === file.name && t.size === file.size && (t.file as File).lastModified === file.lastModified);
+    if (held) { insertInBody(`{{${held[0]}}}`, where?.range); toast(`Used {{${held[0]}}}: this file is already in this window`); return; }
+    openFileDialog(file, file.name, { how: 'temp', anotherName: true, range: where?.range, title: where?.range ? `Put ${file.name} on line ${where.line}` : `Insert ${file.name}`, intro: 'The body gets {{name}}. The file is filled in when you send.' });
+  };
+  const keep = (r: (typeof runs)[number]) => {
+    const file = fileFromBase64(r.text, `line-${r.line}.bin`);
+    if (!file) return;
+    if (file.size > max) return tooBig(file.name, file.size, max);
+    openFileDialog(file, file.name, { how: 'var', anotherName: true, mode: 'base64', range: { start: r.start, end: r.end }, title: `Keep line ${r.line} as a variable`, intro: `Keeps the file that is written out on line ${r.line} and puts {{name}} in its place.` });
+  };
+  const useSame = (r: (typeof runs)[number]) => { insertInBody(`{{${r.same!.key}}}`, { start: r.start, end: r.end }); toast(`Line ${r.line} now uses {{${r.same!.key}}}`); };
+
+  const notText = body.mode === 'raw' ? [...files].filter(([name, f]) => f.mode === 'asis' && !isTextType(f.contentType) && raw.includes(`{{${name}}}`)) : [];
+  const all = [...files].filter(([, f]) => f.temp || f.sha256);
+  const vars = all.filter(([, f]) => !f.temp), temps = all.filter(([, f]) => f.temp);
+  const others = active ? [] : environments.filter((e) => e.variables?.some((v) => v.type === 'file' && v.file?.sha256));
+  const bar = 'flex flex-wrap items-center gap-2 rounded border border-info bg-info-subtle text-info px-3 py-1.5 text-xs';
+  const small = 'h-7 px-2 rounded border border-border bg-surface text-text text-xs hover:bg-hover shrink-0 pointer-coarse:min-h-11';
+  const item = 'w-full flex flex-wrap items-center gap-2 text-left px-3 py-1.5 pointer-coarse:min-h-11 hover:bg-hover';
+  const option = ([key, f]: [string, FileValue]) => (
+    <button key={key} type="button" role="menuitem" data-testid={`insert-file-${key}`} className={item} onClick={() => (f.size > max ? (close(), tooBig(f.name, f.size, max)) : put(key))}>
+      <FileIcon size={14} aria-hidden="true" className="shrink-0 text-text-muted" />
+      <span className="font-mono text-xs">{`{{${key}}}`}</span>
+      <span className="basis-full pl-6 text-xs text-text-muted truncate">{`${f.name} · ${sizeLabel(f.size)} · ${f.mode === 'asis' ? 'as is' : `${sizeLabel(base64Size(f.size))} as base64`} · ${scopeOf(key, f)}`}</span>
+    </button>
+  );
+
+  return (
+    <>
+      {runs.map((r) => (r.same ? (
+        <div key={r.start} data-testid="same-file-hint-body" className={bar}>
+          <Info size={14} aria-hidden="true" className="shrink-0" />
+          <span className="min-w-0 flex-1">{`Line ${r.line} has a file written out as base64. It is already saved as {{${r.same.key}}} in ${r.same.scope}.`}</span>
+          <button type="button" data-testid="same-file-use-body" className={small} onClick={() => useSame(r)}>Use the variable</button>
+          <button type="button" data-testid="b64-replace-body" className={small} onClick={(e) => openAt(e.currentTarget, r, r.line)}>Put a file here…</button>
+        </div>
+      ) : (
+        <div key={r.start} data-testid="b64-hint-body" className={bar}>
+          <Info size={14} aria-hidden="true" className="shrink-0" />
+          <span className="min-w-0 flex-1">{`Line ${r.line} has a file written out as base64 (${sizeLabel(r.size)} · ${sizeLabel(r.text.length)} as base64).`}</span>
+          <button type="button" data-testid="b64-replace-body" className={small} onClick={(e) => openAt(e.currentTarget, r, r.line)}>Put a file here…</button>
+          <button type="button" data-testid="b64-keep-body" className={small} onClick={() => keep(r)}>Keep this one as a variable</button>
+        </div>
+      )))}
+      {notText.map(([name, f]) => (
+        <p key={name} data-testid="body-asis-not-text" role="status" className="text-xs px-3 py-1.5 rounded border border-warning bg-warning-subtle text-warning">
+          {`{{${name}}} is set to "as is", but it is not a text file (${f.contentType}). Send stops until you switch it to base64.`}
+        </p>
+      ))}
+      <input ref={input} type="file" data-testid="body-insert-file-input" aria-label="File to insert in the body" tabIndex={-1} className="sr-only"
+        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void fromComputer(f); }} />
+      {at && (
+        <>
+          <div className="fixed inset-0 z-[9998]" onMouseDown={close} />
+          <div role="menu" data-testid="insert-file-menu" style={{ left: Math.max(8, Math.min(at.x, window.innerWidth - 336)), top: Math.max(8, Math.min(at.y, window.innerHeight - 300)) }}
+            className="fixed z-[9999] w-80 max-w-[90vw] max-h-72 overflow-y-auto rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm text-text"
+            onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
+            <div className="px-3 pt-1.5 pb-1 text-xs font-semibold text-text-muted">{at.range ? 'Put a file here, instead of the base64' : 'Insert file'}</div>
+            <button type="button" role="menuitem" autoFocus data-testid="insert-file-computer" className={item} onClick={() => input.current?.click()}><Upload size={14} aria-hidden="true" /> From computer…</button>
+            <hr className="my-1 border-border" />
+            <div className="px-3 pt-1.5 pb-0.5 text-2xs font-semibold uppercase tracking-wider text-text-muted">File variables</div>
+            {vars.length ? vars.map(option) : <div data-testid="insert-no-vars" className="px-3 py-1.5 text-xs text-text-muted">No file variables yet. Choose From computer… to add one.</div>}
+            {others.length > 0 && <div className="px-3 py-1.5 text-xs text-text-muted">{`More in environments: ${others.map((e) => e.name).join(', ')}. Choose an environment at the top to use them.`}</div>}
+            {temps.length > 0 && <><hr className="my-1 border-border" /><div className="px-3 pt-1.5 pb-0.5 text-2xs font-semibold uppercase tracking-wider text-text-muted">{TEMP_SCOPE}</div>{temps.map(option)}</>}
+          </div>
+        </>
+      )}
+    </>
+  );
+}

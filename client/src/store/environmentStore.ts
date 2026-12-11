@@ -8,7 +8,9 @@ export interface EnvironmentVariable {
   value?: string;
   isSecret?: boolean;
   enabled: boolean;
-  type?: 'default' | 'secret';
+  type?: 'default' | 'secret' | 'file';
+  /** A file variable: what is stored, never the bytes. No sha256 = not set. */
+  file?: { sha256?: string; name: string; size?: number; contentType: string; mode: 'base64' | 'asis' };
 }
 
 export interface Environment {

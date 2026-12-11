@@ -8,7 +8,7 @@ import { useToastStore } from '../../store/toastStore';
 import { useSnapshotStore } from '../../store/snapshotStore';
 import api from '../../api/axios';
 import { isOwnVersion } from '../../utils/clientSession';
-import { useConflictBanner, savedByLabel, savesInFlight } from '../../store/conflictStore';
+import { useConflictBanner, savedByLabel, savesInFlight, ownEnvPatches } from '../../store/conflictStore';
 import { useCollectionSchemas } from '../collection/SoapOperationPicker';
 import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
 
@@ -210,7 +210,9 @@ export function SocketSync() {
       const envKey = updatedEnv.isGlobal ? 'global' : updatedEnv._id;
       const tab = requestStore.tabs.find(t => t.tabType === 'environment' && t.environmentId === envKey);
       const me = useAuthStore.getState().user?.id;
-      if (tab?.isDirty && !isOwnVersion(updatedEnv, me)) {
+      // A file-variable patch this tab sent (no session on it) changes one file row; the unsaved text edits are not behind.
+      const ownPatch = updatedEnv.updatedBy === me && !updatedEnv.updatedBySession && (ownEnvPatches.has(envKey) || ownEnvPatches.has(`${envKey}:${updatedEnv.version}`));
+      if (tab?.isDirty && !isOwnVersion(updatedEnv, me) && !ownPatch) {
         requestStore.updateTab(tab.tabId!, { isConflicted: true });
         useConflictBanner.getState().put(tab.tabId!, { by: savedByLabel(updatedEnv, me), server: updatedEnv });
         if (requestStore.activeRequest?.tabId === tab.tabId) requestStore.updateActiveRequest({ isConflicted: true });

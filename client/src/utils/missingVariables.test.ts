@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, buildShareSend, neededShareVariables } from './missingVariables';
+import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, buildShareSend, neededShareVariables } from './missingVariables';
 
 describe('findMissingVariables', () => {
   it('reports only names with no record; empty values and disabled records count as defined', () => {
@@ -17,6 +17,29 @@ describe('findMissingVariables', () => {
       [],
     );
     expect(out).toEqual([]);
+  });
+});
+
+describe('variable names a request uses (FILE-VARS: Used by, rename)', () => {
+  const req = {
+    url: 'https://{{host}}/x?f={{ doc }}', params: [{ key: 'a', value: '{{p}}' }], headers: [{ key: 'X', value: '{{temp.h}} {{$guid}}' }],
+    body: { mode: 'form-data', raw: '<a>{{doc}}</a>', formData: [{ key: 'f', value: '', type: 'file', var: 'contract' }, { key: 't', value: 'contract', type: 'text' }], binary: { var: 'temp.big' } },
+  };
+  it('finds {{name}} in the URL, params, headers and body text (trimmed), and the variables of file rows and the binary body', () => {
+    expect([...usedVariableNames(req)].sort()).toEqual(['contract', 'doc', 'host', 'p', 'temp.big', 'temp.h']);
+    expect([...usedVariableNames(null)]).toEqual([]);
+    expect(usedVariableNames({ body: { formData: [{ type: 'text', var: 'x' }] } }).has('x')).toBe(false);
+  });
+  it('renames a variable in text and in file rows, and leaves the rest alone', () => {
+    expect(renameVariable(req, 'nope', 'x')).toBeNull();
+    const doc = renameVariable(req, 'doc', 'invoice')!;
+    expect(doc.url).toBe('https://{{host}}/x?f={{invoice}}');
+    expect((doc.body as any).raw).toBe('<a>{{invoice}}</a>');
+    expect(doc.headers).toBeUndefined();
+    const big = renameVariable(req, 'temp.big', 'scan')!;
+    expect(big).toEqual({ body: { ...req.body, binary: { var: 'scan' } } });
+    // A text value that only looks like the name is not a reference.
+    expect((renameVariable(req, 'contract', 'c2')!.body as any).formData).toEqual([{ key: 'f', value: '', type: 'file', var: 'c2' }, { key: 't', value: 'contract', type: 'text' }]);
   });
 });
 

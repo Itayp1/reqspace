@@ -85,7 +85,9 @@ function sendRequestPayload(request: any) {
 function writtenVariables(vars: any[], w: { action: string; key: string; value: any }): any[] {
   if (w.action === 'clear') return [];
   if (w.action === 'unset') return vars.filter((v) => v.key !== w.key);
-  if (vars.some((v) => v.key === w.key)) return vars.map((v) => (v.key === w.key ? { ...v, currentValue: w.value } : v));
+  // A script write on a file variable turns it into a text variable.
+  const written = (v: any) => (v.type === 'file' ? { key: v.key, initialValue: String(w.value), currentValue: w.value, isSecret: false, enabled: v.enabled } : { ...v, currentValue: w.value });
+  if (vars.some((v) => v.key === w.key)) return vars.map((v) => (v.key === w.key ? written(v) : v));
   return [...vars, { key: w.key, initialValue: String(w.value), currentValue: String(w.value), isSecret: false, enabled: true }];
 }
 
@@ -188,7 +190,14 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
 
     worker.onerror = (err) => fail(err.message);
 
-    const { global, environment, collection, profile } = scopeValues(host.scopes(), options.localVariables);
+    // A file variable reaches the script as its description only (no content, no text-body mode).
+    const forScript = (scope: Record<string, any>) => Object.fromEntries(Object.entries(scope).map(([k, v]) => {
+      if (typeof v === 'string') return [k, v];
+      const { mode: _mode, temp: _temp, ...meta } = v;
+      return [k, meta];
+    }));
+    const values = scopeValues(host.scopes(), options.localVariables);
+    const [global, environment, collection, profile] = [values.global, values.environment, values.collection, values.profile].map(forScript);
     const variables = { environment, globals: global, collection, profile, data: { ...(options.iterationData || {}) }, local: Object.fromEntries(options.localVariables || []) };
 
     let serializedResponse = undefined;

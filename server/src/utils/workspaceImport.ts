@@ -2,7 +2,7 @@ import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
 import { SqlCollection, SqlFolder, SqlRequest, SqlApiSchema, SqlRequestSnapshot } from '../db/sql-models';
 import { FileRepository, FileQuotaError, bodyHashes, ownerHashes, withoutHashes, withoutVariableHashes, fileLimit, sha256Of } from '../repositories/FileRepository';
-import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
+import { EnvironmentRepository, type IGlobalEnvRecord } from '../repositories/EnvironmentRepository';
 import { TransferError, foldersParentsFirst, readHeader, openEncrypted } from './systemTransfer';
 
 /** A workspace export with secrets is encrypted like a system backup, under its own format name. */
@@ -107,10 +107,16 @@ const parseJson = (v: unknown): any => { try { return typeof v === 'string' ? JS
 
 const BATCH_ROWS = 500, BATCH_CHARS = 8 * 1024 * 1024;
 // Environments are written by their repository (null: no bulk insert).
-const MODELS: Record<string, any> = { collections: SqlCollection, folders: SqlFolder, requests: SqlRequest, apiSchemas: SqlApiSchema, requestSnapshots: SqlRequestSnapshot, environments: null };
+const MODELS: Record<string, any> = { collections: SqlCollection, folders: SqlFolder, requests: SqlRequest, apiSchemas: SqlApiSchema, requestSnapshots: SqlRequestSnapshot, environments: null, globals: null };
 
-/** Adds the content of a workspace export file to a workspace. Every row gets a new id. */
-export async function importWorkspaceFile(path: string, workspaceId: string, userId: string, password?: string): Promise<void> {
+/**
+ * Adds the content of a workspace export file to a workspace. Every row gets a new id.
+ * The Global variables of the file (`globals`; an older export has none and leaves Globals alone): `overwrite`
+ * replaces the workspace's list, `append` adds the variables whose names it does not have yet.
+ * Resolves with the Globals as saved, when the file changed them.
+ */
+export async function importWorkspaceFile(path: string, workspaceId: string, userId: string, password?: string, globalsMode: 'append' | 'overwrite' = 'append'): Promise<IGlobalEnvRecord | null> {
+  let globals: IGlobalEnvRecord | null = null;
   const read = await openExport(path, password);
   // First pass: reads the file to its end (a damaged one stops here), stores the attached files and gives the
   // collections, folders, requests and WSDL schemas their new ids. Files first, each in its own short transaction: what cannot be stored
@@ -136,7 +142,7 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
         for (const h of bodyHashes(parseJson(value.body))) wanted.add(h);
       }
       if (section === 'requestSnapshots') for (const h of bodyHashes(parseJson(value.request)?.body)) wanted.add(h);
-      if (section === 'environments') for (const h of ownerHashes('environment', parseJson(value.variables))) { wanted.add(h); ofVariables.add(h); }
+      if (section === 'environments' || section === 'globals') for (const h of ownerHashes('environment', parseJson(value.variables))) { wanted.add(h); ofVariables.add(h); }
     }
   }
   const stored = await FileRepository.existing(workspaceId, [...wanted]);
@@ -177,6 +183,11 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
           const request = parseJson(made.request);
           if (bodyHashes(request?.body).length) made.request = JSON.stringify({ ...request, body: withoutHashes(request.body, unsaved) });
           rows.push(made);
+        } else if (section === 'globals') {
+          const incoming: any[] = withoutVariableHashes(parseJson(row.variables) || [], unsaved);
+          const mine: any[] = globalsMode === 'overwrite' ? [] : ((await EnvironmentRepository.findGlobal(workspaceId, t))?.variables as any[] ?? []);
+          const have = new Set(mine.map((v) => v?.key));
+          globals = await EnvironmentRepository.upsertGlobal(workspaceId, [...mine, ...incoming.filter((v) => !have.has(v?.key))], undefined, { transaction: t });
         } else {
           // Environments, through their repository; a file variable whose file was not stored is left "not set".
           const variables = withoutVariableHashes(parseJson(row.variables) || [], unsaved);
@@ -193,4 +204,5 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
     if (err instanceof TransferError) throw err;
     throw new TransferError(`Import failed due to constraints: ${(err as Error).message}`);
   }
+  return globals;
 }

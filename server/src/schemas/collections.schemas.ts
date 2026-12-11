@@ -63,14 +63,17 @@ export const requestItemSchema = z.object({
   // A file row: what was attached; sha256 only when the content is saved with the request.
   sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   size: z.number().int().min(0).optional(),
-  contentType: z.string().max(255).optional()
+  contentType: z.string().max(255).optional(),
+  // A file row that takes its file from a file variable, by name (`temp.<name>`: a temporary one of a window).
+  var: z.string().min(1).max(255).optional()
 });
 
 export const requestBinarySchema = z.object({
   filename: z.string().max(1024).optional(),
   size: z.number().int().min(0).optional(),
   contentType: z.string().max(255).optional(),
-  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional()
+  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  var: z.string().min(1).max(255).optional()
 }).strict();
 
 export const requestBodySchema = z.object({

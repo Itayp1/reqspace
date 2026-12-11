@@ -353,6 +353,37 @@ describe('[BACKUP-LIMIT] workspace import takes what the export writes', () => {
     expect([...await FileRepository.refHashes('request', requests[0].id)]).toEqual([sha256]);
   });
 
+  it('[FILE-VARS] the export carries the files of file variables and the Globals; append adds missing names, overwrite replaces', async () => {
+    const data = Buffer.from('of an environment'), other = Buffer.from('of Globals');
+    const fileVar = (key: string, d: Buffer) => ({ key, type: 'file', enabled: true, file: { sha256: sha256Of(d), name: 'a.txt', contentType: 'text/plain', mode: 'asis' } }) as any;
+    const source = await newWorkspace();
+    for (const d of [data, other]) await FileRepository.put(source, sha256Of(d), d, 'text/plain', ids.admin);
+    await EnvironmentRepository.create({ workspaceId: source, name: 'Files', createdBy: ids.admin, variables: [fileVar('doc', data)] });
+    await EnvironmentRepository.upsertGlobal(source, [{ key: 'shared', initialValue: 'from-file', currentValue: 'from-file', enabled: true } as any, fileVar('logo', other)]);
+    const dump = (await request(app).get(`/api/admin/export/${source}`).buffer(true).parse((res, done) => { let s = ''; res.on('data', (c) => { s += c; }); res.on('end', () => done(null, s)); })).body as string;
+    const parsed = JSON.parse(dump);
+    expect(Object.keys(parsed.files).sort()).toEqual([sha256Of(data), sha256Of(other)].sort());
+    expect(JSON.parse(parsed.globals[0].variables).map((v: any) => v.key)).toEqual(['shared', 'logo']);
+
+    const target = await newWorkspace();
+    await EnvironmentRepository.upsertGlobal(target, [{ key: 'shared', initialValue: 'mine', currentValue: 'mine', enabled: true } as any, { key: 'own', initialValue: '1', currentValue: '1', enabled: true } as any]);
+    expect((await send(target, dump).query({ mode: 'append' })).body).toEqual({ message: 'Import successful' });
+    let globals = (await EnvironmentRepository.findGlobal(target))!;
+    expect((globals.variables as any[]).map((v) => [v.key, v.currentValue ?? v.file?.sha256])).toEqual([['shared', 'mine'], ['own', '1'], ['logo', sha256Of(other)]]);
+    expect([...await FileRepository.refHashes('global', globals.id)]).toEqual([sha256Of(other)]);
+    await FileRepository.collectGarbage(0);
+    expect((await FileRepository.get(target, sha256Of(other)))?.data.equals(other)).toBe(true);
+
+    expect((await send(target, dump).query({ mode: 'overwrite' })).body).toEqual({ message: 'Import successful' });
+    globals = (await EnvironmentRepository.findGlobal(target))!;
+    expect((globals.variables as any[]).map((v) => v.key)).toEqual(['shared', 'logo']);
+    expect((globals.variables as any[])[0].currentValue).toBe('from-file');
+    // An older export has no "globals": the Global variables stay as they are.
+    const { globals: _g, ...old } = parsed;
+    expect((await send(target, JSON.stringify(old)).query({ mode: 'append' })).body).toEqual({ message: 'Import successful' });
+    expect(((await EnvironmentRepository.findGlobal(target))!.variables as any[]).map((v) => v.key)).toEqual(['shared', 'logo']);
+  });
+
   it('[FILE-VARS] the size limit of an imported file is by its use: 3 MB in a file variable is stored, 3 MB on a request is not', async () => {
     const ofVariable = Buffer.alloc(3 * 1024 * 1024, 7), ofRequest = Buffer.alloc(3 * 1024 * 1024, 8);
     const col = uuidv4(), lost = 'c'.repeat(64);

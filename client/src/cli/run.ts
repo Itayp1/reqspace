@@ -6,7 +6,7 @@ import type { ParsedCollection, ParsedFolder, ParsedRequest } from '../../../ser
 import type { TransportRequest, TransportResponse } from '../transport/types';
 import { prepareRequest, scriptChain, scriptRequest, type PreparableRequest, type RequestFolder, type RequestGroup } from '../utils/prepareRequest';
 import { diffRequestMods, executeScript, type ScriptHost, type ScriptResult, type ScriptWorker } from '../utils/scriptHost';
-import { resolveText, scopeValues, varMap, type ScopeLists } from '../utils/varScopes';
+import { resolveText, scopeValues, varMap, type FileValue, type ScopeLists } from '../utils/varScopes';
 import { jumpIndex, requestPassed, type RunResult, type RunTest } from '../utils/runReport';
 
 export interface RunInput {
@@ -25,6 +25,9 @@ export interface RunIo {
   createWorker: () => ScriptWorker;
   log: (level: string, message: string) => void;
   onResult: (result: RunResult) => void;
+  /** Where the bytes of a file variable are on disk (fetched from the server, or written from the environment file). Null: not there. */
+  filePath?: (file: FileValue) => Promise<string | null>;
+  readFile?: (path: string) => Uint8Array;
 }
 
 type Item = PreparableRequest & RequestGroup & { _id: string };
@@ -55,6 +58,9 @@ function flatten(items: Array<ParsedFolder | ParsedRequest>) {
 const noFile = (name: string): never => {
   throw new Error(`"${name}" is a file field: a collection file does not carry files, so it cannot be sent from the command line`);
 };
+
+/** A `{{temp.x}}` has no file outside the app window that added it. */
+export const tempFileError = (name: string) => `"{{${name}}}" is a temporary file: it exists only in the app window that added it. In the app, use Save as variable on the file, then run again.`;
 
 export async function runCollection(input: RunInput, io: RunIo): Promise<RunResult[]> {
   const { folders, requests } = flatten(input.collection.items);
@@ -104,16 +110,39 @@ export async function runCollection(input: RunInput, io: RunIo): Promise<RunResu
         }
         const vars = () => varMap(scopeValues(lists, localVariables), iterationData, localVariables);
         const resolved = vars();
-        const { payload } = await prepareRequest(req, {
+        // A file field or binary body that names a file variable.
+        const variableFile = async (name: string) => {
+          if (name.startsWith('temp.')) throw new Error(tempFileError(name));
+          const value = resolved.files.get(name);
+          if (!value?.sha256) throw new Error(`{{${name}}} is not a file variable of this run, or it has no file. Set it in the environment, then run again.`);
+          const path = await io.filePath?.(value);
+          if (!path) throw new Error(`The file of {{${name}}} is not available: run with --server, or export the environment with Include files.`);
+          return { value, path };
+        };
+        const { payload, wire } = await prepareRequest(req, {
           collection, folders,
           mods: diffRequestMods(original, pre?.requestMods),
           scriptHeaders: pre,
           resolve: (text, opts) => resolveText(text, resolved, { ...opts, onWarn: (m) => io.log('warn', m) }),
           settings: input.settings,
-          filePart: async (key) => noFile(key),
-          binaryBody: async (body) => noFile((body as any).binary?.filename || 'binary body'),
+          filePart: async (key, row) => {
+            if (!row?.var) return noFile(key);
+            const f = await variableFile(row.var);
+            return { type: 'file', key, filename: f.value.name || 'file', contentType: f.value.contentType, filePath: f.path };
+          },
+          binaryBody: async (body, headers) => {
+            const name = (body as any).binary?.var;
+            if (!name) return noFile((body as any).binary?.filename || 'binary body');
+            const f = await variableFile(name);
+            if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) headers['Content-Type'] = f.value.contentType || 'application/octet-stream';
+            return { _isBinary: true, filePath: f.path, filename: f.value.name, contentType: f.value.contentType };
+          },
+          // Text bodies, the URL and headers: the same wire() step as the app.
+          files: () => resolved.files,
+          fileVarBytes: async (file) => { const path = await io.filePath?.(file); return path && io.readFile ? io.readFile(path) : null; },
+          tempMissing: tempFileError,
         });
-        const res = await io.send(payload);
+        const res = await io.send(await wire());
         const time = Date.now() - start;
         let tests: RunTest[] = [];
         if (scripts.test) {

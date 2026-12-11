@@ -28,6 +28,8 @@ interface ListboxProps {
   searchable?: boolean;
   /** A row pinned under the list (e.g. "Manage environments"). */
   footer?: { label: ReactNode; onSelect: () => void; testId?: string };
+  /** A heading over the list that says what picking does (e.g. "Send requests with"). */
+  header?: string;
   /** Below md the popup is a bottom sheet. */
   sheetOnMobile?: boolean;
   /** Gives the caller the trigger button (e.g. to return focus to it). */
@@ -48,7 +50,7 @@ const MOBILE_QUERY = '(max-width: 767px)';
  * Esc, type-ahead; click outside closes. The popup is portalled (so a scrolling modal cannot clip it) and flips up
  * near the bottom edge. Use the native <Select> where a system picker is better (HTTP method, auth type).
  */
-export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'data-testid': testId, id, disabled, variant = 'bordered', className = '', searchable, footer, sheetOnMobile, buttonRef, 'aria-labelledby': labelledBy }: ListboxProps) {
+export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'data-testid': testId, id, disabled, variant = 'bordered', className = '', searchable, footer, header, sheetOnMobile, buttonRef, 'aria-labelledby': labelledBy }: ListboxProps) {
   const uid = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -184,6 +186,7 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
 
   const body = (
     <>
+      {header && <div data-testid={testId ? `${testId}-header` : undefined} className="px-3 pt-2 pb-1 text-2xs font-semibold uppercase tracking-wider text-text-muted">{header}</div>}
       {searchable && (
         <div className="flex items-center gap-2 px-3 py-2 border-b border-border">
           <Search className="w-4 h-4 text-text-muted shrink-0" aria-hidden="true" />

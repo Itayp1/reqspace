@@ -764,6 +764,7 @@ SEED = () => ({
   tabs: [{ kind: 'req', id: 'r1' }], active: 0,
   sideTab: 'collections', reqTab: 'Body', drawer: false, showResp: false, resp: {}, dirty: {},
   prompt: null, quotaHit: false, share: false, undo: {}, redo: {}, caret: {},
+  transport: 'browser', diskFull: false, // simulated send path (phase 5)
   temps: [], // temporary file variables: this browser tab only, never uploaded
 });
 const initSaved = () => { S.saved = { global: clone(S.globals.vars) }; S.envs.forEach((e) => (S.saved[e.id] = clone(e.vars))); };
@@ -920,7 +921,7 @@ renderVarRow = function (envId, v, i) {
 function renderFileVarCell(envId, v) {
   const ed = canEdit(); const a = `data-env="${envId}" data-vid="${v.id}"`;
   if (v.state === 'empty' || !v.file) {
-    return ed ? `<div class="frow" data-testid="file-empty" data-drop="var" ${a}><button class="btn sm" data-act="varChoose" ${a} data-testid="var-choose">Choose file</button><span class="muted desk" style="font-size:13px">or drop it here</span><span class="muted" style="font-size:13px">·</span><button class="btn link" data-act="varPaste" ${a} data-testid="var-paste">Paste base64</button></div>${v.err ? stLine('err box', 'alert', esc(v.err), 'var-error') : ''}` : '<span class="muted">No file</span>';
+    return ed ? `<div class="frow" data-testid="file-empty" data-drop="var" ${a}><button class="btn sm" data-act="varChoose" ${a} data-testid="var-choose">Choose file</button><span class="muted desk" style="font-size:13px">or drop it here</span><span class="muted" style="font-size:13px">·</span><button class="btn link" data-act="varPaste" ${a} data-testid="var-paste">Paste base64</button></div>${v.err ? stLine('err box', 'alert', esc(v.err), 'var-error') : ''}${v.importNote ? stLine('warn box', 'alert', esc(v.importNote), 'var-import-note') : ''}` : '<span class="muted">No file</span>';
   }
   const f = v.file; const n = usedBy(v.key).length;
   const head = `<div class="frow"><div class="fileline">${ic('file', 'sm')}${fileName(f.name)}<span class="size" data-testid="var-size">${fmtSize(f.size)}</span><span class="sha" title="sha256 ${f.sha}" data-testid="var-sha">sha ${shortSha(f.sha)}</span></div>
@@ -948,7 +949,7 @@ const varOf = (el) => envById(el.dataset.env).vars.find((x) => x.id === el.datas
 const markEnvDirty = (envId) => { S.dirty['env:' + envId] = true; };
 
 function putFileInVar(envId, v, f) {
-  v.err = '';
+  v.err = ''; delete v.importNote;
   if (f.size > VAR_MAX) { v.err = tooBigVar(f); if (!v.file) v.state = 'empty'; render(); return; }
   if (!fitsQuota(f)) { S.quotaHit = true; v.err = quotaRefusal(); if (!v.file) v.state = 'empty'; render(); return; }
   if (!v.key) { const m = stemMatch(envId, f); v.key = m ? m.v.key : uniqueKey(envId, camel(f.name)); }
@@ -1023,10 +1024,11 @@ Object.assign(A, {
   exportEnv(el) {
     const e = envById(el.dataset.id); const fv = e.vars.filter((v) => v.type === 'file' && v.file);
     const size = fv.reduce((a, v) => a + v.file.size, 0);
-    if (size > EXPORT_MAX) return dialog(`Export "${e.name}"`, `<p style="margin:0" data-testid="export-too-big">Too many files to export this environment (${fmtSize(size)}). Use the workspace export.</p>`, `<button class="btn" data-act="close" data-testid="export-close">Close</button>`, 'export-dialog');
+    if (size > EXPORT_MAX) return dialog(`Export "${e.name}"`, `<p style="margin:0" data-testid="export-too-big">Too many files to export this environment (${fmtSize(size)}). Use the workspace export.</p>`, `<button class="btn" data-act="close" data-testid="export-close">Close</button><button class="btn pri" data-act="exportNoFiles" data-testid="export-without-files">Export without files</button>`, 'export-dialog');
     dialog(`Export "${e.name}"`, fv.length ? `<label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" checked data-testid="export-include-files" style="margin-top:3px"><span>Include files (${fv.length} file${fv.length === 1 ? '' : 's'}, ${fmtSize(size)})<br><small class="muted">Files are written into the JSON as base64. Without them, file variables are exported by name only.</small></span></label>` : '<p class="muted" style="margin:0">Downloads the variables as JSON.</p>',
       `<button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="exportGo" data-testid="export-go">Export</button>`, 'export-dialog');
   },
+  exportNoFiles() { closeLayer(); toast('Exported', 'File variables were exported by name only.', 'ok'); },
   exportGo() { const inc = $('[data-testid=export-include-files]'); closeLayer(); toast('Exported', inc && !inc.checked ? 'File variables were exported by name only.' : 'The environment was downloaded as JSON.', 'ok'); },
 });
 /* re-render when a name cell is left; if the cell was left by pressing on something, wait until that click is done */
@@ -1378,6 +1380,12 @@ function fileActions(t, f) {
   const ed = canEdit(); const dl = f.var ? scopeVars().get(f.var)?.v.type === 'file' : f.state === 'saved';
   return `<span class="acts">${ed ? `<button class="lact desk-act" data-act="chooseMenu" data-t="${t}" data-testid="file-replace-${t}">${ic('refresh', 'sm')} Replace</button>` : ''}${dl ? `<button class="lact desk-act" data-act="fileDownload" data-t="${t}" data-testid="file-download-${t}">${ic('down', 'sm')} Download</button>` : ''}${ed ? `<button class="lact desk-act" data-act="removeFile" data-t="${t}" data-testid="file-remove-${t}">${ic('x', 'sm')} Remove</button>` : ''}<button class="iconbtn phone-act" title="More" aria-label="More actions" data-act="fileMore" data-t="${t}" data-testid="file-more-${t}">${ic('dots', 'sm')}</button></span>`;
 }
+/** Desktop app: a big file dragged in from another app has no path, so it cannot be streamed (architecture §10). */
+const PATHLESS_MAX = 64 * MB;
+const pathlessBlock = (t) => S.transport === 'desktop' && t.pathless && t.file.size > PATHLESS_MAX;
+const pathlessMsg = (t) => `${esc(t.file.name)} (${fmtSize(t.file.size)}) came from another app, so it is not a file on disk. The desktop app sends big files only from disk. Choose the file from disk.`;
+const pathlessLine = (t) => pathlessBlock(t) ? `<div class="hintbar row-hint" style="background:var(--color-warning-subtle,#fef3c7);color:var(--color-warning)" data-testid="file-pathless">${ic('alert', 'sm')}<span>${pathlessMsg(t)}</span>${canEdit() ? `<button class="btn sm" data-act="tempRepick" data-key="${esc(t.key)}" data-testid="file-pathless-choose">Choose the file from disk…</button>` : ''}</div>` : '';
+A.tempRepick = (el) => { const t = S.temps.find((x) => x.key === el.dataset.key); picker((f) => { t.file = { ...fileRef(f), mode: t.file.mode }; t.pathless = false; render(); toast(`{{${t.key}}} is now ${f.name}, from disk`, 'The desktop app can send it now.', 'ok'); }); };
 /** The file in a form-data row (t = row index) or the binary body (t = 'binary'). */
 function fileBlock(r, t, f) {
   if (S.share) {
@@ -1390,7 +1398,7 @@ function fileBlock(r, t, f) {
     const tempLine = (v) => stLine('info', 'info', `${TEMP_SCOPE}: sent from this window only, never uploaded. Gone when you close or reload it.${v.file.size > REQ_MAX ? ' Over 1 MB, so the request cannot keep it.' : ''} `
       + (canEdit() ? (v.file.size <= VAR_MAX ? `<button class="btn link" style="font-size:12px" data-act="saveRowAsVar" data-t="${t}" data-testid="temp-save-var-${t}">Save as variable</button>` : 'Over 6 MB, so it cannot be a variable.') : ''), 'file-temp');
     return `<div class="frow"><div class="fileline"><span class="chip ${isTemp(f.var) ? 'temp' : ''}" data-testid="file-var-chip">${ic('file', 'sm')}{{${esc(f.var)}}}</span>${x?.v.file ? `${fileName(x.v.file.name)}<span class="size">${fmtSize(x.v.file.size)}</span>` : ''}</div>${fileActions(t, f)}</div>`
-      + (ok && x.temp ? tempLine(x.v)
+      + (ok && x.temp ? tempLine(x.v) + pathlessLine(x.v)
         : ok ? stLine('ok', 'check', `From the variable, in ${esc(x.scope)}`, 'file-var-from')
         : x?.v.file?.missing ? stLine('err box', 'alert', `The file of {{${esc(f.var)}}} is no longer stored. Choose it again in ${esc(x.scope)}.`, 'file-var-missing')
         : d ? stLine('warn box', 'alert', draftMsg(f.var, d), 'file-var-unsaved')
@@ -1449,7 +1457,8 @@ renderTop = function () {
     .replace('data-testid="env-select"', 'data-testid="env-select" title="The environment your requests are sent with. To edit one, use Environments in the sidebar."');
 };
 const _renderSide = renderSide;
-renderSide = function () { return _renderSide().replace('data-testid="side-tab-envs">Envs<', 'data-testid="side-tab-envs" title="Edit Globals and environments">Environments<'); };
+renderSide = function () { return _renderSide().replace('data-testid="side-tab-envs">Envs<', 'data-testid="side-tab-envs" title="Edit Globals and environments">Environments<')
+  .replace('<button class="iconbtn" data-testid="env-add"', `${canEdit() ? `<button class="iconbtn" data-act="envImport" data-testid="env-import" title="Import environment" aria-label="Import environment">${ic('up')}</button>` : ''}<button class="iconbtn" data-testid="env-add"`); };
 A.envMenu = (el) => menu(el, `<div class="head">Send requests with</div><button data-act="pickEnv" data-id="" data-testid="env-opt-none">${S.activeEnv ? '<span style="width:14px"></span>' : ic('check', 'sm')}No environment</button>${S.envs.map((e) => `<button data-act="pickEnv" data-id="${e.id}" data-testid="env-opt-${e.name}">${S.activeEnv === e.id ? ic('check', 'sm') : '<span style="width:14px"></span>'}${esc(e.name)}</button>`).join('')}<hr><button data-act="editEnvs" data-testid="env-edit">${ic('layers', 'sm')} Edit environments…</button>`, 'env-menu');
 A.editEnvs = () => { closeLayer(); S.sideTab = 'envs'; openTab({ kind: 'env', id: S.activeEnv || 'global' }); };
 
@@ -1593,7 +1602,8 @@ document.addEventListener('contextmenu', (e) => {
 function notSent(msg) { const r = curReq(); if (S.resp[r.id]) S.resp[r.id].stale = true; toast('Not sent', msg, 'err'); render(); }
 const _renderResponse = renderResponse;
 renderResponse = function (r) {
-  const x = S.resp[r.id]; const html = _renderResponse(r);
+  const x = S.resp[r.id]; let html = _renderResponse(r);
+  if (x?.error) html = html.replace(`<span class="ok">${x.status}</span>`, `<span class="notsent" data-testid="resp-error">${x.status}</span>`);
   if (!x?.stale) return html;
   return html.replace('<b>Response</b>', `<b>Response</b><span class="notsent" data-testid="resp-stale">Not sent · showing the last response${x.at ? ` from ${x.at}` : ''}</span>`)
     .replace(`<span class="ok">${x.status}</span>`, `<span class="muted">${x.status}</span>`).replace('<pre ', '<pre class="stale" ');
@@ -1616,7 +1626,16 @@ A.send = function () {
       size += (x.v.file.mode === 'asis' ? x.v.file.size : Math.ceil(x.v.file.size / 3) * 4) - all.length; }
     if (size > TEXT_BODY_MAX) return notSent(`The body is ${fmtSize(size)} after variables are filled in. A text body can be up to 32 MB.`);
   }
-  S.resp[r.id] = { status: '200 OK', time: 212, size: '1.1 KB', body: sendPreview(r), at: new Date().toTimeString().slice(0, 5) }; if (isPhone()) S.showResp = true; render();
+  const parts = (r.bodyMode === 'form-data' ? r.form.filter((x) => x.on && x.type === 'file').map((x) => x.file) : r.bodyMode === 'binary' ? [r.binary] : [])
+    .filter((f) => f?.var && isTemp(f.var)).map((f) => m.get(f.var)?.v).filter(Boolean);
+  const pl = parts.find(pathlessBlock); if (pl) return notSent(pathlessMsg(pl));
+  const at = new Date().toTimeString().slice(0, 5);
+  const staged = parts.find((t) => t.file.size > PATHLESS_MAX);
+  if (S.transport === 'extension' && S.diskFull && staged) { // fails while the extension stages the file
+    S.resp[r.id] = { status: 'Not sent', error: true, time: 0, size: '0 B', at, body: `Not enough disk space to send this file through the extension.\n\nThe extension copies ${staged.file.name} (${fmtSize(staged.file.size)}) to the browser's disk before it sends it, and the disk is too full.\nFree up at least ${fmtSize(staged.file.size)} of disk space and send again, or send it with the Desktop App.` };
+    toast('Not sent', 'Not enough disk space to send this file through the extension.', 'err'); if (isPhone()) S.showResp = true; return render();
+  }
+  S.resp[r.id] = { status: '200 OK', time: 212, size: '1.1 KB', body: sendPreview(r), at }; if (isPhone()) S.showResp = true; render();
 };
 sendPreview = function (r) {
   const m = scopeVars(); const desc = (f) => { if (f.var) { const v = m.get(f.var).v.file; return { filename: v.name, size: fmtSize(v.size), contentType: v.type, from: isTemp(f.var) ? `{{${f.var}}} (this window, not uploaded)` : `{{${f.var}}}` }; } return { filename: f.name, size: fmtSize(f.size), contentType: f.type, from: 'saved with the request' }; };
@@ -1636,10 +1655,74 @@ function b64Head(file) {
 const contentOf = (file) => (file.sha === fileByName('contract.xml').sha ? CONTRACT_TXT.trim() : `<${file.name}, ${fmtSize(file.size)}, as is>`);
 resolveText = function (s) { const m = scopeVars(); return s.replace(/\{\{([^}]+)\}\}/g, (all, k) => { const x = m.get(k); return x && x.v.type !== 'file' ? (x.v.cur || x.v.init) : all; }); };
 
+/* ================= Import an environment / Globals export with files (phase 6, architecture §11) ================= */
+const IMPORTS = [
+  { file: 'staging.reqspace-env.json', name: 'staging', text: [['baseUrl', 'https://staging.billing.test']], files: [['contract', 'contract.xml'], ['logo', 'logo.png'], ['terms', 'terms-2026.pdf']] },
+  { file: 'archive.reqspace-env.json', name: 'archive', text: [['baseUrl', 'https://archive.billing.test']], files: [0, 1, 2, 3, 4, 5, 6, 7].map((k) => [`report${k + 1}`, { name: `report-${k + 1}.pdf`, size: Math.round(4.8 * MB), type: 'application/pdf' }]) },
+  { file: 'scans.reqspace-env.json', name: 'scans', text: [], files: [['contract', 'contract.xml'], ['scanBig', 'scan-big.tiff']] },
+  { file: 'broken.reqspace-env.json', name: 'qa', text: [['baseUrl', 'https://qa.billing.test']], files: [['logo', 'logo.png'], ['contract', 'contract.xml', 'damaged']] },
+  { file: 'globals.reqspace-env.json', name: 'Globals (Common)', globals: true, text: [['customerId', 'C-2041']], files: [['companyStamp', 'company-stamp.png']] },
+];
+const impFile = (x) => { const f = typeof x === 'string' ? fileByName(x) : { ...x, sha: fakeSha(x.name) }; return f; };
+let imp = null; // { def, i, done, bytes, total, notes, timer }
+function importPicker() {
+  dialog('Import an environment', `<div class="muted" style="font-size:12px;margin-top:-6px">Simulated: stands in for your computer's file dialog.</div><div class="picker" data-testid="import-picker">${IMPORTS.map((d, k) => { const fs = d.files.map((x) => impFile(x[1])); return `<button class="pf" data-act="importPick" data-i="${k}" data-testid="import-file-${esc(d.file)}">${ic('file')}<span>${esc(d.file)}<br><small class="muted">${d.text.length + d.files.length} variables · ${fs.length} files, ${fmtSize(fs.reduce((a, f) => a + f.size, 0))}</small></span></button>`; }).join('')}</div>`,
+    '<button class="btn" data-act="close">Cancel</button>', 'import-picker-dialog');
+}
+function importStart(def, noFiles) {
+  const fs = noFiles ? [] : def.files.map(([key, x, bad]) => ({ key, f: impFile(x), bad }));
+  const keep = fs.filter((x) => !x.bad && x.f.size <= VAR_MAX); const total = keep.reduce((a, x) => a + x.f.size, 0);
+  const need = keep.filter((x) => !findBySha(x.f.sha)).reduce((a, x) => a + x.f.size, 0);
+  if (usedBytes() + need > QUOTA) { // checked before anything is created
+    S.quotaHit = true; A._impNoFiles = () => importStart(def, true);
+    return dialog('Not imported', `<p style="margin:0" data-testid="import-quota">The files need ${fmtSize(need)}, but the workspace has ${fmtSize(Math.max(0, QUOTA - usedBytes()))} free (${quotaLine()} used). Nothing was created.</p><p class="muted" style="margin:8px 0 0;font-size:13px">Delete files you no longer use, or ask an admin to raise the limit. Or import without the files: the file variables come in without their files.</p>`,
+      '<button class="btn" data-act="close" data-testid="import-quota-close">Close</button><button class="btn pri" data-act="_impNoFiles" data-testid="import-without-files">Import without files</button>', 'import-dialog');
+  }
+  imp = { def, fs, i: 0, bytes: 0, total, notes: [] }; importStep();
+}
+function importProgress() {
+  const n = imp.fs.length;
+  dialog(`Import "${imp.def.name}"`, `<div style="font-size:13px" data-testid="import-progress">Uploading files: ${Math.min(imp.i, n)} of ${n} (${fmtSize(imp.bytes)} of ${fmtSize(imp.total)})</div><div class="bar2" style="max-width:none"><i style="width:${imp.total ? Math.round(imp.bytes / imp.total * 100) : 100}%"></i></div><div class="muted" style="font-size:12px">Nothing is created until all files are in.</div>`,
+    '<button class="btn" data-act="importCancel" data-testid="import-cancel">Cancel</button>', 'import-dialog');
+}
+function importStep() {
+  if (!imp) return;
+  if (imp.i >= imp.fs.length) return importFinish();
+  const x = imp.fs[imp.i];
+  if (x.bad) imp.notes.push(`{{${x.key}}}: the file in the export cannot be read. Imported without its file.`);
+  else if (x.f.size > VAR_MAX) imp.notes.push(`{{${x.key}}}: the file is ${fmtSize(x.f.size)}. A file variable can be up to 6 MB. Imported without its file.`);
+  else imp.bytes += x.f.size;
+  imp.i++; importProgress(); imp.timer = setTimeout(importStep, 260);
+}
+function importFinish() {
+  const { def, fs, notes } = imp; imp = null;
+  const vars = def.text.map(([key, init]) => ({ id: uid(), on: true, key, type: 'text', init, cur: '' }))
+    .concat(def.files.map(([key, x]) => { const got = fs.find((y) => y.key === key && !y.bad && y.f.size <= VAR_MAX);
+      return got ? { id: uid(), on: true, key, type: 'file', state: 'saved', file: { ...fileRef(got.f), mode: TEXTY(got.f.type) ? 'asis' : 'base64' } }
+        : { id: uid(), on: true, key, type: 'file', state: 'empty', file: null, importNote: 'The file was not imported. Choose it again.' }; }));
+  let id;
+  if (def.globals) { id = 'global'; vars.forEach((v) => { const old = S.globals.vars.findIndex((y) => y.key === v.key); if (old >= 0) S.globals.vars[old] = v; else S.globals.vars.push(v); }); }
+  else { id = 'e' + uid(); let name = def.name, n = 2; while (S.envs.some((e) => e.name === name)) name = `${def.name} ${n++}`; S.envs.push({ id, name, vars }); def.made = name; }
+  S.saved[id] = clone(envById(id).vars.filter((v) => !(v.type === 'file' && !v.file)));
+  const nf = vars.filter((v) => v.type === 'file' && v.file); const size = nf.reduce((a, v) => a + v.file.size, 0);
+  const label = def.globals ? 'Globals' : `"${def.made}"`;
+  A._impOpen = () => { closeLayer(); S.sideTab = 'envs'; openTab({ kind: 'env', id }); };
+  render();
+  dialog(`Imported ${label}`, `<p style="margin:0" data-testid="import-summary">${vars.length} variable${vars.length === 1 ? '' : 's'}, ${nf.length} file${nf.length === 1 ? '' : 's'} (${fmtSize(size)}).${def.globals ? ' Variables with the same name were replaced.' : ''}</p>`
+    + (notes.length ? `<div class="st warn box" data-testid="import-notes" style="flex-direction:column;align-items:flex-start;gap:4px;margin-top:8px">${notes.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''),
+    `<button class="btn" data-act="close" data-testid="import-close">Close</button><button class="btn pri" data-act="_impOpen" data-testid="import-open">Open ${esc(label)}</button>`, 'import-dialog');
+}
+Object.assign(A, {
+  envImport() { S.drawer = false; render(); importPicker(); },
+  importPick(el) { closeLayer(); importStart(IMPORTS[+el.dataset.i]); },
+  importCancel() { clearTimeout(imp?.timer); imp = null; closeLayer(); toast('Import stopped', 'Nothing was created.', 'info'); },
+});
+
 /* ================= prototype tools ================= */
 protoExtra = () => `<h4>Drag a file onto the window (simulated)</h4><div class="seg">${FILES.map((f) => `<button data-act="pDrop" data-name="${esc(f.name)}" data-testid="proto-drop-${esc(f.name)}">${esc(f.name)} · ${fmtSize(f.size)}</button>`).join('')}</div>
   <h4>Paste a long value into the focused value cell</h4><div class="seg"><button data-act="pLong" data-kind="text" data-testid="proto-long-text">300 KB text</button><button data-act="pLong" data-kind="b64" data-testid="proto-long-b64">300 KB base64</button><button data-act="pLong" data-kind="huge" data-testid="proto-long-huge">7 MB text</button></div>
   <h4>Workspace file storage</h4><div class="seg"><button class="${S.baseUsed < 150 * MB ? 'on' : ''}" data-act="pQuota" data-full="0" data-testid="proto-quota-normal">Normal</button><button class="${S.baseUsed >= 150 * MB ? 'on' : ''}" data-act="pQuota" data-full="1" data-testid="proto-quota-full">Almost full</button></div>
+  <h4>Send path (simulated)</h4><div class="seg">${[['browser', 'Browser'], ['extension', 'Extension'], ['desktop', 'Desktop app']].map(([k, l]) => `<button class="${S.transport === k ? 'on' : ''}" data-act="pTransport" data-id="${k}" data-testid="proto-transport-${k}">${l}</button>`).join('')}<button class="${S.diskFull ? 'on' : ''}" data-act="pDiskFull" data-testid="proto-disk-full">Disk full</button><button data-act="pPathless" data-testid="proto-pathless">Desktop app: drag 400 MB from another app</button></div>
   <h4>Browser memory</h4><div class="seg"><button data-act="pForget" data-testid="proto-forget">Forget "Don't ask this"</button><button data-act="pReopen" data-testid="proto-reopen">Reload the window (temporary files are gone)</button></div>`;
 let lastValueInput = null;
 document.addEventListener('focusin', (e) => { if (e.target.dataset?.field === 'init' || e.target.dataset?.field === 'cur') lastValueInput = { env: e.target.dataset.env, vid: e.target.dataset.vid }; });
@@ -1655,6 +1738,9 @@ Object.assign(A, {
     const v = envById(t.env).vars.find((x) => x.id === t.vid); if (!v.key) v.key = k === 'b64' ? 'bigPayload' : 'bigText'; markTooLong(t.env, t.vid, val, 'init'); render();
   },
   pQuota(el) { if (el.dataset.full === '1') fillQuota(); else S.baseUsed = 41.3 * MB; S.quotaHit = false; render(); renderProto(); },
+  pTransport(el) { S.transport = el.dataset.id; renderProto(); render(); },
+  pDiskFull() { S.diskFull = !S.diskFull; renderProto(); },
+  pPathless() { hideProto(); S.transport = 'desktop'; const t = tempOf(fileByName('backup.zip')); t.pathless = true; const r = reqById('r5'); r.binary = { var: t.key }; S.dirty.r5 = true; S.sideTab = 'collections'; openTab({ kind: 'req', id: 'r5' }); },
   pReopen() { hideProto(); S.temps = []; render(); toast('Window reloaded', 'Temporary files are gone. Saved requests keep their names.', 'info'); },
   pForget() { localStorage.removeItem('reqspace.askSaveFileAsVar'); toast('Done', 'The prompt will be asked again.', 'info'); },
 });
@@ -1738,6 +1824,15 @@ STATES = [
   ['Text body: file variable not set in prod', () => { goReq('r2'); withContract(false); S.activeEnv = 'e2'; const r = S.collections[0].items[1]; r.raw = r.raw.replace(CONTRACT_B64, '{{contract}}'); }, () => A.send()],
   ['prod: file row named apart, name chips', () => { goEnv('e2'); withContract(false); const v = { id: 'cvp', on: true, key: 'contractProd', type: 'file', state: 'saved', file: { ...fileRef(fileByName('contract-prod.xml')), mode: 'base64' } }; S.envs[1].vars.push(v); S.saved.e2.push(clone(v)); }],
   ['dev: delete an unused file variable (confirm)', () => { goEnv('e1'); withContract(false); }, () => A.delVar($('[data-testid=var-delete-contract]'))],
+  ['Extension: disk too full to send 400 MB', () => { goReq('r5'); S.transport = 'extension'; S.diskFull = true; const t = tempOf(fileByName('backup.zip')); S.collections[1].items[2].binary = { var: t.key }; }, () => A.send()],
+  ['Desktop app: 400 MB from another app (no path)', () => { goReq('r5'); S.transport = 'desktop'; const t = tempOf(fileByName('backup.zip')); t.pathless = true; S.collections[1].items[2].binary = { var: t.key }; }],
+  ['Desktop app: no path, Send blocked', () => { goReq('r5'); S.transport = 'desktop'; const t = tempOf(fileByName('backup.zip')); t.pathless = true; S.collections[1].items[2].binary = { var: t.key }; }, () => A.send()],
+  ['Import: choose an export file', () => goEnv('global'), () => A.envImport()],
+  ['Import: uploading files', () => goEnv('global'), () => { importStart(IMPORTS[0]); clearTimeout(imp.timer); imp.timer = null; imp.i = 2; imp.bytes = imp.fs[0].f.size + imp.fs[1].f.size; importProgress(); }],
+  ['Import: workspace storage full (nothing created)', () => { goEnv('global'); S.baseUsed = 170 * MB; }, () => importStart(IMPORTS[1])],
+  ['Import: done, one file over 6 MB', () => goEnv('global'), () => { imp = { def: IMPORTS[2], fs: IMPORTS[2].files.map(([key, x, bad]) => ({ key, f: impFile(x), bad })), i: 2, bytes: 0, total: 0, notes: ['{{scanBig}}: the file is 7.4 MB. A file variable can be up to 6 MB. Imported without its file.'] }; importFinish(); }],
+  ['Import: done, a file cannot be read', () => goEnv('global'), () => { imp = { def: IMPORTS[3], fs: IMPORTS[3].files.map(([key, x, bad]) => ({ key, f: impFile(x), bad })), i: 2, bytes: 0, total: 0, notes: ['{{contract}}: the file in the export cannot be read. Imported without its file.'] }; importFinish(); }],
+  ['Import: imported environment, file not imported', () => { goEnv('global'); imp = { def: IMPORTS[2], fs: IMPORTS[2].files.map(([key, x, bad]) => ({ key, f: impFile(x), bad })), i: 2, bytes: 0, total: 0, notes: [] }; }, () => { importFinish(); A._impOpen(); }],
   ['Send: echo with base64 sizes', () => { goReq('r2'); withContract(); const r = S.collections[0].items[1]; r.raw = r.raw.replace(CONTRACT_B64, '{{contract}}'); }, () => A.send()],
   ['Share link: request with files', () => { goReq('r3'); S.share = true; S.role = 'viewer'; S.collections[1].items[0].form[1].file = { var: 'companyStamp' }; S.collections[1].items[0].form.push({ id: 'fx', on: true, key: 'brochure', type: 'file', file: fileRef(fileByName('invoice.pdf'), { state: 'saved' }) }); }],
   ['Viewer: Globals', () => { goEnv('global'); S.role = 'viewer'; }],

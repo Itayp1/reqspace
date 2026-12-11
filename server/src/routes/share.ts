@@ -115,8 +115,13 @@ function safeBody(body: any, fill: Fill = BLANK) {
   }
   if (body.rawLanguage) out.rawLanguage = body.rawLanguage;
   if (Array.isArray(body.urlencoded)) out.urlencoded = safeItems(body.urlencoded, SENSITIVE_QUERY_RE, fill);
-  // Attached file content never travels through a share link: only the row and the file name.
-  if (Array.isArray(body.formData)) out.formData = safeItems(body.formData.map(({ sha256: _s, content: _c, ...row }: any) => row), SENSITIVE_QUERY_RE, fill);
+  // Attached file content never travels through a share link: a file row is listed (its key, file name, size, or the
+  // variable it is sent from) and shown as "Not shared"; the page never sends it.
+  if (Array.isArray(body.formData)) {
+    out.formData = body.formData.filter((i: any) => i && typeof i.key === 'string' && i.enabled !== false).flatMap((i: any) => (i.type === 'file'
+      ? [{ key: i.key, value: i.var ? '' : String(i.value ?? ''), enabled: true, type: 'file', ...(typeof i.var === 'string' ? { var: i.var } : {}), ...(typeof i.size === 'number' ? { size: i.size } : {}) }]
+      : safeItems([i], SENSITIVE_QUERY_RE, fill)));
+  }
   if (body.graphql && typeof body.graphql === 'object') out.graphql = { query: String(body.graphql.query ?? ''), variables: String(body.graphql.variables ?? '') };
   return out;
 }
@@ -393,7 +398,7 @@ router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, 
     requests: safeRequests,
     note: link.label || null,
     sharedBy: link.showName === false ? null : await creatorName(link),
-    variables: linkVariables(link).map(v => ({ key: v.key, value: v.value ?? null, secret: !!v.secret })),
+    variables: linkVariables(link).map(v => ({ key: v.key, value: v.value ?? null, secret: !!v.secret, ...(v.notShared ? { file: v.file, notShared: true } : {}) })),
     usedVariables: usedVariableNames(safeRequests.map(({ snapshots: _s, ...r }) => r)),
     expiresAt: link.expiresAt,
     requiresCode: false,
@@ -437,7 +442,7 @@ const MAX_LINKS_PER_COLLECTION = 20;
 const MAX_LINKS_PER_USER = 100;
 const SECRET_NAME_RE = /key|token|secret|password|passwd|auth/i;
 
-interface IShareVar { key: string; value: string | null; secret: boolean; origin: 'environment' | 'custom' }
+interface IShareVar { key: string; value: string | null; secret: boolean; origin: 'environment' | 'custom'; /** A file variable: its name and size only. Files never travel in a link. */ file?: { name: string; size: number }; notShared?: true }
 
 /** The value the app uses for an environment variable everywhere: current, else initial (else the legacy `value`). */
 function envEffective(v: any): string {
@@ -512,6 +517,12 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     seen.add(item.key);
     const src = envByKey.get(item.key);
     const fromEnv = !!src;
+    // A file variable is frozen as what it is (name and size): no content, no sha256, no type. For the recipient it is not set.
+    if ((src as any)?.type === 'file') {
+      const f = (src as any).file ?? {};
+      stored.push({ key: item.key, value: null, secret: false, origin: 'environment', file: { name: String(f.name ?? ''), size: Number(f.size) || 0 }, notShared: true });
+      continue;
+    }
     const secret = fromEnv ? (src!.type === 'secret' || (src as any).isSecret === true) : item.secret === true;
     // An explicit value (also '') wins; otherwise the environment's own value. `prompt` always means "recipient fills in".
     let value: string | null = item.prompt ? null : item.value !== undefined ? item.value : (fromEnv ? envEffective(src!) : null);

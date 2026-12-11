@@ -15,6 +15,9 @@ import ForcePasswordChangeModal from './components/auth/ForcePasswordChangeModal
 import InvitePage from './pages/InvitePage';
 import { rememberReturnTo } from './utils/returnTo';
 import { ToastContainer } from './components/common/ToastContainer';
+import { FileDialogHost } from './components/request/FileDialog';
+import { WindowFileDrop } from './components/request/WindowFileDrop';
+import { EnvTransferHost } from './components/environment/EnvTransfer';
 import { ExtensionDownloadModal } from './components/common/ExtensionDownloadModal';
 import { WsdlRefreshHost } from './components/collection/WsdlRefreshDialog';
 import { FindReplaceHost } from './components/collection/FindReplaceDialog';
@@ -223,6 +226,9 @@ function App() {
     <>
       <a href="#main-content" className="skip-to-main">Skip to main content</a>
       <ToastContainer />
+      <FileDialogHost />
+      <WindowFileDrop />
+      <EnvTransferHost />
       <ForcePasswordChangeModal />
       <ExtensionDownloadModal />
       <SocketSync />

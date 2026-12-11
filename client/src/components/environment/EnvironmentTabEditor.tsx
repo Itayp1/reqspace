@@ -1,10 +1,10 @@
-import { useState, useEffect, useRef } from 'react';
-import { exportEnvironment } from '../../utils/exportFiles';
+import { useState, useEffect, useRef, Fragment } from 'react';
+import { startEnvironmentExport, useNotImported } from './EnvTransfer';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useAuthStore } from '../../store/authStore';
 import { Button } from '../ui/Button';
-import { Lock, Eye, EyeOff, Trash2, Download, Save, Plus, ArrowLeftToLine } from 'lucide-react';
+import { Lock, Eye, EyeOff, Trash2, Download, Save, Plus, ArrowLeftToLine, AlertTriangle, Braces, ChevronDown, File as FileIcon, Info } from 'lucide-react';
 import { useToastStore } from '../../store/toastStore';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
 import { useSaveAndClose } from '../../hooks/useSaveAndClose';
@@ -14,6 +14,24 @@ import { suggestVariableNames } from '../../utils/variables';
 import type { EnvironmentVariable } from '../../store/environmentStore';
 import { customConfirm, conflictChoice, confirmDiscardEdits } from '../../utils/dialog';
 import { useConflictBanner, savedByLabel } from '../../store/conflictStore';
+import { patchScopeVariable, refusal, sizeLabel } from '../../utils/saveVariable';
+import { usedBy } from '../../utils/usedBy';
+import { openFileDialog, keepTemp } from '../request/FileDialog';
+import { removeTemp } from '../../store/fileStore';
+import { TEMP_SCOPE } from '../request/FileField';
+import { useFileStore, fileBytes, uploadVariableFile } from '../../store/fileStore';
+import { formatFileSize } from '../request/FileField';
+import { FileVariableRow, PasteBase64Dialog, fileFromBase64, camelName, isFileRow, isPlaceholder, limitLabel, nameError, stemMatch, type FileRowUi, type ScopeFile } from './FileVariableRow';
+
+type FileVar = EnvironmentVariable & { _new?: string };
+const rowId = (v: FileVar) => v._new ?? `key:${v.key}`;
+
+/** The buffer with the store's file rows: unsaved text rows stay, file rows follow the store, new empty File rows stay. */
+function withStoreFiles(local: EnvironmentVariable[], stored: EnvironmentVariable[]): EnvironmentVariable[] {
+  const out = local.filter((v) => !isFileRow(v) || isPlaceholder(v));
+  stored.forEach((v, i) => { if (isFileRow(v)) out.splice(Math.min(i, out.length), 0, v); });
+  return out;
+}
 
 // ENV-DRAFT: unsaved rows per tab, so switching tabs does not drop them. Memory only: a reload starts clean.
 const drafts = new Map<string, { vars: EnvironmentVariable[]; name: string; base?: number }>();
@@ -40,11 +58,16 @@ export function EnvironmentTabEditor() {
   const [saving, setSaving] = useState(false);
   const focusNewVar = useRef(false);
   const conflict = useConflictBanner((st) => (activeRequest?.tabId ? st.byTab[activeRequest.tabId] : undefined));
-  // Move focus into the key input of a row that was just added.
+  const newFileRow = useRef<EnvironmentVariable | null>(null);
+  // Move focus into the key input of a row that was just added; a new File row opens the file picker at once
+  // (Cancel leaves the empty row).
   useEffect(() => {
     if (!focusNewVar.current) return;
     focusNewVar.current = false;
-    document.querySelector<HTMLInputElement>(`[data-testid="env-var-key-${localVars.length - 1}"]`)?.focus();
+    const added = newFileRow.current ? localVars.indexOf(newFileRow.current) : -1;
+    newFileRow.current = null;
+    document.querySelector<HTMLInputElement>(`[data-testid="env-var-key-${added >= 0 ? added : localVars.length - 1}"]`)?.focus();
+    if (added >= 0) document.querySelector<HTMLInputElement>(`[data-testid="env-var-file-${added}"]`)?.click();
   }, [localVars.length]);
 
   // CONFLICT-SESSION: the server version the buffer is based on, sent with Save.
@@ -71,10 +94,12 @@ export function EnvironmentTabEditor() {
     if (env) {
       // A store replacement (socket or reload) refreshes a clean buffer; unsaved edits are kept (a save from another
       // user or session marks the tab as conflicted instead, see SocketSync).
-      if (shownEnvId.current === envId && dirty.current) return;
+      // File rows are never drafts: they follow the store even under unsaved text edits.
+      if (shownEnvId.current === envId && dirty.current) { setLocalVars((cur) => withStoreFiles(cur, env.variables)); return; }
+      const same = shownEnvId.current === envId;
       shownEnvId.current = envId;
       baseVersion.current = env.version;
-      setLocalVars(env.variables);
+      setLocalVars((cur) => (same ? [...env.variables, ...cur.filter(isPlaceholder)] : env.variables));
       // Globals have no name, and an undefined value would make the input uncontrolled.
       setName(env.name ?? '');
       setRevealedIndices(new Set());
@@ -85,7 +110,7 @@ export function EnvironmentTabEditor() {
 
   // Dirty = differs from the saved env; a blank row or a reverted edit is not a change.
   const markDirty = (vars: EnvironmentVariable[], nm: string) => {
-    const norm = (v: EnvironmentVariable[]) => JSON.stringify(v.filter(x => x.key || x.initialValue || x.currentValue));
+    const norm = (v: EnvironmentVariable[]) => JSON.stringify(v.filter(x => !isPlaceholder(x) && (x.key || x.initialValue || x.currentValue)));
     const same = norm(vars) === norm(env?.variables || []) && nm === (env?.name ?? '');
     if (same && activeRequest?.isConflicted) {
       // CONFLICT-UX: the buffer equals the server's newer version: based on it now, nothing to resolve.
@@ -128,8 +153,155 @@ export function EnvironmentTabEditor() {
     markDirty(newVars, name);
   };
 
+  // ---- File variables: saved at once, one PATCH per change ----
+  const [fileUi, setFileUi] = useState<Record<string, FileRowUi>>({});
+  const [pasteFor, setPasteFor] = useState<FileVar | null>(null);
+  const [addMenu, setAddMenu] = useState(false);
+  const limits = useFileStore((st) => st.limits);
+  useEffect(() => { useFileStore.getState().loadLimits().catch(() => {}); }, [activeWorkspace?._id]);
+  const addMenuRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!addMenu) return;
+    const close = (e: Event) => { if (!addMenuRef.current?.contains(e.target as Node) || (e as KeyboardEvent).key === 'Escape') setAddMenu(false); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
+  }, [addMenu]);
+  const setUi = (v: FileVar, ui: FileRowUi) => setFileUi((m) => ({ ...m, [rowId(v)]: ui }));
+  const scopeKey = isGlobal ? 'global' : env?._id ?? '';
+  const scopeName = isGlobal ? 'Global' : env?.name ?? '';
+  const toast = useToastStore.getState().addToast;
+  // The saved file variables of every scope, for the hints that compare scopes.
+  const scopeFiles: ScopeFile[] = [
+    ...(globalEnvironment?.variables || []).map((v) => ({ v, scopeId: 'global', scope: 'Global' })),
+    ...environments.flatMap((e) => (e.variables || []).map((v) => ({ v, scopeId: e._id, scope: e.name }))),
+  ].filter((x) => isFileRow(x.v) && x.v.file?.sha256 && x.v.key).map((x) => ({ key: x.v.key, scopeId: x.scopeId, scope: x.scope, file: x.v.file! }));
+  const otherEnvFiles = scopeFiles.filter((x) => x.scopeId !== scopeKey && x.scopeId !== 'global');
+  const nameChips = isGlobal ? [] : otherEnvFiles.filter((x, i, all) => !localVars.some((v) => v.key === x.key) && all.findIndex((y) => y.key === x.key) === i);
+
+  /** One change of one file row. Resolves with the saved row; the store (and through it the buffer) takes it. */
+  const patchVariable = async (key: string, change: { set: Omit<EnvironmentVariable, 'type'> } | { remove: true }): Promise<EnvironmentVariable | undefined> => {
+    const { variable, version } = await patchScopeVariable(scopeKey, key, change);
+    // Nobody saved in between: the buffer is based on this version now, so a later Save passes.
+    if (version === (baseVersion.current ?? 0) + 1) baseVersion.current = version;
+    return variable;
+  };
+  const failed = (e: any, fallback: string) => e?.response?.data?.message || fallback;
+  const fileSet = (v: EnvironmentVariable, over: Partial<EnvironmentVariable> = {}) => ({ key: v.key, enabled: v.enabled, file: v.file!, ...over });
+
+  const addFileVar = () => {
+    const row: FileVar = { key: '', type: 'file', enabled: true, _new: crypto.randomUUID() };
+    focusNewVar.current = true;
+    setLocalVars((cur) => [...cur, row]);
+    return row;
+  };
+
+  /** Choose, drop, paste or replace: upload the bytes, then save that one variable. */
+  const putFile = async (v: FileVar, file: File) => {
+    const taken = (k: string) => localVars.some((x) => x !== v && x.key === k);
+    let key = v.key;
+    if (isPlaceholder(v)) {
+      // A file kept per environment reuses the name the other environments gave it.
+      let base = key || stemMatch(file.name, isGlobal ? [] : otherEnvFiles.filter((x) => !taken(x.key))) || camelName(file.name);
+      if (nameError(base)) base = camelName(file.name);
+      key = base;
+      for (let n = 2; taken(key); n++) key = `${base}${n}`;
+    }
+    if (file.size > limits.maxVariableBytes) {
+      setUi(v, { error: `Not saved: a file variable can be up to ${limitLabel(limits.maxVariableBytes)}. This file is ${formatFileSize(file.size)}.` });
+      return;
+    }
+    const uploading = { name: file.name, size: file.size };
+    setUi(v, { uploading, percent: 0 });
+    try {
+      const sha256 = await uploadVariableFile(file, (sha) => scopeFiles.some((x) => x.file.sha256 === sha), (percent) => setUi(v, { uploading, percent }));
+      const set = { key, enabled: v.enabled, file: { sha256, name: file.name, size: file.size, contentType: file.type || 'application/octet-stream', mode: v.file?.mode ?? 'base64' as const } };
+      await patchVariable(isPlaceholder(v) ? key : v.key, { set });
+      if (v._new) setLocalVars((cur) => cur.filter((x) => (x as FileVar)._new !== v._new));
+      setFileUi(({ [rowId(v)]: _done, ...rest }) => rest);
+      toast('success', 'Files are saved at once. Requests can use it now.', undefined, `Saved {{${key}}} in ${scopeName}`);
+    } catch (e: any) {
+      setUi(v, { error: refusal(e, file.size) });
+    }
+  };
+
+  /** Resolves false when the name was refused (the cell goes back to the saved name). */
+  const renameFile = async (v: FileVar, to: string, quiet = false): Promise<boolean> => {
+    if (isPlaceholder(v)) { setLocalVars((cur) => cur.map((x) => ((x as FileVar)._new === v._new ? { ...x, key: to } : x))); return true; }
+    const from = v.key;
+    if (to === from) return true;
+    const bad = nameError(to);
+    if (bad) { toast('error', bad, undefined, 'Not renamed'); return false; }
+    try {
+      const saved = await patchVariable(from, { set: fileSet(v, { key: to }) });
+      const n = usedBy(from).length;
+      if (!quiet) toast('success', `Saved at once.${n ? ` ${n} request${n === 1 ? ' uses' : 's use'} {{${from}}}: ${n === 1 ? 'it shows' : 'they show'} it as not set.` : ''}`, { label: 'Undo', run: () => { void renameFile({ ...v, ...saved, key: to }, from, true); } }, `Renamed {{${from}}} to {{${to}}} in ${scopeName}`);
+      return true;
+    } catch (e) {
+      toast('error', failed(e, 'The name was not saved.'), undefined, 'Not renamed');
+      return false;
+    }
+  };
+
+  const toggleFile = async (v: FileVar, enabled: boolean, quiet = false) => {
+    if (isPlaceholder(v)) { setLocalVars((cur) => cur.map((x) => ((x as FileVar)._new === v._new ? { ...x, enabled } : x))); return; }
+    // The box follows the click at once; a refused save puts it back.
+    const show = (on: boolean) => setLocalVars((cur) => cur.map((x) => (x.type === 'file' && x.key === v.key ? { ...x, enabled: on } : x)));
+    show(enabled);
+    try {
+      await patchVariable(v.key, { set: fileSet(v, { enabled }) });
+      if (!quiet) toast('success', 'Saved at once.', { label: 'Undo', run: () => { void toggleFile({ ...v, enabled }, !enabled, true); } }, `{{${v.key}}} turned ${enabled ? 'on' : 'off'} in ${scopeName}`);
+    } catch (e) {
+      show(!enabled);
+      toast('error', failed(e, 'The change was not saved.'));
+    }
+  };
+
+  const setFileMode = (v: FileVar, mode: 'base64' | 'asis') =>
+    patchVariable(v.key, { set: fileSet(v, { file: { ...v.file!, mode } }) }).catch((e) => toast('error', failed(e, 'The change was not saved.')));
+
+  const downloadFile = async (v: FileVar) => {
+    const blob = await fileBytes(v.file!).catch(() => null);
+    if (!blob) { setUi(v, { missing: true }); return; }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = v.file!.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  // Always asked, no Undo: the file leaves the scope at once.
+  const deleteFile = async (v: FileVar) => {
+    if (isPlaceholder(v)) { setLocalVars((cur) => cur.filter((x) => (x as FileVar)._new !== v._new)); return; }
+    const users = usedBy(v.key);
+    const ok = await customConfirm(`Delete {{${v.key}}}?`, users.length
+      ? `${users.length} request${users.length === 1 ? ' uses' : 's use'} it: ${users.map((r) => r.name).join(', ')}. ${users.length === 1 ? 'It' : 'They'} will show {{${v.key}}} as not set.`
+      : `No request uses it. The file is deleted from ${scopeName} at once.`, 'Delete');
+    if (!ok) return;
+    try {
+      await patchVariable(v.key, { remove: true });
+      toast('success', 'Saved at once.', undefined, `Deleted {{${v.key}}} from ${scopeName}`);
+    } catch (e) {
+      toast('error', failed(e, 'The variable was not deleted.'));
+    }
+  };
+
+  // The text rows that differ from the saved ones, by name, for the "Not saved yet" line.
+  const unsavedNames = (() => {
+    const text = (rows: EnvironmentVariable[]) => rows.filter((x) => !isFileRow(x) && (x.key || x.initialValue || x.currentValue));
+    const saved = text(env?.variables || []).map((x) => JSON.stringify(x));
+    const mine = text(localVars);
+    const names = mine.filter((x, i) => JSON.stringify(x) !== saved[i]).map((x) => `{{${x.key || '(no name)'}}}`);
+    return mine.length < saved.length ? [...names, '(deleted)'] : names;
+  })();
+  const temps = useFileStore((s) => s.temp);
+  const notImported = useNotImported();
+  const fileCount = localVars.filter((v) => isFileRow(v) && v.file?.sha256).length;
+  const storageWarn = limits.usedBytes >= 0.8 * limits.quotaBytes || useFileStore.getState().quotaRefused;
+
   // Persist all: every set current value becomes the initial value (an empty current value already uses the initial one).
-  const toPersist = localVars.filter(v => v.currentValue && v.currentValue !== v.initialValue);
+  const toPersist = localVars.filter(v => !isFileRow(v) && v.currentValue && v.currentValue !== v.initialValue);
   const persistable = toPersist.length;
   const handlePersistAll = async () => {
     const n = persistable;
@@ -143,7 +315,7 @@ export function EnvironmentTabEditor() {
       'secret values stay hidden from viewers. Save the environment to keep the change.',
       'Persist all');
     if (!ok) return;
-    const newVars = localVars.map(v => (v.currentValue && v.currentValue !== v.initialValue ? { ...v, initialValue: v.currentValue } : v));
+    const newVars = localVars.map(v => (!isFileRow(v) && v.currentValue && v.currentValue !== v.initialValue ? { ...v, initialValue: v.currentValue } : v));
     setLocalVars(newVars);
     markDirty(newVars, name);
   };
@@ -155,16 +327,43 @@ export function EnvironmentTabEditor() {
     setRevealedIndices(newSet);
   };
 
+  // A text value over 256 KB is not for a variable: the row says so and offers to save it as a file variable.
+  // Only rows edited here (the saved ones are left alone).
+  const TOO_LONG = 256 * 1024;
+  const tooLong = (v: EnvironmentVariable, i: number): number => {
+    if (isFileRow(v)) return 0;
+    const was = env?.variables?.[i];
+    if (was && was.key === v.key && was.initialValue === v.initialValue && was.currentValue === v.currentValue) return 0;
+    const longest = (v.currentValue?.length ?? 0) > (v.initialValue?.length ?? 0) ? v.currentValue : v.initialValue;
+    if ((longest?.length ?? 0) * 3 <= TOO_LONG) return 0; // cannot be over the limit: skip the byte count
+    const size = new Blob([longest || '']).size;
+    return size > TOO_LONG ? size : 0;
+  };
+  const saveAsFileVariable = (v: EnvironmentVariable, i: number) => {
+    const text = ((v.currentValue?.length ?? 0) > (v.initialValue?.length ?? 0) ? v.currentValue : v.initialValue) || '';
+    const name = v.key || 'value';
+    // Valid base64 text is stored as the bytes it stands for; anything else as the text itself.
+    const decoded = /^[A-Za-z0-9+/\s]+={0,2}\s*$/.test(text) ? fileFromBase64(text, `${name}.bin`) : null;
+    openFileDialog(decoded ?? new File([text], `${name}.txt`, { type: 'text/plain' }), decoded ? `${name}.bin` : `${name}.txt`, {
+      how: 'var', anotherName: true, scope: scopeKey, name, mode: decoded ? 'base64' : 'asis', title: 'Save as a file variable',
+      intro: `{{${name}}} becomes a file variable with this value. Requests keep using {{${name}}}.`,
+      onSaved: (_key, where) => { if (where !== 'temp') setLocalVars((cur) => cur.filter((x, j) => j !== i || x !== v)); },
+    });
+  };
+
   /** Resolves true only when the server has the changes. */
   const handleSave = async (): Promise<boolean> => {
     if (!env) return false;
+    const long = localVars.findIndex((v, i) => tooLong(v, i) > 0);
+    if (long >= 0) { toast('error', `This value is too long for a variable (${sizeLabel(tooLong(localVars[long], long))}). Save it as a file variable.`, undefined, 'Not saved'); return false; }
     if (isGlobal && !activeWorkspace) return false;
     setSaving(true);
     // The global env is a separate table/endpoint keyed by workspace, not a row in the regular environments table —
     // PUT /environments/:id would 404 since that id never exists there.
+    const variables = localVars.filter((v) => !isPlaceholder(v)); // an empty File row is not saved
     const put = (base?: number) => isGlobal
-      ? api.put(`/workspaces/${activeWorkspace!._id}/global-environment`, { variables: localVars, baseVersion: base })
-      : api.put(`/environments/${env._id}`, { name, variables: localVars, baseVersion: base });
+      ? api.put(`/workspaces/${activeWorkspace!._id}/global-environment`, { variables, baseVersion: base })
+      : api.put(`/environments/${env._id}`, { name, variables, baseVersion: base });
     try {
       let res;
       try {
@@ -213,7 +412,7 @@ export function EnvironmentTabEditor() {
   };
 
   const handleExport = () => {
-    if (env) exportEnvironment(env.name, localVars || []);
+    if (env) startEnvironmentExport(env.name, isGlobal, (localVars || []).filter((v) => !isPlaceholder(v)));
   };
 
   const handleCopyToWorkspace = async () => {
@@ -221,7 +420,8 @@ export function EnvironmentTabEditor() {
     try {
       await api.post(`/workspaces/${targetWorkspaceId}/environments`, {
         name: `${env.name} (Copy)`,
-        variables: localVars
+        // The other workspace does not store this one's files: a file variable is copied by name, not set.
+        variables: localVars.filter((v) => !isPlaceholder(v)).map((v) => (v.file ? { ...v, file: { name: v.file.name, contentType: v.file.contentType, mode: v.file.mode } } : v)),
       });
       const { useToastStore } = await import('../../store/toastStore');
       useToastStore.getState().addToast('success', 'Environment copied to workspace successfully!');
@@ -282,7 +482,7 @@ export function EnvironmentTabEditor() {
             data-testid="env-persist-all-btn"
             onClick={handlePersistAll}
             disabled={!persistable}
-            title={persistable ? 'Copy every current value into its initial value' : 'Nothing to persist: every current value is empty or already equals its initial value.'}
+            title={persistable ? 'Copies every Current value into its Initial value. Text variables only; files are not touched.' : 'Nothing to persist: every current value is empty or already equals its initial value.'}
             className="border border-border hover:bg-surface text-text-muted hover:text-text px-3 py-1.5 rounded transition text-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <ArrowLeftToLine className="w-4 h-4" aria-hidden="true" />
@@ -323,6 +523,13 @@ export function EnvironmentTabEditor() {
         </div>
       </div>
 
+      {!canWrite ? (
+        <div data-testid="env-viewer-note" className="flex items-center gap-1.5 -mt-1.5 mb-3 text-[13px] text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />You can view and download files. Only editors can add or change them.</div>
+      ) : activeRequest?.isDirty ? (
+        <div data-testid="env-unsaved" className="flex flex-wrap items-center gap-2 -mt-1 mb-2.5 text-xs text-warning"><AlertTriangle size={14} aria-hidden="true" className="shrink-0" /><span>Not saved yet{unsavedNames.length ? `: ${unsavedNames.join(', ')}` : ''}. Requests do not use these changes until you Save.</span></div>
+      ) : (
+        <div data-testid="env-save-help" className="-mt-1 mb-2.5 text-xs text-text-muted">File variables are saved as soon as you change them. Text variables are saved with Save.</div>
+      )}
       <div className="flex-1 overflow-auto border border-border rounded">
         {/* Below lg (the editor pane is narrow) each variable is a small card: name, type and actions on the first line,
             the initial and current values full width under it (UX-052). Same cells, only CSS. */}
@@ -340,8 +547,26 @@ export function EnvironmentTabEditor() {
           <tbody className="max-lg:block">
             {localVars.map((v, i) => {
               const isRevealed = revealedIndices.has(i);
+              if (isFileRow(v)) {
+                const fv = v as FileVar;
+                return (
+                  <FileVariableRow
+                    key={fv._new ?? i} v={v} index={i} canWrite={canWrite} isGlobal={isGlobal}
+                    ui={{ ...(!v.file?.sha256 && notImported.has(`${scopeKey}:${v.key}`) ? { error: 'The file was not imported. Choose it again.' } : {}), ...(fileUi[rowId(fv)] ?? {}) }}
+                    sameName={v.key ? scopeFiles.filter((x) => x.key === v.key && x.scopeId !== scopeKey) : []}
+                    nameChips={nameChips}
+                    twin={!!v.key && localVars.filter((x) => x.key === v.key).length > 1}
+                    duplicate={scopeFiles.find((x) => x.file.sha256 === v.file?.sha256 && x.key !== v.key)}
+                    usedBy={v.key && v.file?.sha256 ? usedBy(v.key) : undefined}
+                    onName={(to) => renameFile(fv, to)} onToggle={(on) => toggleFile(fv, on)} onFile={(f) => putFile(fv, f)}
+                    onPaste={() => setPasteFor(fv)} onMode={(m) => setFileMode(fv, m)} onDownload={() => downloadFile(fv)} onDelete={() => deleteFile(fv)}
+                  />
+                );
+              }
+              const longBytes = tooLong(v, i);
               return (
-                <tr key={i} className="border-b border-border hover:bg-surface group max-lg:grid max-lg:grid-cols-[2rem_minmax(0,1fr)_auto_auto] max-lg:py-1">
+                <Fragment key={i}>
+                <tr className="border-b border-border hover:bg-surface group max-lg:grid max-lg:grid-cols-[2rem_minmax(0,1fr)_auto_auto] max-lg:py-1">
                   <td className="p-2 text-center max-lg:row-span-3">
                     <input type="checkbox" className="accent-primary" disabled={!canWrite} aria-label={`Enable ${v.key || 'variable'}`} checked={v.enabled} onChange={e => handleUpdateVar(i, 'enabled', e.target.checked)} />
                   </td>
@@ -406,6 +631,17 @@ export function EnvironmentTabEditor() {
                     </button>}
                   </td>
                 </tr>
+                {longBytes > 0 && (
+                  <tr className="border-b border-border max-lg:block">
+                    <td className="max-lg:hidden"></td>
+                    <td colSpan={5} data-testid={`env-var-too-long-${i}`} className="max-lg:block px-2 py-1.5 text-xs text-warning">
+                      {longBytes > limits.maxVariableBytes
+                        ? `This value is ${sizeLabel(longBytes)}: too long for a variable, and a file variable can be up to ${limitLabel(limits.maxVariableBytes)}.`
+                        : <>{`This value is too long for a variable (${sizeLabel(longBytes)}). Save it as a file variable.`} {canWrite && <button type="button" data-testid={`env-var-save-as-file-${i}`} className="ml-1 underline font-medium rounded pointer-coarse:min-h-11" onClick={() => saveAsFileVariable(v, i)}>Save as a file variable…</button>}</>}
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               );
             })}
             {localVars.length === 0 && (
@@ -415,15 +651,49 @@ export function EnvironmentTabEditor() {
                 </td>
               </tr>
             )}
-            {canWrite && <tr data-testid="add-env-var-btn" className="hover:bg-surface cursor-pointer max-lg:block" onClick={handleAddVar}>
+            {canWrite && <tr className="max-lg:block">
               <td className="p-2 max-lg:hidden"></td>
-              <td className="p-2 border-l border-border text-text-muted max-lg:block max-lg:border-l-0" colSpan={5}>
-                <span className="inline-flex items-center gap-1"><Plus className="w-4 h-4" aria-hidden="true" />Add variable</span>
+              <td className="p-1 border-l border-border text-text-muted max-lg:block max-lg:border-l-0" colSpan={5}>
+                <span ref={addMenuRef} className="relative inline-block">
+                  <button type="button" data-testid="add-env-var-btn" aria-haspopup="menu" aria-expanded={addMenu} onClick={() => setAddMenu((m) => !m)}
+                    className="inline-flex items-center gap-1.5 h-8 px-1.5 rounded text-text-muted hover:text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-primary pointer-coarse:min-h-11">
+                    <Plus className="w-4 h-4" aria-hidden="true" />Add variable<ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  {addMenu && (
+                    <div role="menu" data-testid="add-var-menu" className="absolute left-0 top-full z-20 min-w-44 rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm text-text">
+                      <button type="button" role="menuitem" data-testid="add-var-text" className="w-full flex items-center gap-2 text-left px-3 min-h-9 hover:bg-hover pointer-coarse:min-h-11" onClick={() => { setAddMenu(false); handleAddVar(); }}><Braces size={14} aria-hidden="true" />Text variable</button>
+                      <button type="button" role="menuitem" data-testid="add-var-file" className="w-full flex items-center gap-2 text-left px-3 min-h-9 hover:bg-hover pointer-coarse:min-h-11" onClick={() => { setAddMenu(false); newFileRow.current = addFileVar(); }}><FileIcon size={14} aria-hidden="true" />File variable</button>
+                    </div>
+                  )}
+                </span>
               </td>
             </tr>}
           </tbody>
         </table>
       </div>
+      {(fileCount > 0 || storageWarn) && (
+        <div data-testid="env-files-footer" className="flex flex-wrap justify-between gap-2 mt-2 text-xs text-text-muted">
+          <span>{`${fileCount} file variable${fileCount === 1 ? '' : 's'} here · up to ${limitLabel(limits.maxVariableBytes)} each`}</span>
+          <span data-testid="env-workspace-storage" className={storageWarn ? 'text-warning font-medium' : ''}>{`Workspace files: ${formatFileSize(limits.usedBytes)} of ${limitLabel(limits.quotaBytes)}`}</span>
+        </div>
+      )}
+      {isGlobal && Object.keys(temps).length > 0 && (
+        <div data-testid="env-temp-list" className="mt-4 text-sm">
+          <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-text-muted">{TEMP_SCOPE}</div>
+          {Object.entries(temps).map(([key, t]) => (
+            <div key={key} data-testid={`env-temp-${key}`} className="flex flex-wrap items-center gap-2 border-b border-border py-1.5">
+              <span className="rounded border border-dashed border-primary px-1.5 py-0.5 font-mono text-xs text-primary-strong dark:text-primary">{`{{${key}}}`}</span>
+              <span className="min-w-0 truncate">{t.name}</span>
+              <span className="text-xs text-text-muted">{formatFileSize(t.size)}</span>
+              <span className="ml-auto flex gap-2">
+                {canWrite && t.size <= limits.maxVariableBytes && <button type="button" data-testid={`env-temp-save-${key}`} className="h-7 px-2 rounded border border-border text-xs hover:bg-hover pointer-coarse:min-h-11" onClick={() => keepTemp(key)}>Save as variable…</button>}
+                <button type="button" data-testid={`env-temp-remove-${key}`} className="h-7 px-2 rounded border border-border text-xs hover:bg-hover pointer-coarse:min-h-11" onClick={() => removeTemp(key)}>Remove</button>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {pasteFor && <PasteBase64Dialog onClose={() => setPasteFor(null)} onSave={(file) => { const v = pasteFor; setPasteFor(null); void putFile(v, file); }} />}
     </div>
   );
 }

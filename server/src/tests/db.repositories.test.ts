@@ -41,7 +41,7 @@ import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { AccessTokenRepository } from '../repositories/AccessTokenRepository';
 import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
 import { CascadeRepository } from '../repositories/CascadeRepository';
-import { FileRepository, FileQuotaError, sha256Of, fileLimit, workspaceFileQuota, OWNERS, type Owner } from '../repositories/FileRepository';
+import { FileRepository, FileQuotaError, sha256Of, fileLimit, workspaceFileQuota, OWNERS, ownerHashes, type Owner } from '../repositories/FileRepository';
 import { TrashRepository } from '../repositories/TrashRepository';
 import { SqlEnvironment, SqlFileRef } from '../db/sql-models';
 import { SnapshotRepository, SNAPSHOT_MASK, MAX_SNAPSHOT_BODY_BYTES, type SnapshotInput } from '../repositories/SnapshotRepository';
@@ -1773,6 +1773,17 @@ describe('FileRepository (attached files)', () => {
     expect(await FileRepository.checkBody(ws, bodyWith(hash))).toBeNull();
     expect(await FileRepository.checkBody(await newWs(), bodyWith(hash))).toMatch(/not stored in this workspace/);
     expect(await FileRepository.checkBody(ws, { mode: 'form-data', formData: Array(6).fill(bodyWith(hash).formData[0]) })).toMatch(/up to 5 files/);
+    // FILE-VARS: a row that uses a file variable counts toward the 5 (it holds no file itself); a temporary one does not.
+    const row = bodyWith(hash).formData[0];
+    const fromVar = (name: string) => ({ key: 'f', value: '', type: 'file', var: name });
+    expect(await FileRepository.checkBody(ws, { mode: 'form-data', formData: [...Array(4).fill(row), fromVar('doc')] })).toBeNull();
+    expect(await FileRepository.checkBody(ws, { mode: 'form-data', formData: [...Array(4).fill(row), fromVar('doc'), fromVar('doc2')] })).toMatch(/up to 5 files/);
+    expect(await FileRepository.checkBody(ws, { mode: 'form-data', formData: [...Array(5).fill(row), fromVar('temp.big'), fromVar('temp.other')] })).toBeNull();
+    expect(await FileRepository.checkBody(ws, { mode: 'binary', binary: { var: 'doc' } })).toBeNull();
+    // By name only: a sha on such a row is not the request's file (not checked, not referenced).
+    expect(await FileRepository.checkBody(ws, { mode: 'binary', binary: { var: 'doc', sha256: 'f'.repeat(64) } })).toBeNull();
+    expect(ownerHashes('request', { mode: 'binary', binary: { var: 'doc', sha256: hash } })).toEqual([]);
+    expect(ownerHashes('snapshot', { mode: 'binary', binary: { var: 'doc', sha256: hash } })).toEqual([hash]);
   });
 
   it('refuses a file over the workspace quota and leaves the counter alone', async () => {

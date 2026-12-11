@@ -3,6 +3,7 @@ import { useCollectionStore } from '../store/collectionStore';
 import { useRequestStore } from '../store/requestStore';
 import { useConsoleStore } from '../store/consoleStore';
 import { useToastStore } from '../store/toastStore';
+import { useFileStore } from '../store/fileStore';
 import { resolveDynamicVars, expandVariables, SCOPE_ORDER, type VarScope } from './dynamicVars';
 import { collectionWrites, resolveText, scopeValues, varMap, type ResolveOptions, type ScopeLists } from './varScopes';
 export { resolveDynamicVars, expandVariables, type VarScope };
@@ -90,7 +91,11 @@ export function scopeLists(collectionId?: string): ScopeLists {
 export const storedScopes = (collectionId?: string, localVariables?: Map<string, string>) => scopeValues(scopeLists(collectionId), localVariables);
 
 const buildVarMap = (collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>) =>
-  varMap(storedScopes(collectionId, localVariables), iterationData, localVariables);
+  varMap(storedScopes(collectionId, localVariables), iterationData, localVariables, useFileStore.getState().temp);
+
+/** The file variables in force for a send: names whose winning row is a file variable. */
+export const fileVariables = (collectionId?: string, iterationData?: Record<string, any>, localVariables?: Map<string, string>) =>
+  buildVarMap(collectionId, iterationData, localVariables).files;
 
 /** The winning value of a variable name (same precedence as sending), or undefined when no scope defines it. */
 export function variableLookup(collectionId?: string): (name: string) => string | undefined {

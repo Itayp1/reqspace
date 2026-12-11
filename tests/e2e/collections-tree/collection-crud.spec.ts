@@ -242,6 +242,7 @@ test.describe('Full CRUD / Rename Matrix', () => {
 
     // Add Variable
     await page.getByTestId('add-env-var-btn').click();
+    await page.getByTestId('add-var-text').click();
     await page.getByTestId('env-var-key-0').fill('old_var');
     await page.getByTestId('env-var-initial-0').fill('value1');
     await page.getByTestId('env-save-btn').click();

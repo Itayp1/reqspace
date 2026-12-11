@@ -56,6 +56,12 @@ export function bodyHashes(body: any): string[] {
   return fileEntries(body).map((e) => e.sha256).filter((h): h is string => typeof h === 'string' && SHA256_RE.test(h));
 }
 
+/** An entry that takes its file from a file variable, by name. A request holds no file for it. */
+const usesVariable = (e: any) => typeof e?.var === 'string' && !!e.var;
+/** The saved files of a request body: the entries that use a variable are left out. */
+const ownHashes = (body: any): string[] => bodyHashes(body && typeof body === 'object'
+  ? { formData: fileEntries({ formData: body.formData }).filter((e) => !usesVariable(e)), binary: usesVariable(body.binary) ? undefined : body.binary } : body);
+
 const isSha = (h: unknown): h is string => typeof h === 'string' && SHA256_RE.test(h);
 const parseJson = (v: unknown): any => { try { return typeof v === 'string' ? JSON.parse(v) : v; } catch { return null; } };
 
@@ -65,7 +71,8 @@ const parseJson = (v: unknown): any => { try { return typeof v === 'string' ? JS
  * bin item.
  */
 export function ownerHashes(ownerType: Owner, content: unknown): string[] {
-  if (ownerType === 'request' || ownerType === 'snapshot') return bodyHashes(content);
+  if (ownerType === 'request') return ownHashes(content);
+  if (ownerType === 'snapshot') return bodyHashes(content); // a saved response keeps the exact file of a variable row too
   if (!Array.isArray(content)) return [];
   if (ownerType === 'trash') return content.filter(isSha);
   return content.filter((v: any) => v?.type === 'file').map((v: any) => v.file?.sha256).filter(isSha);
@@ -137,8 +144,10 @@ export const FileRepository = {
 
   /** Why a request body cannot be saved in this workspace, or null. */
   async checkBody(workspaceId: string, body: unknown): Promise<string | null> {
-    const hashes = bodyHashes(body);
-    if (hashes.length > MAX_FILES_PER_REQUEST) return `A request saves up to ${MAX_FILES_PER_REQUEST} files`;
+    const hashes = ownHashes(body);
+    // Files from variables count too; a temporary one (`temp.<name>`) does not: it is where the sixth file goes.
+    const fromVariables = fileEntries(body).filter((e) => usesVariable(e) && !e.var.startsWith('temp.')).length;
+    if (hashes.length + fromVariables > MAX_FILES_PER_REQUEST) return `A request saves up to ${MAX_FILES_PER_REQUEST} files`;
     const sizes = await this.sizes(workspaceId, hashes);
     if (!hashes.every((h) => sizes.has(h))) return 'An attached file is not stored in this workspace';
     // The upload route also takes the bigger files of file variables.
