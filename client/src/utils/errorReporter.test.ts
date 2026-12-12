@@ -59,6 +59,26 @@ describe('reportClientError', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('ignores noise that is not a fault in the app', () => {
+    const noise: Parameters<Reporter['reportClientError']>[0][] = [
+      { kind: 'unhandledrejection', message: 'Failed to connect to MetaMask' },
+      { kind: 'console', message: 'console.warn: Error restoring session Failed to connect to MetaMask', stack: 'i: x\n    at Object.connect (chrome-extension://abc/inpage.js:1:1)' },
+      { kind: 'window.error', message: 'Script error', stack: 'Error\n    at chrome-extension://abc/content.js:1:1' },
+      { kind: 'api', message: 'Network Error', route: '/api/workspaces/w1/tree', method: 'GET' },
+      { kind: 'console', message: 'console.error: Network Error\nAxiosError: Network Error\n    at g.onerror (https://x/assets/index.js:1:1)' },
+      { kind: 'api', message: 'Request failed with status code 503', route: '/api/health', method: 'GET', status: 503 },
+      { kind: 'api', message: 'Request failed with status code 401', route: '/api/share/kDYscNITyc30JoibmhGq/unlock', method: 'POST', status: 401 },
+    ];
+    noise.forEach((n) => reporter.reportClientError(n));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('still reports a real 5xx and a real 403', () => {
+    reporter.reportClientError({ kind: 'api', message: 'Request failed with status code 500', route: '/api/collections', status: 500 });
+    reporter.reportClientError({ kind: 'api', message: 'Request failed with status code 403', route: '/api/workspaces', status: 403 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('stops after 100 reports on one page', () => {
     for (let i = 0; i < 150; i++) {
       reporter.reportClientError({ kind: 'api', message: `unique fault ${i}` });
