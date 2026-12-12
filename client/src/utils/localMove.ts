@@ -45,6 +45,13 @@ export const useLocalMove = create<MoveState>(() => ({
 }));
 const set = useLocalMove.setState;
 
+// The migration id outlives the tab: if the move reached the server but the answer was lost and the tab closed,
+// the next try must send the same id, or the account would get the work twice.
+const durable = {
+  get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* falls back to a new id */ } },
+  del: (k: string) => { try { localStorage.removeItem(k); } catch { /* nothing to remove */ } },
+};
 const session = {
   get: (k: string) => { try { return sessionStorage.getItem(k); } catch { return null; } },
   set: (k: string, v: string) => { try { sessionStorage.setItem(k, v); } catch { /* a courtesy only */ } },
@@ -84,9 +91,9 @@ export function dismissKeptBar() { session.set(KEPT_DISMISSED, '1'); set({ keptD
 
 /** A retry reuses the id (the server then answers the first result); another workspace is another move. */
 function migrationId(wsId: string): string {
-  try { const m = JSON.parse(session.get(MIGRATION) ?? ''); if (m.ws === wsId) return m.id; } catch { /* none yet */ }
+  try { const m = JSON.parse(durable.get(MIGRATION) ?? ''); if (m.ws === wsId) return m.id; } catch { /* none yet */ }
   const id = crypto.randomUUID();
-  session.set(MIGRATION, JSON.stringify({ ws: wsId, id }));
+  durable.set(MIGRATION, JSON.stringify({ ws: wsId, id }));
   return id;
 }
 
@@ -117,7 +124,7 @@ export async function moveLocalWork(wsId: string) {
     set({ note: 'Checking that everything arrived…' });
     await deleteLocalData(dexieStore);
     forgetDismissals();
-    session.del(MIGRATION);
+    durable.del(MIGRATION);
     await refreshLocalState();
     await showWorkspace(wsId);
     set({ step: 'done', skipped: res.data?.skippedGlobalKeys ?? [] });
@@ -130,7 +137,7 @@ export async function moveLocalWork(wsId: string) {
 export async function deleteLocalWork() {
   await deleteLocalData(dexieStore);
   forgetDismissals();
-  session.del(MIGRATION);
+  durable.del(MIGRATION);
   await refreshLocalState();
   set({ step: null });
   useToastStore.getState().addToast('success', 'This browser no longer has any reqSpace work.', undefined, 'Local data deleted');
