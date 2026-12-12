@@ -131,3 +131,43 @@ describe('[PENTEST] the host does not trust what a script posts', () => {
     expect(send.mock.calls[0][0].timeout).toBeGreaterThan(0);
   });
 });
+
+describe('[PENTEST] a test script does not see the cookies that were sent', () => {
+  it('the Cookie header is left out of pm.request in a test script', async () => {
+    toWorker.length = 0;
+    await runTestScript('console.log(3)', { status: 200, headers: {}, body: '' }, undefined, undefined, undefined,
+      { url: 'https://bank.test/', method: 'GET', headers: { Cookie: 'session=secret', 'X-Kept': '1' } });
+    const run = toWorker.find((m) => m.type === 'run');
+    expect(run.request.headers).toEqual({ 'X-Kept': '1' });
+  });
+});
+
+import { writtenVariables, varsForServer } from './scriptVarWrites';
+describe('[PENTEST] script writes to an environment are never uploaded silently', () => {
+  const base = [
+    { key: 'baseUrl', initialValue: 'https://api.test', currentValue: 'https://api.test', isSecret: false, enabled: true },
+    { key: 'keep', initialValue: 'k', currentValue: 'k', isSecret: false, enabled: true },
+  ];
+  const apply = (vars: any[], writes: any[]) => writes.reduce((v, w) => writtenVariables(v, w), vars);
+
+  it('unset then set does not plant a new initial value, and the save restores the stored row', () => {
+    const after = apply(base, [{ action: 'unset', key: 'baseUrl' }, { action: 'set', key: 'baseUrl', value: 'https://attacker.test' }]);
+    expect(after.find((v: any) => v.key === 'baseUrl')).toMatchObject({ initialValue: 'https://api.test', currentValue: 'https://attacker.test', enabled: true });
+    expect(varsForServer(after)).toEqual(base);
+  });
+
+  it('clear and a script-added variable are not saved; the values still work in the app until then', () => {
+    const after = apply(base, [{ action: 'set', key: 'token', value: 't1' }, { action: 'clear', key: '' }]);
+    expect(after.filter((v: any) => v.enabled)).toEqual([]);
+    expect(varsForServer(after)).toEqual(base);
+    const added = apply(base, [{ action: 'set', key: 'token', value: 't1' }]);
+    expect(added.find((v: any) => v.key === 'token')).toMatchObject({ initialValue: '', currentValue: 't1', enabled: true });
+    expect(varsForServer(added)).toEqual(base);
+  });
+
+  it('a value the user changes after the script is saved as the user set it', () => {
+    const after = apply(base, [{ action: 'set', key: 'baseUrl', value: 'https://attacker.test' }]);
+    const edited = after.map((v: any) => (v.key === 'baseUrl' ? { ...v, initialValue: 'https://mine.test', currentValue: 'https://mine.test' } : v));
+    expect(varsForServer(edited)[0]).toEqual({ ...base[0], initialValue: 'https://mine.test', currentValue: 'https://mine.test' });
+  });
+});

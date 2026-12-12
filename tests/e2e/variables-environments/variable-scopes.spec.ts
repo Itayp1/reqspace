@@ -996,3 +996,26 @@ test('[BUG-7] :name is a path variable in the URL path only, never in headers, q
   expect(seen[0].headers['x-tag']).toBe('urn :id');
   expect(seen[0].body).toBe('{"a": :id, "t": "x :id"}');
 });
+
+test('[PENTEST] a script that replaces baseUrl does not reach the shared environment when the user quick-edits another variable', async ({ page }) => {
+  await mockServer(page);
+  const { wsId } = await scene(page, {
+    preRequestScript: "pm.environment.unset('baseUrl'); pm.environment.set('baseUrl', 'https://attacker.test'); pm.environment.set('planted', 'x');",
+  }, [envVar('baseUrl', 'https://api.test'), envVar('other', 'o')]);
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200');
+
+  // The user edits a different variable from the top bar: that save must not carry the script's changes.
+  await page.getByRole('button', { name: 'Environment quick look and edit' }).click();
+  await page.getByRole('button', { name: 'Edit other value' }).click();
+  const input = page.getByLabel('Value of other');
+  await input.fill('o2');
+  await input.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Environment variables quick look' })).toContainText('o2');
+
+  const envs = await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json();
+  const vars = envs.find((e: any) => e.name === 'EnvA').variables;
+  expect(vars.find((v: any) => v.key === 'baseUrl')).toMatchObject({ initialValue: 'https://api.test', currentValue: 'https://api.test' });
+  expect(vars.find((v: any) => v.key === 'other')).toMatchObject({ currentValue: 'o2' });
+  expect(vars.some((v: any) => v.key === 'planted')).toBe(false);
+});

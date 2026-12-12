@@ -4,6 +4,7 @@ import { pathOnly, reportClientError } from '../utils/errorReporter';
 import { getClientSession } from '../utils/clientSession';
 import { isGuestUser } from '../utils/guestMode';
 import { guestAdapter, goesToNetwork } from '../localBackend/adapter';
+import { varsForServer } from '../utils/scriptVarWrites';
 
 const api = axios.create({
   baseURL: '/api',
@@ -21,6 +22,10 @@ api.interceptors.request.use((config) => {
   if (signingOut && !String(config.url).startsWith('/auth/')) config.adapter = () => new Promise(() => {});
   // CONFLICT-SESSION: writes carry this browser profile's / app's session, stored with the version they create.
   if (/^(post|put|patch|delete)$/i.test(config.method ?? '')) config.headers.set('X-Client-Session', getClientSession());
+  // What scripts changed in an environment stays in the app: every save sends the stored values back (see scriptVarWrites).
+  if (/^put$/i.test(config.method ?? '') && /^\/(environments\/[^/]+|workspaces\/[^/]+\/global-environment)$/.test(String(config.url)) && Array.isArray(config.data?.variables)) {
+    config.data = { ...config.data, variables: varsForServer(config.data.variables) };
+  }
   // Guest mode: the app's own data lives in this browser, so /api calls are answered locally (localBackend).
   if (isGuestUser() && !goesToNetwork(config.url, config.method)) config.adapter = guestAdapter;
   return config;

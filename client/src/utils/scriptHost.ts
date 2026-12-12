@@ -4,6 +4,7 @@
  * applies what the script wrote. No stores or DOM.
  */
 import { collectionWrites, scopeValues, type ScopeLists } from './varScopes';
+import { writtenVariables } from './scriptVarWrites';
 
 /** What pm.request is built from. bodyDef/auth are the stored definitions (urlencoded, form-data, bearer...). */
 export type SandboxRequest = { url: string; method: string; headers: Record<string, string>; body?: any; id?: string; name?: string; bodyDef?: any; auth?: any };
@@ -79,16 +80,6 @@ function sendRequestPayload(request: any) {
     contentType('application/json');
   }
   return { method: request.method || 'GET', url: request.url, headers, body };
-}
-
-/** One environment or globals write on the variable list. */
-function writtenVariables(vars: any[], w: { action: string; key: string; value: any }): any[] {
-  if (w.action === 'clear') return [];
-  if (w.action === 'unset') return vars.filter((v) => v.key !== w.key);
-  // A script write on a file variable turns it into a text variable.
-  const written = (v: any) => (v.type === 'file' ? { key: v.key, initialValue: String(w.value), currentValue: w.value, isSecret: false, enabled: v.enabled } : { ...v, currentValue: w.value });
-  if (vars.some((v) => v.key === w.key)) return vars.map((v) => (v.key === w.key ? written(v) : v));
-  return [...vars, { key: w.key, initialValue: String(w.value), currentValue: String(w.value), isSecret: false, enabled: true }];
 }
 
 /** How long a script may run without finishing. The time pm.sendRequest waits for a response does not count. */
@@ -241,7 +232,14 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
       host.log('error', error);
       fail(error);
     }, SCRIPT_HARD_LIMIT_MS);
-    worker.postMessage({ type: 'run', phase, script, request: options.request, response: serializedResponse, variables });
+    // A test script sees the request as sent, but not the Cookie header: the cookie jar fills it for whatever URL a
+    // pre-request script chose, so it could hand another site's cookies to the script. (Pre-request keeps it:
+    // a header missing there would read as removed.)
+    let request = options.request;
+    if (phase === 'test' && request?.headers) {
+      request = { ...request, headers: Object.fromEntries(Object.entries(request.headers).filter(([k]) => k.toLowerCase() !== 'cookie')) };
+    }
+    worker.postMessage({ type: 'run', phase, script, request, response: serializedResponse, variables });
   });
 }
 

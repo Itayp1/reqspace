@@ -1,5 +1,9 @@
 # What's new in reqSpace
 
+## 1.13.28 (2026-12-12)
+- A script's changes to environment or global variables now stay in your app: they are no longer saved to the shared environment when you edit or rename it, unless you change that variable yourself. A variable a script removes shows as disabled until then.
+- A test script no longer sees the Cookie header of the request that was sent.
+
 ## 1.13.24 (2026-12-12)
 - Script safety: a script can no longer leave a request stuck on "Sending" (a script now always ends within 60 seconds, and each request it sends waits at most 30 seconds), a flood of console lines or tests is cut at 1000 each, and a visualizer template can no longer break out of its frame's script.
 
