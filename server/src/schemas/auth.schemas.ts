@@ -60,6 +60,8 @@ export const updateSettingsSchema = z.object({
   timeout: z.number().int().min(0).max(3600000).optional(),
   proxyEnabled: z.boolean().optional(),
   proxyUrl: z.string().max(2048).optional(),
+  proxyScope: z.enum(['all', 'domains']).optional(),
+  proxyDomains: z.string().max(2048).optional(),
   noProxy: z.string().max(2048).optional(),
   proxyAuthEnabled: z.boolean().optional(),
   proxyUsername: z.string().max(512).optional(),

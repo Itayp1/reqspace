@@ -138,8 +138,6 @@ test.describe('Import', () => {
     await expect(page.getByTestId('node-Get Pet')).toBeVisible();
     await treeNode(page, 'Get Pet').click();
     await expect(page.getByTestId('path-variable-id')).toHaveValue('7');
-    await page.getByTestId('req-tab-settings').click();
-    await expect(page.getByTestId('req-setting-followRedirects')).toHaveValue('false');
   });
 
   test('a pasted OpenAPI spec becomes a collection with a folder per tag', async ({ page }) => {

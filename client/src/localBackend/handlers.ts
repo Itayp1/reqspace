@@ -30,7 +30,7 @@ export const GUEST_ID = 'guest';
 export const LOCAL_WORKSPACE_ID = 'local';
 export const LOCAL_WORKSPACE = { _id: LOCAL_WORKSPACE_ID, id: LOCAL_WORKSPACE_ID, name: 'Local workspace', myRole: 'owner', isPersonal: true };
 
-const SETTINGS_KEYS = ['followRedirects', 'verifySsl', 'sendNoCacheHeader', 'encodeUrl', 'timeout', 'proxyEnabled', 'proxyUrl', 'noProxy', 'proxyAuthEnabled', 'proxyUsername', 'proxyPassword', 'saveHistory', 'sendCookies', 'shortcuts', 'collectionSort', 'pinnedCollections', 'favoriteRequests', 'validateResponses', 'maxOpenTabs', 'quoteTextVariables'];
+const SETTINGS_KEYS = ['followRedirects', 'verifySsl', 'sendNoCacheHeader', 'encodeUrl', 'timeout', 'proxyEnabled', 'proxyUrl', 'proxyScope', 'proxyDomains', 'noProxy', 'proxyAuthEnabled', 'proxyUsername', 'proxyPassword', 'saveHistory', 'sendCookies', 'shortcuts', 'collectionSort', 'pinnedCollections', 'favoriteRequests', 'validateResponses', 'maxOpenTabs', 'quoteTextVariables'];
 const REQUEST_FIELDS = ['name', 'method', 'url', 'params', 'headers', 'auth', 'body', 'settings', 'preRequestScript', 'testScript', 'description', 'folderId', 'order'];
 
 const ok = (data: any, status = 200): LocalReply => ({ status, data });

@@ -475,6 +475,11 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               From history
             </span>
           )}
+          {activeResponse?.viaProxy && (
+            <span data-testid="response-via-proxy" title="This request was sent through the proxy" className="px-1.5 py-0.5 rounded bg-surface border border-border text-2xs text-text-muted">
+              Proxy
+            </span>
+          )}
           {!networkError && <span data-testid="response-meta" className="text-text-muted tabular-nums">
             {sample ? '—' : <>{responseTime}&nbsp;ms</>} · {oversized && !oversized.sizeKnown ? `over ${formatSize(MAX_RESPONSE_BYTES)}` : formatSize(size || 0)}
           </span>}

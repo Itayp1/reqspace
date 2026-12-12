@@ -311,9 +311,9 @@ export function RequestEditor() {
           const rs = activeRequest.settings || {};
           const set = (patch: Record<string, unknown>) => updateActiveRequest({ settings: { ...rs, ...patch } as any });
           const clear = (key: string) => { const next: any = { ...rs }; delete next[key]; updateActiveRequest({ settings: next }); };
-          const boolRow = (key: 'followRedirects' | 'verifySsl' | 'encodeUrl' | 'validateResponse', label: string) => {
+          const boolRow = (key: 'validateResponse', label: string) => {
             const value = (rs as any)[key];
-            const global = key === 'validateResponse' ? globalSettings.validateResponses === true : (globalSettings as any)[key];
+            const global = globalSettings.validateResponses === true;
             return (
               <div className="flex items-center gap-3 text-sm">
                 <label htmlFor={`req-setting-${key}`} className="w-56 text-text">{label}</label>
@@ -325,7 +325,7 @@ export function RequestEditor() {
                   onChange={(e) => (e.target.value === 'default' ? clear(key) : set({ [key]: e.target.value === 'true' }))}
                   className="border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
                 >
-                  <option value="default">Use global setting ({global === false ? 'off' : 'on'})</option>
+                  <option value="default">Use global setting ({global ? 'on' : 'off'})</option>
                   <option value="true">On</option>
                   <option value="false">Off</option>
                 </select>
@@ -334,25 +334,8 @@ export function RequestEditor() {
           };
           return (
             <div className="flex flex-col gap-3" data-testid="req-settings-panel">
-              <p className="text-sm text-text-muted">Override the global settings for this request only.</p>
-              {boolRow('followRedirects', 'Follow redirects')}
-              {boolRow('verifySsl', 'Verify SSL certificates')}
-              {boolRow('encodeUrl', 'Encode URL automatically')}
+              <p className="text-sm text-text-muted">Redirects, SSL verification, URL encoding, timeout and proxy are set once in the global settings.</p>
               {rs.schema && boolRow('validateResponse', 'Validate responses against the WSDL')}
-              <div className="flex items-center gap-3 text-sm">
-                <label htmlFor="req-setting-timeout" className="w-56 text-text">Request timeout (ms, 0 = none)</label>
-                <input
-                  type="number"
-                  min={0}
-                  id="req-setting-timeout"
-                  data-testid="req-setting-timeout"
-                  aria-label="Request timeout in milliseconds"
-                  placeholder={`Global: ${globalSettings.timeout ?? 0}`}
-                  value={typeof rs.timeout === 'number' ? rs.timeout : ''}
-                  onChange={(e) => (e.target.value === '' ? clear('timeout') : set({ timeout: Math.max(0, Math.trunc(Number(e.target.value)) || 0) }))}
-                  className="w-40 border border-border rounded px-3 py-1.5 text-sm bg-background text-text focus-visible:border-primary"
-                />
-              </div>
             </div>
           );
         })()}

@@ -11,6 +11,9 @@ export interface GlobalSettings {
   timeout: number; // ms, 0 = no timeout
   proxyEnabled: boolean;
   proxyUrl: string;
+  /** 'all' (default): every request; 'domains': only the hosts in proxyDomains. */
+  proxyScope?: 'all' | 'domains';
+  proxyDomains?: string; // comma-separated hosts the proxy is used for when proxyScope is 'domains'
   noProxy?: string; // comma-separated hosts that bypass the proxy
   proxyAuthEnabled: boolean;
   proxyUsername?: string;
@@ -65,6 +68,7 @@ export const getLocalProxyConfig = () => {
   return {
     url: settings.proxyUrl.trim(),
     noProxy: settings.noProxy,
+    domains: settings.proxyScope === 'domains' ? settings.proxyDomains || '' : undefined,
     authEnabled: settings.proxyAuthEnabled,
     username: settings.proxyUsername,
     password: settings.proxyPassword,
@@ -91,6 +95,8 @@ export const useSettingsStore = create<SettingsStore>()(
         timeout: 0,
         proxyEnabled: false,
         proxyUrl: 'http://127.0.0.1:8080',
+        proxyScope: 'all',
+        proxyDomains: '',
         noProxy: '',
         proxyAuthEnabled: false,
         proxyUsername: '',

@@ -97,6 +97,12 @@ test.describe('Global Settings', () => {
     await expect(page.getByTestId('proxy-url-input')).toBeVisible();
     await page.getByTestId('proxy-url-input').fill('http://127.0.0.1:9123');
 
+    // All requests by default; "Only these domains" shows the domain list.
+    await expect(page.getByTestId('proxy-scope-select')).toHaveValue('all');
+    await expect(page.getByTestId('proxy-domains-input')).toBeHidden();
+    await page.getByTestId('proxy-scope-select').selectOption('domains');
+    await page.getByTestId('proxy-domains-input').fill('api.example.com');
+
     // Likewise the credentials only appear behind the auth checkbox.
     await expect(page.getByTestId('proxy-username-input')).toBeHidden();
     await page.getByTestId('proxy-auth-checkbox').check();
@@ -110,6 +116,8 @@ test.describe('Global Settings', () => {
     await page.getByTestId('settings-btn').click();
     await expect(page.getByTestId('proxy-enable-checkbox')).toBeChecked();
     await expect(page.getByTestId('proxy-url-input')).toHaveValue('http://127.0.0.1:9123');
+    await expect(page.getByTestId('proxy-scope-select')).toHaveValue('domains');
+    await expect(page.getByTestId('proxy-domains-input')).toHaveValue('api.example.com');
     await expect(page.getByTestId('proxy-auth-checkbox')).toBeChecked();
     await expect(page.getByTestId('proxy-username-input')).toHaveValue('proxyuser');
     await expect(page.getByTestId('proxy-password-input')).toHaveValue('proxypass');

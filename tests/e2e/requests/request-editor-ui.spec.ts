@@ -139,32 +139,12 @@ test('QA-15: Ctrl+Enter in the URL bar sends exactly once', async ({ page }) => 
 test.describe('per-request settings', () => {
   const uniq = (p: string) => `${p}_${Date.now()}_${Math.floor(Math.random() * 1e5)}`;
 
-  test('[P2.5] the request editor has per-request settings that override the global ones', async ({ page }) => {
+  test('the request Settings tab has no per-request redirect, SSL, encode or timeout overrides', async ({ page }) => {
     await registerUser(page, 'p25');
-    const wsId0 = (await (await page.request.get('/api/workspaces')).json()).find((w: any) => w.isPersonal)._id;
-    expect((await page.request.post(`/api/workspaces/${wsId0}/collections`, { data: { name: 'P25Col' } })).ok()).toBeTruthy();
-    await page.reload();
-    const name = uniq('p25');
-    await page.getByTestId('create-request-btn').click(); // a collection exists: name prompt, saved request (QA-11)
-    await page.getByTestId('prompt-input').fill(name);
-    await page.getByTestId('prompt-submit').click();
-    await expect(page.getByTestId('req-tab-settings')).toBeVisible({ timeout: 3000 });
+    await page.getByTestId('new-tab-btn').click();
     await page.getByTestId('req-tab-settings').click();
-    await page.getByTestId('req-setting-followRedirects').selectOption('false');
-    await page.getByTestId('req-setting-timeout').fill('1234');
-    // Saved on the request: persists across a reload of the stored request.
-    // Read the stored request only after the save has gone through; the tree row appears before it does.
-    const saveDone = page.waitForResponse((r) => /\/api\/requests\//.test(r.url()) && r.request().method() === 'PUT' && r.ok());
-    await page.getByTestId('request-save-btn').click();
-    await saveDone;
-    await expect(treeNode(page, name)).toBeVisible();
-    const wsId = (await (await page.request.get('/api/workspaces')).json()).find((w: any) => w.isPersonal)._id;
-    const cols = await (await page.request.get(`/api/workspaces/${wsId}/collections`)).json();
-    const colId = (cols[0] ?? cols.collections?.[0])._id;
-    const list = await (await page.request.get(`/api/collections/${colId}/requests`)).json();
-    const saved = (Array.isArray(list) ? list : list.requests).find((r: any) => r.name === name);
-    const full = await (await page.request.get(`/api/requests/${saved._id}`)).json();
-    expect(full.settings).toMatchObject({ followRedirects: false, timeout: 1234 });
+    await expect(page.getByTestId('req-settings-panel')).toBeVisible();
+    for (const k of ['followRedirects', 'verifySsl', 'encodeUrl', 'timeout']) await expect(page.getByTestId(`req-setting-${k}`)).toHaveCount(0);
   });
 });
 

@@ -474,6 +474,31 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                   </div>
 
                   <div>
+                    <label htmlFor="proxyScope" className="block text-xs font-medium mb-1">Use the proxy for</label>
+                    <select
+                      id="proxyScope"
+                      data-testid="proxy-scope-select"
+                      value={settings.proxyScope === 'domains' ? 'domains' : 'all'}
+                      onChange={(e) => updateSettings({ proxyScope: e.target.value as 'all' | 'domains' })}
+                      className="w-full p-2 border border-border rounded bg-background text-sm"
+                    >
+                      <option value="all">All requests</option>
+                      <option value="domains">Only these domains</option>
+                    </select>
+                    {settings.proxyScope === 'domains' && (
+                      <input
+                        data-testid="proxy-domains-input"
+                        type="text"
+                        aria-label="Domains that use the proxy"
+                        value={settings.proxyDomains || ''}
+                        onChange={(e) => updateSettings({ proxyDomains: e.target.value })}
+                        placeholder="api.example.com, *.corp.com"
+                        className="w-full p-2 mt-2 border border-border rounded bg-background text-sm"
+                      />
+                    )}
+                  </div>
+
+                  <div>
                     <label className="block text-xs font-medium mb-1">No proxy (comma-separated hosts that bypass the proxy)</label>
                     <input
                       data-testid="proxy-noproxy-input"
