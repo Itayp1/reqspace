@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reqSpace prototype: script allowed hosts</title>
+<!--
+  FEATURE PROTOTYPE: script allowed hosts (docs/plans/script-allowed-hosts-spec.md). Built 2026-12-12 from the template below.
+  Try: Send "Create order" (script calls a new public host), Send "Sync inventory" (script calls localhost: stronger
+  warning), Send "Download report" (allowed host redirects to a new one), the gear next to the workspace name > Script
+  hosts tab, the Run button on the collection (Runner + CLI), and the Console at the bottom. Role switch: owner /
+  editor / admin / viewer / guest. All fake data, no network.
+-->
+<!--
+  reqSpace PROTOTYPE TEMPLATE. Rebuilt 2026-12-11 from the running app: server + Vite client started on a fresh SQLite
+  database, screens captured headless with Playwright (request editor in raw / form-data / binary, right-click menu of the
+  body editor, Globals and environment editor, phone width 390px). Tokens copied from client/src/index.css; layout
+  measured from the rendered pages (TopBar 51px, sidebar 256px, tab bar 36px, request tabs, env table, phone below 768px).
+
+  How to use: copy to docs/plans/<feature>-prototype.html, change SEED and add the feature. Keep this file generic.
+  Plain JS, no build step, no network. Every control has a data-testid. The "Prototype" button (bottom right) holds
+  the role switch, phone width, theme and the States panel.
+-->
+<style>
+:root{
+  --color-primary:#ff6c37;--color-primary-strong:#c2410c;--color-primary-strong-hover:#9a3412;
+  --color-background:#fff;--color-surface:#f9f9f9;--color-border:#e6e6e6;--color-hover:#f0f0f0;
+  --color-text:#212121;--color-text-muted:#636363;
+  --color-get:#0a7d37;--color-post:#946200;--color-put:#0b69c7;--color-patch:#212121;--color-delete:#c8190f;
+  --color-success:#15803d;--color-success-subtle:#dcfce7;--color-warning:#b45309;--color-warning-subtle:#fef3c7;
+  --color-danger:#c8190f;--color-danger-subtle:#fee2e2;--color-danger-strong:#991b1b;--color-info:#1d4ed8;--color-info-subtle:#dbeafe;
+  --color-surface-raised:#fff;--color-overlay:rgb(0 0 0/.4);--shadow-raised:0 8px 24px rgb(0 0 0/.12),0 2px 6px rgb(0 0 0/.08);
+  --font-sans:"Inter Variable",Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --font-mono:"JetBrains Mono Variable",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+html.dark{
+  --color-background:#121417;--color-surface:#1e2227;--color-border:#2d333b;--color-hover:#262b31;--color-text:#e6edf3;--color-text-muted:#959ea8;
+  --color-get:#0cbb52;--color-post:#ffb400;--color-put:#5aaeff;--color-delete:#ff6b5e;--color-patch:#c9a0ff;
+  --color-success:#3fb950;--color-success-subtle:rgb(63 185 80/.15);--color-warning:#d29922;--color-warning-subtle:rgb(210 153 34/.15);
+  --color-danger:#f85149;--color-danger-subtle:rgb(248 81 73/.15);--color-info:#58a6ff;--color-info-subtle:rgb(88 166 255/.15);
+  --color-surface-raised:#1c2128;--color-overlay:rgb(0 0 0/.6);color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--color-background);color:var(--color-text);font:14px/1.5 var(--font-sans);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+input,select,textarea{font:inherit;color:inherit}
+.ic{width:16px;height:16px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ic.sm{width:14px;height:14px}.ic.lg{width:20px;height:20px}
+.mono{font-family:var(--font-mono)}
+.muted{color:var(--color-text-muted)}
+.hide{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* ---------- app shell ---------- */
+.app{display:grid;grid-template-columns:256px minmax(0,1fr);height:calc(100vh - 28px);overflow:hidden;background:var(--color-background)}
+.side{background:var(--color-surface);border-right:1px solid var(--color-border);display:flex;flex-direction:column;min-height:0}
+.ws{height:56px;display:flex;align-items:center;gap:10px;padding:0 8px}
+.logo{width:32px;height:32px;border-radius:8px;border:1px solid var(--color-border);background:#fff;display:grid;place-items:center}
+.ws .name{flex:1;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.iconbtn{display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:28px;padding:0 4px;border:0;background:transparent;border-radius:4px;color:var(--color-text-muted)}
+.iconbtn:hover{background:var(--color-hover);color:var(--color-text)}
+.inviterow{display:flex;align-items:center;gap:6px;padding:0 8px 8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:6px;border:1px solid var(--color-border);background:var(--color-background);font-size:14px;font-weight:500;white-space:nowrap}
+.btn:hover{background:var(--color-hover)}
+.btn.sm{height:28px;padding:0 8px;font-size:13px}
+.btn.pri{background:var(--color-primary-strong);border-color:transparent;color:#fff}.btn.pri:hover{background:var(--color-primary-strong-hover)}
+.btn.danger{background:var(--color-danger-strong);border-color:transparent;color:#fff}
+.btn.ghost{background:transparent;border-color:transparent}
+.btn.link{border:0;background:none;color:var(--color-primary-strong);padding:0;height:auto;font-weight:500}
+.btn:disabled{opacity:.5;cursor:default}
+.stabs{display:flex;border-bottom:1px solid var(--color-border)}
+.stabs button{flex:1;height:36px;border:0;background:none;font-size:13px;color:var(--color-text-muted);border-bottom:2px solid transparent}
+.stabs button.on{color:var(--color-text);border-bottom-color:var(--color-primary)}
+.filter{display:flex;align-items:center;gap:6px;padding:8px}
+.filter .in{flex:1;display:flex;align-items:center;gap:4px;height:26px;padding:0 6px;background:var(--color-hover);border-radius:4px;font-size:13px;color:var(--color-text-muted)}
+.tree{flex:1;overflow:auto;padding:4px 8px}
+.node{display:flex;align-items:center;gap:6px;height:32px;padding:0 6px;border-radius:6px;font-size:15px;cursor:pointer;white-space:nowrap}
+.node:hover{background:var(--color-hover)}
+.node.req{margin-left:18px;border-left:2px solid transparent;border-radius:0 6px 6px 0}
+.node.req.on{background:var(--color-hover);border-left-color:var(--color-primary)}
+.node .t{flex:1;overflow:hidden;text-overflow:ellipsis}
+.m{font:600 10px var(--font-mono);width:42px;flex-shrink:0}
+.m.GET{color:var(--color-get)}.m.POST{color:var(--color-post)}.m.PUT{color:var(--color-put)}.m.DELETE{color:var(--color-delete)}.m.PATCH{color:var(--color-patch)}
+.envhead{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 12px;font-weight:600;font-size:15px;border-bottom:1px solid var(--color-border)}
+.user{border-top:1px solid var(--color-border);display:flex;align-items:center;gap:10px;padding:10px 14px;font-size:12px}
+.avatar{width:28px;height:28px;border-radius:50%;background:var(--color-primary-strong);color:#fff;display:grid;place-items:center;font-weight:600;font-size:13px}
+.user b{display:block;font-size:14px}
+
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.top{min-height:51px;display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:8px 16px;background:var(--color-surface);border-bottom:1px solid var(--color-border);font-size:12px;color:var(--color-text-muted)}
+.top .tb{display:inline-flex;align-items:center;gap:4px;border:0;background:none;color:var(--color-text-muted);padding:6px;border-radius:4px}
+.top .tb:hover{background:var(--color-border);color:var(--color-text)}
+.envsel{display:flex;align-items:center;height:34px;border:1px solid var(--color-border);border-radius:6px;background:var(--color-background)}
+.envsel button{border:0;background:none;display:flex;align-items:center;gap:6px;height:100%;padding:0 10px;font-size:14px;color:var(--color-text)}
+.envsel .lbl{color:var(--color-text-muted);font-size:13px}
+.envsel .eye{border-left:1px solid var(--color-border);color:var(--color-text-muted)}
+.sep{width:1px;height:20px;background:var(--color-border)}
+.tabbar{height:36px;display:flex;align-items:flex-end;gap:2px;padding:0 8px;background:var(--color-surface);border-bottom:1px solid var(--color-border);overflow-x:auto;scrollbar-width:none}
+.tab{height:30px;display:flex;align-items:center;gap:6px;padding:0 10px;font-size:13px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0;white-space:nowrap;cursor:pointer;color:var(--color-text-muted);max-width:220px}
+.tab.on{background:var(--color-background);border-color:var(--color-border);border-top:2px solid var(--color-primary);color:var(--color-text)}
+.tab .m{width:auto;font-size:11px}
+.tab .dot{width:7px;height:7px;border-radius:50%;background:var(--color-primary-strong)}
+.tab .x{color:var(--color-text-muted);font-size:12px;border:0;background:none;padding:0 2px}
+.tabbar .right{margin-left:auto;display:flex;align-items:center;gap:8px;height:100%;font-size:12px;color:var(--color-text-muted)}
+.content{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.console{height:24px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;border-top:1px solid var(--color-border);font-size:12px;color:var(--color-text-muted);background:var(--color-surface)}
+
+/* ---------- request ---------- */
+.crumb{height:40px;display:flex;align-items:center;gap:6px;padding:0 16px;font-size:15px;border-bottom:1px solid var(--color-border)}
+.crumb .c{color:var(--color-text-muted)}
+.crumb .unsaved{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--color-text-muted)}
+.crumb .unsaved i{width:9px;height:9px;border-radius:50%;background:var(--color-primary-strong)}
+.crumb .fav{margin-left:auto;font-size:13px;color:var(--color-text-muted);display:flex;align-items:center;gap:4px}
+.urlrow{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--color-border)}
+.url{flex:1;display:flex;height:38px;border:1px solid var(--color-border);border-radius:6px;background:var(--color-surface);min-width:0}
+.url select{width:110px;border:0;border-right:1px solid var(--color-border);background:transparent;padding:0 12px;font-weight:600;font-size:14px}
+.url .u{flex:1;display:flex;align-items:center;padding:0 16px;font:15px var(--font-mono);white-space:nowrap;overflow:hidden}
+.v{color:var(--color-primary-strong);text-decoration:underline dotted;text-underline-offset:3px}
+.split{display:flex}.split .btn:first-child{border-radius:6px 0 0 6px}.split .btn:last-child{border-radius:0 6px 6px 0;border-left:0;padding:0 6px}
+.send{height:32px;min-width:106px}
+.rtabs{display:flex;gap:0;padding:0 12px;border-bottom:1px solid var(--color-border);overflow-x:auto;scrollbar-width:none}
+.rtabs button{height:36px;border:0;background:none;padding:0 12px;font-size:15px;color:var(--color-text-muted);border-bottom:2px solid transparent;white-space:nowrap}
+.rtabs button.on{color:var(--color-text);font-weight:600;border-bottom-color:var(--color-primary-strong)}
+.rbody{flex:1;min-height:0;overflow:auto;padding:12px 16px;display:flex;flex-direction:column;gap:12px}
+.modes{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:15px}
+.modes label{display:flex;gap:6px;align-items:center;cursor:pointer}
+input[type=radio]{appearance:none;width:16px;height:16px;border:1.5px solid var(--color-text-muted);border-radius:50%;display:inline-grid;place-content:center;margin:0}
+input[type=radio]:checked{border-color:var(--color-primary)}input[type=radio]:checked::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--color-primary)}
+input[type=checkbox]{accent-color:var(--color-primary);width:15px;height:15px;margin:0}
+.sel{height:30px;border:1px solid var(--color-border);border-radius:4px;background:var(--color-background);padding:0 8px;font-size:14px}
+.editor{flex:1;min-height:220px;display:flex;border:1px solid var(--color-border);border-radius:6px;overflow:hidden;background:var(--color-background)}
+.gutter{padding:8px 0;width:48px;text-align:right;font:12px/18px var(--font-mono);color:var(--color-text-muted);user-select:none;flex-shrink:0;overflow:hidden}
+.gutter div{padding-right:12px}
+.code{flex:1;border:0;outline:0;resize:none;padding:8px 12px;font:13px/18px var(--font-mono);background:transparent;white-space:pre;overflow:auto;min-width:0}
+.card{border:1px solid var(--color-border);border-radius:6px;padding:16px}
+/* key/value table (form-data, params, headers) */
+.kv{border:1px solid var(--color-border);border-radius:6px;font-size:14px}
+.kv .h,.kv .r{display:grid;grid-template-columns:40px minmax(140px,170px) minmax(0,1fr) minmax(120px,170px) 40px}
+.kv .h{background:var(--color-surface);color:var(--color-text-muted);font-size:12px;font-weight:500;border-bottom:1px solid var(--color-border)}
+.kv .h>div,.kv .r>div{padding:8px;border-right:1px solid var(--color-border);min-width:0}
+.kv .h>div:last-child,.kv .r>div:last-child{border-right:0}
+.kv .r{border-bottom:1px solid var(--color-border)}.kv .r:last-child{border-bottom:0}
+.kv input.cell{width:100%;border:0;background:transparent;outline:0;padding:0}
+.kv .cb{display:flex;justify-content:center;padding-top:12px!important}
+.type{height:22px;font-size:11px;border:1px solid var(--color-border);border-radius:4px;background:var(--color-surface);color:var(--color-text-muted)}
+.kfoot{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--color-text-muted)}
+.dropzone{border:2px dashed var(--color-border);border-radius:8px;padding:40px 16px;text-align:center;color:var(--color-text-muted);display:flex;flex-direction:column;align-items:center;gap:10px}
+.dropzone.over{border-color:var(--color-primary);background:#fff7f3;color:var(--color-primary-strong)}
+.fileline{display:flex;align-items:center;gap:8px;min-width:0}
+.fname{display:flex;min-width:0;font-weight:500}.fname .stem{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}.fname .ext{flex-shrink:0;white-space:pre}
+.size{color:var(--color-text-muted);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.st{display:flex;align-items:flex-start;gap:6px;font-size:12px;margin-top:4px;line-height:1.4}
+.st.ok{color:var(--color-success)}.st.warn{color:var(--color-warning)}.st.err{color:var(--color-danger)}.st.info{color:var(--color-info)}
+.st.box{border-radius:4px;padding:4px 8px}.st.warn.box{background:var(--color-warning-subtle)}.st.err.box{background:var(--color-danger-subtle)}.st.info.box{background:var(--color-info-subtle)}
+/* response */
+.resp{border-top:1px solid var(--color-border);display:flex;flex-direction:column;min-height:40px;max-height:45%}
+.resp .bar{height:40px;display:flex;align-items:center;gap:10px;padding:0 14px;flex-shrink:0}
+.resp .bar b{font-size:15px}
+.resp .bar .hint{font-size:13px;color:var(--color-text-muted)}
+.resp .ok{color:var(--color-success);font-weight:600;font-size:13px}
+.resp pre{margin:0;padding:8px 14px 14px;font:12px/18px var(--font-mono);overflow:auto;white-space:pre-wrap;word-break:break-all}
+
+/* ---------- environment editor ---------- */
+.envpage{flex:1;overflow:auto;padding:16px}
+.envtitle{display:flex;align-items:center;gap:8px;margin-bottom:16px;min-height:34px}
+.envtitle h2{margin:0;font-size:18px;flex:1}
+.vt{border:1px solid var(--color-border);border-radius:6px;font-size:14px}
+.vt .h,.vt .r{display:grid;grid-template-columns:32px minmax(160px,1fr) 96px minmax(0,1fr) minmax(0,1.2fr) 36px}
+.vt .h{background:var(--color-surface);font-size:12px;font-weight:600;border-bottom:1px solid var(--color-border)}
+.vt .h>div,.vt .r>div{padding:8px;border-right:1px solid var(--color-border);min-width:0;display:flex;align-items:center}
+.vt .h>div:last-child,.vt .r>div:last-child{border-right:0}
+.vt .r{border-bottom:1px solid var(--color-border)}
+.vt .r input.cell{width:100%;border:0;background:transparent;outline:0;font:14px var(--font-mono)}
+.vt .plain{font-size:12px;color:var(--color-text-muted);gap:4px;justify-content:center}
+.vt .add{display:flex;align-items:center;gap:6px;padding:8px 8px 8px 42px;color:var(--color-text-muted);font-size:14px;border:0;background:none}
+
+/* ---------- layers: menus, dialogs, toasts ---------- */
+.menu{position:fixed;z-index:50;min-width:200px;background:var(--color-surface-raised);border:1px solid var(--color-border);border-radius:6px;box-shadow:var(--shadow-raised);padding:4px 0;font-size:13px}
+.menu button,.menu .mi{display:flex;width:100%;align-items:center;gap:8px;border:0;background:none;padding:6px 12px;text-align:left;min-height:30px}
+.menu button:hover:not(:disabled){background:var(--color-hover)}
+.menu button:disabled{opacity:.55;cursor:default}
+.menu hr{border:0;border-top:1px solid var(--color-border);margin:4px 0}
+.menu .head{padding:6px 12px 2px;font-size:11px;font-weight:600;color:var(--color-text-muted);text-transform:uppercase;letter-spacing:.03em}
+.menu .note{padding:4px 12px 6px;font-size:12px;color:var(--color-text-muted);max-width:320px}
+.overlay{position:fixed;inset:0;z-index:60;background:var(--color-overlay);display:flex;align-items:center;justify-content:center;padding:16px}
+.dialog{background:var(--color-surface-raised);border-radius:12px;box-shadow:var(--shadow-raised);width:480px;max-width:100%;max-height:calc(100vh - 32px);overflow:auto}
+.dialog .dh{display:flex;align-items:center;gap:8px;padding:16px 20px 8px;font-size:16px;font-weight:600}
+.dialog .dh .iconbtn{margin-left:auto}
+.dialog .db{padding:4px 20px 12px;display:flex;flex-direction:column;gap:12px;font-size:14px}
+.dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px 16px;flex-wrap:wrap}
+.field{display:flex;flex-direction:column;gap:4px}
+.field>span{font-size:13px;font-weight:500}
+.field .help{font-size:12px;color:var(--color-text-muted)}
+.input{height:34px;border:1px solid var(--color-border);border-radius:6px;padding:0 10px;background:var(--color-background);width:100%}
+.input:focus,.sel:focus{outline:2px solid var(--color-primary);outline-offset:-1px}
+.toasts{position:fixed;z-index:70;right:16px;bottom:64px;display:flex;flex-direction:column;gap:8px;width:360px;max-width:calc(100vw - 32px)}
+.toast{background:var(--color-surface-raised);border:1px solid var(--color-border);border-left:4px solid var(--color-info);border-radius:8px;box-shadow:var(--shadow-raised);padding:10px 12px;font-size:13px}
+.toast.ok{border-left-color:var(--color-success)}.toast.err{border-left-color:var(--color-danger)}.toast.warn{border-left-color:var(--color-warning)}
+.toast b{display:block;font-size:14px}
+
+/* ---------- phone (< 768px, like the app's md breakpoint) ---------- */
+.app.phone{grid-template-columns:minmax(0,1fr)}
+.app.phone .side{position:fixed;z-index:40;left:0;top:0;bottom:0;width:300px;transform:translateX(-100%);transition:transform .18s}
+.app.phone.drawer .side{transform:none;box-shadow:var(--shadow-raised)}
+.app.phone .top{gap:4px;padding:8px}
+.app.phone .desk{display:none}
+.app .top .phoneonly{display:none}
+.app.phone .top .phoneonly{display:inline-flex}
+.app.phone .envsel .lbl{display:none}
+.app.phone .envsel{margin-right:auto}
+.app.phone .tabbar .right .desk{display:none}
+.app.phone .pr-switch{display:flex}
+.pr-switch{display:none;border-bottom:1px solid var(--color-border)}
+.pr-switch button{flex:1;height:40px;border:0;background:none;font-weight:500;border-bottom:2px solid transparent;color:var(--color-text-muted)}
+.pr-switch button.on{color:var(--color-text);border-bottom-color:var(--color-primary)}
+.app.phone .urlrow{flex-wrap:wrap}
+.app.phone .url{flex:1 1 100%}
+.app.phone .urlrow .desk{display:none}
+.app.phone .urlrow .tools{margin-left:auto}
+.app.phone .crumb .fav span{display:none}
+.app.phone .kv .h{display:none}
+.app.phone .kv .r{grid-template-columns:36px minmax(0,1fr) 36px}
+.app.phone .kv .r>.vcell{grid-column:2/3}
+.app.phone .kv .r>.dcell{display:none}
+.app.phone .kv .r>div{border-right:0}
+.app.phone .vt .h{display:none}
+.app.phone .vt .r{grid-template-columns:32px minmax(0,1fr) auto 36px;grid-auto-rows:auto}
+.app.phone .vt .r>div{border-right:0}
+.app.phone .vt .r>div:last-child{grid-column:4;grid-row:1}
+.app.phone .vt .r>.c-init,.app.phone .vt .r>.c-cur{grid-column:2/5}
+.app.phone .vt .r>.c-init::before{content:"Initial";color:var(--color-text-muted);font:13px var(--font-sans);width:56px;flex-shrink:0}
+.app.phone .vt .r>.c-cur::before{content:"Current";color:var(--color-text-muted);font:13px var(--font-sans);width:56px;flex-shrink:0}
+.app.phone .resp{max-height:none;flex:1}
+.app.phone .content.show-resp .reqpart{display:none}
+.app.phone .content:not(.show-resp) .resp{display:none}
+.app.phone .envtitle{flex-wrap:wrap}
+.app.phone .envtitle h2{flex:1 1 100%}
+body.force-phone{background:#d5d8dc}
+body.force-phone .app{width:390px;margin:0 auto;border-left:1px solid var(--color-border);border-right:1px solid var(--color-border);position:relative;transform:translateZ(0)}
+body.force-phone .app .side{position:absolute}
+
+/* ---------- prototype tools (not part of the app) ---------- */
+/* docked under the app, never over it */
+.proto-btn{position:fixed;z-index:90;left:0;right:0;bottom:0;height:28px;background:#1f2937;color:#e5e7eb;border:0;border-radius:0;padding:0 12px;font-size:12px;font-weight:600;text-align:left}
+.proto{position:fixed;z-index:91;left:0;bottom:28px;width:330px;max-width:100vw;max-height:calc(100vh - 40px);overflow:auto;background:#111827;color:#e5e7eb;border-radius:10px;padding:12px;font-size:12px;box-shadow:0 8px 30px rgb(0 0 0/.4)}
+.proto h4{margin:10px 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#9ca3af}
+.proto h4:first-child{margin-top:0}
+.proto .seg{display:flex;gap:4px;flex-wrap:wrap}
+.proto button{background:#374151;color:#f9fafb;border:0;border-radius:5px;padding:5px 8px;font-size:12px;text-align:left}
+.proto button.on{background:#c2410c}
+.proto .states{display:flex;flex-direction:column;gap:3px}
+.proto .states button{background:transparent;padding:4px 6px}.proto .states button:hover{background:#374151}
+
+/* ---------- feature: script allowed hosts ---------- */
+.app.phone .content.show-resp .reqpart{display:none!important}
+.badge{display:inline-flex;align-items:center;gap:4px;border-radius:6px;padding:0 6px;height:20px;font-size:11px;font-weight:500;white-space:nowrap;background:var(--color-hover);color:var(--color-text-muted)}
+.badge.info{background:var(--color-info-subtle);color:var(--color-info)}.badge.warn{background:var(--color-warning-subtle);color:var(--color-warning)}
+.badge.danger{background:var(--color-danger-subtle);color:var(--color-danger)}.badge.ok{background:var(--color-success-subtle);color:var(--color-success)}
+.hostbox{display:flex;flex-direction:column;gap:2px;border:1px solid var(--color-border);border-radius:8px;padding:10px 12px;background:var(--color-surface)}
+.hostbox .h{font:600 16px var(--font-mono);word-break:break-all}
+.hostbox .s{font-size:12px;color:var(--color-text-muted);word-break:break-all}
+.warnbox{display:flex;gap:8px;align-items:flex-start;border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.45}
+.warnbox.danger{background:var(--color-danger-subtle);color:var(--color-danger-strong)}
+html.dark .warnbox.danger{color:var(--color-danger)}
+.warnbox.info{background:var(--color-info-subtle);color:var(--color-info)}
+.warnbox.warn{background:var(--color-warning-subtle);color:var(--color-warning)}
+.facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;font-size:13px;margin:0}
+.facts dt{color:var(--color-text-muted)}.facts dd{margin:0;min-width:0;word-break:break-word}
+.chip{display:inline-block;font:12px var(--font-mono);background:var(--color-hover);border-radius:4px;padding:0 5px;margin:0 4px 2px 0}
+.waitline{font-size:12px;color:var(--color-text-muted);display:flex;align-items:center;gap:6px}
+.waitline .bar{flex:1;height:4px;border-radius:2px;background:var(--color-border);overflow:hidden}
+.waitline .bar i{display:block;height:100%;background:var(--color-warning)}
+.dialog .df .grow{margin-right:auto}
+.dialog.prompt{width:520px}
+.btn:focus-visible,.iconbtn:focus-visible,.tabsel button:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px}
+/* phone: bottom sheet */
+.overlay.sheet{align-items:flex-end;padding:0}
+.overlay.sheet .dialog{width:100%;border-radius:14px 14px 0 0;max-height:88vh;padding-bottom:env(safe-area-inset-bottom)}
+.overlay.sheet .dialog::before{content:"";display:block;width:36px;height:4px;border-radius:2px;background:var(--color-border);margin:8px auto 0}
+.overlay.sheet .df{flex-direction:column-reverse;align-items:stretch}
+.overlay.sheet .df .btn{height:44px;width:100%}
+.overlay.sheet .df .grow{margin:0}
+body.force-phone .overlay{width:390px;left:50%;transform:translateX(-50%)}
+/* workspace settings */
+.tabsel{display:flex;gap:0;border-bottom:1px solid var(--color-border);overflow-x:auto;scrollbar-width:none;margin:0 -20px;padding:0 20px}
+.tabsel button{height:36px;border:0;background:none;padding:0 10px;font-size:14px;color:var(--color-text-muted);border-bottom:2px solid transparent;white-space:nowrap}
+.tabsel button[aria-selected=true]{color:var(--color-text);font-weight:600;border-bottom-color:var(--color-primary-strong)}
+.dialog.wide{width:760px}
+.hosts{border:1px solid var(--color-border);border-radius:6px;font-size:13px}
+.hosts .h,.hosts .r{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 110px 170px 40px;align-items:center}
+.hosts .h{background:var(--color-surface);font-size:12px;font-weight:600;color:var(--color-text-muted);border-bottom:1px solid var(--color-border)}
+.hosts .h>div,.hosts .r>div{padding:8px;min-width:0}
+.hosts .r{border-bottom:1px solid var(--color-border)}.hosts .r:last-child{border-bottom:0}
+.hosts .r.new{animation:flash 2s}
+@keyframes flash{from{background:var(--color-success-subtle)}to{background:transparent}}
+.hosts .host{font:13px var(--font-mono);word-break:break-all}
+.hosts .empty{padding:20px;text-align:center;color:var(--color-text-muted)}
+.addrow{display:flex;gap:8px;align-items:flex-start}
+.addrow .field{flex:1}
+.ferr{font-size:12px;color:var(--color-danger)}
+.dialog.wide.ro .hosts .h,.dialog.wide.ro .hosts .r{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 110px 170px}
+.dialog.wide.ph .hosts .h{display:none}
+.dialog.wide.ph .hosts .r{grid-template-columns:minmax(0,1fr) 40px;row-gap:2px;padding:6px 0}
+.dialog.wide.ph .hosts .r>div{padding:2px 10px}
+.dialog.wide.ph .hosts .r>.c-host{grid-column:1;grid-row:1}
+.dialog.wide.ph .hosts .r>.c-rm{grid-column:2;grid-row:1/4}
+.dialog.wide.ph .hosts .r>.c-who,.dialog.wide.ph .hosts .r>.c-when,.dialog.wide.ph .hosts .r>.c-src{grid-column:1}
+.dialog.wide.ph .hosts .r>.c-who,.dialog.wide.ph .hosts .r>.c-when{font-size:12px;color:var(--color-text-muted)}
+.dialog.wide.ph .addrow{flex-direction:column;align-items:stretch}
+/* console drawer */
+.cdrawer{height:190px;flex-shrink:0;border-top:1px solid var(--color-border);display:flex;flex-direction:column;font:12px var(--font-mono);background:var(--color-background)}
+.cdrawer .ch{display:flex;align-items:center;justify-content:space-between;padding:4px 12px;background:var(--color-surface);border-bottom:1px solid var(--color-border);font:600 12px var(--font-sans)}
+.cdrawer .cl{flex:1;overflow:auto;padding:4px}
+.cdrawer .ln{display:flex;gap:8px;padding:3px 8px;border-radius:4px;align-items:baseline}
+.cdrawer .ln:hover{background:var(--color-surface)}
+.cdrawer .ln .ts{color:var(--color-text-muted);flex-shrink:0}
+.cdrawer .ln.error .msg{color:var(--color-danger)}.cdrawer .ln.warn .msg{color:var(--color-warning)}
+.cdrawer .ln .msg{flex:1;min-width:0;word-break:break-word}
+.console button{border:0;background:none;color:inherit;font:inherit;padding:0 4px;border-radius:4px}
+.console button:hover{background:var(--color-border);color:var(--color-text)}
+.console .cnt{display:inline-grid;place-items:center;min-width:16px;height:16px;border-radius:8px;background:var(--color-danger);color:#fff;font-size:10px;padding:0 4px;margin-left:4px}
+/* response states */
+.resp .err{color:var(--color-danger);font-weight:600;font-size:13px}
+.scripterr{margin:4px 14px 14px;border:1px solid var(--color-danger);background:var(--color-danger-subtle);border-radius:6px;padding:10px 12px;font-size:13px;color:var(--color-text)}
+.scripterr b{color:var(--color-danger)}
+.scripterr .msg{font-family:var(--font-mono);font-size:12px;margin-top:4px;word-break:break-word}
+.running{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--color-text-muted);padding:4px 14px 14px}
+.spin{width:14px;height:14px;border:2px solid var(--color-border);border-top-color:var(--color-primary);border-radius:50%;animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+/* runner + cli */
+.runner{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:14px}
+.runner h2{margin:0;font-size:18px}
+.rres{border:1px solid var(--color-border);border-radius:6px}
+.rres .it{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-bottom:1px solid var(--color-border);font-size:14px}
+.rres .it:last-child{border-bottom:0}
+.rres .it .st2{font-weight:600;font-size:12px;width:56px;flex-shrink:0}
+.rres .it .st2.ok{color:var(--color-success)}.rres .it .st2.bad{color:var(--color-danger)}
+.rres .it .d{font:12px var(--font-mono);color:var(--color-danger);margin-top:2px;word-break:break-word}
+.term{background:#0d1117;color:#e6edf3;border-radius:8px;padding:12px 14px;font:12px/1.6 var(--font-mono);overflow:auto;white-space:pre-wrap;word-break:break-word;margin:0}
+.term .r{color:#ff7b72}.term .g{color:#3fb950}.term .m{color:#8b949e;font:inherit;width:auto}
+.colrun{margin-left:auto;display:inline-flex;align-items:center;gap:2px;font-size:12px;color:var(--color-text-muted);border:0;background:none;border-radius:4px;padding:2px 6px}
+.colrun:hover{background:var(--color-border);color:var(--color-text)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-chevr" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-dchev" viewBox="0 0 24 24"><path d="m11 17-5-5 5-5M18 17l-5-5 5-5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></symbol>
+  <symbol id="i-hdots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></symbol>
+  <symbol id="i-braces" viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7M7 3v4a1 1 0 0 0 1 1h7"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3l14 9-14 9V3z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M8 16H3v5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></symbol>
+  <symbol id="i-cookie" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><path d="M8.5 8.5v.01M16 15.5v.01M12 12v.01M11 17v.01M7 14v.01"/></symbol>
+  <symbol id="i-paste" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></symbol>
+</svg>
+
+<div id="app" class="app" data-testid="app"></div>
+<div id="layer"></div>
+<div class="toasts" id="toasts" data-testid="toasts"></div>
+<button class="proto-btn" data-testid="proto-toggle" data-act="protoToggle">Prototype tools (not part of the app) ▴</button>
+<div class="proto hide" id="proto" data-testid="proto-panel"></div>
+
+<script>
+'use strict';
+/* ============================== helpers ============================== */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ic = (id, cls = '') => `<svg class="ic ${cls}"><use href="#i-${id}"/></svg>`;
+const MB = 1024 * 1024, KB = 1024;
+const fmtSize = (n) => n >= 1024 * MB ? `${(n / 1024 / MB).toFixed(1)} GB` : n >= MB ? `${(n / MB).toFixed(1)} MB` : n >= KB ? `${Math.round(n / KB)} KB` : `${n} B`;
+const uid = () => Math.random().toString(36).slice(2, 9);
+/** Name stem truncates, extension stays visible. */
+const fileName = (name) => { const d = name.lastIndexOf('.'); const cut = d > 0 && name.length - d <= 10 ? d : name.length;
+  return `<span class="fname" title="${esc(name)}" data-testid="file-name"><span class="stem" dir="auto">${esc(name.slice(0, cut))}</span><span class="ext">${esc(name.slice(cut))}</span></span>`; };
+const hlVars = (s) => esc(s).replace(/\{\{([^}]+)\}\}/g, '<span class="v">{{$1}}</span>');
+
+/* ============================== seed (replace per feature) ============================== */
+/* Each script call: { url (final, after {{vars}}), via (what the script used), redirectFrom?, reads: [variable names] } */
+let SEED = () => ({
+  workspace: 'Acme team', user: 'Dana Levi', role: 'editor',
+  collections: [
+    { id: 'c1', name: 'Orders API', open: true, items: [
+      { id: 'r1', name: 'Create order', method: 'POST', url: '{{baseUrl}}/orders', bodyMode: 'raw', lang: 'JSON',
+        raw: '{\n  "customer": "{{customerId}}",\n  "items": [ { "sku": "A-100", "qty": 2 } ]\n}', form: [], binary: null,
+        script: { tab: 'Pre-request Script', code: "// Get a token from the partner before the order is sent\nconst res = await pm.sendRequest({\n  url: pm.environment.get('authUrl') + '/token',\n  method: 'POST',\n  body: { client_id: pm.environment.get('clientId'), secret: pm.environment.get('clientSecret') }\n});\npm.environment.set('token', res.json().access_token);",
+          calls: [{ url: 'https://auth.partner-pay.com/token', via: 'pm.sendRequest', reads: ['authUrl', 'clientId', 'clientSecret'], count: 1 }] } },
+      { id: 'r2', name: 'Sync inventory', method: 'GET', url: '{{baseUrl}}/inventory', bodyMode: 'none', raw: '', lang: 'JSON', form: [], binary: null,
+        script: { tab: 'Pre-request Script', code: "// Read stock from the warehouse service\nconst stock = await fetch('http://localhost:9000/stock').then((r) => r.json());\nconst again = await fetch('http://localhost:9000/stock?page=2');\npm.variables.set('stock', JSON.stringify(stock));",
+          calls: [{ url: 'http://localhost:9000/stock', via: 'fetch', reads: ['apiKey'], count: 2 }] } },
+      { id: 'r4', name: 'Download report', method: 'GET', url: '{{baseUrl}}/reports/2026-11', bodyMode: 'none', raw: '', lang: 'JSON', form: [], binary: null,
+        script: { tab: 'Tests', code: "// Fetch the PDF link and check it opens\nconst r = await axios.get('https://api.acme.test/reports/2026-11/file');\npm.test('report file is there', () => pm.expect(r.status).to.eql(200));",
+          calls: [{ url: 'https://files.cdn-store.net/r/9f2c.pdf', via: 'axios', redirectFrom: 'https://api.acme.test/reports/2026-11/file', reads: [], count: 1 }] } },
+      { id: 'r3', name: 'Get order', method: 'GET', url: '{{baseUrl}}/orders/7', bodyMode: 'none', raw: '', lang: 'JSON', form: [], binary: null },
+    ] },
+  ],
+  globals: { name: 'Globals (Common)', vars: [ { id: 'g1', on: true, key: 'customerId', init: 'C-2041', cur: '' } ] },
+  envs: [
+    { id: 'e1', name: 'dev', vars: [ { id: 'v1', on: true, key: 'baseUrl', init: 'https://dev.api.test', cur: '' }, { id: 'v3', on: true, key: 'authUrl', init: 'https://auth.partner-pay.com', cur: '' } ] },
+    { id: 'e2', name: 'prod', vars: [ { id: 'v2', on: true, key: 'baseUrl', init: 'https://api.test', cur: '' } ] },
+  ],
+  activeEnv: 'e1',
+  tabs: [{ kind: 'req', id: 'r1' }], active: 0,
+  sideTab: 'collections', reqTab: 'Pre-request Script', drawer: false, showResp: false, resp: {}, dirty: {},
+  hosts: [
+    { id: 'h1', host: 'api.test', by: 'reqSpace', at: '2026-12-12', source: 'migrated' },
+    { id: 'h2', host: 'dev.api.test', by: 'reqSpace', at: '2026-12-12', source: 'migrated' },
+    { id: 'h3', host: 'api.acme.test', by: 'reqSpace', at: '2026-12-12', source: 'migrated' },
+    { id: 'h4', host: 'hooks.slack.com', by: 'Noa Cohen', at: '2026-12-12', source: 'approved' },
+    { id: 'h5', host: 'status.vendor.io:8443', by: 'Avi Mizrahi', at: '2026-12-12', source: 'manual' },
+  ],
+  logs: [], consoleOpen: false, prompt: null, wsTab: 'general', settingsOpen: false, addErr: '', addVal: '', lastAdded: null,
+});
+let S = SEED();
+
+/* ============================== lookups ============================== */
+const allReqs = () => S.collections.flatMap((c) => c.items.map((r) => Object.assign(r, { _col: c })));
+const reqById = (id) => allReqs().find((r) => r.id === id);
+const envById = (id) => id === 'global' ? S.globals : S.envs.find((e) => e.id === id);
+const activeTab = () => S.tabs[S.active];
+const curReq = () => activeTab()?.kind === 'req' ? reqById(activeTab().id) : null;
+const canEdit = () => S.role !== 'viewer';
+const isPhone = () => document.body.classList.contains('force-phone') || innerWidth < 768;
+
+/* ============================== render ============================== */
+function render() {
+  const app = $('#app');
+  app.classList.toggle('phone', isPhone());
+  app.classList.toggle('drawer', !!S.drawer);
+  app.innerHTML = renderSide() + `<div class="main">${renderTop()}${renderTabbar()}<div class="content ${S.showResp ? 'show-resp' : ''}" data-testid="content">${renderContent()}</div>${renderConsole()}</div>`;
+  afterRender();
+}
+let afterRenderHooks = [];
+function afterRender() { afterRenderHooks.forEach((f) => f()); }
+
+function renderSide() {
+  const t = S.sideTab;
+  let body = '';
+  if (t === 'collections') {
+    body = `<div class="filter"><div class="in">${ic('search', 'sm')} Filter requests…</div><span class="muted" style="font-size:13px">Manual</span>${ic('chev', 'sm')}<button class="iconbtn" data-testid="side-add" title="New">${ic('plus')}</button></div>
+    <div class="tree" data-testid="tree">${S.collections.map((c) => `
+      <div class="node" data-act="toggleCol" data-id="${c.id}" data-testid="col-${c.id}">${ic(c.open ? 'chev' : 'chevr', 'sm')}${ic('folder', 'sm')}<span class="t" style="font-weight:500">${esc(c.name)}</span><button class="colrun" data-act="runCol" data-id="${c.id}" data-testid="col-run-${c.id}" title="Run collection">${ic('play', 'sm')} Run</button>${ic('dots', 'sm')}</div>
+      ${c.open ? c.items.map((r) => `<div class="node req ${curReq()?.id === r.id ? 'on' : ''}" data-act="openReq" data-id="${r.id}" data-testid="tree-req-${r.id}"><span class="m ${r.method}">${r.method}</span><span class="t" dir="auto">${esc(r.name)}</span></div>`).join('') : ''}`).join('')}</div>`;
+  } else if (t === 'envs') {
+    const a = activeTab();
+    const row = (id, icon, name, testid) => `<div class="node ${a?.kind === 'env' && a.id === id ? 'req on' : ''}" style="margin:2px 0" data-act="openEnv" data-id="${id}" data-testid="${testid}">${ic(icon, 'sm')}<span class="t" dir="auto">${esc(name)}</span>${id !== 'global' ? ic('dots', 'sm') : ''}</div>`;
+    body = `<div class="envhead">Environments <button class="iconbtn" data-testid="env-add" title="New environment">${ic('plus')}</button></div>
+    <div class="tree">${row('global', 'globe', S.globals.name, 'side-globals')}<div class="node" style="margin:2px 0">${ic('braces', 'sm')}<span class="t">Profile Variables</span></div>${S.envs.map((e) => row(e.id, 'layers', e.name, 'side-env-' + e.name)).join('')}</div>`;
+  } else body = `<div class="tree muted" style="padding:16px;font-size:13px">No history yet.</div>`;
+  return `<aside class="side" data-testid="sidebar">
+    <div class="ws"><div class="logo">${ic('layers')}</div><div class="name">${esc(S.workspace)}</div>${ic('chev', 'sm')}${S.role === 'guest' ? '' : `<button class="iconbtn" data-act="wsSettings" data-testid="workspace-settings-btn" title="Workspace settings" aria-label="Workspace settings">${ic('gear')}</button>`}<button class="iconbtn" data-act="drawer" title="Collapse">${ic('dchev')}</button></div>
+    <div class="inviterow"><button class="btn sm">${ic('user', 'sm')} Invite</button></div>
+    <div class="stabs">${[['collections', 'Collections'], ['envs', 'Envs'], ['history', 'History']].map(([k, l]) => `<button class="${t === k ? 'on' : ''}" data-act="sideTab" data-id="${k}" data-testid="side-tab-${k}">${l}</button>`).join('')}</div>
+    ${body}
+    <div class="user"><div class="avatar">${esc(S.user[0])}</div><div style="flex:1"><b>${esc(S.user)}</b><span class="muted">${{ viewer: 'Workspace viewer', editor: 'Workspace editor', owner: 'Workspace owner', admin: 'Admin', guest: 'Guest (not signed in)' }[S.role]}</span></div></div>
+  </aside>`;
+}
+
+function renderTop() {
+  const env = S.envs.find((e) => e.id === S.activeEnv);
+  return `<header class="top" data-testid="topbar">
+    <button class="tb phoneonly" data-act="drawer" data-testid="hamburger" title="Menu" style="margin-right:auto">${ic('menu', 'lg')}</button>
+    <button class="tb desk" title="Theme" data-act="theme">${ic('moon')}</button>
+    <button class="tb desk">${ic('cookie')} Cookies</button>
+    <button class="tb desk">${ic('down')} Get app</button>
+    <span class="sep desk"></span>
+    <div class="envsel"><button data-act="envMenu" data-testid="env-select"><span class="lbl">Env:</span> ${env ? esc(env.name) : 'No environment'} ${ic('chev', 'sm')}</button><button class="eye" title="Quick look">${ic('eye')}</button></div>
+    <span class="sep desk"></span>
+    <button class="tb" title="Search">${ic('search', 'lg')}</button>
+    <button class="tb" title="Settings" data-act="settings" data-testid="settings-btn">${ic('gear', 'lg')}</button>
+  </header>`;
+}
+
+function renderTabbar() {
+  return `<div class="tabbar" data-testid="tabbar">${S.tabs.map((t, i) => {
+    const on = i === S.active ? 'on' : '';
+    if (t.kind === 'req') { const r = reqById(t.id); return `<div class="tab ${on}" data-act="tab" data-i="${i}" data-testid="tab-${t.id}"><span class="m ${r.method}">${r.method}</span><span dir="auto" style="overflow:hidden;text-overflow:ellipsis">${esc(r.name)}</span>${S.dirty[t.id] ? '<span class="dot"></span>' : ''}<button class="x" data-act="closeTab" data-i="${i}" title="Close">✕</button></div>`; }
+    if (t.kind === 'runner') return `<div class="tab ${on}" data-act="tab" data-i="${i}" data-testid="tab-runner">${ic('play', 'sm')}<span>Runner: Orders API</span><button class="x" data-act="closeTab" data-i="${i}" title="Close">✕</button></div>`;
+    const e = envById(t.id); return `<div class="tab ${on}" data-act="tab" data-i="${i}" data-testid="tab-env-${t.id}">${ic(t.id === 'global' ? 'globe' : 'layers', 'sm')}<span dir="auto">${esc(e.name)}</span>${S.dirty['env:' + t.id] ? '<span class="dot"></span>' : ''}<button class="x" data-act="closeTab" data-i="${i}" title="Close">✕</button></div>`;
+  }).join('')}<div class="right"><span>${S.tabs.length}</span><button class="iconbtn" title="New tab">${ic('plus', 'sm')}</button><span class="desk">Connection</span></div></div>`;
+}
+
+function renderContent() {
+  const t = activeTab();
+  if (!t) return `<div style="padding:40px;text-align:center" class="muted">No open tabs.</div>`;
+  if (t.kind === 'runner') return renderRunner();
+  return t.kind === 'req' ? renderRequest(reqById(t.id)) : renderEnv(t.id);
+}
+
+function renderRequest(r) {
+  const tabs = ['Params', 'Authorization', 'Headers', 'Body', 'Pre-request Script', 'Tests', 'Comments', 'Settings'];
+  return `<div class="pr-switch"><button class="${!S.showResp ? 'on' : ''}" data-act="showResp" data-id="0" data-testid="phone-request">Request</button><button class="${S.showResp ? 'on' : ''}" data-act="showResp" data-id="1" data-testid="phone-response">Response</button></div>
+  <div class="reqpart" style="display:flex;flex-direction:column;flex:1;min-height:0">
+    <div class="crumb"><span class="c">${esc(r._col.name)}</span><span class="c">/</span><span dir="auto">${esc(r.name)}</span>${S.dirty[r.id] ? '<span class="unsaved"><i></i>Unsaved changes</span>' : ''}<span class="fav">${ic('star', 'sm')}<span>Favorite</span></span></div>
+    <div class="urlrow">
+      <div class="url"><select aria-label="Method" data-testid="method"><option>${r.method}</option></select><div class="u" data-testid="url">${hlVars(r.url)}</div></div>
+      <span class="tools"><button class="iconbtn desk" title="Generate code">&lt;/&gt;</button></span>
+      ${canEdit() ? `<div class="split"><button class="btn" data-act="saveReq" data-testid="save">${ic('save')} Save</button><button class="btn">${ic('chev', 'sm')}</button></div>` : ''}
+      <button class="btn pri send" data-act="send" data-testid="send">${ic('play', 'sm')} Send</button>
+    </div>
+    <div class="rtabs" role="tablist">${tabs.map((t) => `<button class="${S.reqTab === t ? 'on' : ''}" data-act="reqTab" data-id="${t}" data-testid="rtab-${t.replace(/\W/g, '')}">${t}${(t === 'Body' && r.bodyMode !== 'none') || (r.script && r.script.tab === t) ? ' <span style="color:var(--color-text-muted)">•</span>' : ''}</button>`).join('')}</div>
+    <div class="rbody" data-testid="rbody">${S.reqTab === 'Body' ? renderBody(r) : (S.reqTab === 'Pre-request Script' || S.reqTab === 'Tests') ? renderScript(r) : `<div class="muted" style="font-size:13px">${esc(S.reqTab)}: not part of this prototype.</div>`}</div>
+  </div>
+  ${renderResponse(r)}`;
+}
+
+function renderBody(r) {
+  const modes = ['none', 'form-data', 'x-www-form-urlencoded', 'raw', 'binary', 'GraphQL'];
+  const radios = `<div class="modes" data-testid="body-modes">${modes.map((m) => `<label><input type="radio" name="bm" ${r.bodyMode === m ? 'checked' : ''} ${canEdit() ? '' : 'disabled'} data-act="bodyMode" data-id="${m}" data-testid="bm-${m}">${m}</label>`).join('')}
+    ${r.bodyMode === 'raw' ? `<select class="sel" style="width:108px"><option>${r.lang}</option></select><button class="btn sm">Beautify</button>` : ''}</div>`;
+  if (r.bodyMode === 'raw') return radios + renderRawEditor(r);
+  if (r.bodyMode === 'form-data') return radios + renderFormData(r);
+  if (r.bodyMode === 'binary') return radios + renderBinary(r);
+  return radios + `<div class="muted" style="font-size:13px">This request has no body.</div>`;
+}
+
+function renderRawEditor(r) {
+  const lines = r.raw.split('\n').length;
+  return `<div class="editor" data-testid="body-editor"><div class="gutter" data-testid="gutter">${Array.from({ length: Math.max(lines, 1) }, (_, i) => `<div>${i + 1}</div>`).join('')}</div>
+    <textarea class="code" spellcheck="false" data-testid="body-raw" data-id="${r.id}" ${canEdit() ? '' : 'readonly'}>${esc(r.raw)}</textarea></div>`;
+}
+
+function renderFormData(r) {
+  return `<div class="kv" data-testid="formdata"><div class="h"><div></div><div>Key</div><div>Value</div><div>Description</div><div></div></div>
+    ${r.form.map((row, i) => `<div class="r" data-testid="fd-row-${i}">
+      <div class="cb"><input type="checkbox" ${row.on ? 'checked' : ''}></div>
+      <div style="display:flex;gap:6px;align-items:flex-start"><input class="cell" value="${esc(row.key)}" placeholder="Key" data-testid="fd-key-${i}">${canEdit() ? `<select class="type"><option ${row.type === 'text' ? 'selected' : ''}>Text</option><option ${row.type === 'file' ? 'selected' : ''}>File</option></select>` : ''}</div>
+      <div class="vcell">${row.type === 'file' ? renderFileCell(r, row, i) : `<input class="cell" value="${esc(row.value)}" placeholder="Value">`}</div>
+      <div class="dcell"><input class="cell" placeholder="Description"></div>
+      <div style="display:flex;justify-content:center">${canEdit() ? `<button class="iconbtn" title="Delete row">${ic('trash', 'sm')}</button>` : ''}</div>
+    </div>`).join('')}
+    ${canEdit() ? `<div class="r"><div></div><div><input class="cell" placeholder="Key"></div><div class="vcell"><input class="cell" placeholder="Value"></div><div class="dcell"><input class="cell" placeholder="Description"></div><div></div></div>` : ''}
+  </div>
+  <div class="kfoot" data-testid="fd-footer"><span>${r.form.filter((x) => x.type === 'file' && x.file?.saved).length} of 5 files saved with this request · up to 1 MB each</span></div>`;
+}
+/** Template version of the form-data File cell (form-data-files-spec.md). Features override it. */
+function renderFileCell(r, row, i) {
+  if (!row.file) return canEdit() ? `<div class="fileline"><button class="btn sm" data-testid="fd-choose-${i}">Choose file</button><span class="muted desk">or drop it here</span></div>` : '<span class="muted">No file</span>';
+  return `<div class="fileline">${ic('file', 'sm')}${fileName(row.file.name)}<span class="size">${fmtSize(row.file.size)}</span></div><div class="st ok">${ic('check', 'sm')} Saved with the request</div>`;
+}
+function renderBinary(r) {
+  if (!r.binary) return `<div class="dropzone" data-testid="binary-drop"><span class="desk">Drop a file here</span>${canEdit() ? '<button class="btn" data-testid="binary-choose">Choose file</button>' : ''}<span style="font-size:12px">Files up to 1 MB are saved with the request. Bigger files are sent, but not saved.</span></div>`;
+  return `<div class="card" data-testid="binary-card"><div class="fileline">${ic('file', 'lg')}${fileName(r.binary.name)}<span class="size">${fmtSize(r.binary.size)}</span></div><div class="st ok">${ic('check', 'sm')} Saved with the request</div></div>`;
+}
+
+function renderResponse(r) {
+  const x = S.resp[r.id];
+  if (x && x.running) return `<div class="resp" data-testid="response"><div class="bar"><b>Response</b></div><div class="running" data-testid="script-waiting"><span class="spin"></span>${x.waitingHost ? `Running ${esc(r.script.tab.toLowerCase())}: waiting for you to allow or block <span class="mono">${esc(x.waitingHost)}</span>` : 'Sending…'}</div></div>`;
+  if (x && x.error) return `<div class="resp" data-testid="response"><div class="bar"><b>Response</b><span class="err">Not sent</span></div>
+    <div class="scripterr" role="alert" data-testid="script-error"><b>${esc(x.where)} error</b><div class="msg" data-testid="script-error-message">${esc(x.error)}</div>
+    <div style="margin-top:6px;font-size:12px" class="muted">${x.timeout ? 'No one answered within 60 seconds, so it was blocked. ' : ''}${canEdit() && S.role !== 'guest' ? `To let scripts call it, Send again and allow it, or <button class="btn link" data-act="wsSettingsHosts" data-testid="script-error-manage">open Script allowed hosts</button>.` : S.role === 'guest' ? 'Send again and choose Allow once.' : 'Ask an editor or owner of this workspace to allow it.'}</div></div></div>`;
+  if (!x) return `<div class="resp" data-testid="response"><div class="bar"><b>Response</b><span class="hint">Hit Send to get a response · ⌘↵</span></div></div>`;
+  return `<div class="resp" data-testid="response"><div class="bar"><b>Response</b><span class="ok">${x.status}</span><span class="hint">${x.time} ms · ${x.size}</span></div><pre data-testid="response-body">${esc(x.body)}</pre></div>`;
+}
+
+function renderEnv(id) {
+  const e = envById(id);
+  return `<div class="envpage" data-testid="env-editor-${id}">
+    <div class="envtitle"><h2 dir="auto">${id === 'global' ? '' : esc(e.name)}</h2>
+      ${canEdit() ? `<button class="btn" data-act="saveEnv" data-id="${id}" data-testid="env-save" ${S.dirty['env:' + id] ? '' : 'disabled'}>${ic('save')} Save</button><button class="btn" disabled>Persist all</button>` : ''}
+      <button class="btn" data-act="exportEnv" data-id="${id}" data-testid="env-export">${ic('down')} Export</button></div>
+    <div class="vt" data-testid="var-table"><div class="h"><div></div><div>Variable</div><div style="justify-content:center">Masked</div><div>Initial value</div><div>Current value</div><div></div></div>
+      ${e.vars.map((v, i) => renderVarRow(id, v, i)).join('')}
+      ${canEdit() ? renderAddVar(id) : ''}
+    </div>${renderEnvFooter(id)}</div>`;
+}
+function renderVarRow(envId, v, i) {
+  return `<div class="r" data-testid="var-row-${v.key || i}">
+    <div><input type="checkbox" ${v.on ? 'checked' : ''} ${canEdit() ? '' : 'disabled'}></div>
+    <div><input class="cell" value="${esc(v.key)}" placeholder="Variable" data-testid="var-key-${i}" data-env="${envId}" data-vid="${v.id}" data-field="key" ${canEdit() ? '' : 'readonly'}></div>
+    <div class="plain">${ic('eye', 'sm')} Plain</div>
+    <div class="c-init"><input class="cell" value="${esc(v.init)}" placeholder="Value" data-testid="var-init-${i}" data-env="${envId}" data-vid="${v.id}" data-field="init" ${canEdit() ? '' : 'readonly'}></div>
+    <div class="c-cur"><input class="cell" value="${esc(v.cur)}" placeholder="(uses initial)" data-env="${envId}" data-vid="${v.id}" data-field="cur"></div>
+    <div>${canEdit() ? `<button class="iconbtn" title="Delete variable">${ic('trash', 'sm')}</button>` : ''}</div></div>`;
+}
+function renderAddVar(id) { return `<button class="add" data-act="addVar" data-id="${id}" data-testid="add-var">${ic('plus', 'sm')} Add variable</button>`; }
+function renderEnvFooter() { return ''; }
+
+function renderConsole() {
+  const errs = S.logs.filter((l) => l.type === 'error').length;
+  const drawer = S.consoleOpen ? `<div class="cdrawer" data-testid="console-drawer" role="region" aria-label="Console">
+    <div class="ch"><span>›_ Console (${S.logs.length})</span><span><button class="iconbtn" data-act="clearLogs" data-testid="console-clear-btn" title="Clear console" aria-label="Clear console">${ic('trash', 'sm')}</button><button class="iconbtn" data-act="toggleConsole" data-testid="console-close-btn" title="Close console" aria-label="Close console">${ic('x', 'sm')}</button></span></div>
+    <div class="cl">${S.logs.length ? S.logs.map((l) => `<div class="ln ${l.type}" data-testid="console-log-${l.type}"><span class="ts">${l.ts}</span>${l.method ? `<span class="m ${l.method}" style="width:auto">${l.method}</span>` : ''}<span class="msg">${esc(l.msg)}</span>${l.status ? `<span style="color:var(--color-get);font-weight:600">${l.status}</span>` : ''}</div>`).join('')
+      : '<div class="muted" style="padding:20px;text-align:center;font:12px var(--font-sans)">No logs yet. Network requests and script logs will appear here.</div>'}</div></div>` : '';
+  return `${drawer}<div class="console"><button data-act="toggleConsole" data-testid="console-toggle" aria-expanded="${S.consoleOpen}">›_ Console${errs ? `<span class="cnt" aria-label="${errs} errors">${errs}</span>` : ''}</button><span>Online</span></div>`;
+}
+
+/* ============================== feature: script allowed hosts ============================== */
+const PRIVATE = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[?::1\]?|0\.0\.0\.0)|\.local$/;
+/** "host:port" as stored: lower-case, scheme default port dropped. */
+function hostKey(url) { const u = new URL(url); const def = (u.protocol === 'https:' && u.port === '443') || (u.protocol === 'http:' && u.port === '80') || !u.port; return u.hostname.toLowerCase() + (def ? '' : ':' + u.port); }
+const isPrivate = (h) => PRIVATE.test(h.replace(/:\d+$/, ''));
+const canManage = () => ['editor', 'owner', 'admin'].includes(S.role);
+function onList(h) { return S.hosts.some((x) => x.host === h || (x.host.startsWith('*.') && h.replace(/:\d+$/, '').endsWith(x.host.slice(1)) && !x.host.includes(':'))); }
+const now = () => new Date().toTimeString().slice(0, 8);
+const blockedMsg = (h) => `Script request to ${h} was blocked (not in the workspace allowlist)`;
+const SRC = { approved: ['Approved from a script', 'info', 'Someone chose "Always allow" when a script asked.'], manual: ['Added by hand', '', 'Typed into this list.'], migrated: ['Migrated', 'warn', 'Added automatically from the URLs already in this workspace\'s requests when this list was introduced.'] };
+const fmtDate = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
+function renderScript(r) {
+  const s = r.script && r.script.tab === S.reqTab ? r.script : null;
+  const code = s ? s.code : '';
+  const lines = Math.max(code.split('\n').length, 1);
+  return `<div class="editor" data-testid="script-editor"><div class="gutter">${Array.from({ length: lines }, (_, i) => `<div>${i + 1}</div>`).join('')}</div>
+    <textarea class="code" spellcheck="false" readonly placeholder="// No script" aria-label="${esc(S.reqTab)}">${esc(code)}</textarea></div>
+    ${s ? `<div class="muted" style="font-size:12px">Scripts can only call hosts on this workspace's list. ${S.role === 'guest' ? '' : `<button class="btn link" data-act="wsSettingsHosts" data-testid="script-hosts-link">See allowed hosts</button>`}</div>` : ''}`;
+}
+
+/** Send: the request's script runs first and may call hosts. */
+function runSend(r) {
+  if (!r.script) { finishOk(r); return; }
+  const queue = r.script.calls.slice();
+  S.run = { r, queue, once: new Set() };
+  nextCall();
+}
+function nextCall() {
+  const { r, queue, once } = S.run;
+  const c = queue.shift();
+  if (!c) { finishOk(r); return; }
+  const h = hostKey(c.url);
+  if (c.redirectFrom) log('info', `${c.via}: ${c.redirectFrom} → 302 redirect to ${c.url}`);
+  if (onList(h) || once.has(h)) { log('request', c.url, 'GET', '200'); nextCall(); return; }
+  S.resp[r.id] = { running: true, waitingHost: h };
+  if (isPhone()) S.showResp = true;
+  S.prompt = { h, c, r, left: 60, viewer: S.role === 'viewer' };
+  render(); openPrompt();
+}
+function finishOk(r) {
+  S.run = null;
+  S.resp[r.id] = { status: '200 OK', time: 143, size: '312 B', body: sendPreview(r) };
+  log('request', resolveText(r.url), r.method, '200');
+  if (isPhone()) S.showResp = true; render();
+}
+function finishBlocked(r, h, timeout) {
+  S.run = null;
+  S.resp[r.id] = { error: blockedMsg(h), where: r.script.tab, timeout };
+  log('error', blockedMsg(h));
+  S.consoleOpen = !isPhone() || S.consoleOpen;
+  if (isPhone()) S.showResp = true;
+  render();
+}
+function log(type, msg, method, status) { S.logs.push({ type, msg, method, status, ts: now() }); }
+
+let promptTimer = null;
+function openPrompt() {
+  const p = S.prompt; if (!p) return;
+  const { h, c, r } = p;
+  const priv = isPrivate(h);
+  const scheme = new URL(c.url).protocol.replace(':', '');
+  const where = `${r.script.tab} of <b dir="auto">${esc(r.name)}</b> <span class="muted">(${esc(r._col.name)})</span>`;
+  const guest = S.role === 'guest';
+  const viewer = S.role === 'viewer';
+  const sheet = isPhone();
+  const body = `
+    ${viewer ? `<p style="margin:0" id="shp-desc">This workspace does not allow scripts to call ${esc(h)}. Ask an editor or owner.</p>`
+      : `<p style="margin:0" id="shp-desc">The script is paused. Choose whether it may send a request to this host.</p>`}
+    <div class="hostbox" data-testid="script-host-name"><span class="h">${esc(h)}</span><span class="s">${esc(scheme.toUpperCase())} · ${esc(c.url)}</span></div>
+    ${c.redirectFrom ? `<div class="warnbox info" data-testid="script-host-redirect">${ic('info', 'sm')}<span>This is a redirect. The script called <span class="mono">${esc(hostKey(c.redirectFrom))}</span> (allowed), which sent it on to this host.</span></div>` : ''}
+    ${priv ? `<div class="warnbox danger" role="note" data-testid="script-host-private-warning">${ic('alert', 'sm')}<span><b>This is a private address</b> (your own computer or local network). A script that calls it can read internal services and send what it finds somewhere else. Allow it only if you trust everyone who can edit this script.</span></div>` : ''}
+    <dl class="facts">
+      <dt>Asked by</dt><dd data-testid="script-host-source">${where}</dd>
+      ${c.reads.length ? `<dt>It read</dt><dd data-testid="script-host-vars">${c.reads.slice(0, 3).map((v) => `<span class="chip">${esc(v)}</span>`).join('')}<br><span class="muted" style="font-size:12px">The script could send ${c.reads.length > 1 ? 'these values' : 'this value'} to the host.</span></dd>` : ''}
+      ${c.count > 1 ? `<dt>Requests</dt><dd data-testid="script-host-count">${c.count} requests to this host are waiting. Your answer applies to all of them.</dd>` : ''}
+    </dl>
+    ${guest ? `<div class="warnbox warn" data-testid="script-host-guest-note">${ic('info', 'sm')}<span>Guest mode has no workspace list, so nothing is saved. The script will ask again next time.</span></div>` : ''}
+    <div class="waitline" data-testid="script-host-countdown"><span>Blocks automatically in <b data-testid="script-host-seconds">${p.left}</b> s</span><span class="bar"><i style="width:${(p.left / 60) * 100}%"></i></span></div>`;
+  const foot = viewer
+    ? `<button class="btn pri" data-act="hostBlock" data-testid="script-host-block">Block</button>`
+    : `${!guest ? `<button class="btn grow" data-act="hostAlways" data-testid="script-host-allow-always" title="Adds ${esc(h)} to this workspace's Script allowed hosts">Always allow in this workspace</button>` : ''}
+       <button class="btn" data-act="hostOnce" data-testid="script-host-allow-once">Allow once</button>
+       <button class="btn pri" data-act="hostBlock" data-testid="script-host-block">Block</button>`;
+  const title = priv ? 'A script wants to call a private address' : 'A script wants to call a new host';
+  $('#layer').innerHTML = `<div class="overlay ${sheet ? 'sheet' : ''}"><div class="dialog prompt" role="alertdialog" aria-modal="true" aria-labelledby="shp-title" aria-describedby="shp-desc" data-testid="script-host-prompt" data-private="${priv}" data-viewer="${viewer}">
+    <div class="dh" id="shp-title">${ic(priv ? 'alert' : 'globe', priv ? 'lg' : '')}${esc(title)}</div>
+    <div class="db">${body}</div><div class="df">${foot}</div></div></div>`;
+  const blk = $('[data-testid=script-host-block]'); blk.focus();
+  clearInterval(promptTimer);
+  promptTimer = setInterval(() => {
+    if (!S.prompt) return clearInterval(promptTimer);
+    S.prompt.left--;
+    const s = $('[data-testid=script-host-seconds]'); if (s) s.textContent = S.prompt.left;
+    const b = $('[data-testid=script-host-countdown] .bar i'); if (b) b.style.width = (S.prompt.left / 60) * 100 + '%';
+    if (S.prompt.left <= 0) answer('timeout');
+  }, 1000);
+}
+function answer(kind) {
+  const p = S.prompt; if (!p) return;
+  clearInterval(promptTimer); S.prompt = null; closeLayer();
+  const { h, r } = p;
+  if (kind === 'block' || kind === 'timeout') { S.run.queue = []; finishBlocked(r, h, kind === 'timeout'); if (kind === 'timeout') toast('Blocked', `No answer in 60 seconds. The script was not allowed to call ${esc(h)}.`, 'warn'); return; }
+  if (kind === 'always') { S.hosts.push({ id: uid(), host: h, by: S.user, at: '2026-12-12', source: 'approved' }); S.lastAdded = h;
+    toast(`${esc(h)} is now allowed`, `Scripts in ${esc(S.workspace)} can call it. <button class="btn link" data-act="wsSettingsHosts">Manage allowed hosts</button>`, 'ok'); }
+  else S.run.once.add(h);
+  log('request', p.c.url, 'GET', '200');
+  nextCall();
+}
+
+/* ---------- Workspace settings > Script hosts ---------- */
+function wsSettingsDialog(tab) {
+  S.wsTab = tab || S.wsTab;
+  const t = S.wsTab;
+  const tabs = [['general', 'General'], ['members', 'Members'], ['script-hosts', 'Script hosts'], ['activity', 'Activity']];
+  const ph = isPhone();
+  const body = `<div class="tabsel" role="tablist" aria-label="Workspace settings sections">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${t === k}" data-act="wsTab" data-id="${k}" data-testid="workspace-${k}-tab">${l}</button>`).join('')}</div>
+    ${t === 'script-hosts' ? renderHostsSection() : `<p class="muted" style="margin:8px 0">${tabs.find((x) => x[0] === t)[1]}: unchanged, not part of this prototype.</p>`}`;
+  $('#layer').innerHTML = `<div class="overlay ${ph ? 'sheet' : ''}" data-act="overlay"><div class="dialog wide ${ph ? 'ph' : ''} ${canManage() ? '' : 'ro'}" role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" data-testid="ws-settings">
+    <div class="dh"><span id="ws-settings-title">Workspace settings</span><button class="iconbtn" data-act="close" title="Close" aria-label="Close" data-testid="dialog-close">${ic('x')}</button></div>
+    <div class="db">${body}</div></div></div>`;
+  S.settingsOpen = true;
+}
+function renderHostsSection() {
+  const m = canManage();
+  const rows = S.hosts.map((x) => { const [lbl, tone, tip] = SRC[x.source];
+    return `<div class="r ${S.lastAdded === x.host ? 'new' : ''}" data-testid="script-host-row" data-host="${esc(x.host)}">
+      <div class="c-host"><span class="host">${esc(x.host)}</span>${isPrivate(x.host) ? ' <span class="badge danger" title="Your own computer or local network">Private</span>' : ''}</div>
+      <div class="c-who" dir="auto"><span class="sr">Added by </span>${esc(x.by)}</div>
+      <div class="c-when"><span class="sr">Added on </span>${fmtDate(x.at)}</div>
+      <div class="c-src"><span class="badge ${tone}" title="${esc(tip)}" data-testid="script-host-source-badge">${lbl}</span></div>
+      ${m ? `<div class="c-rm"><button class="iconbtn" data-act="hostRemove" data-id="${x.id}" data-testid="script-host-remove" title="Remove ${esc(x.host)}" aria-label="Remove ${esc(x.host)}">${ic('trash', 'sm')}</button></div>` : ''}</div>`; }).join('');
+  return `<section data-testid="script-hosts-section" aria-labelledby="sh-title" style="display:flex;flex-direction:column;gap:12px">
+    <div><h3 id="sh-title" style="margin:4px 0 4px;font-size:15px">Script allowed hosts</h3>
+    <p class="muted" style="margin:0;font-size:13px">Pre-request and test scripts in this workspace can only call these hosts. When a script calls any other host, reqSpace asks first. Sending a request yourself is not affected.</p></div>
+    ${m ? `<div class="addrow"><label class="field"><span class="sr">Host to allow</span><input class="input mono" id="sh-add" data-testid="script-host-add-input" placeholder="api.example.com, *.example.com or host:8443" value="${esc(S.addVal)}" aria-invalid="${!!S.addErr}" aria-describedby="sh-help"${S.addErr ? '' : ''}>
+        <span id="sh-help" class="${S.addErr ? 'ferr' : 'help'}" data-testid="script-host-add-error" role="${S.addErr ? 'alert' : ''}">${S.addErr ? esc(S.addErr) : 'A host name or IP, with a port if it is not the usual one. You can paste a full URL.'}</span></label>
+        <button class="btn pri" data-act="hostAdd" data-testid="script-host-add">${ic('plus', 'sm')} Add host</button></div>`
+      : `<div class="warnbox info" data-testid="script-hosts-readonly">${ic('info', 'sm')}<span>Only editors and owners can change this list.</span></div>`}
+    <div class="hosts" data-testid="script-hosts-table" role="table" aria-label="Script allowed hosts">
+      <div class="h" role="row"><div>Host</div><div>Added by</div><div>Added on</div><div>Source</div>${m ? '<div><span class="sr">Remove</span></div>' : ''}</div>
+      ${rows || `<div class="empty" data-testid="script-hosts-empty">No hosts yet. Scripts will ask before calling any host.</div>`}
+    </div>
+    <p class="muted" style="margin:0;font-size:12px">${S.hosts.length} ${S.hosts.length === 1 ? 'host' : 'hosts'}. Exporting or importing a collection never changes this list.</p>
+  </section>`;
+}
+/** Accepts "api.x.com", "API.x.com:8443", "*.x.com" or a pasted URL; returns the stored form or throws a user message. */
+function normaliseHost(raw) {
+  let s = raw.trim();
+  if (!s) throw 'Enter a host, like api.example.com.';
+  if (s === '*' || /^\*\.?$/.test(s)) throw 'A star alone would allow every host. Use *.example.com instead.';
+  let wild = false;
+  if (s.startsWith('*.')) { wild = true; s = s.slice(2); }
+  if (s.includes('*')) throw 'Use * only at the start, like *.example.com.';
+  let u; try { u = new URL(/^[a-z]+:\/\//i.test(s) ? s : 'https://' + s); } catch { throw 'This is not a valid host name.'; }
+  if (!u.hostname || !/^[a-z0-9.\-\[\]:]+$/i.test(u.hostname)) throw 'This is not a valid host name.';
+  return (wild ? '*.' : '') + hostKey(u.href);
+}
+
+const FA = {
+  hostBlock() { answer('block'); },
+  hostOnce() { answer('once'); },
+  hostAlways() { answer('always'); },
+  toggleConsole() { S.consoleOpen = !S.consoleOpen; render(); },
+  clearLogs() { S.logs = []; render(); },
+  wsSettings() { wsSettingsDialog('general'); },
+  wsSettingsHosts() { $('#toasts').innerHTML = ''; wsSettingsDialog('script-hosts'); },
+  wsTab(el) { wsSettingsDialog(el.dataset.id); },
+  hostAdd() {
+    const v = $('#sh-add').value; S.addVal = v;
+    try { const h = normaliseHost(v);
+      if (S.hosts.some((x) => x.host === h)) throw `${h} is already on the list.`;
+      S.hosts.unshift({ id: uid(), host: h, by: S.user, at: '2026-12-12', source: 'manual' }); S.lastAdded = h; S.addErr = ''; S.addVal = '';
+      wsSettingsDialog(); $('#sh-add').focus();
+      toast(`${esc(h)} added`, isPrivate(h) ? 'This is a private address. Scripts can now call it without asking.' : 'Scripts can now call it without asking.', isPrivate(h) ? 'warn' : 'ok');
+    } catch (e) { S.addErr = e; wsSettingsDialog(); $('#sh-add').focus(); }
+  },
+  hostRemove(el) {
+    const i = S.hosts.findIndex((x) => x.id === el.dataset.id); const [x] = S.hosts.splice(i, 1); S.removed = { x, i }; S.lastAdded = null;
+    wsSettingsDialog();
+    toast(`${esc(x.host)} removed`, `Scripts will ask again before calling it. <button class="btn link" data-act="hostUndo" data-testid="script-host-undo">Undo</button>`);
+  },
+  hostUndo(el) { if (!S.removed) return; S.hosts.splice(S.removed.i, 0, S.removed.x); S.removed = null; el.closest('.toast')?.remove(); if (S.settingsOpen) wsSettingsDialog(); },
+  runCol(el, ev) { ev.stopPropagation(); S.runner = runCollection(); openTab({ kind: 'runner', id: 'run' }); },
+};
+
+/* ---------- Collection Runner + CLI: no one to ask, so unlisted hosts are blocked ---------- */
+function runCollection() {
+  return S.collections[0].items.map((r) => {
+    const bad = r.script ? r.script.calls.map((c) => hostKey(c.url)).find((h) => !onList(h)) : null;
+    if (bad) log('error', blockedMsg(bad));
+    return { r, bad };
+  });
+}
+function renderRunner() {
+  const res = S.runner || runCollection();
+  const bad = [...new Set(res.filter((x) => x.bad).map((x) => x.bad))];
+  const failed = res.filter((x) => x.bad).length;
+  return `<div class="runner" data-testid="runner">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2>Runner: Orders API</h2><span class="badge ${failed ? 'danger' : 'ok'}">${res.length - failed} passed · ${failed} failed</span><button class="btn sm" data-act="rerun" data-testid="runner-rerun" style="margin-left:auto">${ic('refresh', 'sm')} Run again</button></div>
+    ${bad.length ? `<div class="warnbox warn" data-testid="runner-blocked-note">${ic('alert', 'sm')}<span>The Runner can't stop to ask, so scripts could not call ${bad.map((h) => `<span class="mono">${esc(h)}</span>`).join(', ')}.
+      ${canManage() ? `If you trust ${bad.length > 1 ? 'them' : 'it'}, <button class="btn link" data-act="wsSettingsHosts" data-testid="runner-open-script-hosts">add ${bad.length > 1 ? 'them' : 'it'} to Script allowed hosts</button> and run again.` : 'Ask an editor or owner of this workspace to allow it.'}</span></div>` : ''}
+    <div class="rres" data-testid="runner-results">${res.map(({ r, bad: b }) => `<div class="it" data-testid="runner-result-${r.id}">
+      <span class="st2 ${b ? 'bad' : 'ok'}">${b ? 'Failed' : '200 OK'}</span><span class="m ${r.method}">${r.method}</span>
+      <div style="flex:1;min-width:0"><div dir="auto">${esc(r.name)}</div>${b ? `<div class="d" data-testid="runner-result-error">${esc(r.script.tab)} error: ${esc(blockedMsg(b))}</div>` : ''}</div></div>`).join('')}</div>
+    <div><h3 style="margin:6px 0 6px;font-size:15px">The same run from the command line</h3>
+    <p class="muted" style="margin:0 0 8px;font-size:13px">The CLI blocks the same hosts. With a workspace token it uses this workspace's list; <span class="mono">--allow-host</span> allows a host for one run.</p>
+<pre class="term" data-testid="cli-output"><span class="m">$</span> reqspace run "Orders API" --env dev
+${res.map(({ r, bad: b }) => b ? `<span class="r">✗</span> ${r.name}\n  <span class="r">${r.script.tab} error: ${blockedMsg(b)}</span>\n  <span class="m">Allow it for this run with --allow-host ${b}, or add it to the workspace list.</span>` : `<span class="g">✓</span> ${r.name}  <span class="m">200 OK</span>`).join('\n')}
+
+${failed ? `<span class="r">${failed} failed</span>, ${res.length - failed} passed` : `<span class="g">${res.length} passed</span>`}
+${bad.length ? `\n<span class="m">$</span> reqspace run "Orders API" --env dev ${bad.map((h) => '--allow-host ' + h).join(' ')}` : ''}</pre></div>
+  </div>`;
+}
+FA.rerun = () => { S.runner = runCollection(); render(); };
+
+/* ============================== layers ============================== */
+function closeLayer() { $('#layer').innerHTML = ''; S.settingsOpen = false; S.addErr = ''; S.lastAdded = null; }
+function menu(anchor, html, testid = 'menu') {
+  const r = anchor.getBoundingClientRect();
+  $('#layer').innerHTML = `<div class="menu" data-testid="${testid}" role="menu">${html}</div>`;
+  const m = $('#layer .menu');
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+  m.style.top = (r.bottom + 4 + h > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+}
+function menuAt(x, y, html, testid = 'menu') {
+  $('#layer').innerHTML = `<div class="menu" data-testid="${testid}" role="menu">${html}</div>`;
+  const m = $('#layer .menu');
+  m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + 'px';
+  m.style.top = Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 8)) + 'px';
+}
+function dialog(title, body, foot, testid = 'dialog') {
+  $('#layer').innerHTML = `<div class="overlay" data-act="overlay"><div class="dialog" role="dialog" aria-modal="true" aria-label="${esc(title)}" data-testid="${testid}">
+    <div class="dh">${esc(title)}<button class="iconbtn" data-act="close" title="Close" data-testid="dialog-close">${ic('x')}</button></div>
+    <div class="db">${body}</div><div class="df">${foot}</div></div></div>`;
+  const f = $('#layer .dialog input:not([type=radio]):not([type=checkbox]), #layer .dialog select, #layer .dialog textarea'); if (f) f.focus();
+}
+function toast(title, text = '', kind = 'info') {
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`; el.setAttribute('data-testid', 'toast'); el.setAttribute('role', 'status');
+  el.innerHTML = `<b>${esc(title)}</b>${text ? `<span>${text}</span>` : ''}`;
+  $('#toasts').appendChild(el); setTimeout(() => el.remove(), 6000);
+}
+
+/* ============================== actions ============================== */
+const A = {
+  protoToggle() { $('#proto').classList.toggle('hide'); renderProto(); },
+  close: closeLayer,
+  overlay(el, ev) { if (ev.target === el) closeLayer(); },
+  drawer() { S.drawer = !S.drawer; render(); },
+  theme() { document.documentElement.classList.toggle('dark'); },
+  sideTab(el) { S.sideTab = el.dataset.id; render(); },
+  toggleCol(el) { const c = S.collections.find((x) => x.id === el.dataset.id); c.open = !c.open; render(); },
+  openReq(el) { openTab({ kind: 'req', id: el.dataset.id }); },
+  openEnv(el) { openTab({ kind: 'env', id: el.dataset.id }); },
+  tab(el, ev) { if (ev.target.closest('[data-act=closeTab]')) return; S.active = +el.dataset.i; render(); },
+  closeTab(el) { S.tabs.splice(+el.dataset.i, 1); S.active = Math.min(S.active, S.tabs.length - 1); render(); },
+  reqTab(el) { S.reqTab = el.dataset.id; render(); },
+  showResp(el) { S.showResp = el.dataset.id === '1'; render(); },
+  bodyMode(el) { const r = curReq(); r.bodyMode = el.dataset.id; S.dirty[r.id] = true; render(); },
+  saveReq() { const r = curReq(); delete S.dirty[r.id]; toast('Saved', esc(r.name), 'ok'); render(); },
+  saveEnv(el) { delete S.dirty['env:' + el.dataset.id]; toast('Saved', esc(envById(el.dataset.id).name), 'ok'); render(); },
+  exportEnv() { toast('Exported', 'The environment was downloaded as JSON.', 'ok'); },
+  addVar(el) { const e = envById(el.dataset.id); e.vars.push({ id: uid(), on: true, key: '', init: '', cur: '' }); S.dirty['env:' + el.dataset.id] = true; render(); },
+  envMenu(el) {
+    menu(el, `<button data-act="pickEnv" data-id="" data-testid="env-opt-none">No environment</button>${S.envs.map((e) => `<button data-act="pickEnv" data-id="${e.id}" data-testid="env-opt-${e.name}">${S.activeEnv === e.id ? ic('check', 'sm') : '<span style="width:14px"></span>'}${esc(e.name)}</button>`).join('')}`, 'env-menu');
+  },
+  pickEnv(el) { S.activeEnv = el.dataset.id || null; closeLayer(); render(); },
+  send() { const r = curReq(); if (S.prompt) return; S.resp[r.id] = { running: true }; render(); setTimeout(() => runSend(r), 350); },
+  settings() { dialog('Settings', '<div class="muted">Settings: not part of this prototype.</div>', '<button class="btn" data-act="close">Close</button>', 'settings'); },
+};
+Object.assign(A, FA);
+function sendPreview(r) { return JSON.stringify({ method: r.method, url: resolveText(r.url), bodyMode: r.bodyMode }, null, 2); }
+/** Resolves {{var}} with the active scopes: environment overrides global (client/src/utils/varScopes.ts). */
+function scopeVars() { const m = new Map(); S.globals.vars.filter((v) => v.on && v.key).forEach((v) => m.set(v.key, { v, scope: 'Global' }));
+  const e = S.envs.find((x) => x.id === S.activeEnv); if (e) e.vars.filter((v) => v.on && v.key).forEach((v) => m.set(v.key, { v, scope: e.name })); return m; }
+function resolveText(s) { const m = scopeVars(); return s.replace(/\{\{([^}]+)\}\}/g, (all, k) => { const x = m.get(k); return x ? (x.v.cur || x.v.init) : all; }); }
+function openTab(t) { const i = S.tabs.findIndex((x) => x.kind === t.kind && x.id === t.id); if (i >= 0) S.active = i; else { S.tabs.push(t); S.active = S.tabs.length - 1; } S.drawer = false; S.showResp = false; render(); }
+
+document.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-act]');
+  if (!el) { if (!ev.target.closest('.menu')) { const m = $('#layer .menu'); if (m) closeLayer(); } return; }
+  if (el.tagName === 'INPUT' && el.type === 'radio' && !el.checked) return;
+  const f = A[el.dataset.act]; if (f) { if ($('#layer .menu') && el.dataset.act !== 'envMenu') closeLayer(); f(el, ev); }
+});
+document.addEventListener('input', (ev) => {
+  const t = ev.target;
+  if (t.matches('[data-testid=body-raw]')) { const r = reqById(t.dataset.id); r.raw = t.value; S.dirty[r.id] = true; const g = $('[data-testid=gutter]'); const n = t.value.split('\n').length; if (g && g.children.length !== n) g.innerHTML = Array.from({ length: n }, (_, i) => `<div>${i + 1}</div>`).join(''); }
+  if (t.dataset.field && t.dataset.env) { const v = envById(t.dataset.env).vars.find((x) => x.id === t.dataset.vid); v[t.dataset.field] = t.value; S.dirty['env:' + t.dataset.env] = true; const s = $('[data-testid=env-save]'); if (s) s.disabled = false; }
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') { if (S.prompt) { ev.preventDefault(); answer('block'); } else closeLayer(); return; }
+  if (ev.key === 'Enter' && ev.target.id === 'sh-add') { ev.preventDefault(); A.hostAdd(); return; }
+  if (ev.key === 'Tab') { /* keep focus inside an open dialog */
+    const d = $('#layer [role=dialog], #layer [role=alertdialog]'); if (!d) return;
+    const f = [...d.querySelectorAll('button,input,select,textarea,[tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled && x.offsetParent);
+    if (!f.length) return; const first = f[0], last = f[f.length - 1];
+    if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+    else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+    else if (!d.contains(document.activeElement)) { ev.preventDefault(); first.focus(); }
+  }
+});
+addEventListener('resize', () => { const p = isPhone(); if (p !== $('#app').classList.contains('phone')) { render(); if (S.prompt) openPrompt(); else if (S.settingsOpen) wsSettingsDialog(); } });
+
+/* ============================== prototype tools + States ============================== */
+/** Opens request reqId and starts its Send so the host prompt is showing. Runs after render() in pState. */
+function promptFor(reqId, extra) { openTabQuiet({ kind: 'req', id: reqId }); S.reqTab = reqById(reqId).script.tab; S.after = () => { runSend(reqById(reqId)); if (extra) extra(); }; }
+let STATES = [
+  ['Request with a script (Create order)', () => { openTabQuiet({ kind: 'req', id: 'r1' }); S.reqTab = 'Pre-request Script'; }],
+  ['Prompt: new public host (editor)', () => { S.role = 'editor'; promptFor('r1'); }],
+  ['Prompt: private address, 2 requests waiting', () => { S.role = 'editor'; promptFor('r2'); }],
+  ['Prompt: redirect to a new host', () => { S.role = 'editor'; promptFor('r4'); }],
+  ['Prompt: viewer (Block only)', () => { S.role = 'viewer'; promptFor('r1'); }],
+  ['Prompt: guest mode (Allow once only)', () => { S.role = 'guest'; promptFor('r1'); }],
+  ['Prompt: waiting, 5 s left (then times out)', () => { S.role = 'editor'; promptFor('r1', () => { S.prompt.left = 5; openPrompt(); }); }],
+  ['Blocked: script error + Console line', () => { S.role = 'editor'; promptFor('r1', () => answer('block')); }],
+  ['Timed out: blocked after 60 s', () => { S.role = 'editor'; promptFor('r1', () => answer('timeout')); }],
+  ['Settings > Script hosts (editor)', () => { S.role = 'editor'; S.after = () => wsSettingsDialog('script-hosts'); }],
+  ['Settings > Script hosts (viewer, read-only)', () => { S.role = 'viewer'; S.after = () => wsSettingsDialog('script-hosts'); }],
+  ['Settings > Script hosts: add error', () => { S.role = 'owner'; S.addVal = '*'; S.addErr = 'A star alone would allow every host. Use *.example.com instead.'; S.after = () => { wsSettingsDialog('script-hosts'); S.addErr = 'A star alone would allow every host. Use *.example.com instead.'; wsSettingsDialog(); }; }],
+  ['Settings > Script hosts: empty list', () => { S.role = 'admin'; S.hosts = []; S.after = () => wsSettingsDialog('script-hosts'); }],
+  ['Another member added a host (realtime)', () => { S.role = 'editor'; S.after = () => { wsSettingsDialog('script-hosts'); setTimeout(() => { S.hosts.unshift({ id: uid(), host: 'auth.partner-pay.com', by: 'Noa Cohen', at: '2026-12-12', source: 'approved' }); S.lastAdded = 'auth.partner-pay.com'; if (S.settingsOpen) wsSettingsDialog(); toast('Noa Cohen allowed auth.partner-pay.com', 'Scripts in Acme team can now call it.', 'info'); }, 1200); }; }],
+  ['Runner + CLI: blocked hosts (editor)', () => { S.role = 'editor'; S.runner = runCollection(); S.consoleOpen = true; openTabQuiet({ kind: 'runner', id: 'run' }); }],
+  ['Runner: viewer', () => { S.role = 'viewer'; S.runner = runCollection(); openTabQuiet({ kind: 'runner', id: 'run' }); }],
+  ['Console: blocked line (open)', () => { S.role = 'editor'; promptFor('r2', () => { answer('block'); S.consoleOpen = true; render(); }); }],
+];
+function openTabQuiet(t) { const i = S.tabs.findIndex((x) => x.kind === t.kind && x.id === t.id); if (i >= 0) S.active = i; else { S.tabs.push(t); S.active = S.tabs.length - 1; } S.reqTab = 'Body'; }
+let protoExtra = () => '';
+function renderProto() {
+  const p = $('#proto'); if (p.classList.contains('hide')) return;
+  const phone = document.body.classList.contains('force-phone');
+  p.innerHTML = `<h4>Role</h4><div class="seg">${['owner', 'editor', 'admin', 'viewer', 'guest'].map((r) => `<button class="${S.role === r ? 'on' : ''}" data-act="pRole" data-id="${r}" data-testid="proto-role-${r}">${r[0].toUpperCase() + r.slice(1)}</button>`).join('')}</div>
+    <h4>Width</h4><div class="seg"><button class="${!phone ? 'on' : ''}" data-act="pPhone" data-id="0" data-testid="proto-width-auto">Window width</button><button class="${phone ? 'on' : ''}" data-act="pPhone" data-id="1" data-testid="proto-width-phone">Phone 390px</button><button data-act="theme">Light / dark</button></div>
+    ${protoExtra()}
+    <h4>States</h4><div class="states">${STATES.map(([n], i) => `<button data-act="pState" data-i="${i}" data-testid="state-${i}">${esc(n)}</button>`).join('')}</div>
+    <h4>Reset</h4><div class="seg"><button data-act="pReset" data-testid="proto-reset">Reset all data</button></div>`;
+}
+Object.assign(A, {
+  pRole(el) { S.role = el.dataset.id; S.workspace = S.role === 'guest' ? 'This browser' : 'Acme team'; render(); renderProto(); if (S.prompt) openPrompt(); else if (S.settingsOpen) wsSettingsDialog(); },
+  pPhone(el) { document.body.classList.toggle('force-phone', el.dataset.id === '1'); render(); renderProto(); if (S.prompt) openPrompt(); else if (S.settingsOpen) wsSettingsDialog(); },
+  pState(el) { clearInterval(promptTimer); closeLayer(); $('#toasts').innerHTML = ''; const role = S.role; S = SEED(); S.role = role; STATES[+el.dataset.i][1](); S.workspace = S.role === 'guest' ? 'This browser' : 'Acme team'; render(); renderProto(); const f = S.after; S.after = null; if (f) f(); },
+  pReset() { clearInterval(promptTimer); closeLayer(); S = SEED(); render(); renderProto(); },
+});
+
+render();
+</script>
+</body>
+</html>

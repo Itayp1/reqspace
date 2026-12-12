@@ -1,0 +1,50 @@
+import { useEffect, useState } from 'react';
+import { ShieldAlert } from 'lucide-react';
+import { ModalOverlay } from '../common/ModalOverlay';
+import { DialogPanel } from '../ui/Dialog';
+import { Button } from '../ui/Button';
+import { useEscape } from '../../hooks/useEscape';
+import { useAuthStore } from '../../store/authStore';
+import { SCRIPT_HOST_ASK_MS, useScriptHostStore } from '../../store/scriptHostStore';
+
+/** The question a script's request to a host outside the workspace list raises (spec: docs/plans/script-allowed-hosts-spec.md). */
+export function ScriptHostPrompt() {
+  const q = useScriptHostStore((s) => s.questions[0]);
+  const count = useScriptHostStore((s) => s.questions.filter((x) => x.host === s.questions[0]?.host).length);
+  const answer = useScriptHostStore((s) => s.answer);
+  const user = useAuthStore((s) => s.user);
+  const role = useAuthStore((s) => s.activeWorkspace?.myRole);
+  const [left, setLeft] = useState(SCRIPT_HOST_ASK_MS / 1000);
+  useEffect(() => {
+    if (!q) return;
+    setLeft(SCRIPT_HOST_ASK_MS / 1000);
+    const t = setInterval(() => setLeft((n) => Math.max(0, n - 1)), 1000);
+    return () => clearInterval(t);
+  }, [q]);
+  useEscape(q ? () => answer(q.host, false, false) : undefined);
+  if (!q) return null;
+  const guest = !!user?.isGuest;
+  const canApprove = guest || (!!role && role !== 'viewer') || !!user?.isSuperAdmin;
+  const canAlways = canApprove && !guest;
+  return (
+    <ModalOverlay z="z-[300]">
+      <DialogPanel role="alertdialog" aria-modal="true" aria-labelledby="shp-title" aria-describedby="shp-desc" data-testid="script-host-prompt" data-private={q.private} data-viewer={!canApprove} className="max-w-[480px]">
+        <div className="p-4 space-y-3">
+          <h2 id="shp-title" className="text-lg font-bold flex items-center gap-2"><ShieldAlert className="w-5 h-5 text-warning" aria-hidden="true" />{q.private ? 'A script wants to call a private address' : 'A script wants to call a new host'}</h2>
+          <p id="shp-desc" className="text-sm text-text-muted">A script in this request asked to contact a host that is not in this workspace's Script allowed hosts.</p>
+          <div className="font-mono text-sm break-all bg-surface border border-border rounded p-2" data-testid="script-host-name">{q.host}<div className="text-xs text-text-muted">{q.url}</div></div>
+          {q.private && <p role="note" data-testid="script-host-private-warning" className="text-xs bg-danger-subtle border border-danger/30 text-danger rounded p-2"><b>This is a private address</b> (your own computer or local network). A script that calls it can read internal services and send what it finds somewhere else. Allow it only if you trust everyone who can edit this script.</p>}
+          {count > 1 && <p data-testid="script-host-count" className="text-xs text-text-muted">{count} requests to this host are waiting. Your answer applies to all of them.</p>}
+          {guest && <p data-testid="script-host-guest-note" className="text-xs text-text-muted">Guest mode has no workspace list, so nothing is saved. The script will ask again next time.</p>}
+          {!canApprove && <p data-testid="script-host-viewer-note" className="text-xs text-text-muted">Only editors and owners can allow a host. Ask one of them to add it to the list.</p>}
+          <p data-testid="script-host-countdown" className="text-xs text-text-muted">Blocks automatically in <b data-testid="script-host-seconds">{left}</b> s</p>
+        </div>
+        <div className="flex flex-wrap justify-end gap-2 p-4 border-t border-border">
+          {canAlways && <Button variant="secondary" data-testid="script-host-allow-always" title={`Adds ${q.host} to this workspace's Script allowed hosts`} onClick={() => answer(q.host, true, true)}>Always allow in this workspace</Button>}
+          {canApprove && <Button variant="secondary" data-testid="script-host-allow-once" onClick={() => answer(q.host, true, false)}>Allow once</Button>}
+          <Button autoFocus data-testid="script-host-block" onClick={() => answer(q.host, false, false)}>Block</Button>
+        </div>
+      </DialogPanel>
+    </ModalOverlay>
+  );
+}

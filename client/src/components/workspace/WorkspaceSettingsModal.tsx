@@ -16,6 +16,7 @@ import { DuplicateWorkspaceModal } from './DuplicateWorkspaceModal';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
 import { apiErrorMessage } from '../../utils/apiError';
 import { InviteLinksTab } from './InviteLinksTab';
+import { ScriptHostsTab } from './ScriptHostsTab';
 import { ACTION_TEXT, changedFieldsText } from '../../utils/auditActions';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -32,9 +33,9 @@ function activityText(log: { action: string; details?: any }) {
   return { verb, name: typeof name === 'string' ? name : '', extra };
 }
 
-export default function WorkspaceSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'members' | 'links' | 'activity' }) {
+export default function WorkspaceSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'members' | 'links' | 'script-hosts' | 'activity' }) {
   const { activeWorkspace, workspaces, setWorkspaces, setActiveWorkspace, user } = useAuthStore();
-  const [activeTab, setActiveTab] = useState<'general' | 'members' | 'links' | 'activity'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'general' | 'members' | 'links' | 'script-hosts' | 'activity'>(initialTab);
   // On a phone the tab row is wider than the dialog: fade the cut edge while more tabs are off-screen (UX-056/220).
   const [name, setName] = useState(activeWorkspace?.name || '');
   const [description, setDescription] = useState('');
@@ -238,6 +239,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
             { id: 'general', label: 'General', testId: 'workspace-general-tab' },
             { id: 'members', label: 'Members', testId: 'workspace-members-tab' },
             { id: 'links', label: 'Invite links', testId: 'workspace-links-tab', hidden: !isOwner },
+            { id: 'script-hosts', label: 'Script hosts', testId: 'workspace-script-hosts-tab' },
             { id: 'activity', label: 'Activity', testId: 'workspace-activity-tab' },
           ]} />
 
@@ -438,6 +440,10 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
 
           {activeTab === 'links' && isOwner && activeWorkspace && (
             <InviteLinksTab workspaceId={activeWorkspace._id} confirm={c => setConfirmConfig({ ...c, isOpen: true, onConfirm: () => { setConfirmConfig(prev => ({ ...prev, isOpen: false })); c.onConfirm(); } })} />
+          )}
+
+          {activeTab === 'script-hosts' && activeWorkspace && (
+            <ScriptHostsTab workspaceId={activeWorkspace._id} canManage={activeWorkspace.myRole !== 'viewer' || !!user?.isSuperAdmin} />
           )}
 
           {activeTab === 'activity' && (

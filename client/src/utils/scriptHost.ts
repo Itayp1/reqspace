@@ -6,6 +6,9 @@
 import { collectionWrites, scopeValues, type ScopeLists } from './varScopes';
 import { writtenVariables } from './scriptVarWrites';
 import { isLinkLocalUrl, LINK_LOCAL_BLOCKED } from './linkLocal';
+import { hostOfUrl } from './scriptHosts';
+
+export const hostBlockedMessage = (url: string) => `Blocked: ${hostOfUrl(url) ?? url} is not in this workspace's Script allowed hosts`;
 
 /** What pm.request is built from. bodyDef/auth are the stored definitions (urlencoded, form-data, bearer...). */
 export type SandboxRequest = { url: string; method: string; headers: Record<string, string>; body?: any; id?: string; name?: string; bodyDef?: any; auth?: any };
@@ -33,6 +36,8 @@ export interface ScriptHost {
   /** Performs a pm.sendRequest. */
   send: (request: any) => Promise<any>;
   log: (level: string, message: string) => void;
+  /** Asks whether a script may call this URL (workspace allowed hosts). Absent: no check. false: blocked. */
+  checkHost?: (url: string) => Promise<boolean>;
   /** The stored scopes the script reads. */
   scopes: () => ScopeLists;
   /** A scope's variable list, or undefined when there is none to write to (no active environment). */
@@ -196,7 +201,10 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
         clearTimeout(timer);
         const settled = () => { if (--pendingRequests === 0 && !done) armTimeout(); };
         // blockLinkLocal: the desktop transport checks the address again after DNS and on every redirect.
-        new Promise((send) => send(host.send({ ...payload, timeout: SCRIPT_REQUEST_TIMEOUT_MS, blockLinkLocal: true, signal })))
+        const go = () => host.send({ ...payload, timeout: SCRIPT_REQUEST_TIMEOUT_MS, blockLinkLocal: true, signal });
+        new Promise((send) => send(host.checkHost
+          ? host.checkHost(String(payload.url)).then((ok) => { if (!ok) throw new Error(hostBlockedMessage(String(payload.url))); return go(); })
+          : go()))
           .finally(settled)
           .then((res: any) => {
             if (!done) worker.postMessage({ type: 'sendRequestResult', id, response: { ...res, code: res.status } });

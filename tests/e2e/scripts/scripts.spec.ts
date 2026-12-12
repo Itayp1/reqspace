@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, type Page } from '../fixtures';
-import { pickOption, startNewRequest, expectWorkspaceListed, registerUser, openNewWorkspace } from '../helpers';
+import { pickOption, startNewRequest, expectWorkspaceListed, registerUser, openNewWorkspace, activeWorkspaceId } from '../helpers';
 import { mockServer, scene, envVar } from '../scene';
 test.describe('Script Execution', () => {
   test.describe.configure({ mode: 'serial' });
@@ -123,6 +123,8 @@ test.describe('Script Execution', () => {
 
   test('pm.sendRequest behavior', async ({ page }) => {
     await page.goto('/');
+    await page.request.post(`/api/workspaces/${await activeWorkspaceId(page)}/script-hosts`, { data: { host: 'httpbin.org' } });
+    await page.reload();
     await page.getByTestId('new-tab-btn').click();
     await page.getByTestId('request-url-input').fill('https://httpbin.org/get');
 
@@ -687,6 +689,8 @@ test.describe('Pre-request and test scripts: variables, pm.request, pm.response'
 
     test.beforeEach(async ({ page }) => {
       await registerUser(page, 'sec01', 'SEC01 User');
+      await page.request.post(`/api/workspaces/${await activeWorkspaceId(page)}/script-hosts`, { data: { host: new URL(page.url()).host } });
+      await page.reload();
       await page.route('https://httpbin.org/**', route => route.fulfill({
         status: 200, statusText: 'OK', contentType: 'application/json', body: '{}',
       }));
@@ -779,4 +783,61 @@ test('[BUG-10] an endless pre-request script can be canceled, and otherwise time
   await page.getByTestId('request-send-btn').click();
   await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20_000 });
   expect(seen).toHaveLength(1);
+});
+
+test.describe('[SCRIPT-HOSTS] workspace allowed hosts for script requests', () => {
+  const SCRIPT = "pm.sendRequest('https://new-host.test/ping', function (err, res) { pm.globals.set('sh_result', err ? 'error:' + err.message : 'code:' + res.code); });";
+  const open = async (page: Page) => {
+    const seen = await mockServer(page);
+    await page.route('https://new-host.test/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}', headers: { 'access-control-allow-origin': '*' } }));
+    const s = await scene(page, { preRequestScript: SCRIPT });
+    await page.getByTestId('request-send-btn').click();
+    return { seen, ...s };
+  };
+  const hosts = async (page: Page, wsId: string) => (await (await page.request.get(`/api/workspaces/${wsId}/script-hosts`)).json()).map((h: any) => h.host);
+
+  test('an unlisted host asks; Block fails the request without calling it', async ({ page }) => {
+    let calls = 0;
+    await page.route('https://new-host.test/**', (route) => { calls++; return route.abort(); });
+    await open(page);
+    const dlg = page.getByTestId('script-host-prompt');
+    await expect(dlg).toBeVisible();
+    await expect(page.getByTestId('script-host-name')).toContainText('new-host.test');
+    await page.getByTestId('script-host-block').click();
+    await expect(dlg).toBeHidden();
+    await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
+    expect(calls).toBe(0);
+  });
+
+  test('Allow once lets it through and asks again next time; Always allow adds it to the list', async ({ page }) => {
+    const { wsId } = await open(page);
+    await page.getByTestId('script-host-allow-once').click();
+    await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
+    expect(await hosts(page, wsId)).not.toContain('new-host.test');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('script-host-prompt')).toBeVisible();
+    await page.getByTestId('script-host-allow-always').click();
+    await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
+    expect(await hosts(page, wsId)).toContain('new-host.test');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
+    await expect(page.getByTestId('script-host-prompt')).toHaveCount(0);
+  });
+
+  test('the Script hosts tab lists, adds and removes hosts', async ({ page }) => {
+    await open(page);
+    await page.getByTestId('script-host-block').click();
+    await page.getByTestId('workspace-settings-btn').click();
+    await page.getByTestId('workspace-script-hosts-tab').click();
+    await expect(page.getByTestId('script-host-row').filter({ hasText: 'mock.test' })).toBeVisible();
+    await page.getByTestId('script-host-add-input').fill('https://API.Added.test/v1');
+    await page.getByTestId('script-host-add').click();
+    const row = page.getByTestId('script-host-row').filter({ hasText: 'api.added.test' });
+    await expect(row).toBeVisible();
+    await row.getByTestId('script-host-remove').click();
+    await expect(row).toHaveCount(0);
+    await page.getByTestId('script-host-add-input').fill('*');
+    await page.getByTestId('script-host-add').click();
+    await expect(page.getByTestId('script-host-add-error')).toContainText('*.example.com');
+  });
 });

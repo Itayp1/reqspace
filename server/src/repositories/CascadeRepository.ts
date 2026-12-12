@@ -11,6 +11,7 @@ import {
   SqlSharedLink,
   SqlWorkspaceInvite,
   SqlWorkspaceInviteLink,
+  SqlWorkspaceScriptHost,
   SqlCollectionFork,
   SqlApiSchema,
   SqlForkItemHash,
@@ -147,6 +148,7 @@ export const CascadeRepository = {
     await SqlSharedLink.destroy({ where: { workspaceId }, transaction });
     await SqlWorkspaceInvite.destroy({ where: { workspaceId }, transaction });
     await SqlWorkspaceInviteLink.destroy({ where: { workspaceId }, transaction });
+    await SqlWorkspaceScriptHost.destroy({ where: { workspaceId }, transaction });
     await SqlCollection.destroy({ where: { workspaceId }, transaction });
     await SqlEnvironment.destroy({ where: { workspaceId }, transaction });
     await SqlGlobalEnvironment.destroy({ where: { workspaceId }, transaction });

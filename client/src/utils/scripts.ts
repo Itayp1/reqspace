@@ -3,6 +3,7 @@ import { useEnvironmentStore } from '../store/environmentStore';
 import { scopeLists } from './variables';
 import { useConsoleStore } from '../store/consoleStore';
 import { sendRequest } from '../transport';
+import { askScriptHost } from '../store/scriptHostStore';
 import { executeScript, type ScriptHost, type ScriptOptions, type ScriptWorker, type SandboxRequest } from './scriptHost';
 
 export { diffRequestMods, type SandboxRequest } from './scriptHost';
@@ -12,6 +13,7 @@ function appHost(collectionId?: string): ScriptHost {
   return {
     createWorker: () => new SandboxWorker() as unknown as ScriptWorker,
     send: (request) => sendRequest(request),
+    checkHost: askScriptHost,
     log: (level, message) => useConsoleStore.getState().addLog({ type: level as any, message }),
     scopes: () => scopeLists(collectionId),
     readScope: (scope) => {

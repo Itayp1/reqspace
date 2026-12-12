@@ -173,6 +173,45 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
   });
 
   // SCALE-4c: edits inside collections land in the audit log, under the workspace, without bodies or secrets.
+  describe('script allowed hosts (workspace allowlist for script requests)', () => {
+    let viewerToken: string;
+    beforeAll(async () => {
+      const viewer = await SqlUser.create({ name: 'Viewer User', email: 'viewer-hosts@example.com', passwordHash: 'hash' });
+      await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: viewer.id, role: 'viewer' }]);
+      workspaceRoleCache.clear();
+      viewerToken = sign({ sub: viewer.id }, getJwtSecret() as string, { expiresIn: '1h' });
+    });
+    const as = (t: string) => ({ Cookie: `token=${t}` });
+    let hostId: string;
+
+    it('an editor adds a host; it is normalised and records who added it', async () => {
+      const res = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token)).send({ host: 'https://API.Example.com/v1?x=1' });
+      expect(res.status).toBe(201);
+      expect(res.body.host).toBe('api.example.com');
+      expect(res.body.source).toBe('manual');
+      expect(res.body.addedBy.name).toBe('Editor User');
+      hostId = res.body.id;
+    });
+
+    it('rejects a duplicate (409) and a lone * (400)', async () => {
+      const dup = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token)).send({ host: 'api.example.com' });
+      expect(dup.status).toBe(409);
+      const star = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token)).send({ host: '*' });
+      expect(star.status).toBe(400);
+    });
+
+    it('a viewer can read the list but cannot add or remove (403)', async () => {
+      expect((await request(server).get(`/api/workspaces/${workspace.id}/script-hosts`).set(as(viewerToken))).body.map((h: any) => h.host)).toContain('api.example.com');
+      expect((await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(viewerToken)).send({ host: 'evil.example.net' })).status).toBe(403);
+      expect((await request(server).delete(`/api/workspaces/${workspace.id}/script-hosts/${hostId}`).set(as(viewerToken))).status).toBe(403);
+    });
+
+    it('an editor removes a host (and a second delete is 404)', async () => {
+      expect((await request(server).delete(`/api/workspaces/${workspace.id}/script-hosts/${hostId}`).set(as(token))).status).toBe(200);
+      expect((await request(server).delete(`/api/workspaces/${workspace.id}/script-hosts/${hostId}`).set(as(token))).status).toBe(404);
+    });
+  });
+
   describe('WSDL-EXPORT a collection file carries its WSDL', () => {
     const wsdl = `<?xml version="1.0"?>
 <wsdl:definitions name="PingSvc" targetNamespace="urn:ping" xmlns:tns="urn:ping" xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema">

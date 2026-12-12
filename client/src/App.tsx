@@ -1,3 +1,4 @@
+import { ScriptHostPrompt } from './components/script/ScriptHostPrompt';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import api from './api/axios';
@@ -242,6 +243,7 @@ function App() {
       <ForcePasswordChangeModal />
       <ExtensionDownloadModal />
       <SocketSync />
+      <ScriptHostPrompt />
       <LockDialogHost />
       <OutdatedDialogHost />
       <LocalMoveHost />

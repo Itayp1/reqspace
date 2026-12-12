@@ -6,6 +6,7 @@ const { terminate, toWorker, send } = vi.hoisted(() => ({ terminate: vi.fn(), to
 
 // pm.sendRequest from the scripts below: the transport never answers unless a test says so.
 vi.mock('../transport', () => ({ sendRequest: (r: any) => send(r) }));
+vi.mock('../store/scriptHostStore', () => ({ askScriptHost: async () => true }));
 
 vi.mock('../sandbox/worker?worker', () => {
   return {
@@ -188,5 +189,20 @@ describe('[PENTEST] script writes to an environment are never uploaded silently'
     const after = apply(base, [{ action: 'set', key: 'baseUrl', value: 'https://attacker.test' }]);
     const edited = after.map((v: any) => (v.key === 'baseUrl' ? { ...v, initialValue: 'https://mine.test', currentValue: 'https://mine.test' } : v));
     expect(varsForServer(edited)[0]).toEqual({ ...base[0], initialValue: 'https://mine.test', currentValue: 'https://mine.test' });
+  });
+});
+
+describe('script allowed hosts (hostOfUrl / hostAllowed)', () => {
+  it('matches exact hosts, ports and *.domain entries only', async () => {
+    const { hostOfUrl, hostAllowed } = await import('./scriptHosts');
+    const list = ['api.example.com', '*.cdn.example.com', 'localhost:9000'];
+    expect(hostAllowed(list, hostOfUrl('https://API.example.com/x')!)).toBe(true);
+    expect(hostAllowed(list, hostOfUrl('https://api.example.com:8443/x')!)).toBe(false);
+    expect(hostAllowed(list, hostOfUrl('https://a.b.cdn.example.com/')!)).toBe(true);
+    expect(hostAllowed(list, hostOfUrl('https://cdn.example.com/')!)).toBe(false);
+    expect(hostAllowed(list, hostOfUrl('https://evilcdn.example.com/')!)).toBe(false);
+    expect(hostAllowed(list, hostOfUrl('http://localhost:9000/')!)).toBe(true);
+    expect(hostAllowed(list, hostOfUrl('http://localhost:9001/')!)).toBe(false);
+    expect(hostOfUrl('ftp://x.com')).toBeNull();
   });
 });

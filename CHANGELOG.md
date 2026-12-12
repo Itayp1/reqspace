@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.14.1 (2026-12-12)
+- Scripts can only call hosts on your workspace's new "Script hosts" list. When a script tries another host, a dialog asks you to Block it, Allow once, or Always allow it in the workspace (editors and owners; viewers can only block). Existing workspaces start with the hosts their requests already use. The Collection Runner blocks unlisted hosts instead of asking.
+
 ## 1.14.0 (2026-12-12)
 - This release rolls up everything since 1.13: guest mode with local browser storage and moving your work to an account, a desktop start screen, a proxy choice (none, system or custom), `axios` and `fetch` in scripts, Express-style middleware snippets, favorite collections at the top of Collections, and safer scripts.
 

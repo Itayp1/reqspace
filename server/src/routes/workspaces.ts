@@ -11,7 +11,8 @@ import { UserRepository } from '../repositories/UserRepository';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { v4 as uuidv4 } from 'uuid';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
-import { SqlWorkspace, SqlUser, SqlCollection, SqlFolder, SqlRequest } from '../db/sql-models';
+import { SqlWorkspace, SqlUser, SqlCollection, SqlFolder, SqlRequest, SqlWorkspaceScriptHost } from '../db/sql-models';
+import { normalizeScriptHost } from '../utils/scriptHosts';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
@@ -374,6 +375,47 @@ router.delete('/:id/invite-links/:linkId', requireWorkspaceRole('owner'), async 
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip, details: { linkId: req.params.linkId },
   });
   return res.json({ message: 'Invite link revoked' });
+});
+
+// ── Script allowed hosts (docs/plans/script-allowed-hosts-spec.md) ───────────
+const MAX_SCRIPT_HOSTS = 500;
+
+async function scriptHostRows(workspaceId: string) {
+  const rows = await SqlWorkspaceScriptHost.findAll({ where: { workspaceId }, order: [['createdAt', 'ASC']], raw: true }) as any[];
+  const ids = [...new Set(rows.map((r) => r.addedBy).filter(Boolean))] as string[];
+  const users = ids.length ? await SqlUser.findAll({ where: { id: ids }, attributes: ['id', 'name'], raw: true }) as any[] : [];
+  const byId = new Map(users.map((u) => [String(u.id), u.name]));
+  return rows.map((r) => ({ id: r.id, host: r.host, source: r.source, addedBy: r.addedBy ? { id: r.addedBy, name: byId.get(String(r.addedBy)) ?? null } : null, addedAt: r.createdAt }));
+}
+
+router.get('/:id/script-hosts', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
+  return res.json(await scriptHostRows(req.params.id));
+});
+
+router.post('/:id/script-hosts', validate(schemas.addScriptHostSchema), requireWorkspaceRole('editor'), async (req: AuthRequest, res: Response) => {
+  const parsed = normalizeScriptHost(req.body.host);
+  if ('error' in parsed) return res.status(400).json({ message: parsed.error });
+  const workspaceId = req.params.id;
+  if (await SqlWorkspaceScriptHost.count({ where: { workspaceId } }) >= MAX_SCRIPT_HOSTS) {
+    return res.status(400).json({ message: `A workspace can allow up to ${MAX_SCRIPT_HOSTS} script hosts` });
+  }
+  const existing = await SqlWorkspaceScriptHost.findOne({ where: { workspaceId, host: parsed.host } });
+  if (existing) return res.status(409).json({ message: `${parsed.host} is already in the list` });
+  const row = await SqlWorkspaceScriptHost.create({ workspaceId, host: parsed.host, addedBy: String(req.user!._id), source: req.body.source ?? 'manual' });
+  logAudit(String(req.user!._id), 'workspace.script-host.add', { targetType: 'Workspace', targetId: workspaceId, ip: req.ip, details: { host: parsed.host, source: row.source } });
+  emitToWorkspace(workspaceId, 'workspace:script-hosts', { workspaceId });
+  const added = (await scriptHostRows(workspaceId)).find((r) => r.id === row.id);
+  return res.status(201).json(added);
+});
+
+router.delete('/:id/script-hosts/:hostId', requireWorkspaceRole('editor'), async (req: AuthRequest, res: Response) => {
+  const workspaceId = req.params.id;
+  const row = isValidId(req.params.hostId) ? await SqlWorkspaceScriptHost.findOne({ where: { id: req.params.hostId, workspaceId } }) : null;
+  if (!row) return res.status(404).json({ message: 'Host not found' });
+  await row.destroy();
+  logAudit(String(req.user!._id), 'workspace.script-host.remove', { targetType: 'Workspace', targetId: workspaceId, ip: req.ip, details: { host: row.host } });
+  emitToWorkspace(workspaceId, 'workspace:script-hosts', { workspaceId });
+  return res.json({ message: 'Host removed' });
 });
 
 // ── PUT /api/workspaces/:id/members/:userId – Change role ───────────────────
