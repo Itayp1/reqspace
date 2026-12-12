@@ -49,7 +49,6 @@ test.describe('guest mode', () => {
 
     await expect(page.getByTestId('toast-success').filter({ hasText: 'We made this collection for your requests.' })).toBeVisible();
     await expect(page.getByTestId('node-My requests')).toBeVisible();
-    await treeNode(page, 'My requests').click();
     await expect(page.getByTestId('node-GET /users/1')).toBeVisible();
 
     await page.getByTestId('toast-rename-col').click();

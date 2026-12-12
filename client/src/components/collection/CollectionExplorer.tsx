@@ -13,7 +13,7 @@ import { useToastStore } from '../../store/toastStore';
 import { InlineNameInput } from '../common/InlineNameInput';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { unlessGuest, lockIcon } from '../common/GuestLock';
-import { useIsGuest } from '../../utils/guestMode';
+import { useIsGuest, isGuestUser } from '../../utils/guestMode';
 import { MoveRequestModal } from '../request/MoveRequestModal';
 import { CollectionRunnerModal } from './CollectionRunnerModal';
 import { GroupEditModal } from './GroupEditModal';
@@ -373,7 +373,7 @@ const RequestNodeImpl = ({
     { label: 'Rename', separator: true, onClick: () => setIsRenaming(true) },
     { label: 'Duplicate', onClick: () => onDuplicate(request._id) },
     { label: 'Move to…', onClick: () => onMove(request._id, request.name) },
-    { label: 'Copy to workspace', icon: useIsGuest() ? lockIcon : undefined, onClick: unlessGuest('copyws', () => {
+    { label: 'Copy to workspace', icon: isGuestUser() ? lockIcon : undefined, onClick: unlessGuest('copyws', () => {
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'request', id: request._id, name: request.name } });
       window.dispatchEvent(event);
     })},
@@ -572,7 +572,7 @@ const FolderNodeImpl = ({
     }},
     ...(canBulkEdit ? findReplaceItems(collectionId, folder._id) : []),
     { label: 'Duplicate', onClick: () => onDuplicate('folder', folder._id) },
-    ...(useIsGuest() ? [] : [{ label: 'View Documentation', separator: true, onClick: () => {
+    ...(isGuestUser() ? [] : [{ label: 'View Documentation', separator: true, onClick: () => {
       const name = useCollectionStore.getState().collections.find(c => c._id === collectionId)?.name || '';
       window.dispatchEvent(new CustomEvent('view-documentation', { detail: { id: collectionId, name, folderId: folder._id, folderName: folder.name } }));
     }}]),
