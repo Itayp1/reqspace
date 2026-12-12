@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.13.0 (2026-12-12)
+- The Chrome Web Store extension, the offline extension file, the address check before Send and the request tab click fix are now in the main release (details under 1.12.1 to 1.12.4).
+
 ## 1.12.4 (2026-12-12)
 - Clicking a request tab (Headers, Body, Script...) right after typing a URL with an undefined {{variable}} now works on the first click.
 ## 1.12.3 (2026-12-12)
