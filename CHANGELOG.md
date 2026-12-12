@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.13.2 (2026-12-12)
+- Paste a cURL command anywhere outside a text field and Import opens on its cURL tab with the command filled in.
+
 ## 1.13.1 (2026-12-12)
 - The "Choose file" list of a form-data row shows in full instead of being hidden by the table.
 - A focused Key field no longer draws its orange frame over the Text/File type list.

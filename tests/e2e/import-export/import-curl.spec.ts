@@ -54,6 +54,23 @@ test('cURL import is disabled with a parse error until the command is valid', as
   await expect(page.getByTestId('import-submit')).toBeEnabled();
 });
 
+/** A cURL command pasted outside any text field opens Import on its cURL tab, filled in (not imported yet). */
+test('pasting a cURL command anywhere opens Import with it filled in', async ({ page }) => {
+  await registerUser(page, 'curl_paste_anywhere');
+  const cmd = 'curl -X POST "https://paste.example.test/items" -H "X-Paste: 1"';
+  const paste = (text: string) => page.evaluate(t => {
+    const dt = new DataTransfer(); dt.setData('text/plain', t);
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, text);
+  await paste('just some text');
+  await expect(page.getByTestId('import-curl-input')).toHaveCount(0);
+  await paste(cmd);
+  await expect(page.getByTestId('import-curl-input')).toHaveValue(cmd);
+  await page.getByTestId('import-submit').click();
+  await expect(page.getByTestId('method-select')).toHaveValue('POST');
+  await expect(page.getByTestId('request-url-input')).toHaveValue('https://paste.example.test/items');
+});
+
 // parseCurl is a pure function, so this needs no browser or server. BUG-05/07/08 are covered by
 // server/src/tests/curlParser.test.ts; BUG-06 stays here for its `-XPUT` assertion.
 test.describe('cURL import parser', () => {

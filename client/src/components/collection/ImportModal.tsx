@@ -154,11 +154,11 @@ async function wsdlSchemaProblem(schemaId?: string): Promise<string | null> {
   }
 }
 
-export default function ImportModal({ onClose, initialFiles, initialTab }: { onClose: () => void; initialFiles?: File[]; initialTab?: 'wsdl' }) {
+export default function ImportModal({ onClose, initialFiles, initialTab, initialCurl }: { onClose: () => void; initialFiles?: File[]; initialTab?: 'wsdl' | 'curl'; initialCurl?: string }) {
   useEscape(onClose);
   const { activeWorkspace } = useAuthStore();
   const [activeTab, setActiveTab] = useState<'file' | 'openapi' | 'curl' | 'raw' | 'wsdl'>(initialTab ?? 'file');
-  const [rawData, setRawData] = useState('');
+  const [rawData, setRawData] = useState(initialCurl ?? '');
   const [openApiRaw, setOpenApiRaw] = useState('');
   const [wsdlUrl, setWsdlUrl] = useState('');
   const [loading, setLoading] = useState(false);

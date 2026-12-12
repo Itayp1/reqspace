@@ -29,7 +29,8 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
     return () => { window.removeEventListener('open-workspace-members', f); window.removeEventListener('reqspace:open-environments', openEnvs); };
   }, []);
   const [showImportModal, setShowImportModal] = useState(false);
-  const [importTab, setImportTab] = useState<'wsdl' | undefined>();
+  const [importTab, setImportTab] = useState<'wsdl' | 'curl' | undefined>();
+  const [importCurl, setImportCurl] = useState<string | undefined>();
   const [showRecycleBin, setShowRecycleBin] = useState(false);
   const [creatingWs, setCreatingWs] = useState(false);
   const [joiningByLink, setJoiningByLink] = useState(false);
@@ -52,6 +53,23 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
     const h = (e: Event) => { if (canImportRef.current) { setImportTab((e as CustomEvent).detail?.tab); setShowImportModal(true); } };
     window.addEventListener('open-import', h);
     return () => window.removeEventListener('open-import', h);
+  }, []);
+
+  // A cURL command pasted outside any text field opens Import on its cURL tab, filled in.
+  useEffect(() => {
+    const h = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (!canImportRef.current || t?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+      const text = e.clipboardData?.getData('text/plain') ?? '';
+      if (!/^\s*curl\s/i.test(text)) return;
+      e.preventDefault();
+      setShowImportModal(false);
+      setImportTab('curl');
+      setImportCurl(text.trim());
+      setTimeout(() => setShowImportModal(true), 0); // remount so a second paste refills it
+    };
+    window.addEventListener('paste', h);
+    return () => window.removeEventListener('paste', h);
   }, []);
 
   // Files dropped anywhere on the window that Import takes (WindowFileDrop looked at their content) open Import with them.
@@ -224,7 +242,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
 
       {joiningByLink && <JoinWithLinkModal onClose={() => setJoiningByLink(false)} />}
       {showWorkspaceModal && <WorkspaceSettingsModal initialTab={wsModalTab} onClose={() => setShowWorkspaceModal(false)} />}
-      {showImportModal && <ImportModal initialFiles={droppedFiles} initialTab={importTab} onClose={() => { setShowImportModal(false); setDroppedFiles(undefined); setImportTab(undefined); }} />}
+      {showImportModal && <ImportModal initialFiles={droppedFiles} initialTab={importTab} initialCurl={importCurl} onClose={() => { setShowImportModal(false); setDroppedFiles(undefined); setImportTab(undefined); setImportCurl(undefined); }} />}
     </nav>
   );
 }
