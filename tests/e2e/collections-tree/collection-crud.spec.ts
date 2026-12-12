@@ -371,6 +371,12 @@ test.describe('Favorites', () => {
     await expect(page.getByTestId('favorites-count')).toHaveText('1');
     await expect(section.getByTestId('favorite-row')).toHaveText('Charlie');
     await expect(page.getByTestId('favorite-mark-Charlie')).toBeVisible();
+    // The star stays in place when the row is hovered (its buttons appear without pushing it aside).
+    await page.mouse.move(0, 0);
+    const still = (await page.getByTestId('favorite-mark-Charlie').boundingBox())!;
+    await treeNode(page, 'Charlie').hover();
+    await expect(treeNode(page, 'Charlie').getByTestId('add-request-btn')).toBeVisible();
+    expect((await page.getByTestId('favorite-mark-Charlie').boundingBox())!.x).toBe(still.x);
     // The tree keeps its own order (the section replaces pinning to the top).
     expect(await names()).toEqual(['Bravo', 'Alpha', 'Charlie']);
 
@@ -391,6 +397,11 @@ test.describe('Favorites', () => {
     await page.getByTestId('action-menu-remove-from-favorites').click();
     await expect(page.getByTestId('favorites-section')).toHaveCount(0);
     await expect(page.getByTestId('favorite-mark-Charlie')).toHaveCount(0);
+    // Clicking the star itself removes the favorite too.
+    await openNodeMenu(page, 'Charlie');
+    await page.getByTestId('action-menu-add-to-favorites').click();
+    await page.getByTestId('favorite-mark-Charlie').click();
+    await expect(page.getByTestId('favorites-section')).toHaveCount(0);
   });
 
   test('collections pinned before the upgrade are favorites; a deleted one drops out of the section', async ({ page }) => {

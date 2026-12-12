@@ -439,7 +439,7 @@ const RequestNodeImpl = ({
           <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" /><span className="truncate">Not in WSDL</span>
         </span>
       )}
-      {!isRenaming && isFavorite && <FavoriteMark name={request.name} />}
+      {!isRenaming && isFavorite && <FavoriteMark name={request.name} onRemove={() => toggleFavorite('request', activeWsId, request._id)} />}
       {!isRenaming && (
         <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0 self-center">
           <ActionMenu options={menuOptions} />
@@ -451,10 +451,12 @@ const RequestNodeImpl = ({
 };
 
 /** The filled star on a favorite tree row: always shown, also on touch. */
-const FavoriteMark = ({ name }: { name: string }) => (
-  <span data-testid={`favorite-mark-${name}`} title="Favorite" className="self-center shrink-0 inline-flex mx-1 text-warning">
-    <Star size={12} className="fill-current" role="img" aria-label="Favorite" />
-  </span>
+const FavoriteMark = ({ name, onRemove }: { name: string; onRemove: () => void }) => (
+  <button type="button" data-testid={`favorite-mark-${name}`} title="Remove from favorites" aria-label={`Remove ${name} from favorites`}
+    onClick={(e) => { e.stopPropagation(); onRemove(); }}
+    className="self-center shrink-0 inline-flex mx-1 p-0.5 rounded text-warning hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary">
+    <Star size={12} className="fill-current" aria-hidden="true" />
+  </button>
 );
 
 // The tree can hold thousands of rows. The callback props are re-created on every
@@ -617,7 +619,7 @@ const FolderNodeImpl = ({
                 aria-label={`Add request to ${folder.name}`}
                 title="Add request"
                 onClick={(e) => { e.stopPropagation(); setIsOpen(true); setCreating('request'); }}
-                className="w-0 p-0 overflow-hidden group-hover:w-auto group-hover:p-1 focus-visible:w-auto focus-visible:p-1 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary pointer-coarse:hidden text-text-muted hover:text-text"
+                className="p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary pointer-coarse:hidden text-text-muted hover:text-text"
               >
                 <Plus size={13} aria-hidden="true" />
               </button>
@@ -892,7 +894,7 @@ const CollectionNodeImpl = ({
             />
           </span>
         )}
-        {!isRenaming && isFavorite && <FavoriteMark name={collection.name} />}
+        {!isRenaming && isFavorite && <FavoriteMark name={collection.name} onRemove={() => toggleFavorite('collection', activeWorkspace?._id, collection._id)} />}
         {!isRenaming && (
           <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0">
             {canEdit && (
@@ -914,7 +916,7 @@ const CollectionNodeImpl = ({
                 aria-label={`Add request to ${collection.name}`}
                 title="Add request"
                 onClick={(e) => { e.stopPropagation(); if (!isOpen) onToggle(); setCreating('request'); }}
-                className="w-0 p-0 overflow-hidden group-hover:w-auto group-hover:p-1 focus-visible:w-auto focus-visible:p-1 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary pointer-coarse:hidden text-text-muted hover:text-text"
+                className="p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary pointer-coarse:hidden text-text-muted hover:text-text"
               >
                 <Plus size={13} aria-hidden="true" />
               </button>

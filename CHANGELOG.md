@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.13.5 (2026-12-12)
+- The favorite star on a collection or folder row no longer jumps aside when you point at the row, and clicking it removes the favorite.
+
 ## 1.13.4 (2026-12-12)
 - Picking a variable from the `{{` list in a JSON body puts quotes around it when its value is text (`"{{name}}"`); numbers, true/false and names that are not set go in without quotes. Turn it off in Settings > Features.
 
