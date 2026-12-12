@@ -1,0 +1,93 @@
+name: E2E (all tests)
+
+# The whole e2e suite split over 15 parallel jobs (GitHub allows 20 at once on a public repo):
+#   5 browser shards + 8 Electron shards + 1 perf job + 1 @ratelimit job.
+# Files are split by measured time (scripts/e2e-shard.js, tests/e2e/shard-durations.json), not by test count.
+# Called by docker-publish.yml: the dev image is built only when every job here is green.
+# Refresh the times now and then: node scripts/e2e-shard.js --update <the results-*.json of a run>.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+env:
+  CI: 'true'
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/e2e-setup
+      - name: Playwright, browser shard ${{ matrix.shard }}/5 (perf tests run in their own job)
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: results-browser-${{ matrix.shard }}.json
+        run: |
+          # One more pass over only the failed tests, on a fresh server: a hung Electron window or runner stall can take a whole worker down
+          # with it (tests that would have passed), and Playwright's own retries cannot restart that worker. A real failure fails twice.
+          T="$(node scripts/e2e-shard.js browser ${{ matrix.shard }} 5)"
+          pnpm exec playwright test --project=sqlite $T --grep-invert "seeded perf|API performance" --trace off --reporter=list,json \
+            || pnpm exec playwright test --project=sqlite $T --grep-invert "seeded perf|API performance" --trace off --reporter=list,json --last-failed
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: results-browser-${{ matrix.shard }}
+          path: results-browser-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+
+  electron:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/e2e-setup
+      - name: Let Electron start without the SUID sandbox helper
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: Install a virtual screen
+        run: sudo apt-get install -y xvfb
+      - name: Playwright, Electron shard ${{ matrix.shard }}/8
+        env:
+          REQSPACE_TARGET: electron
+          REQSPACE_ELECTRON_TIMEOUT_MS: '45000'
+          ELECTRON_DISABLE_SANDBOX: '1'
+          PLAYWRIGHT_JSON_OUTPUT_NAME: results-electron-${{ matrix.shard }}.json
+        run: |
+          # One more pass over only the failed tests, on a fresh server: a hung Electron window or runner stall can take a whole worker down
+          # with it (tests that would have passed), and Playwright's own retries cannot restart that worker. A real failure fails twice.
+          T="$(node scripts/e2e-shard.js electron ${{ matrix.shard }} 8)"
+          xvfb-run --auto-servernum pnpm exec playwright test --project=electron $T --trace off --reporter=list,json \
+            || xvfb-run --auto-servernum pnpm exec playwright test --project=electron $T --trace off --reporter=list,json --last-failed
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: results-electron-${{ matrix.shard }}
+          path: results-electron-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+
+  perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/e2e-setup
+      - name: Latency-budget tests, alone on their own runner
+        run: pnpm exec playwright test --project=sqlite --grep "seeded perf|API performance" --trace off --reporter=list
+
+  ratelimit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/e2e-setup
+      - name: "@ratelimit tests, limiters on"
+        env:
+          DISABLE_RATE_LIMIT: 'false'
+        run: pnpm exec playwright test --project=sqlite --grep @ratelimit --trace off --reporter=list

@@ -1,5 +1,3 @@
-import fs from 'fs';
-import path from 'path';
 import zlib from 'zlib';
 
 const CRC_TABLE = (() => {
@@ -18,20 +16,7 @@ function crc32(buf: Buffer): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function listFiles(dir: string, prefix = ''): string[] {
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? listFiles(path.join(dir, e.name), `${prefix}${e.name}/`) : [`${prefix}${e.name}`]);
-}
-
-/** Zips a directory (deflate, no dependencies) so dev setups can serve the extension without `zip`. */
-export function zipDirectory(dir: string, transform?: (rel: string, data: Buffer) => Buffer): Buffer {
-  return zipFiles(listFiles(dir).map((rel) => {
-    const data = fs.readFileSync(path.join(dir, rel));
-    return { name: rel, data: transform ? transform(rel, data) : data };
-  }));
-}
-
-/** Zips in-memory files, e.g. a lone .crx that browsers would otherwise block as a direct download. */
+/** Zips in-memory files, e.g. the agent skill. */
 export function zipFiles(files: { name: string; data: Buffer }[]): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
@@ -58,4 +43,33 @@ export function zipFiles(files: { name: string; data: Buffer }[]): Buffer {
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(centrals.length / 2, 8); end.writeUInt16LE(centrals.length / 2, 10);
   end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
   return Buffer.concat([...locals, cd, end]);
+}
+
+/** One file from a zip (stored or deflated), or null. Reads the central directory, so data descriptors are fine. */
+export function readZipEntry(zip: Buffer, name: string): Buffer | null {
+  const eocd = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (eocd < 0) return null;
+  let p = zip.readUInt32LE(eocd + 16);
+  for (let i = zip.readUInt16LE(eocd + 10); i > 0 && zip.readUInt32LE(p) === 0x02014b50; i--) {
+    const method = zip.readUInt16LE(p + 10), size = zip.readUInt32LE(p + 20);
+    const nameLen = zip.readUInt16LE(p + 28), extra = zip.readUInt16LE(p + 30), comment = zip.readUInt16LE(p + 32);
+    const local = zip.readUInt32LE(p + 42);
+    if (zip.toString('utf8', p + 46, p + 46 + nameLen) === name) {
+      const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+      const data = zip.subarray(start, start + size);
+      return method === 0 ? Buffer.from(data) : method === 8 ? zlib.inflateRawSync(data) : null;
+    }
+    p += 46 + nameLen + extra + comment;
+  }
+  return null;
+}
+
+/** The manifest version inside a CRX3 file (the extension as the Chrome Web Store serves it), or null. */
+export function crxManifestVersion(crx: Buffer): string | null {
+  try {
+    if (crx.subarray(0, 4).toString('latin1') !== 'Cr24') return null;
+    const manifest = readZipEntry(crx.subarray(12 + crx.readUInt32LE(8)), 'manifest.json');
+    const v = manifest && JSON.parse(manifest.toString('utf8')).version;
+    return typeof v === 'string' ? v : null;
+  } catch { return null; }
 }

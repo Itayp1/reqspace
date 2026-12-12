@@ -1,5 +1,19 @@
 # What's new in reqSpace
 
+## 1.13.0 (2026-12-12)
+- The Chrome Web Store extension, the offline extension file, the address check before Send and the request tab click fix are now in the main release (details under 1.12.1 to 1.12.4).
+
+## 1.12.4 (2026-12-12)
+- Clicking a request tab (Headers, Body, Script...) right after typing a URL with an undefined {{variable}} now works on the first click.
+## 1.12.3 (2026-12-12)
+- "Extension update available" appears only when the new version is really on the Chrome Web Store, not while it is still in review.
+## 1.12.2 (2026-12-12)
+- The extension's "Update available" button now opens its Chrome Web Store page (extension 1.5.2).
+## 1.12.1 (2026-12-12)
+- Install the reqSpace Transport extension from the Chrome Web Store with one click; it updates itself.
+- No internet on the computer? The install dialog downloads the extension file (.crx) from your reqSpace server, with the steps to add it.
+- The address bar warns before you send when the address is not valid: an undefined {{variable}} (shown in red, with where it is missing), a broken host or port, or a missing http://. Hover the warning to see the address as it will be sent.
+- WebSocket, Socket.IO, SSE and Kafka connections check their own kind of address (ws://, http://, host:port brokers) the same way.
 ## 1.12.0 (2026-12-11)
 - File variables, temporary files, the What's new card and the new right-click file menus are now in the main release (details under 1.11.53 and 1.11.54).
 

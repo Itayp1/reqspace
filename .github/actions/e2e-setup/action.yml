@@ -1,0 +1,35 @@
+name: e2e setup
+description: Checkout-ready setup for one e2e job - pnpm, Node, dependencies (cached) and Playwright's Chromium.
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: '22'
+        cache: pnpm
+        cache-dependency-path: |
+          pnpm-lock.yaml
+          server/pnpm-lock.yaml
+          client/pnpm-lock.yaml
+    - name: Install dependencies
+      shell: bash
+      run: |
+        pnpm install --frozen-lockfile
+        pnpm --dir server install --frozen-lockfile
+        pnpm --dir client install --frozen-lockfile
+    - name: Install Chromium and system libraries
+      shell: bash
+      run: pnpm exec playwright install --with-deps chromium
+    # The tests talk to a built client (vite preview, same /api /ws /extension proxy as the dev server): pages load
+    # in a fraction of the time the dev server needs to transform hundreds of modules on a 4-core runner, which also
+    # starves the Electron windows. Playwright reuses the server already listening on the client port (CI=true).
+    - name: Build the client and serve it on the e2e client port
+      shell: bash
+      env:
+        REQSPACE_PROXY_TARGET: http://localhost:3005
+      run: |
+        pnpm --dir client run build
+        nohup pnpm --dir client exec vite preview --port 5173 --strictPort > "$RUNNER_TEMP/vite-preview.log" 2>&1 &
+        for i in $(seq 1 30); do curl -sf http://localhost:5173/ > /dev/null && exit 0; sleep 1; done
+        cat "$RUNNER_TEMP/vite-preview.log"; exit 1

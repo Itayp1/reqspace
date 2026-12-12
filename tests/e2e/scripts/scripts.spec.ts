@@ -262,6 +262,7 @@ test('collection, folder and request test scripts all run for one request', asyn
 });
 
 test('Pre-request scripts run at Collection and Folder levels', async ({ page }) => {
+  test.slow(); // three Monaco editors and a workspace set-up: over 30 s on a CI runner
   const timestamp = Date.now();
 
   await registerUser(page, 'scripts', 'Script User');

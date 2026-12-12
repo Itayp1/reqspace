@@ -440,6 +440,9 @@ function launchApp(config) {
       if (mainWindow) mainWindow.loadURL(url);
     });
   } else {
+    // Test hook (tests/e2e/electron-target.ts): UI specs open their own page, so the window starts blank. Loading the
+    // app here raced the spec's first navigation and sometimes hung it for 30 s, and cost a full app load per test.
+    if (process.argv.includes('--e2e-no-autoload')) { mainWindow.loadURL('about:blank'); return; }
     // Remote server
     mainWindow.loadURL(config.url);
   }

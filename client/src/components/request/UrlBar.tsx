@@ -18,6 +18,7 @@ import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
 import { Save, Play, Code2, Cookie, Activity, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
+import { AddressWarning, addressBorder, badInField, useAddressCheck } from './AddressWarning';
 import api from '../../api/axios';
 import { IconButton } from '../ui/Button';
 import { useSaveAndClose, closeIfSaved } from '../../hooks/useSaveAndClose';
@@ -253,7 +254,10 @@ export function UrlBar() {
 
   // Ask once about names no scope defines; "Run Anyway" is remembered for the session.
   const [missing, setMissing] = useState<MissingVariable[] | null>(null);
+  const address = useAddressCheck(activeRequest?.url ?? '', 'HTTP', activeRequest?.collectionId, activeRequest?.tabId);
   const handleSend = () => {
+    // The address warning shows at once on Send; the request still goes (the user may know better).
+    address.now();
     // One Send per tab at a time (the shortcut reaches here while Cancel is showing).
     if (!activeRequest || useRequestStore.getState().sendingTabs[activeRequest.tabId!]) return;
     // A file row with nothing to send stops the Send; sending without the file would look like success.
@@ -796,7 +800,7 @@ export function UrlBar() {
       {/* URL Bar */}
       {/* The URL keeps at least 20rem; when the buttons do not fit beside it they wrap to one compact row below. */}
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-background border-b border-border">
-        <div className="flex bg-surface rounded-md border border-border flex-[1_1_20rem] min-w-0 overflow-hidden transition-colors focus-within:border-primary">
+        <div data-testid="url-bar" className={`flex bg-surface rounded-md border border-border flex-[1_1_20rem] min-w-0 overflow-hidden transition-colors focus-within:border-primary ${addressBorder(address.problem)}`}>
           <select
             data-testid="method-select"
             aria-label="HTTP method"
@@ -820,6 +824,11 @@ export function UrlBar() {
               onChange={(val) => handleUrlChange(val)}
               onPaste={handleUrlPaste}
               onEnter={handleSend}
+              // Not when the focus moves to a control (a tab, a button): the warning line would push it down between mouse-down and mouse-up and lose the click. The 400 ms check shows it soon after.
+              onBlur={(e) => { if (!e.relatedTarget) address.now(); }}
+              aria-describedby={`url-warning-${activeRequest.tabId}`}
+              strongUndefined
+              badPart={badInField(activeRequest.url, address.problem)}
               placeholder="Enter request URL"
             />
           </div>
@@ -954,6 +963,7 @@ export function UrlBar() {
         </div>
         </div>
       </div>
+      <AddressWarning problem={address.problem} id={`url-warning-${activeRequest.tabId}`} raw={activeRequest.url} />
 
       {isSaveModalOpen && (
         <SaveRequestModal

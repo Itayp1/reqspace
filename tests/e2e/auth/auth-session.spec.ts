@@ -51,6 +51,9 @@ test.describe('Authentication', () => {
     });
   });
 
+  // The mocked session races the app's own start-up fetch: a real /api/workspaces call can answer 401 before the mock is hit.
+  test.describe('forced password change', () => {
+    test.use({ allowFpErrors: [/\/api\/workspaces responded 401|status code 401/] });
   test('should enforce forced first-login password change', async ({ page }) => {
     // The real /auth/login response nests the id under `id` (not `_id`) and
     // never carries a `token` — the session lives in an httpOnly cookie set
@@ -126,6 +129,7 @@ test.describe('Authentication', () => {
     
     // Should dismiss the modal
     await expect(page.locator('[data-testid="new-password-input"]')).not.toBeVisible();
+  });
   });
 
   test('[QA-Q1] workspaces are loaded right after a forced password change, without a reload', async ({ page }) => {

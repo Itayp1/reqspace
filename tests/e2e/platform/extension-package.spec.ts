@@ -5,62 +5,50 @@ import http from 'http';
 import { seedRequest } from '../requests/seed';
 import fs from 'fs';
 import path from 'path';
+import { crxManifestVersion } from '../../../server/src/utils/zipDir';
+
+const STORE_URL = 'https://chromewebstore.google.com/detail/reqspace-transport/lbhpofcchokchlobkkelghoehgdpcmhh';
 
 test.describe('extension download', () => {
   test.describe('R2.5 extension download', () => {
-    test('[R2.5] /extension/reqspace-transport.zip is served as a valid zip containing manifest.json', async () => {
-      const ctx = await pwRequest.newContext({
-        baseURL: API_URL,
-        extraHTTPHeaders: { 'X-Forwarded-For': `10.${230 + Math.floor(Math.random() * 20)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` },
-      });
-      const res = await ctx.get('/extension/reqspace-transport.zip');
-      expect(res.status()).toBe(200);
-      expect(res.headers()['content-type']).toMatch(/zip/);
-      const buf = await res.body();
-      expect(buf.subarray(0, 4).toString('hex')).toBe('504b0304'); // PK\x03\x04
-      expect(buf.includes(Buffer.from('manifest.json'))).toBeTruthy();
+    test('[R2.5] the old /extension/reqspace-transport.zip link opens the Chrome Web Store page', async () => {
+      const ctx = await pwRequest.newContext({ baseURL: API_URL });
+      const res = await ctx.get('/extension/reqspace-transport.zip', { maxRedirects: 0 });
+      expect(res.status()).toBe(302);
+      expect(res.headers()['location']).toBe(STORE_URL);
     });
   });
 
   test.describe('extension crx download', () => {
-    test('/extension/reqspace-transport.crx is a CRX3 wrapping the extension zip', async () => {
+    test('/extension/reqspace-transport.crx is the store file when the server has it, and version.json says which', async () => {
       const ctx = await pwRequest.newContext({
         baseURL: API_URL,
         extraHTTPHeaders: { 'X-Forwarded-For': `10.${230 + Math.floor(Math.random() * 20)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` },
       });
+      const info = await (await ctx.get('/extension/version.json')).json();
+      expect(typeof info.offlineFile).toBe('boolean');
       const res = await ctx.get('/extension/reqspace-transport.crx');
-      expect(res.status()).toBe(200);
-      const buf = await res.body();
-      expect(buf.subarray(0, 4).toString('latin1')).toBe('Cr24');
-      expect(buf.readUInt32LE(4)).toBe(3);
-      const zipStart = 12 + buf.readUInt32LE(8);
-      expect(buf.subarray(zipStart, zipStart + 4).toString('hex')).toBe('504b0304');
-      expect(buf.includes(Buffer.from('manifest.json'))).toBeTruthy();
+      if (info.offlineFile) {
+        expect(res.status()).toBe(200);
+        // octet-stream: Chrome refuses application/x-chrome-extension from a site that is not the store.
+        expect(res.headers()['content-type']).toMatch(/octet-stream/);
+        expect(res.headers()['content-disposition']).toContain('reqspace-transport.crx');
+        expect((await res.body()).subarray(0, 4).toString('latin1')).toBe('Cr24');
+        // Outside tests version.json reports this version (the one users can install), not the repo's manifest.
+        expect(crxManifestVersion(await res.body())).toMatch(/^\d+\.\d+\.\d+$/);
+      } else {
+        expect(res.status()).toBe(404);
+        expect((await res.json()).error).toBe('The offline extension file is not available on this server');
+      }
     });
 
-    test('[SEC-M3] the .crx ignores an ?origin= query: only the serving site becomes the default allowed origin', async () => {
-      const ctx = await pwRequest.newContext({
-        baseURL: API_URL,
-        extraHTTPHeaders: { 'X-Forwarded-For': `10.${230 + Math.floor(Math.random() * 20)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` },
-      });
-      const res = await ctx.get('/extension/reqspace-transport.crx?origin=https://evil.example');
-      expect(res.status()).toBe(200);
-      const buf = await res.body();
-      const zip = buf.subarray(12 + buf.readUInt32LE(8));
-      const unzipper = require('unzipper');
-      const dir = await unzipper.Open.buffer(zip);
-      const bg = await dir.files.find((f: any) => f.path === 'background.js').buffer();
-      expect(bg.toString('utf8')).not.toContain('evil.example');
-      expect(bg.toString('utf8')).toContain(new URL(API_URL).origin);
-    });
-
-    test('SEC17 the signed .crx download is rate limited per IP @ratelimit', async () => {
+    test('SEC17 the .crx download is rate limited per IP @ratelimit', async () => {
       test.skip(process.env.DISABLE_RATE_LIMIT === 'true', 'needs the limiters on: DISABLE_RATE_LIMIT=false npx playwright test -g @ratelimit');
       const randomIp = () => `10.${230 + Math.floor(Math.random() * 20)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
       const ip = randomIp();
       const ctx = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': ip } });
       const first = await ctx.get('/extension/reqspace-transport.crx');
-      expect(first.status()).toBe(200);
+      expect(first.status()).not.toBe(429); // 200, or 404 on a server built without the offline file
       let limited = false;
       for (let i = 0; i < 24 && !limited; i++) {
         const res = await ctx.get('/extension/reqspace-transport.crx');
@@ -69,24 +57,10 @@ test.describe('extension download', () => {
       expect(limited, 'more than 20 .crx downloads per minute from one IP must get 429').toBe(true);
 
       const other = await pwRequest.newContext({ baseURL: API_URL, extraHTTPHeaders: { 'X-Forwarded-For': randomIp() } });
-      expect((await other.get('/extension/reqspace-transport.crx')).status(), 'another IP is not affected').toBe(200);
+      expect((await other.get('/extension/reqspace-transport.crx')).status(), 'another IP is not affected').not.toBe(429);
     });
   });
 
-  test.describe('extension crx zip download', () => {
-    test('/extension/reqspace-transport-crx.zip is a zip holding the .crx', async () => {
-      const ctx = await pwRequest.newContext({
-        baseURL: API_URL,
-        extraHTTPHeaders: { 'X-Forwarded-For': `10.${230 + Math.floor(Math.random() * 20)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}` },
-      });
-      const res = await ctx.get('/extension/reqspace-transport-crx.zip');
-      expect(res.status()).toBe(200);
-      expect(res.headers()['content-type']).toMatch(/zip/);
-      const buf = await res.body();
-      expect(buf.subarray(0, 4).toString('hex')).toBe('504b0304');
-      expect(buf.includes(Buffer.from('reqspace-transport.crx'))).toBeTruthy();
-    });
-  });
 });
 
 test.describe('Get App download', () => {
@@ -102,12 +76,41 @@ test.describe('Get App download', () => {
     await page.getByTestId('get-app-btn').click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole('link', { name: /Download Extension \(\.zip\)/ })).toHaveAttribute('href', /reqspace-transport\.zip$/);
-    await expect(dialog.getByRole('link', { name: /\.crx in a \.zip/ })).toHaveAttribute('href', /reqspace-transport-crx\.zip$/);
+    await expect(dialog.getByRole('link', { name: 'Add from Chrome Web Store' })).toHaveAttribute('href', STORE_URL);
+    await expect(dialog.getByRole('link', { name: /\.zip/ })).toHaveCount(0);
     await expect(dialog.getByRole('link', { name: /Desktop app \(Windows\)/ })).toHaveAttribute('href', /reqSpace-Setup\.exe$/);
     await expect(dialog.getByRole('link', { name: /standalone/ })).toHaveAttribute('href', /reqSpace-Portable\.exe$/);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
+  });
+
+  test('offline install: the section is collapsed, then offers the store .crx and the drag steps', async ({ page }) => {
+    await page.route('**/extension/version.json', (r) => r.fulfill({ json: { version: '1.5.1', changelog: [], offlineFile: true } }));
+    await registerUser(page, 'get_app_offline');
+    await page.getByTestId('get-app-btn').click();
+    const dialog = page.getByRole('dialog');
+    const toggle = dialog.getByTestId('ext-offline-toggle');
+    await expect(toggle).toHaveText('No internet access on this computer?');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(dialog.getByTestId('ext-offline-section')).toHaveCount(0);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const crx = dialog.getByRole('link', { name: 'Download extension file (.crx)' });
+    await expect(crx).toHaveAttribute('href', '/extension/reqspace-transport.crx');
+    await expect(crx).toHaveAttribute('download', 'reqspace-transport.crx');
+    await expect(dialog.getByTestId('ext-offline-section')).toContainText('Turn on Developer mode (top right).');
+    await expect(dialog.getByTestId('ext-offline-section')).toContainText('Drag the downloaded file onto that page and confirm Add extension.');
+  });
+
+  test('offline install: a server without the file says so and shows no dead-end steps', async ({ page }) => {
+    await page.route('**/extension/version.json', (r) => r.fulfill({ json: { version: '1.5.1', changelog: [], offlineFile: false } }));
+    await registerUser(page, 'get_app_nofile');
+    await page.getByTestId('get-app-btn').click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByTestId('ext-offline-toggle').click();
+    await expect(dialog.getByTestId('ext-offline-missing')).toHaveText('The offline file is not available on this server.');
+    await expect(dialog.getByTestId('ext-download-crx')).toHaveCount(0);
+    await expect(dialog.getByTestId('ext-offline-section')).not.toContainText('Developer mode');
   });
 });
 
@@ -127,6 +130,13 @@ test.describe('browser extension source checks', () => {
     expect(src('extension/options.js')).toMatch(/includes\(origin\)/);
     expect(src('extension/options.js')).toContain('parseOrigin');
     expect(src('extension/popup.js')).toContain('parseOrigin');
+  });
+
+  test('popup "Update available" links straight to the Chrome Web Store, not the old zip', async () => {
+    const js = src('extension/popup.js');
+    expect(js).not.toContain('reqspace-transport.zip');
+    expect(js).toContain(STORE_URL);
+    expect(src('extension/popup.html')).not.toMatch(/id="updateLink"[\s\S]{0,400}>Download</);
   });
 
   test('[S2.6] content.js stays silent (no PONG, no bridge) on origins outside the allowlist', async () => {
@@ -178,7 +188,7 @@ test.describe('browser extension source checks', () => {
 test.describe('extension install prompt', () => {
   test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
 
-  test('[P6.1] first visit without the extension prompts, and the Download link serves a real zip', async ({ page }) => {
+  test('[P6.1] first visit without the extension prompts, and Get extension opens the Chrome Web Store', async ({ page }) => {
     // The banner only shows once a request has failed because of CORS.
     const srv = http.createServer((_q, r) => { r.end('ok'); });
     await new Promise<void>((res) => srv.listen(0, '127.0.0.1', res));
@@ -188,9 +198,7 @@ test.describe('extension install prompt', () => {
     srv.close();
     const prompt = page.getByTestId('extension-install-prompt');
     await expect(prompt).toBeVisible({ timeout: 10000 });
-    const res = await (await pwRequest.newContext()).get(`${API_URL}/extension/reqspace-transport.zip`);
-    expect(res.status()).toBe(200);
-    expect(res.headers()['content-type']).toMatch(/zip/);
-    expect((await res.body()).subarray(0, 2).toString()).toBe('PK');
+    await expect(prompt.getByTestId('ext-get-extension')).toHaveAttribute('href', STORE_URL);
+    await expect(prompt.getByTestId('ext-get-extension')).toHaveAttribute('target', '_blank');
   });
 });

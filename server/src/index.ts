@@ -1,4 +1,5 @@
 import './loadEnv';
+import { crxManifestVersion } from './utils/zipDir';
 import 'express-async-errors';
 import express from 'express';
 import http from 'http';
@@ -10,8 +11,6 @@ import morgan from 'morgan';
 import helmet from 'helmet';
 import compression from 'compression';
 import path from 'path';
-import { zipDirectory, zipFiles } from './utils/zipDir';
-import { loadOrCreateKey, zipToCrx } from './utils/crx';
 import jwt from 'jsonwebtoken';
 
 import authRouter from './routes/auth';
@@ -452,65 +451,66 @@ app.use('/api', importExportRouter);
 app.use('/api/user-profile-variables', userProfileVariablesRouter);
 app.use('/api', forksRouter);
 
-// Serve the extension as a zip (built in the Dockerfile) for "Load unpacked";
-// Chrome no longer allows installing a self-hosted .crx outside the Web Store.
-const extensionZipPath = path.resolve(__dirname, '../../reqspace-transport.zip');
+// The official .crx from the Chrome Web Store, for computers without internet (scripts/fetch-extension-crx.js
+// downloads it at every build). A server built offline fetches it once on first request.
+const extensionCrxPath = path.resolve(__dirname, '../../reqspace-transport.crx');
 const extensionDirPath = path.resolve(__dirname, '../../extension');
-// SEC17: every .zip/.crx download zips (and signs) the package, so cap them per IP.
+const EXTENSION_STORE_CRX_URL = 'https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0&acceptformat=crx3&x=id%3Dlbhpofcchokchlobkkelghoehgdpcmhh%26uc';
 const extensionDownloadLimiter = rateLimit({ name: 'extension-download', windowMs: 60_000, max: 20, message: 'Too many extension downloads - please try again later.' });
-// The installed extension compares its version with this one (newest first changelog, public like the zip).
+// The store file is the truth for the extension version the app reports. The build ships it; a running server
+// also refreshes it once a day, so a newly approved store version shows without a rebuild. Offline: kept as is.
+let crxFetch: Promise<void> | null = null;
+function ensureExtensionCrx(refresh = false): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const fs = require('fs');
+  if ((!refresh && fs.existsSync(extensionCrxPath)) || process.env.NODE_ENV === 'test') return Promise.resolve();
+  crxFetch ??= fetch(EXTENSION_STORE_CRX_URL, { signal: AbortSignal.timeout(15_000) })
+    .then(async (r) => {
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (!r.ok || !crxManifestVersion(buf)) return;
+      const tmp = `${extensionCrxPath}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, buf);
+      fs.renameSync(tmp, extensionCrxPath); // a download in progress never reads a half-written file
+    })
+    .catch(() => { /* no internet */ })
+    .finally(() => { crxFetch = null; });
+  return crxFetch;
+}
+void ensureExtensionCrx();
+setInterval(() => { void ensureExtensionCrx(true); }, 24 * 60 * 60 * 1000).unref();
+// The version users can really install: the one inside the store's .crx, not the repo's manifest (a newer one may
+// still be in review). No .crx (offline build): no version, so no update bar. The test server uses the repo's.
+const versionNotAfter = (a: string, b: string) => {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
+  return true;
+};
 app.get('/extension/version.json', (_req, res) => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const fs = require('fs');
+  const offlineFile = fs.existsSync(extensionCrxPath);
+  let version: string | null = null;
   try {
-    const { version } = JSON.parse(fs.readFileSync(path.join(extensionDirPath, 'manifest.json'), 'utf8'));
-    let changelog: unknown[] = [];
-    try { changelog = JSON.parse(fs.readFileSync(path.join(extensionDirPath, 'changelog.json'), 'utf8')); } catch { /* no changelog shipped */ }
-    res.set('Cache-Control', 'no-cache');
-    return res.json({ version, changelog });
-  } catch {
-    return res.status(404).json({ error: 'The browser extension package is not available on this server' });
-  }
+    version = process.env.NODE_ENV === 'test'
+      ? JSON.parse(fs.readFileSync(path.join(extensionDirPath, 'manifest.json'), 'utf8')).version
+      : offlineFile ? crxManifestVersion(fs.readFileSync(extensionCrxPath)) : null;
+  } catch { /* no package on this server */ }
+  let changelog: Array<{ version: string }> = [];
+  try { changelog = JSON.parse(fs.readFileSync(path.join(extensionDirPath, 'changelog.json'), 'utf8')); } catch { /* no changelog shipped */ }
+  res.set('Cache-Control', 'no-cache');
+  // Only the changes users can install: entries up to the store version.
+  return res.json({ version, changelog: version ? changelog.filter((e) => versionNotAfter(e.version, version as string)) : [], offlineFile });
 });
-app.get('/extension/reqspace-transport.zip', extensionDownloadLimiter, (_req, res) => {
+// The old "Load unpacked" zip is gone: links to it (the popup of extensions up to 1.5.1, bookmarks) open the store page.
+app.get('/extension/reqspace-transport.zip', (_req, res) => res.redirect(302, 'https://chromewebstore.google.com/detail/reqspace-transport/lbhpofcchokchlobkkelghoehgdpcmhh'));
+app.get('/extension/reqspace-transport.crx', extensionDownloadLimiter, async (_req, res) => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const fs = require('fs');
-  // Production/Docker ship a prebuilt zip; in dev/Electron, zip the extension folder on the fly.
-  if (fs.existsSync(extensionZipPath)) return res.download(extensionZipPath, 'reqspace-transport.zip');
-  if (fs.existsSync(path.join(extensionDirPath, 'manifest.json'))) {
-    res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="reqspace-transport.zip"' });
-    return res.send(zipDirectory(extensionDirPath));
-  }
-  return res.status(404).json({ error: 'The browser extension package is not available on this server' });
-});
-
-// Signed CRX3 built from the same zip; the key persists next to the DB so the extension ID stays stable.
-app.get(['/extension/reqspace-transport.crx', '/extension/reqspace-transport-crx.zip'], extensionDownloadLimiter, async (req, res) => {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const fs = require('fs');
-  const hasDir = fs.existsSync(path.join(extensionDirPath, 'manifest.json'));
-  if (!hasDir && !fs.existsSync(extensionZipPath)) {
-    return res.status(404).json({ error: 'The browser extension package is not available on this server' });
-  }
-  // The site the user downloads from becomes the extension's default allowed origin (needs the source folder).
-  let origin = '';
-  try { const u = new URL(`${req.protocol}://${req.get('host')}`); if (/^https?:$/.test(u.protocol)) origin = u.origin; } catch { /* no default origin */ }
-  const origins = origin ? [origin] : [];
-  const zip: Buffer = hasDir
-    ? zipDirectory(extensionDirPath, (rel, data) => !origins.length || !/^(background|content|options|popup)\.js$/.test(rel)
-      ? data
-      : Buffer.from(data.toString('utf8').replace(/const DEFAULT_ALLOWLIST = \[[\s\S]*?\];/, `const DEFAULT_ALLOWLIST = ${JSON.stringify(origins)};`)))
-    : fs.readFileSync(extensionZipPath);
-  const keyDir = process.env.DB_STORAGE_PATH ? path.dirname(process.env.DB_STORAGE_PATH) : path.resolve(__dirname, '../..');
-  const key = loadOrCreateKey(process.env.EXTENSION_KEY_PATH || path.join(keyDir, 'extension.pem'));
-  const crx = zipToCrx(zip, key);
-  // The zipped variant: browsers/antivirus often block a direct .crx download, a zip holding it goes through.
-  if (req.path.endsWith('.zip')) {
-    res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="reqspace-transport-crx.zip"' });
-    return res.send(zipFiles([{ name: 'reqspace-transport.crx', data: crx }]));
-  }
-  res.set({ 'Content-Type': 'application/x-chrome-extension', 'Content-Disposition': 'attachment; filename="reqspace-transport.crx"' });
-  return res.send(crx);
+  await ensureExtensionCrx();
+  if (!fs.existsSync(extensionCrxPath)) return res.status(404).json({ error: 'The offline extension file is not available on this server' });
+  // octet-stream: Chrome would refuse to install application/x-chrome-extension from a non-store site.
+  res.set('Content-Type', 'application/octet-stream');
+  return res.download(extensionCrxPath, 'reqspace-transport.crx', { headers: { 'Content-Type': 'application/octet-stream' } });
 });
 
 // Catch unmatched /api/* routes before the SPA fallback to return a JSON 404

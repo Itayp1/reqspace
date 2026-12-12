@@ -314,14 +314,17 @@ test.describe('environment selector UX', () => {
 
   test('[UI-S2] on mobile a toast does not cover the buttons of an open sheet', async ({ page }) => {
     await registerUser(page, 'sheettoast');
+    // A real toast from the server: the active workspace is deleted while the sheet is open (works on a built client too).
+    const ws = await (await page.request.post('/api/workspaces', { data: { name: 'Sheet Toast WS' } })).json();
+    await page.reload();
+    await expectWorkspaceListed(page, 'Sheet Toast WS');
+    await selectWorkspace(page, { label: 'Sheet Toast WS' });
+    await expect(page.getByTestId('workspace-select')).toContainText('Sheet Toast WS');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByTestId('env-select').click();
     await expect(page.getByTestId('env-select-sheet')).toBeVisible();
-    await page.evaluate(async () => { (window as any).__t = true; });
-    await page.evaluate(() => (window as any).dispatchEvent(new Event('x')));
-    // a real toast: a failed save elsewhere is hard to provoke here, so use the store through the Vite module graph
-    await page.evaluate(async () => { const m = await import('/src/store/toastStore.ts'); m.useToastStore.getState().addToast('success', 'Hello'); });
-    const toast = page.getByTestId('toast-success');
+    expect((await page.request.delete(`/api/workspaces/${ws._id}`)).ok()).toBe(true);
+    const toast = page.getByTestId('toast-info');
     await expect(toast).toBeVisible();
     const t = (await toast.boundingBox())!;
     expect(t.y).toBeLessThan(120);

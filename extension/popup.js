@@ -84,7 +84,7 @@ async function renderStatus() {
   const installed = chrome.runtime.getManifest().version;
   const latest = page?.latestExtension;
   $('update').hidden = !(latest && isNewerVersion(latest, installed));
-  if (latest && isNewerVersion(latest, installed)) { $('updateText').textContent = `Version ${latest} is available (installed ${installed}).`; $('updateLink').href = `${tabOrigin}/extension/reqspace-transport.zip`; }
+  if (latest && isNewerVersion(latest, installed)) { $('updateText').textContent = `Version ${latest} is available (installed ${installed}).`; $('updateLink').href = 'https://chromewebstore.google.com/detail/reqspace-transport/lbhpofcchokchlobkkelghoehgdpcmhh'; }
 }
 
 async function render() {

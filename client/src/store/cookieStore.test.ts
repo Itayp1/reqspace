@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useCookieStore, cookiePathMatches, isCookieExpired } from './cookieStore';
 import { normalizeRequestUrl } from '../transport';
+import { checkUrl } from '../transport/url';
 import { toHeaderSafeValue, getBrowserTransportWarnings } from '../transport/browser';
 import { percentile, validateLoadTestConfig } from '../components/request/LoadTestModal';
 
@@ -53,6 +54,52 @@ describe('cookie jar matching (D12.2/D12.3)', () => {
 });
 
 describe('transport helpers', () => {
+  it('checkUrl: flags an invalid host, a bad port, another scheme and a missing scheme before Send', () => {
+    const at = (u: string, k?: Parameters<typeof checkUrl>[1]) => { const p = checkUrl(u, k); return p && { level: p.level, kind: p.kind, bad: p.bad }; };
+    expect(checkUrl('')).toBeNull();
+    expect(checkUrl('https://api.example.com:8443/users?q=1')).toBeNull();
+    expect(checkUrl('http://localhost:3000')).toBeNull();
+    expect(checkUrl('http://[::1]:80/x')).toBeNull();
+    expect(checkUrl('http://user:p@ss@api.com/x')).toBeNull();
+    expect(at('https://ggdgyd.com[]/users')).toEqual({ level: 'error', kind: 'invalid', bad: 'ggdgyd.com[]' });
+    expect(checkUrl('https://ggdgyd.com[]/users')?.message).toBe('This is not a valid address: https://ggdgyd.com[]/users.');
+    expect(at('https://my host.com/a')).toEqual({ level: 'error', kind: 'invalid', bad: 'my host.com' });
+    expect(at('https://bad%20host/a')).toEqual({ level: 'error', kind: 'invalid', bad: 'bad%20host' });
+    expect(checkUrl('http://my_service:8080/x')).toBeNull();
+    expect(checkUrl('https://בדיקה.co.il/x')).toBeNull();
+    expect(at('https://a..com/')).toEqual({ level: 'error', kind: 'invalid', bad: 'a..com' });
+    expect(at('https://api.com:70000/')).toEqual({ level: 'error', kind: 'invalid', bad: ':70000' });
+    expect(at('ftp://files.example.com')).toEqual({ level: 'error', kind: 'scheme', bad: 'ftp:' });
+    expect(at('api.example.com/users')).toEqual({ level: 'hint', kind: 'no-scheme', bad: undefined });
+    expect(checkUrl('api.example.com/users')?.message).toBe('No http:// or https:// at the start. It will be sent as http://api.example.com/users.');
+    expect(at('ggdgyd.com[]')).toEqual({ level: 'error', kind: 'invalid', bad: 'ggdgyd.com[]' });
+  });
+
+  it('checkUrl: socket and Kafka addresses follow their own rules, never the HTTP ones', () => {
+    // WebSocket: ws/wss (and http/https, which browsers upgrade) are fine; no scheme cannot connect.
+    expect(checkUrl('ws://localhost:8080/chat', 'WS')).toBeNull();
+    expect(checkUrl('wss://echo.example.com', 'WS')).toBeNull();
+    expect(checkUrl('https://echo.example.com', 'WS')).toBeNull();
+    expect(checkUrl('localhost:8080', 'WS')).toMatchObject({ level: 'error', kind: 'no-scheme', message: 'Add ws:// or wss:// at the start.' });
+    expect(checkUrl('wss://bad host', 'WS')).toMatchObject({ level: 'error', kind: 'invalid' });
+    // HTTP refuses ws://; Socket.IO takes both.
+    expect(checkUrl('ws://localhost:8080')).toMatchObject({ kind: 'scheme', bad: 'ws:' });
+    expect(checkUrl('ws://localhost:3000', 'SOCKETIO')).toBeNull();
+    expect(checkUrl('http://localhost:3000', 'SOCKETIO')).toBeNull();
+    expect(checkUrl('kafka://localhost:9092', 'SOCKETIO')).toMatchObject({ kind: 'scheme' });
+    expect(checkUrl('https://stream.example.com/events', 'SSE')).toBeNull();
+    expect(checkUrl('wss://stream.example.com', 'SSE')).toMatchObject({ kind: 'scheme', bad: 'wss:', message: 'Only http:// and https:// addresses can be connected to.' });
+    expect(checkUrl('ftp://x', 'WS')?.message).toBe('Only ws://, wss://, http:// and https:// addresses can be connected to.');
+    // Kafka: host:port brokers, comma or space separated, kafka:// optional; never "no http://".
+    expect(checkUrl('localhost:9092', 'KAFKA')).toBeNull();
+    expect(checkUrl('kafka://b1:9092, b2:9093 b3.internal:19092', 'KAFKA')).toBeNull();
+    expect(checkUrl('kafka://localhost:9092', 'KAFKA')).toBeNull();
+    expect(checkUrl('localhost', 'KAFKA')).toMatchObject({ level: 'error', bad: 'localhost' });
+    expect(checkUrl('b1:9092,b[]:9092', 'KAFKA')).toMatchObject({ bad: 'b[]', message: 'This is not a valid broker: b[]:9092. Use host:port, e.g. localhost:9092.' });
+    expect(checkUrl('b1:99999', 'KAFKA')).toMatchObject({ bad: ':99999' });
+    expect(checkUrl('http://b1:9092', 'KAFKA')).toMatchObject({ bad: 'http://b1:9092' });
+  });
+
   it('rejects non-http schemes and empty URLs, defaults to http://', () => {
     expect(normalizeRequestUrl('example.com')).toBe('http://example.com');
     expect(() => normalizeRequestUrl('')).toThrow();

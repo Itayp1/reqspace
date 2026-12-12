@@ -8,6 +8,9 @@ import { useToastStore } from '../../store/toastStore';
 import api from '../../api/axios';
 import { io, Socket } from 'socket.io-client';
 import { resolveAllVariables } from '../../utils/variables';
+import { VariableInput } from '../common/VariableInput';
+import { AddressWarning, addressBorder, badInField, useAddressCheck } from './AddressWarning';
+import type { AddressKind } from '../../transport/url';
 
 // Names Socket.IO itself emits/uses; emitting or listening to them collides with the client.
 const RESERVED_EVENTS = ['connect', 'connect_error', 'disconnect', 'error', 'disconnecting', 'newListener', 'removeListener'];
@@ -170,6 +173,8 @@ export const ConnectionEditor: React.FC = () => {
 
   const protocol = activeRequest?.method || 'WS';
   const rawUrl = activeRequest?.url || '';
+  // Each protocol checks its own kind of address (ws://, http://, Kafka host:port brokers), never the HTTP rules.
+  const address = useAddressCheck(rawUrl, protocol as AddressKind, activeRequest?.collectionId, `${activeRequest?.tabId}:${protocol}`);
   // {{var}} in the URL / headers / protocols / auth resolves against the active environment.
   const resolve = (t: string) => resolveAllVariables(t, activeRequest?.collectionId);
 
@@ -247,6 +252,8 @@ export const ConnectionEditor: React.FC = () => {
 
   const connect = () => {
     if (connected) return;
+    // The warning shows at once; the connection still tries (the user may know better).
+    address.now();
     const url = resolveAllVariables(rawUrl, activeRequest?.collectionId, undefined, undefined, { url: true });
 
     if (protocol === 'WS' && (conn.wsAuthType && conn.wsAuthType !== 'none' || conn.wsVerifySsl === false)) {
@@ -494,18 +501,24 @@ export const ConnectionEditor: React.FC = () => {
           <option value="SSE">SSE</option>
           <option value="KAFKA">Kafka</option>
         </select>
-        <input
-          type="text"
-          data-testid="connection-url-input"
-          aria-label={protocol === 'KAFKA' ? 'Kafka brokers' : 'Connection URL'}
-          autoComplete="off"
-          spellCheck={false}
-          className="flex-[1_1_14rem] min-w-0 h-[38px] px-3 py-1 bg-surface text-text border border-border rounded text-sm font-mono placeholder:font-sans"
-          placeholder={protocol === 'KAFKA' ? 'Brokers, e.g. localhost:9092,broker2:9092' : 'Enter connection URL, e.g. ws://localhost:8080…'}
-          value={rawUrl}
-          onChange={(e) => updateActiveRequest({ url: e.target.value })}
-          onKeyDown={(e) => { if (e.key === 'Enter') connect(); }}
-        />
+        <div data-testid="url-bar" className={`flex-[1_1_14rem] min-w-0 h-[38px] flex bg-surface border border-border rounded focus-within:border-primary ${addressBorder(address.problem)}`}>
+          <VariableInput
+            className="flex-1 min-w-0"
+            data-testid="connection-url-input"
+            aria-label={protocol === 'KAFKA' ? 'Kafka brokers' : 'Connection URL'}
+            aria-describedby={`url-warning-${activeRequest?.tabId}`}
+            autoComplete="off"
+            spellCheck={false}
+            mono
+            strongUndefined
+            badPart={badInField(rawUrl, address.problem)}
+            placeholder={protocol === 'KAFKA' ? 'Brokers, e.g. localhost:9092,broker2:9092' : 'Enter connection URL, e.g. ws://localhost:8080…'}
+            value={rawUrl}
+            onChange={(v) => updateActiveRequest({ url: v })}
+            onEnter={connect}
+            onBlur={(e) => { if (!e.relatedTarget) address.now(); }}
+          />
+        </div>
         {connected ? (
           <button data-testid="connection-disconnect-btn" onClick={disconnect} className="h-[38px] flex items-center gap-1 px-3 py-1 bg-delete hover:opacity-90 text-white rounded text-sm transition-opacity">
             <Square size={14} aria-hidden="true" /> Disconnect
@@ -519,6 +532,7 @@ export const ConnectionEditor: React.FC = () => {
           <Save size={14} aria-hidden="true" /> Save
         </button>
       </div>
+      <AddressWarning problem={address.problem} id={`url-warning-${activeRequest?.tabId}`} raw={rawUrl} />
       {saveOpen && <SaveRequestModal
         onSaved={() => { if (closeAfterDialog.current && activeRequest?.tabId) closeIfSaved(activeRequest.tabId); }}
         onClose={() => { closeAfterDialog.current = false; setSaveOpen(false); }}

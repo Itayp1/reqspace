@@ -1,6 +1,6 @@
 {
   "name": "reqspace",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "reqSpace Desktop App",
   "main": "main.js",
   "scripts": {
@@ -9,7 +9,7 @@
     "start:desktop": "electron .",
     "build:client": "cd client && pnpm run build",
     "build:cli": "cd client && pnpm run build:cli",
-    "build:server": "cd server && pnpm run build && cd .. && node scripts/build-extension-zip.js",
+    "build:server": "cd server && pnpm run build && cd .. && node scripts/fetch-extension-crx.js",
     "build:extension": "powershell -File scripts/build-extension.ps1",
     "pack": "npm run build:client && npm run build:server && electron-builder --dir",
     "dist": "npm run build:client && npm run build:server && electron-builder",
