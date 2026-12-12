@@ -400,6 +400,20 @@ test('[EXPRESS-MW] the middleware snippets insert use((req, res, next)) and the 
   expect(new URL(seen.at(-1)!.url).searchParams.get('debug')).toBe('true');
 });
 
+test('[PENTEST] a visualizer template with </script> cannot break out of its script, and still renders', async ({ page }) => {
+  await mockServer(page);
+  await scene(page, {
+    // No {{...}} in the template: the app would stop on "Missing variables" before sending.
+    testScript: `pm.visualizer.set('<b id="v">hi</b><i></script><script>document.body.setAttribute("data-x", "1")</script></i>');`,
+  });
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
+  await page.getByTestId('response-tab-visualizer').click();
+  const frame = page.frameLocator('iframe[title="visualizer"]');
+  await expect(frame.locator('#v')).toHaveText('hi');
+  await expect(frame.locator('body')).not.toHaveAttribute('data-x', '1');
+});
+
 test('[SCRIPT-NET] a middleware gets a value with axios and fetch, and puts it in the sent request', async ({ page }) => {
   const seen = await mockServer(page);
   await scene(page, {

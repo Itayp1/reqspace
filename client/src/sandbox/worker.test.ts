@@ -262,4 +262,12 @@ describe('sandbox worker', () => {
       expect(result.consoleLines.map((l: any) => l.args.join(' '))).toEqual(['200 200 200', 'Scripts can only send to an absolute http(s) URL: /api/workspaces']);
     });
   });
+
+  it('[PENTEST] console lines and test results are capped, so a flood cannot freeze the app', async () => {
+    const r = await run(`for (let i = 0; i < 5000; i++) { console.log('x' + i); pm.test('t' + i, () => {}); }`);
+    expect(r.type).toBe('result');
+    expect(r.consoleLines.length).toBe(1001);
+    expect(r.consoleLines[1000].args[0]).toMatch(/more console lines not shown/);
+    expect(r.testResults.length).toBe(1000);
+  });
 });

@@ -2,13 +2,21 @@ import { describe, it, expect, vi } from 'vitest';
 import { runPreRequestScript, runTestScript } from './scripts';
 import { resolveAllVariables } from './variables';
 
-const { terminate } = vi.hoisted(() => ({ terminate: vi.fn() }));
+const { terminate, toWorker, send } = vi.hoisted(() => ({ terminate: vi.fn(), toWorker: [] as any[], send: vi.fn() }));
+
+// pm.sendRequest from the scripts below: the transport never answers unless a test says so.
+vi.mock('../transport', () => ({ sendRequest: (r: any) => send(r) }));
 
 vi.mock('../sandbox/worker?worker', () => {
   return {
     default: class SandboxWorker {
       onmessage: any;
       postMessage(msg: any) {
+        toWorker.push(msg);
+        if (msg.type !== 'run') return;
+        // [PENTEST] scripts that post their own messages (the worker's postMessage is reachable from a script).
+        if (msg.script === 'forged-result') return this.onmessage({ data: { type: 'result', variableWrites: 'x', testResults: [] } } as any);
+        if (msg.script === 'tarpit') return this.onmessage({ data: { type: 'sendRequest', id: 't1', request: 'https://tarpit.test/' } } as any);
         // A script stuck in a loop never answers.
         if (msg.script !== 'while(true){}' && this.onmessage) {
           const variableWrites = msg.script === 'collection-write' ? [{ scope: 'collection', action: 'set', key: 'k', value: 'v' }] : [];
@@ -99,5 +107,27 @@ describe('[BUG-10] a script that never ends', () => {
     cancel.abort();
     expect(terminate).toHaveBeenCalled();
     expect((await run)?.testResults).toEqual([{ name: 'Script Execution', passed: false, error: 'Canceled' }]);
+  });
+});
+
+describe('[PENTEST] the host does not trust what a script posts', () => {
+  it('a malformed result message fails the script instead of hanging it', async () => {
+    terminate.mockClear();
+    const r = await Promise.race([runPreRequestScript('forged-result'), new Promise((res) => setTimeout(() => res('hung'), 500))]);
+    expect(r).not.toBe('hung');
+    expect((r as any).testResults[0]).toMatchObject({ name: 'Script Execution', passed: false });
+  });
+
+  it('a pm.sendRequest that never answers still ends the script (overall limit)', async () => {
+    vi.useFakeTimers();
+    send.mockReset();
+    send.mockImplementation(() => new Promise(() => {}));
+    const run = runPreRequestScript('tarpit');
+    await vi.advanceTimersByTimeAsync(60_000);
+    const r = await Promise.race([run, Promise.resolve('hung')]);
+    vi.useRealTimers();
+    expect(r).not.toBe('hung');
+    expect((r as any).testResults[0]).toMatchObject({ name: 'Script Execution', passed: false });
+    expect(send.mock.calls[0][0].timeout).toBeGreaterThan(0);
   });
 });

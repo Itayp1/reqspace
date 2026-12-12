@@ -93,6 +93,10 @@ function writtenVariables(vars: any[], w: { action: string; key: string; value: 
 
 /** How long a script may run without finishing. The time pm.sendRequest waits for a response does not count. */
 const SCRIPT_TIMEOUT_MS = 10_000;
+/** A script's whole run, waiting for responses included: never paused, so a request that never answers still ends it. */
+const SCRIPT_HARD_LIMIT_MS = 60_000;
+/** How long one pm.sendRequest / axios / fetch waits for its response. */
+const SCRIPT_REQUEST_TIMEOUT_MS = 30_000;
 
 export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'test', script: string, options: ScriptOptions): Promise<ScriptResult> {
   if (!script || !script.trim()) return { testResults: [] };
@@ -102,12 +106,14 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
     let pendingRequests = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
+    let hardTimer: ReturnType<typeof setTimeout> | undefined;
     const worker = host.createWorker();
     const { signal } = options;
 
     const stop = () => {
       done = true;
       clearTimeout(timer);
+      clearTimeout(hardTimer);
       signal?.removeEventListener('abort', cancel);
       worker.terminate();
     };
@@ -125,14 +131,29 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
     };
 
     worker.onmessage = (e) => {
-      const msg = e.data;
-      if (msg.type === 'result') {
+      if (done) return;
+      // A script can post its own messages: a malformed one fails the script, it never leaves it hanging.
+      try {
+        handle(e.data);
+      } catch (err: any) {
+        const error = `Script sent an invalid message: ${err?.message || err}`;
+        host.log('error', error);
+        fail(error);
+      }
+    };
+    const list = (v: any) => (v === undefined || v === null ? [] : Array.isArray(v) ? v : (() => { throw new TypeError('expected a list'); })());
+    const handle = (msg: any) => {
+      if (msg?.type === 'result') {
         stop();
 
         const headerWrites: Record<string, string> = {};
         const removedHeaders: string[] = [];
 
-        msg.variableWrites?.forEach((w: any) => {
+        const writes = list(msg.variableWrites);
+        const lines = list(msg.consoleLines);
+        const tests = list(msg.testResults);
+        writes.forEach((w: any) => {
+          if (!w || typeof w !== 'object') return;
           if (w.scope === 'environment' || w.scope === 'globals') {
             const scope = w.scope === 'globals' ? 'global' : 'environment';
             const vars = host.readScope(scope);
@@ -153,31 +174,32 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
           }
         });
 
-        msg.consoleLines?.forEach((c: any) => host.log(c.level, c.args.map((a: any) => String(a)).join(' ')));
+        lines.forEach((c: any) => host.log(String(c?.level), list(c?.args).map((a: any) => String(a)).join(' ')));
 
         resolve({
           // setNextRequest: captured here, nothing to write.
-          nextRequest: msg.variableWrites?.find((w: any) => w.scope === 'reqSpace' && w.key === 'nextRequest')?.value,
-          testResults: msg.testResults || [],
+          nextRequest: writes.find((w: any) => w?.scope === 'reqSpace' && w.key === 'nextRequest')?.value,
+          testResults: tests,
           visualizerData: msg.visualizer,
           headerWrites,
           removedHeaders,
           requestMods: msg.requestMods,
         });
-      } else if (msg.type === 'error') {
+      } else if (msg?.type === 'error') {
         host.log('error', msg.error);
         fail(msg.error);
-      } else if (msg.type === 'sendRequest') {
+      } else if (msg?.type === 'sendRequest') {
         const { id, request } = msg;
         requestCount++;
         if (requestCount > 10) {
           worker.postMessage({ type: 'sendRequestResult', id, error: 'Request limit exceeded (10 max)' });
           return;
         }
+        const payload = sendRequestPayload(request);
         pendingRequests++;
         clearTimeout(timer);
         const settled = () => { if (--pendingRequests === 0 && !done) armTimeout(); };
-        new Promise((send) => send(host.send({ ...sendRequestPayload(request), signal })))
+        new Promise((send) => send(host.send({ ...payload, timeout: SCRIPT_REQUEST_TIMEOUT_MS, signal })))
           .finally(settled)
           .then((res: any) => {
             if (!done) worker.postMessage({ type: 'sendRequestResult', id, response: { ...res, code: res.status } });
@@ -214,6 +236,11 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
     if (signal?.aborted) return cancel();
     signal?.addEventListener('abort', cancel, { once: true });
     armTimeout();
+    hardTimer = setTimeout(() => {
+      const error = `Script stopped after ${SCRIPT_HARD_LIMIT_MS / 1000} seconds`;
+      host.log('error', error);
+      fail(error);
+    }, SCRIPT_HARD_LIMIT_MS);
     worker.postMessage({ type: 'run', phase, script, request: options.request, response: serializedResponse, variables });
   });
 }

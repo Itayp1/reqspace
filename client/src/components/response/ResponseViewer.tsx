@@ -874,8 +874,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                   <div id="root"></div>
                   <script>
                     try {
-                      var templateStr = ${JSON.stringify(activeResponse.visualizerData.template)};
-                      var data = ${JSON.stringify(activeResponse.visualizerData.data || {})};
+                      var templateStr = ${JSON.stringify(activeResponse.visualizerData.template).replace(/</g, '\\u003c')};
+                      var data = ${JSON.stringify(activeResponse.visualizerData.data || {}).replace(/</g, '\\u003c')};
                       var template = Handlebars.compile(templateStr);
                       document.getElementById('root').innerHTML = template(data);
                     } catch (e) {

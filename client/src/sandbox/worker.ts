@@ -13,6 +13,8 @@ import { expandVariables, SCOPE_ORDER } from '../utils/dynamicVars';
 import { xml2Json, xpath } from '../utils/xml';
 
 const MAX_LOG_LEN = 10000;
+const MAX_CONSOLE_LINES = 1000;
+const MAX_TESTS = 1000;
 
 // Console arguments are turned into strings inside the worker: Symbols,
 // functions and DOM-like objects can't be structured-cloned by postMessage,
@@ -143,14 +145,21 @@ self.onmessage = async (e) => {
     const pmRequest = request ? buildRequest(request) : undefined;
     const pmResponse = response ? buildResponse(response, pmRequest) : undefined;
 
+    // A flood of console lines or tests would freeze the app's Console: keep the first ones, count the rest.
+    let droppedLines = 0;
+    const logLine = (level: string, args: any[]) => {
+      if (consoleLines.length < MAX_CONSOLE_LINES) consoleLines.push({ level, args: args.map(safeString) });
+      else droppedLines++;
+    };
+
     let testIndex = 0;
     const test: any = (name: string, fn: () => void) => {
       testIndex++;
       try {
         fn();
-        testResults.push({ name, passed: true });
+        if (testResults.length < MAX_TESTS) testResults.push({ name, passed: true });
       } catch (err: any) {
-        testResults.push({ name, passed: false, error: err.message });
+        if (testResults.length < MAX_TESTS) testResults.push({ name, passed: false, error: err.message });
       }
       return pm;
     };
@@ -225,9 +234,9 @@ self.onmessage = async (e) => {
       console: {
         // 'log' (not 'info') — these levels are fed straight into
         // ConsoleLogEntry.type, whose union is request | log | error | warn.
-        log: (...args: any[]) => consoleLines.push({ level: 'log', args: args.map(safeString) }),
-        warn: (...args: any[]) => consoleLines.push({ level: 'warn', args: args.map(safeString) }),
-        error: (...args: any[]) => consoleLines.push({ level: 'error', args: args.map(safeString) }),
+        log: (...args: any[]) => logLine('log', args),
+        warn: (...args: any[]) => logLine('warn', args),
+        error: (...args: any[]) => logLine('error', args),
       },
       require: requireModule,
       // Postman's xml2Json, and XPath 1.0 over the same XML (namespaces: see utils/xml.ts).
@@ -295,6 +304,7 @@ self.onmessage = async (e) => {
             postMessage({ type: 'error', error: err.message });
             return;
           }
+          if (droppedLines) consoleLines.push({ level: 'warn', args: [`${droppedLines} more console lines not shown (limit ${MAX_CONSOLE_LINES})`] });
           postMessage({ type: 'result', variableWrites, testResults, consoleLines, visualizer, requestMods: pmRequest && !response ? requestMods(pmRequest) : undefined });
         } else {
           setTimeout(checkDone, 50);

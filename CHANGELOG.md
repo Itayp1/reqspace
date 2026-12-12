@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.13.24 (2026-12-12)
+- Script safety: a script can no longer leave a request stuck on "Sending" (a script now always ends within 60 seconds, and each request it sends waits at most 30 seconds), a flood of console lines or tests is cut at 1000 each, and a visualizer template can no longer break out of its frame's script.
+
 ## 1.13.22 (2026-12-12)
 - Settings > Proxy now has a choice: **No proxy** (the default), **Use system proxy** or **Custom proxy**. Either proxy can ask for a username and password.
 
