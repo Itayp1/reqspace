@@ -58,7 +58,12 @@ jobs:
 
       - name: Build the ${{ matrix.target }} installers (not published)
         shell: bash
-        run: pnpm run dist -- ${{ matrix.args }} --publish never
+        # Not `pnpm run dist -- ...`: the arguments would be appended to the script's last command through a literal `--`, where
+        # electron-builder ignores them and publishes by itself when it finds a token. Build first, then call it directly.
+        run: |
+          pnpm run build:client
+          pnpm run build:server
+          pnpm exec electron-builder ${{ matrix.args }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
