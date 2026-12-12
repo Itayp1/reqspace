@@ -504,13 +504,14 @@ test.describe('Environment quick look: copy and inline edit', () => {
   });
 });
 
-test('unresolved variable is not error-red: dashed underline plus tooltip', async ({ page }) => {
+test('unresolved variable in the URL bar is danger-coloured with a wavy underline plus tooltip', async ({ page }) => {
   await registerUser(page, 'requx');
   await page.getByTestId('new-tab-btn').click();
   await page.getByTestId('request-url-input').fill('{{nope}}/x');
   const span = page.locator('span', { hasText: '{{nope}}' }).first();
-  await expect(span).toHaveClass(/decoration-dashed/);
-  await expect(span).not.toHaveClass(/text-red-500/);
+  // URL-CHECK (1.12.1): an undefined variable in the address is a real problem, so it is red and wavy.
+  await expect(span).toHaveClass(/decoration-wavy/);
+  await expect(span).toHaveClass(/text-danger/);
   await expect(page.getByTestId('request-url-input')).toHaveAttribute('title', /Undefined variable: nope/);
 });
 
