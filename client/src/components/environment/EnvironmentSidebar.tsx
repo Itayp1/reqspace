@@ -1,5 +1,6 @@
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { NEW_ENV_EVENT, takeNewEnvironmentRequest } from '../../utils/newEnvironment';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useRequestStore } from '../../store/requestStore';
 import { Plus, MoreVertical, Globe, Braces, Layers, Upload } from 'lucide-react';
@@ -23,7 +24,13 @@ export default function EnvironmentSidebar() {
   const { showContextMenu } = useContextMenu();
   const [copyEnv, setCopyEnv] = useState<{ id: string, name: string } | null>(null);
 
-  const [creating, setCreating] = useState(false);
+  // "New environment…" in the top bar's menu opens this panel with the name field ready.
+  const [creating, setCreating] = useState(() => canWrite && takeNewEnvironmentRequest());
+  useEffect(() => {
+    const create = () => { if (takeNewEnvironmentRequest() && canWrite) setCreating(true); };
+    window.addEventListener(NEW_ENV_EVENT, create);
+    return () => window.removeEventListener(NEW_ENV_EVENT, create);
+  }, [canWrite]);
 
   const handleCreateEnv = async (envName: string) => {
     try {

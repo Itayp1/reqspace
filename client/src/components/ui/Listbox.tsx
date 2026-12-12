@@ -27,7 +27,7 @@ interface ListboxProps {
   /** Show a filter box at the top of the popup. */
   searchable?: boolean;
   /** A row pinned under the list (e.g. "Manage environments"). */
-  footer?: { label: ReactNode; onSelect: () => void; testId?: string };
+  footer?: ListboxFooter | ListboxFooter[];
   /** A heading over the list that says what picking does (e.g. "Send requests with"). */
   header?: string;
   /** Below md the popup is a bottom sheet. */
@@ -50,6 +50,8 @@ const MOBILE_QUERY = '(max-width: 767px)';
  * Esc, type-ahead; click outside closes. The popup is portalled (so a scrolling modal cannot clip it) and flips up
  * near the bottom edge. Use the native <Select> where a system picker is better (HTTP method, auth type).
  */
+type ListboxFooter = { label: ReactNode; onSelect: () => void; testId?: string };
+
 export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'data-testid': testId, id, disabled, variant = 'bordered', className = '', searchable, footer, header, sheetOnMobile, buttonRef, 'aria-labelledby': labelledBy }: ListboxProps) {
   const uid = useId();
   const [open, setOpen] = useState(false);
@@ -239,16 +241,17 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
           </div>
         ))}
       </div>
-      {footer && (
+      {(Array.isArray(footer) ? footer : footer ? [footer] : []).map((f, n) => (
         <button
+          key={f.testId ?? n}
           type="button"
-          data-testid={footer.testId}
-          onClick={() => { close(false); footer.onSelect(); }}
-          className="w-full text-left px-3 py-2.5 text-sm text-primary-strong dark:text-primary border-t border-border hover:bg-hover"
+          data-testid={f.testId}
+          onClick={() => { close(false); f.onSelect(); }}
+          className={`w-full text-left px-3 py-2.5 text-sm text-primary-strong dark:text-primary hover:bg-hover ${n === 0 ? 'border-t border-border' : ''}`}
         >
-          {footer.label}
+          {f.label}
         </button>
-      )}
+      ))}
     </>
   );
 

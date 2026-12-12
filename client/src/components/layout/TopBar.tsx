@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal, Sparkles } from 'lucide-react';
 import { openWhatsNew } from '../common/WhatsNew';
 import { Listbox } from '../ui/Listbox';
+import { requestNewEnvironment } from '../../utils/newEnvironment';
 import { matchesShortcut, formatShortcut, parseShortcut, isMacPlatform, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { useEnvironmentStore, type Environment, type EnvironmentVariable } from '../../store/environmentStore';
 import { useExtensionStore } from '../../store/extensionStore';
@@ -59,6 +60,8 @@ function ariaKeys(binding: string): string | undefined {
 export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => void; menuOpen?: boolean } = {}) {
   const onAdmin = useLocation().pathname.startsWith('/admin'); // workspace tools mean nothing on the admin page
   const { activeWorkspace } = useAuthStore();
+  // Viewers can't create environments in a shared workspace (the server answers 403).
+  const canWriteEnvs = useAuthStore(s => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
   const { environments, activeEnvironmentId, setActiveEnvironmentId, setEnvironments, setGlobalEnvironment, fetchUserProfileVariables, restoreActiveEnvironment } = useEnvironmentStore();
   const openEnvironmentTab = useRequestStore(s => s.openEnvironmentTab);
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
@@ -259,7 +262,10 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
             onChange={(v) => setActiveEnvironmentId(v || null)}
             options={[{ value: '', label: 'No environment' }, ...environments.map((env) => { const n = env.variables.filter(v => v.enabled).length; return { value: env._id, label: env.name, description: `${n} variable${n === 1 ? '' : 's'}` }; })]}
             header="Send requests with"
-            footer={{ label: 'Edit environments…', testId: 'env-manage', onSelect: () => window.dispatchEvent(new Event('reqspace:open-environments')) }}
+            footer={[
+              ...(canWriteEnvs ? [{ label: 'New environment…', testId: 'env-new', onSelect: requestNewEnvironment }] : []),
+              { label: 'Edit environments…', testId: 'env-manage', onSelect: () => window.dispatchEvent(new Event('reqspace:open-environments')) },
+            ]}
           />
 
           <div className="h-4 w-px bg-border my-auto mx-0.5 sm:mx-1 shrink-0" aria-hidden="true" />

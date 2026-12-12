@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.13.6 (2026-12-12)
+- The environment menu in the top bar (Using …) has **New environment…**: it opens Environments with the name field ready.
+
 ## 1.13.5 (2026-12-12)
 - The favorite star on a collection or folder row no longer jumps aside when you point at the row, and clicking it removes the favorite.
 
