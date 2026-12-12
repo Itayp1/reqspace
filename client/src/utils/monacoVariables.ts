@@ -1,5 +1,6 @@
 import { listVariableNames, fileVariables } from './variables';
 import { base64Size, sizeLabel } from './saveVariable';
+import { maskJsonVariables, stripJsonComments, unquotedVariables } from './jsonComments';
 
 const registered = new Set<string>();
 const LANGS = ['json', 'plaintext', 'text', 'html', 'xml', 'javascript', 'graphql'];
@@ -23,8 +24,10 @@ export function setupVariableCompletion(editor: any, monaco: any) {
         const closed = after.startsWith('}}') ? 2 : 0;
         const range = { startLineNumber: pos.lineNumber, endLineNumber: pos.lineNumber, startColumn: pos.column - m[1].length, endColumn: pos.column + closed };
         const { env, dynamic } = listVariableNames();
+        // Environment and global variables first, then temporary files, then the dynamic ones ($guid...).
+        let order = 0;
         const item = (name: string, detail: string) => ({
-          label: name, kind: monaco.languages.CompletionItemKind.Variable, detail, insertText: `${name}}}`, filterText: name, range,
+          label: name, kind: monaco.languages.CompletionItemKind.Variable, detail, insertText: `${name}}}`, filterText: name, range, sortText: String(order++).padStart(5, '0'),
         });
         // A file variable says what it gives in a text body; the temporary files of the window are offered too.
         const files = fileVariables();
@@ -34,6 +37,21 @@ export function setupVariableCompletion(editor: any, monaco: any) {
       },
     });
   }
+  // A {{variable}} written without quotes (a number, true/false) is valid once sent: JSON errors on it are not shown.
+  const markers = monaco.editor.onDidChangeMarkers((uris: any[]) => {
+    const m = editor.getModel();
+    if (!m || m.getLanguageId() !== 'json' || !uris.some((u) => u.toString() === m.uri.toString())) return;
+    const text = m.getValue();
+    const vars = unquotedVariables(text);
+    const all = monaco.editor.getModelMarkers({ owner: 'json', resource: m.uri });
+    if (!vars.length || !all.length) return;
+    let keep: any[] = [];
+    try { JSON.parse(stripJsonComments(maskJsonVariables(text))); } catch {
+      keep = all.filter((k: any) => { const o = m.getOffsetAt({ lineNumber: k.startLineNumber, column: k.startColumn }); return !vars.some(([s, e]) => o >= s && o <= e); });
+    }
+    if (keep.length !== all.length) monaco.editor.setModelMarkers(m, 'json', keep);
+  });
+  editor.onDidDispose(() => markers.dispose());
   editor.addAction({
     id: 'reqspace.addEnv',
     label: 'Insert variable…',

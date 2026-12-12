@@ -489,6 +489,24 @@ test.describe('URL, headers and body of a sent request', () => {
       await expect(btn(page)).toHaveCount(0);
     });
 
+    test('[JSON-VAR] a {{variable}} without quotes is not marked as broken JSON, Beautify keeps it, and environment variables lead the {{ list', async ({ page }) => {
+      await openBody(page, '{"Id": 1, "Price": }', [envVar('phone', '555')]);
+      const squiggles = page.getByTestId('monaco-editor-container').first().locator('.squiggly-error');
+      await expect(squiggles.first()).toBeVisible();
+      await replaceBody(page, '{"Id": 1, "Customer": {{phone}}, "Price": 10.00');
+      await page.keyboard.press('End');
+      await expect.poll(() => editorText(page)).toBe('{"Id": 1, "Customer": {{phone}}, "Price": 10.00}');
+      await page.waitForTimeout(1500);
+      await expect(squiggles).toHaveCount(0);
+      await beautify(page).click();
+      await expect.poll(() => editorText(page)).toBe('{\n  "Id": 1,\n  "Customer": {{phone}},\n  "Price": 10\n}');
+      // Typing {{ lists the environment variable before the dynamic ones ($guid...).
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type(' {{');
+      const first = page.locator('.suggest-widget .monaco-list-row').first();
+      await expect(first).toContainText('phone');
+    });
+
     test('[P7] never in XML, Text or JavaScript; back in JSON it appears', async ({ page }) => {
       await openBody(page, '{a:1}');
       await expect(btn(page)).toBeVisible();

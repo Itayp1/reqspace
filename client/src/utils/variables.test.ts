@@ -145,3 +145,12 @@ describe('variables', () => {
     expect(fileVariables().has('temp.invoice')).toBe(false);
   });
 });
+
+describe('{{variables}} without quotes in a JSON body', () => {
+  it('beautifies around them and keeps them as written; a quoted one stays a string', async () => {
+    const { beautifyJsonWithVariables, maskJsonVariables } = await import('./jsonComments');
+    expect(beautifyJsonWithVariables('{"Id":1,"Customer":{{phone}},"Name":"{{name}}" // note\n}')).toBe('{\n  "Id": 1,\n  "Customer": {{phone}},\n  "Name": "{{name}}"\n}');
+    expect(() => JSON.parse(maskJsonVariables('{"a": {{n}}, "b": "{{s}}"}'))).not.toThrow();
+    expect(() => beautifyJsonWithVariables('{"a": {{n}},}')).toThrow();
+  });
+});

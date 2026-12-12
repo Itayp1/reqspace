@@ -1,5 +1,9 @@
 # What's new in reqSpace
 
+## 1.13.3 (2026-12-12)
+- A JSON body can use a variable without quotes for a number or true/false (`"count": {{count}}`): the editor no longer marks it as broken JSON, and Beautify keeps it.
+- Typing `{{` in the body lists your environment and global variables first, before the built-in ones like `$guid`.
+
 ## 1.13.2 (2026-12-12)
 - Paste a cURL command anywhere outside a text field and Import opens on its cURL tab with the command filled in.
 
