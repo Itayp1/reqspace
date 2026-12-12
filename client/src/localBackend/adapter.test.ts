@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import type { InternalAxiosRequestConfig } from 'axios';
 import { goesToNetwork, guestAdapter } from './adapter';
 import { useToastStore } from '../store/toastStore';
-import { useLocalStorageInfo } from './storage';
+import { useLocalStorageInfo, dismissNotice, dismissedNotices, forgetDismissals } from './storage';
 
 // A browser that refuses every write (quota) or that holds a newer database than this code.
 let failure: Error | null = null;
@@ -52,5 +52,25 @@ describe('guest write failures', () => {
     await expect(call('get', '/workspaces/local/tree')).rejects.toThrow();
     expect(useLocalStorageInfo.getState().outdated).toBe(true);
     failure = null;
+  });
+});
+
+describe('dismissed notices', () => {
+  it('"first" stays dismissed, "safari" returns after 7 days, "full" and "private" last one browser session', () => {
+    vi.useFakeTimers();
+    try {
+      forgetDismissals();
+      for (const k of ['first', 'safari', 'full', 'private']) dismissNotice(k);
+      expect(dismissedNotices().sort()).toEqual(['first', 'full', 'private', 'safari']);
+      vi.advanceTimersByTime(6 * 24 * 3600 * 1000);
+      expect(dismissedNotices()).toContain('safari');
+      vi.advanceTimersByTime(2 * 24 * 3600 * 1000);
+      expect(dismissedNotices().sort()).toEqual(['first', 'full', 'private']);
+      // a new browser session: sessionStorage is gone, localStorage stays
+      sessionStorage.clear();
+      expect(dismissedNotices()).toEqual(['first']);
+      forgetDismissals();
+      expect(dismissedNotices()).toEqual([]);
+    } finally { vi.useRealTimers(); }
   });
 });

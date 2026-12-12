@@ -81,8 +81,30 @@ export function reportSaveFailure(what: string): void {
 /** A database newer than this code cannot be opened: Dexie says VersionError, or DatabaseClosedError after a `versionchange`. */
 export const isVersionProblem = (err: unknown) => ['VersionError', 'DatabaseClosedError'].includes((err as any)?.name);
 
-/** Dismissed notices stay dismissed across reloads; "Delete local data" forgets them. */
+/**
+ * How long a dismissed notice stays dismissed: "first" for good, "safari" for 7 days (localStorage), "full" until the next
+ * browser session and "private" for that window only (sessionStorage). "Delete local data" forgets them all.
+ */
 const DISMISS_KEY = 'reqspace-notice-dismissed';
-export const dismissedNotices = (): string[] => { try { return JSON.parse(localStorage.getItem(DISMISS_KEY) || '[]'); } catch { return []; } };
-export const dismissNotice = (kind: string) => { try { localStorage.setItem(DISMISS_KEY, JSON.stringify([...new Set([...dismissedNotices(), kind])])); } catch { /* locked down */ } };
-export const forgetDismissals = () => { try { localStorage.removeItem(DISMISS_KEY); } catch { /* locked down */ } };
+const SESSION_KINDS = ['full', 'private'];
+const SAFARI_REMINDER_MS = 7 * 24 * 3600 * 1000;
+const readDismissed = (area: Storage): Record<string, number> => {
+  try {
+    const v = JSON.parse(area.getItem(DISMISS_KEY) || '{}');
+    // Older builds kept a plain list of kinds, all permanent.
+    return Array.isArray(v) ? Object.fromEntries(v.map((k) => [k, Date.now()])) : v && typeof v === 'object' ? v : {};
+  } catch { return {}; }
+};
+export const dismissedNotices = (): string[] => {
+  const now = Date.now();
+  const saved = readDismissed(localStorage);
+  const local = Object.keys(saved).filter((k) => !SESSION_KINDS.includes(k) && (k !== 'safari' || now - saved[k] < SAFARI_REMINDER_MS));
+  return [...local, ...Object.keys(readDismissed(sessionStorage)).filter((k) => SESSION_KINDS.includes(k))];
+};
+export const dismissNotice = (kind: string) => {
+  try {
+    const area = SESSION_KINDS.includes(kind) ? sessionStorage : localStorage;
+    area.setItem(DISMISS_KEY, JSON.stringify({ ...readDismissed(area), [kind]: Date.now() }));
+  } catch { /* locked down */ }
+};
+export const forgetDismissals = () => { try { localStorage.removeItem(DISMISS_KEY); sessionStorage.removeItem(DISMISS_KEY); } catch { /* locked down */ } };

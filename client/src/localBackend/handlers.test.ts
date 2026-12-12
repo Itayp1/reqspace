@@ -314,6 +314,22 @@ describe('backup', () => {
     expect(describeCounts(await countLocal(b.store))).toBe('2 collections, 2 requests, 2 environments and 2 history entries');
   });
 
+  it('restoring a backup keeps favorites and pins pointing at the restored rows, added to the ones already here', async () => {
+    const a = setup();
+    const col = (await a.call('POST', `${WS}/collections`, { name: 'C' })).data;
+    const req = (await a.call('POST', `/collections/${col._id}/requests`, { name: 'R' })).data;
+    await a.call('PUT', '/auth/settings', { favoriteRequests: { [LOCAL_WORKSPACE_ID]: [req._id] }, pinnedCollections: { [LOCAL_WORKSPACE_ID]: [col._id] } });
+    const file = JSON.parse(JSON.stringify(await createBackup(a.store)));
+
+    const b = setup();
+    await b.call('PUT', '/auth/settings', { favoriteRequests: { [LOCAL_WORKSPACE_ID]: ['mine'] } });
+    await restoreBackup(b.store, file, () => crypto.randomUUID());
+    const tree = (await b.call('GET', `${WS}/tree`)).data;
+    const settings = (await b.call('GET', '/auth/settings')).data;
+    expect(settings.favoriteRequests[LOCAL_WORKSPACE_ID]).toEqual(['mine', tree.requests[0]._id]);
+    expect(settings.pinnedCollections[LOCAL_WORKSPACE_ID]).toEqual([tree.collections[0]._id]);
+  });
+
   it('refuses a file that is not a backup, and deleteLocalData empties every table', async () => {
     const { call, store } = setup();
     await expect(restoreBackup(store, { format: 'other' })).rejects.toThrow('not a reqSpace backup');

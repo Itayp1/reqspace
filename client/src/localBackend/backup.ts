@@ -93,7 +93,19 @@ export async function restoreBackup(store: LocalStore, backup: any, newId: () =>
     await addVars('profileVariables', backup.profileVariables);
     if (backup.settings && typeof backup.settings === 'object') {
       const cur = (await store.get('kv', 'settings')) ?? { _id: 'settings' };
-      await store.put('kv', { ...backup.settings, ...cur, _id: 'settings' });
+      // Favorites and pins point at ids this restore has just replaced: map them, and add them to the ones already here.
+      const remap = (key: string) => {
+        const incoming = backup.settings[key];
+        if (!incoming || typeof incoming !== 'object') return {};
+        const have = cur[key] && typeof cur[key] === 'object' ? cur[key] : {};
+        const out: Record<string, string[]> = { ...have };
+        for (const [ws, old] of Object.entries<any>(incoming)) {
+          const mapped = (Array.isArray(old) ? old : []).map((id) => ids.get(id)).filter((id): id is string => !!id);
+          out[ws] = [...new Set([...(out[ws] ?? []), ...mapped])];
+        }
+        return { [key]: out };
+      };
+      await store.put('kv', { ...backup.settings, ...cur, ...remap('favoriteRequests'), ...remap('pinnedCollections'), _id: 'settings' });
     }
     return added;
   });
