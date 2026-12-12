@@ -1,5 +1,7 @@
 # What's new in reqSpace
 
+## 1.12.4 (2026-12-12)
+- Clicking a request tab (Headers, Body, Script...) right after typing a URL with an undefined {{variable}} now works on the first click.
 ## 1.12.3 (2026-12-12)
 - "Extension update available" appears only when the new version is really on the Chrome Web Store, not while it is still in review.
 ## 1.12.2 (2026-12-12)
