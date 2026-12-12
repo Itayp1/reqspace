@@ -1154,6 +1154,7 @@ export const CollectionExplorer: React.FC = () => {
   } = useCollectionStore();
   const { activeWorkspace } = useAuthStore();
   const canEdit = useCanEdit();
+  const { showContextMenu: showTreeMenu } = useContextMenu();
   const favoriteItems = useFavoriteItems();
   const hasFavorites = favoriteItems.cols.length + favoriteItems.reqs.length > 0;
   const [collectionsOpen, toggleCollections, setCollectionsOpen] = usePersistedOpen('reqspace-collections-open');
@@ -1428,7 +1429,18 @@ export const CollectionExplorer: React.FC = () => {
         </div>
 
         {/* Tree (favorites scroll with it) */}
-        <div data-testid="collection-tree" className="p-2 flex-1 min-h-0 overflow-y-auto space-y-0.5">
+        <div
+          data-testid="collection-tree"
+          className="p-2 flex-1 min-h-0 overflow-y-auto space-y-0.5"
+          onContextMenu={(e) => {
+            // Rows stop propagation for their own menus; this is the empty space / headings.
+            if (!canEdit) return;
+            e.preventDefault();
+            showTreeMenu({ x: e.clientX, y: e.clientY, items: [
+              { label: 'New collection', icon: <Plus size={13} aria-hidden="true" />, testId: 'tree-context-new-collection', onClick: handleCreateCollection },
+            ] });
+          }}
+        >
           {hasFavorites && <FavoritesSection items={favoriteItems} />}
           {hasFavorites && (
             <SectionHeading testId="collections" open={collectionsOpen} onToggle={toggleCollections} label="Collections" count={collections.length} />

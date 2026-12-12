@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.13.8 (2026-12-12)
+- Right-click on empty space in the collections list offers **New collection**.
+
 ## 1.13.7 (2026-12-12)
 - The "Choose file" list works with the keyboard (arrows, Escape back to the button), closes when the page scrolls, and stays on screen on a phone. The favorite star is easier to tap.
 

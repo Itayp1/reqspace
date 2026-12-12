@@ -58,6 +58,18 @@ test.describe('Collection Operations', () => {
     await expect(page.getByTestId('node-Test Collection')).toBeVisible();
   });
 
+  test('right-clicking empty space in the collections tree offers New collection', async ({ page }) => {
+    await page.goto('/');
+    await selectWorkspace(page, workspaceId);
+    const box = await page.getByTestId('collection-tree').boundingBox();
+    // Bottom of the tree is empty space below the rows.
+    await page.mouse.click(box!.x + 20, box!.y + box!.height - 8, { button: 'right' });
+    await page.getByTestId('tree-context-new-collection').click();
+    await page.getByTestId('prompt-input').fill('Right Click Collection');
+    await page.getByTestId('prompt-input').press('Enter');
+    await expect(page.getByTestId('node-Right Click Collection')).toBeVisible();
+  });
+
   test('Create a folder inside collection', async ({ page }) => {
     await page.goto('/');
     await selectWorkspace(page, workspaceId);
