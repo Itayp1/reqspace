@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, Download, File as FileIcon, Globe, Info, Layers, MoreVertical, RefreshCw, Upload, X } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
@@ -96,20 +97,41 @@ async function download(ref: FileRef | Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** A small menu under its button: closes on a click outside or Escape. */
+/** A small menu under its button: closes on a click outside or Escape. Drawn in a portal with a fixed position,
+ *  so a scrolling or clipped parent (the key/value table) cannot hide it. */
 function Popover({ testId, onClose, children, align = 'left' }: { testId: string; onClose: () => void; children: React.ReactNode; align?: 'left' | 'right' }) {
+  const anchor = useRef<HTMLSpanElement>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<React.CSSProperties | null>(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      const b = anchor.current?.parentElement?.getBoundingClientRect();
+      if (!b) return;
+      const up = window.innerHeight - b.bottom < 300 && b.top > window.innerHeight - b.bottom;
+      setPos({ position: 'fixed', ...(align === 'right' ? { right: window.innerWidth - b.right } : { left: b.left }), ...(up ? { bottom: window.innerHeight - b.top + 4 } : { top: b.bottom + 4 }) });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+  }, [align]);
   useEffect(() => {
-    const down = (e: MouseEvent) => { if (!ref.current?.parentElement?.contains(e.target as Node)) onClose(); };
+    const down = (e: MouseEvent) => { const t = e.target as Node; if (!anchor.current?.parentElement?.contains(t) && !ref.current?.contains(t)) onClose(); };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
     document.addEventListener('mousedown', down);
     document.addEventListener('keydown', key, true);
     return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key, true); };
   }, [onClose]);
   return (
-    <div ref={ref} role="menu" data-testid={testId} className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} top-full z-30 mt-1 w-80 max-w-[85vw] max-h-72 overflow-y-auto rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm text-text`}>
-      {children}
-    </div>
+    <>
+      <span ref={anchor} hidden />
+      {createPortal(
+        <div ref={ref} role="menu" data-testid={testId} style={pos ?? { position: 'fixed', visibility: 'hidden' }} className="z-[300] w-80 max-w-[85vw] max-h-72 overflow-y-auto rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm text-text">
+          {children}
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
 const menuItem = 'w-full flex items-center gap-2 text-left px-3 py-1.5 pointer-coarse:min-h-11 hover:bg-hover disabled:opacity-50 disabled:hover:bg-transparent';

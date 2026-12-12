@@ -1,5 +1,9 @@
 # What's new in reqSpace
 
+## 1.13.1 (2026-12-12)
+- The "Choose file" list of a form-data row shows in full instead of being hidden by the table.
+- A focused Key field no longer draws its orange frame over the Text/File type list.
+
 ## 1.13.0 (2026-12-12)
 - The Chrome Web Store extension, the offline extension file, the address check before Send and the request tab click fix are now in the main release (details under 1.12.1 to 1.12.4).
 

@@ -1040,6 +1040,11 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
   test('[FILE-VARS] right-click on a form-data file field or the binary body opens the Choose file list, with its heading and the empty state', async ({ page }) => {
     await scene(page, { method: 'POST', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true }] } });
     await page.getByTestId('req-tab-body').click();
+    // The Key field ends before its Text/File type list, so its focus ring does not cover the list.
+    await page.getByLabel('Key, row 1').focus();
+    const keyBox = (await page.getByLabel('Key, row 1').boundingBox())!;
+    const typeBox = (await page.getByLabel('Type, row 1').boundingBox())!;
+    expect(keyBox.x + keyBox.width).toBeLessThanOrEqual(typeBox.x);
     await page.getByTestId('kv-file-0-btn').click({ button: 'right' });
     const menu = page.getByTestId('choose-menu');
     await expect(menu.getByTestId('choose-menu-head')).toHaveText('Choose file');
@@ -1054,6 +1059,10 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
     await page.getByTestId('kv-file-0-btn').click();
     await expect(menu).toBeVisible();
     await expect(menu.getByTestId('choose-menu-head')).toHaveCount(0);
+    // The list is drawn above the key/value table, not clipped by it: its items take the clicks where they show.
+    const item = menu.getByTestId('choose-computer');
+    const box = (await item.boundingBox())!;
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[data-testid="choose-computer"]') !== null, [box.x + box.width / 2, box.y + box.height / 2])).toBe(true);
     await page.keyboard.press('Escape');
 
     await page.getByTestId('kv-file-0').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('aaa') });
