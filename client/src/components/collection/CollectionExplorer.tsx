@@ -367,7 +367,7 @@ const RequestNodeImpl = ({
   };
   const menuOptions = () => forRole(canEdit, [
     // Favorites are personal (per user, per workspace), so viewers have it too.
-    { label: isFavorite ? 'Remove from favorites' : 'Add to favorites', onClick: () => toggleFavorite('request', activeWsId, request._id) },
+    { label: isFavorite ? 'Remove from favorites' : 'Add to favorites', onClick: () => toggleFavoriteWithToast('request', activeWsId, request._id, request.name, isFavorite) },
     { label: 'Rename', separator: true, onClick: () => setIsRenaming(true) },
     { label: 'Duplicate', onClick: () => onDuplicate(request._id) },
     { label: 'Move to…', onClick: () => onMove(request._id, request.name) },
@@ -458,6 +458,13 @@ const FavoriteMark = ({ name, onRemove }: { name: string; onRemove: () => void }
     <Star size={12} className="fill-current" aria-hidden="true" />
   </button>
 );
+
+/** Starring from a menu: say where the favorite went. */
+const toggleFavoriteWithToast = (kind: 'request' | 'collection', wsId: string | null | undefined, id: string, name: string, wasFavorite: boolean) => {
+  toggleFavorite(kind, wsId, id);
+  if (wasFavorite) return;
+  useToastStore.getState().addToast('info', `${name} is a favorite. ${kind === 'collection' ? 'Favorite collections stay at the top of Collections.' : 'Find it under Favorite requests at the top of Collections.'}`);
+};
 
 // The tree can hold thousands of rows. The callback props are re-created on every
 // parent render but only close over ids/setters, so re-render a row only when its
@@ -801,7 +808,7 @@ const CollectionNodeImpl = ({
       { label: 'Refresh WSDL…', testId: 'context-menu-refresh-wsdl', onClick: () => useWsdlRefresh.getState().open(collection._id) },
     ] : []),
     { label: 'Rename', onClick: () => setIsRenaming(true), separator: true },
-    { label: isFavorite ? 'Remove from favorites' : 'Add to favorites', onClick: () => toggleFavorite('collection', activeWorkspace?._id, collection._id) },
+    { label: isFavorite ? 'Remove from favorites' : 'Add to favorites', onClick: () => toggleFavoriteWithToast('collection', activeWorkspace?._id, collection._id, collection.name, isFavorite) },
     { label: 'Edit settings', onClick: () => {
       const event = new CustomEvent('edit-group', { detail: { type: 'collection', id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
@@ -1084,19 +1091,18 @@ const usePersistedOpen = (key: string): [boolean, () => void, (v: boolean) => vo
 };
 
 /**
- * The user's favorite requests and collections, at the top of the Collections tab. It scrolls with the tree (no box of
+ * The user's favorite requests, at the top of the Collections tab. It scrolls with the tree (no box of
  * its own): the first rows show, "Show all N" the rest. Collapsible; not rendered when empty.
  */
 const FavoritesSection = ({ items }: { items: ReturnType<typeof useFavoriteItems> }) => {
   const navigate = useNavigate();
-  const { wsId, cols, reqs } = items;
+  const { wsId, reqs } = items;
   const [open, toggle] = usePersistedOpen(FAV_OPEN_KEY);
   const [all, setAll] = useState(false);
   const collections = useCollectionStore(st => st.collections);
   const colName = useMemo(() => new Map(collections.map(c => [c._id, c.name])), [collections]);
-  const count = cols.length + reqs.length;
+  const count = reqs.length;
   const row = 'group flex items-center gap-2 px-2 py-1 pointer-coarse:min-h-11 rounded cursor-pointer hover:bg-hover text-sm';
-  // Requests first (opened most), then collections.
   const rows: React.ReactNode[] = [
     ...reqs.map(r => (
       <li key={r._id} data-testid="favorite-row" data-kind="request" className={row.replace('items-center', 'items-start')} title={`${r.name}\n${colName.get(r.collectionId) ?? ''}`} onClick={() => void openTreeRequest(r, navigate)}>
@@ -1107,16 +1113,7 @@ const FavoritesSection = ({ items }: { items: ReturnType<typeof useFavoriteItems
           <span dir="auto" data-testid="favorite-row-collection" className="truncate text-left text-[11px] leading-4 text-text-muted">{colName.get(r.collectionId)}</span>
         </span>
         <span className="self-center opacity-60 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0">
-          <ActionMenu options={() => [{ label: 'Remove from favorites', onClick: () => toggleFavorite('request', wsId, r._id) }]} />
-        </span>
-      </li>
-    )),
-    ...cols.map(c => (
-      <li key={c._id} data-testid="favorite-row" data-kind="collection" className={row} title={`Show ${c.name} in the tree`} onClick={() => revealCollection(c._id)}>
-        <FolderIcon size={13} className="shrink-0 text-text ml-1" aria-hidden="true" />
-        <span dir="auto" className="flex-1 min-w-0 truncate text-left font-medium text-text">{c.name}</span>
-        <span className="opacity-60 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0">
-          <ActionMenu options={() => [{ label: 'Remove from favorites', onClick: () => toggleFavorite('collection', wsId, c._id) }]} />
+          <ActionMenu options={() => [{ label: 'Show in collection', onClick: () => revealCollection(r.collectionId) }, { label: 'Remove from favorites', onClick: () => toggleFavorite('request', wsId, r._id) }]} />
         </span>
       </li>
     )),
@@ -1124,8 +1121,8 @@ const FavoritesSection = ({ items }: { items: ReturnType<typeof useFavoriteItems
   // "Show all" only when it reveals at least two more rows.
   const cut = rows.length > FAV_PREVIEW + 1;
   return (
-    <section data-testid="favorites-section" aria-label="Favorites" className="mb-1">
-      <SectionHeading testId="favorites" open={open} onToggle={toggle} label="Favorites" count={count}
+    <section data-testid="favorites-section" aria-label="Favorite requests" className="mb-1">
+      <SectionHeading testId="favorites" open={open} onToggle={toggle} label="Favorite requests" count={count}
         icon={<Star size={12} className="fill-current text-warning" aria-hidden="true" />} />
       {open && (
         <ul data-testid="favorites-list">
@@ -1156,7 +1153,8 @@ export const CollectionExplorer: React.FC = () => {
   const canEdit = useCanEdit();
   const { showContextMenu: showTreeMenu } = useContextMenu();
   const favoriteItems = useFavoriteItems();
-  const hasFavorites = favoriteItems.cols.length + favoriteItems.reqs.length > 0;
+  const hasFavorites = favoriteItems.reqs.length > 0;
+  const favColIds = useMemo(() => new Set(favoriteItems.cols.map(c => c._id)), [favoriteItems.cols]);
   const [collectionsOpen, toggleCollections, setCollectionsOpen] = usePersistedOpen('reqspace-collections-open');
   // Revealing something in the tree (favorites, breadcrumb, search) needs the collections shown.
   useEffect(() => {
@@ -1392,6 +1390,9 @@ export const CollectionExplorer: React.FC = () => {
     : sortMode === 'updated' ? (a, b) => time(b.updatedAt) - time(a.updatedAt)
     : (a, b) => (a.order || 0) - (b.order || 0);
   filteredCollections.sort(bySortMode);
+  // Favorite collections first (a stable partition keeps the chosen sort inside each group).
+  const favFirst = favColIds.size ? [...filteredCollections.filter(c => favColIds.has(c._id)), ...filteredCollections.filter(c => !favColIds.has(c._id))] : filteredCollections;
+  const favCount = favColIds.size ? favFirst.filter(c => favColIds.has(c._id)).length : 0;
 
   return (
     <>
@@ -1463,15 +1464,17 @@ export const CollectionExplorer: React.FC = () => {
             </div>
           ) : (
             <FilterContext.Provider value={visibleIds}>
-            {filteredCollections.map(collection => (
+            {favFirst.map((collection, i) => (
+              <React.Fragment key={collection._id}>
+              {favCount > 0 && i === favCount && <div role="separator" data-testid="favorites-divider" className="my-1 border-t border-border" />}
               <CollectionNode
-                key={collection._id}
                 collection={collection}
                 isOpen={openCollectionIds.has(collection._id) || !!filterLower}
                 onDelete={stableHandlers.onDelete}
                 onDuplicate={stableHandlers.onDuplicate}
                 onMoveRequest={stableHandlers.onMoveRequest}
               />
+              </React.Fragment>
             ))}
             </FilterContext.Provider>
           )}

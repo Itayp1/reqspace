@@ -367,21 +367,23 @@ test.describe('Collection menu and sort', () => {
 });
 
 test.describe('Favorites', () => {
-  test('a favorite collection is listed in the Favorites section, starred in the tree, kept on the server, and removed again', async ({ page }) => {
+  test('a favorite collection moves to the top of the tree (never duplicated), keeps its star, is kept on the server, and is removed again', async ({ page }) => {
     await registerUser(page, 'colfav');
     for (const n of ['Bravo', 'Alpha', 'Charlie']) await createCollectionUi(page, n);
     const names = () => page.getByTestId('collection-tree').locator('[data-testid="node-Bravo"], [data-testid="node-Alpha"], [data-testid="node-Charlie"]').allTextContents();
     expect(await names()).toEqual(['Bravo', 'Alpha', 'Charlie']);
-    // Hidden while empty; no "Pin to top" any more.
     await expect(page.getByTestId('favorites-section')).toHaveCount(0);
     await openNodeMenu(page, 'Charlie');
     await expect(page.getByTestId('action-menu-pin-to-top')).toHaveCount(0);
     const saved = page.waitForResponse(r => r.url().includes('/auth/settings') && r.request().method() === 'PUT');
     await page.getByTestId('action-menu-add-to-favorites').click();
     expect((await saved).ok()).toBeTruthy();
-    const section = page.getByTestId('favorites-section');
-    await expect(page.getByTestId('favorites-count')).toHaveText('1');
-    await expect(section.getByTestId('favorite-row')).toHaveText('Charlie');
+    await expect(page.getByText('Charlie is a favorite. Favorite collections stay at the top of Collections.')).toBeVisible();
+    // Only requests get a Favorites list; the collection is the same single row, now first, with its star and a divider.
+    await expect(page.getByTestId('favorites-section')).toHaveCount(0);
+    await expect(page.getByTestId('node-Charlie')).toHaveCount(1);
+    expect(await names()).toEqual(['Charlie', 'Bravo', 'Alpha']);
+    await expect(page.getByTestId('favorites-divider')).toHaveCount(1);
     await expect(page.getByTestId('favorite-mark-Charlie')).toBeVisible();
     // The star stays in place when the row is hovered (its buttons appear without pushing it aside).
     await page.mouse.move(0, 0);
@@ -389,75 +391,42 @@ test.describe('Favorites', () => {
     await treeNode(page, 'Charlie').hover();
     await expect(treeNode(page, 'Charlie').getByTestId('add-request-btn')).toBeVisible();
     expect((await page.getByTestId('favorite-mark-Charlie').boundingBox())!.x).toBe(still.x);
-    // The tree keeps its own order (the section replaces pinning to the top).
-    expect(await names()).toEqual(['Bravo', 'Alpha', 'Charlie']);
 
     // Kept on the server, not just in this browser.
     await page.evaluate(() => localStorage.clear());
     await page.reload();
     await expect(treeNode(page, 'Alpha')).toBeVisible();
-    await expect(section.getByTestId('favorite-row')).toHaveText('Charlie');
-    // Collapsible.
-    await page.getByTestId('favorites-toggle').click();
-    await expect(page.getByTestId('favorites-list')).toHaveCount(0);
-    await page.getByTestId('favorites-toggle').click();
-    // A collection row reveals the collection in the tree.
-    await section.getByTestId('favorite-row').click();
-    await expect(treeNode(page, 'Charlie')).toBeInViewport();
+    expect(await names()).toEqual(['Charlie', 'Bravo', 'Alpha']);
 
     await openNodeMenu(page, 'Charlie');
     await page.getByTestId('action-menu-remove-from-favorites').click();
-    await expect(page.getByTestId('favorites-section')).toHaveCount(0);
     await expect(page.getByTestId('favorite-mark-Charlie')).toHaveCount(0);
+    expect(await names()).toEqual(['Bravo', 'Alpha', 'Charlie']);
     // Clicking the star itself removes the favorite too.
     await openNodeMenu(page, 'Charlie');
     await page.getByTestId('action-menu-add-to-favorites').click();
     await page.getByTestId('favorite-mark-Charlie').click();
-    await expect(page.getByTestId('favorites-section')).toHaveCount(0);
+    await expect(page.getByTestId('favorite-mark-Charlie')).toHaveCount(0);
     await page.getByRole('button', { name: 'Undo' }).click();
     await expect(page.getByTestId('favorite-mark-Charlie')).toBeVisible();
   });
 
-  test('collections pinned before the upgrade are favorites; a deleted one drops out of the section', async ({ page }) => {
+  test('collections pinned before the upgrade are favorites at the top; a deleted one drops out', async ({ page }) => {
     await registerUser(page, 'colfavmig');
-    for (const n of ['Old pin', 'Other']) await createCollectionUi(page, n);
+    for (const n of ['Other', 'Old pin']) await createCollectionUi(page, n);
     const wsId = await activeWorkspaceId(page);
     const tree = await (await page.request.get(`/api/workspaces/${wsId}/tree`)).json();
     const pinned = tree.collections.find((c: any) => c.name === 'Old pin');
     expect((await page.request.put('/api/auth/settings', { data: { pinnedCollections: { [wsId]: [pinned._id ?? pinned.id, 'gone-collection-id'] } } })).ok()).toBeTruthy();
     await page.evaluate(() => localStorage.clear());
     await page.reload();
-    const section = page.getByTestId('favorites-section');
-    await expect(section.getByTestId('favorite-row')).toHaveText('Old pin');
-    await expect(page.getByTestId('favorites-count')).toHaveText('1');
-    // Many favorites: the first rows, then "Show all N" / "Show less"; the section scrolls with the tree (no box of its own).
-    const more: string[] = [];
-    for (let i = 0; i < 8; i++) { const c = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: `Fav ${i}` } })).json(); more.push(c._id ?? c.id); }
-    expect((await page.request.put('/api/auth/settings', { data: { pinnedCollections: { [wsId]: [pinned._id ?? pinned.id, ...more] } } })).ok()).toBeTruthy();
-    await page.evaluate(() => localStorage.clear());
-    await page.reload();
-    await expect(page.getByTestId('favorites-count')).toHaveText('9');
-    await expect(section.getByTestId('favorite-row')).toHaveCount(6);
-    const showAll = page.getByTestId('favorites-show-all');
-    await expect(showAll).toHaveText('Show all 9');
-    await showAll.click();
-    await expect(section.getByTestId('favorite-row')).toHaveCount(9);
-    await expect(showAll).toHaveText('Show less');
-    expect(await section.evaluate((el) => getComputedStyle(el).overflowY)).toBe('visible');
-    expect(await page.getByTestId('collection-tree').evaluate((el, s) => el.contains(s), await section.elementHandle())).toBe(true);
-    await showAll.click();
-    await expect(section.getByTestId('favorite-row')).toHaveCount(6);
-    // COLLECTIONS heading: count, collapses the tree.
-    await expect(page.getByTestId('collections-count')).toHaveText('10');
-    await page.getByTestId('collections-toggle').click();
-    await expect(treeNode(page, 'Other')).toHaveCount(0);
-    await page.getByTestId('collections-toggle').click();
-    await expect(treeNode(page, 'Other')).toBeVisible();
-    expect((await page.request.put('/api/auth/settings', { data: { pinnedCollections: { [wsId]: [pinned._id ?? pinned.id] } } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('collection-tree').locator('[data-testid^="node-"]').first()).toHaveText('Old pin');
+    await expect(page.getByTestId('favorite-mark-Old pin')).toBeVisible();
+    await expect(page.getByTestId('favorites-section')).toHaveCount(0);
     expect((await page.request.delete(`/api/collections/${pinned._id ?? pinned.id}`)).ok()).toBeTruthy();
     await page.reload();
     await expect(treeNode(page, 'Other')).toBeVisible();
-    await expect(page.getByTestId('favorites-section')).toHaveCount(0);
+    await expect(treeNode(page, 'Old pin')).toHaveCount(0);
   });
 
   test('a request is starred from the request header (Hebrew name), opens from the section and leaves it when deleted; also at 390px', async ({ page }) => {
@@ -488,13 +457,11 @@ test.describe('Favorites', () => {
     await openNodeMenu(page, heb);
     await expect(page.getByTestId('action-menu-remove-from-favorites')).toBeVisible();
     await page.keyboard.press('Escape');
-    // Requests come first, then collections.
+    // A favorite collection is not copied into the list: it is starred at the top of the tree, the list keeps only requests.
     await openNodeMenu(page, 'Col');
     await page.getByTestId('action-menu-add-to-favorites').click();
-    const rows = page.getByTestId('favorites-section').getByTestId('favorite-row');
-    await expect(rows).toHaveCount(2);
-    await expect(rows.nth(0)).toHaveAttribute('data-kind', 'request');
-    await expect(rows.nth(1)).toHaveAttribute('data-kind', 'collection');
+    await expect(page.getByTestId('favorites-section').getByTestId('favorite-row')).toHaveCount(1);
+    await expect(page.getByTestId('favorite-mark-Col')).toBeVisible();
     await openNodeMenu(page, 'Col');
     await page.getByTestId('action-menu-remove-from-favorites').click();
     // Kept on the server; listed even while its collection is closed in the tree.

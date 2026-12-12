@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.13.9 (2026-12-12)
+- Favorite collections now sit at the top of your collections instead of appearing twice. The Favorites list at the top is now "Favorite requests" only, and its ⋮ menu has **Show in collection**.
+
 ## 1.13.8 (2026-12-12)
 - Right-click on empty space in the collections list offers **New collection**.
 
