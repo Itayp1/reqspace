@@ -1,5 +1,11 @@
 [
   {
+    "version": "1.5.2",
+    "changes": [
+      "Update available now opens the extension's Chrome Web Store page."
+    ]
+  },
+  {
     "version": "1.5.1",
     "changes": [
       "Requests sent at the same time to the same address no longer get each other's Cookie, User-Agent or Set-Cookie.",

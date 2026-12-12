@@ -129,6 +129,13 @@ test.describe('browser extension source checks', () => {
     expect(src('extension/popup.js')).toContain('parseOrigin');
   });
 
+  test('popup "Update available" links straight to the Chrome Web Store, not the old zip', async () => {
+    const js = src('extension/popup.js');
+    expect(js).not.toContain('reqspace-transport.zip');
+    expect(js).toContain(STORE_URL);
+    expect(src('extension/popup.html')).not.toMatch(/id="updateLink"[\s\S]{0,400}>Download</);
+  });
+
   test('[S2.6] content.js stays silent (no PONG, no bridge) on origins outside the allowlist', async () => {
     const js = src('extension/content.js');
     expect(js).toContain('originAllowlist.includes(window.location.origin)');

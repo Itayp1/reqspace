@@ -1,5 +1,7 @@
 # What's new in reqSpace
 
+## 1.12.2 (2026-12-12)
+- The extension's "Update available" button now opens its Chrome Web Store page (extension 1.5.2).
 ## 1.12.1 (2026-12-12)
 - Install the reqSpace Transport extension from the Chrome Web Store with one click; it updates itself.
 - No internet on the computer? The install dialog downloads the extension file (.crx) from your reqSpace server, with the steps to add it.
