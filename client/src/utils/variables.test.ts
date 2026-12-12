@@ -154,3 +154,11 @@ describe('{{variables}} without quotes in a JSON body', () => {
     expect(() => beautifyJsonWithVariables('{"a": {{n}},}')).toThrow();
   });
 });
+
+describe('which variable values get quotes in a JSON body', () => {
+  it('text does; numbers, true/false, null, objects and already-quoted values do not', async () => {
+    const { isTextValue } = await import('./monacoVariables');
+    expect(['abc', '', '05x', 'a b'].map(isTextValue)).toEqual([true, true, true, true]);
+    expect(['5', '10.5', 'true', 'false', 'null', '{"a":1}', '[1]', '"abc"'].map(isTextValue)).toEqual([false, false, false, false, false, false, false, false]);
+  });
+});

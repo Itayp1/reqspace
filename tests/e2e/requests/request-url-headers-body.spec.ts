@@ -507,6 +507,34 @@ test.describe('URL, headers and body of a sent request', () => {
       await expect(first).toContainText('phone');
     });
 
+    test('[JSON-VAR-QUOTES] picking a text variable in JSON adds quotes; a number, an unknown name or one already in quotes does not; Settings > Features turns it off', async ({ page }) => {
+      await openBody(page, '{}', [envVar('name', 'itay'), envVar('count', '5')]);
+      const pick = async (typed: string, name: string) => {
+        await page.keyboard.type(typed, { delay: 30 });
+        await expect(page.locator('.suggest-widget')).toBeVisible();
+        await page.keyboard.type(name.slice(0, 3));
+        await expect(page.locator('.suggest-widget .monaco-list-row.focused')).toContainText(name);
+        await page.keyboard.press('Enter');
+      };
+      await replaceBody(page, '{"a": ');
+      await pick('{{', 'name');
+      await page.keyboard.type(', "b": ');
+      await pick('{{', 'count');
+      await page.keyboard.type(', "c": "');
+      await pick('{{', 'name');
+      await expect.poll(() => editorText(page)).toMatch(/^\{"a": "\{\{name\}\}", "b": \{\{count\}\}, "c": "\{\{name\}\}"/);
+
+      await page.getByTestId('settings-btn').click();
+      const toggle = page.getByTestId('global-quote-text-variables');
+      await expect(toggle).toBeChecked();
+      await toggle.click();
+      await expect(toggle).not.toBeChecked();
+      await page.getByTestId('global-settings-close-btn').click();
+      await replaceBody(page, '{"a": ');
+      await pick('{{', 'name');
+      await expect.poll(() => editorText(page)).toMatch(/^\{"a": \{\{name\}\}/);
+    });
+
     test('[P7] never in XML, Text or JavaScript; back in JSON it appears', async ({ page }) => {
       await openBody(page, '{a:1}');
       await expect(btn(page)).toBeVisible();

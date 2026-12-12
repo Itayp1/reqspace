@@ -32,6 +32,8 @@ export interface GlobalSettings {
   maxOpenTabs?: number;
   /** Validate responses of WSDL-linked requests after every send (a request can override it). Off by default. */
   validateResponses?: boolean;
+  /** Picking a text variable from the {{ list in a JSON body puts quotes around it. On unless turned off. */
+  quoteTextVariables?: boolean;
   collectionSort?: Record<string, CollectionSort>; // per workspace id
   /** Favorite collection ids per workspace id (the key keeps its old name, so collections pinned before are favorites). */
   pinnedCollections?: Record<string, string[]>;

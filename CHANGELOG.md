@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.13.4 (2026-12-12)
+- Picking a variable from the `{{` list in a JSON body puts quotes around it when its value is text (`"{{name}}"`); numbers, true/false and names that are not set go in without quotes. Turn it off in Settings > Features.
+
 ## 1.13.3 (2026-12-12)
 - A JSON body can use a variable without quotes for a number or true/false (`"count": {{count}}`): the editor no longer marks it as broken JSON, and Beautify keeps it.
 - Typing `{{` in the body lists your environment and global variables first, before the built-in ones like `$guid`.
