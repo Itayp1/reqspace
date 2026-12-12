@@ -501,6 +501,8 @@ test.describe('URL, headers and body of a sent request', () => {
       await beautify(page).click();
       await expect.poll(() => editorText(page)).toBe('{\n  "Id": 1,\n  "Customer": {{phone}},\n  "Price": 10\n}');
       // Typing {{ lists the environment variable before the dynamic ones ($guid...).
+      // The Beautify button holds the focus after its click: click into the editor to type there.
+      await page.getByTestId('monaco-editor-container').first().locator('.view-lines').click();
       await page.keyboard.press('Control+End');
       await page.keyboard.type(' {{');
       const first = page.locator('.suggest-widget .monaco-list-row').first();
