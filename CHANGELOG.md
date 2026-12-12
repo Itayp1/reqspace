@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.14.0 (2026-12-12)
+- This release rolls up everything since 1.13: guest mode with local browser storage and moving your work to an account, a desktop start screen, a proxy choice (none, system or custom), `axios` and `fetch` in scripts, Express-style middleware snippets, favorite collections at the top of Collections, and safer scripts.
+
 ## 1.13.29 (2026-12-12)
 - A script can no longer send requests to link-local or cloud metadata addresses (such as 169.254.169.254); in the desktop app this is checked again after the address is looked up and on every redirect. Your own requests are not affected.
 - The command-line runner works again with scripts (it stopped with "addEventListener is not a function" since 1.13.19), and `fetch` works in it.
