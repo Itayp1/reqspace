@@ -6,6 +6,8 @@ name: E2E (all tests)
 # Called by docker-publish.yml: the dev image is built only when every job here is green.
 # Refresh the times now and then: node scripts/e2e-shard.js --update <the results-*.json of a run>.
 on:
+  push:
+    branches: [ci-gate] # TEMP: dry run, removed before the merge to dev
   workflow_call:
   workflow_dispatch:
 

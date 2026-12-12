@@ -107,8 +107,8 @@ export function electronEnv(): Record<string, string> {
  *                     Playwright's page.route() mocks apply. Requests made by the real bridge run in Node and
  *                     cannot be intercepted by page.route, which is what most UI specs rely on.
  */
-export function launchDesktopApp(userData: string, transport: 'real' | 'web' = 'real'): Promise<ElectronApplication> {
-  const flag = transport === 'web' ? ['--e2e-web-transport'] : [];
+export function launchDesktopApp(userData: string, transport: 'real' | 'web' = 'real', autoload = true): Promise<ElectronApplication> {
+  const flag = [...(transport === 'web' ? ['--e2e-web-transport'] : []), ...(autoload ? [] : ['--e2e-no-autoload'])];
   // Automation hosts often report no pointing device, which makes Chromium evaluate `(hover: hover)` as false
   // and hides every Tailwind `group-hover:` control. Declare a mouse so the window behaves like a desktop.
   const pointer = '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4';
@@ -121,7 +121,7 @@ export function withElectron(base: any): any {
     desktopTransport: ['web', { option: true }],
     electronApp: async ({ desktopTransport }: any, use: (app: ElectronApplication) => Promise<void>) => {
       const userData = makeUserDataDir();
-      const app = await launchDesktopApp(userData, desktopTransport);
+      const app = await launchDesktopApp(userData, desktopTransport, false); // the spec's own goto loads the app
       await use(app);
       // app.close() can hang on Windows (it then eats the whole test timeout); give it a few seconds, then kill the process.
       await Promise.race([app.close().catch(() => {}), new Promise((r) => setTimeout(r, 5_000))]);
