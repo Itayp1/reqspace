@@ -1,4 +1,6 @@
-import { validate } from '../middleware/validate';
+import express from 'express';
+import { validate, hasNul } from '../middleware/validate';
+import { importLocal, importLocalSchema, findLocalImport, ImportLocalError, MAX_LOCAL_IMPORT_BYTES } from '../utils/importLocal';
 import * as schemas from '../schemas/workspaces.schemas';
 import { Router, Response } from 'express';
 import { authenticate, AuthRequest } from '../middleware/auth';
@@ -145,6 +147,28 @@ router.put('/:id', validate(schemas.updateWorkspaceSchema), requireWorkspaceRole
 // ── POST /api/workspaces/:id/duplicate ──────────────────────────────────────
 // Everything is included unless the caller opts out. Members and per-collection
 // roles are copied together: roles reference members, so they follow that flag.
+// Moves what a guest made in the browser into this workspace (one transaction; the same migration id again returns the first answer).
+// Its own body limit, read only after authentication and the editor check.
+const localImportBody = express.json({ limit: MAX_LOCAL_IMPORT_BYTES });
+router.post('/:id/import-local', requireWorkspaceRole('editor'), localImportBody, (req, res, next) => (hasNul(req.body) ? res.status(400).json({ message: 'Invalid characters in request body' }) : next()), validate(importLocalSchema), async (req: AuthRequest, res: Response) => {
+  const userId = String(req.user!._id || req.user!.id);
+  const workspaceId = req.params.id;
+  try {
+    const first = await findLocalImport(req.body.migrationId, userId, workspaceId);
+    if (first) return res.json(first);
+    const result = await importLocal(userId, workspaceId, req.body);
+    logAudit(userId, 'workspace.import-local', { targetType: 'Workspace', targetId: workspaceId, details: result.counts }).catch(() => {});
+    return res.status(201).json(result);
+  } catch (err) {
+    if (err instanceof ImportLocalError) return res.status(err.status).json({ message: err.message });
+    // Two requests with one migration id at once: the one that lost reads the winner's answer.
+    const again = await findLocalImport(req.body.migrationId, userId, workspaceId).catch(() => null);
+    if (again) return res.json(again);
+    noteRouteError(res, err);
+    return res.status(500).json({ message: 'Moving the local work failed' });
+  }
+});
+
 router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requireWorkspaceRole('owner'), async (req: AuthRequest, res: Response) => {
   try {
     const { name, includeCollections = true, includeEnvironments = true, includeSecretValues = true, includeMembers = true } = req.body;

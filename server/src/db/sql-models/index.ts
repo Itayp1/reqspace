@@ -348,6 +348,15 @@ export class SqlWorkspaceInviteLink extends Model {
   declare createdAt: Date;
 }
 
+/** The result of a move of a guest's browser data into an account (POST /workspaces/:id/import-local), by the client's migration id: a retry gets the first answer back. */
+export class SqlLocalImport extends Model {
+  declare id: string;
+  declare userId: string;
+  declare workspaceId: string;
+  declare result: string; // JSON
+  declare createdAt: Date;
+}
+
 /** One row per (workspace, user). Sole store of workspace membership; see db/workspaceMembersSync.ts. */
 export class SqlWorkspaceMember extends Model {
   declare workspaceId: string;
@@ -716,6 +725,13 @@ export function initSqlModels() {
     repeats: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   }, { sequelize: sq, tableName: 'fperrors', timestamps: true, createdAt: 'createdAt', updatedAt: false,
     indexes: [{ fields: ['createdAt'] }, { fields: ['fingerprint'] }] });
+
+  SqlLocalImport.init({
+    id: { type: DataTypes.STRING(36), primaryKey: true },
+    userId: { type: DataTypes.STRING(36), allowNull: false },
+    workspaceId: { type: DataTypes.STRING(36), allowNull: false },
+    result: { type: DataTypes.TEXT, allowNull: false },
+  }, { sequelize: sq, tableName: 'local_imports', timestamps: true, updatedAt: false });
 
   SqlWorkspaceInvite.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },

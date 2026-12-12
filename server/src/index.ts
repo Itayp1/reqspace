@@ -292,8 +292,8 @@ app.use(compression());
 const MAX_BODY_SIZE = process.env.MAX_BODY_SIZE || '5mb';
 const jsonBody = express.json({ limit: MAX_BODY_SIZE });
 // A workspace import is a whole export file: that route streams it to disk itself, after the admin check.
-// A collection file may embed WSDL documents: that route parses it itself, after authentication, with a higher limit.
-const ownBody = (req: express.Request) => /^\/api\/admin\/import\//i.test(req.path) || (req.method === 'POST' && /^\/api\/collections\/import\/?$/i.test(req.path));
+// A collection file may embed WSDL documents, and a guest's whole browser data comes in one move: those routes parse it themselves, after authentication, with a higher limit.
+const ownBody = (req: express.Request) => /^\/api\/admin\/import\//i.test(req.path) || (req.method === 'POST' && /^\/api\/(collections\/import|workspaces\/[^/]+\/import-local)\/?$/i.test(req.path));
 app.use((req, res, next) => (ownBody(req) ? next() : jsonBody(req, res, next)));
 app.use(express.urlencoded({ extended: true, limit: MAX_BODY_SIZE }));
 // JWT_SECRET is needed to sign any login: until it exists the API answers 503 (except the setup helpers).

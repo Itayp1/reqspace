@@ -451,6 +451,100 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
   });
 });
 
+describe('POST /api/workspaces/:id/import-local (a guest\'s browser data moves into a workspace)', () => {
+  const server = loopbackServer(app);
+  let editor: any; let viewer: any; let workspace: any; let editorToken: string; let viewerToken: string;
+  const uuid = () => randomUUID();
+  const post = (token: string, body: unknown) => request(server).post(`/api/workspaces/${workspace.id}/import-local`).set('Cookie', `token=${token}`).send(body as any);
+  const payload = (over: Record<string, unknown> = {}) => {
+    const c = uuid(); const f = uuid(); const r = uuid();
+    return {
+      migrationId: uuid(),
+      collections: [{ id: c, name: 'Moved', order: 0, auth: { type: 'bearer', bearer: { token: 'tok-1' } } }],
+      folders: [{ id: f, collectionId: c, parentFolderId: null, name: 'F', order: 0 }],
+      requests: [{ id: r, collectionId: c, folderId: f, name: 'R', method: 'GET', url: 'http://x.test', order: 0 }],
+      snapshots: [{ id: uuid(), requestId: r, name: 's', request: { method: 'GET', url: 'http://x.test' }, response: { status: 200, statusText: 'OK', headers: {}, body: 'ok', responseTime: 1, size: 2 } }],
+      environments: [{ id: uuid(), name: 'E', variables: [{ key: 'a', value: '1', enabled: true }] }],
+      globalVariables: [{ key: 'g', value: 'local' }, { key: 'h', value: 'local' }],
+      history: [{ id: uuid(), method: 'GET', url: 'http://x.test', statusCode: 200, createdAt: new Date().toISOString(), requestSnapshot: { method: 'GET', url: 'http://x.test' }, responseSnapshot: { status: 200, body: 'ok' } }],
+      settings: { favoriteRequests: { local: [r] }, pinnedCollections: { local: [c] }, timeout: 5 },
+      ...over,
+    };
+  };
+
+  beforeAll(async () => {
+    _setDbStatusForTest('ok');
+    initSequelize({ type: 'sqlite', storagePath: ':memory:' });
+    initSqlModels();
+    await getSequelize().sync();
+    await SystemConfigRepository.ensure();
+    const tag = randomUUID();
+    editor = await SqlUser.create({ name: 'Mover', email: `mover-${tag}@example.com`, passwordHash: 'hash', settings: JSON.stringify({ timeout: 30 }) });
+    viewer = await SqlUser.create({ name: 'Viewer', email: `mover-viewer-${tag}@example.com`, passwordHash: 'hash' });
+    workspace = await SqlWorkspace.create({ name: 'Move target', ownerId: editor.id });
+    await writeWorkspaceMembers(workspace.id, [{ userId: editor.id, role: 'editor' }, { userId: viewer.id, role: 'viewer' }]);
+    editorToken = sign({ sub: editor.id }, getJwtSecret() as string, { expiresIn: '1h' });
+    viewerToken = sign({ sub: viewer.id }, getJwtSecret() as string, { expiresIn: '1h' });
+  });
+
+  it('needs write access to the workspace', async () => {
+    expect((await post(viewerToken, payload())).status).toBe(403);
+    expect((await request(server).post(`/api/workspaces/${workspace.id}/import-local`).send(payload())).status).toBe(401);
+  });
+
+  it('rejects what is not the expected shape, and attached files', async () => {
+    expect((await post(editorToken, { ...payload(), surprise: 1 })).status).toBe(400);
+    expect((await post(editorToken, payload({ migrationId: 'not-a-uuid' }))).status).toBe(400);
+    const p: any = payload();
+    p.requests[0].body = { mode: 'binary', binary: { sha256: 'a'.repeat(64) } };
+    expect((await post(editorToken, p)).status).toBe(400);
+    expect(await SqlCollection.count({ where: { workspaceId: workspace.id } })).toBe(0);
+  });
+
+  it('keeps the guest\'s ids, the tree, the favorites; the account\'s settings and existing global variables win', async () => {
+    const p: any = payload();
+    await request(server).put(`/api/workspaces/${workspace.id}/global-environment`).set('Cookie', `token=${editorToken}`).send({ variables: [{ key: 'g', value: 'workspace' }] });
+    const res = await post(editorToken, p);
+    expect(res.status).toBe(201);
+    expect(res.body.counts).toEqual({ collections: 1, folders: 1, requests: 1, snapshots: 1, environments: 1, history: 1 });
+    expect(res.body.idMap.collections).toEqual({});
+    expect(res.body.skippedGlobalKeys).toEqual(['g']);
+    expect((await SqlCollection.findByPk(p.collections[0].id))?.workspaceId).toBe(workspace.id);
+    expect((await SqlRequest.findByPk(p.requests[0].id))?.folderId).toBe(p.folders[0].id);
+    const globals = (await request(server).get(`/api/workspaces/${workspace.id}/global-environment`).set('Cookie', `token=${editorToken}`)).body.variables;
+    expect(globals).toEqual([{ key: 'g', value: 'workspace' }, { key: 'h', value: 'local' }]);
+    const settings = (await SqlUser.findByPk(editor.id))!.settings as any;
+    const parsed = typeof settings === 'string' ? JSON.parse(settings) : settings;
+    expect(parsed.timeout).toBe(30);
+    expect(parsed.favoriteRequests[workspace.id]).toEqual([p.requests[0].id]);
+    expect(parsed.pinnedCollections[workspace.id]).toEqual([p.collections[0].id]);
+  });
+
+  it('never overwrites a row: an id already taken gets a new one, returned in the id map', async () => {
+    const p: any = payload();
+    const taken = await SqlCollection.create({ id: p.collections[0].id, workspaceId: workspace.id, name: 'Mine', createdBy: editor.id, roles: '[]' });
+    const res = await post(editorToken, p);
+    expect(res.status).toBe(201);
+    const next = res.body.idMap.collections[p.collections[0].id];
+    expect(next).toMatch(/^[0-9a-f-]{36}$/);
+    expect((await SqlCollection.findByPk(taken.id))?.name).toBe('Mine');
+    expect((await SqlCollection.findByPk(next))?.name).toBe('Moved');
+    expect((await SqlRequest.findByPk(p.requests[0].id))?.collectionId).toBe(next);
+  });
+
+  it('a retry with the same migration id returns the first answer and writes nothing twice', async () => {
+    const p: any = payload();
+    const first = await post(editorToken, p);
+    const before = await SqlCollection.count();
+    const again = await post(editorToken, p);
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual(first.body);
+    expect(await SqlCollection.count()).toBe(before);
+    // a member without write access cannot use it either
+    expect((await post(viewerToken, p)).status).toBe(403);
+  });
+});
+
 describe("rbac-role-cache", () => {
 const server = loopbackServer(app);
 

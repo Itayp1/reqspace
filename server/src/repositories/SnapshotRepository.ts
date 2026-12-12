@@ -55,7 +55,7 @@ function record(row: SqlRequestSnapshot, names: Map<string, string>): ISnapshotR
 
 const SUMMARY_ATTRS = ['id', 'requestId', 'collectionId', 'workspaceId', 'name', 'description', 'responseStatus', 'responseStatusText', 'isSample', 'secretsIncluded', 'bodyTruncated', 'binary', 'responseTime', 'responseSize', 'createdBy', 'createdAt', 'updatedAt'];
 
-type SnapshotOwner = { requestId: string; collectionId: string; workspaceId: string; createdBy: string };
+type SnapshotOwner = { id?: string; requestId: string; collectionId: string; workspaceId: string; createdBy: string };
 function toRow(where: SnapshotOwner, input: SnapshotInput) {
   const s = sanitizeSnapshot(input);
   const row = {
