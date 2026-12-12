@@ -28,8 +28,8 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: results-browser-${{ matrix.shard }}.json
         run: |
           # One more pass over only the failed tests, on a fresh server: a hung Electron window or runner stall can take a whole worker down
-        # with it (tests that would have passed), and Playwright's own retries cannot restart that worker. A real failure fails twice.
-        T="$(node scripts/e2e-shard.js browser ${{ matrix.shard }} 5)"
+          # with it (tests that would have passed), and Playwright's own retries cannot restart that worker. A real failure fails twice.
+          T="$(node scripts/e2e-shard.js browser ${{ matrix.shard }} 5)"
           pnpm exec playwright test --project=sqlite $T --grep-invert "seeded perf|API performance" --trace off --reporter=list,json \
             || pnpm exec playwright test --project=sqlite $T --grep-invert "seeded perf|API performance" --trace off --reporter=list,json --last-failed
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -61,8 +61,8 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: results-electron-${{ matrix.shard }}.json
         run: |
           # One more pass over only the failed tests, on a fresh server: a hung Electron window or runner stall can take a whole worker down
-        # with it (tests that would have passed), and Playwright's own retries cannot restart that worker. A real failure fails twice.
-        T="$(node scripts/e2e-shard.js electron ${{ matrix.shard }} 8)"
+          # with it (tests that would have passed), and Playwright's own retries cannot restart that worker. A real failure fails twice.
+          T="$(node scripts/e2e-shard.js electron ${{ matrix.shard }} 8)"
           xvfb-run --auto-servernum pnpm exec playwright test --project=electron $T --trace off --reporter=list,json \
             || xvfb-run --auto-servernum pnpm exec playwright test --project=electron $T --trace off --reporter=list,json --last-failed
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
