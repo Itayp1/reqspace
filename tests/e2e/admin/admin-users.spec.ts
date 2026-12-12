@@ -510,7 +510,7 @@ async function anon(): Promise<APIRequestContext> {
 }
 
 test.describe('Admin errors (API, rate limit)', () => {
-  test.use({ allowFpErrors: [/probe d+/] });
+  test.use({ allowFpErrors: [/probe \d+/] });
 
   test('[Q7.5] POST /api/errors is rate limited when unauthenticated @ratelimit', async () => {
     test.skip(process.env.DISABLE_RATE_LIMIT === 'true', 'needs the limiters on: DISABLE_RATE_LIMIT=false npx playwright test -g @ratelimit');

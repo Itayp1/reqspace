@@ -5,9 +5,22 @@ on:
     branches: [master, dev]
   workflow_dispatch: # Allows manual trigger from GitHub UI
 
+# A newer push to dev cancels the run still going (tests and image) and starts from scratch; master runs are never cancelled.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/dev' }}
+
 jobs:
-  # Tests run separately via test.yml on every push; flaky E2E must not block publishing.
+  # dev: the whole e2e suite (browser + Electron + perf + rate limit, 15 parallel jobs) must pass before the image is built.
+  # master is promoted from a dev that already passed, so it is not run again here (it is skipped, and the image still builds).
+  tests:
+    if: github.ref == 'refs/heads/dev'
+    uses: ./.github/workflows/e2e.yml
+
   build-and-push:
+    needs: tests
+    # always(): a skipped `tests` (master, manual run) must not skip the build; a failed or cancelled one must.
+    if: ${{ always() && (needs.tests.result == 'success' || needs.tests.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     
