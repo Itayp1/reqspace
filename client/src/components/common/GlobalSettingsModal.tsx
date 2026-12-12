@@ -1,4 +1,5 @@
 import { LockPanel } from './GuestLock';
+import { LocalDataPanel } from './LocalDataPanel';
 import { useIsGuest } from '../../utils/guestMode';
 import { ASK_SAVE_KEY, askSave } from '../request/FileField';
 import { DialogPanel } from '../ui/Dialog';
@@ -212,7 +213,7 @@ function ClientCertificatesManager() {
   );
 }
 
-export default function GlobalSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'shared' }) {
+export default function GlobalSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'shared' | 'local' }) {
   const desktopVer = useDesktopVersion();
   const [askFile, setAskFile] = useState(askSave);
   // While a new access token value is on screen it can't be closed away: it is shown only once.
@@ -222,10 +223,11 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
   // Super admins can't use access tokens (server rejects them), so they get no tab.
   const canUseTokens = !useAuthStore(state => state.user?.isSuperAdmin);
   const isGuest = useIsGuest();
-  type SettingsTab = 'general' | 'tokens' | 'shared';
-  const [tab, setTab] = useState<SettingsTab>(initialTab);
-  const tabs: SettingsTab[] = canUseTokens ? ['general', 'tokens', 'shared'] : ['general', 'shared'];
-  const TAB_LABEL: Record<SettingsTab, string> = { general: 'General', tokens: 'Access tokens', shared: 'My public links' };
+  type SettingsTab = 'general' | 'local' | 'tokens' | 'shared';
+  const [tab, setTab] = useState<SettingsTab>(initialTab === 'local' && !isGuest ? 'general' : initialTab);
+  const tabs: SettingsTab[] = [...(canUseTokens ? ['general', 'tokens', 'shared'] : ['general', 'shared']) as SettingsTab[]];
+  if (isGuest) tabs.splice(1, 0, 'local');
+  const TAB_LABEL: Record<SettingsTab, string> = { general: 'General', local: 'Local data', tokens: 'Access tokens', shared: 'My public links' };
   const proxyUrlInvalid = settings.proxyEnabled && !isValidProxyUrl(settings.proxyUrl || '');
 
   return (
@@ -238,6 +240,12 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
 
         <Tabs ariaLabel="Settings sections" value={tab} onChange={(id) => setTab(id as SettingsTab)} className="px-4"
           items={tabs.map(t => ({ id: t, domId: `settings-tab-${t}`, controls: `settings-panel-${t}`, testId: `settings-tab-${t}`, label: TAB_LABEL[t], disabled: tokenShown && tab !== t }))} />
+
+        {tab === 'local' && (
+          <div role="tabpanel" id="settings-panel-local" aria-labelledby="settings-tab-local" className="flex-1 overflow-y-auto p-6">
+            <LocalDataPanel />
+          </div>
+        )}
 
         {tab === 'shared' && (
           <div role="tabpanel" id="settings-panel-shared" aria-labelledby="settings-tab-shared" className="flex-1 overflow-y-auto p-6">

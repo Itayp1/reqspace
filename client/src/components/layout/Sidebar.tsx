@@ -1,3 +1,5 @@
+import { useLocalStorageInfo } from '../../localBackend/storage';
+import { exportEverything } from '../../utils/localBackup';
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
 import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus, Trash2 } from 'lucide-react';
@@ -23,6 +25,13 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { activeWorkspace, workspaces, setActiveWorkspace, user } = useAuthStore();
   const isGuest = useIsGuest();
   const [showWhereSaved, setShowWhereSaved] = useState(false);
+  const browser = useLocalStorageInfo((s) => s.browser);
+  // The notice bar's "Learn more" opens the same dialog.
+  useEffect(() => {
+    const open = () => setShowWhereSaved(true);
+    window.addEventListener('open-where-saved', open);
+    return () => window.removeEventListener('open-where-saved', open);
+  }, []);
   const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
   const [wsModalTab, setWsModalTab] = useState<'general' | 'members'>('general');
   const openWsModal = (tab: 'general' | 'members') => { setWsModalTab(tab); setShowWorkspaceModal(true); };
@@ -42,7 +51,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const [activeTab, setActiveTab] = useState<'collections' | 'history' | 'environments'>('collections');
 
   const [droppedFiles, setDroppedFiles] = useState<File[] | undefined>();
-  const canImport = !isGuest && (!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || !!user?.isSuperAdmin);
+  const canImport = (!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || !!user?.isSuperAdmin);
   const canImportRef = useRef(canImport);
   canImportRef.current = canImport;
 
@@ -146,7 +155,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           <UserPlus className="w-4 h-4" aria-hidden="true" /> Invite
         </Button>
         <div className="ml-auto flex items-center gap-1">
-        {!isGuest && (!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <IconButton
+        {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <IconButton
           data-testid="import-btn"
           className="text-text-muted hover:text-text"
           title="Import"
@@ -199,7 +208,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         items={[
           { id: 'collections', domId: 'tab-collections', controls: 'panel-collections', testId: 'tab-collections', label: 'Collections' },
           { id: 'environments', domId: 'tab-environments', controls: 'panel-environments', testId: 'tab-environments', label: <span title="Edit Globals and environments">Environments</span> },
-          ...(isGuest ? [] : [{ id: 'history', domId: 'tab-history', controls: 'panel-history', testId: 'tab-history', label: 'History' }]),
+          { id: 'history', domId: 'tab-history', controls: 'panel-history', testId: 'tab-history', label: 'History' },
         ]} />
 
       <div className="flex-1 overflow-y-auto min-h-0 flex flex-col">
@@ -262,14 +271,16 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           <div role="dialog" aria-modal="true" aria-labelledby="where-saved-title" data-testid="learn-more" className="bg-surface border border-border rounded-lg shadow-xl w-full max-w-sm p-5">
             <h2 id="where-saved-title" className="text-lg font-semibold text-text">Where your work is saved</h2>
             <ul className="mt-3 text-sm text-text-muted list-disc pl-5 space-y-1.5">
-              <li>Your work is saved in this browser, on this device only.</li>
-              <li>It is not sent to a server, and other devices will not see it.</li>
-              <li>Clearing this site's data in your browser deletes it.</li>
+              <li>It's saved in this browser, on this device. Other browsers, browser profiles and devices don't see it.</li>
+              <li>Clearing browsing data, or removing the browser, deletes it.</li>
+              {browser === 'safari' && <li>Safari deletes it if you don't open reqSpace for 7 days.</li>}
+              {browser === 'private' && <li>This is a private window: it's deleted when you close the window.</li>}
               <li>Anyone who uses this browser profile can open it, including passwords and tokens in your requests.</li>
-              <li>To keep it safe, save it to an account.</li>
+              <li>To keep it safe, save it to an account, or export a backup from Settings.</li>
             </ul>
             <div className="mt-5 flex justify-end gap-2">
               <Button variant="ghost" autoFocus data-testid="learn-close" onClick={() => setShowWhereSaved(false)}>Close</Button>
+              <Button variant="secondary" data-testid="learn-export" onClick={exportEverything}>Export backup</Button>
               <Button data-testid="learn-save" onClick={() => window.location.assign('/register')}>Save to account</Button>
             </div>
           </div>

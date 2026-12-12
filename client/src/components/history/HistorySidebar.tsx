@@ -11,6 +11,8 @@ import { useSettingsStore } from '../../store/settingsStore';
 import { useToastStore } from '../../store/toastStore';
 import { subscribeHistoryUpdated } from '../../utils/historySync';
 import { parseUrlParams } from '../../utils/urlParams';
+import { useIsGuest } from '../../utils/guestMode';
+import { HISTORY_LIMIT } from '../../localBackend/handlers';
 
 const PAGE_SIZE = 50;
 
@@ -99,6 +101,7 @@ function dayLabel(iso: string): string {
 }
 
 export default function HistorySidebar() {
+  const isGuest = useIsGuest();
   const { settings, updateSettings } = useSettingsStore();
   const { activeWorkspace } = useAuthStore();
   const setActiveRequest = useRequestStore(s => s.setActiveRequest);
@@ -216,6 +219,7 @@ export default function HistorySidebar() {
             {isFiltered ? 'Clear filtered' : 'Clear all'}
           </button>
         </div>
+        {isGuest && <p data-testid="history-guest-note" className="px-3 py-1.5 border-b border-border text-xs text-text-muted">This browser keeps your last {HISTORY_LIMIT} requests.</p>}
 
         <div className="px-3 py-2 border-b border-border">
           <div className="relative">

@@ -7,7 +7,7 @@
  * one exported from this app — lost the URLs, methods, headers, bodies,
  * scripts and the whole folder tree.
  */
-import { isVar, maskRowSecrets, unmask, STRIPPED } from './fieldSecrets';
+import { isVar, maskRowSecrets, unmask, STRIPPED } from './secretMasks';
 
 export type AuthShape = { type: string; [k: string]: any };
 export interface KV { key: string; value: string; enabled: boolean; description?: string; type?: string }
@@ -248,7 +248,7 @@ function parseExamples(list: unknown): ParsedExample[] {
       request: { method: clip((str(o.method) || 'GET').toUpperCase(), 20), url, params, headers: headerList(o.header), auth: parseAuth(o.auth, 'none'), body: parseBody(o.body) },
       response: {
         status: Math.min(999, Math.max(0, Math.trunc(Number(e.code) || 0))), statusText: clip(str(e.status), 200), headers, body,
-        isBase64: !!meta.binary, bodyTruncated: !!meta.truncated, responseTime: Math.max(0, Number(e.responseTime) || 0), size: Math.max(0, Number(meta.size) || Buffer.byteLength(body)),
+        isBase64: !!meta.binary, bodyTruncated: !!meta.truncated, responseTime: Math.max(0, Number(e.responseTime) || 0), size: Math.max(0, Number(meta.size) || new TextEncoder().encode(body).length),
       },
     };
   });

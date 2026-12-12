@@ -3,7 +3,17 @@
  * answered from the browser's own storage. A route that is not here answers 501 GUEST_UNAVAILABLE (see adapter.ts).
  * Delete is permanent: guests have no recycle bin.
  */
-export type LocalTable = 'collections' | 'folders' | 'requests' | 'environments' | 'kv';
+import { parsePostmanCollection, toPostmanCollection, ImportError } from '../../../server/src/utils/postmanCollection';
+import { parseCurl } from '../../../server/src/utils/curlParser';
+import { parseRawHttp } from '../../../server/src/utils/rawHttp';
+import { sanitizeRequestSnapshot } from '../../../server/src/utils/historySnapshot';
+import { MAX_SNAPSHOTS_PER_REQUEST, maskSnapshot, sanitizeSnapshot, type SnapshotInput } from '../../../server/src/utils/snapshotSanitize';
+
+export type LocalTable = 'collections' | 'folders' | 'requests' | 'environments' | 'kv' | 'history' | 'snapshots';
+
+/** History keeps the last 500 requests; a body is cut at 10 KB (the server's default `history.maxRequestBodyKB`). */
+export const HISTORY_LIMIT = 500;
+export const HISTORY_BODY_BYTES = 10 * 1024;
 
 /** Storage behind the handlers: Dexie in the app (db.ts), a Map in the unit tests. */
 export interface LocalStore {
@@ -35,6 +45,7 @@ const REQUEST_FIELDS = ['name', 'method', 'url', 'params', 'headers', 'auth', 'b
 
 const ok = (data: any, status = 200): LocalReply => ({ status, data });
 const fail = (status: number, message: string, extra: object = {}): LocalReply => ({ status, data: { message, ...extra } });
+const newestFirst = (a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt));
 const byOrder = (a: any, b: any) => (a.order ?? 0) - (b.order ?? 0);
 const pick = (src: any, keys: string[]) => Object.fromEntries(keys.filter((k) => src?.[k] !== undefined).map((k) => [k, src[k]]));
 
@@ -63,11 +74,45 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     await store.put('collections', row);
     return row;
   };
+  /** A request's saved responses go with it. */
+  const dropRequest = async (id: string) => {
+    for (const s of await children('snapshots', 'requestId', id)) await store.del('snapshots', s._id);
+    await store.del('requests', id);
+  };
   const removeFolderTree = async (folderId: string) => {
     const kids = await children('folders', 'parentFolderId', folderId);
     for (const f of kids) await removeFolderTree(f._id);
-    for (const r of await children('requests', 'folderId', folderId)) await store.del('requests', r._id);
+    for (const r of await children('requests', 'folderId', folderId)) await dropRequest(r._id);
     await store.del('folders', folderId);
+  };
+  /** A request that changes collection takes its saved responses along. */
+  const moveSnapshots = async (requestId: string, collectionId: string) => {
+    for (const s of await children('snapshots', 'requestId', requestId)) await store.put('snapshots', { ...s, collectionId });
+  };
+
+  // ── saved responses (snapshots) ──
+  const snapshotSummary = ({ request: _q, response: _r, ...summary }: any) => summary;
+  /** The row the server stores for a saved response: secrets masked unless kept, body capped at 512 KB. */
+  const snapshotRow = (where: { requestId: string; collectionId: string }, input: SnapshotInput) => {
+    const s = sanitizeSnapshot(input);
+    const now = clock();
+    const status = Math.trunc(Number(input.response.status) || 0);
+    const responseTime = Math.max(0, Math.round(Number(input.response.responseTime) || 0));
+    const size = Math.max(0, Math.round(Number(input.response.size) || 0));
+    const statusText = String(input.response.statusText ?? '').slice(0, 200);
+    return withId({
+      _id: newId(), ...where, workspaceId: LOCAL_WORKSPACE_ID,
+      name: String(input.name).trim().slice(0, 120) || 'Snapshot', description: input.description?.trim() || null,
+      status, statusText, isSample: !!input.isSample, secretsIncluded: s.secretsIncluded, bodyTruncated: s.bodyTruncated, binary: s.binary,
+      responseTime, responseSize: size, createdBy: GUEST_ID, createdByName: null, createdAt: now, updatedAt: now,
+      request: s.request,
+      response: { status, statusText, headers: s.responseHeaders, body: s.responseBody, responseTime, size, bodyTruncated: s.bodyTruncated, binary: s.binary },
+    });
+  };
+  /** Duplicate / copy: every saved response of one request, in the same order, under another. */
+  const copySnapshots = async (fromRequestId: string, to: { requestId: string; collectionId: string }) => {
+    const src = (await children('snapshots', 'requestId', fromRequestId)).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    for (const s of src) await store.put('snapshots', withId({ ...s, _id: newId(), ...to }));
   };
 
   // ── requests ──
@@ -122,6 +167,7 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     await store.tx(async () => {
       for (const f of await children('folders', 'collectionId', id)) await store.del('folders', f._id);
       for (const r of await children('requests', 'collectionId', id)) await store.del('requests', r._id);
+      for (const sn of await children('snapshots', 'collectionId', id)) await store.del('snapshots', sn._id);
       await store.del('collections', id);
     });
     return ok({ message: 'Collection deleted' });
@@ -184,7 +230,7 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     if (collectionChanged) {
       for (const fid of subtree) {
         if (fid !== id) await store.put('folders', { ...(await store.get('folders', fid)), collectionId: dest });
-        for (const r of await children('requests', 'folderId', fid)) await store.put('requests', { ...r, collectionId: dest });
+        for (const r of await children('requests', 'folderId', fid)) { await store.put('requests', { ...r, collectionId: dest }); await moveSnapshots(r._id, dest); }
       }
     }
     return ok(next);
@@ -202,8 +248,12 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
       const folder = await store.get('folders', c.body.folderId);
       if (!folder || folder.collectionId !== collectionId) return fail(400, 'Folder must be in this collection');
     }
-    // copySnapshotsFrom is ignored: guests have no saved responses.
-    return ok(await newRequest(collectionId, c.body ?? {}), 201);
+    const { copySnapshotsFrom } = c.body ?? {};
+    return store.tx(async () => {
+      const row = await newRequest(collectionId, c.body ?? {});
+      if (copySnapshotsFrom) await copySnapshots(copySnapshotsFrom, { requestId: row._id, collectionId });
+      return ok(row, 201);
+    });
   });
   on('GET', '/requests/:id', async (_c, [id]) => {
     const r = await store.get('requests', id);
@@ -223,7 +273,7 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
         if (!folder || folder.collectionId !== dest) return fail(400, 'Folder must be in the target collection');
       }
       const destFolder = c.body.folderId !== undefined ? (c.body.folderId ?? null) : (collectionChanged ? null : cur.folderId ?? null);
-      if (collectionChanged) { patch.collectionId = dest; patch.folderId = destFolder; }
+      if (collectionChanged) { patch.collectionId = dest; patch.folderId = destFolder; await moveSnapshots(id, dest); }
       if (c.body.order === undefined) patch.order = await countIn('requests', dest, destFolder, 'folderId');
     }
     // A pure move is not a content change: no version bump, no updatedAt.
@@ -236,7 +286,7 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     return ok(next);
   }));
   on('DELETE', '/requests/:id', async (_c, [id]) => {
-    await store.del('requests', id);
+    await store.tx(() => dropRequest(id));
     return ok({ message: 'Request deleted' });
   });
 
@@ -281,9 +331,169 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     return ok(next);
   });
 
-  // Read-only lists of features that arrive in a later phase or need an account: empty, so the tree loads quietly.
+  // WSDL documents need an account: an empty list, so the tree loads quietly.
   on('GET', '/collections/:id/schemas', async () => ok([]));
-  on('GET', '/workspaces/:id/snapshots', async () => ok([]));
+
+  // ── saved responses ──
+  on('GET', '/workspaces/:id/snapshots', async () => ok((await store.all('snapshots')).map(snapshotSummary).sort(newestFirst)));
+  on('GET', '/snapshots/:id', async (_c, [id]) => {
+    const s = await store.get('snapshots', id);
+    return s ? ok(s) : fail(404, 'Saved response not found');
+  });
+  on('POST', '/requests/:id/snapshots', async (c, [requestId]) => store.tx(async () => {
+    const request = await store.get('requests', requestId);
+    if (!request) return fail(404, 'Request not found');
+    if ((await children('snapshots', 'requestId', requestId)).length >= MAX_SNAPSHOTS_PER_REQUEST) {
+      return fail(409, `${request.name} already has ${MAX_SNAPSHOTS_PER_REQUEST} saved responses, the most a request keeps. Delete one to save another.`, { code: 'SNAPSHOT_LIMIT', limit: MAX_SNAPSHOTS_PER_REQUEST });
+    }
+    const row = snapshotRow({ requestId, collectionId: request.collectionId }, c.body);
+    await store.put('snapshots', row);
+    return ok(row, 201);
+  }));
+  on('PATCH', '/snapshots/:id', async (c, [id]) => {
+    const cur = await store.get('snapshots', id);
+    if (!cur) return fail(404, 'Saved response not found');
+    const { name, description } = c.body ?? {};
+    const next = {
+      ...cur,
+      ...(name !== undefined ? { name: String(name).trim().slice(0, 120) || cur.name } : {}),
+      ...(description !== undefined ? { description: description?.trim() || null } : {}),
+      updatedAt: clock(),
+    };
+    await store.put('snapshots', next);
+    return ok(next);
+  });
+  on('DELETE', '/snapshots/:id', async (_c, [id]) => {
+    if (!(await store.get('snapshots', id))) return fail(404, 'Saved response not found');
+    await store.del('snapshots', id);
+    return ok({ message: 'Saved response deleted' });
+  });
+
+  // ── history (the last HISTORY_LIMIT requests) ──
+  /** A list row: only what the lists show; headers and bodies come from GET /history/:id. */
+  const historyRow = ({ requestSnapshot: q, responseSnapshot: _r, ...rest }: any) =>
+    ({ ...rest, requestSnapshot: { method: q.method, url: q.url, rawUrl: q.rawUrl, name: q.name, requestId: q.requestId }, responseSnapshot: { status: rest.statusCode } });
+  on('POST', '/workspaces/:id/history', async (c) => {
+    const b = c.body ?? {};
+    if (!b.requestSnapshot || typeof b.responseBody !== 'string') return fail(400, 'Invalid history entry');
+    if ((await store.get('kv', 'settings'))?.saveHistory === false) return ok({ message: 'History saved' }, 201);
+    let body: string = b.responseBody;
+    let bodyTruncated = false;
+    if (new TextEncoder().encode(body).length > HISTORY_BODY_BYTES) { body = body.substring(0, HISTORY_BODY_BYTES) + '... [truncated]'; bodyTruncated = true; }
+    const requestSnapshot = sanitizeRequestSnapshot(b.requestSnapshot, HISTORY_BODY_BYTES);
+    const now = clock();
+    await store.tx(async () => {
+      await store.put('history', withId({
+        _id: newId(), workspaceId: LOCAL_WORKSPACE_ID, userId: GUEST_ID, method: String(requestSnapshot.method || 'GET'), url: String(requestSnapshot.url || ''),
+        statusCode: b.responseStatus, duration: b.responseTime, responseSizeBytes: b.responseSize, createdAt: now, updatedAt: now,
+        requestSnapshot,
+        responseSnapshot: { status: b.responseStatus, statusText: b.responseStatusText, headers: b.responseHeaders, body, bodyTruncated, responseTime: b.responseTime, size: b.responseSize, testResults: b.testResults ?? [] },
+      }));
+      // The oldest entries go first; the one just saved always stays.
+      for (const old of (await store.all('history')).sort(newestFirst).slice(HISTORY_LIMIT)) await store.del('history', old._id);
+    });
+    return ok({ message: 'History saved' }, 201);
+  });
+  on('GET', '/workspaces/:id/history', async (c) => {
+    const { method, status } = (c.query ?? {}) as Record<string, string>;
+    const page = Math.max(1, Math.floor(Number(c.query?.page)) || 1);
+    const limit = Math.min(200, Math.max(1, Math.floor(Number(c.query?.limit)) || 50));
+    const rows = (await store.all('history'))
+      .filter((h) => (!method || h.method === String(method).toUpperCase()) && (!status || !Number.isFinite(+status) || h.statusCode === +status))
+      .sort(newestFirst);
+    return ok({ items: rows.slice((page - 1) * limit, page * limit).map(historyRow), total: rows.length });
+  });
+  on('GET', '/history/:id', async (_c, [id]) => {
+    const h = await store.get('history', id);
+    return h ? ok(h) : fail(404, 'Not found');
+  });
+  on('DELETE', '/history/:id', async (_c, [id]) => {
+    if (!(await store.get('history', id))) return fail(404, 'Not found');
+    await store.del('history', id);
+    return ok({ message: 'Deleted' });
+  });
+  const clearHistory = async (): Promise<LocalReply> => {
+    await store.tx(async () => { for (const h of await store.all('history')) await store.del('history', h._id); });
+    return ok({ message: 'History cleared' });
+  };
+  on('DELETE', '/history', async (c) => (c.query?.workspaceId ? clearHistory() : fail(400, 'workspaceId is required')));
+  on('DELETE', '/workspaces/:id/history', async () => clearHistory());
+  on('POST', '/history/:id/save', async (c, [id]) => store.tx(async () => {
+    const item = await store.get('history', id);
+    if (!item) return fail(404, 'Not found');
+    const { collectionId, folderId = null, name } = c.body ?? {};
+    if (!collectionId) return fail(400, 'collectionId required');
+    if (!(await store.get('collections', collectionId))) return fail(404, 'Not found');
+    if (folderId) {
+      const folder = await store.get('folders', folderId);
+      if (!folder || folder.collectionId !== collectionId) return fail(404, 'Not found');
+    }
+    const q = item.requestSnapshot;
+    const reqName = name || q.url;
+    // Saving the same entry into the same place again returns the request made the first time.
+    const existing = (await children('requests', 'collectionId', collectionId)).find((r) => (r.folderId ?? null) === folderId && r.name === reqName && r.method === q.method && r.url === q.url);
+    if (existing) return ok(existing);
+    return ok(await newRequest(collectionId, {
+      folderId, name: reqName, method: q.method, url: q.url,
+      headers: Object.entries(q.headers ?? {}).map(([key, value]) => ({ key, value: String(value), enabled: true })),
+      params: q.params ?? [], body: { mode: 'raw', raw: q.body ?? '' },
+    }), 201);
+  }));
+
+  // ── import and export (the server's own parsers and serializers) ──
+  on('POST', '/collections/import', async (c) => {
+    let parsed;
+    try { parsed = parsePostmanCollection(c.body?.collection); } catch (err) {
+      if (err instanceof ImportError) return fail(400, err.message);
+      throw err;
+    }
+    return store.tx(async () => {
+      // Importing the same file twice must not leave two collections with one name.
+      const taken = new Set((await store.all('collections')).map((x) => x.name));
+      let name = parsed.name;
+      for (let n = 2; taken.has(name); n++) name = `${parsed.name} (${n})`;
+      const col = await createCollection({ name, description: parsed.description, variables: parsed.variables, auth: parsed.auth, preRequestScript: parsed.preRequestScript, testScript: parsed.testScript });
+      let folders = 0, requests = 0, unlinked = 0;
+      const addLevel = async (items: typeof parsed.items, parentFolderId: string | null) => {
+        let folderOrder = 0, requestOrder = 0;
+        for (const node of items) {
+          if (node.kind === 'folder') {
+            const now = clock();
+            const f = withId({ _id: newId(), collectionId: col._id, parentFolderId, name: node.name, description: node.description, auth: node.auth, scripts: {}, preRequestScript: node.preRequestScript, testScript: node.testScript, order: folderOrder++, createdAt: now, updatedAt: now });
+            await store.put('folders', f);
+            folders++;
+            await addLevel(node.items, f._id);
+          } else {
+            // A WSDL link needs the document, which only an account keeps.
+            if (node.schemaLink) unlinked++;
+            const r = await newRequest(col._id, { ...node, folderId: parentFolderId, order: requestOrder++ });
+            requests++;
+            for (const ex of node.examples) await store.put('snapshots', snapshotRow({ requestId: r._id, collectionId: col._id }, ex as SnapshotInput));
+          }
+        }
+      };
+      await addLevel(parsed.items, null);
+      const warnings = unlinked ? [`${unlinked} request(s) were imported without their WSDL link: WSDL needs an account`] : [];
+      return ok({ collectionId: col._id, collection: col, folders, requests, warnings });
+    });
+  });
+  on('GET', '/collections/:id/export', async (c, [id]) => {
+    const collection = await store.get('collections', id);
+    if (!collection) return fail(404, 'Not found');
+    const includeSecrets = c.query?.includeSecrets === 'true';
+    const snapshots = (await children('snapshots', 'collectionId', id)).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))).map((sn) => {
+      if (includeSecrets) return sn;
+      const m = maskSnapshot(sn.request, sn.response.headers, sn.response.body);
+      return { ...sn, request: m.request, response: { ...sn.response, headers: m.headers, body: m.body } };
+    });
+    return ok(toPostmanCollection(collection, await children('folders', 'collectionId', id), await children('requests', 'collectionId', id), { includeSecrets, snapshots, schemas: [] }));
+  });
+  on('POST', '/requests/import/curl', async (c) => (typeof c.body?.curl === 'string' && c.body.curl ? ok({ name: 'Imported cURL', ...parseCurl(c.body.curl) }) : fail(400, 'curl string required')));
+  on('POST', '/requests/import/raw-http', async (c) => {
+    if (typeof c.body?.raw !== 'string' || !c.body.raw) return fail(400, 'raw HTTP string required');
+    const parsed = parseRawHttp(c.body.raw);
+    return parsed ? ok({ name: 'Imported Raw HTTP', ...parsed }) : fail(400, 'Empty input');
+  });
 
   // ── profile variables and settings ──
   on('GET', '/user-profile-variables', async () => ok({ variables: (await store.get('kv', 'profileVariables'))?.variables ?? [] }));

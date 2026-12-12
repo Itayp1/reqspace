@@ -26,6 +26,7 @@ import { installUnauthorizedSessionListener } from './utils/unauthorizedSession'
 import { hasSessionFlag } from './utils/sessionFlag';
 import { enterGuestMode, guestModeAllowed, useIsGuest } from './utils/guestMode';
 import { LockDialogHost } from './components/common/GuestLock';
+import { OutdatedDialogHost } from './components/common/GuestNotice';
 
 // Their own chunks: most sessions never open either.
 const AdminPage = lazy(() => import('./pages/AdminPage'));
@@ -241,6 +242,7 @@ function App() {
       <ExtensionDownloadModal />
       <SocketSync />
       <LockDialogHost />
+      <OutdatedDialogHost />
       <WsdlRefreshHost />
       <ContextMenuProvider>
         <BrowserRouter>

@@ -68,9 +68,9 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
   const openEnvironmentTab = useRequestStore(s => s.openEnvironmentTab);
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'general' | 'shared'>('general');
+  const [settingsTab, setSettingsTab] = useState<'general' | 'shared' | 'local'>('general');
   useEffect(() => {
-    const open = (e: Event) => { setSettingsTab((e as CustomEvent).detail?.tab === 'shared' ? 'shared' : 'general'); setIsSettingsModalOpen(true); };
+    const open = (e: Event) => { const t = (e as CustomEvent).detail?.tab; setSettingsTab(t === 'shared' || t === 'local' ? t : 'general'); setIsSettingsModalOpen(true); };
     window.addEventListener('open-settings', open);
     return () => window.removeEventListener('open-settings', open);
   }, []);

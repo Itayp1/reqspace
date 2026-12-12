@@ -103,7 +103,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // user turned "Save request history" off.
   const recordRunnerHistory = (snapshot: Record<string, unknown>, payload: Record<string, unknown>) => {
     const workspaceId = useAuthStore.getState().activeWorkspace?._id;
-    if (useAuthStore.getState().user?.isGuest || useSettingsStore.getState().settings.saveHistory === false || !workspaceId) return;
+    if (useSettingsStore.getState().settings.saveHistory === false || !workspaceId) return;
     api.post(`/workspaces/${workspaceId}/history`, { requestSnapshot: snapshot, testResults: [], ...payload })
       .then(() => notifyHistoryUpdated())
       .catch(err => console.error('Failed to save history', err));

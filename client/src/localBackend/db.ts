@@ -1,5 +1,6 @@
 import Dexie from 'dexie';
 import type { LocalStore, LocalTable } from './handlers';
+import { markOutdated } from './storage';
 
 /**
  * Guest mode keeps its data here, in its own IndexedDB database. It is never `ReqSpaceWebDB` (the server cache,
@@ -16,6 +17,13 @@ class ReqSpaceLocalDB extends Dexie {
       environments: '_id, workspaceId',
       kv: '_id',
     });
+    // v2 adds history and saved responses; the v1 tables are carried over untouched.
+    this.version(2).stores({
+      history: '_id, workspaceId, createdAt',
+      snapshots: '_id, requestId, collectionId',
+    });
+    // Another tab runs newer code and upgraded the database: this tab lets go of it and asks to be reloaded.
+    this.on('versionchange', () => { this.close(); markOutdated(); return false; });
   }
 }
 

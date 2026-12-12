@@ -1,5 +1,20 @@
-import { describe, it, expect } from 'vitest';
-import { goesToNetwork } from './adapter';
+import { describe, it, expect, vi } from 'vitest';
+import type { InternalAxiosRequestConfig } from 'axios';
+import { goesToNetwork, guestAdapter } from './adapter';
+import { useToastStore } from '../store/toastStore';
+import { useLocalStorageInfo } from './storage';
+
+// A browser that refuses every write (quota) or that holds a newer database than this code.
+let failure: Error | null = null;
+vi.mock('./db', () => ({
+  dexieStore: {
+    all: async () => { if (failure) throw failure; return []; },
+    get: async () => undefined,
+    put: async () => { if (failure) throw failure; },
+    del: async () => {},
+    tx: async (fn: () => Promise<unknown>) => { if (failure) throw failure; return fn(); },
+  },
+}));
 
 // Every call a signed-out visitor's pages make must still reach the server in guest mode.
 describe('guest network allow-list', () => {
@@ -14,5 +29,28 @@ describe('guest network allow-list', () => {
     ['get', '/workspaces'], ['put', '/auth/settings'], ['post', '/auth/access-tokens'], ['post', '/auth/certificates'], ['post', '/auth/change-password'],
     ['get', '/share/mine'], ['post', '/share/collection/c1'], ['get', '/share/collection/c1/links'], ['delete', '/share/abc123'],
     ['post', '/share/abc123/fork'], ['post', '/share/abc123/reset'], ['post', '/invite-links/tok/accept'], ['get', '/admin/config'],
+    ['post', '/workspaces/local/history'], ['get', '/history/h1'], ['post', '/requests/r1/snapshots'], ['post', '/collections/import'], ['get', '/collections/c1/export'],
   ])('%s %s stays local', (m, url) => expect(goesToNetwork(url, m)).toBe(false));
+});
+
+describe('guest write failures', () => {
+  const call = (method: string, url: string, data?: unknown) =>
+    guestAdapter({ method, url, data: data ? JSON.stringify(data) : undefined, headers: { get: () => undefined } } as unknown as InternalAxiosRequestConfig);
+
+  it('tells the guest when a write is refused, and rethrows so nothing looks saved', async () => {
+    failure = new DOMException('full', 'QuotaExceededError');
+    await expect(call('post', '/workspaces/local/collections', { name: 'Big' })).rejects.toThrow();
+    const t = useToastStore.getState().toasts.at(-1)!;
+    expect(t.type).toBe('error');
+    expect(t.title).toBe('Couldn\'t save "Big"');
+    expect(t.action?.testId).toBe('toast-open-local');
+    failure = null;
+  });
+
+  it('asks this tab to reload when the database is newer than its code', async () => {
+    failure = Object.assign(new Error('newer'), { name: 'VersionError' });
+    await expect(call('get', '/workspaces/local/tree')).rejects.toThrow();
+    expect(useLocalStorageInfo.getState().outdated).toBe(true);
+    failure = null;
+  });
 });

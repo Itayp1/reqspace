@@ -572,10 +572,10 @@ const FolderNodeImpl = ({
     }},
     ...(canBulkEdit ? findReplaceItems(collectionId, folder._id) : []),
     { label: 'Duplicate', onClick: () => onDuplicate('folder', folder._id) },
-    ...(isGuestUser() ? [] : [{ label: 'View Documentation', separator: true, onClick: () => {
+    { label: 'View Documentation', separator: true, onClick: () => {
       const name = useCollectionStore.getState().collections.find(c => c._id === collectionId)?.name || '';
       window.dispatchEvent(new CustomEvent('view-documentation', { detail: { id: collectionId, name, folderId: folder._id, folderName: folder.name } }));
-    }}]),
+    }},
     { label: 'Delete', onClick: () => onDelete('folder', folder._id, folder.name), danger: true, separator: true },
   ]);
 
@@ -847,19 +847,18 @@ const CollectionNodeImpl = ({
       const event = new CustomEvent('share-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     })},
-    // Documentation and Export read the server's copy; guests get them with the import/export phase.
-    ...(isGuest ? [] : [{ label: 'View Documentation', onClick: () => {
+    { label: 'View Documentation', onClick: () => {
       const event = new CustomEvent('view-documentation', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
-    }}]),
+    }},
     { label: 'Copy to workspace', testId: 'cm-copy-ws', icon: isGuest ? lockIcon : undefined, separator: true, onClick: unlessGuest('copyws', () => {
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'collection', id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     })},
-    ...(isGuest ? [] : [{ label: 'Export', onClick: () => {
+    { label: 'Export', onClick: () => {
       const event = new CustomEvent('export-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
-    }}]),
+    }},
     { label: 'Delete', onClick: () => onDelete(collection._id, collection.name), danger: true, separator: true },
   ]);
 

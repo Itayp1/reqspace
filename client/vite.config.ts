@@ -67,7 +67,8 @@ export default defineConfig({
   optimizeDeps: { include: ['monaco-editor', '@monaco-editor/react', 'chai', 'lodash', 'crypto-js', 'ajv', 'ajv-draft-04', 'uuid'] },
   server: {
     warmup: { clientFiles: ['./src/components/common/monacoEditorImpl.ts'] },
-    fs: { allow: [searchForWorkspaceRoot(CLIENT_ROOT), ...REAL_NODE_MODULES] },
+    // ../server/src/utils: the pure parsers the guest-mode import / export shares with the server.
+    fs: { allow: [searchForWorkspaceRoot(CLIENT_ROOT), fileURLToPath(new URL('../server/src/utils', import.meta.url)), ...REAL_NODE_MODULES] },
     proxy: {
       '/api': {
         target: process.env.REQSPACE_PROXY_TARGET || 'http://localhost:3005',

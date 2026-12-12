@@ -6,6 +6,7 @@ import { ConsoleDrawer } from './ConsoleDrawer';
 import { ExtensionInstallPrompt } from '../common/ExtensionInstallPrompt';
 import { TabLimitDialog } from '../request/TabLimitDialog';
 import { WhatsNewHost } from '../common/WhatsNew';
+import { GuestNotice, GuestSync } from '../common/GuestNotice';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useRequestStore } from '../../store/requestStore';
 import { Terminal, ChevronsRight } from 'lucide-react';
@@ -97,6 +98,8 @@ export default function MainLayout() {
       {/* Main Content Area */}
       <main id="main-content" inert={isSidebarOpen && window.matchMedia?.('(max-width: 767px)').matches ? true : undefined} className="flex-1 flex flex-col min-w-0 h-full relative z-0" tabIndex={-1}>
         <TopBar onMenu={() => setIsSidebarOpen(o => !o)} menuOpen={isSidebarOpen} />
+        <GuestNotice />
+        <GuestSync />
         {/* Not on the admin pages: no requests are sent there (UX-031). */}
         {!onAdminPage && <ExtensionInstallPrompt />}
         <TabLimitDialog />
