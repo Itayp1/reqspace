@@ -68,9 +68,9 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
   const openEnvironmentTab = useRequestStore(s => s.openEnvironmentTab);
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'general' | 'shared' | 'local'>('general');
+  const [settingsTab, setSettingsTab] = useState<'general' | 'shared' | 'local' | 'tokens'>('general');
   useEffect(() => {
-    const open = (e: Event) => { const t = (e as CustomEvent).detail?.tab; setSettingsTab(t === 'shared' || t === 'local' ? t : 'general'); setIsSettingsModalOpen(true); };
+    const open = (e: Event) => { const t = (e as CustomEvent).detail?.tab; setSettingsTab(t === 'shared' || t === 'local' || t === 'tokens' ? t : 'general'); setIsSettingsModalOpen(true); };
     window.addEventListener('open-settings', open);
     return () => window.removeEventListener('open-settings', open);
   }, []);
@@ -243,7 +243,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         {/* Always-available download of the browser extension / desktop app (not shown inside the desktop app). */}
         {!(window as any).electron && (
           <button
-            onClick={() => setShowDownloadModal(true)}
+            onClick={() => setShowDownloadModal(true, true)}
             className="max-sm:hidden p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
             title="Download desktop app / browser extension"
             aria-label="Download desktop app or browser extension"
@@ -432,7 +432,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
                   <Cookie className="w-4 h-4" aria-hidden="true" /> Manage cookies
                 </button>
                 {!(window as any).electron && (
-                  <button role="menuitem" className="w-full text-left px-3 min-h-10 hover:bg-hover flex items-center gap-2" onClick={() => { setShowDownloadModal(true); setIsMoreOpen(false); }}>
+                  <button role="menuitem" className="w-full text-left px-3 min-h-10 hover:bg-hover flex items-center gap-2" onClick={() => { setShowDownloadModal(true, true); setIsMoreOpen(false); }}>
                     <Download className="w-4 h-4" aria-hidden="true" /> Get app
                   </button>
                 )}

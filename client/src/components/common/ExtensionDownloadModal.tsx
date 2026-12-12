@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useExtensionStore } from '../../store/extensionStore';
-import { X, Download, Puzzle, Copy, Check, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react';
+import { X, Download, Puzzle, Copy, Check, ChevronDown, ChevronRight, ExternalLink, Bot, Lock } from 'lucide-react';
 import { ModalOverlay } from './ModalOverlay';
+import { Button } from '../ui/Button';
+import api from '../../api/axios';
+import { useToastStore } from '../../store/toastStore';
+import { useAuthStore } from '../../store/authStore';
+import { useIsGuest } from '../../utils/guestMode';
+import { saveFile } from './AccessTokensTab';
 
 /**
  * Modal that appears when the user tries to send a request but the
@@ -27,8 +33,89 @@ export function useOfflineExtensionFile(enabled = true): boolean | null {
   }, [enabled]);
   return has;
 }
+const SKILL_ZIP = 'reqspace-skill.zip';
+const stepNum = 'flex-shrink-0 w-5 h-5 bg-primary-strong text-white text-2xs font-bold rounded-full flex items-center justify-center mt-0.5';
+
+/** The AI agent skill (docs/plans/agent-skill-get-app-spec.md): download for an account, a sign-in hint for a guest. */
+function AgentSkillSection({ onClose }: { onClose: () => void }) {
+  const isGuest = useIsGuest();
+  const isSuperAdmin = useAuthStore((s) => !!s.user?.isSuperAdmin);
+  const [state, setState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle');
+
+  const download = async () => {
+    setState('busy');
+    try {
+      const res = await api.get('/auth/agent-skill.zip', { responseType: 'blob' });
+      saveFile(res.data, SKILL_ZIP);
+      setState('done');
+    } catch {
+      useToastStore.getState().addToast('error', 'Could not download the skill');
+      setState('failed');
+    }
+  };
+  const openTokens = () => { onClose(); window.dispatchEvent(new CustomEvent('open-settings', { detail: { tab: 'tokens' } })); };
+  const code = (t: string) => <code dir="ltr" className="text-text bg-border px-1 rounded text-2xs">{t}</code>;
+
+  return (
+    <section id="gx-skill" data-testid="gx-skill" aria-labelledby="gx-skill-title" className="bg-background border border-border rounded-lg p-4 space-y-3 scroll-mt-4">
+      <h3 id="gx-skill-title" className="flex items-center gap-2 text-sm font-semibold text-text">
+        <Bot size={16} aria-hidden="true" /> AI agent skill
+      </h3>
+      <p className="text-sm text-text-muted leading-snug">Lets an AI agent such as Claude Code work with your collections, environments and requests.</p>
+      {isGuest ? (
+        <>
+          <p data-testid="gx-skill-guest" className="flex items-start gap-2 text-sm text-text">
+            <Lock size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-text-muted" />
+            <span>Sign in to use the agent skill. The agent works through your account, so it needs one.</span>
+          </p>
+          <div className="flex gap-2">
+            <Button size="sm" variant="secondary" data-testid="gx-skill-signin" onClick={() => window.location.assign('/login')}>Sign in</Button>
+            <Button size="sm" data-testid="gx-skill-register" onClick={() => window.location.assign('/register')}>Create account</Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            data-testid="gx-skill-download"
+            onClick={download}
+            disabled={state === 'busy'}
+            aria-busy={state === 'busy'}
+            className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <Download size={16} aria-hidden="true" />
+            {state === 'busy' ? 'Downloading…' : state === 'failed' ? 'Try again' : 'Download skill (.zip)'}
+          </button>
+          {state === 'done' && (
+            <p role="status" data-testid="gx-skill-done" className="flex items-center gap-1.5 text-sm text-success">
+              <Check size={14} aria-hidden="true" />Downloaded {SKILL_ZIP}
+            </p>
+          )}
+          {state === 'failed' && (
+            <p role="alert" data-testid="gx-skill-failed" className="text-sm text-danger">The download did not work. Check your connection and try again.</p>
+          )}
+          <div className="flex items-start gap-3">
+            <span className={stepNum}>1</span>
+            <p className="text-sm text-text leading-snug">Unzip it into your agent's skills folder, for example {code('.claude/skills/')}. This makes a {code('reqspace')} folder with {code('SKILL.md')} inside.</p>
+          </div>
+          <div className="flex items-start gap-3">
+            <span className={stepNum}>2</span>
+            {isSuperAdmin ? (
+              <p data-testid="gx-skill-superadmin" className="text-sm text-text leading-snug">Super admin accounts cannot use access tokens. Sign in with a regular account to connect an agent.</p>
+            ) : (
+              <p className="text-sm text-text leading-snug">
+                <button type="button" data-testid="gx-skill-token-link" onClick={openTokens} className="underline text-text hover:text-primary rounded focus-visible:ring-2 focus-visible:ring-primary">Create an access token</button>, download its {code('reqspace.env')} file and move it into that {code('reqspace')} folder.
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function ExtensionDownloadModal() {
-  const { showDownloadModal, setShowDownloadModal } = useExtensionStore();
+  const { showDownloadModal, setShowDownloadModal, openedFromGetApp } = useExtensionStore();
   const closeRef = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState(false);
   const [offlineOpen, setOfflineOpen] = useState(false);
@@ -67,6 +154,13 @@ export function ExtensionDownloadModal() {
                 Install reqSpace Extension
               </h2>
               <p className="text-xs text-text-muted mt-0.5">Lets reqSpace call APIs on sites you allow</p>
+              {openedFromGetApp && (
+                <p data-testid="gx-jump" className="text-xs text-text-muted mt-1">
+                  Also here: <a href="#gx-desktop" onClick={(e) => { e.preventDefault(); document.getElementById('gx-desktop')?.scrollIntoView({ block: 'start' }); }} className="underline hover:text-text">Desktop app</a>
+                  {' · '}
+                  <a href="#gx-skill" data-testid="gx-jump-skill" onClick={(e) => { e.preventDefault(); document.getElementById('gx-skill')?.scrollIntoView({ block: 'start' }); }} className="underline hover:text-text">AI agent skill</a>
+                </p>
+              )}
             </div>
           </div>
           <button
@@ -180,6 +274,7 @@ export function ExtensionDownloadModal() {
 
           {/* The desktop (Electron) app needs no extension: it sends requests without CORS limits. */}
           <a
+            id="gx-desktop"
             href="https://github.com/Itayp1/reqspace/releases/latest/download/reqSpace-Setup.exe"
             className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
           >
@@ -193,6 +288,8 @@ export function ExtensionDownloadModal() {
             <Download size={16} aria-hidden="true" />
             Desktop app, standalone (Windows, no install)
           </a>
+
+          <AgentSkillSection onClose={() => setShowDownloadModal(false)} />
         </div>
 
         {/* Footer */}

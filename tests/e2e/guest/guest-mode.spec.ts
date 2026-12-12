@@ -134,6 +134,17 @@ test.describe('guest mode', () => {
     await expect(page.getByTestId('inline-rename-input')).toBeVisible();
   });
 
+  test('[SKILL-GET-APP] Get app shows the agent skill with a sign-in hint instead of a download for a guest', async ({ page, context }) => {
+    await guestServer(context);
+    await page.goto('/');
+    await page.getByTestId('get-app-btn').click();
+    const skill = page.getByTestId('gx-skill');
+    await expect(page.getByTestId('gx-skill-guest')).toHaveText('Sign in to use the agent skill. The agent works through your account, so it needs one.');
+    await expect(skill.getByTestId('gx-skill-download')).toHaveCount(0);
+    await expect(skill.getByTestId('gx-skill-signin')).toHaveText('Sign in');
+    await expect(skill.getByTestId('gx-skill-register')).toHaveText('Create account');
+  });
+
   test('a locked feature opens the "Sign in to use this" dialog', async ({ page, context }) => {
     await guestServer(context);
     await page.goto('/');

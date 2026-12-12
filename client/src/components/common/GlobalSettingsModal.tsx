@@ -214,7 +214,7 @@ function ClientCertificatesManager() {
   );
 }
 
-export default function GlobalSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'shared' | 'local' }) {
+export default function GlobalSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'shared' | 'local' | 'tokens' }) {
   const desktopVer = useDesktopVersion();
   const [askFile, setAskFile] = useState(askSave);
   // While a new access token value is on screen it can't be closed away: it is shown only once.
@@ -228,7 +228,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
   const hasLocalData = useLocalMove((s) => s.hasData);
   const showLocal = isGuest || hasLocalData;
   type SettingsTab = 'general' | 'local' | 'tokens' | 'shared';
-  const [tab, setTab] = useState<SettingsTab>(initialTab === 'local' && !showLocal ? 'general' : initialTab);
+  const [tab, setTab] = useState<SettingsTab>((initialTab === 'local' && !showLocal) || (initialTab === 'tokens' && !canUseTokens) ? 'general' : initialTab);
   const tabs: SettingsTab[] = [...(canUseTokens ? ['general', 'tokens', 'shared'] : ['general', 'shared']) as SettingsTab[]];
   if (showLocal) tabs.splice(1, 0, 'local');
   const TAB_LABEL: Record<SettingsTab, string> = { general: 'General', local: 'Local data', tokens: 'Access tokens', shared: 'My public links' };

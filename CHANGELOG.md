@@ -1,6 +1,7 @@
 # What's new in reqSpace
 
 ## 1.14.6 (2026-12-13)
+- Get app now has the AI agent skill: download it for Claude Code or another agent, then create an access token.
 - The agent skill (Settings > Access tokens > Download skill) now covers everything an AI agent can do through the API: SOAP/WSDL, importing cURL, Postman and WSDL, scripts and Express-style middleware, script hosts, find and replace, saved responses, history, the recycle bin, file variables, share links and running a collection with `reqspace run`.
 
 ## 1.14.5 (2026-12-13)

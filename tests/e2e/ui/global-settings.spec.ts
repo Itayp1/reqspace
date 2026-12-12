@@ -381,7 +381,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await page.getByTestId('token-password-input').fill('password123');
     await page.getByTestId('token-create-btn').click();
     const first = await page.getByTestId('token-value').inputValue();
-    await expect(page.getByTestId('token-reveal')).toContainText('same folder as the skill');
+    await expect(page.getByTestId('token-reveal')).toContainText("move it into the skill's reqspace folder, next to SKILL.md");
     await expect(page.getByTestId('token-env-download-btn')).toHaveText('Download reqspace.env');
     const envDl = page.waitForEvent('download');
     await page.getByTestId('token-env-download-btn').click();
