@@ -57,12 +57,12 @@ test.describe('proxy transport', () => {
     });
     await page.getByTestId('settings-btn').click();
     if (verifySsl) await page.locator('#verifySsl').check();
-    const cb = page.getByTestId('proxy-enable-checkbox');
+    const mode = page.getByTestId('proxy-mode-select');
     if (on) {
-      await cb.check();
+      await mode.selectOption('custom');
       await page.getByTestId('proxy-url-input').fill(url);
     } else {
-      await cb.uncheck();
+      await mode.selectOption('none');
     }
     await saved;
     await page.reload(); // settings persist; also closes the modal
@@ -263,7 +263,7 @@ test.describe('browser transport warnings', () => {
       await newRequestPage(page);
       await stubSettingsSave(page);
       await openSettings(page);
-      await page.getByTestId('proxy-enable-checkbox').check();
+      await page.getByTestId('proxy-mode-select').selectOption('custom');
       await page.getByTestId('proxy-url-input').fill('http://127.0.0.1:54321');
       await expect(page.getByTestId('proxy-browser-warning')).toBeVisible();
       await closeSettings(page);
@@ -300,7 +300,7 @@ test.describe('proxy settings and mTLS', () => {
       try {
         await registerUser(page, 'p31');
         await page.getByTestId('settings-btn').click();
-        await page.getByTestId('proxy-enable-checkbox').check();
+        await page.getByTestId('proxy-mode-select').selectOption('custom');
         await page.getByTestId('proxy-url-input').fill(`http://127.0.0.1:${proxyPort}`);
         await page.getByTestId('proxy-noproxy-input').fill('');
         await page.getByTestId('global-settings-close-btn').click();
@@ -313,7 +313,7 @@ test.describe('proxy settings and mTLS', () => {
         expect(proxied.some((u) => u.includes('proxied-host.invalid/p31'))).toBe(true);
 
         await page.getByTestId('settings-btn').click();
-        await page.getByTestId('proxy-enable-checkbox').uncheck();
+        await page.getByTestId('proxy-mode-select').selectOption('none');
         await page.getByTestId('global-settings-close-btn').click();
 
         const before = proxied.length;
@@ -388,7 +388,7 @@ test.describe('proxy settings and mTLS', () => {
     test('[P3.2] an invalid proxy URL (abc / empty) shows an inline error; a valid URL does not', async ({ page }) => {
       await registerUser(page, 'p32');
       await page.getByTestId('settings-btn').click();
-      await page.getByTestId('proxy-enable-checkbox').check();
+      await page.getByTestId('proxy-mode-select').selectOption('custom');
       await page.getByTestId('proxy-url-input').fill('abc');
       await expect(page.getByTestId('proxy-url-error')).toBeVisible();
       await page.getByTestId('proxy-url-input').fill('');
@@ -403,7 +403,7 @@ test.describe('proxy settings and mTLS', () => {
     test('[P3.3] No-proxy field exists and a plain browser warns that the proxy is not applied', async ({ page }) => {
       await registerUser(page, 'p33');
       await page.getByTestId('settings-btn').click();
-      await page.getByTestId('proxy-enable-checkbox').check();
+      await page.getByTestId('proxy-mode-select').selectOption('custom');
       await expect(page.getByTestId('proxy-noproxy-input')).toBeVisible();
       await page.getByTestId('proxy-noproxy-input').fill('localhost, *.internal');
       await expect(page.getByTestId('proxy-browser-warning')).toBeVisible();
@@ -412,7 +412,7 @@ test.describe('proxy settings and mTLS', () => {
     test('[P3.4] the proxy password is a password field and never stored in localStorage', async ({ page }) => {
       await registerUser(page, 'p34');
       await page.getByTestId('settings-btn').click();
-      await page.getByTestId('proxy-enable-checkbox').check();
+      await page.getByTestId('proxy-mode-select').selectOption('custom');
       await page.getByTestId('proxy-url-input').fill('http://127.0.0.1:8080');
       await page.getByTestId('proxy-auth-checkbox').check();
       await page.getByTestId('proxy-password-input').fill('S3cretProxyPw');

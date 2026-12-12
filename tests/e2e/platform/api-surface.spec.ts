@@ -120,11 +120,6 @@ test.describe('Redis settings', () => {
 
 test.describe('App shell', () => {
   test.describe('database outage', () => {
-    // The client reports the 503 from /api/health like any other failed API
-    // call. The test asserts that report and then deletes it, so the table is
-    // empty again; the allowance only matters if it fails before the cleanup.
-    test.use({ allowFpErrors: ['/api/health'] });
-
   test('a database outage shows the database-error screen instead of a broken app', async ({ page, fpErrorsApi }) => {
     const since = new Date();
     await page.route('**/api/health', (route) => route.fulfill({
@@ -138,15 +133,8 @@ test.describe('App shell', () => {
     await page.getByText('How to fix this').click();
     await expect(page.getByText('Common fixes:')).toBeVisible();
 
-    // The failed health check reached fperrors (the client reporting path
-    // works), and is cleared so the run leaves the table empty.
-    let fingerprint = '';
-    await expect.poll(async () => {
-      const group = (await fetchFpErrorsSince(fpErrorsApi, since)).find(g => g.kind === 'api' && g.route === '/api/health');
-      fingerprint = group?.fingerprint ?? '';
-      return group?.message ?? '';
-    }).toContain('503');
-    expect((await fpErrorsApi.delete(`/api/admin/errors/${fingerprint}`)).ok()).toBeTruthy();
+    // The failed health poll is noise (a restart in progress), so nothing reaches fperrors (ERR-NOISE).
+    expect((await fetchFpErrorsSince(fpErrorsApi, since)).filter(g => g.route === '/api/health')).toEqual([]);
   });
   });
 });
