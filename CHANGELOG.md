@@ -1,5 +1,9 @@
 # What's new in reqSpace
 
+## 1.13.29 (2026-12-12)
+- A script can no longer send requests to link-local or cloud metadata addresses (such as 169.254.169.254); in the desktop app this is checked again after the address is looked up and on every redirect. Your own requests are not affected.
+- The command-line runner works again with scripts (it stopped with "addEventListener is not a function" since 1.13.19), and `fetch` works in it.
+
 ## 1.13.28 (2026-12-12)
 - A script's changes to environment or global variables now stay in your app: they are no longer saved to the shared environment when you edit or rename it, unless you change that variable yourself. A variable a script removes shows as disabled until then.
 - A test script no longer sees the Cookie header of the request that was sent.

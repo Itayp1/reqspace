@@ -5,6 +5,7 @@
  */
 import { collectionWrites, scopeValues, type ScopeLists } from './varScopes';
 import { writtenVariables } from './scriptVarWrites';
+import { isLinkLocalUrl, LINK_LOCAL_BLOCKED } from './linkLocal';
 
 /** What pm.request is built from. bodyDef/auth are the stored definitions (urlencoded, form-data, bearer...). */
 export type SandboxRequest = { url: string; method: string; headers: Record<string, string>; body?: any; id?: string; name?: string; bodyDef?: any; auth?: any };
@@ -187,10 +188,15 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
           return;
         }
         const payload = sendRequestPayload(request);
+        if (isLinkLocalUrl(String(payload.url))) {
+          worker.postMessage({ type: 'sendRequestResult', id, error: LINK_LOCAL_BLOCKED });
+          return;
+        }
         pendingRequests++;
         clearTimeout(timer);
         const settled = () => { if (--pendingRequests === 0 && !done) armTimeout(); };
-        new Promise((send) => send(host.send({ ...payload, timeout: SCRIPT_REQUEST_TIMEOUT_MS, signal })))
+        // blockLinkLocal: the desktop transport checks the address again after DNS and on every redirect.
+        new Promise((send) => send(host.send({ ...payload, timeout: SCRIPT_REQUEST_TIMEOUT_MS, blockLinkLocal: true, signal })))
           .finally(settled)
           .then((res: any) => {
             if (!done) worker.postMessage({ type: 'sendRequestResult', id, response: { ...res, code: res.status } });

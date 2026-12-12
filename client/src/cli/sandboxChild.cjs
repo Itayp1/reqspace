@@ -14,7 +14,8 @@ process.on('disconnect', () => process.exit(0));
 process.on('message', (message) => {
   if (message.type === 'load') {
     // What a browser worker has and a bare vm context lacks.
-    context = vm.createContext({ postMessage: send, setTimeout, clearTimeout, setInterval, clearInterval, Event, EventTarget, TextEncoder, TextDecoder, URL, URLSearchParams, atob, btoa, crypto: globalThis.crypto });
+    // setImmediate/queueMicrotask: axios picks them at load (without them it needs addEventListener); Response: the scripts' fetch.
+    context = vm.createContext({ postMessage: send, setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate, queueMicrotask, Event, EventTarget, TextEncoder, TextDecoder, URL, URLSearchParams, atob, btoa, Response, crypto: globalThis.crypto });
     vm.runInContext('var self = globalThis;', context);
     vm.runInContext(message.code, context, { filename: 'sandbox-worker.js' });
     return;

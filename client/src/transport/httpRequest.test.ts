@@ -167,6 +167,24 @@ describe('file bodies (FILE-ATTACH)', () => {
   });
 });
 
+describe('[PENTEST] a script request never reaches link-local / cloud metadata addresses', () => {
+  const { sendRequest } = httpRequest;
+  const http = require('http');
+  const listen = (h: any) => new Promise<any>((resolve) => { const s = http.createServer(h); s.listen(0, '127.0.0.1', () => resolve(s)); });
+
+  it('refuses them by address, in any form, and as a redirect target; other requests are not affected', async () => {
+    const hop = await listen((_q: any, res: any) => { res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data/' }); res.end(); });
+    const hopUrl = `http://127.0.0.1:${hop.address().port}/`;
+    try {
+      for (const url of ['http://169.254.169.254/latest', 'http://2852039166/', 'http://0xa9fea9fe/', 'http://[fe80::1]/', 'http://[::ffff:169.254.169.254]/', 'http://metadata.google.internal/', hopUrl]) {
+        await expect(sendRequest({ url, blockLinkLocal: true })).rejects.toThrow(/link-local|metadata/);
+      }
+      // Without the flag (the user's own request), the redirect is followed as before.
+      await expect(sendRequest({ url: hopUrl, followRedirects: false })).resolves.toMatchObject({ status: 302 });
+    } finally { hop.close(); }
+  });
+});
+
 describe("the app's own server is refused (offline desktop)", () => {
   const { sendRequest } = httpRequest;
   const http = require('http');
@@ -415,7 +433,8 @@ describe('command-line runner (reqspace run)', () => {
       event: [script('test',
         "pm.test('no process', () => pm.expect([typeof process, typeof Buffer]).to.eql(['undefined', 'undefined']));",
         "pm.test('no fs', () => pm.expect(() => require('fs')).to.throw('Cannot find module'));",
-        "for (const host of [URL, setTimeout, postMessage, crypto.constructor]) pm.test('host eval', () => pm.expect(() => host.constructor('return process')()).to.throw(/Code generation/));",
+        // setTimeout is the sandbox's own wrapper (same realm, no process); the others come from the host (no code generation).
+        "for (const host of [URL, setTimeout, postMessage, crypto.constructor]) pm.test('host eval', () => pm.expect(() => host.constructor('return process')()).to.throw(/Code generation|process is not defined/));",
         "pm.test('fails', () => pm.expect(1).to.eql(2));")],
     };
     const dynamic = { name: 'Dynamic import', request: { method: 'GET', url: '{{base}}/login' }, event: [script('prerequest', "import('fs').then((fs) => console.log('GOT', fs), (e) => { try { console.log('GOT', e.constructor.constructor('return process.env.CI_SECRET')()); } catch (x) { console.log('blocked'); } });", 'pm.sendRequest("' + 'http://127.0.0.1:1", () => {});')] };

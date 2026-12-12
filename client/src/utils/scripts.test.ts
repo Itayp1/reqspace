@@ -17,6 +17,10 @@ vi.mock('../sandbox/worker?worker', () => {
         // [PENTEST] scripts that post their own messages (the worker's postMessage is reachable from a script).
         if (msg.script === 'forged-result') return this.onmessage({ data: { type: 'result', variableWrites: 'x', testResults: [] } } as any);
         if (msg.script === 'tarpit') return this.onmessage({ data: { type: 'sendRequest', id: 't1', request: 'https://tarpit.test/' } } as any);
+        if (msg.script === 'metadata') {
+          for (const [id, request] of [['m1', 'http://169.254.169.254/latest/meta-data/'], ['m2', 'http://2852039166/'], ['m3', 'https://api.test/ok']]) this.onmessage({ data: { type: 'sendRequest', id, request } } as any);
+          return;
+        }
         // A script stuck in a loop never answers.
         if (msg.script !== 'while(true){}' && this.onmessage) {
           const variableWrites = msg.script === 'collection-write' ? [{ scope: 'collection', action: 'set', key: 'k', value: 'v' }] : [];
@@ -129,6 +133,21 @@ describe('[PENTEST] the host does not trust what a script posts', () => {
     expect(r).not.toBe('hung');
     expect((r as any).testResults[0]).toMatchObject({ name: 'Script Execution', passed: false });
     expect(send.mock.calls[0][0].timeout).toBeGreaterThan(0);
+  });
+});
+
+describe('[PENTEST] script requests to cloud metadata are refused by the host', () => {
+  it('169.254.x.x (also written as a number) is refused without sending; other requests go out marked blockLinkLocal', async () => {
+    send.mockReset();
+    send.mockResolvedValue({ status: 200, statusText: 'OK', headers: {}, body: '' });
+    toWorker.length = 0;
+    void runPreRequestScript('metadata');
+    await new Promise((r) => setTimeout(r, 20));
+    const results = toWorker.filter((m) => m.type === 'sendRequestResult');
+    expect(results.find((m) => m.id === 'm1')?.error).toMatch(/link-local|metadata/);
+    expect(results.find((m) => m.id === 'm2')?.error).toMatch(/link-local|metadata/);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toMatchObject({ url: 'https://api.test/ok', blockLinkLocal: true });
   });
 });
 
