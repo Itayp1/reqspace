@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.14.5 (2026-12-13)
+- Closing Find and replace or Bulk edit no longer asks "Discard your changes?": nothing is changed until you press Replace or Apply, so it just closes.
+
 ## 1.14.2 (2026-12-12)
 - Script hosts also apply to redirects in the desktop app and the command line (a redirect to a host outside the list is refused), and `reqspace run` takes `--allow-host` to name the hosts scripts may call.
 

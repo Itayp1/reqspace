@@ -1140,22 +1140,8 @@ document.addEventListener('change',e=>{
 document.addEventListener('keydown',e=>{
   if(e.key!=='Escape')return;
   if(confirmOpen()){$('#cfCancel').click();e.stopPropagation();return;}
-  if(F&&!menuEl){e.preventDefault();if(hasTyped())askDiscard();else closeFR();}
+  if(F&&!menuEl){e.preventDefault();closeFR();} // nothing is saved before Replace/Apply: close at once
 });
-function hasTyped(){return !!(F.find||F.replace||F.key||F.value||F.code||Object.entries(F.af).some(([k,v])=>v&&!(k==='prefix'&&v==='Bearer')&&!(k==='in')));}
-function askDiscard(){
-  log('discard-ask');
-  $('#confirmRoot').innerHTML=`<div class="overlay confirm" id="cfOverlay"><div class="cdlg" role="alertdialog" aria-modal="true" aria-labelledby="cfTitle" style="max-width:420px">
-    <div class="h info"><span class="ic">${ic('warn','i20')}</span><h2 id="cfTitle">Close ${F.mode==='text'?'Find and replace':'Bulk edit'}?</h2></div>
-    <p class="sum" style="font-size:13px">What you typed will be lost. Nothing was changed.</p>
-    <div class="btns"><button class="btn btn-secondary" id="cfCancel">Keep editing</button><button class="btn btn-primary" id="cfOk">Close</button></div></div></div>`;
-  const close=()=>{$('#confirmRoot').innerHTML='';};
-  $('#cfCancel').onclick=()=>{close();log('discard-cancel');};
-  $('#cfOverlay').onclick=e=>{if(e.target.id==='cfOverlay')close();};
-  $('#cfOk').onclick=()=>{close();closeFR();};
-  $('#cfCancel').focus();
-}
-
 /* ---- global search (Ctrl+K) ---- */
 let GS=null;
 function openGS(){if(F)return;log('open-global-search');GS={q:'',sel:0,list:[]};

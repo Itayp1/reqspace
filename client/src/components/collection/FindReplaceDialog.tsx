@@ -104,7 +104,6 @@ const initialForm = {
   scriptAction: 'add' as 'add' | 'clear', position: 'end' as 'start' | 'end' | 'replace', code: '',
 };
 type Form = typeof initialForm;
-const TYPED_FIELDS: (keyof Form)[] = ['find', 'replace', 'key', 'value', 'token', 'username', 'password', 'apiKey', 'apiValue', 'code'];
 
 function buildAuth(f: Form): RequestAuth {
   if (f.authType === 'bearer') return { type: 'bearer', bearer: { token: f.token, prefix: f.prefix } };
@@ -216,7 +215,6 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
   const [dismissedRequests, setDismissedRequests] = useState<Set<string>>(new Set());
   const [shown, setShown] = useState(PAGE);
   const [confirm, setConfirm] = useState<{ requestId?: string } | null>(null);
-  const [discard, setDiscard] = useState(false);
   const [busy, setBusy] = useState(false);
   const [unchangedOpen, setUnchangedOpen] = useState(false);
 
@@ -277,10 +275,10 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
   const matchCount = data?.truncated && !dismissedCount ? data.totals.matches : listedMatches;
   const requestCount = data?.truncated && !dismissedCount ? data.totals.requests : changed.length;
 
-  const typed = TYPED_FIELDS.some((k) => form[k] !== initialForm[k]);
-  const requestClose = () => (typed ? setDiscard(true) : close());
+  // Nothing is saved until Replace/Apply, so closing never asks.
+  const requestClose = close;
   // A confirm on top handles its own Escape; this listener was added first, so it must stand down.
-  useEscape(confirm || discard ? undefined : requestClose);
+  useEscape(confirm ? undefined : requestClose);
 
   const apply = async (body: object, replaced: FrItem[], message: (changed: { requests: number; matches: number }) => string) => {
     setBusy(true);
@@ -656,10 +654,6 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
               <p>This cannot be undone.</p>
             </div>
           </ConfirmModal>
-        )}
-        {discard && (
-          <ConfirmModal title="Discard your changes?" message="What you typed will be lost. Nothing was changed." confirmLabel="Discard"
-            cancelLabel="Keep editing" enterConfirms={false} onCancel={() => setDiscard(false)} onConfirm={close} />
         )}
       </div>
     </ModalOverlay>

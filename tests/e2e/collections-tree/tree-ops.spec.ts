@@ -814,11 +814,8 @@ test.describe('Find and replace', () => {
     await expect(dialog.getByText('No results', { exact: true })).toBeVisible();
     expect((await stored(nested)).url).toBe('http://new.example.test/b');
 
-    await page.keyboard.press('Escape'); // typed values: asks first
-    await page.getByRole('button', { name: 'Keep editing' }).click();
-    await expect(dialog).toBeVisible();
-    await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Discard' }).click();
+    await page.keyboard.press('Escape'); // typed values: nothing is saved here, so it closes at once
+    await expect(page.getByText('Discard your changes?')).toHaveCount(0);
     await expect(dialog).toHaveCount(0);
   });
 
