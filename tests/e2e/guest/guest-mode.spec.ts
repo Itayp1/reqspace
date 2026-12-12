@@ -226,6 +226,7 @@ test.describe('guest mode', () => {
     await sendNewTab(page, context, 'https://guest.example.test/quiet');
     await page.getByTestId('tab-history').click();
     await expect(page.getByTestId('history-item').first()).toBeVisible();
+    await page.getByTestId('tab-collections').click(); // back to the tree: the History tab hides it
     await download(page, async () => {
       await treeNode(page, 'Quiet').hover();
       await treeNode(page, 'Quiet').getByTestId('action-menu-btn').click();
