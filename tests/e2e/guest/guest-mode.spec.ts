@@ -396,26 +396,30 @@ test.describe('guest mode', () => {
     await expect(page.getByTestId('node-Only A Collection')).toBeVisible();
   });
 
-  test('[GUEST-3] a failed move keeps the local work, and Try again succeeds without duplicates', async ({ page, context }) => {
-    const email = await makeAccount('retry');
-    await guestWithWork(page, context);
-    let failed = false;
-    await page.route('**/api/workspaces/*/import-local', async (route) => {
-      try {
-        if (!failed) { failed = true; await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }); }
-        else await route.continue();
-      } catch { /* the page moved on */ }
-    });
-    await signInUi(page, email);
-    await page.getByTestId('move-continue').click();
-    await expect(page.getByTestId('move-failed')).toBeVisible();
-    expect(await localCollectionCount(page)).toBe(1);
+  test.describe('a move the server refuses', () => {
+    // The test makes the move fail once on purpose; the client reports that 500.
+    test.use({ allowFpErrors: [/import-local/] });
+    test('[GUEST-3] a failed move keeps the local work, and Try again succeeds without duplicates', async ({ page, context }) => {
+      const email = await makeAccount('retry');
+      await guestWithWork(page, context);
+      let failed = false;
+      await page.route('**/api/workspaces/*/import-local', async (route) => {
+        try {
+          if (!failed) { failed = true; await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }); }
+          else await route.continue();
+        } catch { /* the page moved on */ }
+      });
+      await signInUi(page, email);
+      await page.getByTestId('move-continue').click();
+      await expect(page.getByTestId('move-failed')).toBeVisible();
+      expect(await localCollectionCount(page)).toBe(1);
 
-    await page.getByTestId('move-retry').click();
-    await expect(page.getByTestId('move-done')).toBeVisible();
-    await page.getByTestId('move-done-ok').click();
-    expect((await accountCollections(page)).filter((n) => n === 'Moving')).toHaveLength(1);
-    expect(await localCollectionCount(page)).toBe(0);
+      await page.getByTestId('move-retry').click();
+      await expect(page.getByTestId('move-done')).toBeVisible();
+      await page.getByTestId('move-done-ok').click();
+      expect((await accountCollections(page)).filter((n) => n === 'Moving')).toHaveLength(1);
+      expect(await localCollectionCount(page)).toBe(0);
+    });
   });
 
   test('[GUEST-3] signing out returns to the local workspace', async ({ page, context }) => {
