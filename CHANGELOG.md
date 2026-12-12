@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.13.16 (2026-12-12)
+- The script snippets list has two Express-style middleware examples: one changes a header, the JSON body and the query before sending, and one checks the response.
+
 ## 1.13.12 (2026-12-12)
 - Follow redirects, SSL verification, Encode URL and timeout are now set only in Settings; a request no longer has its own copy.
 - The proxy can be used for all requests or only for the domains you list, and a response that went through the proxy shows a small **Proxy** tag.

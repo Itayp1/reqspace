@@ -388,6 +388,18 @@ test('QA-43: pre-request snippet documents pm.request.headers assignment and it 
   expect(seen.some((r) => r.headers['x-header'] === 'value')).toBeTruthy();
 });
 
+test('[EXPRESS-MW] the middleware snippets insert use((req, res, next)) and the pre-request one changes what is sent', async ({ page }) => {
+  const seen = await mockServer(page);
+  await scene(page);
+  await page.getByTestId('req-tab-pre-request-script').click();
+  await page.getByText('Middleware: change header, body and query (pre-request)').click();
+  await expect(page.getByTestId('monaco-editor-container')).toContainText('use((req, res, next)', { timeout: 20000 });
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
+  expect(seen.at(-1)!.headers['x-request-id']).toBe('123');
+  expect(new URL(seen.at(-1)!.url).searchParams.get('debug')).toBe('true');
+});
+
 /**
  * Postman pm.request / pm.response parity (docs/specs/pm-request-response-api.md).
  * One script (fixtures/pm-api-all.js) runs as pre-request and as test script; every member is one pm.test().
