@@ -190,7 +190,7 @@ function ChooseMenu({ full, head, onComputer, onVar, onOtherEnv, onClose, align 
           <b className="text-text">No file variables yet</b>
           <span>A file variable keeps a file once, so every request can use it by name.</span>
           <span>To add one, choose From computer… above, then "Save as variable". Or add it in Globals.</span>
-          <button type="button" data-testid="choose-open-globals" className="mt-1 inline-flex items-center gap-1.5 h-7 px-2 rounded border border-border bg-surface text-text hover:bg-hover pointer-coarse:min-h-11" onClick={run(openGlobalsToAdd)}><Globe size={14} aria-hidden="true" /> Open Globals</button>
+          <button type="button" role="menuitem" data-testid="choose-open-globals" className="mt-1 inline-flex items-center gap-1.5 h-7 px-2 rounded border border-border bg-surface text-text hover:bg-hover pointer-coarse:min-h-11" onClick={run(openGlobalsToAdd)}><Globe size={14} aria-hidden="true" /> Open Globals</button>
         </div>
       )}
       {others.length > 0 && <div data-testid="choose-more-envs" className={menuNote}>{`More in environments: ${others.map((e) => e.name).join(', ')}. Choose an environment at the top to use them.`}</div>}
