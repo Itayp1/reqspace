@@ -21,15 +21,8 @@ runs:
     - name: Install Chromium and system libraries
       shell: bash
       run: pnpm exec playwright install --with-deps chromium
-    # The browser tests talk to a built client (vite preview, same /api proxy as the dev server). The dev server
-    # bundled every page on first request, which made the first goto of many tests time out on a CI runner.
-    # Playwright reuses a server that is already listening on the client port (reuseExistingServer in CI).
-    - name: Build the client and serve it on the e2e client port
+    # Vite dev server, as locally. A built client (vite preview) was tried: faster, but 3 specs fail on it
+    # (UI-S2 imports /src modules, variable-scopes unresolved-variable class, scripts pre-request) and the page.goto timeouts stayed.
+    - name: Warm up Vite (pre-bundle dependencies into the cache the e2e client server uses)
       shell: bash
-      env:
-        REQSPACE_PROXY_TARGET: http://localhost:3005
-      run: |
-        pnpm --dir client run build
-        nohup pnpm --dir client exec vite preview --port 5173 --strictPort > "$RUNNER_TEMP/vite-preview.log" 2>&1 &
-        for i in $(seq 1 30); do curl -sf http://localhost:5173/ > /dev/null && exit 0; sleep 1; done
-        cat "$RUNNER_TEMP/vite-preview.log"; exit 1
+      run: VITE_CACHE_DIR=/tmp/reqspace-vite-5173 pnpm --dir client exec vite optimize
