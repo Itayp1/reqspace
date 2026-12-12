@@ -402,6 +402,8 @@ test.describe('Favorites', () => {
     await page.getByTestId('action-menu-add-to-favorites').click();
     await page.getByTestId('favorite-mark-Charlie').click();
     await expect(page.getByTestId('favorites-section')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(page.getByTestId('favorite-mark-Charlie')).toBeVisible();
   });
 
   test('collections pinned before the upgrade are favorites; a deleted one drops out of the section', async ({ page }) => {

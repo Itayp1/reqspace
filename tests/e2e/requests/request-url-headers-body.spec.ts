@@ -1109,7 +1109,14 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
     const item = menu.getByTestId('choose-computer');
     const box = (await item.boundingBox())!;
     expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[data-testid="choose-computer"]') !== null, [box.x + box.width / 2, box.y + box.height / 2])).toBe(true);
+    // Keyboard: focus goes to the first item, arrows move, Escape returns to the button.
+    await expect(item).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(item).not.toBeFocused();
+    await page.keyboard.press('Home');
+    await expect(item).toBeFocused();
     await page.keyboard.press('Escape');
+    await expect(page.getByTestId('kv-file-0-btn')).toBeFocused();
 
     await page.getByTestId('kv-file-0').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('aaa') });
     await page.getByTestId('file-name').click({ button: 'right' });

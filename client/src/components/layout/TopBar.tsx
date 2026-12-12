@@ -1,6 +1,6 @@
 ﻿import { useEffect, useState, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal, Sparkles } from 'lucide-react';
+import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal, Sparkles, Plus } from 'lucide-react';
 import { openWhatsNew } from '../common/WhatsNew';
 import { Listbox } from '../ui/Listbox';
 import { requestNewEnvironment } from '../../utils/newEnvironment';
@@ -263,7 +263,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
             options={[{ value: '', label: 'No environment' }, ...environments.map((env) => { const n = env.variables.filter(v => v.enabled).length; return { value: env._id, label: env.name, description: `${n} variable${n === 1 ? '' : 's'}` }; })]}
             header="Send requests with"
             footer={[
-              ...(canWriteEnvs ? [{ label: 'New environment…', testId: 'env-new', onSelect: requestNewEnvironment }] : []),
+              ...(canWriteEnvs ? [{ label: <span className="inline-flex items-center gap-1.5"><Plus size={14} aria-hidden="true" />New environment…</span>, testId: 'env-new', onSelect: requestNewEnvironment }] : []),
               { label: 'Edit environments…', testId: 'env-manage', onSelect: () => window.dispatchEvent(new Event('reqspace:open-environments')) },
             ]}
           />

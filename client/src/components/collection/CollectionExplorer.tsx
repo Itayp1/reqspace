@@ -453,8 +453,8 @@ const RequestNodeImpl = ({
 /** The filled star on a favorite tree row: always shown, also on touch. */
 const FavoriteMark = ({ name, onRemove }: { name: string; onRemove: () => void }) => (
   <button type="button" data-testid={`favorite-mark-${name}`} title="Remove from favorites" aria-label={`Remove ${name} from favorites`}
-    onClick={(e) => { e.stopPropagation(); onRemove(); }}
-    className="self-center shrink-0 inline-flex mx-1 p-0.5 rounded text-warning hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary">
+    onClick={(e) => { e.stopPropagation(); onRemove(); useToastStore.getState().addToast('info', `${name} was removed from favorites.`, { label: 'Undo', run: onRemove }); }}
+    className="self-center shrink-0 inline-flex items-center justify-center mx-1 p-0.5 pointer-coarse:min-w-11 pointer-coarse:min-h-11 rounded text-warning hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary">
     <Star size={12} className="fill-current" aria-hidden="true" />
   </button>
 );

@@ -1,13 +1,16 @@
 # What's new in reqSpace
 
+## 1.13.7 (2026-12-12)
+- The "Choose file" list works with the keyboard (arrows, Escape back to the button), closes when the page scrolls, and stays on screen on a phone. The favorite star is easier to tap.
+
 ## 1.13.6 (2026-12-12)
-- The environment menu in the top bar (Using …) has **New environment…**: it opens Environments with the name field ready.
+- The environment menu in the top bar has **New environment…**: it opens Environments with the name field ready.
 
 ## 1.13.5 (2026-12-12)
-- The favorite star on a collection or folder row no longer jumps aside when you point at the row, and clicking it removes the favorite.
+- The favorite star on a collection or folder row no longer jumps aside when you point at the row, and clicking it removes the favorite (with Undo).
 
 ## 1.13.4 (2026-12-12)
-- Picking a variable from the `{{` list in a JSON body puts quotes around it when its value is text (`"{{name}}"`); numbers, true/false and names that are not set go in without quotes. Turn it off in Settings > Features.
+- Picking a variable from the `{{` list in a JSON body puts quotes around it when its value is text (`"{{name}}"`); numbers, true/false and names that are not set go in without quotes. Turn it off in Settings > Body editor.
 
 ## 1.13.3 (2026-12-12)
 - A JSON body can use a variable without quotes for a number or true/false (`"count": {{count}}`): the editor no longer marks it as broken JSON, and Beautify keeps it.

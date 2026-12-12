@@ -97,24 +97,36 @@ async function download(ref: FileRef | Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** A small menu under its button: closes on a click outside or Escape. Drawn in a portal with a fixed position,
- *  so a scrolling or clipped parent (the key/value table) cannot hide it. */
+/** A small menu under its button: closes on a click outside, Escape, or a scroll of the page around it. Drawn in a portal
+ *  with a fixed position, so a scrolling or clipped parent (the key/value table) cannot hide it. Arrow keys move between
+ *  its items; focus goes into it when it opens and back to its button when it closes. */
 function Popover({ testId, onClose, children, align = 'left' }: { testId: string; onClose: () => void; children: React.ReactNode; align?: 'left' | 'right' }) {
   const anchor = useRef<HTMLSpanElement>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
   const [pos, setPos] = useState<React.CSSProperties | null>(null);
   useLayoutEffect(() => {
     const place = () => {
       const b = anchor.current?.parentElement?.getBoundingClientRect();
       if (!b) return;
-      const up = window.innerHeight - b.bottom < 300 && b.top > window.innerHeight - b.bottom;
-      setPos({ position: 'fixed', ...(align === 'right' ? { right: window.innerWidth - b.right } : { left: b.left }), ...(up ? { bottom: window.innerHeight - b.top + 4 } : { top: b.bottom + 4 }) });
+      const vw = window.innerWidth, vh = window.innerHeight, w = Math.min(320, vw * 0.85);
+      const x = (v: number) => Math.max(8, Math.min(v, vw - w - 8));
+      const up = vh - b.bottom < 300 && b.top > vh - b.bottom;
+      setPos({ position: 'fixed', ...(align === 'right' ? { right: x(vw - b.right) } : { left: x(b.left) }), ...(up ? { bottom: vh - b.top + 4 } : { top: b.bottom + 4 }) });
     };
     place();
+    const scroll = (e: Event) => { if (!ref.current?.contains(e.target as Node)) close.current(); };
     window.addEventListener('resize', place);
-    window.addEventListener('scroll', place, true);
-    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+    window.addEventListener('scroll', scroll, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', scroll, true); };
   }, [align]);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role=menuitem]:not(:disabled)') ?? [])];
+    items()[0]?.focus({ preventScroll: true });
+    return () => { if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body || ref.current?.contains(document.activeElement))) opener.focus({ preventScroll: true }); };
+  }, []);
   useEffect(() => {
     const down = (e: MouseEvent) => { const t = e.target as Node; if (!anchor.current?.parentElement?.contains(t) && !ref.current?.contains(t)) onClose(); };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
@@ -122,11 +134,20 @@ function Popover({ testId, onClose, children, align = 'left' }: { testId: string
     document.addEventListener('keydown', key, true);
     return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key, true); };
   }, [onClose]);
+  const arrows = (e: React.KeyboardEvent) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const list = [...(ref.current?.querySelectorAll<HTMLElement>('[role=menuitem]:not(:disabled)') ?? [])];
+    if (!list.length) return;
+    e.preventDefault();
+    const at = list.indexOf(document.activeElement as HTMLElement);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
+    list[next].focus();
+  };
   return (
     <>
       <span ref={anchor} hidden />
       {createPortal(
-        <div ref={ref} role="menu" data-testid={testId} style={pos ?? { position: 'fixed', visibility: 'hidden' }} className="z-[300] w-80 max-w-[85vw] max-h-72 overflow-y-auto rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm text-text">
+        <div ref={ref} role="menu" data-testid={testId} onKeyDown={arrows} style={pos ?? { position: 'fixed', visibility: 'hidden' }} className="z-[300] w-80 max-w-[85vw] max-h-72 overflow-y-auto rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm text-text">
           {children}
         </div>,
         document.body,

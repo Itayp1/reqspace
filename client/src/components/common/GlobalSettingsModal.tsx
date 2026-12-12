@@ -396,12 +396,12 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
           </div>
 
           <div>
-            <h3 className="font-semibold mb-3">Features</h3>
+            <h3 className="font-semibold mb-3">Body editor</h3>
             <div className="bg-surface p-4 rounded border border-border">
               <div className="flex items-center justify-between gap-6">
                 <div>
                   <label htmlFor="quoteTextVariables" className="text-sm font-medium block">Add quotes around text variables in JSON</label>
-                  <p className="text-xs text-text-muted">When you pick a variable from the {'{{'} list in a JSON body and its value is text, it goes in as "{'{{name}}'}". Numbers, true/false and unknown variables go in without quotes.</p>
+                  <p className="text-xs text-text-muted">When you pick a variable whose value is text, it goes in as "{'{{name}}'}". Numbers, true/false and names that are not set stay without quotes.</p>
                 </div>
                 <input
                   type="checkbox" role="switch" className="ui-switch"
