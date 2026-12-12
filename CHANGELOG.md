@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.14.6 (2026-12-13)
+- The agent skill (Settings > Access tokens > Download skill) now covers everything an AI agent can do through the API: SOAP/WSDL, importing cURL, Postman and WSDL, scripts and Express-style middleware, script hosts, find and replace, saved responses, history, the recycle bin, file variables, share links and running a collection with `reqspace run`.
+
 ## 1.14.5 (2026-12-13)
 - Closing Find and replace or Bulk edit no longer asks "Discard your changes?": nothing is changed until you press Replace or Apply, so it just closes.
 
