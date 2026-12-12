@@ -7,6 +7,9 @@ import { useEscape } from '../../hooks/useEscape';
 import { useAuthStore } from '../../store/authStore';
 import { SCRIPT_HOST_ASK_MS, useScriptHostStore } from '../../store/scriptHostStore';
 
+/** Registers on the Escape stack only while the dialog is open, so an idle prompt never swallows Escape for other modals. */
+function EscapeBlock({ onEscape }: { onEscape: () => void }) { useEscape(onEscape); return null; }
+
 /** The question a script's request to a host outside the workspace list raises (spec: docs/plans/script-allowed-hosts-spec.md). */
 export function ScriptHostPrompt() {
   const q = useScriptHostStore((s) => s.questions[0]);
@@ -21,13 +24,13 @@ export function ScriptHostPrompt() {
     const t = setInterval(() => setLeft((n) => Math.max(0, n - 1)), 1000);
     return () => clearInterval(t);
   }, [q]);
-  useEscape(q ? () => answer(q.host, false, false) : undefined);
   if (!q) return null;
   const guest = !!user?.isGuest;
   const canApprove = guest || (!!role && role !== 'viewer') || !!user?.isSuperAdmin;
   const canAlways = canApprove && !guest;
   return (
     <ModalOverlay z="z-[300]">
+      <EscapeBlock onEscape={() => answer(q.host, false, false)} />
       <DialogPanel role="alertdialog" aria-modal="true" aria-labelledby="shp-title" aria-describedby="shp-desc" data-testid="script-host-prompt" data-private={q.private} data-viewer={!canApprove} className="max-w-[480px]">
         <div className="p-4 space-y-3">
           <h2 id="shp-title" className="text-lg font-bold flex items-center gap-2"><ShieldAlert className="w-5 h-5 text-warning" aria-hidden="true" />{q.private ? 'A script wants to call a private address' : 'A script wants to call a new host'}</h2>
