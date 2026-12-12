@@ -6,8 +6,16 @@ import { dexieStore } from './db';
  * Calls that still go to the network in guest mode: the health probe, error reporting, and the sign-in / register
  * pages' own endpoints (so a guest can sign in or create an account). Every other /api call is answered here.
  */
-const NETWORK = /^\/(health|errors)$|^\/auth\/(config|me|login|logout|setup|state|register(\/[^/]+)?|google|github|microsoft|custom)$/;
-export const goesToNetwork = (url: string | undefined): boolean => NETWORK.test((url ?? '').split('?')[0]);
+const NETWORK = /^\/(health|errors|bootstrap\/status)$|^\/auth\/(config|me|login|logout|setup|state|register(\/[^/]+)?|google|github|microsoft|custom)$/;
+// The public pages a signed-out visitor can open: a share link (page, unlock code, snapshot), an invite link lookup.
+// "mine" and "collection/..." under /share are the owner's calls, so they stay local (501).
+const PUBLIC_GET = /^\/share\/(?!mine$|collection\/)[^/]+(\/snapshots\/[^/]+)?$|^\/invite-links\/[^/]+$/;
+const PUBLIC_POST = /^\/share\/(?!mine\/|collection\/)[^/]+\/unlock$/;
+export const goesToNetwork = (url: string | undefined, method = 'get'): boolean => {
+  const path = (url ?? '').split('?')[0];
+  const m = method.toLowerCase();
+  return NETWORK.test(path) || (m === 'get' && PUBLIC_GET.test(path)) || (m === 'post' && PUBLIC_POST.test(path));
+};
 
 const backend = createLocalBackend(dexieStore);
 

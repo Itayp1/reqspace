@@ -141,7 +141,9 @@ export default function SharedCollectionPage() {
   const [openCards, setOpenCards] = useState<Record<string, boolean>>({});
   const { setShowDownloadModal } = useExtensionStore();
   const navigate = useNavigate();
-  const { isAuthenticated, activeWorkspace } = useAuthStore();
+  const { isAuthenticated: signedIn, activeWorkspace, user } = useAuthStore();
+  // A guest has no account to fork into (copying to the Local workspace comes later), so the page treats them as a visitor.
+  const isAuthenticated = signedIn && !user?.isGuest;
   const [forking, setForking] = useState(false);
   const [session, setSession] = useState<Record<string, string>>(() => { try { return JSON.parse(read(shareVarsKey(shortId)) || '{}'); } catch { return {}; } });
   const [pending, setPending] = useState<{ req: any; missing: MissingVariable[] } | null>(null);

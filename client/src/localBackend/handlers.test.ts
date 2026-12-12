@@ -130,3 +130,12 @@ describe('local backend', () => {
     expect(autoName('PUT', 'https://x.com')).toBe('PUT /');
   });
 });
+
+describe('local backend: guest settings and public-route allow-list', () => {
+  it('reads back the settings a guest saved, and only the known keys', async () => {
+    const { call } = setup();
+    expect((await call('GET', '/auth/settings')).data).toEqual({});
+    await call('PUT', '/auth/settings', { followRedirects: false, pinnedCollections: { local: ['c1'] }, evil: 1 });
+    expect((await call('GET', '/auth/settings')).data).toEqual({ followRedirects: false, pinnedCollections: { local: ['c1'] } });
+  });
+});

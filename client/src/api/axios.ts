@@ -22,7 +22,7 @@ api.interceptors.request.use((config) => {
   // CONFLICT-SESSION: writes carry this browser profile's / app's session, stored with the version they create.
   if (/^(post|put|patch|delete)$/i.test(config.method ?? '')) config.headers.set('X-Client-Session', getClientSession());
   // Guest mode: the app's own data lives in this browser, so /api calls are answered locally (localBackend).
-  if (isGuestUser() && !goesToNetwork(config.url)) config.adapter = guestAdapter;
+  if (isGuestUser() && !goesToNetwork(config.url, config.method)) config.adapter = guestAdapter;
   return config;
 });
 

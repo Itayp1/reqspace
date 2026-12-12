@@ -12,7 +12,7 @@ import type { CollectionSort } from '../../store/settingsStore';
 import { useToastStore } from '../../store/toastStore';
 import { InlineNameInput } from '../common/InlineNameInput';
 import { ConfirmModal } from '../common/ConfirmModal';
-import { unlessGuest } from '../common/GuestLock';
+import { unlessGuest, lockIcon } from '../common/GuestLock';
 import { useIsGuest } from '../../utils/guestMode';
 import { MoveRequestModal } from '../request/MoveRequestModal';
 import { CollectionRunnerModal } from './CollectionRunnerModal';
@@ -58,7 +58,7 @@ interface MoveConfig {
 
 // ג”€ג”€ Action Menu ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
 
-type MenuOpt = { label: string; onClick: () => void; danger?: boolean; separator?: boolean };
+type MenuOpt = { label: string; onClick: () => void; danger?: boolean; separator?: boolean; icon?: React.ReactNode };
 
 export const ActionMenu = ({
   options: optionsProp,
@@ -147,7 +147,7 @@ export const ActionMenu = ({
                 setIsOpen(false);
               }}
             >
-              {opt.label}
+              {opt.label}{opt.icon}
             </button>
             </Fragment>
           ))}
@@ -373,7 +373,7 @@ const RequestNodeImpl = ({
     { label: 'Rename', separator: true, onClick: () => setIsRenaming(true) },
     { label: 'Duplicate', onClick: () => onDuplicate(request._id) },
     { label: 'Move to…', onClick: () => onMove(request._id, request.name) },
-    { label: 'Copy to workspace', onClick: unlessGuest('copyws', () => {
+    { label: 'Copy to workspace', icon: useIsGuest() ? lockIcon : undefined, onClick: unlessGuest('copyws', () => {
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'request', id: request._id, name: request.name } });
       window.dispatchEvent(event);
     })},
@@ -829,7 +829,7 @@ const CollectionNodeImpl = ({
     // enforces "shared → the fork owner's own personal workspace" (see
     // routes/forks.ts), so offering it from inside the personal workspace
     // itself would just be a menu item that always errors.
-    ...(!activeWorkspace?.isPersonal || isGuest ? [{ label: 'Fork (Auto-sync)', testId: 'cm-fork', onClick: unlessGuest('fork', () => {
+    ...(!activeWorkspace?.isPersonal || isGuest ? [{ label: 'Fork (Auto-sync)', testId: 'cm-fork', icon: isGuest ? lockIcon : undefined, onClick: unlessGuest('fork', () => {
       // The smart fork (auto-syncing copy — see ForkModal) vs. the plain
       // one-off duplicate above: this was previously only wired up as an
       // event listener with nothing anywhere dispatching it, making the
@@ -843,7 +843,7 @@ const CollectionNodeImpl = ({
       const event = new CustomEvent('run-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
-    { label: 'Share…', testId: 'cm-share', onClick: unlessGuest('share', () => {
+    { label: 'Share…', testId: 'cm-share', icon: isGuest ? lockIcon : undefined, onClick: unlessGuest('share', () => {
       const event = new CustomEvent('share-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     })},
@@ -852,7 +852,7 @@ const CollectionNodeImpl = ({
       const event = new CustomEvent('view-documentation', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }}]),
-    { label: 'Copy to workspace', testId: 'cm-copy-ws', separator: true, onClick: unlessGuest('copyws', () => {
+    { label: 'Copy to workspace', testId: 'cm-copy-ws', icon: isGuest ? lockIcon : undefined, separator: true, onClick: unlessGuest('copyws', () => {
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'collection', id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     })},

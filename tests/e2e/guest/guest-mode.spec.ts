@@ -85,4 +85,44 @@ test.describe('guest mode', () => {
     await expect(page.getByTestId('guest-identity')).toHaveCount(0);
     await expect(page.getByTestId('logout-btn')).toBeVisible();
   });
+
+  test('a share link opens for a guest: the public share endpoints reach the server, not the local backend', async ({ page, context }) => {
+    await guestServer(context);
+    const answered = page.waitForResponse((r) => r.url().includes('/api/share/nosuchlink'));
+    await page.goto('/share/nosuchlink');
+    // The real server answers (404), not the local backend (501 GUEST_UNAVAILABLE).
+    expect((await answered).status()).toBe(404);
+  });
+
+  test('an invite link treats a guest as signed out and sends them to the sign-in page', async ({ page, context }) => {
+    await guestServer(context);
+    await page.goto('/');
+    await expect(page.getByTestId('guest-identity')).toBeVisible();
+    await page.goto('/invite/sometoken');
+    await expect(page).toHaveURL(/\/login/);
+  });
+
+  test('a guest who signs in from the header lands in the account workspace, without the guest collections', async ({ page, context }) => {
+    const email = await registerUser(page, 'guestsignin');
+    await page.getByTestId('logout-btn').click();
+    await expect(page.getByTestId('login-email')).toBeVisible();
+
+    await guestServer(context);
+    const local: string[] = [];
+    page.on('request', (r) => { if (/\/api\/workspaces\/local\b/.test(r.url())) local.push(r.url()); });
+    await page.goto('/');
+    await createCollectionUi(page, 'Guest Only');
+    await page.getByTestId('header-signin').click();
+    await expect(page).toHaveURL(/\/login/);
+    await page.getByTestId('login-email').fill(email);
+    await page.getByTestId('login-password').fill('password123');
+    await page.getByTestId('login-submit').click();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+
+    await expect(page.getByTestId('logout-btn')).toBeVisible();
+    await expect(page.getByTestId('guest-identity')).toHaveCount(0);
+    await expect(page.getByText('Local workspace')).toHaveCount(0);
+    await expect(page.getByTestId('node-Guest Only')).toHaveCount(0);
+    expect(local).toEqual([]);
+  });
 });

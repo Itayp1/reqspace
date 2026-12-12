@@ -96,11 +96,12 @@ function DbErrorScreen({ dbType, dbError }: { dbType: string; dbError: string })
 }
 
 // ── Auth Guard ────────────────────────────────────────────────────────────────
-function AuthGuard({ children, requireSuperAdmin = false }: { children: React.ReactNode, requireSuperAdmin?: boolean }) {
+// `account`: the page needs a real account (an invite link, the admin page), so a guest is treated as signed out.
+function AuthGuard({ children, requireSuperAdmin = false, account = false }: { children: React.ReactNode, requireSuperAdmin?: boolean, account?: boolean }) {
   const { user, isAuthenticated } = useAuthStore();
   const { pathname } = useLocation();
 
-  if (!isAuthenticated) { rememberReturnTo(pathname); return <Navigate to="/login" replace />; }
+  if (!isAuthenticated || ((account || requireSuperAdmin) && user?.isGuest)) { rememberReturnTo(pathname); return <Navigate to="/login" replace />; }
   if (requireSuperAdmin && !user?.isSuperAdmin) return <Navigate to="/" replace />;
 
   return children;
@@ -251,7 +252,7 @@ function App() {
             <Route path="/auth/:provider/callback" element={<OAuthCallbackPage />} />
             <Route path="/share/:shortId" element={<Suspense fallback={pageLoading}><SharedCollectionPage /></Suspense>} />
             
-            <Route path="/invite/:token" element={<AuthGuard><InvitePage /></AuthGuard>} />
+            <Route path="/invite/:token" element={<AuthGuard account><InvitePage /></AuthGuard>} />
 
             <Route path="/" element={<AuthGuard><MainLayout /></AuthGuard>}>
               <Route index element={<AppScreen />} />

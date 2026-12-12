@@ -31,6 +31,9 @@ export const openLock = (feature: LockFeature) => useLock.setState({ feature });
 /** Runs `fn` for a signed-in user; a guest gets the "Sign in to use this" dialog instead. */
 export const unlessGuest = (feature: LockFeature, fn: () => void) => () => (isGuestUser() ? openLock(feature) : fn());
 
+/** The small lock shown on a menu item a guest cannot use. */
+export const lockIcon = <Lock size={12} aria-hidden="true" className="inline-block ml-2 text-text-muted" data-testid="lock-icon" />;
+
 const go = (path: string) => window.location.assign(path);
 
 export function LockDialogHost() {

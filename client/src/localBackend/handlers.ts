@@ -292,6 +292,11 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     await store.put('kv', { _id: 'profileVariables', variables });
     return ok({ variables });
   });
+  // Guest only (the server has no such route): what the guest saved, read back when the app opens.
+  on('GET', '/auth/settings', async () => {
+    const { _id, ...settings } = (await store.get('kv', 'settings')) ?? { _id: 'settings' };
+    return ok(settings);
+  });
   on('PUT', '/auth/settings', async (c) => {
     const cur = (await store.get('kv', 'settings')) ?? { _id: 'settings' };
     const next = { ...cur, ...pick(c.body, SETTINGS_KEYS) };

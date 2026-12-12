@@ -22,4 +22,8 @@ export function enterGuestMode() {
   s.setWorkspaces([LOCAL_WORKSPACE]);
   s.setActiveWorkspace(LOCAL_WORKSPACE);
   setMode('guest');
+  // The guest's saved settings (favorites, pins, ...) live in the local DB, like an account's live on the server.
+  void import('../api/axios').then(({ default: api }) => api.get('/auth/settings'))
+    .then(async (res) => { const { useSettingsStore } = await import('../store/settingsStore'); useSettingsStore.getState().setSettings(res.data); })
+    .catch(() => { /* nothing saved yet */ });
 }
