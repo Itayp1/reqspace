@@ -63,7 +63,8 @@ export function setupVariableCompletion(editor: any, monaco: any) {
     try { JSON.parse(stripJsonComments(maskJsonVariables(text))); } catch {
       keep = all.filter((k: any) => { const o = m.getOffsetAt({ lineNumber: k.startLineNumber, column: k.startColumn }); return !vars.some(([s, e]) => o >= s && o <= e); });
     }
-    if (keep.length !== all.length) monaco.editor.setModelMarkers(m, 'json', keep);
+    // Not inside the event: Monaco's marker emitter drops an event fired while it delivers one, so the squiggles would stay.
+    if (keep.length !== all.length) queueMicrotask(() => { if (!m.isDisposed()) monaco.editor.setModelMarkers(m, 'json', keep); });
   });
   editor.onDidDispose(() => markers.dispose());
   editor.addAction({
