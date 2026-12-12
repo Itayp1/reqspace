@@ -123,10 +123,11 @@ function Popover({ testId, onClose, children, align = 'left' }: { testId: string
   }, [align]);
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
-    const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role=menuitem]:not(:disabled)') ?? [])];
-    items()[0]?.focus({ preventScroll: true });
     return () => { if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body || ref.current?.contains(document.activeElement))) opener.focus({ preventScroll: true }); };
   }, []);
+  // Focus the first item once the menu is placed: until then it is visibility:hidden and cannot take focus.
+  const placed = pos !== null;
+  useEffect(() => { if (placed) ref.current?.querySelector<HTMLElement>('[role=menuitem]:not(:disabled)')?.focus({ preventScroll: true }); }, [placed]);
   useEffect(() => {
     const down = (e: MouseEvent) => { const t = e.target as Node; if (!anchor.current?.parentElement?.contains(t) && !ref.current?.contains(t)) onClose(); };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
