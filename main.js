@@ -7,6 +7,9 @@ const { fileURLToPath } = require('url');
 
 let mainWindow;
 
+// The hosted reqSpace server ("Sign in / Register" on the start screen). One constant; the env var is a test hook.
+const HOSTED_URL = process.env.REQSPACE_HOSTED_URL || 'https://reqspace.aidigitalservices.org';
+
 // IPC is answered only for the app's own top-level page, never for a sub-frame, another window, or another
 // site shown in this window (an identity provider gets the preload bridge too).
 const isTrustedPage = (url) => {
@@ -136,7 +139,10 @@ const configFile = path.join(configDir, 'config.json');
 function readConfig() {
   try {
     if (fs.existsSync(configFile)) {
-      return JSON.parse(fs.readFileSync(configFile, 'utf8'));
+      const cfg = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+      // The setup screen of 1.x wrote 'server' for what the rest of this file calls 'remote'.
+      if (cfg && cfg.mode === 'server') cfg.mode = 'remote';
+      return cfg;
     }
   } catch (e) { /* ignore */ }
   return null;
@@ -309,10 +315,12 @@ function createWindow() {
     launchApp(savedConfig);
   } else {
     // First run — show setup screen
-    mainWindow.loadFile(path.join(__dirname, 'setup.html'));
+    // `pick` (set by a switch from the File menu or the login page) preselects that choice.
+    const { pick, ...kept } = savedConfig || {};
+    mainWindow.loadFile(path.join(__dirname, 'setup.html'), { hash: pick });
 
     ipcMain.once('setup-choice', (_event, choice) => {
-      writeConfig(choice);
+      writeConfig({ ...kept, ...choice });
       buildMenu();
       launchApp(choice);
     });
@@ -373,54 +381,105 @@ async function changeDbFolder() {
   app.exit(0);
 }
 
-// Switching mode does not move any data: each mode has its own. Tell the user before it happens.
-function confirmModeSwitch(toOffline) {
+// The three connections of the start screen. The hosted one is the config whose address is HOSTED_URL.
+const CONNECTIONS = { hosted: 'Sign in / Register', offline: 'Continue offline', self: 'Self-hosted' };
+function currentConnection(cfg) {
+  if (!cfg || !cfg.mode) return undefined;
+  if (cfg.mode === 'local') return 'offline';
+  try { return new URL(cfg.url).origin === new URL(HOSTED_URL).origin ? 'hosted' : 'self'; } catch { return 'self'; }
+}
+
+// Switching does not move any data: each connection has its own. Tell the user before it happens.
+function confirmSwitch(to, cfg) {
+  const from = currentConnection(cfg);
+  let where = '';
+  if (from === 'offline') where = 'Your offline work stays in its file on this computer. ';
+  else if (from) { try { where = `Your work stays on ${new URL(cfg.url).host}. `; } catch { /* no address */ } }
   const choice = dialog.showMessageBoxSync(mainWindow, {
     type: 'warning',
     title: 'reqSpace',
-    buttons: ['Cancel', toOffline ? 'Switch to offline' : 'Switch to a server'],
+    buttons: ['Cancel', 'Restart'],
     defaultId: 0,
     cancelId: 0,
-    message: toOffline ? 'Switch to offline mode?' : 'Switch to a server?',
-    detail: 'Your data is not moved automatically between offline and server mode. '
+    message: `Switch to ${CONNECTIONS[to]}?`,
+    detail: `reqSpace restarts and shows the start screen. ${where}Nothing is copied.\n\n`
+      + 'Your data is not moved automatically between connections. '
       + 'To keep what you have built, first export all your workspaces (and collections) here, '
-      + 'then switch and import them in the other mode. '
+      + 'then switch and import them in the other one. '
       + 'Offline data stays on this computer and comes back when you switch back.\n\n'
       + 'Tip: export a workspace from the Admin page, or a single collection from its menu in the sidebar.',
   });
   return choice === 1;
 }
 
-// Back to the first-run question (connect to a server, or work offline). Only the mode is
-// forgotten; the database folder choice is kept so local data is never orphaned.
-function changeMode() {
-  const cfg = readConfig() || {};
-  if (cfg.mode && !confirmModeSwitch(cfg.mode !== 'local')) return;
+// Back to the start screen with `pick` preselected. Only the connection is forgotten; the database
+// folder choice is kept so local data is never orphaned.
+function restartAtStartScreen(pick) {
   const { mode: _mode, url: _url, offline: _offline, ...rest } = readConfig() || {};
   if (serverProcess) { serverProcess.kill(); serverProcess = null; }
-  writeConfig(rest);
+  writeConfig({ ...rest, pick });
   app.relaunch();
   app.exit(0);
 }
+function switchConnection(to) {
+  const cfg = readConfig() || {};
+  if (cfg.mode && !confirmSwitch(to, cfg)) return;
+  restartAtStartScreen(to);
+}
+ipcMain.on('reqspace:change-connection', () => restartAtStartScreen(currentConnection(readConfig()) || 'hosted'));
 
 // Straight to offline (no setup question); the database folder choice is kept.
 ipcMain.on('reqspace:work-offline', () => {
-  if (!confirmModeSwitch(true)) return;
+  const cfg = readConfig() || {};
+  if (currentConnection(cfg) !== 'offline' && !confirmSwitch('offline', cfg)) return;
   if (serverProcess) { serverProcess.kill(); serverProcess = null; }
-  const { url: _url, ...rest } = readConfig() || {};
+  const { url: _url, pick: _pick, ...rest } = cfg;
   writeConfig({ ...rest, mode: 'local', offline: true });
   app.relaunch();
   app.exit(0);
 });
 
+// Start screen: validate the address and ask /api/health. Runs here (not in the page) so a company CA from the OS
+// store is trusted and no CORS rule applies. Resolves { url } or { error } with the text the page shows.
+ipcMain.handle('reqspace:hosted-url', () => HOSTED_URL);
+ipcMain.handle('reqspace:check-server', async (_e, kind, address) => {
+  const hosted = kind === 'hosted';
+  let url = HOSTED_URL;
+  if (!hosted) {
+    url = String(address || '').trim();
+    if (!url) return { error: "Enter your server's address." };
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    try {
+      const { hostname } = new URL(url);
+      if (!hostname.includes('.') && hostname !== 'localhost') throw new Error('not a web address');
+    } catch { return { error: "That isn't a web address. Enter it like https://reqspace.example.com" }; }
+    url = url.replace(/\/+$/, '');
+  }
+  const down = hosted
+    ? "Can't reach reqSpace online. Check your internet connection and try again, or continue offline."
+    : `Can't reach ${new URL(url).host}. Check the address, and that the server is running and reachable from this computer.`;
+  let res;
+  try { res = await net.fetch(url + '/api/health', { signal: AbortSignal.timeout(6000) }); } catch { return { error: down }; }
+  let isReqspace = false;
+  try { isReqspace = res.ok && (await res.json()).status === 'ok'; } catch { /* not JSON */ }
+  if (!isReqspace) return { error: hosted ? down : "This address answers, but it isn't a reqSpace server. Check the address." };
+  return { url };
+});
+
 function buildMenu() {
-  const cfg = readConfig() || {};
+  const cur = currentConnection(readConfig());
+  // The current hosted / offline connection cannot be picked again; Self-hosted can (to change the address).
+  const choice = (k, label) => ({ label, type: 'radio', checked: cur === k, enabled: cur !== k || k === 'self', click: () => switchConnection(k) });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {
       label: 'File',
       submenu: [
-        { label: 'Database location…', click: changeDbFolder },
-        { label: cfg.mode === 'local' ? 'Connect to a server…' : 'Work offline instead…', click: changeMode },
+        { label: 'Connection', enabled: false },
+        choice('hosted', 'Sign in / Register…'),
+        choice('offline', 'Continue offline…'),
+        choice('self', 'Self-hosted server…'),
+        { type: 'separator' },
+        { label: 'Database location…', enabled: cur === 'offline', click: changeDbFolder },
         { type: 'separator' },
         { role: 'quit' },
       ],

@@ -163,9 +163,15 @@ export default function LoginPage() {
         )}
 
         {(window as any).electron?.workOffline && (
-          <button type="button" data-testid="login-work-offline" onClick={() => (window as any).electron.workOffline()} className="w-full mt-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">
-            Work offline instead
-          </button>
+          <>
+            <p data-testid="login-server" className="mt-4 text-center text-xs text-text-muted">
+              Connected to <span className="font-mono">{window.location.host}</span> ·{' '}
+              <button type="button" data-testid="login-change-server" onClick={() => (window as any).electron.changeConnection()} className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Change</button>
+            </p>
+            <button type="button" data-testid="login-work-offline" onClick={() => (window as any).electron.workOffline()} className="w-full mt-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">
+              Continue offline instead
+            </button>
+          </>
         )}
 
         {!config?.needsSetup && config?.emailRegistration && (
