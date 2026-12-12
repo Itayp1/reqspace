@@ -1,5 +1,6 @@
 import { LockPanel } from './GuestLock';
 import { LocalDataPanel } from './LocalDataPanel';
+import { useLocalMove } from '../../utils/localMove';
 import { useIsGuest } from '../../utils/guestMode';
 import { ASK_SAVE_KEY, askSave } from '../request/FileField';
 import { DialogPanel } from '../ui/Dialog';
@@ -223,10 +224,13 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
   // Super admins can't use access tokens (server rejects them), so they get no tab.
   const canUseTokens = !useAuthStore(state => state.user?.isSuperAdmin);
   const isGuest = useIsGuest();
+  // A signed-in user keeps this tab while anything made without an account is still in the browser.
+  const hasLocalData = useLocalMove((s) => s.hasData);
+  const showLocal = isGuest || hasLocalData;
   type SettingsTab = 'general' | 'local' | 'tokens' | 'shared';
-  const [tab, setTab] = useState<SettingsTab>(initialTab === 'local' && !isGuest ? 'general' : initialTab);
+  const [tab, setTab] = useState<SettingsTab>(initialTab === 'local' && !showLocal ? 'general' : initialTab);
   const tabs: SettingsTab[] = [...(canUseTokens ? ['general', 'tokens', 'shared'] : ['general', 'shared']) as SettingsTab[]];
-  if (isGuest) tabs.splice(1, 0, 'local');
+  if (showLocal) tabs.splice(1, 0, 'local');
   const TAB_LABEL: Record<SettingsTab, string> = { general: 'General', local: 'Local data', tokens: 'Access tokens', shared: 'My public links' };
   const proxyUrlInvalid = settings.proxyEnabled && !isValidProxyUrl(settings.proxyUrl || '');
 

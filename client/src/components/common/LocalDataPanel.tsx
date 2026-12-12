@@ -8,6 +8,8 @@ import { countLocal, describeCounts } from '../../localBackend/backup';
 import { askPersist, refreshStorageInfo, useLocalStorageInfo, usedRatio } from '../../localBackend/storage';
 import { exportEverything, importBackupFile, deleteEverything } from '../../utils/localBackup';
 import { useToastStore } from '../../store/toastStore';
+import { useIsGuest } from '../../utils/guestMode';
+import { openMove } from '../../utils/localMove';
 
 const MB = 1024 * 1024;
 const fmtSize = (n: number) => (n >= 1024 * MB ? `${(n / 1024 / MB).toFixed(1)} GB` : n >= MB ? `${(n / MB).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
@@ -16,6 +18,7 @@ const browserName = (b: string) => (b === 'safari' ? 'Safari' : 'your browser');
 /** Settings > Local data: what the browser keeps for a guest, how safe and how full it is, and the backup and delete buttons. */
 export function LocalDataPanel() {
   const info = useLocalStorageInfo();
+  const isGuest = useIsGuest();
   const [saved, setSaved] = useState<string | null | undefined>(undefined);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -80,21 +83,24 @@ export function LocalDataPanel() {
             <div><b className="text-sm">Export everything</b><span className={desc}>One file with all collections, environments, global variables, history and settings.</span></div>
             <Button size="sm" variant="secondary" data-testid="export-everything" onClick={exportEverything}><Download className="w-3.5 h-3.5" aria-hidden="true" /> Export everything</Button>
           </div>
-          <div className={row}>
+          {isGuest && <div className={row}>
             <div><b className="text-sm">Import a backup</b><span className={desc}>Adds what's in the file. Nothing here is replaced.</span></div>
             <Button size="sm" variant="secondary" data-testid="import-backup" onClick={() => file.current?.click()}><Upload className="w-3.5 h-3.5" aria-hidden="true" /> Import a backup…</Button>
             <input ref={file} type="file" accept="application/json,.json" hidden data-testid="import-backup-file" aria-label="Backup file"
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importBackupFile(f); }} />
-          </div>
+          </div>}
         </div>
       </section>
 
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold">Keep it safe</h3>
+        <h3 className="text-sm font-semibold">{isGuest ? 'Keep it safe' : 'Move it'}</h3>
         <div className="border border-border rounded-lg p-3">
           <div className={row}>
-            <div><b className="text-sm">Save to an account</b><span className={desc}>Create an account and your work moves there. Then it's on every device where you sign in.</span></div>
-            <Button size="sm" data-testid="local-move" onClick={() => window.location.assign('/register')}>Save to account</Button>
+            <div>
+              <b className="text-sm">{isGuest ? 'Save to an account' : 'Move to a workspace'}</b>
+              <span className={desc}>{isGuest ? "Create an account and your work moves there. Then it's on every device where you sign in." : "Add it to one of your workspaces. Then it's on every device where you sign in."}</span>
+            </div>
+            <Button size="sm" data-testid="local-move" onClick={() => (isGuest ? window.location.assign('/register') : openMove('later'))}>{isGuest ? 'Save to account' : 'Move…'}</Button>
           </div>
         </div>
       </section>

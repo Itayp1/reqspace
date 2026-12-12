@@ -28,6 +28,32 @@ export function describeCounts(c: LocalCounts): string | null {
   return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
+const pick = (o: any, keys: string[]) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined && o[k] !== null).map((k) => [k, o[k]]));
+const vars = (v: any) => (Array.isArray(v) ? v.filter((x) => x && typeof x.key === 'string') : []);
+
+/** The body of POST /workspaces/:id/import-local: the local rows, cut to the fields the server's schemas accept. */
+export async function buildImportPayload(store: LocalStore, migrationId: string) {
+  const all = (t: LocalTable) => store.all(t);
+  const { _id: _s, id: _i, ...settings } = (await store.get('kv', 'settings')) ?? ({} as any);
+  const history = (await all('history')).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 100);
+  return {
+    migrationId,
+    collections: (await all('collections')).map((c) => ({ id: c._id, ...pick(c, ['name', 'description', 'variables', 'auth', 'preRequestScript', 'testScript', 'order']) })),
+    folders: (await all('folders')).map((f) => ({ id: f._id, parentFolderId: f.parentFolderId ?? null, ...pick(f, ['collectionId', 'name', 'description', 'auth', 'preRequestScript', 'testScript', 'order']) })),
+    requests: (await all('requests')).map((r) => ({ id: r._id, folderId: r.folderId ?? null, ...pick(r, ['collectionId', 'name', 'method', 'url', 'params', 'headers', 'auth', 'body', 'settings', 'preRequestScript', 'testScript', 'description', 'order']) })),
+    snapshots: (await all('snapshots')).map((s) => ({
+      id: s._id, requestId: s.requestId, includeSecrets: !!s.secretsIncluded, ...pick(s, ['name', 'description', 'isSample', 'createdAt']),
+      request: pick(s.request, ['method', 'url', 'resolvedUrl', 'params', 'headers', 'auth', 'body']),
+      response: { ...pick(s.response, ['status', 'statusText', 'headers', 'responseTime', 'size', 'bodyTruncated']), body: s.response?.body ?? '', ...(s.response?.binary ? { isBase64: true } : {}) },
+    })),
+    environments: (await all('environments')).map((e) => ({ id: e._id, name: e.name, variables: vars(e.variables) })),
+    globalVariables: vars((await store.get('kv', 'globalEnvironment'))?.variables),
+    profileVariables: vars((await store.get('kv', 'profileVariables'))?.variables),
+    history: history.map((h) => ({ id: h._id, ...pick(h, ['method', 'url', 'createdAt', 'statusCode', 'duration', 'requestSnapshot']), responseSnapshot: { ...h.responseSnapshot, body: h.responseSnapshot?.body ?? '' } })),
+    settings,
+  };
+}
+
 export class BackupError extends Error {}
 
 export async function restoreBackup(store: LocalStore, backup: any, newId: () => string = () => crypto.randomUUID()): Promise<LocalCounts> {

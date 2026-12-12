@@ -20,10 +20,13 @@ import { Button, IconButton } from '../ui/Button';
 import { unlessGuest } from '../common/GuestLock';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useIsGuest } from '../../utils/guestMode';
+import { signOutDestination, openMove } from '../../utils/localMove';
+import { useLocalWork } from '../common/LocalMove';
 
 export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { activeWorkspace, workspaces, setActiveWorkspace, user } = useAuthStore();
   const isGuest = useIsGuest();
+  const localWork = useLocalWork();
   const [showWhereSaved, setShowWhereSaved] = useState(false);
   const browser = useLocalStorageInfo((s) => s.browser);
   // The notice bar's "Learn more" opens the same dialog.
@@ -114,8 +117,9 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       // Server unreachable: still drop local session state and go to login (A4.6).
       console.error(err);
     }
+    const to = await signOutDestination();
     useAuthStore.getState().setUser(null);
-    window.location.href = '/login';
+    window.location.href = to;
   };
 
   const handleCreateWorkspace = async (name: string) => {
@@ -137,7 +141,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         <Link to="/" className="shrink-0 hover:opacity-80 transition-opacity" aria-label="reqSpace home" title="reqSpace home">
           <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-8 w-8 rounded-md object-cover border border-border" />
         </Link>
-        <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} current={activeWorkspace} onSelect={setActiveWorkspace} onJoinWithLink={unlessGuest('join', () => setJoiningByLink(true))} onCreate={unlessGuest('newws', () => setCreatingWs(true))} locked={isGuest} />
+        <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} current={activeWorkspace} onSelect={setActiveWorkspace} onJoinWithLink={unlessGuest('join', () => setJoiningByLink(true))} onCreate={unlessGuest('newws', () => setCreatingWs(true))} locked={isGuest} onLocalWork={localWork ? () => openMove('later') : undefined} />
         {onCollapse && <IconButton
           data-testid="sidebar-collapse"
           size="sm"

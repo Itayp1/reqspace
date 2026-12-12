@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useId } from 'react';
-import { ChevronDown, Search, Link2, Plus, Lock } from 'lucide-react';
+import { ChevronDown, Search, Link2, Plus, Lock, Monitor } from 'lucide-react';
 import clsx from 'clsx';
 
 interface Item { _id: string; name: string }
@@ -14,10 +14,12 @@ interface Props<T extends Item> {
   onCreate?: () => void;
   /** Guest: the two actions below open a "Sign in to use this" dialog, so they carry a small lock. */
   locked?: boolean;
+  /** Work kept in this browser is waiting: an extra item opens the move dialog. */
+  onLocalWork?: () => void;
 }
 
 /** Searchable single-select (combobox + listbox) used for the workspace switcher. */
-export function WorkspacePicker<T extends Item>({ items, activeId, current, onSelect, onJoinWithLink, onCreate, locked }: Props<T>) {
+export function WorkspacePicker<T extends Item>({ items, activeId, current, onSelect, onJoinWithLink, onCreate, locked, onLocalWork }: Props<T>) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [hi, setHi] = useState(0);
@@ -140,6 +142,17 @@ export function WorkspacePicker<T extends Item>({ items, activeId, current, onSe
               className={clsx('w-full flex items-center gap-2 px-2 py-2 text-sm text-text-muted hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary', !onCreate && 'border-t border-border')}
             >
               <Link2 className="w-4 h-4" aria-hidden="true" /> Join with Invite Link…{locked && <Lock className="w-3 h-3 ml-auto" aria-hidden="true" />}
+            </button>
+          )}
+          {onLocalWork && (
+            <button
+              type="button"
+              data-testid="ws-local-waiting"
+              onClick={() => { close(true); onLocalWork(); }}
+              onBlur={(e) => { if (!rootRef.current?.contains(e.relatedTarget as Node)) setOpen(false); }}
+              className="w-full flex items-center gap-2 px-2 py-2 text-sm text-text-muted border-t border-border hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+            >
+              <Monitor className="w-4 h-4" aria-hidden="true" /> Work saved in this browser…
             </button>
           )}
         </div>

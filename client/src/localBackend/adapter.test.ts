@@ -29,7 +29,7 @@ describe('guest network allow-list', () => {
     ['get', '/workspaces'], ['put', '/auth/settings'], ['post', '/auth/access-tokens'], ['post', '/auth/certificates'], ['post', '/auth/change-password'],
     ['get', '/share/mine'], ['post', '/share/collection/c1'], ['get', '/share/collection/c1/links'], ['delete', '/share/abc123'],
     ['post', '/share/abc123/fork'], ['post', '/share/abc123/reset'], ['post', '/invite-links/tok/accept'], ['get', '/admin/config'],
-    ['post', '/workspaces/local/history'], ['get', '/history/h1'], ['post', '/requests/r1/snapshots'], ['post', '/collections/import'], ['get', '/collections/c1/export'],
+    ['post', '/workspaces/local/history'], ['post', '/workspaces/w1/import-local'], ['get', '/history/h1'], ['post', '/requests/r1/snapshots'], ['post', '/collections/import'], ['get', '/collections/c1/export'],
   ])('%s %s stays local', (m, url) => expect(goesToNetwork(url, m)).toBe(false));
 });
 

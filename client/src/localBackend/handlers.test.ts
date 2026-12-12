@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createBackup, restoreBackup, countLocal, describeCounts, deleteLocalData } from './backup';
+import { createBackup, restoreBackup, countLocal, describeCounts, deleteLocalData, buildImportPayload } from './backup';
 import { createLocalBackend, HISTORY_LIMIT, autoName, LOCAL_WORKSPACE_ID, type LocalStore, type LocalTable } from './handlers';
 
 function setup() {
@@ -338,5 +338,29 @@ describe('backup', () => {
     await deleteLocalData(store);
     expect(describeCounts(await countLocal(store))).toBeNull();
     expect((await call('GET', '/auth/settings')).data).toEqual({});
+  });
+
+  it('builds the import-local payload: guest ids kept, only the fields the server accepts, newest history first', async () => {
+    const { call, store } = setup();
+    const col = (await call('POST', `${WS}/collections`, { name: 'C' })).data;
+    const folder = (await call('POST', `/collections/${col._id}/folders`, { name: 'F' })).data;
+    const req = (await call('POST', `/collections/${col._id}/requests`, { name: 'R', method: 'POST', url: 'u', folderId: folder._id })).data;
+    await call('POST', `/requests/${req._id}/snapshots`, { name: 'S', request: { method: 'POST', url: 'u' }, response: { status: 200, statusText: 'OK', headers: {}, body: 'hi', responseTime: 5, size: 2 } });
+    await call('POST', `${WS}/environments`, { name: 'E', variables: [{ key: 'a', value: '1' }] });
+    await call('PUT', `${WS}/global-environment`, { variables: [{ key: 'g', value: '1' }, { value: 'no key' }] });
+    await call('PUT', '/auth/settings', { timeout: 5 });
+    const p = await buildImportPayload(store, 'm1');
+    expect(p.migrationId).toBe('m1');
+    expect(p.collections[0]).toMatchObject({ id: col._id, name: 'C' });
+    expect(p.folders[0]).toMatchObject({ id: folder._id, collectionId: col._id, parentFolderId: null });
+    expect(p.requests[0]).toMatchObject({ id: req._id, collectionId: col._id, folderId: folder._id, method: 'POST' });
+    expect(p.snapshots[0]).toMatchObject({ requestId: req._id, includeSecrets: false, response: { status: 200, body: 'hi' } });
+    expect(p.environments).toEqual([expect.objectContaining({ name: 'E', variables: [{ key: 'a', value: '1' }] })]);
+    expect(p.globalVariables).toEqual([{ key: 'g', value: '1' }]);
+    expect(p.settings).toEqual({ timeout: 5 });
+    // None of the bookkeeping fields a strict server schema would refuse.
+    for (const row of [...p.collections, ...p.folders, ...p.requests, ...p.snapshots, ...p.environments]) expect(row).not.toHaveProperty('_id');
+    for (const row of [...p.requests, ...p.collections]) expect(row).not.toHaveProperty('workspaceId');
+    expect(p.requests[0]).not.toHaveProperty('version');
   });
 });

@@ -1,4 +1,4 @@
-import { test, expect, type BrowserContext, type Page } from '../fixtures';
+import { test, expect, request as pwRequest, API_URL, registerApi, type BrowserContext, type Page } from '../fixtures';
 import { createCollectionUi, addViaMenu, treeNode, registerUser } from '../helpers';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -40,6 +40,53 @@ async function openLocalData(page: Page) {
   await page.getByTestId('settings-btn').click();
   await page.getByTestId('settings-tab-local').click();
   await expect(page.getByTestId('local-data-panel')).toBeVisible();
+}
+
+/** An account made through the API on its own context, so the guest page stays signed out. Returns its email. */
+async function makeAccount(prefix: string): Promise<string> {
+  const email = `${prefix}_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
+  const ctx = await pwRequest.newContext({ baseURL: API_URL });
+  try { expect((await registerApi(ctx, { name: 'Mover', email, password: 'password123' })).ok()).toBeTruthy(); } finally { await ctx.dispose(); }
+  return email;
+}
+
+/** A guest with one collection holding one saved request. */
+async function guestWithWork(page: Page, context: BrowserContext, col = 'Moving', req = 'Moving Request') {
+  await guestServer(context);
+  await page.goto('/');
+  await createCollectionUi(page, col);
+  await addViaMenu(page, col, 'new-request', req);
+}
+
+async function signInUi(page: Page, email: string) {
+  await page.getByTestId('header-signin').click();
+  await page.getByTestId('login-email').fill(email);
+  await page.getByTestId('login-password').fill('password123');
+  await page.getByTestId('login-submit').click();
+}
+
+async function accountCollections(page: Page): Promise<string[]> {
+  const list = await (await page.request.get('/api/workspaces')).json();
+  const out: string[] = [];
+  for (const w of (Array.isArray(list) ? list : list.workspaces)) {
+    const tree = await (await page.request.get(`/api/workspaces/${w._id ?? w.id}/tree`)).json();
+    out.push(...(tree.collections ?? []).map((c: any) => c.name));
+  }
+  return out;
+}
+
+async function localCollectionCount(page: Page): Promise<number> {
+  return page.evaluate(() => new Promise<number>((resolve) => {
+    const open = indexedDB.open('ReqSpaceLocalDB');
+    open.onerror = () => resolve(0);
+    open.onsuccess = () => {
+      const db = open.result;
+      if (!db.objectStoreNames.contains('collections')) { db.close(); resolve(0); return; }
+      const c = db.transaction('collections').objectStore('collections').count();
+      c.onsuccess = () => { db.close(); resolve(c.result); };
+      c.onerror = () => { db.close(); resolve(0); };
+    };
+  }));
 }
 
 test.describe('guest mode', () => {
@@ -282,5 +329,124 @@ test.describe('guest mode', () => {
     await expect(page.getByText('Local workspace')).toHaveCount(0);
     await expect(page.getByTestId('node-Guest Only')).toHaveCount(0);
     expect(local).toEqual([]);
+  });
+
+  test('[GUEST-3] after sign-up the move dialog offers the work, Move puts it in the account and empties the browser', async ({ page, context }) => {
+    const email = await makeAccount('signup');
+    await guestWithWork(page, context);
+    // The e-mail sign-up page reloads after it signs in; it leaves this marker for the next load.
+    await page.request.post('/api/auth/login', { data: { email, password: 'password123' } });
+    await page.evaluate(() => sessionStorage.setItem('reqspace-signed-in', 'signup'));
+    await page.goto('/');
+    await expect(page.getByTestId('move-choice')).toBeVisible();
+    await expect(page.getByTestId('move-counts')).toContainText('1 collection');
+    await expect(page.getByTestId('move-ws')).toHaveCount(0);
+    await page.getByTestId('move-continue').click();
+    await expect(page.getByTestId('move-done')).toBeVisible();
+    await page.getByTestId('move-done-ok').click();
+    await expect(page.getByTestId('node-Moving')).toBeVisible();
+    expect(await accountCollections(page)).toContain('Moving');
+    expect(await localCollectionCount(page)).toBe(0);
+  });
+
+  test('[GUEST-3] after sign-in Move goes to the workspace the user picks', async ({ page, context }) => {
+    const email = await makeAccount('signin');
+    await guestWithWork(page, context);
+    await signInUi(page, email);
+    await expect(page.getByTestId('move-choice')).toBeVisible();
+    await expect(page.getByTestId('move-ws')).toBeVisible();
+    await page.getByTestId('move-continue').click();
+    await expect(page.getByTestId('move-done')).toBeVisible();
+    await page.getByTestId('move-done-ok').click();
+    expect(await accountCollections(page)).toContain('Moving');
+    expect(await localCollectionCount(page)).toBe(0);
+  });
+
+  test('[GUEST-3] Keep it shows the reminder bar, and Move to a workspace works later', async ({ page, context }) => {
+    const email = await makeAccount('keep');
+    await guestWithWork(page, context);
+    await signInUi(page, email);
+    await page.getByTestId('move-opt-keep').click();
+    await page.getByTestId('move-continue').click();
+    await expect(page.getByTestId('move-choice')).toHaveCount(0);
+    await expect(page.getByTestId('notice-kept')).toBeVisible();
+    expect(await localCollectionCount(page)).toBe(1);
+    expect(await accountCollections(page)).not.toContain('Moving');
+
+    await page.getByTestId('notice-kept-openMoveDialog').click();
+    await page.getByTestId('move-continue').click();
+    await expect(page.getByTestId('move-done')).toBeVisible();
+    await page.getByTestId('move-done-ok').click();
+    await expect(page.getByTestId('notice-kept')).toHaveCount(0);
+    expect(await accountCollections(page)).toContain('Moving');
+    expect(await localCollectionCount(page)).toBe(0);
+  });
+
+  test('[GUEST-3] with no saved request there is no dialog, and the local collection is still there after sign-out', async ({ page, context }) => {
+    const email = await makeAccount('empty');
+    await guestServer(context);
+    await page.goto('/');
+    await createCollectionUi(page, 'Only A Collection');
+    await signInUi(page, email);
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await expect(page.getByTestId('move-choice')).toHaveCount(0);
+
+    await page.getByTestId('logout-btn').click();
+    await expect(page.getByTestId('guest-identity')).toBeVisible();
+    await expect(page.getByTestId('node-Only A Collection')).toBeVisible();
+  });
+
+  test('[GUEST-3] a failed move keeps the local work, and Try again succeeds without duplicates', async ({ page, context }) => {
+    const email = await makeAccount('retry');
+    await guestWithWork(page, context);
+    let failed = false;
+    await page.route('**/api/workspaces/*/import-local', async (route) => {
+      try {
+        if (!failed) { failed = true; await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }); }
+        else await route.continue();
+      } catch { /* the page moved on */ }
+    });
+    await signInUi(page, email);
+    await page.getByTestId('move-continue').click();
+    await expect(page.getByTestId('move-failed')).toBeVisible();
+    expect(await localCollectionCount(page)).toBe(1);
+
+    await page.getByTestId('move-retry').click();
+    await expect(page.getByTestId('move-done')).toBeVisible();
+    await page.getByTestId('move-done-ok').click();
+    expect((await accountCollections(page)).filter((n) => n === 'Moving')).toHaveLength(1);
+    expect(await localCollectionCount(page)).toBe(0);
+  });
+
+  test('[GUEST-3] signing out returns to the local workspace', async ({ page, context }) => {
+    const email = await makeAccount('signout');
+    await guestServer(context);
+    await page.goto('/');
+    await signInUi(page, email);
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await page.getByTestId('logout-btn').click();
+    await expect(page.getByTestId('guest-identity')).toBeVisible();
+    await expect(page.getByText('Local workspace').first()).toBeVisible();
+  });
+
+  test('[GUEST-3] a guest saves a copy of a shared collection to the Local workspace', async ({ page, context }) => {
+    const email = await makeAccount('sharer');
+    const owner = await pwRequest.newContext({ baseURL: API_URL });
+    await owner.post('/api/auth/login', { data: { email, password: 'password123' } });
+    const list = await (await owner.get('/api/workspaces')).json();
+    const ws = (Array.isArray(list) ? list : list.workspaces)[0];
+    const col = await (await owner.post(`/api/workspaces/${ws._id ?? ws.id}/collections`, { data: { name: 'Shared Copy' } })).json();
+    await owner.post(`/api/collections/${col._id ?? col.id}/requests`, { data: { name: 'Shared Req', method: 'GET', url: 'https://guest.example.test/x' } });
+    const link = await (await owner.post(`/api/share/collection/${col._id ?? col.id}`, { data: { expiresInDays: 7, accessCode: { enabled: false } } })).json();
+    await owner.dispose();
+
+    await guestServer(context);
+    await page.goto('/');
+    await expect(page.getByTestId('guest-identity')).toBeVisible();
+    await page.goto(`/share/${link.shortId}`);
+    await page.getByTestId('share-page-save-local').click();
+    await expect(page.getByTestId('node-Shared Copy')).toBeVisible();
+    await treeNode(page, 'Shared Copy').click();
+    await expect(page.getByTestId('node-Shared Req')).toBeVisible();
   });
 });

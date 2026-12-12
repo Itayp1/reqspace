@@ -142,8 +142,9 @@ export default function SharedCollectionPage() {
   const { setShowDownloadModal } = useExtensionStore();
   const navigate = useNavigate();
   const { isAuthenticated: signedIn, activeWorkspace, user } = useAuthStore();
-  // A guest has no account to fork into (copying to the Local workspace comes later), so the page treats them as a visitor.
+  // A guest has no account to fork into: the page treats them as a visitor, who can copy into the Local workspace instead.
   const isAuthenticated = signedIn && !user?.isGuest;
+  const isGuest = signedIn && !!user?.isGuest;
   const [forking, setForking] = useState(false);
   const [session, setSession] = useState<Record<string, string>>(() => { try { return JSON.parse(read(shareVarsKey(shortId)) || '{}'); } catch { return {}; } });
   const [pending, setPending] = useState<{ req: any; missing: MissingVariable[] } | null>(null);
@@ -214,6 +215,31 @@ export default function SharedCollectionPage() {
       navigate('/');
     } catch (err: any) {
       useToastStore.getState().addToast('error', err.response?.data?.message || 'Fork failed');
+    }
+    setForking(false);
+  };
+
+  // A guest copies what the page shows into the Local workspace, through the local backend (no server call).
+  const saveToLocal = async () => {
+    setForking(true);
+    try {
+      const { data: col } = await api.post('/workspaces/local/collections', { name: data.collection.name, description: data.collection.description || '' });
+      const made = new Map<number, string>();
+      const addFolders = async (parent: number | null) => {
+        for (const f of folders.filter(x => (x.parent ?? null) === parent).sort(byOrder)) {
+          const { data: row } = await api.post(`/collections/${col._id}/folders`, { name: f.name, parentFolderId: parent == null ? null : made.get(parent) });
+          made.set(f.key, row._id);
+          await addFolders(f.key);
+        }
+      };
+      await addFolders(null);
+      for (const r of [...requests].sort(byOrder)) {
+        await api.post(`/collections/${col._id}/requests`, { name: r.name, method: r.method, url: r.url, description: r.description, headers: r.headers, params: r.params, body: r.body, auth: r.auth, folderId: r.folder == null ? null : made.get(r.folder), order: r.order });
+      }
+      useToastStore.getState().addToast('success', `${data.collection.name} is in your Local workspace`, undefined, 'Copy saved');
+      navigate('/');
+    } catch {
+      useToastStore.getState().addToast('error', 'The copy could not be saved in this browser.');
     }
     setForking(false);
   };
@@ -489,6 +515,17 @@ export default function SharedCollectionPage() {
               className="mt-3 inline-flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
             >
               <GitFork size={16} aria-hidden="true" /> Fork to my workspace
+            </button>
+          )}
+          {isGuest && (
+            <button
+              data-testid="share-page-save-local"
+              onClick={saveToLocal}
+              disabled={forking}
+              title="Saves the shared version in this browser, not your edits."
+              className="mt-3 inline-flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
+            >
+              <GitFork size={16} aria-hidden="true" /> Save a copy to Local workspace
             </button>
           )}
         </div>

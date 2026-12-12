@@ -68,11 +68,15 @@ export async function deleteEverything() {
   window.location.reload();
 }
 
-/** Called once when the app opens: the message that belongs to the reload above. */
+/** Called once when the app opens: the message that belongs to the reload above (or to a sign-out that came back here). */
 export function showLocalFlash() {
   try {
-    if (sessionStorage.getItem(FLASH) !== 'deleted') return;
+    const flash = sessionStorage.getItem(FLASH);
+    if (flash !== 'deleted' && flash !== 'signed-out') return;
     sessionStorage.removeItem(FLASH);
-    toast().addToast('success', 'This browser no longer has any reqSpace work.', undefined, 'Local data deleted');
+    if (flash === 'deleted') { toast().addToast('success', 'This browser no longer has any reqSpace work.', undefined, 'Local data deleted'); return; }
+    void countLocal(dexieStore).then((c) => toast().addToast('info', c.collections + c.requests + c.environments + c.history > 0
+      ? "You're back in the local workspace, with the work you kept in this browser."
+      : "You're in an empty local workspace. Anything you make is saved in this browser.", undefined, 'Signed out'));
   } catch { /* nothing to show */ }
 }
