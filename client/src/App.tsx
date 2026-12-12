@@ -24,6 +24,8 @@ import { WsdlRefreshHost } from './components/collection/WsdlRefreshDialog';
 import { FindReplaceHost } from './components/collection/FindReplaceDialog';
 import { installUnauthorizedSessionListener } from './utils/unauthorizedSession';
 import { hasSessionFlag } from './utils/sessionFlag';
+import { enterGuestMode, guestModeAllowed, useIsGuest } from './utils/guestMode';
+import { LockDialogHost } from './components/common/GuestLock';
 
 // Their own chunks: most sessions never open either.
 const AdminPage = lazy(() => import('./pages/AdminPage'));
@@ -107,7 +109,8 @@ function AuthGuard({ children, requireSuperAdmin = false }: { children: React.Re
 // Login/register are for signed-out visitors; a signed-in user is sent to the app (A1.11).
 function GuestGuard({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
-  return isAuthenticated ? <Navigate to="/" replace /> : <>{children}</>;
+  const isGuest = useIsGuest(); // a guest can still open the sign-in and register pages
+  return isAuthenticated && !isGuest ? <Navigate to="/" replace /> : <>{children}</>;
 }
 
 // ── App ───────────────────────────────────────────────────────────────────────
@@ -152,6 +155,8 @@ function App() {
         if (!mayHaveSession) {
           try {
             const { data: cfg } = await api.get('/auth/config');
+            // Guest mode: no session and the server allows it, so the visitor goes straight into the app.
+            if (cfg?.guestMode && cfg?.mode === 'login' && guestModeAllowed()) { enterGuestMode(); return; }
             mayHaveSession = cfg?.mode !== 'login';
           } catch {
             mayHaveSession = true;
@@ -234,6 +239,7 @@ function App() {
       <ForcePasswordChangeModal />
       <ExtensionDownloadModal />
       <SocketSync />
+      <LockDialogHost />
       <WsdlRefreshHost />
       <ContextMenuProvider>
         <BrowserRouter>

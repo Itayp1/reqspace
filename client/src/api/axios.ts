@@ -2,6 +2,8 @@ import axios from 'axios';
 import { useToastStore } from '../store/toastStore';
 import { pathOnly, reportClientError } from '../utils/errorReporter';
 import { getClientSession } from '../utils/clientSession';
+import { isGuestUser } from '../utils/guestMode';
+import { guestAdapter, goesToNetwork } from '../localBackend/adapter';
 
 const api = axios.create({
   baseURL: '/api',
@@ -19,6 +21,8 @@ api.interceptors.request.use((config) => {
   if (signingOut && !String(config.url).startsWith('/auth/')) config.adapter = () => new Promise(() => {});
   // CONFLICT-SESSION: writes carry this browser profile's / app's session, stored with the version they create.
   if (/^(post|put|patch|delete)$/i.test(config.method ?? '')) config.headers.set('X-Client-Session', getClientSession());
+  // Guest mode: the app's own data lives in this browser, so /api calls are answered locally (localBackend).
+  if (isGuestUser() && !goesToNetwork(config.url)) config.adapter = guestAdapter;
   return config;
 });
 
@@ -26,6 +30,8 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     const status = error.response?.status;
+    // A guest asked for something that needs an account: the UI shows its own lock, nothing is wrong.
+    if (error.response?.data?.code === 'GUEST_UNAVAILABLE') return Promise.reject(error);
     const url = pathOnly(error.config ? api.getUri(error.config) : '');
     // While a password change is forced, every data call is refused on purpose and the change-password dialog
     // already explains why; a toast (and a fault record) per call is just noise.

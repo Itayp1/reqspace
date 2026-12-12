@@ -15,6 +15,8 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
   const [creating, setCreating] = useState<null | 'collection' | 'folder'>(null);
   const [newName, setNewName] = useState('');
   const { activeRequest, setActiveRequest, markSaved } = useRequestStore();
+  // A guest's first Save, with no collection yet: no dialog, "My requests" is made and the request goes in it.
+  const myRequests = useAuthStore(s => !!s.user?.isGuest) && collections.length === 0;
 
   const [name, setName] = useState(activeRequest?.name || 'New Request');
   const [selectedLocation, setSelectedLocation] = useState<{ type: 'collection' | 'folder', id: string } | null>(null);
@@ -26,6 +28,31 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
   // A ref, not just `loading`: a fast double click fires twice before the
   // re-render that would disable the button, and would create two requests.
   const savingRef = useRef(false);
+
+  useEffect(() => {
+    if (!myRequests || !activeRequest || !activeWorkspace) return;
+    void (async () => {
+      try {
+        const { default: api } = await import('../../api/axios');
+        await waitForUploads();
+        const { data } = await api.post(`/workspaces/${activeWorkspace._id}/my-requests`, toRequestPayload(activeRequest));
+        useCollectionStore.setState((st) => ({
+          collections: [...st.collections, data.collection],
+          foldersByCollection: { ...st.foldersByCollection, [data.collection._id]: [] },
+          requestsByFolder: { ...st.requestsByFolder, [data.collection._id]: [] },
+        }));
+        applySaved(data.request, data.collection._id);
+        useToastStore.getState().addToast('success', 'We made this collection for your requests.', {
+          label: 'Rename it', testId: 'toast-rename-col',
+          run: () => window.dispatchEvent(new CustomEvent('rename-collection', { detail: { id: data.collection._id } })),
+        }, 'Saved in "My requests"');
+      } catch (err) {
+        console.error('Failed to save request', err);
+        useToastStore.getState().addToast('error', 'Failed to save request');
+        onClose();
+      }
+    })();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     // Select first collection by default if available
@@ -104,6 +131,48 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
     ));
   };
 
+  // Shows the saved request in its tab and in the tree, then closes the dialog.
+  const applySaved = (savedRequest: any, collectionId: string) => {
+    if (!activeRequest) return;
+    // Update active request with the saved version. Keeping the original
+    // tabId is what makes this an in-place update — setActiveRequest falls
+    // back to matching by _id when tabId is missing, and this request had
+    // no _id yet (it was unsaved), so omitting it opened a second,
+    // duplicate tab and left the original tab behind still marked dirty.
+    setActiveRequest({
+      tabId: activeRequest.tabId,
+      tabType: activeRequest.tabType,
+      connection: activeRequest.connection,
+      settings: savedRequest.settings ?? activeRequest.settings,
+      _id: savedRequest._id,
+      collectionId: savedRequest.collectionId,
+      folderId: savedRequest.folderId || null,
+      name: savedRequest.name,
+      method: savedRequest.method || 'GET',
+      url: activeRequest.url || '',
+      params: activeRequest.params || [],
+      headers: activeRequest.headers || [],
+      auth: activeRequest.auth || { type: 'none' },
+      body: activeRequest.body || { mode: 'none' },
+      preRequestScript: activeRequest.preRequestScript,
+      testScript: activeRequest.testScript,
+      updatedAt: savedRequest.updatedAt,
+      version: savedRequest.version,
+      updatedBy: savedRequest.updatedBy ?? null,
+      updatedBySession: savedRequest.updatedBySession ?? null,
+    });
+    
+    applyRequestUpserted(savedRequest);
+    openCollection(collectionId);
+
+    // The server's own 'request:created' broadcast (sent to every socket in
+    // the workspace, including this one) lands in requestsByFolder via
+    // applyRequestUpserted — no need to duplicate that here.
+    markSaved();
+    onSaved?.();
+    onClose();
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !selectedLocation || !activeRequest || savingRef.current) return;
@@ -134,43 +203,7 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
       const res = await api.post(`/collections/${collectionId}/requests`, payload);
       const savedRequest = res.data;
       
-      // Update active request with the saved version. Keeping the original
-      // tabId is what makes this an in-place update — setActiveRequest falls
-      // back to matching by _id when tabId is missing, and this request had
-      // no _id yet (it was unsaved), so omitting it opened a second,
-      // duplicate tab and left the original tab behind still marked dirty.
-      setActiveRequest({
-        tabId: activeRequest.tabId,
-        tabType: activeRequest.tabType,
-        connection: activeRequest.connection,
-        settings: savedRequest.settings ?? activeRequest.settings,
-        _id: savedRequest._id,
-        collectionId: savedRequest.collectionId,
-        folderId: savedRequest.folderId || null,
-        name: savedRequest.name,
-        method: savedRequest.method || 'GET',
-        url: activeRequest.url || '',
-        params: activeRequest.params || [],
-        headers: activeRequest.headers || [],
-        auth: activeRequest.auth || { type: 'none' },
-        body: activeRequest.body || { mode: 'none' },
-        preRequestScript: activeRequest.preRequestScript,
-        testScript: activeRequest.testScript,
-        updatedAt: savedRequest.updatedAt,
-        version: savedRequest.version,
-        updatedBy: savedRequest.updatedBy ?? null,
-        updatedBySession: savedRequest.updatedBySession ?? null,
-      });
-      
-      applyRequestUpserted(savedRequest);
-      openCollection(collectionId);
-
-      // The server's own 'request:created' broadcast (sent to every socket in
-      // the workspace, including this one) lands in requestsByFolder via
-      // applyRequestUpserted — no need to duplicate that here.
-      markSaved();
-      onSaved?.();
-      onClose();
+      applySaved(savedRequest, collectionId);
     } catch (err) {
       console.error('Failed to save request', err);
       useToastStore.getState().addToast('error', (err as any)?.response?.data?.message || 'Failed to save request');
@@ -179,6 +212,8 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
       setLoading(false);
     }
   };
+
+  if (myRequests) return null;
 
   return (
     <ModalOverlay>

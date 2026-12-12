@@ -15,9 +15,14 @@ import { JoinWithLinkModal } from '../workspace/JoinWithLinkModal';
 import { useToastStore } from '../../store/toastStore';
 import { Tabs } from '../ui/Tabs';
 import { Button, IconButton } from '../ui/Button';
+import { unlessGuest } from '../common/GuestLock';
+import { ModalOverlay } from '../common/ModalOverlay';
+import { useIsGuest } from '../../utils/guestMode';
 
 export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { activeWorkspace, workspaces, setActiveWorkspace, user } = useAuthStore();
+  const isGuest = useIsGuest();
+  const [showWhereSaved, setShowWhereSaved] = useState(false);
   const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
   const [wsModalTab, setWsModalTab] = useState<'general' | 'members'>('general');
   const openWsModal = (tab: 'general' | 'members') => { setWsModalTab(tab); setShowWorkspaceModal(true); };
@@ -37,7 +42,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const [activeTab, setActiveTab] = useState<'collections' | 'history' | 'environments'>('collections');
 
   const [droppedFiles, setDroppedFiles] = useState<File[] | undefined>();
-  const canImport = !activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || !!user?.isSuperAdmin;
+  const canImport = !isGuest && (!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || !!user?.isSuperAdmin);
   const canImportRef = useRef(canImport);
   canImportRef.current = canImport;
 
@@ -123,7 +128,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         <Link to="/" className="shrink-0 hover:opacity-80 transition-opacity" aria-label="reqSpace home" title="reqSpace home">
           <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-8 w-8 rounded-md object-cover border border-border" />
         </Link>
-        <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} current={activeWorkspace} onSelect={setActiveWorkspace} onJoinWithLink={() => setJoiningByLink(true)} onCreate={() => setCreatingWs(true)} />
+        <WorkspacePicker items={workspaces} activeId={activeWorkspace?._id || ''} current={activeWorkspace} onSelect={setActiveWorkspace} onJoinWithLink={unlessGuest('join', () => setJoiningByLink(true))} onCreate={unlessGuest('newws', () => setCreatingWs(true))} />
         {onCollapse && <IconButton
           data-testid="sidebar-collapse"
           size="sm"
@@ -137,11 +142,11 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       </div>
 
       <div className="p-2 pt-0 border-b border-border flex items-center gap-1">
-        <Button variant="secondary" data-testid="workspace-share-btn" onClick={() => openWsModal('members')} title="Invite people to this workspace" className="shrink-0">
+        <Button variant="secondary" data-testid={isGuest ? 'invite-btn' : 'workspace-share-btn'} onClick={unlessGuest('invite', () => openWsModal('members'))} title="Invite people to this workspace" className="shrink-0">
           <UserPlus className="w-4 h-4" aria-hidden="true" /> Invite
         </Button>
         <div className="ml-auto flex items-center gap-1">
-        {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <IconButton
+        {!isGuest && (!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <IconButton
           data-testid="import-btn"
           className="text-text-muted hover:text-text"
           title="Import"
@@ -155,7 +160,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           className="text-text-muted hover:text-text"
           title="Recycle bin"
           aria-label="Recycle bin"
-          onClick={() => setShowRecycleBin(true)}
+          onClick={unlessGuest('recycle', () => setShowRecycleBin(true))}
         >
           <Trash2 className="w-4 h-4" aria-hidden="true" />
         </IconButton>}
@@ -194,7 +199,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         items={[
           { id: 'collections', domId: 'tab-collections', controls: 'panel-collections', testId: 'tab-collections', label: 'Collections' },
           { id: 'environments', domId: 'tab-environments', controls: 'panel-environments', testId: 'tab-environments', label: <span title="Edit Globals and environments">Environments</span> },
-          { id: 'history', domId: 'tab-history', controls: 'panel-history', testId: 'tab-history', label: 'History' },
+          ...(isGuest ? [] : [{ id: 'history', domId: 'tab-history', controls: 'panel-history', testId: 'tab-history', label: 'History' }]),
         ]} />
 
       <div className="flex-1 overflow-y-auto min-h-0 flex flex-col">
@@ -209,6 +214,17 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         </div>
       </div>
 
+      {isGuest ? (
+        <div data-testid="guest-identity" className="p-4 border-t border-border">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-sm min-w-0">
+              <div className="font-semibold">Guest</div>
+              <button data-testid="guest-where-saved" onClick={() => setShowWhereSaved(true)} className="text-xs text-text-muted underline hover:text-text">Saved in this browser</button>
+            </div>
+            <Button size="sm" variant="secondary" data-testid="side-signin" onClick={() => window.location.assign('/login')}>Sign in</Button>
+          </div>
+        </div>
+      ) : (
       <div className="p-4 border-t border-border">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-2">
@@ -239,6 +255,26 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           </div>
         </div>
       </div>
+      )}
+
+      {showWhereSaved && (
+        <ModalOverlay onKeyDown={(e) => { if (e.key === 'Escape') setShowWhereSaved(false); }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="where-saved-title" data-testid="learn-more" className="bg-surface border border-border rounded-lg shadow-xl w-full max-w-sm p-5">
+            <h2 id="where-saved-title" className="text-lg font-semibold text-text">Where your work is saved</h2>
+            <ul className="mt-3 text-sm text-text-muted list-disc pl-5 space-y-1.5">
+              <li>Your work is saved in this browser, on this device only.</li>
+              <li>It is not sent to a server, and other devices will not see it.</li>
+              <li>Clearing this site's data in your browser deletes it.</li>
+              <li>Anyone who uses this browser profile can open it, including passwords and tokens in your requests.</li>
+              <li>To keep it safe, save it to an account.</li>
+            </ul>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button variant="ghost" autoFocus data-testid="learn-close" onClick={() => setShowWhereSaved(false)}>Close</Button>
+              <Button data-testid="learn-save" onClick={() => window.location.assign('/register')}>Save to account</Button>
+            </div>
+          </div>
+        </ModalOverlay>
+      )}
 
       {joiningByLink && <JoinWithLinkModal onClose={() => setJoiningByLink(false)} />}
       {showWorkspaceModal && <WorkspaceSettingsModal initialTab={wsModalTab} onClose={() => setShowWorkspaceModal(false)} />}

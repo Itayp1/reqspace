@@ -307,7 +307,8 @@ export function UrlBar() {
       if (historyRecorded) return;
       historyRecorded = true;
       const workspaceId = useAuthStore.getState().activeWorkspace?._id;
-      if (useSettingsStore.getState().settings.saveHistory === false || !workspaceId || !sentSnapshot) return;
+      // Guests keep no history yet (it needs the local history of a later phase).
+      if (useAuthStore.getState().user?.isGuest || useSettingsStore.getState().settings.saveHistory === false || !workspaceId || !sentSnapshot) return;
       api.post(`/workspaces/${workspaceId}/history`, { requestSnapshot: withoutFileContent(sentSnapshot), testResults: [], ...payload })
         .then(() => notifyHistoryUpdated())
         .catch(err => console.error('Failed to save history', err));

@@ -20,6 +20,8 @@ import { BodyEditor } from './BodyEditor';
 import { ScriptEditor } from './ScriptEditor';
 import { AuthEditor } from './AuthEditor';
 import { CommentsEditor } from './CommentsEditor';
+import { LockPanel } from '../common/GuestLock';
+import { useIsGuest } from '../../utils/guestMode';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
 
@@ -162,6 +164,7 @@ export function RequestEditor() {
   const { activeRequest, updateActiveRequest } = useRequestStore();
   const [activeTab, setActiveTab] = useState<TabType>('Params');
   const globalSettings = useSettingsStore((s) => s.settings);
+  const isGuest = useIsGuest();
   const canEdit = useAuthStore((s) => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
   // The tree's "Validate against WSDL" and the phone menu open the Body tab first.
   useEffect(() => {
@@ -356,7 +359,7 @@ export function RequestEditor() {
 
         {activeTab === 'Comments' && (
           <div className="flex-1 overflow-y-auto">
-            <CommentsEditor />
+            {isGuest ? <div className="p-4"><LockPanel feature="comments" /></div> : <CommentsEditor />}
           </div>
         )}
       </fieldset>

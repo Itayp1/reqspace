@@ -1,3 +1,5 @@
+import { LockPanel } from './GuestLock';
+import { useIsGuest } from '../../utils/guestMode';
 import { ASK_SAVE_KEY, askSave } from '../request/FileField';
 import { DialogPanel } from '../ui/Dialog';
 import { Tabs } from '../ui/Tabs';
@@ -219,6 +221,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
   const { settings, updateSettings } = useSettingsStore();
   // Super admins can't use access tokens (server rejects them), so they get no tab.
   const canUseTokens = !useAuthStore(state => state.user?.isSuperAdmin);
+  const isGuest = useIsGuest();
   type SettingsTab = 'general' | 'tokens' | 'shared';
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const tabs: SettingsTab[] = canUseTokens ? ['general', 'tokens', 'shared'] : ['general', 'shared'];
@@ -238,13 +241,13 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
 
         {tab === 'shared' && (
           <div role="tabpanel" id="settings-panel-shared" aria-labelledby="settings-tab-shared" className="flex-1 overflow-y-auto p-6">
-            <MySharedLinksTab />
+            {isGuest ? <LockPanel feature="links" /> : <MySharedLinksTab />}
           </div>
         )}
 
         {canUseTokens && tab === 'tokens' && (
           <div role="tabpanel" id="settings-panel-tokens" aria-labelledby="settings-tab-tokens" className="flex-1 overflow-y-auto p-6">
-            <AccessTokensTab onReveal={setTokenShown} />
+            {isGuest ? <LockPanel feature="tokens" /> : <AccessTokensTab onReveal={setTokenShown} />}
           </div>
         )}
 
@@ -376,7 +379,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <div className="pt-4 mt-4 border-t border-border">
                 <h3 className="font-semibold mb-3">Client Certificates (mTLS)</h3>
                 {/* Only the desktop app can present a certificate; a browser (with or without the extension) can't */}
-                {(window as any).electron ? (
+                {isGuest ? <LockPanel feature="certs" /> : (window as any).electron ? (
                   <>
                     <p className="text-xs text-text-muted mb-4">Sent over HTTPS to the hostname they are added for.</p>
                     <ClientCertificatesManager />

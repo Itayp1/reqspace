@@ -21,7 +21,8 @@ function isNewer(r: { version?: number; updatedAt?: any }, tab: { version?: numb
 export function SocketSync() {
   // Effects key on the id: a rename or role change builds a new workspace object and must not reconnect.
   const workspaceId = useAuthStore(state => state.activeWorkspace?._id);
-  const isAuthenticated = useAuthStore(state => state.isAuthenticated);
+  // A guest has no server to sync with.
+  const isAuthenticated = useAuthStore(state => state.isAuthenticated && !state.user?.isGuest);
   const socketRef = useRef<Socket | null>(null);
 
   useEffect(() => {

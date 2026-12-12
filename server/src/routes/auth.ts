@@ -256,6 +256,8 @@ router.get('/config', async (_req: Request, res: Response) => {
     emailRegistration: smtpReady(config?.auth?.smtp) && !!publicUrl(),
     needsSetup: await needsSetup(),
     adminLoginDisabled: adminLoginDisabled(config),
+    // Guest mode: visitors work in this browser without an account. Off unless GUEST_MODE=true.
+    guestMode: process.env.GUEST_MODE === 'true',
   };
   // Public: only what the browser needs to start the redirect — never the secret.
   for (const id of OAUTH_PROVIDERS) {

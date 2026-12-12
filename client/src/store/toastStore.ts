@@ -6,7 +6,7 @@ export interface Toast {
   id: string;
   type: ToastType;
   message: string;
-  action?: { label: string; run: () => void };
+  action?: { label: string; run: () => void; testId?: string };
   title?: string;
 }
 

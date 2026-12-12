@@ -12,6 +12,8 @@ import type { CollectionSort } from '../../store/settingsStore';
 import { useToastStore } from '../../store/toastStore';
 import { InlineNameInput } from '../common/InlineNameInput';
 import { ConfirmModal } from '../common/ConfirmModal';
+import { unlessGuest } from '../common/GuestLock';
+import { useIsGuest } from '../../utils/guestMode';
 import { MoveRequestModal } from '../request/MoveRequestModal';
 import { CollectionRunnerModal } from './CollectionRunnerModal';
 import { GroupEditModal } from './GroupEditModal';
@@ -371,10 +373,10 @@ const RequestNodeImpl = ({
     { label: 'Rename', separator: true, onClick: () => setIsRenaming(true) },
     { label: 'Duplicate', onClick: () => onDuplicate(request._id) },
     { label: 'Move to…', onClick: () => onMove(request._id, request.name) },
-    { label: 'Copy to workspace', onClick: () => {
+    { label: 'Copy to workspace', onClick: unlessGuest('copyws', () => {
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'request', id: request._id, name: request.name } });
       window.dispatchEvent(event);
-    }},
+    })},
     ...((request as any).settings?.schema ? [
       { label: 'Validate against WSDL', testId: 'context-menu-validate', separator: true, onClick: () => { void validateFromTree(); } },
       ...(gone ? [] : [{ label: 'Show a sample response', testId: 'context-menu-sample-response', onClick: () => { void sampleFromTree(); } }]),
@@ -570,10 +572,10 @@ const FolderNodeImpl = ({
     }},
     ...(canBulkEdit ? findReplaceItems(collectionId, folder._id) : []),
     { label: 'Duplicate', onClick: () => onDuplicate('folder', folder._id) },
-    { label: 'View Documentation', separator: true, onClick: () => {
+    ...(useIsGuest() ? [] : [{ label: 'View Documentation', separator: true, onClick: () => {
       const name = useCollectionStore.getState().collections.find(c => c._id === collectionId)?.name || '';
       window.dispatchEvent(new CustomEvent('view-documentation', { detail: { id: collectionId, name, folderId: folder._id, folderName: folder.name } }));
-    }},
+    }}]),
     { label: 'Delete', onClick: () => onDelete('folder', folder._id, folder.name), danger: true, separator: true },
   ]);
 
@@ -717,6 +719,7 @@ const CollectionNodeImpl = ({
   const { isFork, forkSyncError } = collection;
   const { showContextMenu } = useContextMenu();
   const { activeWorkspace } = useAuthStore();
+  const isGuest = useIsGuest();
   const canEdit = useCanEdit();
   const visibleIds = useContext(FilterContext);
   // Subscribe to this collection's own children only, so a change elsewhere in the tree does not re-render
@@ -736,6 +739,13 @@ const CollectionNodeImpl = ({
     window.addEventListener('create-request-in-collection', h);
     return () => window.removeEventListener('create-request-in-collection', h);
   }, [collection._id, isOpen, onToggle]);
+
+  // The "Rename it" action of the "My requests" toast opens this collection's inline rename.
+  useEffect(() => {
+    const h = (e: Event) => { if ((e as CustomEvent).detail?.id === collection._id) setIsRenaming(true); };
+    window.addEventListener('rename-collection', h);
+    return () => window.removeEventListener('rename-collection', h);
+  }, [collection._id]);
 
   const shown = <T extends { _id: string }>(items: T[]) => (visibleIds ? items.filter(i => visibleIds.has(i._id)) : items);
   const childFolders = shown(Array.isArray(foldersOfCollection) ? foldersOfCollection as Folder[] : []);
@@ -819,36 +829,37 @@ const CollectionNodeImpl = ({
     // enforces "shared → the fork owner's own personal workspace" (see
     // routes/forks.ts), so offering it from inside the personal workspace
     // itself would just be a menu item that always errors.
-    ...(!activeWorkspace?.isPersonal ? [{ label: 'Fork (Auto-sync)', onClick: () => {
+    ...(!activeWorkspace?.isPersonal || isGuest ? [{ label: 'Fork (Auto-sync)', testId: 'cm-fork', onClick: unlessGuest('fork', () => {
       // The smart fork (auto-syncing copy — see ForkModal) vs. the plain
       // one-off duplicate above: this was previously only wired up as an
       // event listener with nothing anywhere dispatching it, making the
       // feature unreachable from the UI.
       const event = new CustomEvent('fork-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
-    }}] : []),
+    })}] : []),
     // Stops auto-sync for good: the fork keeps everything and becomes a regular collection.
     ...(isFork ? [{ label: 'Detach from source', onClick: () => setAskDetach(true) }] : []),
     { label: 'Run collection', separator: true, onClick: () => {
       const event = new CustomEvent('run-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
-    { label: 'Share…', onClick: () => {
+    { label: 'Share…', testId: 'cm-share', onClick: unlessGuest('share', () => {
       const event = new CustomEvent('share-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
-    }},
-    { label: 'View Documentation', onClick: () => {
+    })},
+    // Documentation and Export read the server's copy; guests get them with the import/export phase.
+    ...(isGuest ? [] : [{ label: 'View Documentation', onClick: () => {
       const event = new CustomEvent('view-documentation', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
-    }},
-    { label: 'Copy to workspace', separator: true, onClick: () => {
+    }}]),
+    { label: 'Copy to workspace', testId: 'cm-copy-ws', separator: true, onClick: unlessGuest('copyws', () => {
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'collection', id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
-    }},
-    { label: 'Export', onClick: () => {
+    })},
+    ...(isGuest ? [] : [{ label: 'Export', onClick: () => {
       const event = new CustomEvent('export-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
-    }},
+    }}]),
     { label: 'Delete', onClick: () => onDelete(collection._id, collection.name), danger: true, separator: true },
   ]);
 
@@ -1296,7 +1307,9 @@ export const CollectionExplorer: React.FC = () => {
     setConfirmConfig({
       isOpen: true,
       title: 'Delete Collection',
-      message: <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
+      message: useAuthStore.getState().user?.isGuest
+        ? <>Delete "<bdi className="font-semibold text-text">{name}</bdi>" with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
+        : <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
       onConfirm: () => {
         setConfirmConfig(c => ({ ...c, isOpen: false }));
         deleteCollection(id);

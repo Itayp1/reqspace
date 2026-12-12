@@ -38,7 +38,7 @@ export const ToastContainer: React.FC = () => {
             {isolateQuoted(String(toast.message))}
           </span>
           {toast.action && (
-            <button onClick={() => { toast.action!.run(); removeToast(toast.id); }}
+            <button data-testid={toast.action.testId} onClick={() => { toast.action!.run(); removeToast(toast.id); }}
               className="px-2 py-1 text-sm font-medium text-primary-strong dark:text-primary hover:bg-hover rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">{toast.action.label}</button>
           )}
           <button

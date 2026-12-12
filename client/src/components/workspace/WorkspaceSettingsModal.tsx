@@ -1,3 +1,4 @@
+import { LockPanel } from '../common/GuestLock';
 import { DialogPanel } from '../ui/Dialog';
 import { Button } from '../ui/Button';
 import { Listbox, ROLE_OPTIONS } from '../ui/Listbox';
@@ -201,6 +202,28 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose, confirmConfig.isOpen, showDuplicate]);
+
+  if (user?.isGuest) {
+    // A guest has the one local workspace: nothing to rename, share or invite.
+    return (
+      <ModalOverlay>
+        <DialogPanel role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="max-w-[600px] max-h-[min(640px,100%)]">
+          <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
+            <h2 id="ws-settings-title" className="text-lg font-bold">Workspace settings</h2>
+            <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          </div>
+          <div className="p-4 space-y-4">
+            <div>
+              <label htmlFor="ws-name" className="block text-sm font-medium mb-1">Workspace name</label>
+              <input id="ws-name" data-testid="workspace-name-input" type="text" readOnly value={activeWorkspace?.name ?? ''} className="w-full p-2 text-sm border border-border rounded bg-surface opacity-60" />
+            </div>
+            <p className="text-sm text-text-muted">Your work in this browser lives in one workspace.</p>
+            <LockPanel feature="members" />
+          </div>
+        </DialogPanel>
+      </ModalOverlay>
+    );
+  }
 
   return (
     <ModalOverlay>

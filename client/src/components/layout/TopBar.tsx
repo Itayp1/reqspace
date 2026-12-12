@@ -9,6 +9,7 @@ import { useEnvironmentStore, type Environment, type EnvironmentVariable } from 
 import { useExtensionStore } from '../../store/extensionStore';
 import { useToastStore } from '../../store/toastStore';
 import { useAuthStore } from '../../store/authStore';
+import { useIsGuest } from '../../utils/guestMode';
 import { useSettingsStore } from '../../store/settingsStore';
 import api from '../../api/axios';
 import { useRequestStore } from '../../store/requestStore';
@@ -60,6 +61,7 @@ function ariaKeys(binding: string): string | undefined {
 export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => void; menuOpen?: boolean } = {}) {
   const onAdmin = useLocation().pathname.startsWith('/admin'); // workspace tools mean nothing on the admin page
   const { activeWorkspace } = useAuthStore();
+  const isGuest = useIsGuest();
   // Viewers can't create environments in a shared workspace (the server answers 403).
   const canWriteEnvs = useAuthStore(s => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
   const { environments, activeEnvironmentId, setActiveEnvironmentId, setEnvironments, setGlobalEnvironment, fetchUserProfileVariables, restoreActiveEnvironment } = useEnvironmentStore();
@@ -207,6 +209,14 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         >
           {menuOpen ? <X className="w-5 h-5" aria-hidden="true" /> : <Menu className="w-5 h-5" aria-hidden="true" />}
         </button>
+
+        {isGuest && (
+          <div className="flex items-center gap-2 shrink-0">
+            <button data-testid="header-signin" onClick={() => window.location.assign('/login')} className="max-sm:hidden px-3 h-8 rounded-md text-sm font-medium border border-border hover:bg-hover">Sign in</button>
+            <button data-testid="header-save-account" onClick={() => window.location.assign('/register')} title="Create an account and move your work there" className="px-3 h-8 rounded-md text-sm font-medium bg-primary-strong text-white hover:bg-primary-strong-hover whitespace-nowrap">Save to account</button>
+            <button data-testid="header-signin-phone" onClick={() => window.location.assign('/login')} className="sm:hidden px-3 h-8 rounded-md text-sm font-medium border border-border hover:bg-hover">Sign in</button>
+          </div>
+        )}
 
         {/* Theme Toggle Button */}
         <button
