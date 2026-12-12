@@ -516,7 +516,7 @@ export const ConnectionEditor: React.FC = () => {
             value={rawUrl}
             onChange={(v) => updateActiveRequest({ url: v })}
             onEnter={connect}
-            onBlur={address.now}
+            onBlur={(e) => { if (!e.relatedTarget) address.now(); }}
           />
         </div>
         {connected ? (

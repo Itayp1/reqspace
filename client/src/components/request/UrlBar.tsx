@@ -824,7 +824,8 @@ export function UrlBar() {
               onChange={(val) => handleUrlChange(val)}
               onPaste={handleUrlPaste}
               onEnter={handleSend}
-              onBlur={address.now}
+              // Not when the focus moves to a control (a tab, a button): the warning line would push it down between mouse-down and mouse-up and lose the click. The 400 ms check shows it soon after.
+              onBlur={(e) => { if (!e.relatedTarget) address.now(); }}
               aria-describedby={`url-warning-${activeRequest.tabId}`}
               strongUndefined
               badPart={badInField(activeRequest.url, address.problem)}
