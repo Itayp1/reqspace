@@ -1,3 +1,5 @@
+// Must stay the first import: it takes the network away before any library (axios) captures fetch at load.
+import './lockdown';
 import { assert, expect } from 'chai';
 import _ from 'lodash';
 import { v4 as uuidv4 } from 'uuid';
@@ -6,19 +8,9 @@ import Ajv from 'ajv';
 import * as uuidLib from 'uuid';
 import { buildRequest, buildResponse, requestMods } from './pmApi';
 import { expressRequest, expressResponse } from './expressApi';
+import { netApi } from './netApi';
 import { expandVariables, SCOPE_ORDER } from '../utils/dynamicVars';
 import { xml2Json, xpath } from '../utils/xml';
-
-// Untrusted scripts (imported collections) run here, same-origin with the app: take away every way to reach the
-// network, on the global and on its prototypes, so a script cannot call /api with the user's cookie or exfiltrate data.
-// Requests go through pm.sendRequest, which the host performs.
-for (let o: any = self; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
-  for (const k of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts', 'indexedDB', 'caches', 'BroadcastChannel', 'Worker', 'SharedWorker']) {
-    if (Object.prototype.hasOwnProperty.call(o, k)) {
-      try { Object.defineProperty(o, k, { value: undefined, writable: false, configurable: false }); } catch { /* non-configurable: nothing more to do */ }
-    }
-  }
-}
 
 const MAX_LOG_LEN = 10000;
 
@@ -60,6 +52,14 @@ const requireModule = (name: string) => {
 };
 
 const callbacks = new Map<string, (err: any, res: any) => void>();
+
+// axios and fetch for scripts: the same host request as pm.sendRequest, as a promise of the transport response.
+const net = netApi((request) => new Promise((resolve, reject) => {
+  const id = uuidv4();
+  callbacks.set(id, (err, res) => (err ? reject(new Error(String(err))) : resolve(res)));
+  postMessage({ type: 'sendRequest', id, request });
+}));
+MODULES.axios = net.axios;
 
 self.onmessage = async (e) => {
   const data = e.data;
@@ -204,6 +204,8 @@ self.onmessage = async (e) => {
       setTimeout: scriptSetTimeout,
       clearTimeout: scriptClearTimeout,
       app: { use },
+      axios: net.axios,
+      fetch: net.fetch,
       reqSpace: {
         setNextRequest: (requestNameOrId: string | null) => {
           variableWrites.push({ scope: 'reqSpace', action: 'setNextRequest', key: 'nextRequest', value: requestNameOrId });
@@ -298,6 +300,8 @@ self.onmessage = async (e) => {
           setTimeout(checkDone, 50);
         }
       };
+      // axios starts its request a few promise ticks after the call: let them run before the first check.
+      await new Promise((r) => setTimeout(r, 0));
       checkDone();
 
     } catch (err: any) {

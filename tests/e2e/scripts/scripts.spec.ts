@@ -400,6 +400,17 @@ test('[EXPRESS-MW] the middleware snippets insert use((req, res, next)) and the 
   expect(new URL(seen.at(-1)!.url).searchParams.get('debug')).toBe('true');
 });
 
+test('[SCRIPT-NET] a middleware gets a value with axios and fetch, and puts it in the sent request', async ({ page }) => {
+  const seen = await mockServer(page);
+  await scene(page, {
+    preRequestScript: "use(async (req, res, next) => { const { data } = await axios.get('https://mock.test/token'); const f = await (await fetch('https://mock.test/other', { method: 'POST', body: 'x' })).json(); req.headers['x-token'] = String(data.ok) + ',' + String(f.ok); next(); });",
+  });
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
+  expect(seen.map((r) => `${r.method} ${new URL(r.url).pathname}`)).toEqual(['GET /token', 'POST /other', 'GET /x']);
+  expect(seen.at(-1)!.headers['x-token']).toBe('true,true');
+});
+
 /**
  * Postman pm.request / pm.response parity (docs/specs/pm-request-response-api.md).
  * One script (fixtures/pm-api-all.js) runs as pre-request and as test script; every member is one pm.test().

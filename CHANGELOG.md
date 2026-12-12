@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.13.19 (2026-12-12)
+- Scripts can call `axios` (also `require('axios')`) and `fetch`, for example to get a token in a middleware and put it in a header. reqSpace sends these requests the same way as `pm.sendRequest`, never with your browser's cookies; a new snippet shows how.
+
 ## 1.13.16 (2026-12-12)
 - The script snippets list has two Express-style middleware examples: one changes a header, the JSON body and the query before sending, and one checks the response.
 

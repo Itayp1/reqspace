@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect, beforeAll } from 'vitest';
 
 const posted: any[] = [];
@@ -87,7 +88,8 @@ describe('sandbox worker', () => {
   it('gives scripts no network access (fetch, XHR, WebSocket, importScripts) even through globalThis', async () => {
     const r = await run(`console.log(typeof fetch, typeof self.fetch, typeof globalThis.fetch, typeof XMLHttpRequest, typeof WebSocket, typeof importScripts);`);
     expect(r.type).toBe('result');
-    expect(r.consoleLines[0].args).toEqual(['undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined']);
+    // The bare fetch is the scripts' own (sent by the host, see [SCRIPT-NET]); the worker's is gone.
+    expect(r.consoleLines[0].args).toEqual(['function', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined']);
   });
 
   const SOAP = `<?xml version="1.0" encoding="UTF-8"?>
@@ -198,6 +200,66 @@ describe('sandbox worker', () => {
       expect(r.testResults).toEqual([{ name: 'status', passed: true }, { name: 'body', passed: true }]);
       expect(r.consoleLines[0].args.join(' ')).toBe('application/json 9 2 Created');
       expect(r.requestMods).toBeUndefined();
+    });
+  });
+
+  describe('[SCRIPT-NET] axios and fetch go through the host, never the worker network', () => {
+    // Answers every sendRequest the worker posts with `respond(request)`, until the result arrives.
+    const serve = async (script: string, respond: (req: any) => any, extra: any = {}) => {
+      posted.length = 0;
+      const sent: any[] = [];
+      await (globalThis as any).self.onmessage({ data: { type: 'run', script, variables: { environment: {}, globals: {}, local: {} }, ...extra } });
+      for (let i = 0; i < 200; i++) {
+        const last = posted[posted.length - 1];
+        if (last && (last.type === 'result' || last.type === 'error')) return { result: last, sent };
+        const pending = posted.filter((m) => m.type === 'sendRequest' && !m.answered);
+        for (const m of pending) {
+          m.answered = true;
+          sent.push(m.request);
+          await (globalThis as any).self.onmessage({ data: { type: 'sendRequestResult', id: m.id, response: respond(m.request) } });
+        }
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error('no result');
+    };
+    const ok = (body: any, status = 200) => ({ status, statusText: status === 200 ? 'OK' : 'Err', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+    it('axios.post in an async middleware sends through the host and its answer changes the request', async () => {
+      const { result, sent } = await serve(`
+        use(async (req, res, next) => {
+          const { data, status } = await axios.post('https://auth.test/token', { user: 'a' }, { params: { v: 1 }, headers: { 'X-K': 'k' } });
+          req.headers.authorization = 'Bearer ' + data.token;
+          console.log(status, require('axios') === axios);
+          next();
+        });`, () => ok({ token: 't1' }), { request: { url: 'https://api.test/x', method: 'GET', headers: {} } });
+      expect(sent[0]).toMatchObject({ url: 'https://auth.test/token?v=1', method: 'POST', body: '{"user":"a"}' });
+      expect(sent[0].header['X-K']).toBe('k');
+      expect(result.consoleLines[0].args).toEqual(['200', 'true']);
+      expect(result.requestMods.headers.authorization).toBe('Bearer t1');
+    });
+
+    it('a plain script with fetch(): pm.test after await is reported, and a 404 rejects axios', async () => {
+      const { result } = await serve(`
+        (async () => {
+          const r = await fetch('https://api.test/u', { method: 'PUT', headers: { 'X-F': '1' }, body: 'hi' });
+          const j = await r.json();
+          pm.test('fetch', () => { pm.expect(r.ok).to.equal(true); pm.expect(j.n).to.equal(2); pm.expect(r.headers.get('content-type')).to.equal('application/json'); });
+          try { await axios.get('https://api.test/missing'); } catch (e) { pm.test('axios 404', () => pm.expect(e.response.status).to.equal(404)); }
+        })();`, (req) => (req.url.endsWith('missing') ? ok({}, 404) : ok({ n: 2 })));
+      expect(result.testResults).toEqual([{ name: 'fetch', passed: true }, { name: 'axios 404', passed: true }]);
+    });
+
+    it('a script cannot pick the worker network (adapter fetch/xhr, a new instance) or send relative URLs', async () => {
+      const { result, sent } = await serve(`
+        (async () => {
+          const a = await axios.get('https://api.test/a', { adapter: 'fetch', withCredentials: true });
+          const b = await axios.create({ adapter: 'xhr' }).get('https://api.test/b');
+          const c = await axios({ url: 'https://api.test/c', adapter: 'fetch' });
+          console.log(a.status, b.status, c.status);
+          try { await fetch('/api/workspaces'); } catch (e) { console.log(e.message); }
+        })();`, () => ok({}));
+      expect(sent.map((s) => s.url)).toEqual(['https://api.test/a', 'https://api.test/b', 'https://api.test/c']);
+      expect(result.consoleLines.map((l: any) => l.args.join(' '))).toEqual(['200 200 200', 'Scripts can only send to an absolute http(s) URL: /api/workspaces']);
     });
   });
 });
