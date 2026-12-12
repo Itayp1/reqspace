@@ -38,7 +38,6 @@ export const ENV_REGISTRY: EnvVarSpec[] = [
   { name: 'FILES_MAX_VARIABLE_KB', group: 'HTTP limits', kind: 'plain', default: '6144', description: 'Largest file held by a file variable, in KB' },
   { name: 'FILES_MAX_WORKSPACE_MB', group: 'HTTP limits', kind: 'plain', default: '200', description: 'Saved attached files per workspace, in MB' },
   { name: 'CLIENT_DIST_PATH', group: 'Paths', kind: 'plain', default: '../client/dist', description: 'Built web client served by the API' },
-  { name: 'EXTENSION_KEY_PATH', group: 'Paths', kind: 'plain', description: 'Browser-extension signing key file (path only)' },
 ];
 
 /** scheme://user:****@host:port/path — query and hash dropped (they can carry passwords). Unparseable = fully masked. */

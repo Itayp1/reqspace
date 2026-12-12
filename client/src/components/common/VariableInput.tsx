@@ -17,9 +17,13 @@ interface VariableInputProps extends Omit<React.InputHTMLAttributes<HTMLInputEle
   /** Monospace text (URL fields) so {{vars}}, ports and paths line up. */
   mono?: boolean;
   style?: React.CSSProperties;
+  /** Address fields: undefined {{variables}} in red with a wavy underline (other fields keep the amber dashes). */
+  strongUndefined?: boolean;
+  /** Address fields: the part the address check found wrong (host, port, scheme), underlined in the text. */
+  badPart?: string;
 }
 
-export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, onEnter, multilineOnFocus, mono, className, style, ...props }) => {
+export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, onEnter, multilineOnFocus, mono, className, style, strongUndefined, badPart, onBlur, ...props }) => {
   const { environments, activeEnvironmentId, globalEnvironment, userProfileVariables } = useEnvironmentStore();
   const canWrite = ['editor', 'owner'].includes(useAuthStore(s => s.activeWorkspace?.myRole) || '');
   const [popoverVar, setPopoverVar] = useState<string | null>(null);
@@ -129,8 +133,19 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         const varName = part.slice(2, -2);
         const exists = allVars.some(v => v.key === varName) || DYNAMIC_VARS.includes(varName);
         return (
-          <span key={i} data-var={varName} className={exists ? "text-primary-strong dark:text-primary" : "text-warning underline decoration-dashed decoration-1 underline-offset-2"}>
+          <span key={i} data-var={varName} {...(!exists && strongUndefined ? { 'data-testid': 'url-undefined-var' } : {})}
+            className={exists ? "text-primary-strong dark:text-primary" : strongUndefined ? "text-danger underline decoration-wavy decoration-danger underline-offset-2" : "text-warning underline decoration-dashed decoration-1 underline-offset-2"}>
             {part}
+          </span>
+        );
+      }
+      const at = badPart ? part.toLowerCase().indexOf(badPart.toLowerCase()) : -1;
+      if (at >= 0) {
+        return (
+          <span key={i} className="text-text">
+            {part.slice(0, at)}
+            <span data-testid="url-bad-part" className="underline decoration-wavy decoration-danger underline-offset-4">{part.slice(at, at + badPart!.length)}</span>
+            {part.slice(at + badPart!.length)}
           </span>
         );
       }
@@ -302,7 +317,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({ value, onChange, o
         onScroll={syncScroll}
         onSelect={syncScrollSoon}
         onFocus={() => { setFocused(true); syncScrollSoon(); }}
-        onBlur={() => { setFocused(false); syncScrollSoon(); }}
+        onBlur={(e: React.FocusEvent<any>) => { setFocused(false); syncScrollSoon(); onBlur?.(e); }}
         className={`relative z-10 bg-transparent text-transparent caret-text outline-none w-full px-4 py-2 text-sm ${mono ? 'font-mono' : 'font-sans'} placeholder-text-muted focus:placeholder-transparent ${multilineOnFocus ? 'resize-none leading-5 block' : ''} ${wrapped ? 'break-all' : ''}`}
         {...props}
         style={{ ...style }}

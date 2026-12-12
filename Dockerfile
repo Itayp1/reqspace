@@ -20,9 +20,11 @@ COPY server/src/utils ./server/src/utils
 COPY electron/httpRequest.js ./electron/httpRequest.js
 RUN cd client && pnpm run build:cli
 
-# Package the browser extension so the web app can serve it for "Load unpacked".
+# The official extension .crx from the Chrome Web Store, fetched fresh at every build, for offline installs.
 COPY extension ./extension
-RUN cd extension && zip -r ../reqspace-transport.zip .
+COPY scripts/fetch-extension-crx.js ./scripts/fetch-extension-crx.js
+# Kept in its own folder so the runtime COPY works even when the download failed (the server then fetches it on demand).
+RUN node scripts/fetch-extension-crx.js && mkdir -p crx && (mv reqspace-transport.crx crx/ 2>/dev/null || true)
 
 COPY server/package.json server/pnpm-lock.yaml server/.npmrc ./server/
 RUN cd server && pnpm install --frozen-lockfile
@@ -52,8 +54,8 @@ COPY --from=builder /app/server/assets ./server/assets
 COPY --from=builder /app/client/dist ./client/dist
 COPY --from=builder /app/client/dist-cli ./cli
 RUN chmod +x /app/cli/reqspace.mjs && ln -s /app/cli/reqspace.mjs /usr/local/bin/reqspace
-COPY --from=builder /app/reqspace-transport.zip ./reqspace-transport.zip
-# Source folder: the .crx is rebuilt per request with the downloading site's origin as its default allowed origin.
+COPY --from=builder /app/crx/ ./
+# manifest.json + changelog.json: /extension/version.json tells installed extensions about updates.
 COPY --from=builder /app/extension ./extension
 
 # Run as the non-root user that ships with the base image.

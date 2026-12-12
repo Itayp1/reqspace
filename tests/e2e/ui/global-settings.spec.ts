@@ -570,7 +570,7 @@ test.describe('Extension install prompt', () => {
 
     // "How to install" opens the download instructions.
     await prompt.getByRole('button', { name: 'How to install' }).click();
-    await expect(page.getByText(/Load unpacked|chrome:\/\/extensions/i).first()).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Add from Chrome Web Store' })).toBeVisible();
     await page.keyboard.press('Escape');
 
     await prompt.getByLabel('Dismiss').click();
@@ -603,6 +603,10 @@ test.describe('Extension install prompt', () => {
     // The 1.0.0 entry is what the user already has, so it is not listed as new.
     await expect(page.getByTestId('extension-update-changes')).not.toContainText('First release');
     await expect(page.getByTestId('extension-install-prompt')).toHaveCount(0);
+    // Store extensions update themselves; the bar points at the store, never at a .zip to unpack.
+    await expect(banner.getByTestId('ext-update-store')).toHaveAttribute('href', 'https://chromewebstore.google.com/detail/reqspace-transport/lbhpofcchokchlobkkelghoehgdpcmhh');
+    await expect(banner).toContainText('Chrome updates store extensions by itself');
+    await expect(banner).not.toContainText('replace the extension folder');
 
     await banner.getByLabel('Dismiss').click();
     await expect(banner).toBeHidden();

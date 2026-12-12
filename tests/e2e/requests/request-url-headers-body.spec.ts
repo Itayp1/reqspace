@@ -1068,3 +1068,53 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
     await expect(page.getByTestId('add-var-menu')).toBeVisible();
   });
 });
+
+test.describe('[URL-CHECK] address warning before Send', () => {
+  test('an invalid host is named and underlined, a missing scheme is a hint, ws:// is not an http address; Send still goes', async ({ page }) => {
+    await mockServer(page);
+    await scene(page, { url: 'https://mock.test/ok' });
+    const url = page.getByTestId('request-url-input');
+    const warning = page.getByTestId('url-warning');
+    const text = page.getByTestId('url-warning-text');
+    await expect(warning).toHaveCount(0);
+
+    await url.fill('https://ggdgyd.com[]/users');
+    await expect(text).toHaveText('This is not a valid address: https://ggdgyd.com[]/users.');
+    await expect(warning).toHaveAttribute('data-kind', 'invalid');
+    await expect(page.getByTestId('url-bad-part')).toHaveText('ggdgyd.com[]');
+    await expect(page.getByTestId('url-bar')).toHaveClass(/border-danger/);
+    await expect(page.getByTestId('request-url-input')).toHaveAttribute('aria-describedby', /url-warning-/);
+    // The user may know better: Send is not blocked, the transport reports the failure.
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toBeVisible({ timeout: 20000 });
+
+    await url.fill('mock.test/x');
+    await expect(text).toHaveText('No http:// or https:// at the start. It will be sent as http://mock.test/x.');
+    await expect(page.getByTestId('url-bar')).toHaveClass(/border-warning/);
+
+    await url.fill('ws://localhost:8080');
+    await expect(text).toHaveText('Only http:// and https:// addresses can be sent.');
+    await expect(page.getByTestId('url-bad-part')).toHaveText('ws:');
+
+    await url.fill('https://mock.test/fine');
+    await expect(warning).toHaveCount(0);
+    await url.fill('');
+    await expect(warning).toHaveCount(0);
+  });
+
+  test('an undefined {{variable}} is named with the environment, shown in red, and the warning goes once it resolves', async ({ page }) => {
+    await mockServer(page);
+    await scene(page, { url: '{{apiHost}}/users' }, [envVar('baseUrl', 'https://mock.test')]);
+    const warning = page.getByTestId('url-warning');
+    // Shown at once when a saved request with a bad URL opens.
+    await expect(warning).toContainText('{{apiHost}} is not defined in EnvA or Global.');
+    await expect(page.getByTestId('url-undefined-var')).toHaveText('{{apiHost}}');
+    await page.getByTestId('request-url-input').fill('{{baseUrl}}/users');
+    await expect(warning).toHaveCount(0);
+    // A variable plus a bad port: the tip shows the address as it will really be sent.
+    await page.getByTestId('request-url-input').fill('{{baseUrl}}:99999/users');
+    await expect(warning).toContainText('This is not a valid address: https://mock.test:99999/users.');
+    await page.getByTestId('url-warning-text').hover();
+    await expect(page.getByTestId('url-resolved')).toContainText('Resolved: https://mock.test:99999/users');
+  });
+});

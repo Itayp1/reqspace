@@ -34,6 +34,7 @@ release/
 patch_*.js
 
 reqspace-transport.zip
+reqspace-transport.crx
 
 # QA dummy servers: generated certs / proxy log
 qa/dummy/proxy.log

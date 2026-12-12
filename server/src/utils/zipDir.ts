@@ -1,5 +1,3 @@
-import fs from 'fs';
-import path from 'path';
 import zlib from 'zlib';
 
 const CRC_TABLE = (() => {
@@ -18,20 +16,7 @@ function crc32(buf: Buffer): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function listFiles(dir: string, prefix = ''): string[] {
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? listFiles(path.join(dir, e.name), `${prefix}${e.name}/`) : [`${prefix}${e.name}`]);
-}
-
-/** Zips a directory (deflate, no dependencies) so dev setups can serve the extension without `zip`. */
-export function zipDirectory(dir: string, transform?: (rel: string, data: Buffer) => Buffer): Buffer {
-  return zipFiles(listFiles(dir).map((rel) => {
-    const data = fs.readFileSync(path.join(dir, rel));
-    return { name: rel, data: transform ? transform(rel, data) : data };
-  }));
-}
-
-/** Zips in-memory files, e.g. a lone .crx that browsers would otherwise block as a direct download. */
+/** Zips in-memory files, e.g. the agent skill. */
 export function zipFiles(files: { name: string; data: Buffer }[]): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];

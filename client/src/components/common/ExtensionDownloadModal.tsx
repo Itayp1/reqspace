@@ -1,19 +1,38 @@
 import { useEffect, useRef, useState } from 'react';
 import { useExtensionStore } from '../../store/extensionStore';
-import { X, Download, Puzzle, Copy, Check } from 'lucide-react';
+import { X, Download, Puzzle, Copy, Check, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react';
 import { ModalOverlay } from './ModalOverlay';
 
 /**
  * Modal that appears when the user tries to send a request but the
  * Reqspace Transport extension is not installed.
  *
- * The modal provides a download of the packaged extension (zip, to be extracted)
- * and step-by-step install instructions.
+ * The main action is the Chrome Web Store; for computers without internet, the store's own .crx
+ * (shipped with this server) and the steps to drag it into chrome://extensions.
  */
+export const EXTENSION_STORE_URL = 'https://chromewebstore.google.com/detail/reqspace-transport/lbhpofcchokchlobkkelghoehgdpcmhh';
+export const EXTENSION_CRX_PATH = '/extension/reqspace-transport.crx';
+
+/** Whether this server can hand out the offline .crx (version.json says so; null while unknown). */
+export function useOfflineExtensionFile(enabled = true): boolean | null {
+  const [has, setHas] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    fetch('/extension/version.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info) => { if (!cancelled) setHas(!!info?.offlineFile); })
+      .catch(() => { if (!cancelled) setHas(false); });
+    return () => { cancelled = true; };
+  }, [enabled]);
+  return has;
+}
 export function ExtensionDownloadModal() {
   const { showDownloadModal, setShowDownloadModal } = useExtensionStore();
   const closeRef = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState(false);
+  const [offlineOpen, setOfflineOpen] = useState(false);
+  const offlineFile = useOfflineExtensionFile(showDownloadModal);
 
   useEffect(() => {
     if (!showDownloadModal) return;
@@ -73,46 +92,71 @@ export function ExtensionDownloadModal() {
           <div className="bg-background border border-border rounded-lg p-4 space-y-3">
             <p className="text-xs font-semibold text-text-muted uppercase tracking-widest">Step 1: Install</p>
             <a
-              href="/extension/reqspace-transport.zip"
-              download="reqspace-transport.zip"
+              href={EXTENSION_STORE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="ext-store-btn"
               className="flex items-center justify-center gap-2 w-full py-3 px-4 bg-primary-strong hover:bg-primary-strong-hover text-white font-semibold rounded transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
             >
-              <Download size={16} aria-hidden="true" />
-              Download Extension (.zip)
+              <ExternalLink size={16} aria-hidden="true" />
+              Add from Chrome Web Store
             </a>
-            <a
-              href="/extension/reqspace-transport-crx.zip"
-              download="reqspace-transport-crx.zip"
-              className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
-            >
-              <Download size={16} aria-hidden="true" />
-              Download Extension (.crx in a .zip)
-            </a>
-            <p className="text-xs text-text-muted">
-              Chrome blocks installing a .crx from outside the Web Store; the .crx zip is for other tools or managed installs.
-            </p>
-            {[
-              { n: '1', text: <>Download the first .zip and <span className="font-semibold">extract it</span> to a folder</> },
-              { n: '2', text: <>Open a new tab and paste{' '}
-                <button
-                  type="button"
-                  onClick={() => { navigator.clipboard?.writeText('chrome://extensions'); setCopied(true); }}
-                  title="Copy link (browsers block opening chrome:// links from web pages)"
-                  className="inline-flex items-center gap-1 text-text bg-border px-1.5 py-0.5 rounded text-2xs font-mono hover:bg-hover/70 focus-visible:ring-2 focus-visible:ring-primary"
-                >
-                  chrome://extensions {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
-                </button>
-                {copied && <span className="text-xs text-text-muted"> copied</span>}</> },
-              { n: '3', text: 'Enable Developer Mode (toggle top-right)' },
-              { n: '4', text: 'Click "Load unpacked" and select the extracted folder' },
-            ].map(({ n, text }) => (
-              <div key={n} className="flex items-start gap-3">
-                <span className="flex-shrink-0 w-5 h-5 bg-primary-strong text-white text-2xs font-bold rounded-full flex items-center justify-center mt-0.5">
-                  {n}
-                </span>
-                <p className="text-sm text-text leading-snug">{text}</p>
-              </div>
-            ))}
+            <p className="text-xs text-text-muted text-center">Installs in one click and updates itself.</p>
+            <div>
+              <button
+                type="button"
+                data-testid="ext-offline-toggle"
+                aria-expanded={offlineOpen}
+                aria-controls="ext-offline"
+                onClick={() => setOfflineOpen((o) => !o)}
+                className="flex items-center gap-1 text-sm text-text hover:underline rounded focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                {offlineOpen ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+                No internet access on this computer?
+              </button>
+              {offlineOpen && (
+                <div id="ext-offline" data-testid="ext-offline-section" className="mt-3 space-y-3">
+                  {offlineFile === false ? (
+                    <p role="status" data-testid="ext-offline-missing" className="text-sm text-text-muted">The offline file is not available on this server.</p>
+                  ) : (
+                    <>
+                      <a
+                        href={EXTENSION_CRX_PATH}
+                        download="reqspace-transport.crx"
+                        data-testid="ext-download-crx"
+                        className="flex items-center justify-center gap-2 w-full py-2.5 px-4 border border-border text-text font-medium rounded hover:bg-hover transition-colors text-sm focus-visible:ring-2 focus-visible:ring-primary"
+                      >
+                        <Download size={16} aria-hidden="true" />
+                        Download extension file (.crx)
+                      </a>
+                      {[
+                        { n: '1', text: 'Download the file.' },
+                        { n: '2', text: <>Open a new tab and paste{' '}
+                          <button
+                            type="button"
+                            data-testid="ext-copy-url"
+                            onClick={() => { navigator.clipboard?.writeText('chrome://extensions'); setCopied(true); }}
+                            title="Copy link (browsers block opening chrome:// links from web pages)"
+                            className="inline-flex items-center gap-1 text-text bg-border px-1.5 py-0.5 rounded text-2xs font-mono hover:bg-hover/70 focus-visible:ring-2 focus-visible:ring-primary"
+                          >
+                            chrome://extensions {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
+                          </button>
+                          {copied && <span className="text-xs text-text-muted"> copied</span>}</> },
+                        { n: '3', text: <>Turn on <span className="font-semibold">Developer mode</span> (top right).</> },
+                        { n: '4', text: <>Drag the downloaded file onto that page and confirm <span className="font-semibold">Add extension</span>.</> },
+                      ].map(({ n, text }) => (
+                        <div key={n} className="flex items-start gap-3">
+                          <span className="flex-shrink-0 w-5 h-5 bg-primary-strong text-white text-2xs font-bold rounded-full flex items-center justify-center mt-0.5">
+                            {n}
+                          </span>
+                          <p className="text-sm text-text leading-snug">{text}</p>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Step 2: the extension only runs on sites the user allows. */}

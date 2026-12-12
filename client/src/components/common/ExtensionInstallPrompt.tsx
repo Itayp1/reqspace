@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Puzzle, Download, X } from 'lucide-react';
+import { Puzzle, ExternalLink, X } from 'lucide-react';
+import { EXTENSION_STORE_URL, EXTENSION_CRX_PATH } from './ExtensionDownloadModal';
 import { isExtensionInstalled, isExtensionBlocked, onExtensionStatus, requestExtensionOrigin, getExtensionVersion } from '../../transport/extension';
 import { useExtensionStore } from '../../store/extensionStore';
 import { Button } from '../ui/Button';
@@ -32,7 +33,7 @@ export function ExtensionInstallPrompt() {
 
   // Installed extension older than the one this server ships: say so and list what is new.
   const installedVersion = getExtensionVersion();
-  const [update, setUpdate] = useState<{ latest: string; releases: ExtensionRelease[] } | null>(null);
+  const [update, setUpdate] = useState<{ latest: string; releases: ExtensionRelease[]; offlineFile: boolean } | null>(null);
   useEffect(() => {
     if (!installedVersion || (window as any).electron) return;
     let cancelled = false;
@@ -42,7 +43,7 @@ export function ExtensionInstallPrompt() {
         if (cancelled || !info || !isNewerVersion(info.version, installedVersion)) return;
         if (localStorage.getItem(UPDATE_DISMISSED_KEY) === info.version) return;
         const releases = (Array.isArray(info.changelog) ? info.changelog : []).filter((e: ExtensionRelease) => isNewerVersion(e.version, installedVersion));
-        setUpdate({ latest: info.version, releases });
+        setUpdate({ latest: info.version, releases, offlineFile: !!info.offlineFile });
       })
       .catch(() => { /* no package on this server: nothing to compare with */ });
     return () => { cancelled = true; };
@@ -85,15 +86,19 @@ export function ExtensionInstallPrompt() {
         <span className="flex-1 min-w-[200px]">
           <span className="font-semibold">Extension update available.</span>{' '}
           Installed <code className="bg-border px-1 rounded">{installedVersion}</code>, latest <code className="bg-border px-1 rounded">{update.latest}</code>.
-          Download it, replace the extension folder and reload the extension in chrome://extensions.
+          {update.offlineFile
+            ? <>Chrome updates store extensions by itself; to update now, open the store page or <a href={EXTENSION_CRX_PATH} download="reqspace-transport.crx" data-testid="ext-update-offline" className="underline hover:text-primary-strong">download the new offline file</a>.</>
+            : 'Chrome updates store extensions by itself; to update now, open the store page.'}
         </span>
         <a
-          href="/extension/reqspace-transport.zip"
-          download="reqspace-transport.zip"
+          href={EXTENSION_STORE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="ext-update-store"
           className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-primary-strong hover:bg-primary-strong-hover text-white font-medium focus-visible:ring-2 focus-visible:ring-primary"
         >
-          <Download size={14} aria-hidden="true" />
-          Download
+          <ExternalLink size={14} aria-hidden="true" />
+          Update from Chrome Web Store
         </a>
         <button
           onClick={() => { localStorage.setItem(UPDATE_DISMISSED_KEY, update.latest); setUpdate(null); }}
@@ -142,12 +147,14 @@ export function ExtensionInstallPrompt() {
         How to install
       </Button>
       <a
-        href="/extension/reqspace-transport.zip"
-        download="reqspace-transport.zip"
+        href={EXTENSION_STORE_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-testid="ext-get-extension"
         className="hidden lg:inline-flex shrink-0 items-center gap-1 px-3 h-7 rounded-md text-xs text-text hover:bg-hover font-medium focus-visible:ring-2 focus-visible:ring-primary"
       >
-        <Download size={14} aria-hidden="true" />
-        Download
+        <ExternalLink size={14} aria-hidden="true" />
+        Get extension
       </a>
       <button onClick={dismiss} aria-label="Dismiss" className="shrink-0 p-1 pointer-coarse:p-2 rounded hover:bg-hover text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary">
         <X size={16} aria-hidden="true" />

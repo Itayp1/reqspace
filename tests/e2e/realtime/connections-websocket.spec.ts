@@ -402,6 +402,56 @@ test.describe('O — connections (real servers)', () => {
     await expect(page.getByTestId('connection-ws-protocols-input')).toHaveValue('proto-a');
   });
 
+  test('[URL-CHECK] each protocol checks its own kind of address: valid socket and Kafka addresses get no HTTP warning', async ({ page }) => {
+    const http = createServer();
+    const wss = new WebSocketServer({ server: http });
+    const port = await listen(http);
+    const warning = page.getByTestId('url-warning');
+    const text = page.getByTestId('url-warning-text');
+    const field = page.getByTestId('connection-url-input');
+    const check = async (protocol: 'WS' | 'SOCKETIO' | 'SSE' | 'KAFKA', address: string, expected: string | null) => {
+      await page.getByTestId('connection-protocol-select').selectOption(protocol);
+      await field.fill(address);
+      await field.blur();
+      if (expected === null) await expect(warning, `${protocol} ${address}`).toHaveCount(0);
+      else await expect(text, `${protocol} ${address}`).toContainText(expected);
+    };
+    try {
+      await openConnectionTab(page, 'WS');
+      // Valid for their protocol: no warning at all (none of them is an http address).
+      await check('WS', `ws://127.0.0.1:${port}/chat`, null);
+      await check('WS', 'wss://echo.example.test', null);
+      await check('SOCKETIO', 'http://127.0.0.1:3000/chat', null);
+      await check('SOCKETIO', 'ws://127.0.0.1:3000', null);
+      await check('SSE', 'https://stream.example.test/events', null);
+      await check('KAFKA', 'localhost:9092', null);
+      await check('KAFKA', 'kafka://b1:9092, b2:9093 b3.internal:19092', null);
+      // Wrong for their protocol.
+      await check('WS', 'localhost:8080', 'Add ws:// or wss:// at the start.');
+      await check('WS', 'wss://bad host', 'This is not a valid address: wss://bad host.');
+      await check('SSE', 'wss://stream.example.test', 'Only http:// and https:// addresses can be connected to.');
+      await check('KAFKA', 'b1:9092,b[]:9092', 'This is not a valid broker: b[]:9092. Use host:port, e.g. localhost:9092.');
+      await expect(page.getByTestId('url-bad-part')).toHaveText('b[]');
+      await check('KAFKA', 'localhost', 'This is not a valid broker: localhost.');
+      // Switching protocol re-checks at once: the same address is fine for WebSocket.
+      await check('KAFKA', `ws://127.0.0.1:${port}/`, 'This is not a valid broker');
+      await page.getByTestId('connection-protocol-select').selectOption('WS');
+      await expect(warning).toHaveCount(0);
+      await page.getByTestId('connection-connect-btn').click();
+      await expect(page.getByTestId('connection-msg-info').first()).toContainText('Connected to WebSocket');
+    } finally { wss.close(); http.close(); }
+  });
+
+  test('[URL-CHECK] an undefined {{variable}} in a connection URL is named before Connect, and Connect still tries', async ({ page }) => {
+    await openConnectionTab(page, 'WS');
+    await page.getByTestId('connection-url-input').fill('ws://{{nohost}}:8080/');
+    await expect(page.getByTestId('url-warning')).toContainText('{{nohost}} is not defined in Global.');
+    await expect(page.getByTestId('url-undefined-var')).toHaveText('{{nohost}}');
+    await page.getByTestId('connection-connect-btn').click();
+    await expect(page.getByTestId('connection-msg-error').first()).toBeVisible();
+    await expect(page.getByTestId('url-warning')).toBeVisible();
+  });
+
   test('[O1.9] {{var}} in a WebSocket URL is resolved before connecting', async ({ page }) => {
     const http = createServer();
     const wss = new WebSocketServer({ server: http });
