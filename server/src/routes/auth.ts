@@ -562,7 +562,7 @@ for (const provider of OAUTH_PROVIDERS) {
 // ── PUT /api/auth/settings ───────────────────────────────────────────
 const ALLOWED_SETTINGS_KEYS = [
   'followRedirects', 'verifySsl', 'sendNoCacheHeader', 'encodeUrl', 'timeout',
-  'proxyEnabled', 'proxyUrl', 'proxyScope', 'proxyDomains', 'noProxy', 'proxyAuthEnabled', 'proxyUsername', 'proxyPassword',
+  'proxyEnabled', 'proxyMode', 'proxyUrl', 'proxyScope', 'proxyDomains', 'noProxy', 'proxyAuthEnabled', 'proxyUsername', 'proxyPassword',
   'saveHistory', 'sendCookies', 'shortcuts', 'collectionSort', 'pinnedCollections', 'favoriteRequests', 'validateResponses',
   'maxOpenTabs', 'quoteTextVariables',
 ];

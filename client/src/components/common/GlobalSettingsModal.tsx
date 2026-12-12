@@ -11,7 +11,7 @@ import { X, Trash2, Plus, Sparkles } from 'lucide-react';
 import { useDesktopVersion, openWhatsNew } from './WhatsNew';
 import { FilePicker } from './FilePicker';
 import { MySharedLinksTab } from '../workspace/MySharedLinksTab';
-import { useSettingsStore, isValidProxyUrl, getMaxOpenTabs, DEFAULT_MAX_OPEN_TABS } from '../../store/settingsStore';
+import { useSettingsStore, isValidProxyUrl, proxyModeOf, getMaxOpenTabs, DEFAULT_MAX_OPEN_TABS } from '../../store/settingsStore';
 import { useRequestStore } from '../../store/requestStore';
 import { isExtensionInstalled } from '../../transport';
 import { DEFAULT_SHORTCUTS, validateShortcut, normalizeShortcut, formatShortcut } from '../../utils/shortcuts';
@@ -232,7 +232,8 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
   const tabs: SettingsTab[] = [...(canUseTokens ? ['general', 'tokens', 'shared'] : ['general', 'shared']) as SettingsTab[]];
   if (showLocal) tabs.splice(1, 0, 'local');
   const TAB_LABEL: Record<SettingsTab, string> = { general: 'General', local: 'Local data', tokens: 'Access tokens', shared: 'My public links' };
-  const proxyUrlInvalid = settings.proxyEnabled && !isValidProxyUrl(settings.proxyUrl || '');
+  const proxyMode = proxyModeOf(settings);
+  const proxyUrlInvalid = proxyMode === 'custom' && !isValidProxyUrl(settings.proxyUrl || '');
 
   return (
     <ModalOverlay role="dialog" aria-modal="true" aria-label="Global Settings">
@@ -457,20 +458,24 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
             <h3 className="font-semibold mb-3">Local proxy configuration</h3>
             <p className="text-xs text-text-muted mb-2">Apply these settings only to this browser session.</p>
             <div className="space-y-3 bg-surface p-4 rounded border border-border">
-              <div className="flex items-center gap-2 mb-2">
-                <input
-                  data-testid="proxy-enable-checkbox"
-                  type="checkbox" className="accent-primary shrink-0"
-                  id="proxyEnabled"
-                  checked={settings.proxyEnabled}
-                  onChange={(e) => updateSettings({ proxyEnabled: e.target.checked })}
-                />
-                <label htmlFor="proxyEnabled" className="text-sm font-medium">Enable local proxy</label>
+              <div>
+                <label htmlFor="proxyMode" className="block text-xs font-medium mb-1">Proxy</label>
+                <select
+                  id="proxyMode"
+                  data-testid="proxy-mode-select"
+                  value={proxyMode}
+                  onChange={(e) => { const mode = e.target.value as 'none' | 'system' | 'custom'; updateSettings({ proxyMode: mode, proxyEnabled: mode !== 'none' }); }}
+                  className="w-full p-2 border border-border rounded bg-background text-sm"
+                >
+                  <option value="none">No proxy</option>
+                  <option value="system">Use system proxy</option>
+                  <option value="custom">Custom proxy</option>
+                </select>
               </div>
 
-              {settings.proxyEnabled && (
+              {proxyMode !== 'none' && (
                 <>
-                  <div>
+                  {proxyMode === 'custom' && (<div>
                     <label className="block text-xs font-medium mb-1">Proxy URL (e.g. http://127.0.0.1:8080)</label>
                     <input
                       data-testid="proxy-url-input"
@@ -483,7 +488,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                     {proxyUrlInvalid && (
                       <p role="alert" data-testid="proxy-url-error" className="text-xs text-danger mt-1">Enter a full proxy URL such as http://127.0.0.1:8080 - the proxy will not be used until it is valid.</p>
                     )}
-                  </div>
+                  </div>)}
 
                   <div>
                     <label htmlFor="proxyScope" className="block text-xs font-medium mb-1">Use the proxy for</label>
@@ -521,7 +526,10 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                       className="w-full p-2 border border-border rounded bg-background text-sm"
                     />
                   </div>
-                  {isPureBrowser() && (
+                  {proxyMode === 'system' && !isPureBrowser() && (
+                    <p data-testid="proxy-system-note" className="text-xs text-text-muted">The proxy configured in your operating system is used. Nothing to enter here unless it asks for a sign-in.</p>
+                  )}
+                  {proxyMode === 'custom' && isPureBrowser() && (
                     <p data-testid="proxy-browser-warning" className="text-xs text-warning">
                       A plain browser can't route requests through a proxy. The proxy applies only with the reqSpace Desktop app or browser extension transport.
                     </p>

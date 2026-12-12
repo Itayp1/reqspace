@@ -105,7 +105,7 @@ export function getBrowserTransportWarnings(req: Pick<TransportRequest, 'headers
   if (req.verifySsl === false) {
     warnings.push('"Verify SSL" is off, but a web browser cannot skip certificate checks, so self-signed/invalid certificates will still fail. Use the Desktop App.');
   }
-  if (req.localProxy) {
+  if (req.localProxy && !req.localProxy.system) { // the system proxy is what a browser uses anyway
     warnings.push('A local proxy is configured, but a web browser cannot route requests through a proxy - the request is sent directly. Use the Desktop App or Browser Extension.');
   }
   return warnings;

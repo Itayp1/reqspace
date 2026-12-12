@@ -92,8 +92,12 @@ test.describe('Global Settings', () => {
     await page.getByTestId('settings-btn').click();
 
     // The URL/auth fields only render once the proxy is switched on.
+    await expect(page.getByTestId('proxy-mode-select')).toHaveValue('none'); // no proxy by default
     await expect(page.getByTestId('proxy-url-input')).toBeHidden();
-    await page.getByTestId('proxy-enable-checkbox').check();
+    await page.getByTestId('proxy-mode-select').selectOption('system');
+    await expect(page.getByTestId('proxy-url-input')).toBeHidden(); // the system proxy needs no address
+    await expect(page.getByTestId('proxy-auth-checkbox')).toBeVisible();
+    await page.getByTestId('proxy-mode-select').selectOption('custom');
     await expect(page.getByTestId('proxy-url-input')).toBeVisible();
     await page.getByTestId('proxy-url-input').fill('http://127.0.0.1:9123');
 
@@ -114,7 +118,7 @@ test.describe('Global Settings', () => {
 
     await page.reload();
     await page.getByTestId('settings-btn').click();
-    await expect(page.getByTestId('proxy-enable-checkbox')).toBeChecked();
+    await expect(page.getByTestId('proxy-mode-select')).toHaveValue('custom');
     await expect(page.getByTestId('proxy-url-input')).toHaveValue('http://127.0.0.1:9123');
     await expect(page.getByTestId('proxy-scope-select')).toHaveValue('domains');
     await expect(page.getByTestId('proxy-domains-input')).toHaveValue('api.example.com');
@@ -123,7 +127,7 @@ test.describe('Global Settings', () => {
     await expect(page.getByTestId('proxy-password-input')).toHaveValue('proxypass');
 
     // Turning it back off hides the fields again without losing the URL.
-    await page.getByTestId('proxy-enable-checkbox').uncheck();
+    await page.getByTestId('proxy-mode-select').selectOption('none');
     await expect(page.getByTestId('proxy-url-input')).toBeHidden();
   });
 
@@ -190,7 +194,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     const { ctx } = await newUser('skeys');
     const patch = {
       followRedirects: false, verifySsl: false, sendNoCacheHeader: true, encodeUrl: false, timeout: 1234,
-      proxyEnabled: true, proxyUrl: 'http://127.0.0.1:8080', noProxy: 'localhost', proxyAuthEnabled: true,
+      proxyEnabled: true, proxyMode: 'custom', proxyUrl: 'http://127.0.0.1:8080', noProxy: 'localhost', proxyAuthEnabled: true,
       proxyUsername: 'u', proxyPassword: 'p', saveHistory: false, sendCookies: false,
       shortcuts: { send: 'ctrl+enter' },
     };

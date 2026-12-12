@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.13.22 (2026-12-12)
+- Settings > Proxy now has a choice: **No proxy** (the default), **Use system proxy** or **Custom proxy**. Either proxy can ask for a username and password.
+
 ## 1.13.19 (2026-12-12)
 - Scripts can call `axios` (also `require('axios')`) and `fetch`, for example to get a token in a middleware and put it in a header. reqSpace sends these requests the same way as `pm.sendRequest`, never with your browser's cookies; a new snippet shows how.
 

@@ -533,11 +533,23 @@ async function withClientCertificates(payload) {
 // Settings > About and What's new: the desktop app's own version, and whether it shows a remote server's client.
 ipcMain.handle('reqspace:desktop-info', () => ({ version: app.getVersion(), remote: (readConfig() || {}).mode === 'remote' }));
 ipcMain.on('reqspace:certificates-changed', () => loadCertificates.forget());
+// 'System proxy': ask the operating system (through Chromium) which proxy this URL uses, e.g. "PROXY host:8080; DIRECT".
+async function withSystemProxy(payload) {
+  const lp = payload.localProxy;
+  if (!lp || !lp.system) return payload;
+  const { localProxy, ...rest } = payload;
+  try {
+    const rule = (await mainWindow.webContents.session.resolveProxy(payload.url)).split(';').map((s) => s.trim()).find(Boolean) || 'DIRECT';
+    const m = /^(PROXY|HTTP|HTTPS)\s+(\S+)$/i.exec(rule);
+    if (m) return { ...rest, localProxy: { ...lp, system: undefined, url: `${/^HTTPS$/i.test(m[1]) ? 'https' : 'http'}://${m[2]}` } };
+  } catch { /* no usable system proxy: send directly */ }
+  return rest;
+}
 ipcMain.handle('reqspace:send-request', async (_e, payload, requestId) => {
   const controller = new AbortController();
   if (requestId) inflightRequests.set(requestId, controller);
   try {
-    const out = await nodeSendRequest(await withClientCertificates(payload), { signal: controller.signal, maxBytes: MAX_RESPONSE_BYTES, blockedOrigin: localServerOrigin() });
+    const out = await nodeSendRequest(await withSystemProxy(await withClientCertificates(payload)), { signal: controller.signal, maxBytes: MAX_RESPONSE_BYTES, blockedOrigin: localServerOrigin() });
     if (out.oversized) {
       const id = `big-${Date.now()}-${nextOversized++}`;
       oversizedBodies.set(id, out.oversized);
