@@ -5,6 +5,7 @@ import CryptoJS from 'crypto-js';
 import Ajv from 'ajv';
 import * as uuidLib from 'uuid';
 import { buildRequest, buildResponse, requestMods } from './pmApi';
+import { expressRequest, expressResponse } from './expressApi';
 import { expandVariables, SCOPE_ORDER } from '../utils/dynamicVars';
 import { xml2Json, xpath } from '../utils/xml';
 
@@ -180,8 +181,29 @@ self.onmessage = async (e) => {
       }
     };
 
+    // Express-style middleware: use((req, res, next) => ...). Collection, folder and request scripts are joined
+    // in that order, so their middleware runs in that order; each runs only when the one before calls next().
+    const middlewares: Array<(req: any, res: any, next: (err?: any) => void) => any> = [];
+    const use = (fn: any) => {
+      if (typeof fn !== 'function') throw new TypeError('use() needs a function (req, res, next) => { ... }');
+      middlewares.push(fn);
+    };
+
+    // The script's timers, so a middleware that calls next() from a setTimeout is waited for.
+    const timers = new Set<any>();
+    const scriptSetTimeout = (fn: any, ms?: number, ...args: any[]) => {
+      const id = setTimeout(() => { timers.delete(id); if (typeof fn === 'function') fn(...args); }, ms);
+      timers.add(id);
+      return id;
+    };
+    const scriptClearTimeout = (id: any) => { timers.delete(id); clearTimeout(id); };
+
     const sandboxScope = {
       pm,
+      use,
+      setTimeout: scriptSetTimeout,
+      clearTimeout: scriptClearTimeout,
+      app: { use },
       reqSpace: {
         setNextRequest: (requestNameOrId: string | null) => {
           variableWrites.push({ scope: 'reqSpace', action: 'setNextRequest', key: 'nextRequest', value: requestNameOrId });
@@ -223,21 +245,54 @@ self.onmessage = async (e) => {
         }
       `);
 
-      // Run the code
-      // Note: pm.sendRequest callbacks will run asynchronously.
-      // We send the 'result' message immediately, but the host must keep the worker alive
-      // if it expects callbacks. Wait, the spec says "Worker->host: {type:'result', variableWrites, testResults, consoleLines, visualizer?}"
       fn(...values);
-      
-      // Wait for any pending sendRequest callbacks to finish before returning result?
-      // No, we can't synchronously block. If they use async, the run might complete before callbacks.
-      // But typically postman scripts are synchronous. pm.sendRequest uses callbacks.
-      // Actually, if we post 'result' immediately, we might miss variableWrites from inside callbacks.
-      // Let's wrap it in a small wait if callbacks exist, or just post 'result' and let the host handle async writes?
-      // "The host validates scope and key before applying variableWrites; the worker never touches a store."
-      
+
+      // The middleware chain (when the script registered any).
+      let chainDone = middlewares.length === 0;
+      let chainError: any;
+      let current = { returned: true, nextCalled: true };
+      const express = middlewares.length ? expressRequest(pmRequest || buildRequest({ url: '', method: 'GET', headers: {} })) : undefined;
+      if (express) {
+        const locals: Record<string, any> = {};
+        const res = pmResponse ? expressResponse(pmResponse, locals) : { locals };
+        const fail = (err: any) => { if (!chainDone) { chainError = err ?? new Error('Middleware failed'); chainDone = true; } };
+        const step = (i: number) => {
+          if (chainDone) return;
+          if (i >= middlewares.length) { chainDone = true; return; }
+          const me = { returned: false, nextCalled: false };
+          current = me;
+          const next = (err?: any) => {
+            if (me.nextCalled) return;
+            me.nextCalled = true;
+            if (err && err !== 'route') fail(err); else step(i + 1);
+          };
+          try {
+            const out = middlewares[i](express.req, res, next);
+            if (out && typeof out.then === 'function') out.then(() => { me.returned = true; }, (err: any) => { me.returned = true; fail(err); });
+            else me.returned = true;
+          } catch (err) {
+            me.returned = true;
+            fail(err);
+          }
+        };
+        step(0);
+      }
+
+      // pm.sendRequest callbacks and async middleware finish later: post the result once nothing is pending.
+      // A middleware that returns without calling next() ends the chain (the rest is skipped).
       const checkDone = () => {
-        if (callbacks.size === 0) {
+        const chainSettled = chainDone || (current.returned && !current.nextCalled && timers.size === 0);
+        if (callbacks.size === 0 && chainSettled) {
+          if (chainError) {
+            postMessage({ type: 'error', error: chainError?.message ?? String(chainError) });
+            return;
+          }
+          try {
+            if (express && pmRequest && !response) express.apply();
+          } catch (err: any) {
+            postMessage({ type: 'error', error: err.message });
+            return;
+          }
           postMessage({ type: 'result', variableWrites, testResults, consoleLines, visualizer, requestMods: pmRequest && !response ? requestMods(pmRequest) : undefined });
         } else {
           setTimeout(checkDone, 50);

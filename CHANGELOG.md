@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.13.10 (2026-12-12)
+- Scripts can be written as Express-style middleware: `use((req, res, next) => { ... })` with `req.query`, `req.headers`, `req.body` and, after the response, `res.statusCode`, `res.body` and `res.get()`. Put one on a collection or folder and it runs for every request in it, in order, each passing on with `next()`.
+
 ## 1.13.9 (2026-12-12)
 - Favorite collections now sit at the top of your collections instead of appearing twice. The Favorites list at the top is now "Favorite requests" only, and its ⋮ menu has **Show in collection**.
 

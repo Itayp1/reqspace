@@ -142,4 +142,62 @@ describe('sandbox worker', () => {
     expect(r.consoleLines.map((l: any) => l.args)).toEqual([[JSON.stringify(meta), '9', '<a>{{contract}}</a>1'], ['text now']]);
     expect(r.variableWrites).toEqual([{ scope: 'environment', action: 'set', key: 'contract', value: 'text now' }]);
   });
+
+  describe('[EXPRESS-MW] use((req, res, next) => ...) middleware', () => {
+    // Async middleware posts its result later: wait for it.
+    const settle = async (script: string, extra: any = {}) => {
+      posted.length = 0;
+      await (globalThis as any).self.onmessage({ data: { type: 'run', script, variables: { environment: {}, globals: {}, local: {} }, ...extra } });
+      for (let i = 0; i < 100 && !posted.length; i++) await new Promise((r) => setTimeout(r, 20));
+      return posted[posted.length - 1];
+    };
+    const request = { url: 'https://api.test/users/7?page=2&tag=a&tag=b', method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Old': '1' }, body: '{"name":"Ann"}' };
+
+    it('pre-request: req.query, req.headers, req.body, req.path are readable, and changes reach the request', async () => {
+      const r = await settle(`
+        use((req, res, next) => {
+          console.log(req.method, req.path, req.hostname, JSON.stringify(req.query), req.get('Content-Type'), req.body.name);
+          req.query.page = '3'; delete req.query.tag; req.query.q = 'a b';
+          req.headers['x-new'] = 'yes'; delete req.headers['x-old'];
+          req.body.name = 'Bob';
+          res.locals.seen = true;
+          next();
+        });
+        use((req, res, next) => { console.log(res.locals.seen, req.query.page); req.method = 'put'; next(); });`, { request });
+      expect(r.type).toBe('result');
+      expect(r.consoleLines.map((l: any) => l.args.join(' '))).toEqual([
+        'POST /users/7 api.test {"page":"2","tag":["a","b"]} application/json Ann', 'true 3',
+      ]);
+      expect(r.requestMods).toEqual({ url: 'https://api.test/users/7?page=3&q=a%20b', method: 'PUT', headers: { 'Content-Type': 'application/json', 'x-new': 'yes' }, body: '{"name":"Bob"}' });
+    });
+
+    it('runs in registration order (collection, folder, request) and stops when next() is not called', async () => {
+      const r = await settle(`
+        use((req, res, next) => { console.log('collection'); next(); });
+        use((req, res, next) => { console.log('folder'); });
+        use((req, res, next) => { console.log('request'); next(); });`, { request });
+      expect(r.type).toBe('result');
+      expect(r.consoleLines.map((l: any) => l.args[0])).toEqual(['collection', 'folder']);
+    });
+
+    it('async middleware and next(err): waits for await, and an error fails the script', async () => {
+      const ok = await settle(`use(async (req, res, next) => { await new Promise((r) => setTimeout(r, 30)); req.headers['x-late'] = '1'; next(); });`, { request });
+      expect(ok.requestMods.headers['x-late']).toBe('1');
+      const bad = await settle(`use((req, res, next) => setTimeout(() => next(new Error('no token')), 10));`, { request });
+      expect(bad).toEqual({ type: 'error', error: 'no token' });
+    });
+
+    it('post-response: res.statusCode, res.get(), res.body and res.json() with pm.test', async () => {
+      const r = await settle(`
+        use((req, res, next) => {
+          pm.test('status', () => pm.expect(res.statusCode).to.equal(201));
+          pm.test('body', () => pm.expect(res.body.id).to.equal(9));
+          console.log(res.get('Content-Type'), res.json().id, req.query.page, res.statusMessage);
+          next();
+        });`, { request, response: { code: 201, status: 'Created', responseTime: 4, headers: { 'Content-Type': 'application/json' }, body: '{"id":9}' } });
+      expect(r.testResults).toEqual([{ name: 'status', passed: true }, { name: 'body', passed: true }]);
+      expect(r.consoleLines[0].args.join(' ')).toBe('application/json 9 2 Created');
+      expect(r.requestMods).toBeUndefined();
+    });
+  });
 });

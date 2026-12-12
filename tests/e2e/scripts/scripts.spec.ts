@@ -560,6 +560,30 @@ test.describe('Pre-request and test scripts: variables, pm.request, pm.response'
     expect(decodeURIComponent(seen.at(-1)!.url)).not.toContain('seedval');
   });
 
+  test('[EXPRESS-MW] collection and request middleware use((req, res, next)) change what is sent and test the response', async ({ page }) => {
+    const seen = await mockServer(page);
+    const { colId } = await scene(page, {
+      url: 'https://mock.test/x?page=1',
+      preRequestScript: "use((req, res, next) => { req.query.page = String(Number(req.query.page) + 1); req.headers['x-chain'] = req.get('x-chain') + ',request'; next(); });",
+      testScript: "use((req, res, next) => { pm.test('mw status', () => pm.expect(res.statusCode).to.equal(200)); pm.test('mw body', () => pm.expect(res.body.ok).to.equal(true)); next(); });",
+    });
+    const put = await page.request.put(`/api/collections/${colId}`, { data: { preRequestScript: "use((req, res, next) => { req.headers['x-chain'] = 'collection'; next(); });" } });
+    expect(put.ok()).toBeTruthy();
+    await page.reload();
+    await expect(page.getByTestId('node-Col')).toBeVisible();
+    // The tree may keep the collection expanded across the reload.
+    if (!(await page.getByTestId('node-Req').isVisible())) await page.getByTestId('node-Col').click();
+    await page.getByTestId('node-Req').click();
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
+    expect(new URL(seen.at(-1)!.url).searchParams.get('page')).toBe('2');
+    expect(seen.at(-1)!.headers['x-chain']).toBe('collection,request');
+    await page.getByTestId('response-tab-test_results').click();
+    const items = page.getByTestId('test-result-item');
+    await expect(items).toHaveCount(2);
+    for (let i = 0; i < 2; i++) await expect(items.nth(i).getByTestId('test-result-status')).toHaveText('PASS');
+  });
+
   test('[F2.2] pm.response json()/text()/headers.get()/code/responseTime work; bad JSON throws inside pm.test', async ({ page }) => {
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': '*' };
     await page.route('https://mock.test/**', async (route) => {
