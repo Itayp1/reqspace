@@ -1,5 +1,7 @@
 # What's new in reqSpace
 
+## 1.12.3 (2026-12-12)
+- "Extension update available" appears only when the new version is really on the Chrome Web Store, not while it is still in review.
 ## 1.12.2 (2026-12-12)
 - The extension's "Update available" button now opens its Chrome Web Store page (extension 1.5.2).
 ## 1.12.1 (2026-12-12)

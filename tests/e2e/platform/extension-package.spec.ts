@@ -5,6 +5,7 @@ import http from 'http';
 import { seedRequest } from '../requests/seed';
 import fs from 'fs';
 import path from 'path';
+import { crxManifestVersion } from '../../../server/src/utils/zipDir';
 
 const STORE_URL = 'https://chromewebstore.google.com/detail/reqspace-transport/lbhpofcchokchlobkkelghoehgdpcmhh';
 
@@ -33,6 +34,8 @@ test.describe('extension download', () => {
         expect(res.headers()['content-type']).toMatch(/octet-stream/);
         expect(res.headers()['content-disposition']).toContain('reqspace-transport.crx');
         expect((await res.body()).subarray(0, 4).toString('latin1')).toBe('Cr24');
+        // Outside tests version.json reports this version (the one users can install), not the repo's manifest.
+        expect(crxManifestVersion(await res.body())).toMatch(/^\d+\.\d+\.\d+$/);
       } else {
         expect(res.status()).toBe(404);
         expect((await res.json()).error).toBe('The offline extension file is not available on this server');

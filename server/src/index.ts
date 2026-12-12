@@ -1,4 +1,5 @@
 import './loadEnv';
+import { crxManifestVersion } from './utils/zipDir';
 import 'express-async-errors';
 import express from 'express';
 import http from 'http';
@@ -456,34 +457,49 @@ const extensionCrxPath = path.resolve(__dirname, '../../reqspace-transport.crx')
 const extensionDirPath = path.resolve(__dirname, '../../extension');
 const EXTENSION_STORE_CRX_URL = 'https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0&acceptformat=crx3&x=id%3Dlbhpofcchokchlobkkelghoehgdpcmhh%26uc';
 const extensionDownloadLimiter = rateLimit({ name: 'extension-download', windowMs: 60_000, max: 20, message: 'Too many extension downloads - please try again later.' });
-// Downloads the store file once when the build could not ship it (online servers); offline servers just lack it.
+// The store file is the truth for the extension version the app reports. The build ships it; a running server
+// also refreshes it once a day, so a newly approved store version shows without a rebuild. Offline: kept as is.
 let crxFetch: Promise<void> | null = null;
-function ensureExtensionCrx(): Promise<void> {
+function ensureExtensionCrx(refresh = false): Promise<void> {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const fs = require('fs');
-  if (fs.existsSync(extensionCrxPath) || process.env.NODE_ENV === 'test') return Promise.resolve();
+  if ((!refresh && fs.existsSync(extensionCrxPath)) || process.env.NODE_ENV === 'test') return Promise.resolve();
   crxFetch ??= fetch(EXTENSION_STORE_CRX_URL, { signal: AbortSignal.timeout(15_000) })
     .then(async (r) => {
       const buf = Buffer.from(await r.arrayBuffer());
-      if (r.ok && buf.subarray(0, 4).toString('latin1') === 'Cr24') fs.writeFileSync(extensionCrxPath, buf);
+      if (!r.ok || !crxManifestVersion(buf)) return;
+      const tmp = `${extensionCrxPath}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, buf);
+      fs.renameSync(tmp, extensionCrxPath); // a download in progress never reads a half-written file
     })
     .catch(() => { /* no internet */ })
     .finally(() => { crxFetch = null; });
   return crxFetch;
 }
 void ensureExtensionCrx();
+setInterval(() => { void ensureExtensionCrx(true); }, 24 * 60 * 60 * 1000).unref();
+// The version users can really install: the one inside the store's .crx, not the repo's manifest (a newer one may
+// still be in review). No .crx (offline build): no version, so no update bar. The test server uses the repo's.
+const versionNotAfter = (a: string, b: string) => {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
+  return true;
+};
 app.get('/extension/version.json', (_req, res) => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const fs = require('fs');
+  const offlineFile = fs.existsSync(extensionCrxPath);
+  let version: string | null = null;
   try {
-    const { version } = JSON.parse(fs.readFileSync(path.join(extensionDirPath, 'manifest.json'), 'utf8'));
-    let changelog: unknown[] = [];
-    try { changelog = JSON.parse(fs.readFileSync(path.join(extensionDirPath, 'changelog.json'), 'utf8')); } catch { /* no changelog shipped */ }
-    res.set('Cache-Control', 'no-cache');
-    return res.json({ version, changelog, offlineFile: fs.existsSync(extensionCrxPath) });
-  } catch {
-    return res.status(404).json({ error: 'The browser extension package is not available on this server' });
-  }
+    version = process.env.NODE_ENV === 'test'
+      ? JSON.parse(fs.readFileSync(path.join(extensionDirPath, 'manifest.json'), 'utf8')).version
+      : offlineFile ? crxManifestVersion(fs.readFileSync(extensionCrxPath)) : null;
+  } catch { /* no package on this server */ }
+  let changelog: Array<{ version: string }> = [];
+  try { changelog = JSON.parse(fs.readFileSync(path.join(extensionDirPath, 'changelog.json'), 'utf8')); } catch { /* no changelog shipped */ }
+  res.set('Cache-Control', 'no-cache');
+  // Only the changes users can install: entries up to the store version.
+  return res.json({ version, changelog: version ? changelog.filter((e) => versionNotAfter(e.version, version as string)) : [], offlineFile });
 });
 // The old "Load unpacked" zip is gone: links to it (the popup of extensions up to 1.5.1, bookmarks) open the store page.
 app.get('/extension/reqspace-transport.zip', (_req, res) => res.redirect(302, 'https://chromewebstore.google.com/detail/reqspace-transport/lbhpofcchokchlobkkelghoehgdpcmhh'));
