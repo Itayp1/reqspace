@@ -1,5 +1,9 @@
 # What's new in reqSpace
 
+## 1.13.12 (2026-12-12)
+- Follow redirects, SSL verification, Encode URL and timeout are now set only in Settings; a request no longer has its own copy.
+- The proxy can be used for all requests or only for the domains you list, and a response that went through the proxy shows a small **Proxy** tag.
+
 ## 1.13.10 (2026-12-12)
 - Scripts can be written as Express-style middleware: `use((req, res, next) => { ... })` with `req.query`, `req.headers`, `req.body` and, after the response, `res.statusCode`, `res.body` and `res.get()`. Put one on a collection or folder and it runs for every request in it, in order, each passing on with `next()`.
 
