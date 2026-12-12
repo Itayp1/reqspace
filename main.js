@@ -450,8 +450,8 @@ ipcMain.handle('reqspace:check-server', async (_e, kind, address) => {
     if (!url) return { error: "Enter your server's address." };
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
     try {
-      const { hostname } = new URL(url);
-      if (!hostname.includes('.') && hostname !== 'localhost') throw new Error('not a web address');
+      // Any host name is accepted: company servers are often a single label (http://reqspace:3005) or an IP.
+      if (!new URL(url).hostname) throw new Error('not a web address');
     } catch { return { error: "That isn't a web address. Enter it like https://reqspace.example.com" }; }
     url = url.replace(/\/+$/, '');
   }
