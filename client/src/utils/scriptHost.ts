@@ -38,6 +38,8 @@ export interface ScriptHost {
   log: (level: string, message: string) => void;
   /** Asks whether a script may call this URL (workspace allowed hosts). Absent: no check. false: blocked. */
   checkHost?: (url: string) => Promise<boolean>;
+  /** The list the check uses; the transport (desktop, CLI) re-checks it on every redirect. */
+  allowedHosts?: () => string[];
   /** The stored scopes the script reads. */
   scopes: () => ScopeLists;
   /** A scope's variable list, or undefined when there is none to write to (no active environment). */
@@ -201,7 +203,7 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
         clearTimeout(timer);
         const settled = () => { if (--pendingRequests === 0 && !done) armTimeout(); };
         // blockLinkLocal: the desktop transport checks the address again after DNS and on every redirect.
-        const go = () => host.send({ ...payload, timeout: SCRIPT_REQUEST_TIMEOUT_MS, blockLinkLocal: true, signal });
+        const go = () => host.send({ ...payload, ...(host.allowedHosts ? { allowedHosts: [...host.allowedHosts(), hostOfUrl(String(payload.url))!] } : {}), timeout: SCRIPT_REQUEST_TIMEOUT_MS, blockLinkLocal: true, signal });
         new Promise((send) => send(host.checkHost
           ? host.checkHost(String(payload.url)).then((ok) => { if (!ok) throw new Error(hostBlockedMessage(String(payload.url))); return go(); })
           : go()))

@@ -809,7 +809,7 @@ test.describe('[SCRIPT-HOSTS] workspace allowed hosts for script requests', () =
     expect(calls).toBe(0);
   });
 
-  test('Allow once lets it through and asks again next time; Always allow adds it to the list', async ({ page }) => {
+  test('Allow once lets it through and asks again next time; Always allow adds it to the list @electron', async ({ page }) => {
     const { wsId } = await open(page);
     await page.getByTestId('script-host-allow-once').click();
     await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { pickOption, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNodeMenu, registerUser, createCollectionUi, addViaMenu, startNewRequest, openNewWorkspace } from '../helpers';
+import { pickOption, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNodeMenu, registerUser, createCollectionUi, addViaMenu, startNewRequest, openNewWorkspace, apiAsAdmin } from '../helpers';
 import { makeUser, makeWorkspace } from './invite-helpers';
 test.describe('RBAC Roles', () => {
   test('Viewer cannot edit, Editor can edit', async ({ browser }) => {
@@ -434,3 +434,33 @@ test.describe('Viewer demotion and tree menu', () => {
     });
   });
 }
+
+test.describe('[SCRIPT-HOSTS] viewer', () => {
+test.use({ allowFpErrors: [/(POST|DELETE) \/api\/workspaces\/.+\/script-hosts.* responded 403/] });
+test('[SCRIPT-HOSTS] a viewer sees the allowed hosts read-only and the server refuses their changes; editor and admin can change them', async ({ page }) => {
+  const viewerEmail = await registerUser(page, 'hosts_viewer', 'Hosts Viewer');
+  const owner = await makeUser('hosts_owner');
+  const editor = await makeUser('hosts_editor');
+  const wsId = await makeWorkspace(owner.ctx, `Hosts WS ${Date.now()}`);
+  expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).status()).toBe(201);
+  expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: editor.email, role: 'editor' } })).status()).toBe(201);
+  const added = await owner.ctx.post(`/api/workspaces/${wsId}/script-hosts`, { data: { host: 'owner-added.test' } });
+  expect(added.status()).toBe(201);
+  const hostId = (await added.json()).id;
+
+  await page.reload();
+  await selectWorkspace(page, wsId);
+  await page.getByTestId('workspace-settings-btn').click();
+  await page.getByTestId('workspace-script-hosts-tab').click();
+  await expect(page.getByTestId('script-host-row').filter({ hasText: 'owner-added.test' })).toBeVisible();
+  await expect(page.getByTestId('script-hosts-readonly')).toBeVisible();
+  await expect(page.getByTestId('script-host-add')).toHaveCount(0);
+  await expect(page.getByTestId('script-host-remove')).toHaveCount(0);
+
+  expect((await page.request.post(`/api/workspaces/${wsId}/script-hosts`, { data: { host: 'viewer-added.test' } })).status()).toBe(403);
+  expect((await page.request.delete(`/api/workspaces/${wsId}/script-hosts/${hostId}`)).status()).toBe(403);
+  expect((await editor.ctx.post(`/api/workspaces/${wsId}/script-hosts`, { data: { host: 'editor-added.test' } })).status()).toBe(201);
+  const admin = await apiAsAdmin();
+  expect((await admin.post(`/api/workspaces/${wsId}/script-hosts`, { data: { host: 'admin-added.test' } })).status()).toBe(201);
+});
+});

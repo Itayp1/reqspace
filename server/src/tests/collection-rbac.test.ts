@@ -206,6 +206,17 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       expect((await request(server).delete(`/api/workspaces/${workspace.id}/script-hosts/${hostId}`).set(as(viewerToken))).status).toBe(403);
     });
 
+    it('an owner and a SuperAdmin can add hosts too', async () => {
+      const owner = await SqlUser.create({ name: 'Owner Hosts', email: 'owner-hosts@example.com', passwordHash: 'hash' });
+      const admin = await SqlUser.create({ name: 'Admin Hosts', email: 'admin-hosts@example.com', passwordHash: 'hash', isSuperAdmin: true } as any);
+      await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: owner.id, role: 'owner' }]);
+      workspaceRoleCache.clear();
+      const o = sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      const a = sign({ sub: admin.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      expect((await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(o)).send({ host: 'owner.example.com' })).status).toBe(201);
+      expect((await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(a)).send({ host: 'admin.example.com' })).status).toBe(201);
+    });
+
     it('an editor removes a host (and a second delete is 404)', async () => {
       expect((await request(server).delete(`/api/workspaces/${workspace.id}/script-hosts/${hostId}`).set(as(token))).status).toBe(200);
       expect((await request(server).delete(`/api/workspaces/${workspace.id}/script-hosts/${hostId}`).set(as(token))).status).toBe(404);

@@ -6,7 +6,7 @@ const { terminate, toWorker, send } = vi.hoisted(() => ({ terminate: vi.fn(), to
 
 // pm.sendRequest from the scripts below: the transport never answers unless a test says so.
 vi.mock('../transport', () => ({ sendRequest: (r: any) => send(r) }));
-vi.mock('../store/scriptHostStore', () => ({ askScriptHost: async () => true }));
+vi.mock('../store/scriptHostStore', () => ({ askScriptHost: async () => true, useScriptHostStore: { getState: () => ({ hosts: [] }) } }));
 
 vi.mock('../sandbox/worker?worker', () => {
   return {

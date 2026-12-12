@@ -494,3 +494,21 @@ describe('command-line runner (reqspace run)', () => {
     expect((await run([login], '--reporter', 'pdf')).code).toBe(2);
   }, 30_000);
 });
+
+describe('script allowed hosts: a redirect to a host outside the list is refused', () => {
+  const { sendRequest } = httpRequest;
+  const http = require('http');
+  const listen = (h: any) => new Promise<any>((resolve) => { const s = http.createServer(h); s.listen(0, '127.0.0.1', () => resolve(s)); });
+
+  it('follows a redirect inside the list, refuses one outside it', async () => {
+    const target = await listen((_q: any, res: any) => res.end('ok'));
+    const tport = target.address().port;
+    const hop = await listen((_q: any, res: any) => { res.writeHead(302, { location: `http://127.0.0.1:${tport}/` }); res.end(); });
+    const first = `127.0.0.1:${hop.address().port}`;
+    try {
+      await expect(sendRequest({ url: `http://${first}/`, allowedHosts: [first] })).rejects.toThrow(/not in this workspace's Script allowed hosts/);
+      await expect(sendRequest({ url: `http://${first}/`, allowedHosts: [first, `127.0.0.1:${tport}`] })).resolves.toMatchObject({ status: 200 });
+      await expect(sendRequest({ url: `http://${first}/` })).resolves.toMatchObject({ status: 200 });
+    } finally { hop.close(); target.close(); }
+  });
+});

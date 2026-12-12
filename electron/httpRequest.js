@@ -148,6 +148,18 @@ function decodeText(buf, contentType = '') {
  * opts.maxBytes: past this the body is not buffered; resolves with body '' and oversized: { res, chunks, sizeKnown }
  * Resolves { status, statusText, headers, body, isBase64, responseTime, size } or throws.
  */
+/** Is `url` on the list of script allowed hosts? Same rules as client/src/utils/scriptHosts.ts (exact host[:port], or *.domain). */
+function scriptHostAllowed(list, url) {
+  const want = url.host.toLowerCase();
+  const split = (h) => { const m = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(h); return m ? { name: m[1], port: m[2] || '' } : { name: h, port: '' }; };
+  const w = split(want);
+  return list.some((entry) => {
+    const e = split(String(entry).toLowerCase());
+    if (e.port !== w.port) return false;
+    return e.name.startsWith('*.') ? w.name.endsWith(e.name.slice(1)) && w.name.length > e.name.length - 1 : e.name === w.name;
+  });
+}
+
 async function sendRequest(payload, opts = {}, _redirects = 0) {
   const start = Date.now();
   const url = new URL(payload.url);
@@ -243,6 +255,7 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   if (payload.followRedirects !== false && [301, 302, 303, 307, 308].includes(status) && res.headers.location && _redirects < 10) {
     res.resume();
     const next = { ...payload, url: new URL(res.headers.location, url).href };
+    if (payload.allowedHosts && !scriptHostAllowed(payload.allowedHosts, new URL(next.url))) throw new Error(`Blocked: ${new URL(next.url).host} is not in this workspace's Script allowed hosts (the request was redirected there)`);
     if (status === 303 || ((status === 301 || status === 302) && method === 'POST')) { next.method = 'GET'; next.body = undefined; }
     if (!sameHost(url, new URL(next.url))) {
       // Another host gets none of the first one's credentials; a certificate picked by hostname is looked up again.
@@ -313,4 +326,4 @@ function certificateLoader(read, ttlMs = 60000) {
   return load;
 }
 
-module.exports = { isLinkLocalAddress, sendRequest, hostnameMatches, findClientCertificate, bypassProxy, sameHost, certificateLoader };
+module.exports = { scriptHostAllowed, isLinkLocalAddress, sendRequest, hostnameMatches, findClientCertificate, bypassProxy, sameHost, certificateLoader };

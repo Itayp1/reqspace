@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.14.2 (2026-12-12)
+- Script hosts also apply to redirects in the desktop app and the command line (a redirect to a host outside the list is refused), and `reqspace run` takes `--allow-host` to name the hosts scripts may call.
+
 ## 1.14.1 (2026-12-12)
 - Scripts can only call hosts on your workspace's new "Script hosts" list. When a script tries another host, a dialog asks you to Block it, Allow once, or Always allow it in the workspace (editors and owners; viewers can only block). Existing workspaces start with the hosts their requests already use. The Collection Runner blocks unlisted hosts instead of asking.
 

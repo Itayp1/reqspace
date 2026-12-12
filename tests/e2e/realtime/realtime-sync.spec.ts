@@ -1257,3 +1257,20 @@ test('a comment posted in another browser appears live in the open Comments tab'
   await ctxB.close();
 });
 });
+
+test('[SCRIPT-HOSTS] a host a teammate allows appears in an open Script hosts tab without a reload', async ({ page, browser }) => {
+  const emailB = await registerUser(page, 'hosts_observer', 'Observer');
+  const ctxA = await browser.newContext();
+  const emailA = await registerUser(await ctxA.newPage(), 'hosts_actor', 'Actor');
+  await ctxA.close();
+  const a = await apiAs(emailA);
+  const ws = await (await a.post('/api/workspaces', { data: { name: `Hosts RT ${Date.now()}` } })).json();
+  expect((await a.post(`/api/workspaces/${ws._id}/members`, { data: { email: emailB, role: 'editor' } })).status()).toBe(201);
+  await page.reload();
+  await selectWorkspace(page, ws._id);
+  await page.getByTestId('workspace-settings-btn').click();
+  await page.getByTestId('workspace-script-hosts-tab').click();
+  await expect(page.getByTestId('script-hosts-empty')).toBeVisible();
+  expect((await a.post(`/api/workspaces/${ws._id}/script-hosts`, { data: { host: 'teammate.example.test' } })).status()).toBe(201);
+  await expect(page.getByTestId('script-host-row').filter({ hasText: 'teammate.example.test' })).toBeVisible();
+});

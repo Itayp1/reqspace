@@ -7,6 +7,7 @@ import type { TransportRequest, TransportResponse } from '../transport/types';
 import { prepareRequest, scriptChain, scriptRequest, type PreparableRequest, type RequestFolder, type RequestGroup } from '../utils/prepareRequest';
 import { diffRequestMods, executeScript, type ScriptHost, type ScriptResult, type ScriptWorker } from '../utils/scriptHost';
 import { resolveText, scopeValues, varMap, type FileValue, type ScopeLists } from '../utils/varScopes';
+import { hostAllowed, hostOfUrl } from '../utils/scriptHosts';
 import { jumpIndex, requestPassed, type RunResult, type RunTest } from '../utils/runReport';
 
 export interface RunInput {
@@ -18,6 +19,8 @@ export interface RunInput {
   iterations: number;
   delayMs: number;
   settings: { followRedirects: boolean; verifySsl: boolean; timeout: number };
+  /** Hosts scripts may call (--allow-host). A script request to any other host fails. */
+  allowedHosts?: string[];
 }
 
 export interface RunIo {
@@ -73,6 +76,9 @@ export async function runCollection(input: RunInput, io: RunIo): Promise<RunResu
     createWorker: io.createWorker,
     send: (request) => io.send({ ...input.settings, ...request }),
     log: io.log,
+    // The command line cannot ask: a host is allowed only when --allow-host names it.
+    checkHost: async (url) => { const h = hostOfUrl(url); return !!h && hostAllowed(input.allowedHosts ?? [], h); },
+    allowedHosts: () => input.allowedHosts ?? [],
     scopes: (): ScopeLists => lists,
     readScope: (scope) => lists[scope],
     writeScope: (scope, variables) => { lists[scope] = variables; },

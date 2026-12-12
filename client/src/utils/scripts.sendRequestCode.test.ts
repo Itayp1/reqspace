@@ -32,7 +32,7 @@ vi.mock('../sandbox/worker?worker', () => {
   };
 });
 
-vi.mock('../store/scriptHostStore', () => ({ askScriptHost: async () => true }));
+vi.mock('../store/scriptHostStore', () => ({ askScriptHost: async () => true, useScriptHostStore: { getState: () => ({ hosts: [] }) } }));
 vi.mock('../transport', () => ({
   sendRequest,
 }));
