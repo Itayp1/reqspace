@@ -13,6 +13,8 @@ async function guestServer(context: BrowserContext, guestMode = true) {
 }
 
 test.describe('guest mode', () => {
+  // Guest mode is web only: the desktop app has its own start screen (Continue offline) and never enters it.
+  test.skip(process.env.REQSPACE_TARGET === 'electron', 'guest mode does not exist in the desktop app');
   test('first visit lands in the app as a guest, with the guest chrome', async ({ page, context }) => {
     await guestServer(context);
     await page.goto('/');
