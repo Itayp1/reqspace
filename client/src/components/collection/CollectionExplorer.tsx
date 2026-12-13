@@ -284,6 +284,15 @@ const pasteItems = (collectionId: string, folderId: string | null, here = '') =>
 
 // What is being dragged in the tree (dragover events cannot read the drag data).
 let dragged: { type: 'request' | 'folder'; id: string; name: string } | null = null;
+// A cancelled drag (Escape, drop outside) sends no dragleave to the hovered row: clear its highlight when any drag ends.
+const useClearOnDragEnd = (active: boolean, clear: () => void) => {
+  useEffect(() => {
+    if (!active) return;
+    window.addEventListener('dragend', clear);
+    window.addEventListener('drop', clear);
+    return () => { window.removeEventListener('dragend', clear); window.removeEventListener('drop', clear); };
+  }, [active, clear]);
+};
 
 /** True when `folderId` is `ancestorId` or lies inside it. */
 const isWithin = (folderId: string, ancestorId: string) => {
@@ -418,6 +427,7 @@ const RequestNodeImpl = ({
   const [isRenaming, setIsRenaming] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [dropPos, setDropPos] = useState<'before' | 'after' | null>(null);
+  useClearOnDragEnd(!!dropPos, useCallback(() => setDropPos(null), []));
   const { showContextMenu } = useContextMenu();
     
   
@@ -592,6 +602,7 @@ const FolderNodeImpl = ({
   const [isRenaming, setIsRenaming] = useState(false);
   const [creating, setCreating] = useState<'request' | 'folder' | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  useClearOnDragEnd(isDragOver, useCallback(() => setIsDragOver(false), []));
   const [isDragging, setIsDragging] = useState(false);
   const { showContextMenu } = useContextMenu();
   const canEdit = useCanEdit();
@@ -812,6 +823,7 @@ const CollectionNodeImpl = ({
   const [isRenaming, setIsRenaming] = useState(false);
   const [creating, setCreating] = useState<'request' | 'folder' | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  useClearOnDragEnd(isDragOver, useCallback(() => setIsDragOver(false), []));
   const [askDetach, setAskDetach] = useState(false);
   const { isFork, forkSyncError } = collection;
   const { showContextMenu } = useContextMenu();

@@ -762,6 +762,19 @@ test.describe('Favorites', () => {
     await expect(childrenOf(page, 'Payments').getByTestId('node-Cards')).toBeVisible();
   });
 
+  test('[COPY-PASTE-REQ-R2] R2-11 a cancelled drag (Escape) leaves no drop highlight or line behind', async ({ page }) => {
+    await seedOrders(page, 'cpr211esc');
+    await page.getByTestId('node-Orders API').click();
+    await page.getByTestId('node-Payments').click();
+    await dragOver(page, 'List orders', 'Refunds', 'middle');
+    await expect(treeNode(page, 'Refunds')).toHaveAttribute('data-drop-target', 'true');
+    await page.keyboard.press('Escape');
+    await page.mouse.move(700, 500, { steps: 5 });
+    await page.mouse.up();
+    await expect(page.locator('[data-drop-target]')).toHaveCount(0);
+    await expect(page.getByTestId('drop-line')).toHaveCount(0);
+  });
+
   test('[COPY-PASTE-REQ-R2] R2-12, R2-13 a dropped folder comes back open, flashes and says where it went; Move to… says it too', async ({ page }) => {
     await seedOrders(page, 'cpr212');
     await page.getByTestId('node-Orders API').click();
