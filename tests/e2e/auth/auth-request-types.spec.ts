@@ -1,5 +1,5 @@
 import { test, expect, API_URL, type Page, registerApi } from '../fixtures';
-import { pickOption, startNewRequest, registerUser } from '../helpers';
+import { pickOption, startNewRequest, registerUser, expandNode } from '../helpers';
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
 
 // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
@@ -59,7 +59,7 @@ test.describe('Auth types', () => {
   async function reloadAndOpen(page: Page, requestName: string) {
     await page.reload();
     await expect(page.getByTestId(`node-${COLLECTION}`)).toBeVisible();
-    await page.getByTestId(`node-${COLLECTION}`).click();
+    await expandNode(page, COLLECTION);
     const node = page.getByTestId(`node-${requestName}`);
     if (!(await node.isVisible().catch(() => false))) {
       await page.getByTestId(`node-${FOLDER}`).click();

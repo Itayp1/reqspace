@@ -1,6 +1,6 @@
 import { test, expect, API_URL, registerApi, type Page } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
-import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi, expandNode } from '../helpers';
 import { io } from 'socket.io-client';
 import { createHash } from 'crypto';
 import { mockServer, scene, envVar } from '../scene';
@@ -583,7 +583,7 @@ test('[BUG-1] global variables survive a socket reconnect', async ({ page }) => 
   const { wsId } = await scene(page, { url: 'https://mock.test/x?g={{gk}}' });
   expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [envVar('gk', 'gv')] }, headers: { origin: new URL(page.url()).origin } })).ok()).toBeTruthy();
   await page.reload();
-  await page.getByTestId('node-Col').click();
+  await expandNode(page, 'Col');
   await page.getByTestId('node-Req').click();
   await page.waitForLoadState('networkidle');
 
@@ -1071,7 +1071,7 @@ test.describe('Request comments', () => {
 
   async function openTheRequest(page: Page) {
     await expect(page.getByTestId(`node-${COLLECTION}`)).toBeVisible();
-    await page.getByTestId(`node-${COLLECTION}`).click();
+    await expandNode(page, COLLECTION);
     await page.getByTestId('node-Commented Request').click();
     await page.getByTestId('req-tab-comments').click();
   }

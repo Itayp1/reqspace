@@ -2,7 +2,7 @@ import http from 'node:http';
 import { test, expect } from '../fixtures';
 import { type Page } from '@playwright/test';
 import { scene, mockServer, envVar, fileVar } from '../scene';
-import { pickOption } from '../helpers';
+import { pickOption, expandNode } from '../helpers';
 import { seedRequest, registerAndOpenRequest } from './seed';
 import { registerUser } from '../helpers';
 
@@ -280,7 +280,7 @@ test('[FILE-VARS] a blocked Send keeps the last response on screen, marked "Not 
   // In EnvA the name has no file: there it is "not set".
   expect((await page.request.patch(`/api/environments/${envId}/variables`, { data: { key: 'contract', set: { key: 'contract', enabled: true, file: { name: 'c.txt', contentType: 'text/plain', mode: 'asis' } } } })).ok()).toBeTruthy();
   await page.reload();
-  await page.getByTestId('node-Col').click();
+  await expandNode(page, 'Col');
   await page.getByTestId('node-Req').click();
   await pickOption(page, 'env-select', { value: '' });
   await page.getByTestId('request-send-btn').click();

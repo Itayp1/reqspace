@@ -2,7 +2,7 @@ import { test, expect, API_URL, registerApi } from '../fixtures';
 import { type Page, request as pwRequest, type APIRequestContext } from '@playwright/test';
 import http from 'http';
 import { type AddressInfo } from 'net';
-import { registerUser } from '../helpers';
+import { registerUser, expandNode } from '../helpers';
 import { mockServer, scene, envVar, fileVar } from '../scene';
 
 test.describe('URL, headers and body of a sent request', () => {
@@ -289,7 +289,7 @@ test.describe('URL, headers and body of a sent request', () => {
     await page.getByTestId('save-req-submit-btn').click();
     await expect(page.getByTestId('save-req-name-input')).toBeHidden();
     await page.reload();
-    await page.getByTestId('node-FormCol').click();
+    await expandNode(page, 'FormCol');
     await page.getByTestId(`node-${name}`).click();
     await page.getByTestId('req-tab-body').click();
   }
@@ -331,7 +331,7 @@ test.describe('URL, headers and body of a sent request', () => {
     await page.getByTestId('save-req-submit-btn').click();
     await expect(page.getByTestId('save-req-name-input')).toBeHidden();
     await page.reload();
-    await page.getByTestId('node-FormCol').click();
+    await expandNode(page, 'FormCol');
     await page.getByTestId('node-BigFileReq').click();
     await page.getByTestId('req-tab-body').click();
     await expect(page.getByTestId('file-var-missing')).toHaveText('{{temp.big}} was a temporary file of a window that was closed or reloaded. Choose the file again.');
@@ -888,7 +888,7 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
   const xml = Buffer.from('<doc>contract</doc>');
   const reopen = async (page: Page) => {
     await page.reload();
-    await page.getByTestId('node-Col').click();
+    await expandNode(page, 'Col');
     await page.getByTestId('node-Req').click();
     await page.getByTestId('req-tab-body').click();
   };
