@@ -200,9 +200,9 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
-  /* A spinner is the only sign that work is still going (e.g. "Sending…"): keep it turning, slower. */
+  /* A spinner is the only sign that work is still going (e.g. "Sending…"): keep it turning. */
   .animate-spin {
-    animation-duration: 1.5s !important;
+    animation-duration: 1s !important;
     animation-iteration-count: infinite !important;
   }
 }
