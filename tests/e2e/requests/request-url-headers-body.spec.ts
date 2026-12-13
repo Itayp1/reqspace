@@ -163,6 +163,16 @@ test.describe('URL, headers and body of a sent request', () => {
     expect(hitsOn('/q')[0].url).toBe('/q?q=a%26b%20hello');
   });
 
+  test('[ADDR-DYN-STABLE] the invalid-address message keeps {{$guid}} as written instead of a new random value every moment', async ({ page }) => {
+    await newRequestPage(page);
+    await setUrl(page, '?a=b{{$guid}}=');
+    const text = page.getByTestId('url-warning-text');
+    await expect(text).toContainText('{{$guid}}');
+    const first = await text.textContent();
+    await page.waitForTimeout(1500);
+    expect(await text.textContent()).toBe(first);
+  });
+
   test('[D1.5] URL without scheme gets http://; javascript: gets a clear "unsupported protocol" error', async ({ page }) => {
     await newRequestPage(page);
     await setUrl(page, `localhost:${PORT}/noscheme`);
