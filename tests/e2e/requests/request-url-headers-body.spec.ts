@@ -163,11 +163,12 @@ test.describe('URL, headers and body of a sent request', () => {
     expect(hitsOn('/q')[0].url).toBe('/q?q=a%26b%20hello');
   });
 
-  test('[ADDR-DYN-STABLE] the invalid-address message keeps {{$guid}} as written instead of a new random value every moment', async ({ page }) => {
+  test('[ADDR-DYN-STABLE] the address message with {{$guid}} is made once on Send and does not change every moment', async ({ page }) => {
     await newRequestPage(page);
     await setUrl(page, '?a=b{{$guid}}=');
+    await page.getByTestId('request-send-btn').click();
     const text = page.getByTestId('url-warning-text');
-    await expect(text).toContainText('{{$guid}}');
+    await expect(text).toBeVisible();
     const first = await text.textContent();
     await page.waitForTimeout(1500);
     expect(await text.textContent()).toBe(first);
@@ -1143,52 +1144,80 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
   });
 });
 
-test.describe('[URL-CHECK] address warning before Send', () => {
-  test('an invalid host is named and underlined, a missing scheme is a hint, ws:// is not an http address; Send still goes', async ({ page }) => {
+test.describe('[URL-CHECK] address warning on Send, after the pre-request scripts', () => {
+  test('nothing is checked while typing; Send names and underlines an invalid host, a missing scheme is a hint, ws:// is not an http address; Send still goes', async ({ page }) => {
     await mockServer(page);
     await scene(page, { url: 'https://mock.test/ok' });
     const url = page.getByTestId('request-url-input');
+    const sendBtn = page.getByTestId('request-send-btn');
     const warning = page.getByTestId('url-warning');
     const text = page.getByTestId('url-warning-text');
     await expect(warning).toHaveCount(0);
 
     await url.fill('https://ggdgyd.com[]/users');
+    await url.blur();
+    await page.waitForTimeout(600);
+    await expect(warning).toHaveCount(0);
+    // The user may know better: Send is not blocked, the transport reports the failure.
+    await sendBtn.click();
     await expect(text).toHaveText('This is not a valid address: https://ggdgyd.com[]/users.');
     await expect(warning).toHaveAttribute('data-kind', 'invalid');
     await expect(page.getByTestId('url-bad-part')).toHaveText('ggdgyd.com[]');
     await expect(page.getByTestId('url-bar')).toHaveClass(/border-danger/);
     await expect(page.getByTestId('request-url-input')).toHaveAttribute('aria-describedby', /url-warning-/);
-    // The user may know better: Send is not blocked, the transport reports the failure.
-    await page.getByTestId('request-send-btn').click();
     await expect(page.getByTestId('response-status')).toBeVisible({ timeout: 20000 });
-
-    await url.fill('mock.test/x');
-    await expect(text).toHaveText('No http:// or https:// at the start. It will be sent as http://mock.test/x.');
-    await expect(page.getByTestId('url-bar')).toHaveClass(/border-warning/);
-
+    // Editing the address clears the old warning until the next Send.
     await url.fill('ws://localhost:8080');
+    await expect(warning).toHaveCount(0);
+    await sendBtn.click();
     await expect(text).toHaveText('Only http:// and https:// addresses can be sent.');
     await expect(page.getByTestId('url-bad-part')).toHaveText('ws:');
 
     await url.fill('https://mock.test/fine');
+    await sendBtn.click();
+    await expect(page.getByTestId('response-status')).toContainText('200');
     await expect(warning).toHaveCount(0);
-    await url.fill('');
-    await expect(warning).toHaveCount(0);
+
+    // Last: http://mock.test is not routed, so this Send does not end.
+    await url.fill('mock.test/x');
+    await sendBtn.click();
+    await expect(text).toHaveText('No http:// or https:// at the start. It will be sent as http://mock.test/x.');
+    await expect(page.getByTestId('url-bar')).toHaveClass(/border-warning/);
   });
 
-  test('an undefined {{variable}} is named with the environment, shown in red, and the warning goes once it resolves', async ({ page }) => {
+  test('an undefined {{variable}} is named with the environment on Send; a bad port shows the address as really sent', async ({ page }) => {
     await mockServer(page);
     await scene(page, { url: '{{apiHost}}/users' }, [envVar('baseUrl', 'https://mock.test')]);
     const warning = page.getByTestId('url-warning');
-    // Shown at once when a saved request with a bad URL opens.
-    await expect(warning).toContainText('{{apiHost}} is not defined in EnvA or Global.');
-    await expect(page.getByTestId('url-undefined-var')).toHaveText('{{apiHost}}');
-    await page.getByTestId('request-url-input').fill('{{baseUrl}}/users');
     await expect(warning).toHaveCount(0);
-    // A variable plus a bad port: the tip shows the address as it will really be sent.
-    await page.getByTestId('request-url-input').fill('{{baseUrl}}:99999/users');
+    const url = page.getByTestId('request-url-input');
+    await url.fill('{{nowhere}}/users');
+    await page.getByTestId('request-send-btn').click();
+    const dialog = page.getByRole('dialog');
+    if (await dialog.getByRole('button', { name: /run anyway/i }).isVisible({ timeout: 3000 }).catch(() => false)) await dialog.getByRole('button', { name: /run anyway/i }).click();
+    await expect(warning).toContainText('{{nowhere}} is not defined in EnvA or Global.');
+    await expect(page.getByTestId('url-undefined-var')).toHaveText('{{nowhere}}');
+    await url.fill('{{baseUrl}}:99999/users');
+    await page.getByTestId('request-send-btn').click();
     await expect(warning).toContainText('This is not a valid address: https://mock.test:99999/users.');
     await page.getByTestId('url-warning-text').hover();
     await expect(page.getByTestId('url-resolved')).toContainText('Resolved: https://mock.test:99999/users');
+  });
+
+  test('[URL-AFTER-SCRIPTS] a URL that the collection pre-request script completes is not flagged, before or after Send', async ({ page }) => {
+    const seen = await mockServer(page);
+    const { colId } = await scene(page, { url: '{{apiHost}}/users' });
+    const put = await page.request.put(`/api/collections/${colId}`, { data: { preRequestScript: "pm.variables.set('apiHost', 'https://mock.test');" } });
+    expect(put.ok(), await put.text()).toBeTruthy();
+    // The open tab comes back after the reload, with the collection's new script loaded.
+    await page.reload();
+    const warning = page.getByTestId('url-warning');
+    await expect(page.getByTestId('request-url-input')).toHaveValue('{{apiHost}}/users');
+    await page.waitForTimeout(600);
+    await expect(warning).toHaveCount(0);
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 15000 });
+    expect(seen.map((s) => s.url)).toContain('https://mock.test/users');
+    await expect(warning).toHaveCount(0);
   });
 });
