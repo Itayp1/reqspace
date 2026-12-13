@@ -340,6 +340,22 @@ test.describe('Auth tokens (mock server)', () => {
       await expect(page.getByTestId('auth-ntlm-unsupported')).toContainText('NTLM authentication is not supported. Choose another auth type.');
       await expect(page.getByTestId('auth-type-select')).toHaveValue('ntlm');
     });
+
+    test('the browser never fills saved logins into auth fields; the sign-in page still lets it', async ({ page }) => {
+      await scene(page, { request: { auth: { type: 'basic', basic: { username: 'u', password: 'p' } } } });
+      await page.getByTestId('req-tab-authorization').click();
+      // Browsers ignore autocomplete="off" on password fields; one-time-code keeps the password manager out.
+      await expect(page.getByTestId('auth-basic-username')).toHaveAttribute('autocomplete', 'off');
+      await expect(page.getByTestId('auth-basic-password')).toHaveAttribute('autocomplete', 'one-time-code');
+      await page.getByRole('button', { name: 'Show password' }).click();
+      await expect(page.getByTestId('auth-basic-password')).toHaveAttribute('autocomplete', 'off');
+      await page.getByRole('button', { name: 'Hide password' }).click();
+      await expect(page.getByTestId('auth-basic-password')).toHaveAttribute('autocomplete', 'one-time-code');
+
+      await page.context().clearCookies();
+      await page.goto('/login');
+      await expect(page.getByTestId('login-password')).toHaveAttribute('autocomplete', /current-password|new-password/);
+    });
   });
 
 });

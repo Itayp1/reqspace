@@ -535,6 +535,76 @@ test('SENDING-SPINNER: while a slow request is sending, the spinner keeps turnin
   expect(Number(anim[0].duration)).toBeGreaterThan(100);
 });
 
+test('SENDING-ELAPSED: a slow send shows the seconds it has waited, a slow note and a Cancel in the response pane', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.clock.install();
+  await registerUser(page, 'sendelapsed');
+  await page.route('https://mock.com/slow', () => { /* never answers */ });
+  await page.getByTestId('create-request-btn').click();
+  await page.getByTestId('request-url-input').fill('https://mock.com/slow');
+  await page.click('[data-testid="request-send-btn"]');
+  await expect(page.getByTestId('response-sending')).toBeVisible();
+  await expect(page.getByTestId('response-sending-elapsed')).toHaveCount(0);
+  await expect(page.getByTestId('response-sending-cancel')).toHaveCount(0);
+  await page.clock.fastForward(3000);
+  await expect(page.getByTestId('response-sending-elapsed')).toHaveText(/^[34] s$/);
+  await expect(page.getByTestId('response-sending-cancel')).toBeVisible();
+  await expect(page.getByTestId('response-sending-slow')).toHaveCount(0);
+  await expect(page.getByTestId('response-sending-timeout')).toHaveCount(0);
+  await page.clock.fastForward(9000);
+  await expect(page.getByTestId('response-sending-slow')).toHaveText('Still waiting for the server to answer.');
+  await page.clock.fastForward(63000);
+  await expect(page.getByTestId('response-sending-elapsed')).toHaveText(/^1 min 1[56] s$/);
+  await expect(page.getByRole('status').filter({ hasText: 'Sending…' })).not.toContainText('min');
+  await page.getByTestId('response-sending-cancel').click();
+  await expect(page.getByTestId('response-status')).toContainText('Canceled');
+  await expect(page.getByText('Request was canceled by user.')).toBeVisible();
+});
+
+test('SENDING-WHERE: while sending, the URL bar Cancel turns, the tab shows a spinner and the pane names the timeout', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.clock.install();
+  await registerUser(page, 'sendwhere');
+  await page.getByTestId('settings-btn').click();
+  await page.locator('#requestTimeout').fill('30000');
+  await page.getByTestId('global-settings-close-btn').click();
+  await page.route('https://mock.com/slow', () => { /* never answers */ });
+  await page.getByTestId('create-request-btn').click();
+  await page.getByTestId('request-url-input').fill('https://mock.com/slow');
+  await page.click('[data-testid="request-send-btn"]');
+  const cancel = page.getByTestId('request-cancel-btn');
+  await expect(cancel).toHaveAttribute('aria-label', 'Cancel sending');
+  const anim = await cancel.locator('svg').evaluate(el => el.getAnimations().map(a => ({ state: a.playState, iterations: a.effect?.getComputedTiming().iterations })));
+  expect(anim).toEqual([expect.objectContaining({ state: 'running', iterations: Infinity })]);
+  const activeTab = page.locator('[data-tab-id]').filter({ has: page.locator('[role=tab][aria-selected=true]') });
+  const sendingTabId = await activeTab.getAttribute('data-tab-id');
+  await expect(activeTab.getByTestId('tab-sending-indicator')).toBeVisible();
+  await page.clock.fastForward(2000);
+  await expect(page.getByTestId('response-sending-timeout')).toHaveText('Stops after 30 s (Request timeout in Settings)');
+  await page.getByTestId('new-tab-btn').click();
+  await expect(page.locator(`[data-tab-id="${sendingTabId}"]`).getByTestId('tab-sending-indicator')).toBeVisible();
+  await page.locator(`[data-tab-id="${sendingTabId}"] [role=tab]`).click();
+  await page.getByTestId('response-sending-cancel').click();
+  await expect(page.getByTestId('tab-sending-indicator')).toHaveCount(0);
+});
+
+test('SENDING-PHONE: on a phone Send switches to Response at once, with its Cancel, and the switch shows it is sending', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.clock.install();
+  await registerUser(page, 'sendphone');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('https://mock.com/slow', () => { /* never answers */ });
+  await page.getByTestId('create-request-btn').click();
+  await page.getByTestId('request-url-input').fill('https://mock.com/slow');
+  await page.click('[data-testid="request-send-btn"]');
+  await expect(page.getByTestId('mobile-view-response')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('response-sending')).toBeVisible();
+  await page.clock.fastForward(2000);
+  await expect(page.getByTestId('response-sending-cancel')).toBeVisible();
+  await page.getByTestId('mobile-view-request').click();
+  await expect(page.getByTestId('mobile-view-response-sending')).toBeVisible();
+});
+
 test('UI-EMPTY-PANE: with no response the pane is a 40px line without a splitter', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await scene(page);

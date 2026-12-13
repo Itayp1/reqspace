@@ -169,6 +169,8 @@ interface RequestStore {
   responsesByTab: Record<string, ResponseData | null>;
   /** Tabs with a Send in flight, each with what cancels it. */
   sendingTabs: Record<string, AbortController>;
+  /** When each tab's send started (ms), for the waiting counter. */
+  sendingSince: Record<string, number>;
 
   /** Opens (or selects) a tab. Returns false when the tab limit held it back for the limit dialog. */
   setActiveRequest: (req: ActiveRequest | null, opts?: OpenTabOptions) => boolean;
@@ -354,6 +356,7 @@ export const useRequestStore = create<RequestStore>()(
       activeResponse: null,
       responsesByTab: {},
       sendingTabs: {},
+      sendingSince: {},
 
       tabLimit: null,
 
@@ -550,9 +553,10 @@ export const useRequestStore = create<RequestStore>()(
 
       setSending: (tabId, controller) => set((state) => {
         const sendingTabs = { ...state.sendingTabs };
-        if (controller) sendingTabs[tabId] = controller;
-        else delete sendingTabs[tabId];
-        return { sendingTabs };
+        const sendingSince = { ...state.sendingSince };
+        if (controller) { sendingTabs[tabId] = controller; sendingSince[tabId] = Date.now(); }
+        else { delete sendingTabs[tabId]; delete sendingSince[tabId]; }
+        return { sendingTabs, sendingSince };
       }),
 
       markSaved: (pending) => set((state) => {

@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.14.23 (2026-12-13)
+- While a request is waiting for its answer you now see how many seconds it has been, a note when the server is slow, and a Cancel button right in the response area. The request's tab shows a small spinner, and on a phone Send switches to the response view at once.
+
 ## 1.14.22 (2026-12-13)
 - While a slow request is sending, the "Sending…" circle keeps turning, also when the system's "Reduce motion" setting is on. Before, it stood still, so it looked as if nothing was happening.
 

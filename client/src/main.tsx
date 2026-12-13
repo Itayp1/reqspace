@@ -6,8 +6,10 @@ import './index.css'
 import App from './App.tsx'
 import { ErrorBoundary } from './components/common/ErrorBoundary.tsx'
 import { installGlobalErrorHandlers } from './utils/errorReporter'
+import { installNoAutofill } from './utils/noAutofill'
 
 installGlobalErrorHandlers()
+installNoAutofill()
 
 // A focused number field changes its value when the mouse wheel turns over it, so scrolling a form silently
 // edits ports and limits. Dropping the focus first lets the wheel scroll the page instead.

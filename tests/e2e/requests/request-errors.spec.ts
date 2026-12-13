@@ -87,7 +87,7 @@ test.describe('unreachable and canceled requests', () => {
     });
     await scene(page, { url: 'https://slow.test/x' });
     await send(page);
-    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByTestId('request-cancel-btn').click();
     await expect(status(page)).toContainText('Canceled');
     await expect(page.getByTestId('response-body-viewer')).not.toContainText(/timed out/i);
     release();
@@ -103,7 +103,7 @@ test.describe('unreachable and canceled requests', () => {
       await route.fulfill({ status: 200, body: 'late', headers: cors }).catch(() => {});
     });
     await scene(page, { url: 'https://slow.test/first' });
-    const cancel = page.getByRole('button', { name: 'Cancel' });
+    const cancel = page.getByTestId('request-cancel-btn');
     await send(page);
     await expect(cancel).toBeVisible();
 
