@@ -1,6 +1,6 @@
 # What's new in reqSpace
 
-## 1.14.12 (2026-12-13)
+## 1.14.13 (2026-12-13)
 - Copy a request and paste it into any folder or collection: Copy and Paste in the tree's menu, or Ctrl/⌘+C and Ctrl/⌘+V on a selected tree row.
 - Dragging in the Collections tree is clearer: a line shows exactly where a request will go (also into another folder), the folder under the pointer lights up, a moved folder stays open, and the moved row flashes with a "Moved to …" message.
 
