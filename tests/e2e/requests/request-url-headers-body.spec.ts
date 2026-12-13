@@ -140,8 +140,8 @@ test.describe('URL, headers and body of a sent request', () => {
     await dialog.getByLabel('Param name').fill('limit');
     await dialog.getByLabel('Value', { exact: true }).fill('7');
     await apply();
-    // Typed values: closing asks first.
-    await page.getByRole('button', { name: 'Discard' }).click();
+    // FR-DISCARD: nothing is saved before Apply, so closing does not ask.
+    await expect(dialog).toHaveCount(0);
     await expect(page.getByTestId('request-url-input')).toHaveValue(`${base()}/bulk?limit=7`);
     await expect(page.getByTestId('kv-key-0')).toHaveValue('limit');
   });
