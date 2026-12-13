@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.14.10 (2026-12-13)
+- The "not a valid address" message no longer keeps changing when the address has {{$guid}} (or another dynamic variable): it shows the variable as you wrote it.
+
 ## 1.14.9 (2026-12-13)
 - On a phone, Bulk edit and Find and replace open across the full screen width again instead of a squeezed half-width panel.
 - The desktop app gets every update, not only the bigger ones: each new version is published as a desktop release, and the app updates itself to it.
