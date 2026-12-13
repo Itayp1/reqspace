@@ -6,7 +6,7 @@ import { useAuthStore } from '../../store/authStore';
 import { compareVersions, isVersion, lastSeenKey, listedVersions, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 
 /**
- * What's new (docs/plans/whats-new-spec.md): after an update a small card says so, once per user and browser;
+ * What's new (docs/plans/whats-new-spec.md): after a release (a new middle number) a small card says so, once per user and browser (seen as soon as it shows);
  * the list (the bundled CHANGELOG.md) opens from the card, the top bar's "More actions" menu and Settings > About.
  */
 const RUNNING = __APP_VERSION__;
@@ -27,20 +27,25 @@ const read = (userId: string) => { try { return localStorage.getItem(lastSeenKey
 const write = (userId: string, version: string) => { try { localStorage.setItem(lastSeenKey(userId), version); } catch { /* private mode */ } };
 
 interface Shown { /** Versions the user had not seen when the list was opened. */ fresh: string[]; /** The newer version this user saw here before (the server was rolled back). */ rolledBack?: string }
-const useWhatsNew = create<{ card: boolean; dialog: Shown | null }>(() => ({ card: false, dialog: null }));
+/** `prev`: the version seen before this open, when the card stored the running one (its New badges). */
+const useWhatsNew = create<{ card: boolean; dialog: Shown | null; prev?: string }>(() => ({ card: false, dialog: null }));
+
+/** This page load's decision per user: the card stays until the user acts, even if the app remounts; a reload never brings it back. */
+const opened = new Map<string, { card: boolean; prev?: string }>();
+const acted = () => opened.forEach((o) => { o.card = false; o.prev = undefined; });
 
 /** Seen: the running version is remembered (never a lower one than is stored). */
 function markSeen(): Shown {
   const userId = useAuthStore.getState().user?.id;
-  const stored = userId ? read(userId) : null;
+  const stored = useWhatsNew.getState().prev ?? (userId ? read(userId) : null);
   const older = isVersion(stored) && isVersion(RUNNING) && compareVersions(RUNNING, stored) < 0;
   const fresh = isVersion(RUNNING) ? unseenVersions(LOG, RUNNING, stored).map((e) => e.version) : [];
   if (userId && isVersion(RUNNING) && !older) write(userId, RUNNING);
   return { fresh, rolledBack: older ? stored! : undefined };
 }
 /** Opens the list (from the card, the menu or Settings). It also counts as seen. */
-export const openWhatsNew = () => useWhatsNew.setState({ card: false, dialog: markSeen() });
-const dismiss = () => { markSeen(); useWhatsNew.setState({ card: false }); };
+export const openWhatsNew = () => { const dialog = markSeen(); acted(); useWhatsNew.setState({ card: false, dialog, prev: undefined }); };
+const dismiss = () => { acted(); useWhatsNew.setState({ card: false, prev: undefined }); };
 
 const fmtDate = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 /** A dialog or a menu is open: the card waits (it never covers one). */
@@ -54,9 +59,15 @@ export function WhatsNewHost() {
   const [clear, setClear] = useState(false);
   useEffect(() => {
     if (!userId) return;
-    const r = whatsNewOnOpen(LOG, RUNNING, read(userId));
-    if (r.store) write(userId, r.store);
-    useWhatsNew.setState({ card: r.card });
+    // Decided once per page load and user (an effect that runs again must not see its own stored version).
+    if (!opened.has(userId)) {
+      const stored = read(userId);
+      const r = whatsNewOnOpen(LOG, RUNNING, stored);
+      if (r.store) write(userId, r.store);
+      opened.set(userId, { card: r.card, prev: r.card ? stored! : undefined });
+    }
+    const o = opened.get(userId)!;
+    useWhatsNew.setState({ card: o.card, prev: o.prev });
     return () => useWhatsNew.setState({ card: false, dialog: null });
   }, [userId]);
   useEffect(() => {

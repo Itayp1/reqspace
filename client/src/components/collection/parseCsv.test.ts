@@ -123,10 +123,13 @@ describe('whatsNewOnOpen', () => {
     expect(whatsNewOnOpen(log, '1.11.53', '1.12.0')).toEqual({ card: false });
   });
   it('newer, but no version in between has lines: stores it silently', () => {
-    expect(whatsNewOnOpen(log, '1.12.1', '1.12.0')).toEqual({ store: '1.12.1', card: false });
+    expect(whatsNewOnOpen(log, '1.13.1', '1.12.2')).toEqual({ store: '1.13.1', card: false });
   });
-  it('newer with lines: the card, and nothing is stored until the user acts', () => {
-    expect(whatsNewOnOpen(log, '1.12.0', '1.11.53')).toEqual({ card: true });
+  it('only a patch newer (same middle number): stores it silently, even with lines', () => {
+    expect(whatsNewOnOpen(log, '1.12.2', '1.12.0')).toEqual({ store: '1.12.2', card: false });
+  });
+  it('a new middle number with lines: the card once, and the version is stored right away', () => {
+    expect(whatsNewOnOpen(log, '1.12.0', '1.11.53')).toEqual({ store: '1.12.0', card: true });
   });
   it('a build with no version number shows nothing', () => {
     expect(whatsNewOnOpen(log, 'dev', '1.11.53')).toEqual({ card: false });

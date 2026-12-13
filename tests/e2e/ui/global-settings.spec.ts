@@ -674,13 +674,23 @@ test.describe("[WHATS-NEW] What's new", () => {
   const setSeen = async (page: any, v: string) => { const k = await seenKey(page); await page.evaluate(([key, val]: string[]) => localStorage.setItem(key, val), [k, v]); };
   const card = (page: any) => page.getByTestId('whats-new-card');
 
-  test('[WHATS-NEW] the first open stores the running version and shows nothing; after an update the card shows until Dismiss', async ({ page }) => {
+  test('[WHATS-NEW] the first open stores the running version and shows nothing; after a new middle version the card shows once', async ({ page }) => {
     await registerUser(page, 'whatsnew');
     await expect(page.getByTestId('workspace-select')).toBeVisible();
     await expect.poll(() => seen(page)).toBe(running);
     await expect(card(page)).toHaveCount(0);
 
-    // An older version was seen here: the card, which does not take focus and stores nothing by itself.
+    // Only a patch newer than the seen one: no card, the running version is stored.
+    const [maj, min, pat] = running.split('.').map(Number);
+    if (pat > 0) {
+      await setSeen(page, `${maj}.${min}.0`);
+      await page.reload();
+      await expect(page.getByTestId('workspace-select')).toBeVisible();
+      await expect.poll(() => seen(page)).toBe(running);
+      await expect(card(page)).toHaveCount(0);
+    }
+
+    // An older middle version was seen here: the card, which does not take focus, and counts as seen at once.
     await setSeen(page, '1.0.0');
     await page.reload();
     await expect(card(page)).toBeVisible();
@@ -689,17 +699,22 @@ test.describe("[WHATS-NEW] What's new", () => {
     await expect(card(page)).toHaveAttribute('role', 'status');
     await expect(page.getByTestId('whats-new-see')).toHaveText("See what's new");
     expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="whats-new-card"]'))).toBe(false);
-    expect(await seen(page)).toBe('1.0.0');
-    // Ignored: it is back on the next open.
-    await page.reload();
-    await expect(card(page)).toBeVisible();
+    expect(await seen(page)).toBe(running);
     // It never covers a dialog: it waits until the dialog closes.
     await page.getByTestId('settings-btn').click();
     await expect(page.getByTestId('about-section')).toBeVisible();
     await expect(card(page)).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(card(page)).toBeVisible();
+    // Ignored: it does not come back on the next open.
+    await page.reload();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await page.waitForTimeout(1000);
+    await expect(card(page)).toHaveCount(0);
 
+    await setSeen(page, '1.0.0');
+    await page.reload();
+    await expect(card(page)).toBeVisible();
     await page.getByTestId('whats-new-dismiss').click();
     await expect(card(page)).toHaveCount(0);
     expect(await seen(page)).toBe(running);

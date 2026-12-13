@@ -1,6 +1,7 @@
 # Project Rules & Test-Driven Repair Protocol
 
 ## Environment & Commands
+- **E2E runs only in GitHub Actions (owner, 2026-12-13; overrides every local e2e run named below).** Never run Playwright e2e (browser or Electron) on the user's machine. Write or update the tests, run unit tests (vitest/jest) and `tsc` locally, then push to `dev` (with the user's approval and a version bump) and let the Actions run be the check; a failure found there is fixed (F2P: the test that failed in CI is the reproduction) and pushed again. Wherever a rule below says to run e2e "locally", it means: in the Actions run.
 - **Test Command**: `pnpm exec playwright test` (runs the `sqlite` project; specs live in `tests/e2e/`)
 - **Single Test**: `pnpm exec playwright test <path-to-test>`
 - **Database**: SQLite, a fresh unique file per run in the OS temp dir (`playwright.config.ts` sets `DB_STORAGE_PATH`). Do NOT use `:memory:` — Sequelize's connection pool gives each connection a private empty DB, which breaks login. Never write SQLite files into the repo.
@@ -80,6 +81,7 @@ For every assigned bug, you MUST adhere to the following sequence:
 - The live site deploys only from `main` (`deploy.yml`: tests, then GHCR image and Coolify redeploy). Ask the user before moving `dev` to `main`.
 
 ## Changelog and "What's new"
-- The repo keeps one update file, `CHANGELOG.md` (repo root, newest version first). **Every change a user can see or do differently adds one plain-language line under its version in the same task** (what the user can now do, not how it was built). Bug fixes with a visible effect get a line too; internal refactors do not.
+- The repo keeps one update file, `CHANGELOG.md` (repo root, newest version first). **Add a line only for a topic the owner asks to add** (owner, 2026-12-13; one plain-language line under its version, what the user can now do, not how it was built). Do not add lines on your own for other changes.
+- The "reqSpace was updated" card shows only after a release (a new middle number, e.g. `1.14.x` -> `1.15.0`), never for a patch, and only once per user and browser: the version counts as seen as soon as the card shows.
 - The app shows a "What's new" card the first time a user opens it after an update (design: `docs/plans/whats-new-spec.md`), reading from `CHANGELOG.md`. The docs site changelog page (`reqspaceDocs`) is copied from the same file.
 - A feature's UI (including What's new) needs its prototype first, as for every feature.
