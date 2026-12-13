@@ -671,3 +671,22 @@ describe('columns holding user content are LONGTEXT on MySQL', () => {
     for (const dialect of ['sqlite', 'postgres', 'mssql']) expect(await run(dialect, 'TEXT')).toEqual([]);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MIGRATION-039: requests has no workspaceId column on a DB synced from the model
+// ─────────────────────────────────────────────────────────────────────────────
+describe('migration 039 script hosts prefill', () => {
+  it('pre-fills hosts through the request collection when requests has no workspaceId column', async () => {
+    const { SqlWorkspaceScriptHost } = require('../db/sql-models');
+    expect(Object.keys(await sq.getQueryInterface().describeTable('requests'))).not.toContain('workspaceId');
+    const ws = uuidv4();
+    const col = await SqlCollection.create({ id: uuidv4(), name: 'm039', workspaceId: ws, createdBy: uuidv4() });
+    await SqlRequest.create({ id: uuidv4(), collectionId: col.id, name: 'r', url: 'https://api.example.com/x', createdBy: uuidv4() });
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await require('../db/migrations/039-script-hosts-prefill').up({ context: sq.getQueryInterface() });
+    } finally { (console.log as any).mockRestore?.(); }
+    const hosts = (await SqlWorkspaceScriptHost.findAll({ where: { workspaceId: ws }, raw: true })).map((h: any) => h.host);
+    expect(hosts).toEqual(['api.example.com']);
+  });
+});

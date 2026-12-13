@@ -1,16 +1,20 @@
 import { QueryInterface } from 'sequelize';
-import { SqlRequest, SqlWorkspaceScriptHost } from '../sql-models';
+import { SqlCollection, SqlRequest, SqlWorkspaceScriptHost } from '../sql-models';
 import { hostsFromUrls } from '../../utils/scriptHosts';
 
 // Fills each workspace's script allowed hosts with the hosts its requests already call (public ones only, no {{variables}}),
 // so existing scripts keep working. Entries are marked 'migrated'. The table itself is created by sync().
 export async function up(_: { context: QueryInterface }) {
-  const rows = await SqlRequest.findAll({ attributes: ['workspaceId', 'url'], raw: true }) as unknown as Array<{ workspaceId: string | null; url: string | null }>;
+  // requests.workspaceId is not in the model (alter drops it, Postgres may never have it): go through the collection.
+  const cols = await SqlCollection.findAll({ attributes: ['id', 'workspaceId'], raw: true }) as unknown as Array<{ id: string; workspaceId: string | null }>;
+  const wsOf = new Map(cols.map((c) => [c.id, c.workspaceId]));
+  const rows = await SqlRequest.findAll({ attributes: ['collectionId', 'url'], raw: true }) as unknown as Array<{ collectionId: string; url: string | null }>;
   const byWorkspace = new Map<string, Set<string>>();
   for (const r of rows) {
-    if (!r.workspaceId || !r.url) continue;
-    if (!byWorkspace.has(r.workspaceId)) byWorkspace.set(r.workspaceId, new Set());
-    byWorkspace.get(r.workspaceId)!.add(r.url);
+    const workspaceId = wsOf.get(r.collectionId);
+    if (!workspaceId || !r.url) continue;
+    if (!byWorkspace.has(workspaceId)) byWorkspace.set(workspaceId, new Set());
+    byWorkspace.get(workspaceId)!.add(r.url);
   }
   let added = 0;
   for (const [workspaceId, urls] of byWorkspace) {
