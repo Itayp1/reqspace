@@ -99,7 +99,7 @@ interface CollectionStore {
   // Copy / paste in the tree: the copied request (session only, cleared on a workspace switch).
   copiedRequest: { id: string; name: string } | null;
   copyRequest: (id: string) => void;
-  pasteRequest: (collectionId: string, folderId: string | null) => Promise<void>;
+  pasteRequest: (collectionId: string, folderId: string | null) => Promise<ApiRequest | undefined>;
   moveRequest: (id: string, newCollectionId: string, newFolderId: string | null) => Promise<void>;
   moveFolder: (folderId: string, newCollectionId: string, newParentFolderId: string | null) => Promise<void>;
   reorderItems: (type: 'collection' | 'folder' | 'request', items: { id: string; order: number }[]) => Promise<void>;
@@ -181,7 +181,7 @@ function definedOnly<T extends Record<string, any>>(obj: T): Partial<T> {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined && v !== null)) as Partial<T>;
 }
 
-function findFolder(id: string): Folder | undefined {
+export function findFolder(id: string): Folder | undefined {
   for (const arr of Object.values(useCollectionStore.getState().foldersByCollection)) {
     if (Array.isArray(arr)) { const f = (arr as Folder[]).find(x => x._id === id); if (f) return f; }
   }
@@ -195,13 +195,31 @@ function findRequest(id: string): ApiRequest | undefined {
   return undefined;
 }
 
-async function copyRequestInto(source: ApiRequest, collectionId: string, folderId: string | null, name: string) {
+/** "Collection › Folder › Sub-folder" for a place in the tree. */
+export function placePath(collectionId: string, folderId: string | null): string {
+  const names: string[] = [];
+  for (let f = folderId ? findFolder(folderId) : undefined, guard = 0; f && guard < 50; f = f.parentFolderId ? findFolder(f.parentFolderId) : undefined, guard++) names.unshift(f.name);
+  return [useCollectionStore.getState().collections.find(c => c._id === collectionId)?.name ?? '', ...names].join(' › ');
+}
+
+/** Deleting the copied request, or the folder / collection that holds it, clears the copy (round 2, R2-2). */
+function dropCopyInside(containerId: string) {
+  const copied = useCollectionStore.getState().copiedRequest;
+  const r = copied && findRequest(copied.id);
+  if (!copied) return;
+  let inside = !r || r._id === containerId || r.collectionId === containerId;
+  for (let f = r?.folderId ?? null, guard = 0; !inside && f && guard < 50; f = findFolder(f)?.parentFolderId ?? null, guard++) inside = f === containerId;
+  if (inside) useCollectionStore.setState({ copiedRequest: null });
+}
+
+async function copyRequestInto(source: ApiRequest, collectionId: string, folderId: string | null, name: string): Promise<ApiRequest> {
   // The saved responses (snapshots) come along.
   const res = await api.post(`/collections/${collectionId}/requests`, { ...requestCopyPayload(source, name, folderId), copySnapshotsFrom: source._id });
   useCollectionStore.setState((state) => {
     const parentId = res.data.folderId || res.data.collectionId;
     return { requestsByFolder: { ...state.requestsByFolder, [parentId]: appendUnique(state.requestsByFolder[parentId] as ApiRequest[], res.data) } };
   });
+  return res.data;
 }
 
 async function copyFolderTree(sourceId: string, collectionId: string, parentFolderId: string | null, name: string): Promise<void> {
@@ -653,6 +671,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   },
 
   deleteCollection: async (id) => {
+    dropCopyInside(id);
     set((state) => {
       const nextF = { ...state.foldersByCollection };
       delete nextF[id];
@@ -748,6 +767,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   },
 
   deleteFolder: async (id) => {
+    dropCopyInside(id);
     set((state) => {
       const nextF = { ...state.foldersByCollection };
       for (const key of Object.keys(nextF)) {
@@ -802,6 +822,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   },
 
   renameRequest: async (id, name) => {
+    if (get().copiedRequest?.id === id) set({ copiedRequest: { id, name } }); // the Paste label follows (R2-3)
     set((state) => ({
       requestsByFolder: Object.fromEntries(
         Object.entries(state.requestsByFolder).map(([k, v]) => [k, Array.isArray(v) ? v.map((req: any) => req._id === id ? { ...req, name } : req) : v])
@@ -825,6 +846,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   },
 
   deleteRequest: async (id) => {
+    dropCopyInside(id);
     set((state) => {
       const nextR = { ...state.requestsByFolder };
       for (const key of Object.keys(nextR)) {
@@ -855,7 +877,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     const source = findRequest(id);
     if (!source) return;
     set({ copiedRequest: { id, name: source.name } });
-    useToastStore.getState().addToast('info', `Copied "${source.name}". Open a folder's or collection's menu and choose Paste.`);
+    useToastStore.getState().addToast('info', `Copied "${source.name}". Open a folder's or collection's menu and choose Paste.`, undefined, undefined, 'tree');
   },
 
   pasteRequest: async (collectionId, folderId) => {
@@ -871,15 +893,15 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     const siblings = get().requestsByFolder[folderId || collectionId];
     const taken = Array.isArray(siblings) ? (siblings as ApiRequest[]).map(r => r.name) : [];
     const name = taken.includes(source.name) ? uniqueName(`${source.name} (Copy)`, taken) : source.name;
+    let created: ApiRequest;
     try {
-      await copyRequestInto(source, collectionId, folderId, name);
+      created = await copyRequestInto(source, collectionId, folderId, name);
     } catch (err: any) {
       useToastStore.getState().addToast('error', err?.response?.data?.message || 'Action failed');
       return;
     }
-    const col = get().collections.find(c => c._id === collectionId)?.name ?? '';
-    const path = folderId ? `${col} › ${findFolder(folderId)?.name ?? ''}` : col;
-    useToastStore.getState().addToast('success', `Pasted "${name}" into ${path}.`);
+    useToastStore.getState().addToast('success', `Pasted "${name}" into ${placePath(collectionId, folderId)}.`, undefined, undefined, 'tree');
+    return created;
   },
 
   moveRequest: async (id, newCollectionId, newFolderId) => {

@@ -8,6 +8,8 @@ interface MoveRequestModalProps {
   requestId: string;
   requestName: string;
   onClose: () => void;
+  /** Called after a successful move (the tree shows and announces the new place). */
+  onMoved?: (collectionId: string, folderId: string | null) => void;
 }
 
 const FolderTreeNode = ({
@@ -53,8 +55,8 @@ const FolderTreeNode = ({
   );
 };
 
-export const MoveRequestModal: React.FC<MoveRequestModalProps> = ({ requestId, requestName, onClose }) => {
-  const { collections, moveRequest, toggleCollectionOpen, loadCollectionChildren } = useCollectionStore();
+export const MoveRequestModal: React.FC<MoveRequestModalProps> = ({ requestId, requestName, onClose, onMoved }) => {
+  const { collections, moveRequest, openCollection, loadCollectionChildren } = useCollectionStore();
   const { folders } = useLoadedTree();
 
   // Lazy-loaded tree: make sure every collection's folders are available to pick from.
@@ -92,7 +94,8 @@ export const MoveRequestModal: React.FC<MoveRequestModalProps> = ({ requestId, r
         : folders.find(f => f._id === selectedId)?.collectionId || '';
       const newFolderId = selectedType === 'folder' ? selectedId : null;
       await moveRequest(requestId, newCollectionId, newFolderId);
-      if (newCollectionId) toggleCollectionOpen(newCollectionId);
+      if (newCollectionId) openCollection(newCollectionId);
+      onMoved?.(newCollectionId, newFolderId);
       onClose();
     } finally {
       setLoading(false);

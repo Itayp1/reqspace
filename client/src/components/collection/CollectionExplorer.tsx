@@ -1,7 +1,7 @@
 import React, { Fragment, startTransition, useState, useRef, useEffect, useMemo, useCallback, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { useCollectionStore } from '../../store/collectionStore';
+import { useCollectionStore, findFolder, placePath } from '../../store/collectionStore';
 import type { Collection, Folder, ApiRequest } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import type { ActiveRequest } from '../../store/requestStore';
@@ -58,7 +58,7 @@ interface MoveConfig {
 
 // ג”€ג”€ Action Menu ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
 
-type MenuOpt = { label: string; onClick: () => void; danger?: boolean; separator?: boolean; icon?: React.ReactNode };
+type MenuOpt = { label: string; onClick: () => void; danger?: boolean; separator?: boolean; icon?: React.ReactNode; title?: string; menuTestId?: string };
 
 export const ActionMenu = ({
   options: optionsProp,
@@ -137,7 +137,8 @@ export const ActionMenu = ({
             {opt.separator && idx > 0 && <div role="separator" data-testid="action-menu-separator" className="my-1 border-t border-border" />}
             <button
               role="menuitem"
-              data-testid={`action-menu-${opt.label.replace(/…$/, '').replace(/\s+/g, '-').toLowerCase()}`}
+              data-testid={opt.menuTestId ?? `action-menu-${opt.label.replace(/…$/, '').replace(/\s+/g, '-').toLowerCase()}`}
+              title={opt.title}
               className={`w-full text-left px-3 py-2 text-sm whitespace-nowrap truncate cursor-pointer hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${opt.danger ? 'text-danger' : 'text-text'}`}
               onClick={(e) => {
                 e.stopPropagation();
@@ -247,11 +248,74 @@ const findReplaceItems = (collectionId: string, folderId: string | null) => [
 export const forRole = <T extends { label: string }>(canEdit: boolean, options: T[]) =>
   canEdit ? options : options.filter(o => !EDITOR_ONLY_ACTIONS.has(o.label) && !(o as { editorOnly?: boolean }).editorOnly);
 
+/** Shows where a paste or move landed: scrolls the row into view (focusing it if asked) and flashes it once (1.6 s). */
+const flashRow = (id: string, focus: boolean) => {
+  let tries = 0;
+  const timer = setInterval(() => {
+    const el = document.querySelector<HTMLElement>(`[data-testid="collection-tree"] [data-node-id="${CSS.escape(id)}"]`);
+    if (el) {
+      clearInterval(timer);
+      el.scrollIntoView({ block: 'nearest' });
+      if (focus) el.focus({ preventScroll: true });
+      el.dataset.flash = 'true';
+      setTimeout(() => { delete el.dataset.flash; }, 1600);
+    } else if (++tries > 40) clearInterval(timer);
+  }, 50);
+};
+
+/** After a drop or Move to…: the moved row flashes and a toast says where it went (it replaces the previous one). */
+const announceMove = (id: string, name: string, collectionId: string, folderId: string | null) => {
+  useToastStore.getState().addToast('success', `Moved "${name}" to ${placePath(collectionId, folderId)}.`, undefined, undefined, 'tree');
+  flashRow(id, false);
+};
+
+const pasteInto = (collectionId: string, folderId: string | null) => {
+  void useCollectionStore.getState().pasteRequest(collectionId, folderId).then((r) => { if (r) flashRow(r._id, true); });
+};
+
 // "Paste "<name>"" while a request is copied (its label changes, so it is marked editor-only by flag).
 const pasteItems = (collectionId: string, folderId: string | null, here = '') => {
   const copied = useCollectionStore.getState().copiedRequest;
-  return copied ? [{ label: `Paste "${copied.name}"${here}`, editorOnly: true, onClick: () => { void useCollectionStore.getState().pasteRequest(collectionId, folderId); } }] : [];
+  if (!copied) return [];
+  const label = `Paste "${copied.name}"${here}`;
+  const testId = here ? 'action-menu-paste-here' : 'action-menu-paste';
+  return [{ label, title: label, testId, menuTestId: testId, editorOnly: true, onClick: () => pasteInto(collectionId, folderId) }];
 };
+
+// What is being dragged in the tree (dragover events cannot read the drag data).
+let dragged: { type: 'request' | 'folder'; id: string; name: string } | null = null;
+
+/** True when `folderId` is `ancestorId` or lies inside it. */
+const isWithin = (folderId: string, ancestorId: string) => {
+  for (let f: string | null | undefined = folderId, guard = 0; f && guard < 50; f = findFolder(f)?.parentFolderId, guard++) if (f === ancestorId) return true;
+  return false;
+};
+
+/** Drop of a request on a request row: it goes into that row's list, before or after it (round 2, R2-9 / R2-10). */
+const dropRequestAt = async (d: { id: string; name: string }, target: ApiRequest, pos: 'before' | 'after') => {
+  const st = useCollectionStore.getState();
+  const folderId = target.folderId ?? null;
+  const key = folderId || target.collectionId;
+  const current = st.requestsByFolder[key];
+  const same = Array.isArray(current) && current.some(r => r._id === d.id);
+  try {
+    if (!same) await st.moveRequest(d.id, target.collectionId, folderId);
+    const list = useCollectionStore.getState().requestsByFolder[key];
+    const ids = (Array.isArray(list) ? list as ApiRequest[] : []).map(r => r._id).filter(id => id !== d.id);
+    ids.splice(ids.indexOf(target._id) + (pos === 'after' ? 1 : 0), 0, d.id);
+    await st.reorderItems('request', ids.map((id, i) => ({ id, order: i })));
+  } catch (err) {
+    console.error('Drop failed', err);
+    return;
+  }
+  if (same) flashRow(d.id, false);
+  else announceMove(d.id, d.name, target.collectionId, folderId);
+};
+
+// The ring on a focused tree row (round 2, R2-4); on touch only for keyboard focus.
+const FOCUS_RING = 'focus:outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-primary)] pointer-fine:focus:shadow-[inset_0_0_0_2px_var(--color-primary)]';
+// A folder / collection row under a dragged item: highlighted, no border (nothing shifts).
+const DROP_TARGET = 'bg-primary/15 shadow-[inset_0_0_0_1px_var(--color-primary)] text-text';
 
 // Ctrl/Cmd+C and V on a focused tree row (a click focuses it). Not while typing in the row (rename).
 const clipboardKeys = (canEdit: boolean, onCopy: (() => void) | null, paste: () => void) => (e: React.KeyboardEvent) => {
@@ -353,6 +417,7 @@ const RequestNodeImpl = ({
   const canEdit = useCanEdit();
   const [isRenaming, setIsRenaming] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [dropPos, setDropPos] = useState<'before' | 'after' | null>(null);
   const { showContextMenu } = useContextMenu();
     
   
@@ -404,43 +469,51 @@ const RequestNodeImpl = ({
     <>
     <div
       data-testid="node-container"
+      data-node-id={request._id}
       draggable={canEdit && !isRenaming}
       onDragStart={(e) => {
         e.stopPropagation();
         e.dataTransfer.setData('application/json', JSON.stringify({ type: 'request', id: request._id, name: request.name }));
         e.dataTransfer.effectAllowed = 'move';
+        dragged = { type: 'request', id: request._id, name: request.name };
         setIsDragging(true);
       }}
-      onDragEnd={() => setIsDragging(false)}
-      onDragOver={(e) => { if (canEdit) e.preventDefault(); }}
-      onDrop={async (e) => {
-        // Drop on a sibling request = reorder (QA-44). Other drops bubble to the folder/collection (move).
-        let dragged: { type?: string; id?: string } = {};
-        try { dragged = JSON.parse(e.dataTransfer.getData('application/json') || '{}'); } catch { return; }
-        if (dragged.type !== 'request' || !dragged.id || dragged.id === request._id) return;
-        const list = Object.values(useCollectionStore.getState().requestsByFolder)
-          .find(l => Array.isArray(l) && l.some(r => r._id === request._id)) as ApiRequest[] | undefined;
-        if (!list || !list.some(r => r._id === dragged.id)) return;
+      onDragEnd={() => { dragged = null; setIsDragging(false); }}
+      onDragOver={(e) => {
+        // A request over a request row: a line on its top or bottom edge says where it goes (QA-44, R2-9).
+        if (!canEdit || dragged?.type !== 'request' || dragged.id === request._id) return;
         e.preventDefault();
         e.stopPropagation();
-        const ids = list.map(r => r._id).filter(id => id !== dragged.id);
-        ids.splice(ids.indexOf(request._id), 0, dragged.id);
-        await useCollectionStore.getState().reorderItems('request', ids.map((id, i) => ({ id, order: i })));
+        const r = e.currentTarget.getBoundingClientRect();
+        const pos = e.clientY < r.top + r.height / 2 ? 'before' : 'after';
+        if (pos !== dropPos) setDropPos(pos);
+      }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropPos(null); }}
+      onDrop={(e) => {
+        setDropPos(null);
+        const d = dragged;
+        if (!canEdit || d?.type !== 'request' || d.id === request._id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const r = e.currentTarget.getBoundingClientRect();
+        void dropRequestAt(d, request, e.clientY < r.top + r.height / 2 ? 'before' : 'after');
       }}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions() }); }}
       tabIndex={-1}
       onKeyDown={clipboardKeys(canEdit, () => useCollectionStore.getState().copyRequest(request._id),
-        () => { void useCollectionStore.getState().pasteRequest(request.collectionId, request.folderId ?? null); })}
-      className={`flex ${isRenaming ? 'items-center' : 'items-start'} group px-2 py-1.5 rounded cursor-pointer transition-opacity ${
+        () => pasteInto(request.collectionId, request.folderId ?? null))}
+      className={`relative flex ${isRenaming ? 'items-center' : 'items-start'} group px-2 py-1.5 rounded cursor-pointer transition-opacity ${FOCUS_RING} ${
         isDragging ? 'opacity-30 bg-border' : ''
       } ${isActive ? 'bg-hover text-text shadow-[inset_2px_0_0_var(--color-primary)]' : 'hover:bg-hover text-text-muted'}`}
       onClick={handleClick}
       onDoubleClick={() => { if (canEdit) setIsRenaming(true); }}
     >
+      {dropPos && <div data-testid="drop-line" data-position={dropPos} aria-hidden="true" className={`absolute inset-x-0 h-0.5 bg-primary pointer-events-none ${dropPos === 'before' ? 'top-0' : 'bottom-0'}`} />}
       {/* items-start on the row: a name that wraps keeps its method label on its first line (UX-105).
-          While renaming the label steps aside so the input gets the whole row (UX-101). */}
+          While renaming the label steps aside so the input gets the whole row (UX-101).
+          Left-aligned: the label starts where a sibling folder's chevron starts (R2-14). */}
       {!isRenaming && (
-        <span className={`mr-2 text-2xs leading-5 font-semibold font-mono text-right w-12 shrink-0 ${getMethodColor(request.method || 'GET')}`}>
+        <span className={`mr-2 text-2xs leading-5 font-semibold font-mono text-left w-12 shrink-0 ${getMethodColor(request.method || 'GET')}`}>
           {(request.method || 'GET').toUpperCase()}
         </span>
       )}
@@ -542,33 +615,32 @@ const FolderNodeImpl = ({
   }, [isOpen, folder._id, collectionId, loadFolderChildren]);
 
 
+  // A folder cannot go into itself or into one of its own sub-folders (R2-11).
+  const canDropHere = () => canEdit && !!dragged && (dragged.type === 'request' || !isWithin(folder._id, dragged.id));
+
   const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
     e.stopPropagation();
+    if (!canDropHere()) { e.dataTransfer.dropEffect = 'none'; return; }
+    e.preventDefault();
     setIsDragOver(true);
   };
 
   const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
     e.stopPropagation();
-    setIsDragOver(false);
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsDragOver(false);
   };
 
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
+    const d = dragged;
+    if (!d || !canDropHere()) return;
     try {
-      const raw = e.dataTransfer.getData('application/json');
-      if (!raw) return;
-      const data = JSON.parse(raw);
-      if (data.type === 'request') {
-        await moveRequest(data.id, collectionId, folder._id);
-        if (!isOpenState) setIsOpen(true);
-      } else if (data.type === 'folder' && data.id !== folder._id) {
-        await moveFolder(data.id, collectionId, folder._id);
-        if (!isOpenState) setIsOpen(true);
-      }
+      if (d.type === 'request') await moveRequest(d.id, collectionId, folder._id);
+      else { revealState.open.add(d.id); await moveFolder(d.id, collectionId, folder._id); } // comes back open (R2-12)
+      setIsOpen(true);
+      announceMove(d.id, d.name, collectionId, folder._id);
     } catch (err) {
       console.error('Drop failed', err);
     }
@@ -610,18 +682,20 @@ const FolderNodeImpl = ({
           e.stopPropagation();
           e.dataTransfer.setData('application/json', JSON.stringify({ type: 'folder', id: folder._id, name: folder.name }));
           e.dataTransfer.effectAllowed = 'move';
+          dragged = { type: 'folder', id: folder._id, name: folder.name };
           setIsDragging(true);
         }}
-        onDragEnd={() => setIsDragging(false)}
+        onDragEnd={() => { dragged = null; setIsDragging(false); }}
         onDragOver={handleDragOver}
         onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions }); }}
         tabIndex={-1}
-        onKeyDown={clipboardKeys(canEdit, null, () => { setIsOpen(true); void useCollectionStore.getState().pasteRequest(collectionId, folder._id); })}
+        onKeyDown={clipboardKeys(canEdit, null, () => { setIsOpen(true); pasteInto(collectionId, folder._id); })}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`flex items-center group px-2 py-1.5 rounded cursor-pointer transition-all ${
+        data-drop-target={isDragOver || undefined}
+        className={`flex items-center group px-2 py-1.5 rounded cursor-pointer transition-all ${FOCUS_RING} ${
           isDragOver
-            ? 'bg-primary/15 border border-primary text-text'
+            ? DROP_TARGET
             : isDragging
             ? 'opacity-30 bg-border'
             : 'hover:bg-hover'
@@ -794,32 +868,28 @@ const CollectionNodeImpl = ({
 
 
   const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
     e.stopPropagation();
+    if (!canEdit || !dragged) { e.dataTransfer.dropEffect = 'none'; return; }
+    e.preventDefault();
     setIsDragOver(true);
   };
 
   const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
     e.stopPropagation();
-    setIsDragOver(false);
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsDragOver(false);
   };
 
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
+    const d = dragged;
+    if (!canEdit || !d) return;
     try {
-      const raw = e.dataTransfer.getData('application/json');
-      if (!raw) return;
-      const data = JSON.parse(raw);
-      if (data.type === 'request') {
-        await moveRequest(data.id, collection._id, null);
-        if (!isOpen) onToggle();
-      } else if (data.type === 'folder') {
-        await moveFolder(data.id, collection._id, null);
-        if (!isOpen) onToggle();
-      }
+      if (d.type === 'request') await moveRequest(d.id, collection._id, null);
+      else { revealState.open.add(d.id); await moveFolder(d.id, collection._id, null); } // comes back open (R2-12)
+      if (!isOpen) onToggle();
+      announceMove(d.id, d.name, collection._id, null);
     } catch (err) {
       console.error(err);
     }
@@ -900,12 +970,13 @@ const CollectionNodeImpl = ({
         onDragOver={handleDragOver}
           onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions }); }}
           tabIndex={-1}
-          onKeyDown={clipboardKeys(canEdit, null, () => { if (!isOpen) onToggle(); void useCollectionStore.getState().pasteRequest(collection._id, null); })}
+          onKeyDown={clipboardKeys(canEdit, null, () => { if (!isOpen) onToggle(); pasteInto(collection._id, null); })}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-        className={`flex items-center group px-2 py-1.5 rounded cursor-pointer transition-all ${
+        data-drop-target={isDragOver || undefined}
+        className={`flex items-center group px-2 py-1.5 rounded cursor-pointer transition-all ${FOCUS_RING} ${
           isDragOver
-            ? 'bg-primary/15 border border-primary text-text'
+            ? DROP_TARGET
             : 'hover:bg-hover'
         }`}
         onClick={(e) => { if (!isRenaming) { e.stopPropagation(); onToggle(); } }}
@@ -971,7 +1042,7 @@ const CollectionNodeImpl = ({
       </div>
 
       {isOpen && (
-        <div className="ml-4 border-l border-border pl-2">
+        <div className="ml-2 border-l border-border pl-3">
           {isLoading && <div className="text-text-muted text-xs py-1 px-2 ml-4">Loading…</div>}
           {!isLoading && childFolders.map(folder => (
             <FolderNode
@@ -1544,6 +1615,13 @@ export const CollectionExplorer: React.FC = () => {
           requestId={moveConfig.requestId}
           requestName={moveConfig.requestName}
           onClose={() => setMoveConfig(m => ({ ...m, isOpen: false }))}
+          onMoved={(collectionId, folderId) => {
+            // Open the way to the new place, then flash the row and say where it went (R2-13).
+            useCollectionStore.getState().openCollection(collectionId);
+            for (let f = folderId, guard = 0; f && guard < 50; f = findFolder(f)?.parentFolderId ?? null, guard++) revealState.open.add(f);
+            window.dispatchEvent(new Event('reveal-in-tree'));
+            announceMove(moveConfig.requestId, moveConfig.requestName, collectionId, folderId);
+          }}
         />
       )}
 

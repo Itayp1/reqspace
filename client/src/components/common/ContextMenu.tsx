@@ -12,6 +12,8 @@ interface ContextMenuProps {
     /** Draw a divider above this item (groups create / manage / share / delete). */
     separator?: boolean;
     testId?: string;
+    /** Tooltip with the full label (long labels are cut with "…"). */
+    title?: string;
   }[];
   onClose: () => void;
 }
@@ -84,6 +86,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
         <button
           role="menuitem"
           data-testid={item.testId ?? 'context-menu-item'}
+          title={item.title}
           className={`w-full flex items-center gap-2 px-3 py-2 text-sm text-left whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary transition-colors ${
             item.danger
               ? 'text-danger hover:bg-danger-subtle focus-visible:bg-danger-subtle hover:text-danger focus-visible:text-danger'
