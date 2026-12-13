@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { startNewRequest, registerUser, pickOption, apiAs, selectWorkspace, activeWorkspaceId, createCollectionUi, addViaMenu, treeNode, openNodeMenu } from '../helpers';
+import { startNewRequest, registerUser, pickOption, apiAs, selectWorkspace, activeWorkspaceId, createCollectionUi, addViaMenu, treeNode, openNodeMenu, expandNode } from '../helpers';
 import { type Page } from '@playwright/test';
 import { mockServer, scene, envVar, fileVar } from '../scene';
 
@@ -281,7 +281,7 @@ test.describe('variable hover tooltip', () => {
     const { colId } = await scene(page, { url: 'https://mock.test/{{colv}}/{{only}}' }, [envVar('colv', 'from-env')]);
     expect((await page.request.put(`/api/collections/${colId}`, { data: { variables: [{ key: 'colv', value: 'from-col', enabled: true }, { key: 'only', value: 'col-only', enabled: true }] } })).ok()).toBeTruthy();
     await page.reload();
-    await page.getByTestId('node-Col').click();
+    await expandNode(page, 'Col');
     await page.getByTestId('node-Req').click();
     await pickOption(page, 'env-select', 'EnvA');
     await page.getByText('Extension not active').waitFor({ timeout: 5000 }).catch(() => {});
@@ -606,7 +606,7 @@ test.describe('Variable resolution on send', () => {
     // In the environment a file variable replaces the text row of that name.
     await fileVar(page, wsId, 'contract', Buffer.from(xml), { envId, name: 'contract.xml', contentType: 'application/xml', mode: 'asis' });
     await page.reload();
-    await page.getByTestId('node-Col').click();
+    await expandNode(page, 'Col');
     await page.getByTestId('node-Req').click();
     await pickOption(page, 'env-select', 'EnvA');
     await page.getByTestId('request-send-btn').click();
@@ -624,7 +624,7 @@ test.describe('Variable resolution on send', () => {
     // The name with no file yet (as a copy to another workspace, or an import without files, leaves it).
     expect((await page.request.patch(`/api/environments/${envId}/variables`, { data: { key: 'contract', set: { key: 'contract', enabled: true, file: { name: 'contract.xml', contentType: 'application/xml', mode: 'base64' } } } })).ok()).toBeTruthy();
     await page.reload();
-    await page.getByTestId('node-Col').click();
+    await expandNode(page, 'Col');
     await page.getByTestId('node-Req').click();
     await pickOption(page, 'env-select', 'EnvA');
     await page.getByTestId('request-send-btn').click();
@@ -633,7 +633,7 @@ test.describe('Variable resolution on send', () => {
 
     await fileVar(page, wsId, 'contract', Buffer.from([0xff, 0xfe, 0x00, 0x80]), { envId, name: 'contract.bin', mode: 'asis' });
     await page.reload();
-    await page.getByTestId('node-Col').click();
+    await expandNode(page, 'Col');
     await page.getByTestId('node-Req').click();
     await pickOption(page, 'env-select', 'EnvA');
     await page.getByTestId('request-send-btn').click();
@@ -668,7 +668,7 @@ test.describe('Variable resolution on send', () => {
     expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [{ key: 'mockhost', initialValue: 'mock.test', currentValue: 'mock.test', enabled: true, type: 'default' }] } })).ok()).toBeTruthy();
     expect((await page.request.put('/api/user-profile-variables', { data: { variables: [{ key: 'seg', value: 'endpoint', enabled: true, type: 'default' }] } })).ok()).toBeTruthy();
     await page.reload();
-    await page.getByTestId('node-Col').click();
+    await expandNode(page, 'Col');
     await page.getByTestId('node-Req').click();
     await pickOption(page, 'env-select', 'EnvA');
     // Globals and profile variables load after the page. Sending before they arrive opens Missing Variables, so wait
