@@ -1,7 +1,7 @@
 import React, { Fragment, startTransition, useState, useRef, useEffect, useMemo, useCallback, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { useCollectionStore, findFolder, placePath } from '../../store/collectionStore';
+import { useCollectionStore, findFolder, placePath, treeOpenSaving } from '../../store/collectionStore';
 import type { Collection, Folder, ApiRequest } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import type { ActiveRequest } from '../../store/requestStore';
@@ -54,6 +54,7 @@ interface MoveConfig {
   isOpen: boolean;
   requestId: string;
   requestName: string;
+  kind?: 'request' | 'folder';
 }
 
 // ג”€ג”€ Action Menu ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
@@ -317,8 +318,11 @@ const dropRequestAt = async (d: { id: string; name: string }, target: ApiRequest
     console.error('Drop failed', err);
     return;
   }
-  if (same) flashRow(d.id, false);
-  else announceMove(d.id, d.name, target.collectionId, folderId);
+  if (same) {
+    // A reorder says next to which request it landed (R3-4).
+    useToastStore.getState().addToast('success', `Moved "${d.name}" ${pos === 'before' ? 'above' : 'below'} "${target.name}".`, undefined, undefined, 'tree');
+    flashRow(d.id, false);
+  } else announceMove(d.id, d.name, target.collectionId, folderId);
 };
 
 // The ring on a focused tree row (round 2, R2-4); on touch only for keyboard focus.
@@ -518,7 +522,12 @@ const RequestNodeImpl = ({
       onClick={handleClick}
       onDoubleClick={() => { if (canEdit) setIsRenaming(true); }}
     >
-      {dropPos && <div data-testid="drop-line" data-position={dropPos} aria-hidden="true" className={`absolute inset-x-0 h-0.5 bg-primary pointer-events-none ${dropPos === 'before' ? 'top-0' : 'bottom-0'}`} />}
+      {/* Starts 4px left of the method label, so its start shows the level the item lands at; a ring dot marks it (R3-3). */}
+      {dropPos && (
+        <div data-testid="drop-line" data-position={dropPos} aria-hidden="true" className={`absolute left-1 right-0 h-0.5 bg-primary pointer-events-none ${dropPos === 'before' ? 'top-0' : 'bottom-0'}`}>
+          <span data-testid="drop-line-dot" className="absolute -left-[3px] top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full border-2 border-primary bg-surface" />
+        </div>
+      )}
       {/* items-start on the row: a name that wraps keeps its method label on its first line (UX-105).
           While renaming the label steps aside so the input gets the whole row (UX-101).
           Left-aligned: the label starts where a sibling folder's chevron starts (R2-14). */}
@@ -593,12 +602,16 @@ const FolderNodeImpl = ({
   onDuplicate: (type: 'folder', id: string) => void;
   onMoveRequest: (id: string, name: string) => void;
 }) => {
-  const [isOpenState, setIsOpen] = useState(() => revealState.open.has(folder._id));
+  // Open/closed lives in the store with the collections', so it is remembered on this device (R3-5).
+  const isOpenState = useCollectionStore(st => st.openCollectionIds.has(folder._id));
+  const setIsOpen = useCallback((open: boolean) => useCollectionStore.getState().setOpen(folder._id, open), [folder._id]);
   useEffect(() => {
-    const h = () => { if (revealState.open.has(folder._id)) setIsOpen(true); };
+    // Global search / breadcrumb ask for this folder to open (now, or when it mounts later).
+    const h = () => { if (revealState.open.delete(folder._id)) setIsOpen(true); };
+    h();
     window.addEventListener('reveal-in-tree', h);
     return () => window.removeEventListener('reveal-in-tree', h);
-  }, [folder._id]);
+  }, [folder._id, setIsOpen]);
   const [isRenaming, setIsRenaming] = useState(false);
   const [creating, setCreating] = useState<'request' | 'folder' | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -649,7 +662,7 @@ const FolderNodeImpl = ({
     if (!d || !canDropHere()) return;
     try {
       if (d.type === 'request') await moveRequest(d.id, collectionId, folder._id);
-      else { revealState.open.add(d.id); await moveFolder(d.id, collectionId, folder._id); } // comes back open (R2-12)
+      else { useCollectionStore.getState().setOpen(d.id, true); await moveFolder(d.id, collectionId, folder._id); } // comes back open (R2-12)
       setIsOpen(true);
       announceMove(d.id, d.name, collectionId, folder._id);
     } catch (err) {
@@ -676,6 +689,7 @@ const FolderNodeImpl = ({
     }},
     ...(canBulkEdit ? findReplaceItems(collectionId, folder._id) : []),
     { label: 'Duplicate', onClick: () => onDuplicate('folder', folder._id) },
+    { label: 'Move to…', onClick: () => window.dispatchEvent(new CustomEvent('move-request', { detail: { id: folder._id, name: folder.name, kind: 'folder' } })) },
     { label: 'View Documentation', separator: true, onClick: () => {
       const name = useCollectionStore.getState().collections.find(c => c._id === collectionId)?.name || '';
       window.dispatchEvent(new CustomEvent('view-documentation', { detail: { id: collectionId, name, folderId: folder._id, folderName: folder.name } }));
@@ -688,6 +702,7 @@ const FolderNodeImpl = ({
       <div
         data-testid="node-container"
         data-node-id={folder._id}
+        data-open={isOpen}
         draggable={canEdit && !isRenaming}
         onDragStart={(e) => {
           e.stopPropagation();
@@ -899,7 +914,7 @@ const CollectionNodeImpl = ({
     if (!canEdit || !d) return;
     try {
       if (d.type === 'request') await moveRequest(d.id, collection._id, null);
-      else { revealState.open.add(d.id); await moveFolder(d.id, collection._id, null); } // comes back open (R2-12)
+      else { useCollectionStore.getState().setOpen(d.id, true); await moveFolder(d.id, collection._id, null); } // comes back open (R2-12)
       if (!isOpen) onToggle();
       announceMove(d.id, d.name, collection._id, null);
     } catch (err) {
@@ -979,6 +994,7 @@ const CollectionNodeImpl = ({
       <div
         data-testid="node-container"
         data-node-id={collection._id}
+        data-open={isOpen}
         onDragOver={handleDragOver}
           onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions }); }}
           tabIndex={-1}
@@ -1348,7 +1364,7 @@ export const CollectionExplorer: React.FC = () => {
     };
     const handleMoveRequest = (e: Event) => {
       const ev = e as CustomEvent;
-      setMoveConfig({ isOpen: true, requestId: ev.detail.id, requestName: ev.detail.name });
+      setMoveConfig({ isOpen: true, requestId: ev.detail.id, requestName: ev.detail.name, kind: ev.detail.kind });
     };
     const handleExportCollection = (e: Event) => {
       const ev = e as CustomEvent;
@@ -1473,6 +1489,7 @@ export const CollectionExplorer: React.FC = () => {
   // folders/collection leading to them; a matching folder/collection keeps its
   // whole subtree.
   const filterLower = debouncedFilter.trim().toLowerCase();
+  treeOpenSaving.paused = !!filterLower; // a filter shows matches without changing what is remembered (R3-5)
   const { filteredCollections, visibleIds } = useMemo(() => {
     if (!filterLower) return { filteredCollections: [...collections], visibleIds: null as Set<string> | null };
     const ids = new Set<string>();
@@ -1626,12 +1643,14 @@ export const CollectionExplorer: React.FC = () => {
         <MoveRequestModal
           requestId={moveConfig.requestId}
           requestName={moveConfig.requestName}
+          kind={moveConfig.kind}
           onClose={() => setMoveConfig(m => ({ ...m, isOpen: false }))}
           onMoved={(collectionId, folderId) => {
-            // Open the way to the new place, then flash the row and say where it went (R2-13).
-            useCollectionStore.getState().openCollection(collectionId);
-            for (let f = folderId, guard = 0; f && guard < 50; f = findFolder(f)?.parentFolderId ?? null, guard++) revealState.open.add(f);
-            window.dispatchEvent(new Event('reveal-in-tree'));
+            // Open the way to the new place (a moved folder itself too, R2-12), then flash the row and say where it went (R2-13).
+            const { setOpen } = useCollectionStore.getState();
+            setOpen(collectionId, true);
+            for (let f = folderId, guard = 0; f && guard < 50; f = findFolder(f)?.parentFolderId ?? null, guard++) setOpen(f, true);
+            if (moveConfig.kind === 'folder') setOpen(moveConfig.requestId, true);
             announceMove(moveConfig.requestId, moveConfig.requestName, collectionId, folderId);
           }}
         />

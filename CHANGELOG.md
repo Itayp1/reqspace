@@ -3,6 +3,9 @@
 ## 1.14.13 (2026-12-13)
 - Copy a request and paste it into any folder or collection: Copy and Paste in the tree's menu, or Ctrl/⌘+C and Ctrl/⌘+V on a selected tree row.
 - Dragging in the Collections tree is clearer: a line shows exactly where a request will go (also into another folder), the folder under the pointer lights up, a moved folder stays open, and the moved row flashes with a "Moved to …" message.
+- Folders can be moved with Move to… (also on a phone). The Move to… dialog opens on the item's current place, and clicking a folder or collection there also opens it.
+- When dragging, the line's start shows the level the request will land at, and a reorder says where it went ("above" or "below" which request).
+- The Collections tree remembers which collections and folders you left open on this device, per workspace.
 
 ## 1.14.12 (2026-12-13)
 - Using reqSpace without an account is now on by default, and an admin can turn it off in Admin > Settings. The server's public address (used in sign-up emails) and who can search for users are settings there too. Super-admin password login, if turned off, is turned back on with the recovery command.

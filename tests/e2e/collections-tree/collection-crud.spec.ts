@@ -1,5 +1,5 @@
 import { test, expect, registerApi } from '../fixtures';
-import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, registerUser, createCollectionUi, openNodeMenu, treeNode, apiAs } from '../helpers';
+import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, registerUser, createCollectionUi, openNodeMenu, treeNode, apiAs, loginUi, expandNode } from '../helpers';
 import { seedRequest } from '../requests/seed';
 import { type Page } from '@playwright/test';
 const uuidv4 = () => require('crypto').randomUUID();
@@ -189,9 +189,9 @@ test.describe('Collection Operations', () => {
     // Reload
     await page.reload();
 
-    // Re-expand Collection and Folder A
-    await page.getByTestId('node-Sort Collection').click();
-    await page.getByTestId('node-Folder A').click();
+    // Collection and Folder A stay open (remembered, R3-5)
+    await expandNode(page, 'Sort Collection');
+    await expandNode(page, 'Folder A');
 
     await expect(page.getByTestId('node-Request A')).toBeVisible();
     await expect(page.getByTestId('node-Request Z')).toBeVisible();
@@ -507,8 +507,7 @@ test.describe('Favorites', () => {
     const colId = (Array.isArray(cols) ? cols : cols.collections)[0]._id;
     expect((await page.request.post(`/api/collections/${colId}/folders`, { data: { name: 'Dest' } })).ok()).toBeTruthy();
     expect((await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Other' } })).ok()).toBeTruthy();
-    await page.reload();
-    await page.getByTestId('node-Col').click();
+    await page.reload(); // "Col" stays open (R3-5)
 
     // Menu: Copy on the request, Paste on the folder.
     await openNodeMenu(page, 'Req');
@@ -726,9 +725,7 @@ test.describe('Favorites', () => {
     await expect(childrenOf(page, 'Payments').getByTestId('node-Create order')).toBeVisible();
     await expect(page.getByTestId('node-Create order')).toHaveCount(1);
     await expect.poll(() => yOrder(page, order)).toEqual(order);
-    await page.reload();
-    await page.getByTestId('node-Orders API').click();
-    await page.getByTestId('node-Payments').click();
+    await page.reload(); // "Orders API" and "Payments" stay open (R3-5)
     await expect(childrenOf(page, 'Payments').getByTestId('node-Create order')).toBeVisible();
     await expect(page.getByTestId('node-Create order')).toHaveCount(1);
     await expect.poll(() => yOrder(page, order)).toEqual(order);
@@ -814,6 +811,177 @@ test.describe('Favorites', () => {
     await page.getByRole('button', { name: /navigation menu/ }).click();
     await expect(page.getByTestId('node-Charge card')).toBeVisible();
     await expect(check).toPass(); // the drawer slides in
+  });
+
+  test('[COPY-PASTE-REQ-R3] R3-1 a folder has Move to…: itself is not a target, it lands open, flashes and says where; viewers do not get it', async ({ page, browser }) => {
+    await seedOrders(page, 'cpr31');
+    await page.getByTestId('node-Orders API').click();
+    await openNodeMenu(page, 'Archive');
+    await page.getByTestId('action-menu-move-to').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading')).toHaveText('Move "Archive"');
+    const self = dialog.getByRole('button', { name: 'Archive', exact: true });
+    await expect(self).toHaveAttribute('aria-disabled', 'true');
+    await expect(self).toHaveAttribute('title', "A folder can't go inside itself.");
+    await dialog.getByRole('button', { name: 'Customers API', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Move Here' }).click();
+    await expect(page.getByText('Moved "Archive" to Customers API.')).toBeVisible();
+    await expect(childrenOf(page, 'Customers API').getByTestId('node-Archive')).toBeVisible();
+    await expect(treeNode(page, 'Archive')).toHaveAttribute('data-flash', 'true');
+    await expect(childrenOf(page, 'Archive').getByTestId('node-Old order 1')).toBeVisible();
+    await page.reload();
+    await expect(childrenOf(page, 'Customers API').getByTestId('node-Archive')).toBeVisible();
+
+    // A viewer of a shared workspace: no Move to… on a folder.
+    const ws = await (await page.request.post('/api/workspaces', { data: { name: `R31 ${Date.now()}` } })).json();
+    const wsId = ws._id ?? ws.id;
+    const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Shared' } })).json();
+    expect((await page.request.post(`/api/collections/${col._id ?? col.id}/folders`, { data: { name: 'Docs' } })).ok()).toBeTruthy();
+    const ctxV = await browser.newContext();
+    const pageV = await ctxV.newPage();
+    const viewerEmail = await registerUser(pageV, 'cpr31v');
+    expect((await page.request.post(`/api/workspaces/${wsId}/members`, { data: { email: viewerEmail, role: 'viewer' } })).ok()).toBeTruthy();
+    await pageV.reload();
+    await selectWorkspace(pageV, wsId);
+    await pageV.getByTestId('node-Shared').click();
+    await openNodeMenu(pageV, 'Docs');
+    await expect(pageV.getByRole('menuitem').first()).toBeVisible();
+    await expect(pageV.getByTestId('action-menu-move-to')).toHaveCount(0);
+    await ctxV.close();
+  });
+
+  test('[COPY-PASTE-REQ-R3] R3-2 Move to… opens on the current place, which cannot be chosen; a name click selects and expands', async ({ page }) => {
+    await seedOrders(page, 'cpr32');
+    await page.getByTestId('node-Orders API').click();
+    await page.getByTestId('node-Payments').click();
+    await openNodeMenu(page, 'Charge card');
+    await page.getByTestId('action-menu-move-to').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('button', { name: 'Collapse Orders API' })).toHaveAttribute('aria-expanded', 'true');
+    await expect(dialog.getByRole('button', { name: 'Collapse Payments' })).toHaveAttribute('aria-expanded', 'true');
+    const current = dialog.getByRole('button', { name: 'Payments (current)' });
+    await expect(current).toHaveAttribute('aria-pressed', 'true');
+    const moveHere = dialog.getByRole('button', { name: 'Move Here' });
+    await expect(moveHere).toBeDisabled();
+    await expect(moveHere).toHaveAttribute('title', 'Already here. Pick another folder or collection.');
+    await dialog.getByRole('button', { name: 'Customers API', exact: true }).click();
+    await expect(dialog.getByRole('button', { name: 'Customers API', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(dialog.getByRole('button', { name: 'Profiles', exact: true })).toBeVisible();
+    await expect(moveHere).toBeEnabled();
+    // A second click keeps it open.
+    await dialog.getByRole('button', { name: 'Customers API', exact: true }).click();
+    await expect(dialog.getByRole('button', { name: 'Profiles', exact: true })).toBeVisible();
+    for (const chevron of await dialog.getByRole('button', { name: /^(Expand|Collapse) / }).all()) {
+      const b = (await chevron.boundingBox())!;
+      expect(b.width).toBeGreaterThanOrEqual(24);
+      expect(b.height).toBeGreaterThanOrEqual(24);
+    }
+  });
+
+  test('[COPY-PASTE-REQ-R3] R3-3 the insertion line starts at the target\'s method label (one level shows as 21px) and has a dot', async ({ page }) => {
+    await seedOrders(page, 'cpr33');
+    await page.getByTestId('node-Orders API').click();
+    await page.getByTestId('node-Payments').click();
+    await expect(page.getByTestId('node-List orders')).toBeVisible();
+    const lineLeft = async (row: string) => {
+      const line = treeNode(page, row).getByTestId('drop-line');
+      await expect(line).toHaveCount(1);
+      await expect(line.getByTestId('drop-line-dot')).toHaveCount(1);
+      const l = (await line.boundingBox())!.x;
+      expect(Math.abs(l - ((await textLeft(treeNode(page, row).locator(':scope > span').first())) - 4))).toBeLessThanOrEqual(1);
+      return l;
+    };
+    // "List orders" is the last request in Payments; "Create order" is a root request.
+    await dragOver(page, 'Get payment', 'List orders', 'bottom');
+    const inFolder = await lineLeft('List orders');
+    const b = (await treeNode(page, 'Create order').boundingBox())!;
+    await page.mouse.move(b.x + 40, b.y + b.height * 0.25, { steps: 6 });
+    await page.mouse.move(b.x + 42, b.y + b.height * 0.25);
+    const atRoot = await lineLeft('Create order');
+    expect(Math.abs(inFolder - atRoot - 21)).toBeLessThanOrEqual(1);
+    await page.keyboard.press('Escape');
+    await page.mouse.move(700, 500, { steps: 5 });
+    await page.mouse.up();
+  });
+
+  test('[COPY-PASTE-REQ-R3] R3-4 a reorder in the same list says above or below which request it landed', async ({ page }) => {
+    await seedOrders(page, 'cpr34');
+    await page.getByTestId('node-Orders API').click();
+    await page.getByTestId('node-Payments').click();
+    await expect(page.getByTestId('node-List orders')).toBeVisible();
+    await dragOver(page, 'Get payment', 'Charge card', 'top');
+    await page.mouse.up();
+    await expect(toasts(page)).toHaveText('Moved "Get payment" above "Charge card".');
+    await expect.poll(() => yOrder(page, ['Charge card', 'Get payment'])).toEqual(['Get payment', 'Charge card']);
+    await dragOver(page, 'Get payment', 'Charge card', 'bottom');
+    await page.mouse.up();
+    await expect(toasts(page)).toHaveText('Moved "Get payment" below "Charge card".');
+  });
+
+  test('[COPY-PASTE-REQ-R3] R3-5 open and closed folders are remembered per user and workspace on this device', async ({ page, browser }) => {
+    await seedOrders(page, 'cpr35');
+    await page.getByTestId('node-Customers API').click();
+    await expect(page.getByTestId('node-Profiles')).toBeVisible();
+    await page.getByTestId('node-Orders API').click();
+    await page.getByTestId('node-Payments').click();
+    await page.getByTestId('node-Customers API').click();
+    const expectSaved = async () => {
+      await expect(page.getByTestId('node-Charge card')).toBeVisible();
+      await expect(page.getByTestId('node-Cards')).toBeVisible();
+      await expect(page.getByTestId('node-Profiles')).toHaveCount(0);
+      await expect(page.getByTestId('node-Old order 1')).toHaveCount(0);
+    };
+    await expectSaved();
+    await page.reload();
+    await expectSaved();
+
+    const home = await activeWorkspaceId(page);
+    const other = await (await page.request.post('/api/workspaces', { data: { name: `R35 ${Date.now()}` } })).json();
+    await page.reload();
+    await selectWorkspace(page, other._id ?? other.id);
+    await expect(page.getByTestId('node-Orders API')).toHaveCount(0);
+    await selectWorkspace(page, home);
+    await expectSaved();
+
+    await page.getByLabel('Filter requests').fill('Old order');
+    await expect(page.getByTestId('node-Old order 1')).toBeVisible();
+    await page.getByLabel('Clear filter').click();
+    await page.reload();
+    await expectSaved();
+
+    // Another browser (context) of the same user starts with its own, default state.
+    const me = await (await page.request.get('/api/auth/me')).json();
+    const ctx2 = await browser.newContext();
+    const page2 = await ctx2.newPage();
+    await loginUi(page2, (me.user ?? me).email);
+    await expect(page2.getByTestId('node-Orders API')).toBeVisible();
+    await expect(page2.getByTestId('node-Payments')).toHaveCount(0);
+    await ctx2.close();
+  });
+
+  test.describe('on a touch phone', () => {
+    test.use({ hasTouch: true });
+
+    test('[COPY-PASTE-REQ-R3] R3-1, R3-2 a folder moves with Move to… on the phone; the drawer stays open; chevrons are 44px', async ({ page }) => {
+      await seedOrders(page, 'cpr31t');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole('button', { name: /navigation menu/ }).click();
+      await page.getByTestId('node-Orders API').click();
+      await treeNode(page, 'Archive').getByTestId('action-menu-btn').click();
+      await page.getByTestId('action-menu-move-to').click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByRole('button', { name: 'Archive', exact: true })).toHaveAttribute('aria-disabled', 'true');
+      for (const chevron of await dialog.getByRole('button', { name: /^(Expand|Collapse) / }).all()) {
+        const b = (await chevron.boundingBox())!;
+        expect(b.width).toBeGreaterThanOrEqual(44);
+        expect(b.height).toBeGreaterThanOrEqual(44);
+      }
+      await dialog.getByRole('button', { name: 'Customers API', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Move Here' }).click();
+      await expect(page.getByText('Moved "Archive" to Customers API.')).toBeVisible();
+      await expect(childrenOf(page, 'Customers API').getByTestId('node-Archive')).toBeVisible();
+      await expect(childrenOf(page, 'Archive').getByTestId('node-Old order 1')).toBeVisible();
+    });
   });
 });
 });

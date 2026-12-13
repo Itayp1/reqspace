@@ -1,6 +1,6 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
-import { registerUser, createCollectionUi, addViaMenu, openNodeMenu, treeNode, apiAs, startNewRequest, selectWorkspace } from '../helpers';
+import { registerUser, createCollectionUi, addViaMenu, openNodeMenu, treeNode, apiAs, startNewRequest, selectWorkspace, expandNode } from '../helpers';
 
 /**
  * Sidebar tree operations that were broken or untested:
@@ -38,8 +38,8 @@ test.describe('Tree operations', () => {
     await expect(page.getByTestId('node-Inside Box')).toHaveCount(0);
 
     await page.reload();
-    await treeNode(page, 'Tree Col').click();
-    await treeNode(page, 'Box').click();
+    await expandNode(page, 'Tree Col');
+    await expandNode(page, 'Box');
     await expect(page.getByTestId('node-Box')).toBeVisible();
     await expect(page.getByTestId('node-Inside Box')).toHaveCount(0);
   });
@@ -125,10 +125,9 @@ test.describe('Tree operations', () => {
     expect((await put).status()).toBe(200);
 
     await page.reload();
-    await treeNode(page, 'Drag Col').click();
-    await expect(page.getByTestId('node-Mover')).toHaveCount(0); // nested, Target is collapsed
-    await treeNode(page, 'Target').click();
-    await expect(page.getByTestId('node-Mover')).toBeVisible();
+    await expandNode(page, 'Drag Col');
+    await expandNode(page, 'Target'); // opened by the drop and remembered (R2-12, R3-5)
+    await expect(treeNode(page, 'Target').locator('xpath=following-sibling::div[1]').getByTestId('node-Mover')).toBeVisible();
   });
 
   test('a folder dragged onto another collection moves there and stays after a reload', async ({ page }) => {
@@ -141,9 +140,9 @@ test.describe('Tree operations', () => {
     expect((await put).status()).toBe(200);
 
     await page.reload();
-    await treeNode(page, 'Dst Col').click();
+    await expandNode(page, 'Dst Col');
     await expect(page.getByTestId('node-Traveler')).toBeVisible();
-    await treeNode(page, 'Src Col').click();
+    await expandNode(page, 'Src Col');
     await expect(page.getByTestId('node-Traveler')).toHaveCount(1);
   });
 
@@ -167,11 +166,11 @@ test.describe('Tree operations', () => {
     expect((await put).status()).toBe(200);
 
     await page.reload();
-    await treeNode(page, 'Src2').click();
-    await expect(page.getByTestId('node-Parent')).toHaveCount(0);
-    await treeNode(page, 'Dst2').click();
-    await treeNode(page, 'Parent').click();
-    await treeNode(page, 'Child').click();
+    await expandNode(page, 'Src2');
+    await expect(treeNode(page, 'Src2').locator('xpath=following-sibling::div[1]').getByTestId('node-Parent')).toHaveCount(0);
+    await expandNode(page, 'Dst2');
+    await expandNode(page, 'Parent');
+    await expandNode(page, 'Child');
     await expect(page.getByTestId('node-Deep Req')).toBeVisible();
   });
 });

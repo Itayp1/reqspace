@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { create } from 'zustand';
 import api from '../api/axios';
 import { useToastStore } from './toastStore';
+import { useAuthStore } from './authStore';
 import { toRequestPayload } from '../utils/requestPayload';
 
 const runWhenIdle = (fn: () => void) =>
@@ -72,6 +73,8 @@ interface CollectionStore {
   // Open/close tree nodes
   toggleCollectionOpen: (id: string) => void;
   openCollection: (id: string) => void;
+  /** Opens or closes a collection or folder (openCollectionIds holds both). */
+  setOpen: (id: string, open: boolean) => void;
 
   // Fetch
   loadWorkspace: (workspaceId: string) => Promise<void>;
@@ -308,6 +311,22 @@ async function syncTabsAfterTreeDelete() {
   }
 }
 
+// R3-5: the open collections and folders are kept on this device, per user and workspace (oldest opened drop out first).
+const OPEN_MAX = 1000;
+const openKey = (workspaceId: string) => {
+  const userId = useAuthStore.getState().user?.id;
+  return userId ? `reqspace:tree-open:${userId}:${workspaceId}` : null;
+};
+function readOpen(workspaceId: string): Set<string> {
+  const key = openKey(workspaceId);
+  try {
+    const ids = key ? JSON.parse(localStorage.getItem(key) || '[]') : [];
+    return new Set(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []);
+  } catch { return new Set(); }
+}
+/** While the tree filter is on, opening and closing is not saved (the filter only shows matches). */
+export const treeOpenSaving = { paused: false };
+
 export const useCollectionStore = create<CollectionStore>((set, get) => ({
   collections: [],
   foldersByCollection: {},
@@ -450,6 +469,11 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     return { openCollectionIds: new Set(state.openCollectionIds).add(id) };
   }),
 
+  setOpen: (id, open) => {
+    if (open) get().openCollection(id);
+    else if (get().openCollectionIds.has(id)) get().toggleCollectionOpen(id);
+  },
+
   loadWorkspace: async (workspaceId: string) => {
     const seq = ++workspaceLoadSeq;
     if (workspaceId !== loadedWorkspaceId) set({ copiedRequest: null });
@@ -483,7 +507,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       // buckets absent so the lazy loaders can still fetch.
       const switching = loadedWorkspaceId !== workspaceId;
       loadedWorkspaceId = workspaceId;
-      if (switching) set({ collections: [], foldersByCollection: {}, requestsByFolder: {}, openCollectionIds: new Set() });
+      if (switching) set({ collections: [], foldersByCollection: {}, requestsByFolder: {}, openCollectionIds: readOpen(workspaceId) });
       void cachePromise.then(({ localCols, localFolders, localReqs }) => {
         if (serverApplied || seq !== workspaceLoadSeq) return;
         if (switching) {
@@ -509,6 +533,10 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       const tree = { collections, ...buildTree(collections, folders, requests) };
       applied = { etag, state: tree };
       set(tree);
+      // Saved open ids that no longer exist are dropped (R3-5).
+      const known = new Set([...collections.map(c => c._id), ...folders.map(f => f._id)]);
+      const open = get().openCollectionIds;
+      if ([...open].some(id => !known.has(id))) set({ openCollectionIds: new Set([...open].filter(id => known.has(id))) });
       await syncOpenTabsLocation();
 
       // Detached: a stuck IndexedDB must not keep the server tree from reaching the UI. Started when the browser is
@@ -1053,3 +1081,9 @@ export function useLoadedTree(): { folders: Folder[]; requests: ApiRequest[] } {
     requests: flattenLoaded(requestsByFolder),
   }), [foldersByCollection, requestsByFolder]);
 }
+
+useCollectionStore.subscribe((state, prev) => {
+  if (state.openCollectionIds === prev.openCollectionIds || treeOpenSaving.paused || !loadedWorkspaceId) return;
+  const key = openKey(loadedWorkspaceId);
+  try { if (key) localStorage.setItem(key, JSON.stringify([...state.openCollectionIds].slice(-OPEN_MAX))); } catch { /* private mode */ }
+});

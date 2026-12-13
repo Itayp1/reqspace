@@ -32,6 +32,14 @@ export function treeNode(page: Page, name: string) {
   return page.locator('[data-testid="node-container"]', { has: page.getByTestId(`node-${name}`) }).first();
 }
 
+/** Opens a collection or folder in the tree unless it already is (the tree remembers what was open across reloads). */
+export async function expandNode(page: Page, name: string) {
+  const node = treeNode(page, name);
+  await expect(node).toHaveAttribute('data-open', /^(true|false)$/);
+  if ((await node.getAttribute('data-open')) !== 'true') await node.click();
+  await expect(node).toHaveAttribute('data-open', 'true');
+}
+
 export async function openNodeMenu(page: Page, name: string) {
   const node = treeNode(page, name);
   await node.hover();
