@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.14.20 (2026-12-13)
+- Fixed: upgrading a server on PostgreSQL no longer stops at "Database Connection Error" (migration 039, column "workspaceId" does not exist).
+
 ## 1.14.18 (2026-12-13)
 - Double-clicking a folder or collection in the tree just opens and closes it; it no longer starts a rename by mistake. Rename stays in the row's menu (requests can still be renamed with a double-click).
 
