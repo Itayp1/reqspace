@@ -1,4 +1,4 @@
-/** reqspace: run a collection without the browser. Usage and flags: README.md, "Command-line runner". */
+/** reqspace: run a collection without the browser. Usage and flags: docs site, command-line-runner page. */
 import { normalizeScriptHost } from '../utils/scriptHosts';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
