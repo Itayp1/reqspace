@@ -7,7 +7,7 @@ on:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60  # the arm64 build runs under QEMU; without a warm cache it can pass 30 min
     permissions:
       contents: read
       packages: write
