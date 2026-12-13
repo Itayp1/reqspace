@@ -489,8 +489,8 @@ right-click the app and choose *Open*, or allow it under *System Settings → Pr
 In offline mode the database and its keys (`reqSpace.sqlite`, `reqSpace.keys.json`) are in
 `~/Library/Application Support/reqspace/reqspace/` unless you pick another folder; the keys file must stay next to the database.
 
-The Windows portable build keeps its database next to the `.exe` (the folder named by `PORTABLE_EXECUTABLE_DIR`). The app updates itself from new releases. A release is published when `version` in `package.json` becomes a new `X.Y.0`
-(major or minor); patch bumps do not build the desktop app.
+The Windows portable build keeps its database next to the `.exe` (the folder named by `PORTABLE_EXECUTABLE_DIR`). The app updates itself from new releases. A release is published every time a new `version` of `package.json` reaches the `master` branch,
+patch versions included.
 
 A reqSpace server is always online and always requires sign-in. Single-user offline mode exists only in the
 desktop app. On first launch it asks whether to connect to a server:

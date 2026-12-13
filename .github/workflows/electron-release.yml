@@ -1,8 +1,8 @@
 name: Electron Release
 
-# Builds and publishes the desktop app only when package.json's version is a major or minor bump
-# (X.Y.0) that has no release yet.
-# Master only: builds the Windows installer and, in a parallel job, the macOS installer (dmg + zip). Patch bumps (X.Y.Z, Z>0) and ordinary pushes do not build.
+# Builds and publishes the desktop app for every version that reaches master and has no release yet
+# (every promotion to master bumps package.json's version, owner decision 2026-12-13).
+# Master only: builds the Windows installer and, in a parallel job, the macOS installer (dmg + zip).
 on:
   push:
     branches: [master]
@@ -31,11 +31,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           v=$(node -p "require('./package.json').version")
-          if [[ "$v" =~ ^[0-9]+\.[0-9]+\.0$ ]] && ! gh release view "v$v" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx latest.yml; then
+          if ! gh release view "v$v" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx latest.yml; then
             echo "build=true" >> "$GITHUB_OUTPUT"
             echo "version=$v" >> "$GITHUB_OUTPUT"
           else
-            echo "Version $v is a patch bump or already released - skipping."
+            echo "Version $v is already released - skipping."
           fi
 
       - name: Install dependencies
@@ -78,11 +78,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           v=$(node -p "require('./package.json').version")
-          if [[ "$v" =~ ^[0-9]+\.[0-9]+\.0$ ]] && ! gh release view "v$v" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx latest-mac.yml; then
+          if ! gh release view "v$v" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx latest-mac.yml; then
             echo "build=true" >> "$GITHUB_OUTPUT"
             echo "version=$v" >> "$GITHUB_OUTPUT"
           else
-            echo "Version $v is a patch bump or already released for macOS - skipping."
+            echo "Version $v is already released for macOS - skipping."
           fi
 
       - name: Install dependencies
