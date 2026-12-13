@@ -1,6 +1,7 @@
 # What's new in reqSpace
 
 ## 1.14.9 (2026-12-13)
+- On a phone, Bulk edit and Find and replace open across the full screen width again instead of a squeezed half-width panel.
 - The desktop app gets every update, not only the bigger ones: each new version is published as a desktop release, and the app updates itself to it.
 
 ## 1.14.6 (2026-12-13)

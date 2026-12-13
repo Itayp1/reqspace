@@ -632,10 +632,9 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
             ? <Button data-testid="fr-replace-all" disabled={busy || !matchCount || data?.truncated} onClick={() => setConfirm({})}>Replace All</Button>
             : <Button data-testid="fr-apply" disabled={busy || !requestCount || data?.truncated} onClick={() => setConfirm({})}>Apply to {plural(requestCount, 'request')}</Button>}
         </div>
-      </DialogPanel>
 
-      {/* The confirm dialogs are portals, but React still bubbles their clicks to the backdrop above. */}
-      <div onClick={(e) => e.stopPropagation()}>
+        {/* The confirm is a portal, but React bubbles its clicks through the panel, which stops them before the backdrop.
+            No wrapper next to the panel: on phones the bottom-sheet rule makes every overlay child full width. */}
         {confirm && data && (
           <ConfirmModal
             testId="fr-confirm"
@@ -655,7 +654,7 @@ function FindReplaceDialog({ scope }: { scope: FrOpen }) {
             </div>
           </ConfirmModal>
         )}
-      </div>
+      </DialogPanel>
     </ModalOverlay>
   );
 }

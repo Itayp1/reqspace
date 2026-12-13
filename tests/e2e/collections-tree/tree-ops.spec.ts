@@ -859,6 +859,17 @@ test.describe('Find and replace', () => {
     expect(outside.headers).toHaveLength(1);
     expect(outside.testScript || '').toBe('');
   });
+
+  test('on a phone the bulk edit sheet takes the full screen width', async ({ page }) => {
+    await seed(page);
+    await menu(page, 'FRCol', 'bulk-edit');
+    await page.setViewportSize({ width: 375, height: 812 });
+    const dialog = page.getByTestId('find-replace-dialog');
+    await dialog.getByTestId('bulk-pick-query').click();
+    // An empty wrapper next to the panel took half the bottom-sheet row.
+    await expect.poll(async () => (await dialog.boundingBox())!.width).toBe(375);
+    await expect.poll(() => dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  });
 });
 
 // FOLDER-CYCLE: two opposite moves at once both passed the "not into itself" check, and both folders left the tree.
