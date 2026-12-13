@@ -1,5 +1,5 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
-import { pickOption, registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, apiAs } from '../helpers';
+import { pickOption, registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, apiAs, expandNode } from '../helpers';
 import { mockServer, scene, envVar, fileVar } from '../scene';
 import { request as pwRequest } from '@playwright/test';
 import fs from 'fs';
@@ -1332,7 +1332,7 @@ test.describe('[FILE-VARS] too-long values and "Used by"', () => {
   const openGlobals = async (page: import('@playwright/test').Page) => {
     await page.reload();
     await expect(page.getByTestId('workspace-select')).toBeVisible();
-    await page.getByTestId('node-Col').click();
+    await expandNode(page, 'Col');
     await page.getByTestId('node-Req').click();
     await page.getByTestId('tab-environments').click();
     await page.getByTestId('env-globals-btn').click();

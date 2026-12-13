@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { startNewRequest, registerUser, createCollectionUi, addViaMenu, openNodeMenu, selectWorkspace, expectWorkspaceListed, openNewWorkspace, apiAs, expectToast, treeNode } from '../helpers';
+import { startNewRequest, registerUser, createCollectionUi, addViaMenu, openNodeMenu, selectWorkspace, expectWorkspaceListed, openNewWorkspace, apiAs, expectToast, treeNode, expandNode } from '../helpers';
 import { makeUser, makeWorkspace } from './invite-helpers';
 
 /**
@@ -686,7 +686,7 @@ test.describe('Smart Fork (collection fork + auto-sync)', () => {
     // 7. pageB, which never reloaded, sees the forked collection appear live
     // (server emits collection:created to the target workspace's room)
     await expect(pageB.getByTestId(`node-${forkName}`).first()).toBeVisible({ timeout: 15000 });
-    await pageB.getByTestId(`node-${forkName}`).first().click();
+    await expandNode(pageB, forkName);
     await expect(pageB.getByTestId(`node-${folderName}`).first()).toBeVisible();
 
     // 8. Edit the source (still reachable from pageA, workspace A) — an item the
@@ -694,7 +694,7 @@ test.describe('Smart Fork (collection fork + auto-sync)', () => {
     await selectWorkspace(pageA, { label: wsAName });
     const renamedFolderName = `${folderName} Renamed`;
     // Re-expand the source collection (workspace switches collapse the tree)
-    await pageA.getByTestId(`node-${sourceColName}`).first().click();
+    await expandNode(pageA, sourceColName);
     await expect(pageA.getByTestId(`node-${folderName}`).first()).toBeVisible();
     await pageA.getByTestId(`node-${folderName}`).first().hover();
     const folderNode = pageA.locator('[data-testid="node-container"]', { has: pageA.getByTestId(`node-${folderName}`) }).first();

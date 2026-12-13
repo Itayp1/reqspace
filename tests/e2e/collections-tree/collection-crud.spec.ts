@@ -971,10 +971,12 @@ test.describe('Favorites', () => {
       await page.getByTestId('action-menu-move-to').click();
       const dialog = page.getByRole('dialog');
       await expect(dialog.getByRole('button', { name: 'Archive', exact: true })).toHaveAttribute('aria-disabled', 'true');
+      // 44px where the screen is touch (pointer: coarse); the Electron target ignores hasTouch, so it gets the desktop 24px.
+      const min = (await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) ? 44 : 24;
       for (const chevron of await dialog.getByRole('button', { name: /^(Expand|Collapse) / }).all()) {
         const b = (await chevron.boundingBox())!;
-        expect(b.width).toBeGreaterThanOrEqual(44);
-        expect(b.height).toBeGreaterThanOrEqual(44);
+        expect(b.width).toBeGreaterThanOrEqual(min);
+        expect(b.height).toBeGreaterThanOrEqual(min);
       }
       await dialog.getByRole('button', { name: 'Customers API', exact: true }).click();
       await dialog.getByRole('button', { name: 'Move Here' }).click();
