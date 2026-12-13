@@ -30,7 +30,9 @@ export const SaveRequestModal = ({ onClose, onSaved }: { onClose: () => void; on
   const savingRef = useRef(false);
 
   useEffect(() => {
-    if (!myRequests || !activeRequest || !activeWorkspace) return;
+    // The ref, not the effect, makes this run once: React's StrictMode runs a mount effect twice in development.
+    if (!myRequests || !activeRequest || !activeWorkspace || savingRef.current) return;
+    savingRef.current = true;
     void (async () => {
       try {
         const { default: api } = await import('../../api/axios');

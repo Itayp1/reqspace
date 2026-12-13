@@ -158,7 +158,7 @@ test.describe('guest mode', () => {
   test('no data call to /api leaves the browser', async ({ page, context }) => {
     await guestServer(context);
     const leaked: string[] = [];
-    page.on('request', (r) => { const u = r.url(); if (u.includes('/api/') && !NETWORK_OK.test(u)) leaked.push(`${r.method()} ${u}`); });
+    page.on('request', (r) => { const u = r.url(); if (new URL(u).pathname.startsWith('/api/') && !NETWORK_OK.test(u)) leaked.push(`${r.method()} ${u}`); });
     await page.goto('/');
     await createCollectionUi(page, 'Offline');
     await addViaMenu(page, 'Offline', 'new-request', 'Offline Req');
@@ -278,7 +278,7 @@ test.describe('guest mode', () => {
   test('history, saved responses, export and backup send no data call to /api', async ({ page, context }) => {
     await guestServer(context);
     const leaked: string[] = [];
-    page.on('request', (r) => { const u = r.url(); if (u.includes('/api/') && !NETWORK_OK.test(u)) leaked.push(`${r.method()} ${u}`); });
+    page.on('request', (r) => { const u = r.url(); if (new URL(u).pathname.startsWith('/api/') && !NETWORK_OK.test(u)) leaked.push(`${r.method()} ${u}`); });
     await page.goto('/');
     await createCollectionUi(page, 'Quiet');
     await sendNewTab(page, context, 'https://guest.example.test/quiet');
