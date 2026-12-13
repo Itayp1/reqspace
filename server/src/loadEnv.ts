@@ -10,6 +10,8 @@ import dotenv from 'dotenv';
  * which sets TS_NODE_DEV, and that is the only case that defaults to development.
  */
 export function defaultNodeEnv(env: NodeJS.ProcessEnv): string {
+  // "prd" is a common name for production; anywhere else it would mean dev mode (schema alter on every start).
+  if (/^(prd|production)$/i.test((env.NODE_ENV || '').trim())) return 'production';
   return env.NODE_ENV || (env.TS_NODE_DEV ? 'development' : 'production');
 }
 

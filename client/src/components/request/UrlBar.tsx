@@ -18,7 +18,7 @@ import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
 import { Save, Play, Code2, Cookie, Activity, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
-import { AddressWarning, addressBorder, badInField, useAddressCheck } from './AddressWarning';
+import { AddressWarning, addressBorder, badInField, sentAddressProblem, type AddressProblem } from './AddressWarning';
 import api from '../../api/axios';
 import { IconButton } from '../ui/Button';
 import { useSaveAndClose, closeIfSaved } from '../../hooks/useSaveAndClose';
@@ -254,10 +254,12 @@ export function UrlBar() {
 
   // Ask once about names no scope defines; "Run Anyway" is remembered for the session.
   const [missing, setMissing] = useState<MissingVariable[] | null>(null);
-  const address = useAddressCheck(activeRequest?.url ?? '', 'HTTP', activeRequest?.collectionId, activeRequest?.tabId);
+  // The address is checked only on Send, after every pre-request script (collection, folders, request) has run:
+  // a script may complete it. The warning stays until the address is edited or sent again; the request still goes.
+  const [sentProblems, setSentProblems] = useState<Record<string, { url: string; problem: AddressProblem | null }>>({});
+  const sentCheck = sentProblems[activeRequest?.tabId ?? ''];
+  const address = { problem: sentCheck && sentCheck.url === activeRequest?.url ? sentCheck.problem : null };
   const handleSend = () => {
-    // The address warning shows at once on Send; the request still goes (the user may know better).
-    address.now();
     // One Send per tab at a time (the shortcut reaches here while Cancel is showing).
     if (!activeRequest || useRequestStore.getState().sendingTabs[activeRequest.tabId!]) return;
     // A file row with nothing to send stops the Send; sending without the file would look like success.
@@ -336,6 +338,8 @@ export function UrlBar() {
       const mods = diffRequestMods(origRequest, preResult?.requestMods);
       const { payload, baseUrl, wire } = await prepareRequest(activeRequest, appRequestContext(colId, { collection, folders: allFolders, mods, scriptHeaders: preResult }, { localVariables }));
       sentUrl = baseUrl;
+      const checkedUrl = activeRequest.url;
+      setSentProblems((p) => ({ ...p, [tabId]: { url: checkedUrl, problem: sentAddressProblem(baseUrl, 'HTTP', colId) } }));
       const { method: reqMethod, url: finalUrl, headers: reqHeaders, body: requestBody } = payload as typeof payload & { headers: Record<string, string> };
 
       // name/rawUrl: restoring or saving from History must give back the {{variable}} form, not the resolved URL.
@@ -825,9 +829,7 @@ export function UrlBar() {
               onChange={(val) => handleUrlChange(val)}
               onPaste={handleUrlPaste}
               onEnter={handleSend}
-              // Not when the focus moves to a control (a tab, a button): the warning line would push it down between mouse-down and mouse-up and lose the click. The 400 ms check shows it soon after.
-              onBlur={(e) => { if (!e.relatedTarget) address.now(); }}
-              aria-describedby={`url-warning-${activeRequest.tabId}`}
+                            aria-describedby={`url-warning-${activeRequest.tabId}`}
               strongUndefined
               badPart={badInField(activeRequest.url, address.problem)}
               placeholder="Enter request URL"

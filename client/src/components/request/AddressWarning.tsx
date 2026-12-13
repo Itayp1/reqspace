@@ -41,6 +41,32 @@ export function computeAddressProblem(raw: string, kind: AddressKind, collection
 }
 
 /**
+ * The problem of the address a Send really used: after the collection, folder and request pre-request scripts
+ * and every variable. Secret values are shown back as {{name}}.
+ */
+export function sentAddressProblem(sent: string, kind: AddressKind, collectionId?: string): AddressProblem | null {
+  if (!sent?.trim()) return null;
+  const env = useEnvironmentStore.getState();
+  const col = useCollectionStore.getState().collections.find((c) => c._id === collectionId);
+  const secrets = [
+    ...(env.globalEnvironment?.variables || []),
+    ...(env.environments.find((e) => e._id === env.activeEnvironmentId)?.variables || []),
+    ...((col as any)?.variables || []),
+    ...(env.userProfileVariables || []),
+  ].filter((v: any) => v?.key && (v.type === 'secret' || v.isSecret))
+    .map((v: any) => [v.key, String(v.currentValue ?? v.value ?? '')] as const).filter(([, v]) => v.length > 2);
+  const mask = (t: string) => secrets.reduce((acc, [k, v]) => acc.split(v).join(`{{${k}}}`), t);
+  const shown = mask(sent);
+  const names = [...new Set([...sent.matchAll(/\{\{([^{}]+)\}\}/g)].map((m) => m[1].trim()).filter((n) => n && !n.startsWith('$')))];
+  if (names.length) {
+    const envName = env.environments.find((e) => e._id === env.activeEnvironmentId)?.name;
+    return { level: 'error', code: 'unresolved', names, resolved: shown, message: `${names.length > 1 ? 'are' : 'is'} not defined in ${envName ? `${envName} or ` : ''}Global.` };
+  }
+  const p = checkUrl(sent, kind);
+  return p && { level: p.level, code: p.kind, message: mask(p.message), bad: p.bad && mask(p.bad), resolved: shown };
+}
+
+/**
  * The check the user sees for an address field: shown at once when the field opens, then 400 ms after they stop
  * typing (the previous warning stays meanwhile), and at once on `now()` (blur, Send, Connect, protocol change).
  */
