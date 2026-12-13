@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.14.12 (2026-12-13)
+- Copy a request and paste it into any folder or collection: Copy and Paste in the tree's menu, or Ctrl/⌘+C and Ctrl/⌘+V on a selected tree row.
+
 ## 1.14.11 (2026-12-13)
 - Using reqSpace without an account is now on by default, and an admin can turn it off in Admin > Settings (it was a server variable before). Super-admin password login is also back only through the recovery command, not a server variable.
 

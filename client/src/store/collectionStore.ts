@@ -96,6 +96,10 @@ interface CollectionStore {
   renameRequest: (id: string, name: string) => Promise<void>;
   deleteRequest: (id: string) => Promise<void>;
   duplicateRequest: (id: string) => Promise<void>;
+  // Copy / paste in the tree: the copied request (session only, cleared on a workspace switch).
+  copiedRequest: { id: string; name: string } | null;
+  copyRequest: (id: string) => void;
+  pasteRequest: (collectionId: string, folderId: string | null) => Promise<void>;
   moveRequest: (id: string, newCollectionId: string, newFolderId: string | null) => Promise<void>;
   moveFolder: (folderId: string, newCollectionId: string, newParentFolderId: string | null) => Promise<void>;
   reorderItems: (type: 'collection' | 'folder' | 'request', items: { id: string; order: number }[]) => Promise<void>;
@@ -180,6 +184,13 @@ function definedOnly<T extends Record<string, any>>(obj: T): Partial<T> {
 function findFolder(id: string): Folder | undefined {
   for (const arr of Object.values(useCollectionStore.getState().foldersByCollection)) {
     if (Array.isArray(arr)) { const f = (arr as Folder[]).find(x => x._id === id); if (f) return f; }
+  }
+  return undefined;
+}
+
+function findRequest(id: string): ApiRequest | undefined {
+  for (const arr of Object.values(useCollectionStore.getState().requestsByFolder)) {
+    if (Array.isArray(arr)) { const r = (arr as ApiRequest[]).find(x => x._id === id); if (r) return r; }
   }
   return undefined;
 }
@@ -284,6 +295,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   foldersByCollection: {},
   requestsByFolder: {},
   openCollectionIds: new Set<string>(),
+  copiedRequest: null,
 
   setCollections: (collections) => set({ collections }),
   setFoldersByCollection: (foldersByCollection) => set({ foldersByCollection }),
@@ -422,6 +434,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
 
   loadWorkspace: async (workspaceId: string) => {
     const seq = ++workspaceLoadSeq;
+    if (workspaceId !== loadedWorkspaceId) set({ copiedRequest: null });
     // Start the network read before touching IndexedDB: a cold browser context
     // can leave the Dexie read pending, and awaiting it first would mean the
     // server tree never reaches the store.
@@ -836,6 +849,37 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     const siblings = requestsByFolder[source.folderId || source.collectionId];
     const taken = Array.isArray(siblings) ? (siblings as ApiRequest[]).map(r => r.name) : [];
     await copyRequestInto(source, source.collectionId, source.folderId ?? null, uniqueName(`${source.name} (Copy)`, taken));
+  },
+
+  copyRequest: (id) => {
+    const source = findRequest(id);
+    if (!source) return;
+    set({ copiedRequest: { id, name: source.name } });
+    useToastStore.getState().addToast('info', `Copied "${source.name}". Open a folder's or collection's menu and choose Paste.`);
+  },
+
+  pasteRequest: async (collectionId, folderId) => {
+    const copied = get().copiedRequest;
+    const source = copied && findRequest(copied.id);
+    if (!source) {
+      if (copied) { set({ copiedRequest: null }); useToastStore.getState().addToast('error', 'The copied request no longer exists.'); }
+      return;
+    }
+    // A closed place may not be loaded yet; its names decide the new name.
+    if (folderId) await get().loadFolderChildren(collectionId, folderId);
+    else await get().loadCollectionChildren(collectionId);
+    const siblings = get().requestsByFolder[folderId || collectionId];
+    const taken = Array.isArray(siblings) ? (siblings as ApiRequest[]).map(r => r.name) : [];
+    const name = taken.includes(source.name) ? uniqueName(`${source.name} (Copy)`, taken) : source.name;
+    try {
+      await copyRequestInto(source, collectionId, folderId, name);
+    } catch (err: any) {
+      useToastStore.getState().addToast('error', err?.response?.data?.message || 'Action failed');
+      return;
+    }
+    const col = get().collections.find(c => c._id === collectionId)?.name ?? '';
+    const path = folderId ? `${col} › ${findFolder(folderId)?.name ?? ''}` : col;
+    useToastStore.getState().addToast('success', `Pasted "${name}" into ${path}.`);
   },
 
   moveRequest: async (id, newCollectionId, newFolderId) => {

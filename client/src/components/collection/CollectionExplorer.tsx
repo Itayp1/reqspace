@@ -199,7 +199,7 @@ const InlineCreateRow = ({
 // Actions that write to the workspace; viewers must not be offered them (the
 // server would answer 403 "Requires editor role").
 const EDITOR_ONLY_ACTIONS = new Set([
-  'New Folder', 'Rename', 'Edit settings', 'Duplicate', 'Move to…', 'Delete',
+  'New Folder', 'Rename', 'Edit settings', 'Duplicate', 'Copy', 'Move to…', 'Delete',
   'New SOAP request…', 'Restore request', 'Find and replace…', 'Bulk edit…', 'Duplicate as request', 'Detach from source', 'Refresh WSDL…',
 ]);
 
@@ -245,7 +245,21 @@ const findReplaceItems = (collectionId: string, folderId: string | null) => [
 ];
 
 export const forRole = <T extends { label: string }>(canEdit: boolean, options: T[]) =>
-  canEdit ? options : options.filter(o => !EDITOR_ONLY_ACTIONS.has(o.label));
+  canEdit ? options : options.filter(o => !EDITOR_ONLY_ACTIONS.has(o.label) && !(o as { editorOnly?: boolean }).editorOnly);
+
+// "Paste "<name>"" while a request is copied (its label changes, so it is marked editor-only by flag).
+const pasteItems = (collectionId: string, folderId: string | null, here = '') => {
+  const copied = useCollectionStore.getState().copiedRequest;
+  return copied ? [{ label: `Paste "${copied.name}"${here}`, editorOnly: true, onClick: () => { void useCollectionStore.getState().pasteRequest(collectionId, folderId); } }] : [];
+};
+
+// Ctrl/Cmd+C and V on a focused tree row (a click focuses it). Not while typing in the row (rename).
+const clipboardKeys = (canEdit: boolean, onCopy: (() => void) | null, paste: () => void) => (e: React.KeyboardEvent) => {
+  if (!canEdit || e.target !== e.currentTarget || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 'c' && onCopy) { e.preventDefault(); onCopy(); }
+  else if (k === 'v') { e.preventDefault(); paste(); }
+};
 
 export const getMethodColor = (method: string) => {
   switch (method?.toUpperCase()) {
@@ -372,6 +386,8 @@ const RequestNodeImpl = ({
     { label: isFavorite ? 'Remove from favorites' : 'Add to favorites', onClick: () => toggleFavoriteWithToast('request', activeWsId, request._id, request.name, isFavorite) },
     { label: 'Rename', separator: true, onClick: () => setIsRenaming(true) },
     { label: 'Duplicate', onClick: () => onDuplicate(request._id) },
+    { label: 'Copy', onClick: () => useCollectionStore.getState().copyRequest(request._id) },
+    ...pasteItems(request.collectionId, request.folderId ?? null, ' here'),
     { label: 'Move to…', onClick: () => onMove(request._id, request.name) },
     { label: 'Copy to workspace', icon: isGuestUser() ? lockIcon : undefined, onClick: unlessGuest('copyws', () => {
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'request', id: request._id, name: request.name } });
@@ -412,6 +428,9 @@ const RequestNodeImpl = ({
         await useCollectionStore.getState().reorderItems('request', ids.map((id, i) => ({ id, order: i })));
       }}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions() }); }}
+      tabIndex={-1}
+      onKeyDown={clipboardKeys(canEdit, () => useCollectionStore.getState().copyRequest(request._id),
+        () => { void useCollectionStore.getState().pasteRequest(request.collectionId, request.folderId ?? null); })}
       className={`flex ${isRenaming ? 'items-center' : 'items-start'} group px-2 py-1.5 rounded cursor-pointer transition-opacity ${
         isDragging ? 'opacity-30 bg-border' : ''
       } ${isActive ? 'bg-hover text-text shadow-[inset_2px_0_0_var(--color-primary)]' : 'hover:bg-hover text-text-muted'}`}
@@ -558,9 +577,11 @@ const FolderNodeImpl = ({
   const flagged = useCollectionStore((st) => !!(st.collections.find((c) => c._id === collectionId) as any)?.hasSchemas);
   const hasSchemas = useCollectionSchemas((st) => (st.byCollection[collectionId] ? st.byCollection[collectionId].length > 0 : flagged));
   const canBulkEdit = useCanBulkEdit()(useCollectionStore((st) => st.collections.find((c) => c._id === collectionId)));
+  useCollectionStore((st) => st.copiedRequest); // the Paste item follows what is copied
   const menuOptions = forRole(canEdit, [
     ...(isTouch() ? [{ label: 'New Request', onClick: () => { setIsOpen(true); setCreating('request'); } }] : []),
     { label: 'New Folder', onClick: () => { setIsOpen(true); setCreating('folder'); } },
+    ...pasteItems(collectionId, folder._id).map(o => ({ ...o, onClick: () => { setIsOpen(true); o.onClick(); } })),
     ...(hasSchemas ? [
       { label: 'New SOAP request…', testId: 'context-menu-new-soap-request', onClick: () => openSoapPicker(collectionId, folder._id) },
       { label: 'Refresh WSDL…', testId: 'context-menu-refresh-wsdl', onClick: () => useWsdlRefresh.getState().open(collectionId) },
@@ -594,6 +615,8 @@ const FolderNodeImpl = ({
         onDragEnd={() => setIsDragging(false)}
         onDragOver={handleDragOver}
         onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions }); }}
+        tabIndex={-1}
+        onKeyDown={clipboardKeys(canEdit, null, () => { setIsOpen(true); void useCollectionStore.getState().pasteRequest(collectionId, folder._id); })}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={`flex items-center group px-2 py-1.5 rounded cursor-pointer transition-all ${
@@ -810,9 +833,11 @@ const CollectionNodeImpl = ({
   // The stored WSDLs decide whether "New SOAP request…" is offered; read once the collection is opened.
   useEffect(() => { if (isOpen) void useCollectionSchemas.getState().load(collection._id); }, [isOpen, collection._id]);
   const canBulkEdit = useCanBulkEdit()(collection);
+  useCollectionStore((st) => st.copiedRequest); // the Paste item follows what is copied
   const menuOptions = forRole(canEdit, [
     ...(isTouch() ? [{ label: 'New Request', onClick: () => { if (!isOpen) onToggle(); setCreating('request'); } }] : []),
     { label: 'New Folder', onClick: () => { if (!isOpen) onToggle(); setCreating('folder'); } },
+    ...pasteItems(collection._id, null).map(o => ({ ...o, onClick: () => { if (!isOpen) onToggle(); o.onClick(); } })),
     ...(hasSchemas ? [
       { label: 'New SOAP request…', testId: 'context-menu-new-soap-request', onClick: () => openSoapPicker(collection._id, null) },
       { label: 'Refresh WSDL…', testId: 'context-menu-refresh-wsdl', onClick: () => useWsdlRefresh.getState().open(collection._id) },
@@ -874,6 +899,8 @@ const CollectionNodeImpl = ({
         data-node-id={collection._id}
         onDragOver={handleDragOver}
           onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showContextMenu({ x: e.clientX, y: e.clientY, items: menuOptions }); }}
+          tabIndex={-1}
+          onKeyDown={clipboardKeys(canEdit, null, () => { if (!isOpen) onToggle(); void useCollectionStore.getState().pasteRequest(collection._id, null); })}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         className={`flex items-center group px-2 py-1.5 rounded cursor-pointer transition-all ${

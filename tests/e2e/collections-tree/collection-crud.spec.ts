@@ -498,6 +498,38 @@ test.describe('Favorites', () => {
     await expect(name).toHaveCSS('white-space', 'nowrap');
     await expect(name.locator('xpath=preceding-sibling::span[1]')).toHaveCSS('text-align', 'right');
   });
+
+  test('[COPY-PASTE-REQ] copy a request and paste it into another folder (menu) or collection (Ctrl/Cmd+C, V)', async ({ page }) => {
+    await seedRequest(page, 'copypaste', 'https://example.test/x');
+    const ws = await (await page.request.get('/api/workspaces')).json();
+    const wsId = (Array.isArray(ws) ? ws : ws.workspaces).find((w: any) => w.isPersonal)?._id ?? (Array.isArray(ws) ? ws : ws.workspaces)[0]._id;
+    const cols = await (await page.request.get(`/api/workspaces/${wsId}/collections`)).json();
+    const colId = (Array.isArray(cols) ? cols : cols.collections)[0]._id;
+    expect((await page.request.post(`/api/collections/${colId}/folders`, { data: { name: 'Dest' } })).ok()).toBeTruthy();
+    expect((await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Other' } })).ok()).toBeTruthy();
+    await page.reload();
+    await page.getByTestId('node-Col').click();
+
+    // Menu: Copy on the request, Paste on the folder.
+    await openNodeMenu(page, 'Req');
+    await page.getByTestId('action-menu-copy').click();
+    await openNodeMenu(page, 'Dest');
+    await page.getByRole('menuitem', { name: 'Paste "Req"' }).click();
+    await expect(page.getByText('Pasted "Req" into Col › Dest.')).toBeVisible();
+    await expect(page.getByTestId('node-Req')).toHaveCount(2);
+
+    // Keyboard: select the request, Ctrl/Cmd+C, select another collection, Ctrl/Cmd+V.
+    await page.getByTestId('node-Req').first().click();
+    await page.keyboard.press('ControlOrMeta+c');
+    await page.getByTestId('node-Other').click();
+    await page.keyboard.press('ControlOrMeta+v');
+    await expect(page.getByText('Pasted "Req" into Other.')).toBeVisible();
+    await expect(page.getByTestId('node-Req')).toHaveCount(3);
+
+    // Same place again: a name clash gets "(Copy)".
+    await page.keyboard.press('ControlOrMeta+v');
+    await expect(page.getByTestId('node-Req (Copy)')).toBeVisible();
+  });
 });
 });
 
