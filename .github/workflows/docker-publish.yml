@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref == 'refs/heads/dev' }}
 
 jobs:
-  # dev: the whole e2e suite (browser + Electron + perf + rate limit, 15 parallel jobs).
+  # dev: the whole e2e suite (browser + Electron + perf + rate limit, 18 parallel jobs).
   tests:
     if: github.ref == 'refs/heads/dev'
     uses: ./.github/workflows/e2e.yml
