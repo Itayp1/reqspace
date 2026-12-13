@@ -16,7 +16,7 @@ import { revealState } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
-import { Save, Play, Code2, Cookie, Activity, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace } from 'lucide-react';
+import { Save, Play, Code2, Cookie, Activity, Loader2, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace } from 'lucide-react';
 import { VariableInput } from '../common/VariableInput';
 import { AddressWarning, addressBorder, badInField, sentAddressProblem, type AddressProblem } from './AddressWarning';
 import api from '../../api/axios';
@@ -942,10 +942,12 @@ export function UrlBar() {
         <div className="flex gap-1">
           {sending ? (
             <button
+              data-testid="request-cancel-btn"
+              aria-label="Cancel sending"
               onClick={() => sending.abort()}
               className="bg-danger text-white hover:opacity-90 flex items-center justify-center gap-2 px-4 sm:px-6 h-8 pointer-coarse:h-11 rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-1"
             >
-              <Activity size={16} className="opacity-0" />
+              <Loader2 size={16} className="animate-spin" aria-hidden="true" />
               <span>Cancel</span>
             </button>
           ) : (

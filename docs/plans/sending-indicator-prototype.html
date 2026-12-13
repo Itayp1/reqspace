@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reqSpace prototype: sending indicator</title>
+<!--
+  reqSpace PROTOTYPE TEMPLATE. The app look lives in proto/base.css + proto/base.js (rebuilt 2026-12-11 from the running
+  app with Playwright; tokens from client/src/index.css). This file holds ONLY the feature: keep it small.
+
+  How to use (see .claude/agents/uiux.md):
+    cp docs/plans/prototype-template.html docs/plans/<feature>-prototype.html
+    then Edit the FEATURE block below. Never rewrite the whole file, never copy base.css/base.js into it.
+  Extension points (all optional): SEED, STATES, VARIANTS + V(), protoExtra, afterRenderHooks, Object.assign(A, {...}),
+  and any render* function redefined here (renderBody, renderFileCell, renderEnvFooter, renderResponse, ...).
+  Feature CSS goes in the <style> below. Single file for sharing: node scripts/proto-inline.mjs <prototype>.
+-->
+<link rel="stylesheet" href="proto/base.css">
+<style>
+/* feature CSS: sending indicator (sending-indicator-spec.md) */
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin{animation:spin 1s linear infinite;flex-shrink:0}
+/* the app's index.css keeps .animate-spin turning under reduced motion; the prototype does the same */
+@media (prefers-reduced-motion: reduce){.spin{animation-duration:1s!important;animation-iteration-count:infinite!important}}
+.resp.sending{max-height:none;flex:1;min-height:200px}
+.sendwait{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--color-text-muted);padding:16px;text-align:center}
+.sendwait .t1{font-size:14px}
+.sendwait .el{font-size:20px;line-height:24px;font-weight:600;color:var(--color-text);font-variant-numeric:tabular-nums}
+.sendwait .t2{font-size:12px}
+.sendwait .slow{font-size:13px;color:var(--color-text)}
+.sendwait .btn{margin-top:6px}
+.send.cancel{background:var(--color-danger);border-color:transparent;color:#fff}
+.tab .spin{color:var(--color-primary-strong)}
+.pr-switch .spin{margin-left:6px;vertical-align:-2px}
+
+</style>
+</head>
+<body>
+<script src="proto/base.js"></script>
+<script>
+'use strict';
+/* ============================== FEATURE: sending indicator ============================== */
+// Lucide Loader2 (the icon the app already uses for "Sending…").
+const SPIN = (px, testid = '', label = '') => `<svg class="spin" width="${px}" height="${px}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" ${label ? `role="img" aria-label="${label}"` : 'aria-hidden="true"'} ${testid ? `data-testid="${testid}"` : ''}><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>`;
+const SHOW_AFTER = 1000, SLOW_AFTER = 10000;
+/** 0-59 s: "12 s"; then "1 min 05 s"; then "1 h 02 min". */
+function fmtElapsed(ms) {
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
+  return `${Math.floor(s / 3600)} h ${String(Math.floor(s / 60) % 60).padStart(2, '0')} min`;
+}
+const fmtTimeout = (ms) => ms % 1000 ? `${ms} ms` : fmtElapsed(ms);
+const baseSeed = SEED;
+SEED = () => ({ ...baseSeed(), sending: {}, answerAfter: 15000, timeout: 0 });
+const isSending = (id) => S.sending[id] != null;
+const phaseOf = (id) => { const e = Date.now() - S.sending[id]; return e < SHOW_AFTER ? 0 : e < SLOW_AFTER ? 1 : 2; };
+
+function renderResponse(r) {
+  if (!isSending(r.id)) {
+    const x = S.resp[r.id];
+    if (x?.canceled) return `<div class="resp" data-testid="response"><div class="bar"><b>Response</b><span style="color:var(--color-text-muted);font-weight:600;font-size:13px" data-testid="response-status">Canceled</span><span class="hint">${x.timeText}</span></div><pre data-testid="response-body">Request was canceled by user.</pre></div>`;
+    if (x?.timedOut) return `<div class="resp" data-testid="response"><div class="bar"><b>Response</b><span style="color:var(--color-danger);font-weight:600;font-size:13px" data-testid="response-status">Error</span><span class="hint">${x.timeText}</span></div><pre data-testid="response-body">timeout of ${S.timeout}ms exceeded</pre></div>`;
+    if (x) return `<div class="resp" data-testid="response"><div class="bar"><b>Response</b><span class="ok" data-testid="response-status">${x.status}</span><span class="hint">${x.timeText || x.time + ' ms'} · ${x.size}</span></div><pre data-testid="response-body">${esc(x.body)}</pre></div>`;
+    return `<div class="resp" data-testid="response"><div class="bar"><b>Response</b><span class="hint">Hit Send to get a response · ⌘↵</span></div></div>`;
+  }
+  const ph = phaseOf(r.id), el = Date.now() - S.sending[r.id];
+  return `<div class="resp sending" data-testid="response"><div class="sendwait" data-testid="sending-panel">
+    ${SPIN(24)}
+    <div role="status" style="display:flex;flex-direction:column;align-items:center;gap:6px">
+      <span class="t1">Sending…</span>
+      ${ph === 2 ? `<span class="slow" data-testid="sending-slow">Still waiting for the server to answer.</span>` : ''}
+    </div>
+    ${ph >= 1 ? `<span class="el" role="timer" aria-label="Time waiting" data-testid="sending-elapsed">${fmtElapsed(el)}</span>` : ''}
+    ${ph >= 1 && S.timeout ? `<span class="t2" data-testid="sending-timeout">Stops after ${fmtTimeout(S.timeout)} (Request timeout in Settings)</span>` : ''}
+    ${ph >= 1 ? `<button class="btn" data-act="cancelSend" data-testid="sending-cancel">Cancel request</button>` : ''}
+  </div></div>`;
+}
+// URL bar: while sending, Send becomes a red Cancel with a turning spinner.
+const baseRenderRequest = renderRequest;
+renderRequest = function (r) {
+  let h = baseRenderRequest(r);
+  if (isSending(r.id)) h = h.replace(/<button class="btn pri send"[^]*?<\/button>/, `<button class="btn send cancel" data-act="cancelSend" data-testid="request-cancel-btn" aria-label="Cancel sending">${SPIN(16)} Cancel</button>`);
+  // Phone: the Response switch shows the spinner too, so a user on the Request view still sees it is working.
+  h = h.replace(/(data-testid="phone-response">Response)/, `$1${isSending(r.id) ? SPIN(12, 'phone-response-sending') : ''}`);
+  return h;
+};
+// Tab bar: a small spinner on the tab of every request that is still sending (also tabs in the background).
+const baseRenderTabbar = renderTabbar;
+renderTabbar = function () {
+  let h = baseRenderTabbar();
+  Object.keys(S.sending).forEach((id) => { h = h.replace(new RegExp(`(data-testid="tab-${id}"><span class="m [A-Z]+">[A-Z]+</span>)`), `$1${SPIN(12, 'tab-sending-' + id, 'Sending')}`); });
+  return h;
+};
+
+function finish(id, how) {
+  const start = S.sending[id]; if (start == null) return;
+  delete S.sending[id];
+  const took = Date.now() - start, timeText = took < 1000 ? `${took} ms` : `${(took / 1000).toFixed(1)} s`;
+  const r = reqById(id);
+  S.resp[id] = how === 'cancel' ? { canceled: true, timeText } : how === 'timeout' ? { timedOut: true, timeText }
+    : { status: '200 OK', time: took, timeText, size: '312 B', body: sendPreview(r) };
+  render();
+}
+Object.assign(A, {
+  send() { const r = curReq(); delete S.resp[r.id]; S.sending[r.id] = Date.now(); if (isPhone()) S.showResp = true; render(); },
+  cancelSend() { const r = curReq(); finish(r.id, 'cancel'); },
+  pAnswer(el) { S.answerAfter = +el.dataset.id; renderProto(); },
+  pTimeout(el) { S.timeout = +el.dataset.id; render(); renderProto(); },
+});
+// One clock: updates the counter text in place (no full re-render each second), re-renders only when a phase changes.
+let lastPhase = {};
+setInterval(() => {
+  for (const id of Object.keys(S.sending)) {
+    const el = Date.now() - S.sending[id];
+    if (S.timeout && el >= S.timeout) { finish(id, 'timeout'); continue; }
+    if (S.answerAfter && el >= S.answerAfter) { finish(id, 'ok'); continue; }
+    const ph = phaseOf(id);
+    if (lastPhase[id] !== ph) { lastPhase[id] = ph; render(); }
+  }
+  const r = curReq(), t = $('[data-testid=sending-elapsed]');
+  if (r && t && isSending(r.id)) t.textContent = fmtElapsed(Date.now() - S.sending[r.id]);
+}, 250);
+
+protoExtra = () => `<h4>Server answers after</h4><div class="seg">${[[2000, '2 s'], [15000, '15 s'], [0, 'Never']].map(([v, l]) => `<button class="${S.answerAfter === v ? 'on' : ''}" data-act="pAnswer" data-id="${v}" data-testid="proto-answer-${l.replace(/\W/g, '')}">${l}</button>`).join('')}</div>
+  <h4>Request timeout (Settings)</h4><div class="seg">${[[0, 'Off'], [30000, '30 s']].map(([v, l]) => `<button class="${S.timeout === v ? 'on' : ''}" data-act="pTimeout" data-id="${v}" data-testid="proto-timeout-${l.replace(/\W/g, '')}">${l}</button>`).join('')}</div>`;
+
+const sendingAt = (ago, id = 'r1') => { openTabQuiet({ kind: 'req', id }); S.answerAfter = 0; S.sending[id] = Date.now() - ago; };
+STATES = [
+  ['Idle: nothing sent yet', () => {}],
+  ['Sending: first second (spinner only)', () => sendingAt(0)],
+  ['Sending: 4 s (counter + Cancel)', () => sendingAt(4000)],
+  ['Sending: 25 s (slow message)', () => sendingAt(25000)],
+  ['Sending: 3 min', () => sendingAt(183000)],
+  ['Sending: 12 s, timeout 30 s set', () => { S.timeout = 30000; sendingAt(12000); }],
+  ['Sending in a background tab', () => { sendingAt(8000, 'r1'); openTabQuiet({ kind: 'req', id: 'r3' }); }],
+  ['Answered after 14.2 s', () => { openTabQuiet({ kind: 'req', id: 'r1' }); S.resp.r1 = { status: '200 OK', time: 14200, timeText: '14.2 s', size: '312 B', body: sendPreview(reqById('r1')) }; }],
+  ['Canceled after 37.0 s', () => { openTabQuiet({ kind: 'req', id: 'r1' }); S.resp.r1 = { canceled: true, timeText: '37.0 s' }; }],
+  ['Phone: sending 6 s', () => { document.body.classList.add('force-phone'); sendingAt(6000); S.showResp = true; }],
+];
+
+boot();
+</script>
+</body>
+</html>

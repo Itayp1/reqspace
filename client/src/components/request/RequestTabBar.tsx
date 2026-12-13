@@ -5,7 +5,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useSaveCloseStore } from '../../hooks/useSaveAndClose';
 import { useSettingsStore, getMaxOpenTabs } from '../../store/settingsStore';
 import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '../../utils/shortcuts';
-import { Plus, X, Settings, Plug, AlertTriangle, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
+import { Plus, X, Settings, Plug, AlertTriangle, Loader2, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
 
 const getMethodColor = (method?: string) => {
   switch (method?.toUpperCase()) {
@@ -54,6 +54,7 @@ export const RequestTabBar: React.FC = () => {
       moveTab: state.moveTab,
     }))
   );
+  const sendingTabs = useRequestStore((s) => s.sendingTabs);
   const shortcuts = useSettingsStore((s) => s.settings.shortcuts);
   useSettingsStore((s) => s.settings.maxOpenTabs); // re-render when the limit changes
   const limit = getMaxOpenTabs();
@@ -414,6 +415,7 @@ export const RequestTabBar: React.FC = () => {
                       {tabKindLabel(tab)}
                     </span>
                   )}
+                  {sendingTabs[tab.tabId!] && <Loader2 data-testid="tab-sending-indicator" role="img" aria-label="Sending" className="w-3 h-3 animate-spin text-primary shrink-0" />}
                   <span dir="auto" className="truncate flex-1 text-left font-sans">{tab.name}</span>
                   {tab.isConflicted && (
                     <AlertTriangle data-testid="conflict-indicator" aria-label="Conflicted with server version" className="w-3 h-3 text-warning shrink-0"><title>Conflicted with server version</title></AlertTriangle>

@@ -8,6 +8,7 @@ import React, { useState, useMemo, useEffect, useReducer } from 'react';
 import { formatShortcut } from '../../utils/shortcuts';
 import { MAX_RESPONSE_BYTES } from '../../transport/browser';
 import { useRequestStore } from '../../store/requestStore';
+import { useElapsed, formatElapsed } from '../../hooks/useElapsed';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useToastStore } from '../../store/toastStore';
@@ -68,6 +69,31 @@ function NetworkErrorPanel({ body, canRetry }: { body: string; canRetry: boolean
             className="px-4 py-1.5 rounded-md border border-border hover:bg-hover pointer-coarse:min-h-11">Copy details</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The response pane while a request is waiting for its answer: after 1 s a counter and Cancel, after 10 s a slow note. */
+function SendingPane({ tabId }: { tabId: string }) {
+  const since = useRequestStore((st) => st.sendingSince[tabId]);
+  const timeout = useSettingsStore((st) => st.settings.timeout);
+  const ms = useElapsed(since);
+  const shown = ms >= 1000;
+  return (
+    <div data-testid="response-sending" className="flex-1 flex flex-col items-center justify-center gap-2 bg-background h-full text-text-muted p-4 text-center">
+      <div role="status" className="flex flex-col items-center gap-2">
+        <Loader2 className="w-6 h-6 animate-spin" aria-hidden="true" />
+        <span className="text-sm">Sending…</span>
+        {ms >= 10000 && <span data-testid="response-sending-slow" className="text-sm">Still waiting for the server to answer.</span>}
+      </div>
+      {shown && (
+        <>
+          <span data-testid="response-sending-elapsed" role="timer" aria-label="Time waiting" className="text-xl font-semibold tabular-nums text-text">{formatElapsed(ms)}</span>
+          {timeout > 0 && <span data-testid="response-sending-timeout" className="text-xs">Stops after {formatElapsed(timeout)} (Request timeout in Settings)</span>}
+          <button type="button" data-testid="response-sending-cancel" onClick={() => useRequestStore.getState().sendingTabs[tabId]?.abort()}
+            className="mt-1 px-4 py-1.5 rounded-md border border-border text-sm text-text hover:bg-hover pointer-coarse:min-h-11 outline-none focus-visible:ring-2 focus-visible:ring-primary">Cancel request</button>
+        </>
+      )}
     </div>
   );
 }
@@ -360,14 +386,7 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   const chip = responseChipOf(validation);
   const autoOn = autoValidates(activeRequest as any);
 
-  if (isLoading) {
-    return (
-      <div role="status" className="flex-1 flex flex-col items-center justify-center gap-2 bg-background h-full text-text-muted">
-        <Loader2 className="w-6 h-6 animate-spin" aria-hidden="true" />
-        <span className="text-sm">Sending…</span>
-      </div>
-    );
-  }
+  if (isLoading) return <SendingPane tabId={store.activeTabId ?? ''} />;
 
   if (!activeResponse) {
     const sendKeys = formatShortcut(useSettingsStore.getState().settings.shortcuts?.send || 'ctrl+enter');
