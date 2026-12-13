@@ -36,16 +36,21 @@ export const listedVersions = (log: ChangelogEntry[], running: string) => log.fi
 export const unseenVersions = (log: ChangelogEntry[], running: string, stored: string | null) =>
   (isVersion(stored) ? listedVersions(log, running).filter((e) => compareVersions(e.version, stored) > 0) : []);
 
+/** `1.14.3` -> `1.14`: the card shows only when this (the middle number) goes up. */
+const minorOf = (v: string) => parts(v).slice(0, 2).join('.');
+
 /**
  * What happens when the app opens: `store` is the version to remember now (never lower than the stored one),
- * `card` says whether the "reqSpace was updated" card shows.
+ * `card` says whether the "reqSpace was updated" card shows. It shows once: the version is stored when it shows,
+ * and only for a new middle number (a release), never for a patch.
  */
 export function whatsNewOnOpen(log: ChangelogEntry[], running: string, stored: string | null): { store?: string; card: boolean } {
   if (!isVersion(running)) return { card: false };
   if (!isVersion(stored)) return { store: running, card: false }; // first install, or a new browser
   if (compareVersions(running, stored) <= 0) return { card: false }; // same version, or the server was rolled back
+  if (compareVersions(minorOf(running), minorOf(stored)) <= 0) return { store: running, card: false }; // a patch only
   if (!unseenVersions(log, running, stored).length) return { store: running, card: false }; // nothing a user can see changed
-  return { card: true };
+  return { store: running, card: true };
 }
 
 export const lastSeenKey = (userId: string) => `reqspace.whatsNew.lastSeen.${userId}`;

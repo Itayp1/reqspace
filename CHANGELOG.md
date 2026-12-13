@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.14.22 (2026-12-13)
+- While a slow request is sending, the "Sending…" circle keeps turning, also when the system's "Reduce motion" setting is on. Before, it stood still, so it looked as if nothing was happening.
+
 ## 1.14.21 (2026-12-13)
 - `NODE_ENV=prd` now counts as production, like `NODE_ENV=production`. Before, it ran the server in development mode (table structure changed on every start, cookies not marked secure).
 - The request address is checked when you press Send, after the collection, folder and request pre-request scripts have run, so an address that a script completes is no longer flagged while you type.

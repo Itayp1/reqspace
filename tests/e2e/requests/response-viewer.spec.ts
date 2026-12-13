@@ -520,6 +520,21 @@ async function sendOk(page: Page) {
 }
 
 // UI-EMPTY-PANE: with no response the pane took half of the height to say "Hit Send".
+test('SENDING-SPINNER: while a slow request is sending, the spinner keeps turning, also with reduced motion on', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await registerUser(page, 'sendspin');
+  await page.route('https://mock.com/slow', () => { /* never answers: the request stays in Sending */ });
+  await page.getByTestId('create-request-btn').click();
+  await page.getByTestId('request-url-input').fill('https://mock.com/slow');
+  await page.click('[data-testid="request-send-btn"]');
+  const status = page.getByRole('status').filter({ hasText: 'Sending…' });
+  await expect(status).toBeVisible();
+  await page.waitForTimeout(300);
+  const anim = await status.locator('svg').evaluate(el => el.getAnimations().map(a => ({ state: a.playState, iterations: a.effect?.getComputedTiming().iterations, duration: a.effect?.getComputedTiming().duration })));
+  expect(anim).toEqual([expect.objectContaining({ state: 'running', iterations: Infinity })]);
+  expect(Number(anim[0].duration)).toBeGreaterThan(100);
+});
+
 test('UI-EMPTY-PANE: with no response the pane is a 40px line without a splitter', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await scene(page);
