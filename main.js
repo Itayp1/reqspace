@@ -35,7 +35,7 @@ let docsWindow = null;
 function openApiDocs() {
   if (docsWindow) return docsWindow.focus();
   const url = `${appOrigin()}/api/docs/`;
-  docsWindow = new BrowserWindow({ width: 1100, height: 800, title: 'reqSpace API docs', autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
+  docsWindow = new BrowserWindow({ width: 1100, height: 800, show: !E2E_HIDDEN, title: 'reqSpace API docs', autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
   docsWindow.webContents.setWindowOpenHandler((d) => { openExternally(d.url); return { action: 'deny' }; });
   const stay = (event, to) => { if (to.split('#')[0] !== url) event.preventDefault(); };
   docsWindow.webContents.on('will-navigate', stay);
@@ -265,10 +265,16 @@ function startLocalServer(onReady) {
 }
 
 // ── Create main window ────────────────────────────────────────────────────────
+// Test hook (tests/e2e/electron-target.ts): e2e runs open the window hidden, so it never pops up on the
+// developer's screen or takes focus; backgroundThrottling stays off so a hidden window runs at full speed.
+const E2E_HIDDEN = process.argv.includes('--e2e-hidden');
+if (E2E_HIDDEN && process.platform === 'darwin') app.dock?.hide();
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
+    show: !E2E_HIDDEN,
     webPreferences: {
       // This window can be pointed at an arbitrary remote server URL, so it
       // must not have Node access: a compromised or hostile server would
@@ -279,6 +285,7 @@ function createWindow() {
       additionalArguments: process.argv.includes('--e2e-web-transport') ? ['--e2e-web-transport'] : [],
       nodeIntegration: false,
       contextIsolation: true,
+      backgroundThrottling: !E2E_HIDDEN,
     },
     autoHideMenuBar: true,
     title: 'reqSpace',

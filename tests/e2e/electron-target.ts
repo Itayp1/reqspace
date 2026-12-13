@@ -108,7 +108,9 @@ export function electronEnv(): Record<string, string> {
  *                     cannot be intercepted by page.route, which is what most UI specs rely on.
  */
 export function launchDesktopApp(userData: string, transport: 'real' | 'web' = 'real', autoload = true): Promise<ElectronApplication> {
-  const flag = [...(transport === 'web' ? ['--e2e-web-transport'] : []), ...(autoload ? [] : ['--e2e-no-autoload'])];
+  // The window stays hidden (no pop-up, no focus theft) unless REQSPACE_E2E_SHOW=1 is set to watch a run.
+  const flag = [...(transport === 'web' ? ['--e2e-web-transport'] : []), ...(autoload ? [] : ['--e2e-no-autoload']),
+    ...(process.env.REQSPACE_E2E_SHOW === '1' ? [] : ['--e2e-hidden'])];
   // Automation hosts often report no pointing device, which makes Chromium evaluate `(hover: hover)` as false
   // and hides every Tailwind `group-hover:` control. Declare a mouse so the window behaves like a desktop.
   const pointer = '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4';
