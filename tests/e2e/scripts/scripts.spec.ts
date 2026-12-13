@@ -775,7 +775,7 @@ test('[BUG-10] an endless pre-request script can be canceled, and otherwise time
   const seen = await mockServer(page);
   await scene(page, { preRequestScript: 'while (true) {}' });
   await page.getByTestId('request-send-btn').click();
-  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByTestId('request-cancel-btn').click();
   await expect(page.getByTestId('response-status')).toContainText('Canceled');
   expect(seen).toHaveLength(0);
 
