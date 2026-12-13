@@ -1,6 +1,6 @@
 import { test, expect, API_URL, registerApi, type Page } from '../fixtures';
 import { request as pwRequest } from '@playwright/test';
-import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi, expandNode } from '../helpers';
+import { selectWorkspace, expectWorkspaceListed, registerUser, apiAs, treeNode, activeWorkspaceId, openNewWorkspace, pickOption, createCollectionUi, addViaMenu, startNewRequest, loginUi, expandNode, openNodeMenu } from '../helpers';
 import { io } from 'socket.io-client';
 import { createHash } from 'crypto';
 import { mockServer, scene, envVar } from '../scene';
@@ -66,7 +66,8 @@ test('a rename from another user updates the sidebar with zero HTTP requests', a
     }
   });
 
-  await pageA.getByTestId('node-Sock Collection').dblclick();
+  await openNodeMenu(pageA, 'Sock Collection');
+  await pageA.getByTestId('action-menu-rename').click();
   await pageA.getByTestId('inline-rename-input').fill('Renamed Sock Collection');
   await pageA.keyboard.press('Enter');
 
@@ -134,7 +135,8 @@ test.describe('WebSocket Advanced Sync', () => {
     await expect(pageB.getByTestId('node-Sync Folder')).toBeVisible({ timeout: 15000 });
 
     // 8. User A renames the folder
-    await pageA.getByTestId('node-Sync Folder').dblclick();
+    await openNodeMenu(pageA, 'Sync Folder');
+    await pageA.getByTestId('action-menu-rename').click();
     await pageA.getByTestId('inline-rename-input').fill('Renamed Folder');
     await pageA.keyboard.press('Enter');
 

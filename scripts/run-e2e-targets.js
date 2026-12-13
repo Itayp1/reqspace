@@ -24,7 +24,8 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 
-const args = process.argv.slice(2);
+// pnpm passes a bare `--` through (`pnpm run test:e2e:electron -- <files>`); Playwright would then ignore every file and --shard after it.
+const args = process.argv.slice(2).filter((a) => a !== "--");
 const only = args.includes('--electron-only') ? 'electron' : args.includes('--browser-only') ? 'browser' : null;
 const sequential = args.includes('--sequential');
 const recheck = !args.includes('--no-recheck');

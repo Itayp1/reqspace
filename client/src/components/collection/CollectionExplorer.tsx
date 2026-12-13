@@ -727,7 +727,6 @@ const FolderNodeImpl = ({
             : 'hover:bg-hover'
         }`}
         onClick={(e) => { if (!isRenaming) { e.stopPropagation(); setIsOpen(!isOpenState); } }}
-        onDoubleClick={() => { if (canEdit) setIsRenaming(true); }}
       >
         <span className="mr-1 text-text-muted shrink-0">
           {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -1008,7 +1007,6 @@ const CollectionNodeImpl = ({
             : 'hover:bg-hover'
         }`}
         onClick={(e) => { if (!isRenaming) { e.stopPropagation(); onToggle(); } }}
-        onDoubleClick={() => { if (canEdit) setIsRenaming(true); }}
       >
         <span className="mr-1 text-text-muted shrink-0">
           {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}

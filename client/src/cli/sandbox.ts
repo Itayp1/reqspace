@@ -3,7 +3,7 @@
  * under Node's permission model (it can read its own entry file and nothing else; no child processes, worker
  * threads or addons), and inside that process in a vm context without `process` or `require`. Code generation
  * from strings is disabled outside that context, which closes the usual ways out of a vm context.
- * The limits are in README.md, "Command-line runner".
+ * The limits are on the docs site, command-line-runner page.
  */
 import { spawn } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';

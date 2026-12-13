@@ -63,7 +63,7 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   /* One retry locally too: with 62 tests hitting a single dev server + a
      remote DB, an occasional timeout under load is infra noise, not a bug. */
-  retries: process.env.CI ? 2 : 1,
+  retries: 1, // CI: one retry, then e2e.yml's extra pass on a fresh server (no retry): a real failure shows up in minutes, not after 6 tries
   /* Opt out of parallel tests on CI. Cap local workers — this app runs many
      real API round-trips per test against one Node process; uncapped workers
      (= CPU core count) overload it and produce load-induced flakes. */
@@ -81,6 +81,9 @@ export default defineConfig({
     /* The app's CodeGen "Copy" button uses navigator.clipboard, which Chromium
        blocks without an explicit grant in an automated context. */
     permissions: ['clipboard-read', 'clipboard-write'],
+
+    /* CI: a click or fill waits at most 15 s for its element instead of the whole test timeout (30-45 s), so a broken test fails fast. */
+    actionTimeout: process.env.CI ? 15_000 : 0,
   },
 
   /* Configure projects for major browsers */

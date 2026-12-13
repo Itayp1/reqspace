@@ -229,6 +229,20 @@ test.describe('Tree tabs, filter and duplicate (UI)', () => {
     await expect(tabs(page, 'OldReq')).toHaveCount(0);
   });
 
+  test('double-clicking a collection or folder only toggles it twice, it never starts a rename', async ({ page }) => {
+    const { api, wsId } = await seedTreeUser(page, 'dblf');
+    const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'DblCol' } })).json();
+    await api.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'DblFolder' } });
+    await page.reload();
+    await treeNode(page, 'DblCol').click();
+    await expect(page.getByTestId('node-DblFolder')).toBeVisible();
+    await treeNode(page, 'DblFolder').dblclick();
+    await expect(page.getByTestId('inline-rename-input')).toHaveCount(0);
+    await treeNode(page, 'DblCol').dblclick();
+    await expect(page.getByTestId('inline-rename-input')).toHaveCount(0);
+    await expect(page.getByTestId('node-DblFolder')).toBeVisible();
+  });
+
   test('[C3.1] deleting a request closes (or marks) its open tab, so Save cannot 404', async ({ page }) => {
     const { api, wsId } = await seedTreeUser(page, 'c31');
     const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'C31' } })).json();
