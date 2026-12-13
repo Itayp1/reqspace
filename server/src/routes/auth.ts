@@ -6,7 +6,7 @@ import bcrypt from 'bcryptjs';
 import { BCRYPT_ROUNDS } from '../utils/bcryptRounds';
 import crypto from 'crypto';
 import { UserRepository } from '../repositories/UserRepository';
-import { SystemConfigRepository, getServerSettings } from '../repositories/SystemConfigRepository';
+import { SystemConfigRepository, getServerSettings, GUEST_MODE_DEFAULT } from '../repositories/SystemConfigRepository';
 import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, createPersonalWorkspace, isOfflineMode, cookieSecure } from '../middleware/auth';
 import { AccessTokenRepository, MAX_ACTIVE_TOKENS_PER_USER, neverExpires } from '../repositories/AccessTokenRepository';
 import { zipFiles } from '../utils/zipDir';
@@ -26,9 +26,9 @@ async function needsSetup() {
   return (await UserRepository.list({ isSuperAdmin: true })).items.length === 0;
 }
 
-// DB setting turns super-admin password login off; env ALLOW_ADMIN_LOGIN=true wins (fallback when OAuth/DB is broken).
+// The admin setting turns super-admin password login off; the `admin` CLI (cli/admin.ts) turns it back on if SSO breaks.
 function adminLoginDisabled(config: { auth?: { disableAdminLogin?: boolean } } | null) {
-  return !!config?.auth?.disableAdminLogin && !/^(1|true|yes)$/i.test(process.env.ALLOW_ADMIN_LOGIN ?? '');
+  return !!config?.auth?.disableAdminLogin;
 }
 
 // Login/password-guessing and account-creation throttles — this whole file
@@ -256,8 +256,8 @@ router.get('/config', async (_req: Request, res: Response) => {
     emailRegistration: smtpReady(config?.auth?.smtp) && !!publicUrl(),
     needsSetup: await needsSetup(),
     adminLoginDisabled: adminLoginDisabled(config),
-    // Guest mode: visitors work in this browser without an account. Off unless GUEST_MODE=true.
-    guestMode: process.env.GUEST_MODE === 'true',
+    // Guest mode: visitors work in this browser without an account. An admin setting (Admin > Settings).
+    guestMode: config?.auth?.guestMode ?? GUEST_MODE_DEFAULT,
   };
   // Public: only what the browser needs to start the redirect — never the secret.
   for (const id of OAUTH_PROVIDERS) {

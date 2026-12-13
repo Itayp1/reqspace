@@ -36,6 +36,7 @@ const redisFields = z.object({
 export const updateConfigSchema = z.object({
   auth: z.object({
     disableAdminLogin: z.boolean().optional(),
+    guestMode: z.boolean().optional(),
     allowedEmailDomains: z.array(z.string()).optional(),
     jwtTtlDays: z.number().int().min(1).max(365).optional(),
     jwtRefreshHoursBeforeExpiry: z.number().int().min(0).max(8760).optional(),

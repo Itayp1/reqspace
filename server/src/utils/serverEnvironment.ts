@@ -26,8 +26,6 @@ export const ENV_REGISTRY: EnvVarSpec[] = [
   { name: 'JWT_SECRET', group: 'Secrets', kind: 'secret', description: 'Signs session tokens' },
   { name: 'CERT_ENCRYPTION_KEY', group: 'Secrets', kind: 'secret', description: 'Encrypts credentials stored in the database' },
   { name: 'CERT_ENCRYPTION_KEY_PREVIOUS', group: 'Secrets', kind: 'secret', description: 'Retired encryption keys (comma separated), kept only while rotating CERT_ENCRYPTION_KEY' },
-  { name: 'ALLOW_ADMIN_LOGIN', group: 'Auth', kind: 'plain', default: 'false', description: 'Re-enables super-admin password login when it is turned off in Settings' },
-  { name: 'BCRYPT_ROUNDS', group: 'Auth', kind: 'plain', default: '12', description: 'Password hash cost' },
   { name: 'USER_DIRECTORY_GLOBAL', group: 'Users', kind: 'plain', default: 'false', description: 'Everyone can search every user (not only shared workspaces)' },
   { name: 'PUBLIC_URL', group: 'Auth', kind: 'url', description: 'Public base URL of the server; email sign-up links are built from it (email sign-up is refused when unset)' },
   { name: 'AUDIT_RETENTION_DAYS', group: 'Data retention', kind: 'plain', default: '365', description: 'Days the audit log keeps entries; 0 keeps them forever' },

@@ -657,6 +657,22 @@ export default function AdminPage() {
                   <div className="flex items-center gap-2">
                     <input autoComplete="off"
                       type="checkbox"
+                      id="admin-guest-mode"
+                      data-testid="admin-guest-mode"
+                      checked={config.auth?.guestMode ?? true}
+                      onChange={e => setConfig({...config, auth: {...config.auth, guestMode: e.target.checked}})}
+                    />
+                    <label htmlFor="admin-guest-mode" className="text-sm font-bold">Allow use without an account (guest mode)</label>
+                  </div>
+                  <div className="mt-2 ml-6 text-xs text-text-muted">
+                    Visitors of the web app start working at once; their requests are kept in their own browser until they sign up or sign in. Turn it off to require sign-in. Does not apply to the desktop app.
+                  </div>
+                </div>
+
+                <div className="p-4 border border-border rounded-lg bg-surface">
+                  <div className="flex items-center gap-2">
+                    <input autoComplete="off"
+                      type="checkbox"
                       id="admin-disable-admin-login"
                       data-testid="admin-disable-admin-login"
                       checked={config.auth?.disableAdminLogin || false}
@@ -665,7 +681,7 @@ export default function AdminPage() {
                     <label htmlFor="admin-disable-admin-login" className="text-sm font-bold">Disable admin password login</label>
                   </div>
                   <div className="mt-2 ml-6 text-xs text-text-muted">
-                    Super-admins can no longer sign in with a password; use SSO. Requires an active super-admin who signs in with SSO. Set the server env ALLOW_ADMIN_LOGIN=true to override this if SSO breaks.
+                    Super-admins can no longer sign in with a password; use SSO. Requires an active super-admin who signs in with SSO. If SSO breaks, run the server's admin recovery command to turn it back on.
                   </div>
                 </div>
 

@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.14.11 (2026-12-13)
+- Using reqSpace without an account is now on by default, and an admin can turn it off in Admin > Settings (it was a server variable before). Super-admin password login is also back only through the recovery command, not a server variable.
+
 ## 1.14.10 (2026-12-13)
 - The "not a valid address" message no longer keeps changing when the address has {{$guid}} (or another dynamic variable): it shows the variable as you wrote it.
 

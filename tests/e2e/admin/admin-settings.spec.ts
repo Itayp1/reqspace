@@ -84,6 +84,30 @@ test('clicking a Settings checkbox label toggles it', async ({ page }) => {
   await expect(box).toBeChecked({ checked: !before });
 });
 
+// Guest mode is an admin setting (no GUEST_MODE variable); /api/auth/config tells the app. The test server starts with it off.
+test('[GUEST-ADMIN-SETTING] the guest-mode checkbox in Admin > Settings is what /api/auth/config reports', async ({ page }) => {
+  const config = async () => (await (await page.request.get(`${API_URL}/api/auth/config`)).json()).guestMode;
+  expect(await config()).toBe(false);
+  await openAdminTab(page, 'settings');
+  await expandAdminSections(page);
+  const box = page.getByTestId('admin-guest-mode');
+  await expect(box).not.toBeChecked();
+  await box.check();
+  const save = page.waitForResponse(r => r.url().includes('/admin/config') && r.request().method() === 'PUT');
+  await page.getByTestId('admin-save-config').click();
+  expect((await save).status()).toBe(200);
+  try {
+    expect(await config()).toBe(true);
+  } finally {
+    // Back to off so the login page of later tests is unchanged.
+    await box.uncheck();
+    const revert = page.waitForResponse(r => r.url().includes('/admin/config') && r.request().method() === 'PUT');
+    await page.getByTestId('admin-save-config').click();
+    await revert;
+  }
+  expect(await config()).toBe(false);
+});
+
 test.describe('Q9.6 SMTP test connection double click', () => {
   test('[Q9.6] double-clicking Test Connection sends a single request', async ({ page }) => {
     let calls = 0;

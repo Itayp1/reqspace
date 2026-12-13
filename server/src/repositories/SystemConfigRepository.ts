@@ -8,8 +8,10 @@ export interface ISystemConfigRecord {
   _id: string;
   id: string;
   auth: {
-    /** Block password login for super-admins (use OAuth). Overridden by env ALLOW_ADMIN_LOGIN=true. */
+    /** Block password login for super-admins (use OAuth). Recovery: the `admin` CLI turns it back on. */
     disableAdminLogin?: boolean;
+    /** Visitors may use the web app without an account (their work stays in the browser). Absent = the default below. */
+    guestMode?: boolean;
     allowedEmailDomains: string[];
     jwtTtlDays: number;
     jwtRefreshHoursBeforeExpiry: number;
@@ -196,8 +198,12 @@ function sqlToRecord(c: SqlSystemConfig): ISystemConfigRecord {
   };
 }
 
+/** Guest mode default: on. The e2e server starts with it off so the existing tests still meet the login page. */
+export const GUEST_MODE_DEFAULT = process.env.NODE_ENV !== 'test';
+
 const DEFAULT_CONFIG = {
   auth: {
+    guestMode: GUEST_MODE_DEFAULT,
     allowedEmailDomains: [] as string[],
     jwtTtlDays: 7,
     jwtRefreshHoursBeforeExpiry: 24,
