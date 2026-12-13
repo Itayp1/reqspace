@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.14.21 (2026-12-13)
+- `NODE_ENV=prd` now counts as production, like `NODE_ENV=production`. Before, it ran the server in development mode (table structure changed on every start, cookies not marked secure).
+
 ## 1.14.20 (2026-12-13)
 - Fixed: upgrading a server on PostgreSQL no longer stops at "Database Connection Error" (migration 039, column "workspaceId" does not exist).
 

@@ -84,6 +84,11 @@ describe('NODE_ENV default (loadEnv)', () => {
     expect(defaultNodeEnv({ NODE_ENV: 'test' })).toBe('test');
     expect(defaultNodeEnv({ NODE_ENV: 'production', TS_NODE_DEV: 'true' })).toBe('production');
   });
+
+  it('treats NODE_ENV=prd as production (otherwise the server runs in dev mode and alters the schema on every start)', () => {
+    expect(defaultNodeEnv({ NODE_ENV: 'prd' })).toBe('production');
+    expect(defaultNodeEnv({ NODE_ENV: ' PRD ' })).toBe('production');
+  });
 });
 });
 
