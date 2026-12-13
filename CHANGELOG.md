@@ -1,5 +1,8 @@
 # What's new in reqSpace
 
+## 1.14.18 (2026-12-13)
+- Double-clicking a folder or collection in the tree just opens and closes it; it no longer starts a rename by mistake. Rename stays in the row's menu (requests can still be renamed with a double-click).
+
 ## 1.14.13 (2026-12-13)
 - Copy a request and paste it into any folder or collection: Copy and Paste in the tree's menu, or Ctrl/⌘+C and Ctrl/⌘+V on a selected tree row.
 - Dragging in the Collections tree is clearer: a line shows exactly where a request will go (also into another folder), the folder under the pointer lights up, a moved folder stays open, and the moved row flashes with a "Moved to …" message.
