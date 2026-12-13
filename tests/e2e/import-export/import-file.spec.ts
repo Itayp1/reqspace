@@ -669,6 +669,30 @@ paths:
       await u.ctx.dispose();
     });
 
+    test('[WSDL-SHARED-BINDING] ports that share one binding are one folder named by the binding (as SoapUI shows it), each operation once', async () => {
+      const u = await newUser('wsdl_shared');
+      // Load.0 / Load.1 / Load.2: three addresses of one binding (a load-balanced service).
+      const text = quoteWsdl().replace(/<wsdl:service name="QuoteService">[\s\S]*<\/wsdl:service>/, `<wsdl:service name="QuoteService">
+      <wsdl:port name="Load.0" binding="q:QuoteSoap"><soap:address location="http://a.example.test/load"/></wsdl:port>
+      <wsdl:port name="Load.1" binding="q:QuoteSoap"><soap:address location="http://b.example.test/load"/></wsdl:port>
+      <wsdl:port name="Load.2" binding="q:QuoteSoap"><soap:address location="http://c.example.test/load"/></wsdl:port>
+    </wsdl:service>`);
+      const res = await importBundle(u, bundle(text));
+      expect(res.status(), await res.text()).toBe(200);
+      const body = await res.json();
+      expect(body.ports.map((p: any) => p.name)).toEqual(['QuoteSoap']);
+      expect(body.folderCount).toBe(2);
+      const reqs = await requestsOf(u, body.collectionId);
+      expect(reqs.map((r) => r.name)).toEqual(['GetQuote']);
+      expect(reqs[0].url).toBe('http://a.example.test/load');
+      expect(reqs[0].settings.schema.operation).toBe('QuoteService/QuoteSoap#GetQuote');
+      // The other addresses are named, so they are not lost.
+      const note = body.warnings.map((w: any) => w.message).join('\n');
+      expect(note).toContain('http://b.example.test/load');
+      expect(note).toContain('http://c.example.test/load');
+      await u.ctx.dispose();
+    });
+
     test('collection name falls back to the first service name', async () => {
       const u = await newUser('wsdl_name');
       const res = await importBundle(u, bundle(quoteWsdl({ name: '' })));

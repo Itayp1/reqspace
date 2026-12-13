@@ -2,6 +2,8 @@
 
 ## 1.14.21 (2026-12-13)
 - `NODE_ENV=prd` now counts as production, like `NODE_ENV=production`. Before, it ran the server in development mode (table structure changed on every start, cookies not marked secure).
+- The request address is checked when you press Send, after the collection, folder and request pre-request scripts have run, so an address that a script completes is no longer flagged while you type.
+- Importing a WSDL whose ports share one binding (for example Load.0, Load.1, Load.2) now makes one folder named after the binding with each operation once, as SoapUI shows it. The other addresses are listed in the import notes.
 
 ## 1.14.20 (2026-12-13)
 - Fixed: upgrading a server on PostgreSQL no longer stops at "Database Connection Error" (migration 039, column "workspaceId" does not exist).

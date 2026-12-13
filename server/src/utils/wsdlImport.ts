@@ -44,7 +44,7 @@ export interface PlannedRequest {
 }
 export interface PlannedPort { name: string; requests: PlannedRequest[] }
 export interface PlannedService { name: string; ports: PlannedPort[] }
-export interface ImportWarning { code: 'encoded-binding' | 'http-binding' | 'xsd11' | 'no-service' | 'missing-component' | 'output-only' | 'sample-budget'; message: string }
+export interface ImportWarning { code: 'encoded-binding' | 'http-binding' | 'xsd11' | 'no-service' | 'missing-component' | 'output-only' | 'sample-budget' | 'shared-binding'; message: string }
 
 export interface QName { ns: string; local: string }
 
@@ -901,8 +901,16 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   for (const svc of services) {
     const ps: PlannedService = { name: attr(svc, 'name') || 'Service', ports: [] };
     plannedServices.push(ps);
+    // Ports of one binding (the same service at several addresses, e.g. Load.0, Load.1, Load.2) are one folder named
+    // by the binding, each operation once, as SoapUI shows them; the first port's address is used.
+    const portsOfBinding = new Map<El, El[]>();
     for (const port of kids(svc, NS.wsdl, 'port')) {
-      const portName = attr(port, 'name');
+      const b = lookup(bindings, port, attr(port, 'binding'));
+      if (b) portsOfBinding.set(b, [...(portsOfBinding.get(b) ?? []), port]);
+    }
+    const doneBindings = new Set<El>();
+    for (const port of kids(svc, NS.wsdl, 'port')) {
+      let portName = attr(port, 'name');
       const binding = lookup(bindings, port, attr(port, 'binding'));
       const soapBinding = binding && (kid(binding, NS.soap11, 'binding') ?? kid(binding, NS.soap12, 'binding'));
       if (!binding) {
@@ -917,6 +925,15 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
       }
       const soapVersion: '1.1' | '1.2' = soapBinding.namespaceURI === NS.soap12 ? '1.2' : '1.1';
       const sns = soapVersion === '1.2' ? NS.soap12 : NS.soap11;
+      const sharing = portsOfBinding.get(binding) ?? [];
+      if (sharing.length > 1) {
+        if (doneBindings.has(binding)) continue;
+        doneBindings.add(binding);
+        const bindingName = attr(binding, 'name') || portName;
+        const at = (p: El) => { const a = kid(p, sns, 'address'); return (a && attr(a, 'location')) || 'no address'; };
+        warnings.push({ code: 'shared-binding', message: `Ports ${sharing.map((p) => attr(p, 'name')).join(', ')} use the same binding ${bindingName}: its operations were imported once, in folder ${bindingName}, with the address of ${portName} (${at(port)}). The other addresses: ${sharing.slice(1).map((p) => `${attr(p, 'name')} ${at(p)}`).join(', ')}.` });
+        portName = bindingName;
+      }
       const address = kid(port, sns, 'address');
       const url = (address && attr(address, 'location')) || sanitizeSourceUrl(opts.sourceUrl)?.split('?')[0] || '';
       const pt = lookup(portTypes, binding, attr(binding, 'type'));
