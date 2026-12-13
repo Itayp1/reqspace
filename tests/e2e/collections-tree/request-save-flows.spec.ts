@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { registerUser, createCollectionUi, addViaMenu, openNodeMenu, startNewRequest, expectToast, treeNode } from '../helpers';
+import { registerUser, createCollectionUi, addViaMenu, openNodeMenu, startNewRequest, expectToast, treeNode, expandNode } from '../helpers';
 
 // QA-02: a request created from the collection menu was not opened, so the editor kept the previous draft.
 test('QA-02: a request created from the collection menu opens in the editor', async ({ page }) => {
@@ -156,7 +156,7 @@ test.describe('Save As & in-modal creation', () => {
 
     // And the copy kept the edited URL.
     await page.reload();
-    await page.getByTestId('node-Save Target').click();
+    await expandNode(page, 'Save Target');
     await page.getByTestId('node-Copy Of Original').click();
     await expect(page.getByTestId('request-url-input')).toHaveValue('https://example.com/edited');
   });

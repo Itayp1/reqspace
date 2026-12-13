@@ -4,7 +4,7 @@ import { ContextMenu } from './ContextMenu';
 interface ContextMenuConfig {
   x: number;
   y: number;
-  items: { label: string; onClick: () => void; danger?: boolean; separator?: boolean; icon?: React.ReactNode; testId?: string }[];
+  items: { label: string; onClick: () => void; danger?: boolean; separator?: boolean; icon?: React.ReactNode; testId?: string; title?: string }[];
 }
 
 interface ContextMenuContextType {

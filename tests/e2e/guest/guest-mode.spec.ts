@@ -1,5 +1,5 @@
 import { test, expect, request as pwRequest, API_URL, registerApi, type BrowserContext, type Page } from '../fixtures';
-import { createCollectionUi, addViaMenu, treeNode, registerUser } from '../helpers';
+import { createCollectionUi, addViaMenu, treeNode, registerUser, expandNode } from '../helpers';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -110,7 +110,7 @@ test.describe('guest mode', () => {
 
     await page.reload();
     await expect(page.getByTestId('node-Kept')).toBeVisible();
-    await treeNode(page, 'Kept').click();
+    await expandNode(page, 'Kept');
     await expect(page.getByTestId('node-Kept Request')).toBeVisible();
 
     await page.close();
@@ -194,7 +194,7 @@ test.describe('guest mode', () => {
     await page.getByTestId('request-save-btn').click();
 
     await page.reload();
-    await treeNode(page, 'Snaps').click();
+    await expandNode(page, 'Snaps');
     await treeNode(page, 'Snap Req').click();
     await page.getByTestId('response-tab-saved').click();
     await expect(page.getByTestId('snapshot-node').filter({ hasText: 'Kept answer' })).toBeVisible();

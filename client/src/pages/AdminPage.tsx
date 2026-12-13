@@ -657,6 +657,49 @@ export default function AdminPage() {
                   <div className="flex items-center gap-2">
                     <input autoComplete="off"
                       type="checkbox"
+                      id="admin-guest-mode"
+                      data-testid="admin-guest-mode"
+                      checked={config.auth?.guestMode ?? true}
+                      onChange={e => setConfig({...config, auth: {...config.auth, guestMode: e.target.checked}})}
+                    />
+                    <label htmlFor="admin-guest-mode" className="text-sm font-bold">Allow use without an account (guest mode)</label>
+                  </div>
+                  <div className="mt-2 ml-6 text-xs text-text-muted">
+                    Visitors of the web app start working at once; their requests are kept in their own browser until they sign up or sign in. Turn it off to require sign-in. Does not apply to the desktop app.
+                  </div>
+                </div>
+
+                <div className="p-4 border border-border rounded-lg bg-surface">
+                  <label htmlFor="admin-public-url" className="block text-sm font-bold mb-1">Public URL</label>
+                  <input autoComplete="off" id="admin-public-url" data-testid="admin-public-url" type="text"
+                    value={config.auth?.publicUrl ?? ''}
+                    onChange={e => setConfig({...config, auth: {...config.auth, publicUrl: e.target.value.trim()}})}
+                    className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="https://reqspace.example.com" />
+                  <div className="mt-2 text-xs text-text-muted">
+                    The address people use to reach this server. Sign-up emails link to it (sign-up by email is refused while it is empty) and the agent skill is filled in with it.
+                  </div>
+                </div>
+
+                <div className="p-4 border border-border rounded-lg bg-surface">
+                  <div className="flex items-center gap-2">
+                    <input autoComplete="off"
+                      type="checkbox"
+                      id="admin-user-directory-global"
+                      data-testid="admin-user-directory-global"
+                      checked={config.auth?.userDirectoryGlobal ?? false}
+                      onChange={e => setConfig({...config, auth: {...config.auth, userDirectoryGlobal: e.target.checked}})}
+                    />
+                    <label htmlFor="admin-user-directory-global" className="text-sm font-bold">Global user search</label>
+                  </div>
+                  <div className="mt-2 ml-6 text-xs text-text-muted">
+                    Everyone can find every user when adding members. Off: people only find users who share a workspace with them. Suits a company-internal server.
+                  </div>
+                </div>
+
+                <div className="p-4 border border-border rounded-lg bg-surface">
+                  <div className="flex items-center gap-2">
+                    <input autoComplete="off"
+                      type="checkbox"
                       id="admin-disable-admin-login"
                       data-testid="admin-disable-admin-login"
                       checked={config.auth?.disableAdminLogin || false}
@@ -665,7 +708,7 @@ export default function AdminPage() {
                     <label htmlFor="admin-disable-admin-login" className="text-sm font-bold">Disable admin password login</label>
                   </div>
                   <div className="mt-2 ml-6 text-xs text-text-muted">
-                    Super-admins can no longer sign in with a password; use SSO. Requires an active super-admin who signs in with SSO. Set the server env ALLOW_ADMIN_LOGIN=true to override this if SSO breaks.
+                    Super-admins can no longer sign in with a password; use SSO. Requires an active super-admin who signs in with SSO. If SSO breaks, run the server's admin recovery command to turn it back on.
                   </div>
                 </div>
 

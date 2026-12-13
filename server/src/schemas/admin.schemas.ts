@@ -36,6 +36,14 @@ const redisFields = z.object({
 export const updateConfigSchema = z.object({
   auth: z.object({
     disableAdminLogin: z.boolean().optional(),
+    guestMode: z.boolean().optional(),
+    publicUrl: z.string().max(300).refine((v) => {
+      if (v === '') return true;
+      if (!/^https?:\/\//i.test(v) || !URL.canParse(v)) return false;
+      const u = new URL(v);
+      return (u.pathname === '/' || u.pathname === '') && !u.search && !u.hash && !u.username;
+    }, 'Enter the address only, like https://reqspace.example.com').optional(),
+    userDirectoryGlobal: z.boolean().optional(),
     allowedEmailDomains: z.array(z.string()).optional(),
     jwtTtlDays: z.number().int().min(1).max(365).optional(),
     jwtRefreshHoursBeforeExpiry: z.number().int().min(0).max(8760).optional(),

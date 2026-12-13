@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { test, expect } from '../fixtures';
 import { type Page } from '@playwright/test';
 import { scene } from '../scene';
-import { registerUser, expectToast } from '../helpers';
+import { registerUser, expectToast, expandNode } from '../helpers';
 import { seedRequest } from './seed';
 
 test.describe('Response & Code Gen', () => {
@@ -662,7 +662,7 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     if (headers) expect((await page.request.put(`/api/requests/${req._id}`, { data: { headers } })).ok()).toBeTruthy();
     await page.reload();
     await expect(page.getByTestId('workspace-select')).toBeVisible();
-    for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap']) await page.getByTestId(`node-${n}`).click();
+    for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap']) await expandNode(page, n);
     await page.getByTestId(`node-${op}`).click();
     return { collectionId, requestId: req._id as string, wsId };
   }
@@ -955,7 +955,8 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
       body: { mode: 'raw', rawLanguage: 'xml', raw: env('<q:GetQuote><q:symbol>k-SECRET-123</q:symbol></q:GetQuote>') },
     } })).ok()).toBeTruthy();
     await page.reload();
-    for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap', 'GetQuote']) await page.getByTestId(`node-${n}`).click();
+    for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap']) await expandNode(page, n);
+    await page.getByTestId('node-GetQuote').click();
     await send(page);
     await page.getByTestId('response-save-snapshot').click();
     await page.getByTestId('snapshot-save').click();
@@ -974,7 +975,7 @@ test.describe('SOAP responses: validate, sample, save to request', () => {
     const payload = { name: 'Happy path', request: { method: 'POST', url: 'https://mock.test/q', headers: [] }, response: { status: 200, statusText: 'OK', headers: {}, body: OK, responseTime: 1, size: OK.length } };
     expect((await page.request.post(`/api/requests/${requestId}/snapshots`, { data: payload })).status()).toBe(201);
     await page.reload();
-    for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap']) await page.getByTestId(`node-${n}`).click();
+    for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap']) await expandNode(page, n);
     // The count is on the Saved responses tab of the opened request.
     const countOf = async (name: string) => { await page.getByTestId(`node-${name}`).click(); return page.getByTestId('saved-responses-count'); };
     await expect(await countOf('GetQuote')).toHaveText('1');

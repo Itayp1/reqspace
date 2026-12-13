@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, type Page } from '../fixtures';
-import { pickOption, startNewRequest, expectWorkspaceListed, registerUser, openNewWorkspace, activeWorkspaceId } from '../helpers';
+import { pickOption, startNewRequest, expectWorkspaceListed, registerUser, openNewWorkspace, activeWorkspaceId, expandNode } from '../helpers';
 import { mockServer, scene, envVar } from '../scene';
 test.describe('Script Execution', () => {
   test.describe.configure({ mode: 'serial' });
@@ -759,7 +759,7 @@ test('[BUG-8] scripts see the same variable values as {{var}}', async ({ page })
   expect((await page.request.put(`/api/collections/${colId}`, { data: { variables: [{ key: 'both', value: 'from-col', enabled: true }] }, headers: origin })).ok()).toBeTruthy();
   expect((await page.request.put('/api/user-profile-variables', { data: { variables: [{ key: 'prof', value: 'from-profile', enabled: true }] }, headers: origin })).ok()).toBeTruthy();
   await page.reload();
-  await page.getByTestId('node-Col').click();
+  await expandNode(page, 'Col');
   await page.getByTestId('node-Req').click();
   await page.waitForLoadState('networkidle');
   await page.getByTestId('request-send-btn').click();

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../fixtures';
-import { pickOption, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNodeMenu, registerUser, createCollectionUi, addViaMenu, startNewRequest, openNewWorkspace, apiAsAdmin } from '../helpers';
+import { pickOption, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNodeMenu, registerUser, createCollectionUi, addViaMenu, startNewRequest, openNewWorkspace, apiAsAdmin, expandNode } from '../helpers';
 import { makeUser, makeWorkspace } from './invite-helpers';
 test.describe('RBAC Roles', () => {
   test('Viewer cannot edit, Editor can edit', async ({ browser }) => {
@@ -57,7 +57,7 @@ test.describe('RBAC Roles', () => {
     // User B opens the request. A fresh page load starts every collection
     // collapsed, so it has to be expanded before its request is in the DOM.
     await expect(pageB.getByTestId('node-Col 1')).toBeVisible();
-    await pageB.getByTestId('node-Col 1').click();
+    await expandNode(pageB, 'Col 1');
     await pageB.getByTestId('node-Test Request').click();
 
     // User B verifies Save button is not visible (viewers can't edit)
@@ -78,7 +78,7 @@ test.describe('RBAC Roles', () => {
     await pageB.reload();
     await selectWorkspace(pageB, workspaceId);
     await expect(pageB.getByTestId('node-Col 1')).toBeVisible();
-    await pageB.getByTestId('node-Col 1').click();
+    await expandNode(pageB, 'Col 1');
     await pageB.getByTestId('node-Test Request').click();
 
     // User B should now see the Save button
@@ -103,7 +103,7 @@ test.describe('viewer UI after reload', () => {
       await route.fulfill({ response: res, json: list.map((w: any) => ({ ...w, myRole: 'viewer' })) });
     });
     await page.reload();
-    await page.getByTestId('node-QA47 Col').click();
+    await expandNode(page, 'QA47 Col');
     await page.getByTestId('node-QA47 Req').click();
 
     await expect(page.getByTestId('view-only-note')).toBeVisible();

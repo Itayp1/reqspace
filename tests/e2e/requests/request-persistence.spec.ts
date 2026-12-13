@@ -1,6 +1,6 @@
 import { test, expect } from '../fixtures';
 import { fileVar, mockServer, scene } from '../scene';
-import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace } from '../helpers';
+import { selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, expandNode } from '../helpers';
 
 test.describe('Request Operations', () => {
   test.describe.configure({ mode: 'serial' });
@@ -116,7 +116,7 @@ test.describe('Request Operations', () => {
     await page.reload();
     await selectWorkspace(page, workspaceId);
     await expect(page.getByTestId('node-Test Collection')).toBeVisible();
-    await page.getByTestId('node-Test Collection').click();
+    await expandNode(page, 'Test Collection');
     await page.getByTestId('node-Bearer Test').click();
 
     await page.getByTestId('req-tab-authorization').click();
@@ -149,7 +149,7 @@ test.describe('Request Operations', () => {
     await page.reload();
     await selectWorkspace(page, workspaceId);
     await expect(page.getByTestId('node-Test Collection')).toBeVisible();
-    await page.getByTestId('node-Test Collection').click();
+    await expandNode(page, 'Test Collection');
     await page.getByTestId('node-Basic Test').click();
 
     await page.getByTestId('req-tab-authorization').click();
@@ -233,7 +233,7 @@ test.describe('Request Operations', () => {
     await page.reload();
     await selectWorkspace(page, workspaceId);
     await expect(page.getByTestId('node-Test Collection')).toBeVisible();
-    await page.getByTestId('node-Test Collection').click();
+    await expandNode(page, 'Test Collection');
     await page.getByTestId('node-JSON Test').click();
 
     await page.getByTestId('req-tab-body').click();
@@ -268,7 +268,7 @@ test.describe('Request Operations', () => {
     await page.reload();
     await selectWorkspace(page, workspaceId);
     await expect(page.getByTestId('node-Test Collection')).toBeVisible();
-    await page.getByTestId('node-Test Collection').click();
+    await expandNode(page, 'Test Collection');
     await page.getByTestId('node-Form Test').click();
 
     await page.getByTestId('req-tab-body').click();
@@ -304,7 +304,7 @@ test.describe('Request Operations', () => {
     await page.reload();
     await selectWorkspace(page, workspaceId);
     await expect(page.getByTestId('node-Test Collection')).toBeVisible();
-    await page.getByTestId('node-Test Collection').click();
+    await expandNode(page, 'Test Collection');
     await page.getByTestId('node-UrlEncoded Test').click();
 
     await page.getByTestId('req-tab-body').click();
@@ -423,7 +423,7 @@ test('[FILE-VARS] "Keep it as a variable" on save turns a temporary file into a 
   await expect.poll(async () => (await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables.map((v: any) => [v.key, v.type, v.file?.name])).toEqual([['big', 'file', 'big.txt']]);
   await expect.poll(async () => (await (await page.request.get(`/api/requests/${reqId}`)).json()).body?.formData?.[0]?.var).toBe('big');
   await page.reload();
-  await page.getByTestId('node-Col').click();
+  await expandNode(page, 'Col');
   await page.getByTestId('node-Req').click();
   await page.getByTestId('req-tab-body').click();
   await expect(page.getByTestId('file-var-from')).toHaveText('From the variable, in Global');
@@ -440,7 +440,7 @@ test('[FILE-VARS] saving with several temporary files lists them all: a bumped n
   const { wsId, reqId } = await scene(page, { method: 'POST', body: threeRows });
   await fileVar(page, wsId, 'big', Buffer.from('already-there'), { name: 'old.bin' });
   await page.reload();
-  await page.getByTestId('node-Col').click();
+  await expandNode(page, 'Col');
   await page.getByTestId('node-Req').click();
   await page.getByTestId('req-tab-body').click();
   await page.getByTestId('kv-file-0').setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(MB1 + 5, 'b') });
@@ -496,7 +496,7 @@ test('[FILE-VARS] the temporary files dialog: name errors per row, replace an ex
   const stamp = Buffer.alloc(MB1 + 9, 's');
   await fileVar(page, wsId, 'stamp', stamp, { name: 'stamp.png', contentType: 'image/png' });
   await page.reload();
-  await page.getByTestId('node-Col').click();
+  await expandNode(page, 'Col');
   await page.getByTestId('node-Req').click();
   await page.getByTestId('req-tab-body').click();
   await page.getByTestId('kv-file-0').setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(MB1 + 5, 'b') });

@@ -18,7 +18,7 @@ describe('maskUrl', () => {
 
 describe('ENV_REGISTRY', () => {
   // Server-only env names that are not configuration (set by tooling / tests).
-  const IGNORED = new Set(['TEST_PORT', 'DISABLE_RATE_LIMIT', 'JEST_WORKER_ID', 'TS_NODE_DEV', 'REQSPACE_ADMIN_PASSWORD' /* read only by the cli/admin.ts recovery command */, 'REQSPACE_OFFLINE_SECRET' /* made per launch by the desktop app */]);
+  const IGNORED = new Set(['TEST_PORT', 'DISABLE_RATE_LIMIT', 'JEST_WORKER_ID', 'TS_NODE_DEV', 'REQSPACE_ADMIN_PASSWORD' /* read only by the cli/admin.ts recovery command */, 'REQSPACE_OFFLINE_SECRET' /* made per launch by the desktop app */, 'BCRYPT_ROUNDS' /* test-only speed-up, ignored outside NODE_ENV=test */]);
 
   function sourceFiles(dir: string): string[] {
     return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {

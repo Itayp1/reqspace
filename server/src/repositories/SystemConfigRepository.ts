@@ -8,8 +8,14 @@ export interface ISystemConfigRecord {
   _id: string;
   id: string;
   auth: {
-    /** Block password login for super-admins (use OAuth). Overridden by env ALLOW_ADMIN_LOGIN=true. */
+    /** Block password login for super-admins (use OAuth). Recovery: the `admin` CLI turns it back on. */
     disableAdminLogin?: boolean;
+    /** Visitors may use the web app without an account (their work stays in the browser). Absent = the default below. */
+    guestMode?: boolean;
+    /** Public base URL of the server (sign-up e-mail links, agent skill). Empty = the legacy PUBLIC_URL variable, then the request's Host for the skill only. */
+    publicUrl?: string;
+    /** Everyone can search every user, not only people who share a workspace. Absent = the legacy USER_DIRECTORY_GLOBAL variable, else off. */
+    userDirectoryGlobal?: boolean;
     allowedEmailDomains: string[];
     jwtTtlDays: number;
     jwtRefreshHoursBeforeExpiry: number;
@@ -196,8 +202,19 @@ function sqlToRecord(c: SqlSystemConfig): ISystemConfigRecord {
   };
 }
 
+/** Guest mode default: on. The e2e server starts with it off so the existing tests still meet the login page. */
+export const GUEST_MODE_DEFAULT = process.env.NODE_ENV !== 'test';
+
+const envFlag = (v: string | undefined) => /^(1|true|yes)$/i.test(v ?? '');
+/** The configured public URL without a trailing slash; the legacy PUBLIC_URL variable fills in while the setting is empty. */
+export const publicUrlOf = (config: { auth?: { publicUrl?: string } } | null | undefined): string =>
+  (config?.auth?.publicUrl || process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
+export const userDirectoryGlobalOf = (config: { auth?: { userDirectoryGlobal?: boolean } } | null | undefined): boolean =>
+  config?.auth?.userDirectoryGlobal ?? envFlag(process.env.USER_DIRECTORY_GLOBAL);
+
 const DEFAULT_CONFIG = {
   auth: {
+    guestMode: GUEST_MODE_DEFAULT,
     allowedEmailDomains: [] as string[],
     jwtTtlDays: 7,
     jwtRefreshHoursBeforeExpiry: 24,

@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures';
-import { registerUser, treeNode, startNewRequest, createCollectionUi } from '../helpers';
+import { registerUser, treeNode, startNewRequest, createCollectionUi, expandNode } from '../helpers';
 import { mockServer, scene, fileVar } from '../scene';
 
 // UX pass on the request editor screens (QA-08, QA-50, QA-57, script snippets, a11y names).
@@ -417,7 +417,7 @@ test.describe('WSDL validate', () => {
     expect(put.ok(), await put.text()).toBeTruthy();
     await page.reload();
     await expect(page.getByTestId('workspace-select')).toBeVisible();
-    for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap']) await page.getByTestId(`node-${n}`).click();
+    for (const n of ['QuoteSvc', 'QuoteService', 'QuoteSoap']) await expandNode(page, n);
     await page.getByTestId('node-GetQuote').click();
     await page.getByTestId('req-tab-body').click();
     await page.getByTestId('body-validate-btn').click();
@@ -605,7 +605,7 @@ test.describe('[FILE-VARS] file intake in the request editor', () => {
     const { wsId } = await scene(page, formRow);
     await fileVar(page, wsId, 'contract', Buffer.from('<doc>same</doc>'), { name: 'contract.xml', contentType: 'application/xml', mode: 'asis' });
     await page.reload();
-    await page.getByTestId('node-Col').click();
+    await expandNode(page, 'Col');
     await page.getByTestId('node-Req').click();
     await page.getByTestId('req-tab-body').click();
     await page.evaluate(() => localStorage.setItem('reqspace.askSaveFileAsVar', '0'));

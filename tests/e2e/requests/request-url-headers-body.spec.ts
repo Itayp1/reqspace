@@ -2,7 +2,7 @@ import { test, expect, API_URL, registerApi } from '../fixtures';
 import { type Page, request as pwRequest, type APIRequestContext } from '@playwright/test';
 import http from 'http';
 import { type AddressInfo } from 'net';
-import { registerUser } from '../helpers';
+import { registerUser, expandNode } from '../helpers';
 import { mockServer, scene, envVar, fileVar } from '../scene';
 
 test.describe('URL, headers and body of a sent request', () => {
@@ -163,6 +163,16 @@ test.describe('URL, headers and body of a sent request', () => {
     expect(hitsOn('/q')[0].url).toBe('/q?q=a%26b%20hello');
   });
 
+  test('[ADDR-DYN-STABLE] the invalid-address message keeps {{$guid}} as written instead of a new random value every moment', async ({ page }) => {
+    await newRequestPage(page);
+    await setUrl(page, '?a=b{{$guid}}=');
+    const text = page.getByTestId('url-warning-text');
+    await expect(text).toContainText('{{$guid}}');
+    const first = await text.textContent();
+    await page.waitForTimeout(1500);
+    expect(await text.textContent()).toBe(first);
+  });
+
   test('[D1.5] URL without scheme gets http://; javascript: gets a clear "unsupported protocol" error', async ({ page }) => {
     await newRequestPage(page);
     await setUrl(page, `localhost:${PORT}/noscheme`);
@@ -279,7 +289,7 @@ test.describe('URL, headers and body of a sent request', () => {
     await page.getByTestId('save-req-submit-btn').click();
     await expect(page.getByTestId('save-req-name-input')).toBeHidden();
     await page.reload();
-    await page.getByTestId('node-FormCol').click();
+    await expandNode(page, 'FormCol');
     await page.getByTestId(`node-${name}`).click();
     await page.getByTestId('req-tab-body').click();
   }
@@ -321,7 +331,7 @@ test.describe('URL, headers and body of a sent request', () => {
     await page.getByTestId('save-req-submit-btn').click();
     await expect(page.getByTestId('save-req-name-input')).toBeHidden();
     await page.reload();
-    await page.getByTestId('node-FormCol').click();
+    await expandNode(page, 'FormCol');
     await page.getByTestId('node-BigFileReq').click();
     await page.getByTestId('req-tab-body').click();
     await expect(page.getByTestId('file-var-missing')).toHaveText('{{temp.big}} was a temporary file of a window that was closed or reloaded. Choose the file again.');
@@ -878,7 +888,7 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
   const xml = Buffer.from('<doc>contract</doc>');
   const reopen = async (page: Page) => {
     await page.reload();
-    await page.getByTestId('node-Col').click();
+    await expandNode(page, 'Col');
     await page.getByTestId('node-Req').click();
     await page.getByTestId('req-tab-body').click();
   };

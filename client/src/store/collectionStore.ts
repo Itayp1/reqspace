@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { create } from 'zustand';
 import api from '../api/axios';
 import { useToastStore } from './toastStore';
+import { useAuthStore } from './authStore';
 import { toRequestPayload } from '../utils/requestPayload';
 
 const runWhenIdle = (fn: () => void) =>
@@ -72,6 +73,8 @@ interface CollectionStore {
   // Open/close tree nodes
   toggleCollectionOpen: (id: string) => void;
   openCollection: (id: string) => void;
+  /** Opens or closes a collection or folder (openCollectionIds holds both). */
+  setOpen: (id: string, open: boolean) => void;
 
   // Fetch
   loadWorkspace: (workspaceId: string) => Promise<void>;
@@ -96,6 +99,10 @@ interface CollectionStore {
   renameRequest: (id: string, name: string) => Promise<void>;
   deleteRequest: (id: string) => Promise<void>;
   duplicateRequest: (id: string) => Promise<void>;
+  // Copy / paste in the tree: the copied request (session only, cleared on a workspace switch).
+  copiedRequest: { id: string; name: string } | null;
+  copyRequest: (id: string) => void;
+  pasteRequest: (collectionId: string, folderId: string | null) => Promise<ApiRequest | undefined>;
   moveRequest: (id: string, newCollectionId: string, newFolderId: string | null) => Promise<void>;
   moveFolder: (folderId: string, newCollectionId: string, newParentFolderId: string | null) => Promise<void>;
   reorderItems: (type: 'collection' | 'folder' | 'request', items: { id: string; order: number }[]) => Promise<void>;
@@ -177,20 +184,45 @@ function definedOnly<T extends Record<string, any>>(obj: T): Partial<T> {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined && v !== null)) as Partial<T>;
 }
 
-function findFolder(id: string): Folder | undefined {
+export function findFolder(id: string): Folder | undefined {
   for (const arr of Object.values(useCollectionStore.getState().foldersByCollection)) {
     if (Array.isArray(arr)) { const f = (arr as Folder[]).find(x => x._id === id); if (f) return f; }
   }
   return undefined;
 }
 
-async function copyRequestInto(source: ApiRequest, collectionId: string, folderId: string | null, name: string) {
+function findRequest(id: string): ApiRequest | undefined {
+  for (const arr of Object.values(useCollectionStore.getState().requestsByFolder)) {
+    if (Array.isArray(arr)) { const r = (arr as ApiRequest[]).find(x => x._id === id); if (r) return r; }
+  }
+  return undefined;
+}
+
+/** "Collection › Folder › Sub-folder" for a place in the tree. */
+export function placePath(collectionId: string, folderId: string | null): string {
+  const names: string[] = [];
+  for (let f = folderId ? findFolder(folderId) : undefined, guard = 0; f && guard < 50; f = f.parentFolderId ? findFolder(f.parentFolderId) : undefined, guard++) names.unshift(f.name);
+  return [useCollectionStore.getState().collections.find(c => c._id === collectionId)?.name ?? '', ...names].join(' › ');
+}
+
+/** Deleting the copied request, or the folder / collection that holds it, clears the copy (round 2, R2-2). */
+function dropCopyInside(containerId: string) {
+  const copied = useCollectionStore.getState().copiedRequest;
+  const r = copied && findRequest(copied.id);
+  if (!copied) return;
+  let inside = !r || r._id === containerId || r.collectionId === containerId;
+  for (let f = r?.folderId ?? null, guard = 0; !inside && f && guard < 50; f = findFolder(f)?.parentFolderId ?? null, guard++) inside = f === containerId;
+  if (inside) useCollectionStore.setState({ copiedRequest: null });
+}
+
+async function copyRequestInto(source: ApiRequest, collectionId: string, folderId: string | null, name: string): Promise<ApiRequest> {
   // The saved responses (snapshots) come along.
   const res = await api.post(`/collections/${collectionId}/requests`, { ...requestCopyPayload(source, name, folderId), copySnapshotsFrom: source._id });
   useCollectionStore.setState((state) => {
     const parentId = res.data.folderId || res.data.collectionId;
     return { requestsByFolder: { ...state.requestsByFolder, [parentId]: appendUnique(state.requestsByFolder[parentId] as ApiRequest[], res.data) } };
   });
+  return res.data;
 }
 
 async function copyFolderTree(sourceId: string, collectionId: string, parentFolderId: string | null, name: string): Promise<void> {
@@ -279,11 +311,28 @@ async function syncTabsAfterTreeDelete() {
   }
 }
 
+// R3-5: the open collections and folders are kept on this device, per user and workspace (oldest opened drop out first).
+const OPEN_MAX = 1000;
+const openKey = (workspaceId: string) => {
+  const userId = useAuthStore.getState().user?.id;
+  return userId ? `reqspace:tree-open:${userId}:${workspaceId}` : null;
+};
+function readOpen(workspaceId: string): Set<string> {
+  const key = openKey(workspaceId);
+  try {
+    const ids = key ? JSON.parse(localStorage.getItem(key) || '[]') : [];
+    return new Set(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []);
+  } catch { return new Set(); }
+}
+/** While the tree filter is on, opening and closing is not saved (the filter only shows matches). */
+export const treeOpenSaving = { paused: false };
+
 export const useCollectionStore = create<CollectionStore>((set, get) => ({
   collections: [],
   foldersByCollection: {},
   requestsByFolder: {},
   openCollectionIds: new Set<string>(),
+  copiedRequest: null,
 
   setCollections: (collections) => set({ collections }),
   setFoldersByCollection: (foldersByCollection) => set({ foldersByCollection }),
@@ -420,8 +469,14 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     return { openCollectionIds: new Set(state.openCollectionIds).add(id) };
   }),
 
+  setOpen: (id, open) => {
+    if (open) get().openCollection(id);
+    else if (get().openCollectionIds.has(id)) get().toggleCollectionOpen(id);
+  },
+
   loadWorkspace: async (workspaceId: string) => {
     const seq = ++workspaceLoadSeq;
+    if (workspaceId !== loadedWorkspaceId) set({ copiedRequest: null });
     // Start the network read before touching IndexedDB: a cold browser context
     // can leave the Dexie read pending, and awaiting it first would mean the
     // server tree never reaches the store.
@@ -452,7 +507,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       // buckets absent so the lazy loaders can still fetch.
       const switching = loadedWorkspaceId !== workspaceId;
       loadedWorkspaceId = workspaceId;
-      if (switching) set({ collections: [], foldersByCollection: {}, requestsByFolder: {}, openCollectionIds: new Set() });
+      if (switching) set({ collections: [], foldersByCollection: {}, requestsByFolder: {}, openCollectionIds: readOpen(workspaceId) });
       void cachePromise.then(({ localCols, localFolders, localReqs }) => {
         if (serverApplied || seq !== workspaceLoadSeq) return;
         if (switching) {
@@ -478,6 +533,10 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       const tree = { collections, ...buildTree(collections, folders, requests) };
       applied = { etag, state: tree };
       set(tree);
+      // Saved open ids that no longer exist are dropped (R3-5).
+      const known = new Set([...collections.map(c => c._id), ...folders.map(f => f._id)]);
+      const open = get().openCollectionIds;
+      if ([...open].some(id => !known.has(id))) set({ openCollectionIds: new Set([...open].filter(id => known.has(id))) });
       await syncOpenTabsLocation();
 
       // Detached: a stuck IndexedDB must not keep the server tree from reaching the UI. Started when the browser is
@@ -640,6 +699,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   },
 
   deleteCollection: async (id) => {
+    dropCopyInside(id);
     set((state) => {
       const nextF = { ...state.foldersByCollection };
       delete nextF[id];
@@ -735,6 +795,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   },
 
   deleteFolder: async (id) => {
+    dropCopyInside(id);
     set((state) => {
       const nextF = { ...state.foldersByCollection };
       for (const key of Object.keys(nextF)) {
@@ -789,6 +850,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   },
 
   renameRequest: async (id, name) => {
+    if (get().copiedRequest?.id === id) set({ copiedRequest: { id, name } }); // the Paste label follows (R2-3)
     set((state) => ({
       requestsByFolder: Object.fromEntries(
         Object.entries(state.requestsByFolder).map(([k, v]) => [k, Array.isArray(v) ? v.map((req: any) => req._id === id ? { ...req, name } : req) : v])
@@ -812,6 +874,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   },
 
   deleteRequest: async (id) => {
+    dropCopyInside(id);
     set((state) => {
       const nextR = { ...state.requestsByFolder };
       for (const key of Object.keys(nextR)) {
@@ -836,6 +899,37 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     const siblings = requestsByFolder[source.folderId || source.collectionId];
     const taken = Array.isArray(siblings) ? (siblings as ApiRequest[]).map(r => r.name) : [];
     await copyRequestInto(source, source.collectionId, source.folderId ?? null, uniqueName(`${source.name} (Copy)`, taken));
+  },
+
+  copyRequest: (id) => {
+    const source = findRequest(id);
+    if (!source) return;
+    set({ copiedRequest: { id, name: source.name } });
+    useToastStore.getState().addToast('info', `Copied "${source.name}". Open a folder's or collection's menu and choose Paste.`, undefined, undefined, 'tree');
+  },
+
+  pasteRequest: async (collectionId, folderId) => {
+    const copied = get().copiedRequest;
+    const source = copied && findRequest(copied.id);
+    if (!source) {
+      if (copied) { set({ copiedRequest: null }); useToastStore.getState().addToast('error', 'The copied request no longer exists.'); }
+      return;
+    }
+    // A closed place may not be loaded yet; its names decide the new name.
+    if (folderId) await get().loadFolderChildren(collectionId, folderId);
+    else await get().loadCollectionChildren(collectionId);
+    const siblings = get().requestsByFolder[folderId || collectionId];
+    const taken = Array.isArray(siblings) ? (siblings as ApiRequest[]).map(r => r.name) : [];
+    const name = taken.includes(source.name) ? uniqueName(`${source.name} (Copy)`, taken) : source.name;
+    let created: ApiRequest;
+    try {
+      created = await copyRequestInto(source, collectionId, folderId, name);
+    } catch (err: any) {
+      useToastStore.getState().addToast('error', err?.response?.data?.message || 'Action failed');
+      return;
+    }
+    useToastStore.getState().addToast('success', `Pasted "${name}" into ${placePath(collectionId, folderId)}.`, undefined, undefined, 'tree');
+    return created;
   },
 
   moveRequest: async (id, newCollectionId, newFolderId) => {
@@ -987,3 +1081,9 @@ export function useLoadedTree(): { folders: Folder[]; requests: ApiRequest[] } {
     requests: flattenLoaded(requestsByFolder),
   }), [foldersByCollection, requestsByFolder]);
 }
+
+useCollectionStore.subscribe((state, prev) => {
+  if (state.openCollectionIds === prev.openCollectionIds || treeOpenSaving.paused || !loadedWorkspaceId) return;
+  const key = openKey(loadedWorkspaceId);
+  try { if (key) localStorage.setItem(key, JSON.stringify([...state.openCollectionIds].slice(-OPEN_MAX))); } catch { /* private mode */ }
+});

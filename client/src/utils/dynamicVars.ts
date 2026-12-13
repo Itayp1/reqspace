@@ -15,8 +15,8 @@ export function expandVariables(
 ): string {
   const walk = (s: string, chain: string[]): string => s.replace(/\{\{([^{}]+)\}\}/g, (m, raw: string) => {
     const name = raw.trim();
-    if (name.startsWith('$')) return resolveDynamicVars(m);
     if (opts.keep?.(name)) return m;
+    if (name.startsWith('$')) return resolveDynamicVars(m);
     const value = lookup(name);
     if (value === undefined) return m;
     if (chain.includes(name)) {

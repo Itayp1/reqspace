@@ -4,7 +4,7 @@
 import fs from 'fs';
 import path from 'path';
 import { getSequelize } from '../db/sequelize';
-import { SystemConfigRepository, getServerSettings } from '../repositories/SystemConfigRepository';
+import { SystemConfigRepository, getServerSettings, userDirectoryGlobalOf } from '../repositories/SystemConfigRepository';
 import { OAUTH_PROVIDERS, configKey, missingOAuthFields } from './oauthProviders';
 import { redisState } from './redisAdapter';
 import { resolveRedisConfig } from './redisConfig';
@@ -26,10 +26,8 @@ export const ENV_REGISTRY: EnvVarSpec[] = [
   { name: 'JWT_SECRET', group: 'Secrets', kind: 'secret', description: 'Signs session tokens' },
   { name: 'CERT_ENCRYPTION_KEY', group: 'Secrets', kind: 'secret', description: 'Encrypts credentials stored in the database' },
   { name: 'CERT_ENCRYPTION_KEY_PREVIOUS', group: 'Secrets', kind: 'secret', description: 'Retired encryption keys (comma separated), kept only while rotating CERT_ENCRYPTION_KEY' },
-  { name: 'ALLOW_ADMIN_LOGIN', group: 'Auth', kind: 'plain', default: 'false', description: 'Re-enables super-admin password login when it is turned off in Settings' },
-  { name: 'BCRYPT_ROUNDS', group: 'Auth', kind: 'plain', default: '12', description: 'Password hash cost' },
-  { name: 'USER_DIRECTORY_GLOBAL', group: 'Users', kind: 'plain', default: 'false', description: 'Everyone can search every user (not only shared workspaces)' },
-  { name: 'PUBLIC_URL', group: 'Auth', kind: 'url', description: 'Public base URL of the server; email sign-up links are built from it (email sign-up is refused when unset)' },
+  { name: 'USER_DIRECTORY_GLOBAL', group: 'Users', kind: 'plain', default: 'false', description: 'Legacy: use Admin > Settings > Global user search. Only used while that setting was never saved' },
+  { name: 'PUBLIC_URL', group: 'Auth', kind: 'url', description: 'Legacy: use Admin > Settings > Public URL. Only used while that setting is empty' },
   { name: 'AUDIT_RETENTION_DAYS', group: 'Data retention', kind: 'plain', default: '365', description: 'Days the audit log keeps entries; 0 keeps them forever' },
   { name: 'REDIS_URL', group: 'Redis', kind: 'url', description: 'Realtime adapter and shared rate limits across pods' },
   { name: 'MAX_BODY_SIZE', group: 'HTTP limits', kind: 'plain', default: '5mb', description: 'Largest JSON request body (a collection file import accepts at least 50mb)' },
@@ -116,7 +114,7 @@ export async function buildServerEnvironment() {
     { id: 'smtp', group: 'Email', label: 'SMTP', configured: !!(smtp?.enabled && smtp.host), detail: smtp?.enabled && smtp.host ? `${smtp.host}:${smtp.port}${smtp.user ? ` as ${smtp.user}` : ''}` : 'Off' },
     { id: 'proxy', group: 'Network', label: 'Outbound proxy', configured: !!(config?.proxy?.enabled && config.proxy.url), detail: config?.proxy?.enabled && config.proxy.url ? maskUrl(config.proxy.url) : 'Off' },
     { id: 'email-sign-up', group: 'Sign-in', label: 'Sign-up by email link', configured: !!(smtp?.enabled && smtp.host), detail: config?.auth?.allowedEmailDomains?.length ? `Domains: ${config.auth.allowedEmailDomains.join(', ')}` : 'Any domain' },
-    { id: 'user-directory', group: 'Users', label: 'Global user search', configured: /^(1|true|yes)$/i.test(process.env.USER_DIRECTORY_GLOBAL ?? ''), detail: 'Off = users only find people they share a workspace with' },
+    { id: 'user-directory', group: 'Users', label: 'Global user search', configured: userDirectoryGlobalOf(config), detail: 'Off = users only find people they share a workspace with' },
     { id: 'rate-limit', group: 'Network', label: 'Rate limits', configured: !!server.rateLimit.enabled, detail: `Login ${server.rateLimit.loginMax}/15 min, store: ${resolveRedisConfig() ? 'Redis' : 'memory'}` },
     { id: 'cookie-secure', group: 'Network', label: 'Secure cookies', configured: server.cookieSecure === 'on' || (server.cookieSecure === 'auto' && process.env.NODE_ENV === 'production'), detail: `Mode: ${server.cookieSecure}` },
   ];

@@ -21,10 +21,15 @@ export interface AddressProblem {
 export function computeAddressProblem(raw: string, kind: AddressKind, collectionId?: string): AddressProblem | null {
   if (!raw?.trim()) return null;
   // Secrets stay {{name}} so the tip never shows them; the check runs on the real value.
-  const keep = (n: string) => !!resolveWithSource(n, collectionId)[0]?.secret;
+  // {{$guid}} and the other dynamic ones stay as written (a fresh random value on every check made the message change all the time).
+  const keepDyn = (n: string) => n.startsWith('$');
+  const keep = (n: string) => keepDyn(n) || !!resolveWithSource(n, collectionId)[0]?.secret;
   const quiet = { onWarn: () => {} };
-  const resolved = resolveAllVariables(raw, collectionId, undefined, undefined, quiet);
-  const shown = resolveAllVariables(raw, collectionId, undefined, undefined, { ...quiet, keep });
+  const dyn: string[] = [];
+  const stable = (t: string) => t.replace(/\{\{\$[^{}]*\}\}/g, (m) => { dyn.push(m); return `dyn${dyn.length - 1}x`; });
+  const back = (t: string) => t.replace(/dyn(\d+)x/g, (m, i) => dyn[+i] ?? m);
+  const resolved = stable(resolveAllVariables(raw, collectionId, undefined, undefined, { ...quiet, keep: keepDyn }));
+  const shown = back(stable(resolveAllVariables(raw, collectionId, undefined, undefined, { ...quiet, keep })));
   const names = [...new Set([...resolved.matchAll(/\{\{([^{}]+)\}\}/g)].map((m) => m[1].trim()).filter((n) => n && !n.startsWith('$')))];
   if (names.length) {
     const { environments, activeEnvironmentId } = useEnvironmentStore.getState();
@@ -32,7 +37,7 @@ export function computeAddressProblem(raw: string, kind: AddressKind, collection
     return { level: 'error', code: 'unresolved', names, resolved: shown, message: `${names.length > 1 ? 'are' : 'is'} not defined in ${env ? `${env} or ` : ''}Global.` };
   }
   const p = checkUrl(resolved, kind);
-  return p && { level: p.level, code: p.kind, message: p.message, bad: p.bad, resolved: shown };
+  return p && { level: p.level, code: p.kind, message: back(p.message), bad: p.bad && back(p.bad), resolved: shown };
 }
 
 /**

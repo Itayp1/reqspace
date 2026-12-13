@@ -6,7 +6,7 @@ import bcrypt from 'bcryptjs';
 import { BCRYPT_ROUNDS } from '../utils/bcryptRounds';
 import crypto from 'crypto';
 import { UserRepository } from '../repositories/UserRepository';
-import { SystemConfigRepository, getServerSettings } from '../repositories/SystemConfigRepository';
+import { SystemConfigRepository, getServerSettings, GUEST_MODE_DEFAULT, publicUrlOf } from '../repositories/SystemConfigRepository';
 import { authenticate, AuthRequest, signToken, setCookieToken, clearAuthCookie, createPersonalWorkspace, isOfflineMode, cookieSecure } from '../middleware/auth';
 import { AccessTokenRepository, MAX_ACTIVE_TOKENS_PER_USER, neverExpires } from '../repositories/AccessTokenRepository';
 import { zipFiles } from '../utils/zipDir';
@@ -26,9 +26,9 @@ async function needsSetup() {
   return (await UserRepository.list({ isSuperAdmin: true })).items.length === 0;
 }
 
-// DB setting turns super-admin password login off; env ALLOW_ADMIN_LOGIN=true wins (fallback when OAuth/DB is broken).
+// The admin setting turns super-admin password login off; the `admin` CLI (cli/admin.ts) turns it back on if SSO breaks.
 function adminLoginDisabled(config: { auth?: { disableAdminLogin?: boolean } } | null) {
-  return !!config?.auth?.disableAdminLogin && !/^(1|true|yes)$/i.test(process.env.ALLOW_ADMIN_LOGIN ?? '');
+  return !!config?.auth?.disableAdminLogin;
 }
 
 // Login/password-guessing and account-creation throttles — this whole file
@@ -88,7 +88,6 @@ function signupEmail(token: unknown): string | null {
   }
 }
 
-const publicUrl = () => (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
 
 router.post('/register/request', validate(schemas.requestRegistrationSchema), registerLimiter, async (req: Request, res: Response) => {
   const config = await SystemConfigRepository.ensure();
@@ -96,8 +95,8 @@ router.post('/register/request', validate(schemas.requestRegistrationSchema), re
     return res.status(403).json({ message: 'Registration by email is not available' });
   }
   // The link's origin comes from config, never from request headers (a forged Host would hijack the sign-up).
-  const origin = publicUrl();
-  if (!origin) return res.status(403).json({ message: 'Registration by email needs PUBLIC_URL to be set on the server' });
+  const origin = publicUrlOf(config);
+  if (!origin) return res.status(403).json({ message: 'Registration by email needs the Public URL to be set in Admin > Settings' });
   const email = String(req.body.email).toLowerCase();
   const domains = config.auth.allowedEmailDomains;
   if (domains.length > 0 && !domains.includes('@' + email.split('@')[1])) {
@@ -253,11 +252,11 @@ router.get('/config', async (_req: Request, res: Response) => {
   const config = await SystemConfigRepository.getConfig();
   const out: Record<string, unknown> = {
     mode: isOfflineMode() ? 'offline' : 'login',
-    emailRegistration: smtpReady(config?.auth?.smtp) && !!publicUrl(),
+    emailRegistration: smtpReady(config?.auth?.smtp) && !!publicUrlOf(config),
     needsSetup: await needsSetup(),
     adminLoginDisabled: adminLoginDisabled(config),
-    // Guest mode: visitors work in this browser without an account. Off unless GUEST_MODE=true.
-    guestMode: process.env.GUEST_MODE === 'true',
+    // Guest mode: visitors work in this browser without an account. An admin setting (Admin > Settings).
+    guestMode: config?.auth?.guestMode ?? GUEST_MODE_DEFAULT,
   };
   // Public: only what the browser needs to start the redirect — never the secret.
   for (const id of OAUTH_PROVIDERS) {
@@ -370,12 +369,12 @@ async function tokenReauth(req: AuthRequest, res: Response, pwMessage = 'Enter y
 }
 
 /**
- * This server's base URL for agents: PUBLIC_URL when set, else the Host the request came to (never a URL from the
+ * This server's base URL for agents: the Public URL setting when set, else the Host the request came to (never a URL from the
  * query: a crafted link must not aim the agent elsewhere). SKILL.md and the client-made reqspace.env both use it.
  */
-function serverBaseUrl(req: Request): string {
+async function serverBaseUrl(req: Request): Promise<string> {
   const proto = String(req.headers['x-forwarded-proto'] || req.protocol).split(',')[0].trim() === 'https' ? 'https' : 'http';
-  return publicUrl() || `${proto}://${req.get('host')}`;
+  return publicUrlOf(await SystemConfigRepository.getConfig()) || `${proto}://${req.get('host')}`;
 }
 
 router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
@@ -394,7 +393,7 @@ router.post('/access-tokens', validate(schemas.createAccessTokenSchema), authent
   const { token, row } = created;
   await logAudit(user._id as any, 'auth.access_token.create', { ip: req.ip, details: { id: row.id, expiresInDays: req.body.expiresInDays } });
   // The only time the value is shown.
-  return res.status(201).json({ ...tokenView(row), token, baseUrl: serverBaseUrl(req) });
+  return res.status(201).json({ ...tokenView(row), token, baseUrl: await serverBaseUrl(req) });
 });
 
 router.get('/access-tokens', authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {
@@ -410,12 +409,12 @@ router.post('/access-tokens/:id/rotate', validate(schemas.rotateAccessTokenSchem
   if (!rotated) return res.status(404).json({ message: 'Access token not found' });
   const { token, row } = rotated;
   await logAudit(user._id as any, 'auth.access_token.rotate', { ip: req.ip, details: { oldId: req.params.id, id: row.id, expiresInDays: req.body.expiresInDays } });
-  return res.status(201).json({ ...tokenView(row), token, baseUrl: serverBaseUrl(req) });
+  return res.status(201).json({ ...tokenView(row), token, baseUrl: await serverBaseUrl(req) });
 });
 
 // The agent skill (reqspace/SKILL.md + .env.example) for this server. No secret inside: the token goes in a .env the user makes.
-router.get('/agent-skill.zip', authenticate, (req: AuthRequest, res: Response) => {
-  const origin = serverBaseUrl(req);
+router.get('/agent-skill.zip', authenticate, async (req: AuthRequest, res: Response) => {
+  const origin = await serverBaseUrl(req);
   res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="reqspace-skill.zip"', 'Cache-Control': 'no-store' });
   return res.send(zipFiles([
     { name: 'reqspace/SKILL.md', data: Buffer.from(agentSkillTemplate().split('{{REQSPACE_URL}}').join(origin)) },

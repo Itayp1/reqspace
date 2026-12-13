@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '../fixtures';
-import { registerUser, openNewWorkspace, treeNode, activeWorkspaceId } from '../helpers';
+import { registerUser, openNewWorkspace, treeNode, activeWorkspaceId, expandNode } from '../helpers';
 import { mockServer, scene } from '../scene';
 import fs from 'fs';
 import path from 'path';
@@ -926,7 +926,7 @@ test.describe('Tab reorder and limit', () => {
     expect(snap.ok()).toBeTruthy();
     expect((await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'GateEnv', variables: [] } })).ok()).toBeTruthy();
     await page.reload();
-    await treeNode(page, 'TabCol').click();
+    await expandNode(page, 'TabCol');
     await openFromTree(page, ['Already open']);
     // A history entry to replay.
     const saved = page.waitForResponse(r => /\/history$/.test(r.url()) && r.request().method() === 'POST');

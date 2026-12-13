@@ -23,9 +23,9 @@ describe('E2E Auth - Account creation and Login', () => {
     if (!healthy) throw new Error('Server not healthy');
   }, 35000);
 
-  it('reports guestMode in /api/auth/config, off unless GUEST_MODE=true', async () => {
+  it('reports guestMode in /api/auth/config from the admin setting (off in the test server, no env variable)', async () => {
     const cfg = await (await fetch(`${BASE_URL}/api/auth/config`)).json();
-    expect(cfg.guestMode).toBe(process.env.GUEST_MODE === 'true');
+    expect(cfg.guestMode).toBe(false);
   });
 
   it('creates a user through the admin API who is not a superadmin (SEC-13)', async () => {
