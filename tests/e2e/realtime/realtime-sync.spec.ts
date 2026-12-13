@@ -521,6 +521,19 @@ test('[RT-M2] a workspace rename does not reconnect the socket or reload the tre
   expect(treeLoads).toEqual([]);
 });
 
+// FOCUS-TREE: every window focus (back from DevTools, a click into the page before Send) reloaded the whole tree.
+test('[FOCUS-TREE] coming back to the window after a short switch does not reload the tree', async ({ page }) => {
+  await registerUser(page, 'focustree', 'Focus Tree');
+  await page.waitForLoadState('networkidle');
+  const treeLoads: string[] = [];
+  page.on('request', (req) => { if (req.method() === 'GET' && /\/workspaces\/[^/]+\/tree/.test(req.url())) treeLoads.push(req.url()); });
+
+  await page.evaluate(() => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); });
+  await page.waitForTimeout(1500);
+
+  expect(treeLoads).toEqual([]);
+});
+
 // RT-M3: a reconnect only reloaded the tree. Environments and the open clean
 // tabs changed while the socket was down stayed stale (and unsaved edits must
 // never be overwritten).

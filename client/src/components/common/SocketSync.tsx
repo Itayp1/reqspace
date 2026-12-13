@@ -279,15 +279,21 @@ export function SocketSync() {
     };
   }, [workspaceId, isAuthenticated]);
 
-  // Window focus listener (if away for hours)
+  // Back after a long time away: reload the tree. A short switch (DevTools, another app) needs nothing,
+  // the socket keeps the tree live and a reconnect reloads it.
   useEffect(() => {
+    let blurredAt = 0;
+    const onBlur = () => { blurredAt = Date.now(); };
     const onFocus = () => {
-      if (workspaceId && isAuthenticated) {
+      const away = blurredAt ? Date.now() - blurredAt : 0;
+      blurredAt = 0;
+      if (away > 10 * 60_000 && workspaceId && isAuthenticated) {
         useCollectionStore.getState().loadWorkspace(workspaceId);
       }
     };
+    window.addEventListener('blur', onBlur);
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    return () => { window.removeEventListener('blur', onBlur); window.removeEventListener('focus', onFocus); };
   }, [workspaceId, isAuthenticated]);
 
   return null;
