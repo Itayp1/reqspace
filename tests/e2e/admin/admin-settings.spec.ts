@@ -108,6 +108,46 @@ test('[GUEST-ADMIN-SETTING] the guest-mode checkbox in Admin > Settings is what 
   expect(await config()).toBe(false);
 });
 
+// Public URL and global user search are admin settings (the PUBLIC_URL / USER_DIRECTORY_GLOBAL variables are only a fallback).
+test('[PUBLIC-URL-DIRECTORY-SETTINGS] Public URL and Global user search are saved from Admin > Settings; global search lets a stranger be found', async ({ page }) => {
+  const mk = async (prefix: string) => {
+    const email = `${prefix}_${Date.now()}_${Math.floor(Math.random() * 1e6)}@example.com`;
+    const anon = await pwRequest.newContext({ baseURL: API_URL });
+    expect((await registerApi(anon, { name: prefix, email, password: 'password123' })).status()).toBe(201);
+    await anon.dispose();
+    return email;
+  };
+  const seeker = await apiAs(await mk('dirseek'));
+  const strangerEmail = await mk('dirstrange');
+  const found = async () => ((await (await seeker.get(`/api/users/search?q=${encodeURIComponent(strangerEmail)}`)).json()) as Array<{ email: string }>).map(u => u.email);
+  expect(await found()).not.toContain(strangerEmail);
+
+  await openAdminTab(page, 'settings');
+  await expandAdminSections(page);
+  await page.getByTestId('admin-public-url').fill('https://reqspace.example.test/');
+  await page.getByTestId('admin-user-directory-global').check();
+  let save = page.waitForResponse(r => r.url().includes('/admin/config') && r.request().method() === 'PUT');
+  await page.getByTestId('admin-save-config').click();
+  expect((await save).status()).toBe(200);
+  try {
+    expect(await found()).toContain(strangerEmail);
+    await page.reload();
+    await page.getByTestId('admin-tab-settings').click();
+    await expandAdminSections(page);
+    await expect(page.getByTestId('admin-public-url')).toHaveValue('https://reqspace.example.test/');
+    await expect(page.getByTestId('admin-user-directory-global')).toBeChecked();
+  } finally {
+    // Back to the harness defaults so later tests are unchanged (PUBLIC_URL of the test server shows again when empty).
+    await page.getByTestId('admin-public-url').fill('');
+    await page.getByTestId('admin-user-directory-global').uncheck();
+    save = page.waitForResponse(r => r.url().includes('/admin/config') && r.request().method() === 'PUT');
+    await page.getByTestId('admin-save-config').click();
+    await save;
+  }
+  expect(await found()).not.toContain(strangerEmail);
+  await seeker.dispose();
+});
+
 test.describe('Q9.6 SMTP test connection double click', () => {
   test('[Q9.6] double-clicking Test Connection sends a single request', async ({ page }) => {
     let calls = 0;

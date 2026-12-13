@@ -134,7 +134,7 @@ Super admins open the Admin Dashboard with tabs for Users, Workspaces, Logs, Err
 - **Workspaces and Logs:** every workspace on the server, with its owner, members, number of collections and requests and an approximate storage size; **Open** switches the app to a workspace (also one the super admin is not a member of) and **Manage Permissions** edits its members. Manage Permissions has a type-ahead for people: a registered user is added at once, and an address with no account gets a pending invite. The Workspaces list shows **Team** workspaces by default, with **Personal** and **All** as the other filters, a search by name or owner and **Load more** paging. Logs is the audit log of system-wide changes.
 - **Errors:** the error log groups repeated errors by fingerprint and purges entries after 30 days.
 - **Settings:** OAuth providers (each can use its own outbound proxy for the sign-in calls), SMTP with a Test button, email sign-up and allowed email domains, session length (token lifetime in days and the refresh window), disabling super-admin password login, history limits, and the Server & Security card. The admin proxy setting is stored server-side and does not route the requests you send from the app.
-- **Email sign-up:** with SMTP enabled, people can register with their email address and receive a sign-up link. The link uses `PUBLIC_URL`; allowed email domains restrict who may register (empty means any domain).
+- **Email sign-up:** with SMTP enabled, people can register with their email address and receive a sign-up link. The link uses the **Public URL** setting in Admin > Settings; allowed email domains restrict who may register (empty means any domain).
 - **Super-admin password login:** it can be turned off in Settings (use OAuth instead). The recovery command (see below) turns it back on if OAuth or the database is broken.
 - **Guest mode:** an admin setting (Admin > Settings, on by default). Visitors of the web app start working at once without an account; their work stays in their own browser until they sign up or sign in, and then they can move it into their account. Turn it off to require sign-in. The desktop app has its own start screen and ignores it.
 - **History limits:** maximum request body size (KB), total per user (MB), total per workspace (MB), maximum number of records and retention in days (0 or empty means no limit). Personal history is searchable and an entry can be saved to a collection.
@@ -145,9 +145,7 @@ Super admins open the Admin Dashboard with tabs for Users, Workspaces, Logs, Err
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PUBLIC_URL` | unset | Public base URL of the server; required for email sign-up links (email sign-up is refused while unset) |
 | `AUDIT_RETENTION_DAYS` | `365` | Days the audit log keeps entries; older ones are deleted daily; `0` keeps everything |
-| `USER_DIRECTORY_GLOBAL` | `false` | `true` lets everyone search every user; by default people only find users they share a workspace with |
 | `SYSTEM_IMPORT_MAX_SIZE` | `4gb` | Largest system backup or workspace export file that can be imported |
 | `FILES_MAX_FILE_KB` | `1024` | Largest attached file that is saved with a request (KB); bigger files are sent but not saved |
 | `FILES_MAX_VARIABLE_KB` | `6144` | Largest file a file variable can hold (KB). On MySQL / MariaDB it is lowered to what `max_allowed_packet` can carry: set that to 64 MB or more |
@@ -311,7 +309,7 @@ To keep it running under pm2: `pm2 start dist/index.js --name reqspace --cwd ser
 
 ### Public URL and email sign-up
 
-`PUBLIC_URL` is the public base URL of the server (for example `https://reqspace.example.com`). It is required for the links in sign-up emails: while it is unset, email sign-up (SMTP) is refused. Set it in `reqspace.env` or `server/.env` like the other variables.
+The **Public URL** setting (Admin > Settings) is the public base URL of the server (for example `https://reqspace.example.com`). It is required for the links in sign-up emails: while it is unset, email sign-up (SMTP) is refused. Set it in Admin > Settings (the old `PUBLIC_URL` variable still works while the setting is empty).
 
 ### Open it from another machine
 

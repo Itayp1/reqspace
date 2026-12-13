@@ -670,6 +670,33 @@ export default function AdminPage() {
                 </div>
 
                 <div className="p-4 border border-border rounded-lg bg-surface">
+                  <label htmlFor="admin-public-url" className="block text-sm font-bold mb-1">Public URL</label>
+                  <input autoComplete="off" id="admin-public-url" data-testid="admin-public-url" type="text"
+                    value={config.auth?.publicUrl ?? ''}
+                    onChange={e => setConfig({...config, auth: {...config.auth, publicUrl: e.target.value.trim()}})}
+                    className="w-full p-2 border border-border rounded bg-background text-sm" placeholder="https://reqspace.example.com" />
+                  <div className="mt-2 text-xs text-text-muted">
+                    The address people use to reach this server. Sign-up emails link to it (sign-up by email is refused while it is empty) and the agent skill is filled in with it.
+                  </div>
+                </div>
+
+                <div className="p-4 border border-border rounded-lg bg-surface">
+                  <div className="flex items-center gap-2">
+                    <input autoComplete="off"
+                      type="checkbox"
+                      id="admin-user-directory-global"
+                      data-testid="admin-user-directory-global"
+                      checked={config.auth?.userDirectoryGlobal ?? false}
+                      onChange={e => setConfig({...config, auth: {...config.auth, userDirectoryGlobal: e.target.checked}})}
+                    />
+                    <label htmlFor="admin-user-directory-global" className="text-sm font-bold">Global user search</label>
+                  </div>
+                  <div className="mt-2 ml-6 text-xs text-text-muted">
+                    Everyone can find every user when adding members. Off: people only find users who share a workspace with them. Suits a company-internal server.
+                  </div>
+                </div>
+
+                <div className="p-4 border border-border rounded-lg bg-surface">
                   <div className="flex items-center gap-2">
                     <input autoComplete="off"
                       type="checkbox"
