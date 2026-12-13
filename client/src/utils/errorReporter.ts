@@ -14,6 +14,18 @@ const MAX_REPORTS_PER_PAGE = 100;
 const DEDUPE_WINDOW_MS = 60_000;
 const IGNORED_MESSAGE = /ResizeObserver loop/;
 
+/** Not a fault in the app: a browser extension, the user's network, a restart in progress, or an expected refusal. */
+function isNoise(report: ClientErrorReport, message: string): boolean {
+  if (/MetaMask|chrome-extension:|moz-extension:/.test(`${message}\n${report.stack ?? ''}`)) return true;
+  // The request never reached the server (offline, wifi drop, navigation): nothing to fix here.
+  if (report.status === undefined && /^(console\.\w+: )?Network Error\b/.test(message)) return true;
+  // The health poll fails while the server restarts for an update.
+  if (report.status === 503 && report.route === '/api/health') return true;
+  // Wrong password on a protected share link.
+  if (report.status === 401 && /^\/api\/share\/[^/]+\/unlock$/.test(report.route ?? '')) return true;
+  return false;
+}
+
 const lastSentAt = new Map<string, number>();
 let sentCount = 0;
 
@@ -29,7 +41,7 @@ export function reportClientError(report: ClientErrorReport): void {
   try {
     if (sentCount >= MAX_REPORTS_PER_PAGE) return;
     const message = (report.message || 'Unknown error').slice(0, 2000);
-    if (IGNORED_MESSAGE.test(message)) return;
+    if (IGNORED_MESSAGE.test(message) || isNoise(report, message)) return;
 
     const firstFrame = report.stack?.split('\n')[1] ?? '';
     const key = `${report.kind}|${message}|${firstFrame}`;

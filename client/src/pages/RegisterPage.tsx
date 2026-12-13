@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import api from '../api/axios';
 import { apiErrorMessage } from '../utils/apiError';
 import OAuthButtons from '../components/common/OAuthButtons';
+import { LocalWorkNote, ContinueWithoutAccount } from '../components/common/LocalMove';
 
 export default function RegisterPage() {
   const [email, setEmail] = useState('');
@@ -62,6 +63,7 @@ export default function RegisterPage() {
             <img src="/reqspace-logo.jpg" alt="reqSpace Logo" className="h-16 w-16 rounded-xl object-cover border border-border shadow-sm mb-3" />
             <h1 className="text-2xl font-bold text-center text-balance">{sentTo ? 'Check your email' : 'Create your account'}</h1>
           </div>
+          {!sentTo && <LocalWorkNote kind="register" />}
           {sentTo ? (
             <div data-testid="register-sent" role="status">
               <p className="text-sm text-text-muted mb-4">
@@ -96,6 +98,7 @@ export default function RegisterPage() {
           <div className="mt-4 text-center text-sm text-text-muted">
             Already have an account? <Link to="/login" className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Log in</Link>
           </div>
+          <ContinueWithoutAccount enabled={!!config?.guestMode} />
         </form>
       </div>
     );

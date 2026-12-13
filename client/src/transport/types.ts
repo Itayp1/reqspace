@@ -14,6 +14,10 @@ export interface TransportRequest {
   timeout?: number;
   verifySsl?: boolean;
   localProxy?: any;
+  /** A script's request: link-local / cloud metadata addresses are refused, also after DNS and on redirects (desktop). */
+  blockLinkLocal?: boolean;
+  /** A script's request: a redirect to a host outside this list (and the first host) is refused (desktop, CLI). */
+  allowedHosts?: string[];
   /** Aborts the in-flight request (browser + extension transports). */
   signal?: AbortSignal;
 }

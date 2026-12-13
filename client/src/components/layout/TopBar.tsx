@@ -1,13 +1,15 @@
 ﻿import { useEffect, useState, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal, Sparkles } from 'lucide-react';
+import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal, Copy, Pencil, Check, Download, Menu, MoreHorizontal, Sparkles, Plus } from 'lucide-react';
 import { openWhatsNew } from '../common/WhatsNew';
 import { Listbox } from '../ui/Listbox';
+import { requestNewEnvironment } from '../../utils/newEnvironment';
 import { matchesShortcut, formatShortcut, parseShortcut, isMacPlatform, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { useEnvironmentStore, type Environment, type EnvironmentVariable } from '../../store/environmentStore';
 import { useExtensionStore } from '../../store/extensionStore';
 import { useToastStore } from '../../store/toastStore';
 import { useAuthStore } from '../../store/authStore';
+import { useIsGuest } from '../../utils/guestMode';
 import { useSettingsStore } from '../../store/settingsStore';
 import api from '../../api/axios';
 import { useRequestStore } from '../../store/requestStore';
@@ -59,13 +61,16 @@ function ariaKeys(binding: string): string | undefined {
 export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => void; menuOpen?: boolean } = {}) {
   const onAdmin = useLocation().pathname.startsWith('/admin'); // workspace tools mean nothing on the admin page
   const { activeWorkspace } = useAuthStore();
+  const isGuest = useIsGuest();
+  // Viewers can't create environments in a shared workspace (the server answers 403).
+  const canWriteEnvs = useAuthStore(s => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
   const { environments, activeEnvironmentId, setActiveEnvironmentId, setEnvironments, setGlobalEnvironment, fetchUserProfileVariables, restoreActiveEnvironment } = useEnvironmentStore();
   const openEnvironmentTab = useRequestStore(s => s.openEnvironmentTab);
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'general' | 'shared'>('general');
+  const [settingsTab, setSettingsTab] = useState<'general' | 'shared' | 'local' | 'tokens'>('general');
   useEffect(() => {
-    const open = (e: Event) => { setSettingsTab((e as CustomEvent).detail?.tab === 'shared' ? 'shared' : 'general'); setIsSettingsModalOpen(true); };
+    const open = (e: Event) => { const t = (e as CustomEvent).detail?.tab; setSettingsTab(t === 'shared' || t === 'local' || t === 'tokens' ? t : 'general'); setIsSettingsModalOpen(true); };
     window.addEventListener('open-settings', open);
     return () => window.removeEventListener('open-settings', open);
   }, []);
@@ -205,6 +210,14 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
           {menuOpen ? <X className="w-5 h-5" aria-hidden="true" /> : <Menu className="w-5 h-5" aria-hidden="true" />}
         </button>
 
+        {isGuest && (
+          <div className="flex items-center gap-2 shrink-0">
+            <button data-testid="header-signin" onClick={() => window.location.assign('/login')} className="max-sm:hidden px-3 h-8 rounded-md text-sm font-medium border border-border hover:bg-hover">Sign in</button>
+            <button data-testid="header-save-account" onClick={() => window.location.assign('/register')} title="Create an account and move your work there" className="px-3 h-8 rounded-md text-sm font-medium bg-primary-strong text-white hover:bg-primary-strong-hover whitespace-nowrap">Save to account</button>
+            <button data-testid="header-signin-phone" onClick={() => window.location.assign('/login')} className="sm:hidden px-3 h-8 rounded-md text-sm font-medium border border-border hover:bg-hover">Sign in</button>
+          </div>
+        )}
+
         {/* Theme Toggle Button */}
         <button
           onClick={toggleTheme}
@@ -230,7 +243,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         {/* Always-available download of the browser extension / desktop app (not shown inside the desktop app). */}
         {!(window as any).electron && (
           <button
-            onClick={() => setShowDownloadModal(true)}
+            onClick={() => setShowDownloadModal(true, true)}
             className="max-sm:hidden p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1 text-xs max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
             title="Download desktop app / browser extension"
             aria-label="Download desktop app or browser extension"
@@ -259,7 +272,10 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
             onChange={(v) => setActiveEnvironmentId(v || null)}
             options={[{ value: '', label: 'No environment' }, ...environments.map((env) => { const n = env.variables.filter(v => v.enabled).length; return { value: env._id, label: env.name, description: `${n} variable${n === 1 ? '' : 's'}` }; })]}
             header="Send requests with"
-            footer={{ label: 'Edit environments…', testId: 'env-manage', onSelect: () => window.dispatchEvent(new Event('reqspace:open-environments')) }}
+            footer={[
+              ...(canWriteEnvs ? [{ label: <span className="inline-flex items-center gap-1.5"><Plus size={14} aria-hidden="true" />New environment…</span>, testId: 'env-new', onSelect: requestNewEnvironment }] : []),
+              { label: 'Edit environments…', testId: 'env-manage', onSelect: () => window.dispatchEvent(new Event('reqspace:open-environments')) },
+            ]}
           />
 
           <div className="h-4 w-px bg-border my-auto mx-0.5 sm:mx-1 shrink-0" aria-hidden="true" />
@@ -416,7 +432,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
                   <Cookie className="w-4 h-4" aria-hidden="true" /> Manage cookies
                 </button>
                 {!(window as any).electron && (
-                  <button role="menuitem" className="w-full text-left px-3 min-h-10 hover:bg-hover flex items-center gap-2" onClick={() => { setShowDownloadModal(true); setIsMoreOpen(false); }}>
+                  <button role="menuitem" className="w-full text-left px-3 min-h-10 hover:bg-hover flex items-center gap-2" onClick={() => { setShowDownloadModal(true, true); setIsMoreOpen(false); }}>
                     <Download className="w-4 h-4" aria-hidden="true" /> Get app
                   </button>
                 )}

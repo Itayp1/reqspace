@@ -231,7 +231,7 @@ input[type=checkbox]{accent-color:var(--color-primary);width:15px;height:15px;ma
 .app.phone .vt .r>.c-init::before{content:"Initial";color:var(--color-text-muted);font:13px var(--font-sans);width:56px;flex-shrink:0}
 .app.phone .vt .r>.c-cur::before{content:"Current";color:var(--color-text-muted);font:13px var(--font-sans);width:56px;flex-shrink:0}
 .app.phone .resp{max-height:none;flex:1}
-.app.phone .content.show-resp .reqpart{display:none}
+.app.phone .content.show-resp .reqpart{display:none!important} /* !important: the element has an inline display:flex */
 .app.phone .content:not(.show-resp) .resp{display:none}
 .app.phone .envtitle{flex-wrap:wrap}
 .app.phone .envtitle h2{flex:1 1 100%}

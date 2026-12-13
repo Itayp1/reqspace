@@ -25,7 +25,7 @@ export interface PrepareContext {
   collection?: RequestGroup | null;
   /** Any folders that include the request's chain. */
   folders: RequestFolder[];
-  /** The global settings; the request's own settings override them. */
+  /** The global settings. */
   settings: { followRedirects?: boolean; verifySsl?: boolean; timeout?: number; sendCookies?: boolean; encodeUrl?: boolean };
   cookiesForUrl?: (url: string) => string;
   localProxy?: TransportRequest['localProxy'];
@@ -43,6 +43,24 @@ export interface PrepareContext {
   tempMissing?: (name: string) => string;
   /** The most bytes a file may have to go into a text (6 MB unless given). */
   maxVariableBytes?: number;
+}
+
+/** True when `host` is in a comma-separated list: "localhost, .corp.com, *.x.com, host:port" (same rules as NO_PROXY). */
+export function hostInList(list: string | undefined, host: string): boolean {
+  const h = host.toLowerCase();
+  return String(list || '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean).some((e) => {
+    if (e === '*') return true;
+    const entry = e.replace(/:\d+$/, '');
+    if (entry.startsWith('*.')) return h.endsWith(entry.slice(1));
+    if (entry.startsWith('.')) return h.endsWith(entry) || h === entry.slice(1);
+    return h === entry;
+  });
+}
+
+/** The proxy is for this URL: always when it is for all requests, else only for the listed domains. */
+export function proxyAppliesTo(lp: { domains?: string }, url: string): boolean {
+  if (lp.domains === undefined) return true;
+  try { return hostInList(lp.domains, new URL(url).hostname.replace(/^\[|\]$/g, '')); } catch { return false; }
 }
 
 /** A Send stopped before the transport: the message is for the user, nothing was sent. */
@@ -249,17 +267,17 @@ export async function prepareRequest(request: PreparableRequest, ctx: PrepareCon
   ctx.scriptHeaders?.removedHeaders?.forEach((k) => dropHeader(headers, k));
 
   // Off: sent as typed (the transport still encodes what HTTP itself cannot carry).
-  if (request.settings?.encodeUrl ?? ctx.settings.encodeUrl ?? true) url = encodeUrlText(url);
+  if (ctx.settings.encodeUrl ?? true) url = encodeUrlText(url);
 
   const payload: Omit<TransportRequest, 'signal'> = {
       method,
       url,
       headers,
       body: payloadBody,
-      followRedirects: request.settings?.followRedirects ?? ctx.settings.followRedirects,
-      verifySsl: request.settings?.verifySsl ?? ctx.settings.verifySsl,
-      timeout: request.settings?.timeout ?? ctx.settings.timeout ?? 0,
-      localProxy: ctx.localProxy,
+      followRedirects: ctx.settings.followRedirects,
+      verifySsl: ctx.settings.verifySsl,
+      timeout: ctx.settings.timeout ?? 0,
+      localProxy: ctx.localProxy && proxyAppliesTo(ctx.localProxy, url) ? ctx.localProxy : undefined,
   };
   return { baseUrl, payload, wire: () => fillFiles(payload, ctx, mode === 'urlencoded', authHeaders) };
 }

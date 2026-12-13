@@ -5,7 +5,7 @@
  */
 export function sanitizeRequestSnapshot(snapshot: Record<string, unknown>, maxBodyBytes: number): Record<string, unknown> {
   const body: any = snapshot.body;
-  if (typeof body === 'string' && Buffer.byteLength(body, 'utf8') > maxBodyBytes) {
+  if (typeof body === 'string' && new TextEncoder().encode(body).length > maxBodyBytes) {
     return { ...snapshot, body: body.substring(0, maxBodyBytes) + '... [truncated]', bodyTruncated: true };
   }
   if (body && typeof body === 'object' && body._isFormData && Array.isArray(body.items)) {

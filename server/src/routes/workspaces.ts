@@ -1,4 +1,6 @@
-import { validate } from '../middleware/validate';
+import express from 'express';
+import { validate, hasNul } from '../middleware/validate';
+import { importLocal, importLocalSchema, findLocalImport, ImportLocalError, MAX_LOCAL_IMPORT_BYTES } from '../utils/importLocal';
 import * as schemas from '../schemas/workspaces.schemas';
 import { Router, Response } from 'express';
 import { authenticate, AuthRequest } from '../middleware/auth';
@@ -9,7 +11,8 @@ import { UserRepository } from '../repositories/UserRepository';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
 import { v4 as uuidv4 } from 'uuid';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
-import { SqlWorkspace, SqlUser, SqlCollection, SqlFolder, SqlRequest } from '../db/sql-models';
+import { SqlWorkspace, SqlUser, SqlCollection, SqlFolder, SqlRequest, SqlWorkspaceScriptHost } from '../db/sql-models';
+import { normalizeScriptHost } from '../utils/scriptHosts';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository } from '../repositories/RequestRepository';
@@ -145,6 +148,28 @@ router.put('/:id', validate(schemas.updateWorkspaceSchema), requireWorkspaceRole
 // ── POST /api/workspaces/:id/duplicate ──────────────────────────────────────
 // Everything is included unless the caller opts out. Members and per-collection
 // roles are copied together: roles reference members, so they follow that flag.
+// Moves what a guest made in the browser into this workspace (one transaction; the same migration id again returns the first answer).
+// Its own body limit, read only after authentication and the editor check.
+const localImportBody = express.json({ limit: MAX_LOCAL_IMPORT_BYTES });
+router.post('/:id/import-local', requireWorkspaceRole('editor'), localImportBody, (req, res, next) => (hasNul(req.body) ? res.status(400).json({ message: 'Invalid characters in request body' }) : next()), validate(importLocalSchema), async (req: AuthRequest, res: Response) => {
+  const userId = String(req.user!._id || req.user!.id);
+  const workspaceId = req.params.id;
+  try {
+    const first = await findLocalImport(req.body.migrationId, userId, workspaceId);
+    if (first) return res.json(first);
+    const result = await importLocal(userId, workspaceId, req.body);
+    logAudit(userId, 'workspace.import-local', { targetType: 'Workspace', targetId: workspaceId, details: result.counts }).catch(() => {});
+    return res.status(201).json(result);
+  } catch (err) {
+    if (err instanceof ImportLocalError) return res.status(err.status).json({ message: err.message });
+    // Two requests with one migration id at once: the one that lost reads the winner's answer.
+    const again = await findLocalImport(req.body.migrationId, userId, workspaceId).catch(() => null);
+    if (again) return res.json(again);
+    noteRouteError(res, err);
+    return res.status(500).json({ message: 'Moving the local work failed' });
+  }
+});
+
 router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requireWorkspaceRole('owner'), async (req: AuthRequest, res: Response) => {
   try {
     const { name, includeCollections = true, includeEnvironments = true, includeSecretValues = true, includeMembers = true } = req.body;
@@ -350,6 +375,47 @@ router.delete('/:id/invite-links/:linkId', requireWorkspaceRole('owner'), async 
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip, details: { linkId: req.params.linkId },
   });
   return res.json({ message: 'Invite link revoked' });
+});
+
+// ── Script allowed hosts (docs/plans/script-allowed-hosts-spec.md) ───────────
+const MAX_SCRIPT_HOSTS = 500;
+
+async function scriptHostRows(workspaceId: string) {
+  const rows = await SqlWorkspaceScriptHost.findAll({ where: { workspaceId }, order: [['createdAt', 'ASC']], raw: true }) as any[];
+  const ids = [...new Set(rows.map((r) => r.addedBy).filter(Boolean))] as string[];
+  const users = ids.length ? await SqlUser.findAll({ where: { id: ids }, attributes: ['id', 'name'], raw: true }) as any[] : [];
+  const byId = new Map(users.map((u) => [String(u.id), u.name]));
+  return rows.map((r) => ({ id: r.id, host: r.host, source: r.source, addedBy: r.addedBy ? { id: r.addedBy, name: byId.get(String(r.addedBy)) ?? null } : null, addedAt: r.createdAt }));
+}
+
+router.get('/:id/script-hosts', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
+  return res.json(await scriptHostRows(req.params.id));
+});
+
+router.post('/:id/script-hosts', validate(schemas.addScriptHostSchema), requireWorkspaceRole('editor'), async (req: AuthRequest, res: Response) => {
+  const parsed = normalizeScriptHost(req.body.host);
+  if ('error' in parsed) return res.status(400).json({ message: parsed.error });
+  const workspaceId = req.params.id;
+  if (await SqlWorkspaceScriptHost.count({ where: { workspaceId } }) >= MAX_SCRIPT_HOSTS) {
+    return res.status(400).json({ message: `A workspace can allow up to ${MAX_SCRIPT_HOSTS} script hosts` });
+  }
+  const existing = await SqlWorkspaceScriptHost.findOne({ where: { workspaceId, host: parsed.host } });
+  if (existing) return res.status(409).json({ message: `${parsed.host} is already in the list` });
+  const row = await SqlWorkspaceScriptHost.create({ workspaceId, host: parsed.host, addedBy: String(req.user!._id), source: req.body.source ?? 'manual' });
+  logAudit(String(req.user!._id), 'workspace.script-host.add', { targetType: 'Workspace', targetId: workspaceId, ip: req.ip, details: { host: parsed.host, source: row.source } });
+  emitToWorkspace(workspaceId, 'workspace:script-hosts', { workspaceId });
+  const added = (await scriptHostRows(workspaceId)).find((r) => r.id === row.id);
+  return res.status(201).json(added);
+});
+
+router.delete('/:id/script-hosts/:hostId', requireWorkspaceRole('editor'), async (req: AuthRequest, res: Response) => {
+  const workspaceId = req.params.id;
+  const row = isValidId(req.params.hostId) ? await SqlWorkspaceScriptHost.findOne({ where: { id: req.params.hostId, workspaceId } }) : null;
+  if (!row) return res.status(404).json({ message: 'Host not found' });
+  await row.destroy();
+  logAudit(String(req.user!._id), 'workspace.script-host.remove', { targetType: 'Workspace', targetId: workspaceId, ip: req.ip, details: { host: row.host } });
+  emitToWorkspace(workspaceId, 'workspace:script-hosts', { workspaceId });
+  return res.json({ message: 'Host removed' });
 });
 
 // ── PUT /api/workspaces/:id/members/:userId – Change role ───────────────────

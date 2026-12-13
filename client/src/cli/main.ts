@@ -1,4 +1,5 @@
 /** reqspace: run a collection without the browser. Usage and flags: README.md, "Command-line runner". */
+import { normalizeScriptHost } from '../utils/scriptHosts';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -29,6 +30,7 @@ const USAGE = `Usage:
   -k, --insecure             do not verify TLS certificates
   -r, --reporter <kind>      junit, html or json (repeatable)
   -o, --out <file>           report file, one per --reporter, in the same order
+      --allow-host <host>    a host scripts may call (repeatable; host, host:port or *.domain). Scripts cannot call any other host
       --server <url>         reqSpace server to read the collection from
       --token <token>        access token (better: the REQSPACE_TOKEN environment variable)
   -h, --help
@@ -136,6 +138,7 @@ async function main(argv: string[]): Promise<number> {
       data: { type: 'string', short: 'd' }, iterations: { type: 'string', short: 'n' }, delay: { type: 'string' }, timeout: { type: 'string' },
       insecure: { type: 'boolean', short: 'k' }, reporter: { type: 'string', short: 'r', multiple: true }, out: { type: 'string', short: 'o', multiple: true },
       server: { type: 'string' }, token: { type: 'string' }, collection: { type: 'string' }, workspace: { type: 'string' },
+      'allow-host': { type: 'string', multiple: true },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -200,6 +203,7 @@ async function main(argv: string[]): Promise<number> {
     collection: parsed, environment, global, profile, data, iterations,
     delayMs: number('delay', 0),
     settings: { followRedirects: true, verifySsl, timeout: number('timeout', 0) },
+    allowedHosts: (values['allow-host'] ?? []).map((h) => { const n = normalizeScriptHost(h); if ('error' in n) throw new Error(`--allow-host ${h}: ${n.error}`); return n.host; }),
   }, {
     send,
     createWorker: sandboxFactory(dirname(fileURLToPath(import.meta.url))),

@@ -50,6 +50,7 @@ export const CollectionRepository = {
   },
 
   async create(data: {
+    id?: string;
     workspaceId: string;
     name: string;
     description?: string;
@@ -61,7 +62,7 @@ export const CollectionRepository = {
     order?: number;
   }, transaction?: Transaction): Promise<ICollectionRecord> {
     return sqlToRecord(await SqlCollection.create({
-      id: uuidv4(),
+      id: data.id ?? uuidv4(),
       workspaceId: data.workspaceId,
       name: data.name,
       description: data.description || '',

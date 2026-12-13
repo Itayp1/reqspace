@@ -34,3 +34,8 @@ export const createInviteLinkSchema = z.object({
 export const updateWorkspaceMemberSchema = z.object({
   role: z.enum(['viewer', 'editor', 'owner'])
 }).strict();
+
+export const addScriptHostSchema = z.object({
+  host: z.string().min(1).max(300),
+  source: z.enum(['manual', 'approved']).optional(),
+}).strict();

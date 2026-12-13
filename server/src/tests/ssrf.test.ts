@@ -1,4 +1,5 @@
 import { isPrivateOrReservedHost } from '../utils/ssrf';
+import { normalizeScriptHost, hostsFromUrls, isPrivateHost } from '../utils/scriptHosts';
 
 // These cases all use literal hosts (IP literals or numeric forms), so no DNS
 // lookup is performed — the tests are deterministic and offline. They cover the
@@ -38,5 +39,32 @@ describe('ssrf: isPrivateOrReservedHost', () => {
 
   it.each(allowed)('allows %s (%s)', async (_label, host) => {
     expect(await isPrivateOrReservedHost(host)).toBe(false);
+  });
+});
+
+describe('script allowed hosts: normalizeScriptHost / hostsFromUrls', () => {
+  it.each([
+    ['API.Example.com', 'api.example.com'],
+    ['https://api.example.com:443/v1', 'api.example.com'],
+    ['http://localhost:9000/x', 'localhost:9000'],
+    ['localhost:9000', 'localhost:9000'],
+    ['*.Example.com', '*.example.com'],
+    ['https://*.example.com:8443', '*.example.com:8443'],
+    ['http://[::1]:3000/', '[::1]:3000'],
+  ])('normalises %s -> %s', (input, host) => {
+    expect(normalizeScriptHost(input)).toEqual({ host });
+  });
+
+  it.each(['', '  ', '*', 'a.*.com', 'ftp://x.com', 'two words', 'exa*mple.com'])('rejects %j', (input) => {
+    expect(normalizeScriptHost(input)).toHaveProperty('error');
+  });
+
+  it('flags private hosts', () => {
+    for (const h of ['localhost', 'localhost:9000', '10.0.0.5', '192.168.1.1', '172.20.0.1', '169.254.169.254', 'printer.local', '[::1]']) expect(isPrivateHost(h)).toBe(true);
+    for (const h of ['api.example.com', '8.8.8.8', '172.32.0.1']) expect(isPrivateHost(h)).toBe(false);
+  });
+
+  it('pre-fill takes public hosts of request URLs, skips private ones and {{variables}}', () => {
+    expect(hostsFromUrls(['https://api.example.com/a?b=1', 'https://API.example.com/other', 'http://localhost:3000/x', 'http://10.0.0.1/', '{{base}}/x', 'https://{{host}}/y', 'ftp://x.com', 'not a url'])).toEqual(['api.example.com']);
   });
 });

@@ -1,3 +1,4 @@
+import { LockPanel } from '../common/GuestLock';
 import { DialogPanel } from '../ui/Dialog';
 import { Button } from '../ui/Button';
 import { Listbox, ROLE_OPTIONS } from '../ui/Listbox';
@@ -15,6 +16,7 @@ import { DuplicateWorkspaceModal } from './DuplicateWorkspaceModal';
 import { useSaveShortcut } from '../../hooks/useSaveShortcut';
 import { apiErrorMessage } from '../../utils/apiError';
 import { InviteLinksTab } from './InviteLinksTab';
+import { ScriptHostsTab } from './ScriptHostsTab';
 import { ACTION_TEXT, changedFieldsText } from '../../utils/auditActions';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -31,9 +33,9 @@ function activityText(log: { action: string; details?: any }) {
   return { verb, name: typeof name === 'string' ? name : '', extra };
 }
 
-export default function WorkspaceSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'members' | 'links' | 'activity' }) {
+export default function WorkspaceSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'members' | 'links' | 'script-hosts' | 'activity' }) {
   const { activeWorkspace, workspaces, setWorkspaces, setActiveWorkspace, user } = useAuthStore();
-  const [activeTab, setActiveTab] = useState<'general' | 'members' | 'links' | 'activity'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'general' | 'members' | 'links' | 'script-hosts' | 'activity'>(initialTab);
   // On a phone the tab row is wider than the dialog: fade the cut edge while more tabs are off-screen (UX-056/220).
   const [name, setName] = useState(activeWorkspace?.name || '');
   const [description, setDescription] = useState('');
@@ -202,6 +204,28 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose, confirmConfig.isOpen, showDuplicate]);
 
+  if (user?.isGuest) {
+    // A guest has the one local workspace: nothing to rename, share or invite.
+    return (
+      <ModalOverlay>
+        <DialogPanel role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="max-w-[600px] max-h-[min(640px,100%)]">
+          <div className="flex items-center justify-between p-4 border-b border-border bg-surface">
+            <h2 id="ws-settings-title" className="text-lg font-bold">Workspace settings</h2>
+            <button data-testid="close-workspace-modal" onClick={onClose} aria-label="Close" className="p-1 pointer-coarse:p-2 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
+          </div>
+          <div className="p-4 space-y-4">
+            <div>
+              <label htmlFor="ws-name" className="block text-sm font-medium mb-1">Workspace name</label>
+              <input id="ws-name" data-testid="workspace-name-input" type="text" readOnly value={activeWorkspace?.name ?? ''} className="w-full p-2 text-sm border border-border rounded bg-surface opacity-60" />
+            </div>
+            <p className="text-sm text-text-muted">Your work in this browser lives in one workspace.</p>
+            <LockPanel feature="members" />
+          </div>
+        </DialogPanel>
+      </ModalOverlay>
+    );
+  }
+
   return (
     <ModalOverlay>
       <DialogPanel role="dialog" aria-modal="true" aria-labelledby="ws-settings-title" className="max-w-[600px] min-h-[360px] max-h-[min(640px,100%)]">
@@ -215,6 +239,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
             { id: 'general', label: 'General', testId: 'workspace-general-tab' },
             { id: 'members', label: 'Members', testId: 'workspace-members-tab' },
             { id: 'links', label: 'Invite links', testId: 'workspace-links-tab', hidden: !isOwner },
+            { id: 'script-hosts', label: 'Script hosts', testId: 'workspace-script-hosts-tab' },
             { id: 'activity', label: 'Activity', testId: 'workspace-activity-tab' },
           ]} />
 
@@ -415,6 +440,10 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
 
           {activeTab === 'links' && isOwner && activeWorkspace && (
             <InviteLinksTab workspaceId={activeWorkspace._id} confirm={c => setConfirmConfig({ ...c, isOpen: true, onConfirm: () => { setConfirmConfig(prev => ({ ...prev, isOpen: false })); c.onConfirm(); } })} />
+          )}
+
+          {activeTab === 'script-hosts' && activeWorkspace && (
+            <ScriptHostsTab workspaceId={activeWorkspace._id} canManage={activeWorkspace.myRole !== 'viewer' || !!user?.isSuperAdmin} />
           )}
 
           {activeTab === 'activity' && (

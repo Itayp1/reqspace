@@ -92,10 +92,20 @@ test.describe('Global Settings', () => {
     await page.getByTestId('settings-btn').click();
 
     // The URL/auth fields only render once the proxy is switched on.
+    await expect(page.getByTestId('proxy-mode-select')).toHaveValue('none'); // no proxy by default
     await expect(page.getByTestId('proxy-url-input')).toBeHidden();
-    await page.getByTestId('proxy-enable-checkbox').check();
+    await page.getByTestId('proxy-mode-select').selectOption('system');
+    await expect(page.getByTestId('proxy-url-input')).toBeHidden(); // the system proxy needs no address
+    await expect(page.getByTestId('proxy-auth-checkbox')).toBeVisible();
+    await page.getByTestId('proxy-mode-select').selectOption('custom');
     await expect(page.getByTestId('proxy-url-input')).toBeVisible();
     await page.getByTestId('proxy-url-input').fill('http://127.0.0.1:9123');
+
+    // All requests by default; "Only these domains" shows the domain list.
+    await expect(page.getByTestId('proxy-scope-select')).toHaveValue('all');
+    await expect(page.getByTestId('proxy-domains-input')).toBeHidden();
+    await page.getByTestId('proxy-scope-select').selectOption('domains');
+    await page.getByTestId('proxy-domains-input').fill('api.example.com');
 
     // Likewise the credentials only appear behind the auth checkbox.
     await expect(page.getByTestId('proxy-username-input')).toBeHidden();
@@ -108,14 +118,16 @@ test.describe('Global Settings', () => {
 
     await page.reload();
     await page.getByTestId('settings-btn').click();
-    await expect(page.getByTestId('proxy-enable-checkbox')).toBeChecked();
+    await expect(page.getByTestId('proxy-mode-select')).toHaveValue('custom');
     await expect(page.getByTestId('proxy-url-input')).toHaveValue('http://127.0.0.1:9123');
+    await expect(page.getByTestId('proxy-scope-select')).toHaveValue('domains');
+    await expect(page.getByTestId('proxy-domains-input')).toHaveValue('api.example.com');
     await expect(page.getByTestId('proxy-auth-checkbox')).toBeChecked();
     await expect(page.getByTestId('proxy-username-input')).toHaveValue('proxyuser');
     await expect(page.getByTestId('proxy-password-input')).toHaveValue('proxypass');
 
     // Turning it back off hides the fields again without losing the URL.
-    await page.getByTestId('proxy-enable-checkbox').uncheck();
+    await page.getByTestId('proxy-mode-select').selectOption('none');
     await expect(page.getByTestId('proxy-url-input')).toBeHidden();
   });
 
@@ -182,7 +194,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     const { ctx } = await newUser('skeys');
     const patch = {
       followRedirects: false, verifySsl: false, sendNoCacheHeader: true, encodeUrl: false, timeout: 1234,
-      proxyEnabled: true, proxyUrl: 'http://127.0.0.1:8080', noProxy: 'localhost', proxyAuthEnabled: true,
+      proxyEnabled: true, proxyMode: 'custom', proxyUrl: 'http://127.0.0.1:8080', noProxy: 'localhost', proxyAuthEnabled: true,
       proxyUsername: 'u', proxyPassword: 'p', saveHistory: false, sendCookies: false,
       shortcuts: { send: 'ctrl+enter' },
     };
@@ -369,7 +381,7 @@ test.describe('Settings API, shortcuts and certificates form', () => {
     await page.getByTestId('token-password-input').fill('password123');
     await page.getByTestId('token-create-btn').click();
     const first = await page.getByTestId('token-value').inputValue();
-    await expect(page.getByTestId('token-reveal')).toContainText('same folder as the skill');
+    await expect(page.getByTestId('token-reveal')).toContainText("move it into the skill's reqspace folder, next to SKILL.md");
     await expect(page.getByTestId('token-env-download-btn')).toHaveText('Download reqspace.env');
     const envDl = page.waitForEvent('download');
     await page.getByTestId('token-env-download-btn').click();

@@ -13,10 +13,11 @@ RUN cd client && pnpm install --frozen-lockfile
 COPY client ./client
 # What's new: the client build bundles the changelog
 COPY CHANGELOG.md ./CHANGELOG.md
+# The app and the command-line runner (`reqspace run`) share the server's pure parsers (guest mode import / export, collection files).
+COPY server/src/utils ./server/src/utils
 ARG APP_VERSION=dev
 RUN cd client && APP_VERSION=$APP_VERSION pnpm run build
-# The command-line runner (`reqspace run`): it shares the server's collection parser and the desktop app's HTTP sender.
-COPY server/src/utils ./server/src/utils
+# The command-line runner: the server's collection parser and the desktop app's HTTP sender.
 COPY electron/httpRequest.js ./electron/httpRequest.js
 RUN cd client && pnpm run build:cli
 

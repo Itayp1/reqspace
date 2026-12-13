@@ -1,5 +1,77 @@
 # What's new in reqSpace
 
+## 1.14.6 (2026-12-13)
+- Get app now has the AI agent skill: download it for Claude Code or another agent, then create an access token.
+- The agent skill (Settings > Access tokens > Download skill) now covers everything an AI agent can do through the API: SOAP/WSDL, importing cURL, Postman and WSDL, scripts and Express-style middleware, script hosts, find and replace, saved responses, history, the recycle bin, file variables, share links and running a collection with `reqspace run`.
+
+## 1.14.5 (2026-12-13)
+- Closing Find and replace or Bulk edit no longer asks "Discard your changes?": nothing is changed until you press Replace or Apply, so it just closes.
+
+## 1.14.2 (2026-12-12)
+- Script hosts also apply to redirects in the desktop app and the command line (a redirect to a host outside the list is refused), and `reqspace run` takes `--allow-host` to name the hosts scripts may call.
+
+## 1.14.1 (2026-12-12)
+- Scripts can only call hosts on your workspace's new "Script hosts" list. When a script tries another host, a dialog asks you to Block it, Allow once, or Always allow it in the workspace (editors and owners; viewers can only block). Existing workspaces start with the hosts their requests already use. The Collection Runner blocks unlisted hosts instead of asking.
+
+## 1.14.0 (2026-12-12)
+- This release rolls up everything since 1.13: guest mode with local browser storage and moving your work to an account, a desktop start screen, a proxy choice (none, system or custom), `axios` and `fetch` in scripts, Express-style middleware snippets, favorite collections at the top of Collections, and safer scripts.
+
+## 1.13.29 (2026-12-12)
+- A script can no longer send requests to link-local or cloud metadata addresses (such as 169.254.169.254); in the desktop app this is checked again after the address is looked up and on every redirect. Your own requests are not affected.
+- The command-line runner works again with scripts (it stopped with "addEventListener is not a function" since 1.13.19), and `fetch` works in it.
+
+## 1.13.28 (2026-12-12)
+- A script's changes to environment or global variables now stay in your app: they are no longer saved to the shared environment when you edit or rename it, unless you change that variable yourself. A variable a script removes shows as disabled until then.
+- A test script no longer sees the Cookie header of the request that was sent.
+
+## 1.13.24 (2026-12-12)
+- Script safety: a script can no longer leave a request stuck on "Sending" (a script now always ends within 60 seconds, and each request it sends waits at most 30 seconds), a flood of console lines or tests is cut at 1000 each, and a visualizer template can no longer break out of its frame's script.
+
+## 1.13.22 (2026-12-12)
+- Settings > Proxy now has a choice: **No proxy** (the default), **Use system proxy** or **Custom proxy**. Either proxy can ask for a username and password.
+
+## 1.13.19 (2026-12-12)
+- Scripts can call `axios` (also `require('axios')`) and `fetch`, for example to get a token in a middleware and put it in a header. reqSpace sends these requests the same way as `pm.sendRequest`, never with your browser's cookies; a new snippet shows how.
+
+## 1.13.16 (2026-12-12)
+- The script snippets list has two Express-style middleware examples: one changes a header, the JSON body and the query before sending, and one checks the response.
+
+## 1.13.12 (2026-12-12)
+- Follow redirects, SSL verification, Encode URL and timeout are now set only in Settings; a request no longer has its own copy.
+- The proxy can be used for all requests or only for the domains you list, and a response that went through the proxy shows a small **Proxy** tag.
+
+## 1.13.10 (2026-12-12)
+- Scripts can be written as Express-style middleware: `use((req, res, next) => { ... })` with `req.query`, `req.headers`, `req.body` and, after the response, `res.statusCode`, `res.body` and `res.get()`. Put one on a collection or folder and it runs for every request in it, in order, each passing on with `next()`.
+
+## 1.13.9 (2026-12-12)
+- Favorite collections now sit at the top of your collections instead of appearing twice. The Favorites list at the top is now "Favorite requests" only, and its ⋮ menu has **Show in collection**.
+
+## 1.13.8 (2026-12-12)
+- Right-click on empty space in the collections list offers **New collection**.
+
+## 1.13.7 (2026-12-12)
+- The "Choose file" list works with the keyboard (arrows, Escape back to the button), closes when the page scrolls, and stays on screen on a phone. The favorite star is easier to tap.
+
+## 1.13.6 (2026-12-12)
+- The environment menu in the top bar has **New environment…**: it opens Environments with the name field ready.
+
+## 1.13.5 (2026-12-12)
+- The favorite star on a collection or folder row no longer jumps aside when you point at the row, and clicking it removes the favorite (with Undo).
+
+## 1.13.4 (2026-12-12)
+- Picking a variable from the `{{` list in a JSON body puts quotes around it when its value is text (`"{{name}}"`); numbers, true/false and names that are not set go in without quotes. Turn it off in Settings > Body editor.
+
+## 1.13.3 (2026-12-12)
+- A JSON body can use a variable without quotes for a number or true/false (`"count": {{count}}`): the editor no longer marks it as broken JSON, and Beautify keeps it.
+- Typing `{{` in the body lists your environment and global variables first, before the built-in ones like `$guid`.
+
+## 1.13.2 (2026-12-12)
+- Paste a cURL command anywhere outside a text field and Import opens on its cURL tab with the command filled in.
+
+## 1.13.1 (2026-12-12)
+- The "Choose file" list of a form-data row shows in full instead of being hidden by the table.
+- A focused Key field no longer draws its orange frame over the Text/File type list.
+
 ## 1.13.0 (2026-12-12)
 - The Chrome Web Store extension, the offline extension file, the address check before Send and the request tab click fix are now in the main release (details under 1.12.1 to 1.12.4).
 

@@ -4,6 +4,11 @@
  * applies what the script wrote. No stores or DOM.
  */
 import { collectionWrites, scopeValues, type ScopeLists } from './varScopes';
+import { writtenVariables } from './scriptVarWrites';
+import { isLinkLocalUrl, LINK_LOCAL_BLOCKED } from './linkLocal';
+import { hostOfUrl } from './scriptHosts';
+
+export const hostBlockedMessage = (url: string) => `Blocked: ${hostOfUrl(url) ?? url} is not in this workspace's Script allowed hosts`;
 
 /** What pm.request is built from. bodyDef/auth are the stored definitions (urlencoded, form-data, bearer...). */
 export type SandboxRequest = { url: string; method: string; headers: Record<string, string>; body?: any; id?: string; name?: string; bodyDef?: any; auth?: any };
@@ -31,6 +36,10 @@ export interface ScriptHost {
   /** Performs a pm.sendRequest. */
   send: (request: any) => Promise<any>;
   log: (level: string, message: string) => void;
+  /** Asks whether a script may call this URL (workspace allowed hosts). Absent: no check. false: blocked. */
+  checkHost?: (url: string) => Promise<boolean>;
+  /** The list the check uses; the transport (desktop, CLI) re-checks it on every redirect. */
+  allowedHosts?: () => string[];
   /** The stored scopes the script reads. */
   scopes: () => ScopeLists;
   /** A scope's variable list, or undefined when there is none to write to (no active environment). */
@@ -81,18 +90,12 @@ function sendRequestPayload(request: any) {
   return { method: request.method || 'GET', url: request.url, headers, body };
 }
 
-/** One environment or globals write on the variable list. */
-function writtenVariables(vars: any[], w: { action: string; key: string; value: any }): any[] {
-  if (w.action === 'clear') return [];
-  if (w.action === 'unset') return vars.filter((v) => v.key !== w.key);
-  // A script write on a file variable turns it into a text variable.
-  const written = (v: any) => (v.type === 'file' ? { key: v.key, initialValue: String(w.value), currentValue: w.value, isSecret: false, enabled: v.enabled } : { ...v, currentValue: w.value });
-  if (vars.some((v) => v.key === w.key)) return vars.map((v) => (v.key === w.key ? written(v) : v));
-  return [...vars, { key: w.key, initialValue: String(w.value), currentValue: String(w.value), isSecret: false, enabled: true }];
-}
-
 /** How long a script may run without finishing. The time pm.sendRequest waits for a response does not count. */
 const SCRIPT_TIMEOUT_MS = 10_000;
+/** A script's whole run, waiting for responses included: never paused, so a request that never answers still ends it. */
+const SCRIPT_HARD_LIMIT_MS = 60_000;
+/** How long one pm.sendRequest / axios / fetch waits for its response. */
+const SCRIPT_REQUEST_TIMEOUT_MS = 30_000;
 
 export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'test', script: string, options: ScriptOptions): Promise<ScriptResult> {
   if (!script || !script.trim()) return { testResults: [] };
@@ -102,12 +105,14 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
     let pendingRequests = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
+    let hardTimer: ReturnType<typeof setTimeout> | undefined;
     const worker = host.createWorker();
     const { signal } = options;
 
     const stop = () => {
       done = true;
       clearTimeout(timer);
+      clearTimeout(hardTimer);
       signal?.removeEventListener('abort', cancel);
       worker.terminate();
     };
@@ -125,14 +130,29 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
     };
 
     worker.onmessage = (e) => {
-      const msg = e.data;
-      if (msg.type === 'result') {
+      if (done) return;
+      // A script can post its own messages: a malformed one fails the script, it never leaves it hanging.
+      try {
+        handle(e.data);
+      } catch (err: any) {
+        const error = `Script sent an invalid message: ${err?.message || err}`;
+        host.log('error', error);
+        fail(error);
+      }
+    };
+    const list = (v: any) => (v === undefined || v === null ? [] : Array.isArray(v) ? v : (() => { throw new TypeError('expected a list'); })());
+    const handle = (msg: any) => {
+      if (msg?.type === 'result') {
         stop();
 
         const headerWrites: Record<string, string> = {};
         const removedHeaders: string[] = [];
 
-        msg.variableWrites?.forEach((w: any) => {
+        const writes = list(msg.variableWrites);
+        const lines = list(msg.consoleLines);
+        const tests = list(msg.testResults);
+        writes.forEach((w: any) => {
+          if (!w || typeof w !== 'object') return;
           if (w.scope === 'environment' || w.scope === 'globals') {
             const scope = w.scope === 'globals' ? 'global' : 'environment';
             const vars = host.readScope(scope);
@@ -153,31 +173,40 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
           }
         });
 
-        msg.consoleLines?.forEach((c: any) => host.log(c.level, c.args.map((a: any) => String(a)).join(' ')));
+        lines.forEach((c: any) => host.log(String(c?.level), list(c?.args).map((a: any) => String(a)).join(' ')));
 
         resolve({
           // setNextRequest: captured here, nothing to write.
-          nextRequest: msg.variableWrites?.find((w: any) => w.scope === 'reqSpace' && w.key === 'nextRequest')?.value,
-          testResults: msg.testResults || [],
+          nextRequest: writes.find((w: any) => w?.scope === 'reqSpace' && w.key === 'nextRequest')?.value,
+          testResults: tests,
           visualizerData: msg.visualizer,
           headerWrites,
           removedHeaders,
           requestMods: msg.requestMods,
         });
-      } else if (msg.type === 'error') {
+      } else if (msg?.type === 'error') {
         host.log('error', msg.error);
         fail(msg.error);
-      } else if (msg.type === 'sendRequest') {
+      } else if (msg?.type === 'sendRequest') {
         const { id, request } = msg;
         requestCount++;
         if (requestCount > 10) {
           worker.postMessage({ type: 'sendRequestResult', id, error: 'Request limit exceeded (10 max)' });
           return;
         }
+        const payload = sendRequestPayload(request);
+        if (isLinkLocalUrl(String(payload.url))) {
+          worker.postMessage({ type: 'sendRequestResult', id, error: LINK_LOCAL_BLOCKED });
+          return;
+        }
         pendingRequests++;
         clearTimeout(timer);
         const settled = () => { if (--pendingRequests === 0 && !done) armTimeout(); };
-        new Promise((send) => send(host.send({ ...sendRequestPayload(request), signal })))
+        // blockLinkLocal: the desktop transport checks the address again after DNS and on every redirect.
+        const go = () => host.send({ ...payload, ...(host.allowedHosts ? { allowedHosts: [...host.allowedHosts(), hostOfUrl(String(payload.url))!] } : {}), timeout: SCRIPT_REQUEST_TIMEOUT_MS, blockLinkLocal: true, signal });
+        new Promise((send) => send(host.checkHost
+          ? host.checkHost(String(payload.url)).then((ok) => { if (!ok) throw new Error(hostBlockedMessage(String(payload.url))); return go(); })
+          : go()))
           .finally(settled)
           .then((res: any) => {
             if (!done) worker.postMessage({ type: 'sendRequestResult', id, response: { ...res, code: res.status } });
@@ -214,7 +243,19 @@ export async function executeScript(host: ScriptHost, phase: 'pre-request' | 'te
     if (signal?.aborted) return cancel();
     signal?.addEventListener('abort', cancel, { once: true });
     armTimeout();
-    worker.postMessage({ type: 'run', phase, script, request: options.request, response: serializedResponse, variables });
+    hardTimer = setTimeout(() => {
+      const error = `Script stopped after ${SCRIPT_HARD_LIMIT_MS / 1000} seconds`;
+      host.log('error', error);
+      fail(error);
+    }, SCRIPT_HARD_LIMIT_MS);
+    // A test script sees the request as sent, but not the Cookie header: the cookie jar fills it for whatever URL a
+    // pre-request script chose, so it could hand another site's cookies to the script. (Pre-request keeps it:
+    // a header missing there would read as removed.)
+    let request = options.request;
+    if (phase === 'test' && request?.headers) {
+      request = { ...request, headers: Object.fromEntries(Object.entries(request.headers).filter(([k]) => k.toLowerCase() !== 'cookie')) };
+    }
+    worker.postMessage({ type: 'run', phase, script, request, response: serializedResponse, variables });
   });
 }
 

@@ -2,6 +2,7 @@
 // proxy, verifySsl, timeout, abort). No Electron imports so it can be unit-tested
 // and run with plain Node.
 const http = require('http');
+const dns = require('dns');
 const https = require('https');
 const tls = require('tls');
 const fs = require('fs');
@@ -38,6 +39,29 @@ function bypassProxy(noProxy, hostname) {
     if (entry.startsWith('*.')) return h.endsWith(entry.slice(1));
     if (entry.startsWith('.')) return h.endsWith(entry) || h === entry.slice(1);
     return h === entry;
+  });
+}
+
+// Link-local / cloud metadata (same rule as client/src/utils/linkLocal.ts): a script request never goes there.
+const LINK_LOCAL_BLOCKED = 'Blocked: scripts cannot send requests to link-local or cloud metadata addresses';
+function isLinkLocalAddress(ip) {
+  const a = String(ip).toLowerCase().replace(/^\[|\]$/g, '');
+  const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(a);
+  if (v4) return (Number(v4[1]) === 169 && Number(v4[2]) === 254) || a === '100.100.100.200';
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(a);
+  if (mapped) return isLinkLocalAddress(mapped[1]);
+  const hex = /^::ffff:([0-9a-f]{1,4}):[0-9a-f]{1,4}$/.exec(a);
+  if (hex) return parseInt(hex[1], 16) === 0xa9fe;
+  return /^fe[89ab][0-9a-f]?:/.test(a) || a === 'fd00:ec2::254';
+}
+const isMetadataHost = (hostname) => /^(metadata\.google\.internal|metadata\.goog|metadata)\.?$/i.test(hostname) || isLinkLocalAddress(hostname);
+/** dns.lookup that refuses a name resolving to a link-local address (a script request's DNS rebinding). */
+function linkLocalSafeLookup(hostname, options, callback) {
+  dns.lookup(hostname, options, (err, address, family) => {
+    if (err) return callback(err, address, family);
+    const all = Array.isArray(address) ? address : [{ address }];
+    if (all.some((a) => isLinkLocalAddress(a.address))) return callback(new Error(LINK_LOCAL_BLOCKED));
+    callback(null, address, family);
   });
 }
 
@@ -124,10 +148,23 @@ function decodeText(buf, contentType = '') {
  * opts.maxBytes: past this the body is not buffered; resolves with body '' and oversized: { res, chunks, sizeKnown }
  * Resolves { status, statusText, headers, body, isBase64, responseTime, size } or throws.
  */
+/** Is `url` on the list of script allowed hosts? Same rules as client/src/utils/scriptHosts.ts (exact host[:port], or *.domain). */
+function scriptHostAllowed(list, url) {
+  const want = url.host.toLowerCase();
+  const split = (h) => { const m = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(h); return m ? { name: m[1], port: m[2] || '' } : { name: h, port: '' }; };
+  const w = split(want);
+  return list.some((entry) => {
+    const e = split(String(entry).toLowerCase());
+    if (e.port !== w.port) return false;
+    return e.name.startsWith('*.') ? w.name.endsWith(e.name.slice(1)) && w.name.length > e.name.length - 1 : e.name === w.name;
+  });
+}
+
 async function sendRequest(payload, opts = {}, _redirects = 0) {
   const start = Date.now();
   const url = new URL(payload.url);
   if (opts.blockedOrigin && isSameServer(url, opts.blockedOrigin)) throw new Error("Blocked: requests to the desktop app's own server are not allowed.");
+  if (payload.blockLinkLocal && isMetadataHost(url.hostname)) throw new Error(LINK_LOCAL_BLOCKED);
   const isHttps = url.protocol === 'https:';
   const method = (payload.method || 'GET').toUpperCase();
   const headers = { ...(payload.headers || {}) };
@@ -150,6 +187,7 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
     path: url.pathname + url.search,
     agent: false,
   };
+  if (payload.blockLinkLocal) reqOpts.lookup = linkLocalSafeLookup;
   if (isHttps) {
     reqOpts.rejectUnauthorized = payload.verifySsl !== false;
     if (clientCert) {
@@ -217,6 +255,7 @@ async function sendRequest(payload, opts = {}, _redirects = 0) {
   if (payload.followRedirects !== false && [301, 302, 303, 307, 308].includes(status) && res.headers.location && _redirects < 10) {
     res.resume();
     const next = { ...payload, url: new URL(res.headers.location, url).href };
+    if (payload.allowedHosts && !scriptHostAllowed(payload.allowedHosts, new URL(next.url))) throw new Error(`Blocked: ${new URL(next.url).host} is not in this workspace's Script allowed hosts (the request was redirected there)`);
     if (status === 303 || ((status === 301 || status === 302) && method === 'POST')) { next.method = 'GET'; next.body = undefined; }
     if (!sameHost(url, new URL(next.url))) {
       // Another host gets none of the first one's credentials; a certificate picked by hostname is looked up again.
@@ -287,4 +326,4 @@ function certificateLoader(read, ttlMs = 60000) {
   return load;
 }
 
-module.exports = { sendRequest, hostnameMatches, findClientCertificate, bypassProxy, sameHost, certificateLoader };
+module.exports = { scriptHostAllowed, isLinkLocalAddress, sendRequest, hostnameMatches, findClientCertificate, bypassProxy, sameHost, certificateLoader };

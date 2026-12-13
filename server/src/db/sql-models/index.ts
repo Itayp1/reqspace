@@ -348,6 +348,25 @@ export class SqlWorkspaceInviteLink extends Model {
   declare createdAt: Date;
 }
 
+/** A host the scripts of a workspace may call (spec: docs/plans/script-allowed-hosts-spec.md). */
+export class SqlWorkspaceScriptHost extends Model {
+  declare id: string;
+  declare workspaceId: string;
+  declare host: string;
+  declare addedBy: string | null;
+  declare source: string;
+  declare createdAt: Date;
+}
+
+/** The result of a move of a guest's browser data into an account (POST /workspaces/:id/import-local), by the client's migration id: a retry gets the first answer back. */
+export class SqlLocalImport extends Model {
+  declare id: string;
+  declare userId: string;
+  declare workspaceId: string;
+  declare result: string; // JSON
+  declare createdAt: Date;
+}
+
 /** One row per (workspace, user). Sole store of workspace membership; see db/workspaceMembersSync.ts. */
 export class SqlWorkspaceMember extends Model {
   declare workspaceId: string;
@@ -717,6 +736,13 @@ export function initSqlModels() {
   }, { sequelize: sq, tableName: 'fperrors', timestamps: true, createdAt: 'createdAt', updatedAt: false,
     indexes: [{ fields: ['createdAt'] }, { fields: ['fingerprint'] }] });
 
+  SqlLocalImport.init({
+    id: { type: DataTypes.STRING(36), primaryKey: true },
+    userId: { type: DataTypes.STRING(36), allowNull: false },
+    workspaceId: { type: DataTypes.STRING(36), allowNull: false },
+    result: { type: DataTypes.TEXT, allowNull: false },
+  }, { sequelize: sq, tableName: 'local_imports', timestamps: true, updatedAt: false });
+
   SqlWorkspaceInvite.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
     workspaceId: { type: DataTypes.STRING(36), allowNull: false },
@@ -738,6 +764,15 @@ export function initSqlModels() {
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
   }, { sequelize: sq, tableName: 'workspace_invite_links', timestamps: true, updatedAt: false,
     indexes: [{ fields: ['workspaceId'] }] });
+
+  SqlWorkspaceScriptHost.init({
+    id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },
+    workspaceId: { type: DataTypes.STRING(36), allowNull: false },
+    host: { type: DataTypes.STRING(255), allowNull: false },
+    addedBy: { type: DataTypes.STRING(36), allowNull: true },
+    source: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'manual' },
+  }, { sequelize: sq, tableName: 'workspace_script_hosts', timestamps: true, updatedAt: false,
+    indexes: [{ fields: ['workspaceId', 'host'], unique: true, name: 'workspace_script_hosts_ws_host' }] });
 
   SqlAccessToken.init({
     id: { type: DataTypes.STRING(36), primaryKey: true, defaultValue: () => uuidv4() },

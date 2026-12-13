@@ -32,6 +32,8 @@ export function isAuthPath(pathname: string): boolean {
  * does not reload them in a loop.
  */
 export function handleUnauthorizedSession(): void {
+  // A guest has no session to lose (a wrong password on the sign-in page also answers 401).
+  if (useAuthStore.getState().user?.isGuest) return;
   const loc = sessionLocation.get(); // keep `loc` whole: a detached `assign` throws "Illegal invocation"
   clearSessionFlag();
   try {

@@ -59,7 +59,10 @@ export const updateSettingsSchema = z.object({
   encodeUrl: z.boolean().optional(),
   timeout: z.number().int().min(0).max(3600000).optional(),
   proxyEnabled: z.boolean().optional(),
+  proxyMode: z.enum(['none', 'system', 'custom']).optional(),
   proxyUrl: z.string().max(2048).optional(),
+  proxyScope: z.enum(['all', 'domains']).optional(),
+  proxyDomains: z.string().max(2048).optional(),
   noProxy: z.string().max(2048).optional(),
   proxyAuthEnabled: z.boolean().optional(),
   proxyUsername: z.string().max(512).optional(),
@@ -68,6 +71,8 @@ export const updateSettingsSchema = z.object({
   sendCookies: z.boolean().optional(),
   // Validate responses of WSDL-linked requests after every send (a request can override it).
   validateResponses: z.boolean().optional(),
+  // Picking a text variable in a JSON body adds quotes around it (default on).
+  quoteTextVariables: z.boolean().optional(),
   // Most request tabs open at once; opening one more asks which to close (TABS-LIMIT).
   maxOpenTabs: z.number().int().min(5).max(50).optional(),
   shortcuts: z.record(z.string(), z.string().max(64)).optional(),

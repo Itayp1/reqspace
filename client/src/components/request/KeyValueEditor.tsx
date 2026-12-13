@@ -160,7 +160,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
                       />
                     )}
                   </div>
-                  <div className={`${cell} relative flex ${item.type === 'file' ? '@max-[480px]:col-span-2' : ''}`}>
+                  <div className={`${cell} relative flex min-w-0 ${item.type === 'file' ? '@max-[480px]:col-span-2' : ''}`}>
                     <input
                       type="text"
                       data-testid={`kv-key-${i}`}
@@ -170,7 +170,7 @@ export function KeyValueEditor({ items = [], onChange, allowFiles = false, body 
                       spellCheck={false}
                       value={item.key}
                       onChange={(e) => updateItem(i, 'key', e.target.value)}
-                      className={`${field} font-sans text-sm`}
+                      className={`${field} min-w-0 font-sans text-sm`}
                     />
                     {allowFiles && canEditFiles && (
                       <select

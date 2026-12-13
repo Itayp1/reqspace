@@ -75,16 +75,11 @@ export interface ActiveRequest {
   isDirty?: boolean;
   // Connection tabs only (WS / Socket.IO / SSE): settings that must survive a refresh.
   connection?: ConnectionSettings;
-  /** Per-request overrides of the global settings (P2.5); unset = use the global value. */
+  /** Per-request settings: WSDL link, response validation, path variables, connection. */
   settings?: RequestSettings;
 }
 
 export interface RequestSettings {
-  followRedirects?: boolean;
-  verifySsl?: boolean;
-  /** ms, 0 = no timeout */
-  timeout?: number;
-  encodeUrl?: boolean;
   /** Saved connection tab (WS / Socket.IO / SSE): reopening restores the connection editor. */
   connection?: ConnectionSettings;
   /** Link to the imported WSDL (api_schemas row) and the operation inside it; set by the WSDL import. */
@@ -143,6 +138,8 @@ export interface ResponseData {
   testResults?: Array<{ name: string; passed: boolean; error?: string }>;
   visualizerData?: { template: string; data?: any };
   fromHistory?: boolean;
+  /** The request left through the local proxy. */
+  viaProxy?: boolean;
   oversized?: OversizedResponse;
   /** A big body, kept as bytes for the download (`body` is then empty). */
   blob?: Blob;

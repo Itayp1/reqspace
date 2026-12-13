@@ -91,14 +91,10 @@ export interface RequestLike {
   connection?: Record<string, any> | null;
 }
 
-/** Per-request settings overrides (+ the connection settings of a connection tab), cleaned for the server. */
+/** Per-request settings (WSDL link, response validation, path variables) (+ the connection settings of a connection tab), cleaned for the server. */
 export function cleanSettings(req: RequestLike): Record<string, unknown> {
   const s = req.settings ?? {};
   const out: Record<string, unknown> = {};
-  if (typeof s.followRedirects === 'boolean') out.followRedirects = s.followRedirects;
-  if (typeof s.verifySsl === 'boolean') out.verifySsl = s.verifySsl;
-  if (typeof s.encodeUrl === 'boolean') out.encodeUrl = s.encodeUrl;
-  if (typeof s.timeout === 'number' && Number.isFinite(s.timeout) && s.timeout >= 0) out.timeout = Math.trunc(s.timeout);
   // Link to the imported WSDL; the Validate action reads it.
   if (s.schema && typeof s.schema.id === 'string' && typeof s.schema.operation === 'string') out.schema = { id: s.schema.id, operation: s.schema.operation };
   if (typeof s.validateResponse === 'boolean') out.validateResponse = s.validateResponse;

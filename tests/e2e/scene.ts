@@ -26,6 +26,8 @@ export async function scene(page: Page, request: Record<string, unknown> = {}, e
   const wsId = ws.id ?? ws._id;
   const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Col' } })).json();
   const colId = col.id ?? col._id;
+  // Script allowed hosts: scenes call mock.test and the app's own origin from scripts, so those are on the list.
+  for (const host of ['mock.test', new URL(page.url()).host]) await page.request.post(`/api/workspaces/${wsId}/script-hosts`, { data: { host, source: 'manual' } });
   const r = await page.request.post(`/api/collections/${colId}/requests`, { data: { name: 'Req', method: 'GET', url: 'https://mock.test/x', ...request } });
   expect(r.ok(), 'create request ' + (await r.text())).toBeTruthy();
   const reqId = (await r.json())._id;

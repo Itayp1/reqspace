@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import api from '../api/axios';
 import { useAuthStore } from '../store/authStore';
 import { OAUTH_LABELS, type OAuthProvider } from '../utils/oauth';
+import { markSignedIn } from '../utils/localMove';
 import { sessionCookieStored, SESSION_COOKIE_BLOCKED_MESSAGE } from '../utils/sessionCookie';
 
 export default function OAuthCallbackPage() {
@@ -44,6 +45,7 @@ export default function OAuthCallbackPage() {
           setError(SESSION_COOKIE_BLOCKED_MESSAGE);
           return;
         }
+        markSignedIn('signin');
         setUser(res.data.user);
         navigate('/');
         window.location.reload(); // To fetch workspaces (same as password login)

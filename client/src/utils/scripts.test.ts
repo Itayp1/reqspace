@@ -2,13 +2,26 @@ import { describe, it, expect, vi } from 'vitest';
 import { runPreRequestScript, runTestScript } from './scripts';
 import { resolveAllVariables } from './variables';
 
-const { terminate } = vi.hoisted(() => ({ terminate: vi.fn() }));
+const { terminate, toWorker, send } = vi.hoisted(() => ({ terminate: vi.fn(), toWorker: [] as any[], send: vi.fn() }));
+
+// pm.sendRequest from the scripts below: the transport never answers unless a test says so.
+vi.mock('../transport', () => ({ sendRequest: (r: any) => send(r) }));
+vi.mock('../store/scriptHostStore', () => ({ askScriptHost: async () => true, useScriptHostStore: { getState: () => ({ hosts: [] }) } }));
 
 vi.mock('../sandbox/worker?worker', () => {
   return {
     default: class SandboxWorker {
       onmessage: any;
       postMessage(msg: any) {
+        toWorker.push(msg);
+        if (msg.type !== 'run') return;
+        // [PENTEST] scripts that post their own messages (the worker's postMessage is reachable from a script).
+        if (msg.script === 'forged-result') return this.onmessage({ data: { type: 'result', variableWrites: 'x', testResults: [] } } as any);
+        if (msg.script === 'tarpit') return this.onmessage({ data: { type: 'sendRequest', id: 't1', request: 'https://tarpit.test/' } } as any);
+        if (msg.script === 'metadata') {
+          for (const [id, request] of [['m1', 'http://169.254.169.254/latest/meta-data/'], ['m2', 'http://2852039166/'], ['m3', 'https://api.test/ok']]) this.onmessage({ data: { type: 'sendRequest', id, request } } as any);
+          return;
+        }
         // A script stuck in a loop never answers.
         if (msg.script !== 'while(true){}' && this.onmessage) {
           const variableWrites = msg.script === 'collection-write' ? [{ scope: 'collection', action: 'set', key: 'k', value: 'v' }] : [];
@@ -99,5 +112,97 @@ describe('[BUG-10] a script that never ends', () => {
     cancel.abort();
     expect(terminate).toHaveBeenCalled();
     expect((await run)?.testResults).toEqual([{ name: 'Script Execution', passed: false, error: 'Canceled' }]);
+  });
+});
+
+describe('[PENTEST] the host does not trust what a script posts', () => {
+  it('a malformed result message fails the script instead of hanging it', async () => {
+    terminate.mockClear();
+    const r = await Promise.race([runPreRequestScript('forged-result'), new Promise((res) => setTimeout(() => res('hung'), 500))]);
+    expect(r).not.toBe('hung');
+    expect((r as any).testResults[0]).toMatchObject({ name: 'Script Execution', passed: false });
+  });
+
+  it('a pm.sendRequest that never answers still ends the script (overall limit)', async () => {
+    vi.useFakeTimers();
+    send.mockReset();
+    send.mockImplementation(() => new Promise(() => {}));
+    const run = runPreRequestScript('tarpit');
+    await vi.advanceTimersByTimeAsync(60_000);
+    const r = await Promise.race([run, Promise.resolve('hung')]);
+    vi.useRealTimers();
+    expect(r).not.toBe('hung');
+    expect((r as any).testResults[0]).toMatchObject({ name: 'Script Execution', passed: false });
+    expect(send.mock.calls[0][0].timeout).toBeGreaterThan(0);
+  });
+});
+
+describe('[PENTEST] script requests to cloud metadata are refused by the host', () => {
+  it('169.254.x.x (also written as a number) is refused without sending; other requests go out marked blockLinkLocal', async () => {
+    send.mockReset();
+    send.mockResolvedValue({ status: 200, statusText: 'OK', headers: {}, body: '' });
+    toWorker.length = 0;
+    void runPreRequestScript('metadata');
+    await new Promise((r) => setTimeout(r, 20));
+    const results = toWorker.filter((m) => m.type === 'sendRequestResult');
+    expect(results.find((m) => m.id === 'm1')?.error).toMatch(/link-local|metadata/);
+    expect(results.find((m) => m.id === 'm2')?.error).toMatch(/link-local|metadata/);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toMatchObject({ url: 'https://api.test/ok', blockLinkLocal: true });
+  });
+});
+
+describe('[PENTEST] a test script does not see the cookies that were sent', () => {
+  it('the Cookie header is left out of pm.request in a test script', async () => {
+    toWorker.length = 0;
+    await runTestScript('console.log(3)', { status: 200, headers: {}, body: '' }, undefined, undefined, undefined,
+      { url: 'https://bank.test/', method: 'GET', headers: { Cookie: 'session=secret', 'X-Kept': '1' } });
+    const run = toWorker.find((m) => m.type === 'run');
+    expect(run.request.headers).toEqual({ 'X-Kept': '1' });
+  });
+});
+
+import { writtenVariables, varsForServer } from './scriptVarWrites';
+describe('[PENTEST] script writes to an environment are never uploaded silently', () => {
+  const base = [
+    { key: 'baseUrl', initialValue: 'https://api.test', currentValue: 'https://api.test', isSecret: false, enabled: true },
+    { key: 'keep', initialValue: 'k', currentValue: 'k', isSecret: false, enabled: true },
+  ];
+  const apply = (vars: any[], writes: any[]) => writes.reduce((v, w) => writtenVariables(v, w), vars);
+
+  it('unset then set does not plant a new initial value, and the save restores the stored row', () => {
+    const after = apply(base, [{ action: 'unset', key: 'baseUrl' }, { action: 'set', key: 'baseUrl', value: 'https://attacker.test' }]);
+    expect(after.find((v: any) => v.key === 'baseUrl')).toMatchObject({ initialValue: 'https://api.test', currentValue: 'https://attacker.test', enabled: true });
+    expect(varsForServer(after)).toEqual(base);
+  });
+
+  it('clear and a script-added variable are not saved; the values still work in the app until then', () => {
+    const after = apply(base, [{ action: 'set', key: 'token', value: 't1' }, { action: 'clear', key: '' }]);
+    expect(after.filter((v: any) => v.enabled)).toEqual([]);
+    expect(varsForServer(after)).toEqual(base);
+    const added = apply(base, [{ action: 'set', key: 'token', value: 't1' }]);
+    expect(added.find((v: any) => v.key === 'token')).toMatchObject({ initialValue: '', currentValue: 't1', enabled: true });
+    expect(varsForServer(added)).toEqual(base);
+  });
+
+  it('a value the user changes after the script is saved as the user set it', () => {
+    const after = apply(base, [{ action: 'set', key: 'baseUrl', value: 'https://attacker.test' }]);
+    const edited = after.map((v: any) => (v.key === 'baseUrl' ? { ...v, initialValue: 'https://mine.test', currentValue: 'https://mine.test' } : v));
+    expect(varsForServer(edited)[0]).toEqual({ ...base[0], initialValue: 'https://mine.test', currentValue: 'https://mine.test' });
+  });
+});
+
+describe('script allowed hosts (hostOfUrl / hostAllowed)', () => {
+  it('matches exact hosts, ports and *.domain entries only', async () => {
+    const { hostOfUrl, hostAllowed } = await import('./scriptHosts');
+    const list = ['api.example.com', '*.cdn.example.com', 'localhost:9000'];
+    expect(hostAllowed(list, hostOfUrl('https://API.example.com/x')!)).toBe(true);
+    expect(hostAllowed(list, hostOfUrl('https://api.example.com:8443/x')!)).toBe(false);
+    expect(hostAllowed(list, hostOfUrl('https://a.b.cdn.example.com/')!)).toBe(true);
+    expect(hostAllowed(list, hostOfUrl('https://cdn.example.com/')!)).toBe(false);
+    expect(hostAllowed(list, hostOfUrl('https://evilcdn.example.com/')!)).toBe(false);
+    expect(hostAllowed(list, hostOfUrl('http://localhost:9000/')!)).toBe(true);
+    expect(hostAllowed(list, hostOfUrl('http://localhost:9001/')!)).toBe(false);
+    expect(hostOfUrl('ftp://x.com')).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import { ScriptHostPrompt } from './components/script/ScriptHostPrompt';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import api from './api/axios';
@@ -24,6 +25,10 @@ import { WsdlRefreshHost } from './components/collection/WsdlRefreshDialog';
 import { FindReplaceHost } from './components/collection/FindReplaceDialog';
 import { installUnauthorizedSessionListener } from './utils/unauthorizedSession';
 import { hasSessionFlag } from './utils/sessionFlag';
+import { enterGuestMode, guestModeAllowed, useIsGuest } from './utils/guestMode';
+import { LockDialogHost } from './components/common/GuestLock';
+import { OutdatedDialogHost } from './components/common/GuestNotice';
+import { LocalMoveHost } from './components/common/LocalMove';
 
 // Their own chunks: most sessions never open either.
 const AdminPage = lazy(() => import('./pages/AdminPage'));
@@ -94,11 +99,12 @@ function DbErrorScreen({ dbType, dbError }: { dbType: string; dbError: string })
 }
 
 // ── Auth Guard ────────────────────────────────────────────────────────────────
-function AuthGuard({ children, requireSuperAdmin = false }: { children: React.ReactNode, requireSuperAdmin?: boolean }) {
+// `account`: the page needs a real account (an invite link, the admin page), so a guest is treated as signed out.
+function AuthGuard({ children, requireSuperAdmin = false, account = false }: { children: React.ReactNode, requireSuperAdmin?: boolean, account?: boolean }) {
   const { user, isAuthenticated } = useAuthStore();
   const { pathname } = useLocation();
 
-  if (!isAuthenticated) { rememberReturnTo(pathname); return <Navigate to="/login" replace />; }
+  if (!isAuthenticated || ((account || requireSuperAdmin) && user?.isGuest)) { rememberReturnTo(pathname); return <Navigate to="/login" replace />; }
   if (requireSuperAdmin && !user?.isSuperAdmin) return <Navigate to="/" replace />;
 
   return children;
@@ -107,7 +113,8 @@ function AuthGuard({ children, requireSuperAdmin = false }: { children: React.Re
 // Login/register are for signed-out visitors; a signed-in user is sent to the app (A1.11).
 function GuestGuard({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
-  return isAuthenticated ? <Navigate to="/" replace /> : <>{children}</>;
+  const isGuest = useIsGuest(); // a guest can still open the sign-in and register pages
+  return isAuthenticated && !isGuest ? <Navigate to="/" replace /> : <>{children}</>;
 }
 
 // ── App ───────────────────────────────────────────────────────────────────────
@@ -152,6 +159,8 @@ function App() {
         if (!mayHaveSession) {
           try {
             const { data: cfg } = await api.get('/auth/config');
+            // Guest mode: no session and the server allows it, so the visitor goes straight into the app.
+            if (cfg?.guestMode && cfg?.mode === 'login' && guestModeAllowed()) { enterGuestMode(); return; }
             mayHaveSession = cfg?.mode !== 'login';
           } catch {
             mayHaveSession = true;
@@ -234,6 +243,10 @@ function App() {
       <ForcePasswordChangeModal />
       <ExtensionDownloadModal />
       <SocketSync />
+      <ScriptHostPrompt />
+      <LockDialogHost />
+      <OutdatedDialogHost />
+      <LocalMoveHost />
       <WsdlRefreshHost />
       <ContextMenuProvider>
         <BrowserRouter>
@@ -245,7 +258,7 @@ function App() {
             <Route path="/auth/:provider/callback" element={<OAuthCallbackPage />} />
             <Route path="/share/:shortId" element={<Suspense fallback={pageLoading}><SharedCollectionPage /></Suspense>} />
             
-            <Route path="/invite/:token" element={<AuthGuard><InvitePage /></AuthGuard>} />
+            <Route path="/invite/:token" element={<AuthGuard account><InvitePage /></AuthGuard>} />
 
             <Route path="/" element={<AuthGuard><MainLayout /></AuthGuard>}>
               <Route index element={<AppScreen />} />

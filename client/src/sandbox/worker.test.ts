@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect, beforeAll } from 'vitest';
 
 const posted: any[] = [];
@@ -87,7 +88,8 @@ describe('sandbox worker', () => {
   it('gives scripts no network access (fetch, XHR, WebSocket, importScripts) even through globalThis', async () => {
     const r = await run(`console.log(typeof fetch, typeof self.fetch, typeof globalThis.fetch, typeof XMLHttpRequest, typeof WebSocket, typeof importScripts);`);
     expect(r.type).toBe('result');
-    expect(r.consoleLines[0].args).toEqual(['undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined']);
+    // The bare fetch is the scripts' own (sent by the host, see [SCRIPT-NET]); the worker's is gone.
+    expect(r.consoleLines[0].args).toEqual(['function', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined']);
   });
 
   const SOAP = `<?xml version="1.0" encoding="UTF-8"?>
@@ -141,5 +143,131 @@ describe('sandbox worker', () => {
     // The environment's file row hides the Global text of the same name; a set makes it a text variable.
     expect(r.consoleLines.map((l: any) => l.args)).toEqual([[JSON.stringify(meta), '9', '<a>{{contract}}</a>1'], ['text now']]);
     expect(r.variableWrites).toEqual([{ scope: 'environment', action: 'set', key: 'contract', value: 'text now' }]);
+  });
+
+  describe('[EXPRESS-MW] use((req, res, next) => ...) middleware', () => {
+    // Async middleware posts its result later: wait for it.
+    const settle = async (script: string, extra: any = {}) => {
+      posted.length = 0;
+      await (globalThis as any).self.onmessage({ data: { type: 'run', script, variables: { environment: {}, globals: {}, local: {} }, ...extra } });
+      for (let i = 0; i < 100 && !posted.length; i++) await new Promise((r) => setTimeout(r, 20));
+      return posted[posted.length - 1];
+    };
+    const request = { url: 'https://api.test/users/7?page=2&tag=a&tag=b', method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Old': '1' }, body: '{"name":"Ann"}' };
+
+    it('pre-request: req.query, req.headers, req.body, req.path are readable, and changes reach the request', async () => {
+      const r = await settle(`
+        use((req, res, next) => {
+          console.log(req.method, req.path, req.hostname, JSON.stringify(req.query), req.get('Content-Type'), req.body.name);
+          req.query.page = '3'; delete req.query.tag; req.query.q = 'a b';
+          req.headers['x-new'] = 'yes'; delete req.headers['x-old'];
+          req.body.name = 'Bob';
+          res.locals.seen = true;
+          next();
+        });
+        use((req, res, next) => { console.log(res.locals.seen, req.query.page); req.method = 'put'; next(); });`, { request });
+      expect(r.type).toBe('result');
+      expect(r.consoleLines.map((l: any) => l.args.join(' '))).toEqual([
+        'POST /users/7 api.test {"page":"2","tag":["a","b"]} application/json Ann', 'true 3',
+      ]);
+      expect(r.requestMods).toEqual({ url: 'https://api.test/users/7?page=3&q=a%20b', method: 'PUT', headers: { 'Content-Type': 'application/json', 'x-new': 'yes' }, body: '{"name":"Bob"}' });
+    });
+
+    it('runs in registration order (collection, folder, request) and stops when next() is not called', async () => {
+      const r = await settle(`
+        use((req, res, next) => { console.log('collection'); next(); });
+        use((req, res, next) => { console.log('folder'); });
+        use((req, res, next) => { console.log('request'); next(); });`, { request });
+      expect(r.type).toBe('result');
+      expect(r.consoleLines.map((l: any) => l.args[0])).toEqual(['collection', 'folder']);
+    });
+
+    it('async middleware and next(err): waits for await, and an error fails the script', async () => {
+      const ok = await settle(`use(async (req, res, next) => { await new Promise((r) => setTimeout(r, 30)); req.headers['x-late'] = '1'; next(); });`, { request });
+      expect(ok.requestMods.headers['x-late']).toBe('1');
+      const bad = await settle(`use((req, res, next) => setTimeout(() => next(new Error('no token')), 10));`, { request });
+      expect(bad).toEqual({ type: 'error', error: 'no token' });
+    });
+
+    it('post-response: res.statusCode, res.get(), res.body and res.json() with pm.test', async () => {
+      const r = await settle(`
+        use((req, res, next) => {
+          pm.test('status', () => pm.expect(res.statusCode).to.equal(201));
+          pm.test('body', () => pm.expect(res.body.id).to.equal(9));
+          console.log(res.get('Content-Type'), res.json().id, req.query.page, res.statusMessage);
+          next();
+        });`, { request, response: { code: 201, status: 'Created', responseTime: 4, headers: { 'Content-Type': 'application/json' }, body: '{"id":9}' } });
+      expect(r.testResults).toEqual([{ name: 'status', passed: true }, { name: 'body', passed: true }]);
+      expect(r.consoleLines[0].args.join(' ')).toBe('application/json 9 2 Created');
+      expect(r.requestMods).toBeUndefined();
+    });
+  });
+
+  describe('[SCRIPT-NET] axios and fetch go through the host, never the worker network', () => {
+    // Answers every sendRequest the worker posts with `respond(request)`, until the result arrives.
+    const serve = async (script: string, respond: (req: any) => any, extra: any = {}) => {
+      posted.length = 0;
+      const sent: any[] = [];
+      await (globalThis as any).self.onmessage({ data: { type: 'run', script, variables: { environment: {}, globals: {}, local: {} }, ...extra } });
+      for (let i = 0; i < 200; i++) {
+        const last = posted[posted.length - 1];
+        if (last && (last.type === 'result' || last.type === 'error')) return { result: last, sent };
+        const pending = posted.filter((m) => m.type === 'sendRequest' && !m.answered);
+        for (const m of pending) {
+          m.answered = true;
+          sent.push(m.request);
+          await (globalThis as any).self.onmessage({ data: { type: 'sendRequestResult', id: m.id, response: respond(m.request) } });
+        }
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error('no result');
+    };
+    const ok = (body: any, status = 200) => ({ status, statusText: status === 200 ? 'OK' : 'Err', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+    it('axios.post in an async middleware sends through the host and its answer changes the request', async () => {
+      const { result, sent } = await serve(`
+        use(async (req, res, next) => {
+          const { data, status } = await axios.post('https://auth.test/token', { user: 'a' }, { params: { v: 1 }, headers: { 'X-K': 'k' } });
+          req.headers.authorization = 'Bearer ' + data.token;
+          console.log(status, require('axios') === axios);
+          next();
+        });`, () => ok({ token: 't1' }), { request: { url: 'https://api.test/x', method: 'GET', headers: {} } });
+      expect(sent[0]).toMatchObject({ url: 'https://auth.test/token?v=1', method: 'POST', body: '{"user":"a"}' });
+      expect(sent[0].header['X-K']).toBe('k');
+      expect(result.consoleLines[0].args).toEqual(['200', 'true']);
+      expect(result.requestMods.headers.authorization).toBe('Bearer t1');
+    });
+
+    it('a plain script with fetch(): pm.test after await is reported, and a 404 rejects axios', async () => {
+      const { result } = await serve(`
+        (async () => {
+          const r = await fetch('https://api.test/u', { method: 'PUT', headers: { 'X-F': '1' }, body: 'hi' });
+          const j = await r.json();
+          pm.test('fetch', () => { pm.expect(r.ok).to.equal(true); pm.expect(j.n).to.equal(2); pm.expect(r.headers.get('content-type')).to.equal('application/json'); });
+          try { await axios.get('https://api.test/missing'); } catch (e) { pm.test('axios 404', () => pm.expect(e.response.status).to.equal(404)); }
+        })();`, (req) => (req.url.endsWith('missing') ? ok({}, 404) : ok({ n: 2 })));
+      expect(result.testResults).toEqual([{ name: 'fetch', passed: true }, { name: 'axios 404', passed: true }]);
+    });
+
+    it('a script cannot pick the worker network (adapter fetch/xhr, a new instance) or send relative URLs', async () => {
+      const { result, sent } = await serve(`
+        (async () => {
+          const a = await axios.get('https://api.test/a', { adapter: 'fetch', withCredentials: true });
+          const b = await axios.create({ adapter: 'xhr' }).get('https://api.test/b');
+          const c = await axios({ url: 'https://api.test/c', adapter: 'fetch' });
+          console.log(a.status, b.status, c.status);
+          try { await fetch('/api/workspaces'); } catch (e) { console.log(e.message); }
+        })();`, () => ok({}));
+      expect(sent.map((s) => s.url)).toEqual(['https://api.test/a', 'https://api.test/b', 'https://api.test/c']);
+      expect(result.consoleLines.map((l: any) => l.args.join(' '))).toEqual(['200 200 200', 'Scripts can only send to an absolute http(s) URL: /api/workspaces']);
+    });
+  });
+
+  it('[PENTEST] console lines and test results are capped, so a flood cannot freeze the app', async () => {
+    const r = await run(`for (let i = 0; i < 5000; i++) { console.log('x' + i); pm.test('t' + i, () => {}); }`);
+    expect(r.type).toBe('result');
+    expect(r.consoleLines.length).toBe(1001);
+    expect(r.consoleLines[1000].args[0]).toMatch(/more console lines not shown/);
+    expect(r.testResults.length).toBe(1000);
   });
 });

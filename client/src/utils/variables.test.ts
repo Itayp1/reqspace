@@ -145,3 +145,20 @@ describe('variables', () => {
     expect(fileVariables().has('temp.invoice')).toBe(false);
   });
 });
+
+describe('{{variables}} without quotes in a JSON body', () => {
+  it('beautifies around them and keeps them as written; a quoted one stays a string', async () => {
+    const { beautifyJsonWithVariables, maskJsonVariables } = await import('./jsonComments');
+    expect(beautifyJsonWithVariables('{"Id":1,"Customer":{{phone}},"Name":"{{name}}" // note\n}')).toBe('{\n  "Id": 1,\n  "Customer": {{phone}},\n  "Name": "{{name}}"\n}');
+    expect(() => JSON.parse(maskJsonVariables('{"a": {{n}}, "b": "{{s}}"}'))).not.toThrow();
+    expect(() => beautifyJsonWithVariables('{"a": {{n}},}')).toThrow();
+  });
+});
+
+describe('which variable values get quotes in a JSON body', () => {
+  it('text does; numbers, true/false, null, objects and already-quoted values do not', async () => {
+    const { isTextValue } = await import('./monacoVariables');
+    expect(['abc', '', '05x', 'a b'].map(isTextValue)).toEqual([true, true, true, true]);
+    expect(['5', '10.5', 'true', 'false', 'null', '{"a":1}', '[1]', '"abc"'].map(isTextValue)).toEqual([false, false, false, false, false, false, false, false]);
+  });
+});

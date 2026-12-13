@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, Download, File as FileIcon, Globe, Info, Layers, MoreVertical, RefreshCw, Upload, X } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
@@ -96,20 +97,63 @@ async function download(ref: FileRef | Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** A small menu under its button: closes on a click outside or Escape. */
+/** A small menu under its button: closes on a click outside, Escape, or a scroll of the page around it. Drawn in a portal
+ *  with a fixed position, so a scrolling or clipped parent (the key/value table) cannot hide it. Arrow keys move between
+ *  its items; focus goes into it when it opens and back to its button when it closes. */
 function Popover({ testId, onClose, children, align = 'left' }: { testId: string; onClose: () => void; children: React.ReactNode; align?: 'left' | 'right' }) {
+  const anchor = useRef<HTMLSpanElement>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  const [pos, setPos] = useState<React.CSSProperties | null>(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      const b = anchor.current?.parentElement?.getBoundingClientRect();
+      if (!b) return;
+      const vw = window.innerWidth, vh = window.innerHeight, w = Math.min(320, vw * 0.85);
+      const x = (v: number) => Math.max(8, Math.min(v, vw - w - 8));
+      const up = vh - b.bottom < 300 && b.top > vh - b.bottom;
+      setPos({ position: 'fixed', ...(align === 'right' ? { right: x(vw - b.right) } : { left: x(b.left) }), ...(up ? { bottom: vh - b.top + 4 } : { top: b.bottom + 4 }) });
+    };
+    place();
+    const scroll = (e: Event) => { if (!ref.current?.contains(e.target as Node)) close.current(); };
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', scroll, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', scroll, true); };
+  }, [align]);
   useEffect(() => {
-    const down = (e: MouseEvent) => { if (!ref.current?.parentElement?.contains(e.target as Node)) onClose(); };
+    const opener = document.activeElement as HTMLElement | null;
+    return () => { if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body || ref.current?.contains(document.activeElement))) opener.focus({ preventScroll: true }); };
+  }, []);
+  // Focus the first item once the menu is placed: until then it is visibility:hidden and cannot take focus.
+  const placed = pos !== null;
+  useEffect(() => { if (placed) ref.current?.querySelector<HTMLElement>('[role=menuitem]:not(:disabled)')?.focus({ preventScroll: true }); }, [placed]);
+  useEffect(() => {
+    const down = (e: MouseEvent) => { const t = e.target as Node; if (!anchor.current?.parentElement?.contains(t) && !ref.current?.contains(t)) onClose(); };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
     document.addEventListener('mousedown', down);
     document.addEventListener('keydown', key, true);
     return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key, true); };
   }, [onClose]);
+  const arrows = (e: React.KeyboardEvent) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const list = [...(ref.current?.querySelectorAll<HTMLElement>('[role=menuitem]:not(:disabled)') ?? [])];
+    if (!list.length) return;
+    e.preventDefault();
+    const at = list.indexOf(document.activeElement as HTMLElement);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
+    list[next].focus();
+  };
   return (
-    <div ref={ref} role="menu" data-testid={testId} className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} top-full z-30 mt-1 w-80 max-w-[85vw] max-h-72 overflow-y-auto rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm text-text`}>
-      {children}
-    </div>
+    <>
+      <span ref={anchor} hidden />
+      {createPortal(
+        <div ref={ref} role="menu" data-testid={testId} onKeyDown={arrows} style={pos ?? { position: 'fixed', visibility: 'hidden' }} className="z-[300] w-80 max-w-[85vw] max-h-72 overflow-y-auto rounded border border-border bg-surface-raised shadow-(--shadow-raised) py-1 text-sm text-text">
+          {children}
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
 const menuItem = 'w-full flex items-center gap-2 text-left px-3 py-1.5 pointer-coarse:min-h-11 hover:bg-hover disabled:opacity-50 disabled:hover:bg-transparent';
@@ -146,7 +190,7 @@ function ChooseMenu({ full, head, onComputer, onVar, onOtherEnv, onClose, align 
           <b className="text-text">No file variables yet</b>
           <span>A file variable keeps a file once, so every request can use it by name.</span>
           <span>To add one, choose From computer… above, then "Save as variable". Or add it in Globals.</span>
-          <button type="button" data-testid="choose-open-globals" className="mt-1 inline-flex items-center gap-1.5 h-7 px-2 rounded border border-border bg-surface text-text hover:bg-hover pointer-coarse:min-h-11" onClick={run(openGlobalsToAdd)}><Globe size={14} aria-hidden="true" /> Open Globals</button>
+          <button type="button" role="menuitem" data-testid="choose-open-globals" className="mt-1 inline-flex items-center gap-1.5 h-7 px-2 rounded border border-border bg-surface text-text hover:bg-hover pointer-coarse:min-h-11" onClick={run(openGlobalsToAdd)}><Globe size={14} aria-hidden="true" /> Open Globals</button>
         </div>
       )}
       {others.length > 0 && <div data-testid="choose-more-envs" className={menuNote}>{`More in environments: ${others.map((e) => e.name).join(', ')}. Choose an environment at the top to use them.`}</div>}

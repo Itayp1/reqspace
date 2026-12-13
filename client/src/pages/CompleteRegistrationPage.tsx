@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import api from '../api/axios';
 import { apiErrorMessage } from '../utils/apiError';
 import { useAuthStore } from '../store/authStore';
+import { markSignedIn } from '../utils/localMove';
 
 // The page the sign-up email links to: the address is already proven, so only a name and a password are asked.
 export default function CompleteRegistrationPage() {
@@ -40,6 +41,7 @@ export default function CompleteRegistrationPage() {
     setSubmitting(true);
     try {
       const res = await api.post('/auth/register/complete', { token, name, password });
+      markSignedIn('signup');
       setUser(res.data.user);
       navigate(takeReturnTo());
       window.location.reload();

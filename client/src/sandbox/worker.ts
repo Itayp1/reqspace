@@ -1,3 +1,5 @@
+// Must stay the first import: it takes the network away before any library (axios) captures fetch at load.
+import './lockdown';
 import { assert, expect } from 'chai';
 import _ from 'lodash';
 import { v4 as uuidv4 } from 'uuid';
@@ -5,21 +7,14 @@ import CryptoJS from 'crypto-js';
 import Ajv from 'ajv';
 import * as uuidLib from 'uuid';
 import { buildRequest, buildResponse, requestMods } from './pmApi';
+import { expressRequest, expressResponse } from './expressApi';
+import { netApi } from './netApi';
 import { expandVariables, SCOPE_ORDER } from '../utils/dynamicVars';
 import { xml2Json, xpath } from '../utils/xml';
 
-// Untrusted scripts (imported collections) run here, same-origin with the app: take away every way to reach the
-// network, on the global and on its prototypes, so a script cannot call /api with the user's cookie or exfiltrate data.
-// Requests go through pm.sendRequest, which the host performs.
-for (let o: any = self; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
-  for (const k of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts', 'indexedDB', 'caches', 'BroadcastChannel', 'Worker', 'SharedWorker']) {
-    if (Object.prototype.hasOwnProperty.call(o, k)) {
-      try { Object.defineProperty(o, k, { value: undefined, writable: false, configurable: false }); } catch { /* non-configurable: nothing more to do */ }
-    }
-  }
-}
-
 const MAX_LOG_LEN = 10000;
+const MAX_CONSOLE_LINES = 1000;
+const MAX_TESTS = 1000;
 
 // Console arguments are turned into strings inside the worker: Symbols,
 // functions and DOM-like objects can't be structured-cloned by postMessage,
@@ -59,6 +54,14 @@ const requireModule = (name: string) => {
 };
 
 const callbacks = new Map<string, (err: any, res: any) => void>();
+
+// axios and fetch for scripts: the same host request as pm.sendRequest, as a promise of the transport response.
+const net = netApi((request) => new Promise((resolve, reject) => {
+  const id = uuidv4();
+  callbacks.set(id, (err, res) => (err ? reject(new Error(String(err))) : resolve(res)));
+  postMessage({ type: 'sendRequest', id, request });
+}));
+MODULES.axios = net.axios;
 
 self.onmessage = async (e) => {
   const data = e.data;
@@ -142,14 +145,21 @@ self.onmessage = async (e) => {
     const pmRequest = request ? buildRequest(request) : undefined;
     const pmResponse = response ? buildResponse(response, pmRequest) : undefined;
 
+    // A flood of console lines or tests would freeze the app's Console: keep the first ones, count the rest.
+    let droppedLines = 0;
+    const logLine = (level: string, args: any[]) => {
+      if (consoleLines.length < MAX_CONSOLE_LINES) consoleLines.push({ level, args: args.map(safeString) });
+      else droppedLines++;
+    };
+
     let testIndex = 0;
     const test: any = (name: string, fn: () => void) => {
       testIndex++;
       try {
         fn();
-        testResults.push({ name, passed: true });
+        if (testResults.length < MAX_TESTS) testResults.push({ name, passed: true });
       } catch (err: any) {
-        testResults.push({ name, passed: false, error: err.message });
+        if (testResults.length < MAX_TESTS) testResults.push({ name, passed: false, error: err.message });
       }
       return pm;
     };
@@ -180,8 +190,31 @@ self.onmessage = async (e) => {
       }
     };
 
+    // Express-style middleware: use((req, res, next) => ...). Collection, folder and request scripts are joined
+    // in that order, so their middleware runs in that order; each runs only when the one before calls next().
+    const middlewares: Array<(req: any, res: any, next: (err?: any) => void) => any> = [];
+    const use = (fn: any) => {
+      if (typeof fn !== 'function') throw new TypeError('use() needs a function (req, res, next) => { ... }');
+      middlewares.push(fn);
+    };
+
+    // The script's timers, so a middleware that calls next() from a setTimeout is waited for.
+    const timers = new Set<any>();
+    const scriptSetTimeout = (fn: any, ms?: number, ...args: any[]) => {
+      const id = setTimeout(() => { timers.delete(id); if (typeof fn === 'function') fn(...args); }, ms);
+      timers.add(id);
+      return id;
+    };
+    const scriptClearTimeout = (id: any) => { timers.delete(id); clearTimeout(id); };
+
     const sandboxScope = {
       pm,
+      use,
+      setTimeout: scriptSetTimeout,
+      clearTimeout: scriptClearTimeout,
+      app: { use },
+      axios: net.axios,
+      fetch: net.fetch,
       reqSpace: {
         setNextRequest: (requestNameOrId: string | null) => {
           variableWrites.push({ scope: 'reqSpace', action: 'setNextRequest', key: 'nextRequest', value: requestNameOrId });
@@ -201,9 +234,9 @@ self.onmessage = async (e) => {
       console: {
         // 'log' (not 'info') — these levels are fed straight into
         // ConsoleLogEntry.type, whose union is request | log | error | warn.
-        log: (...args: any[]) => consoleLines.push({ level: 'log', args: args.map(safeString) }),
-        warn: (...args: any[]) => consoleLines.push({ level: 'warn', args: args.map(safeString) }),
-        error: (...args: any[]) => consoleLines.push({ level: 'error', args: args.map(safeString) }),
+        log: (...args: any[]) => logLine('log', args),
+        warn: (...args: any[]) => logLine('warn', args),
+        error: (...args: any[]) => logLine('error', args),
       },
       require: requireModule,
       // Postman's xml2Json, and XPath 1.0 over the same XML (namespaces: see utils/xml.ts).
@@ -223,26 +256,62 @@ self.onmessage = async (e) => {
         }
       `);
 
-      // Run the code
-      // Note: pm.sendRequest callbacks will run asynchronously.
-      // We send the 'result' message immediately, but the host must keep the worker alive
-      // if it expects callbacks. Wait, the spec says "Worker->host: {type:'result', variableWrites, testResults, consoleLines, visualizer?}"
       fn(...values);
-      
-      // Wait for any pending sendRequest callbacks to finish before returning result?
-      // No, we can't synchronously block. If they use async, the run might complete before callbacks.
-      // But typically postman scripts are synchronous. pm.sendRequest uses callbacks.
-      // Actually, if we post 'result' immediately, we might miss variableWrites from inside callbacks.
-      // Let's wrap it in a small wait if callbacks exist, or just post 'result' and let the host handle async writes?
-      // "The host validates scope and key before applying variableWrites; the worker never touches a store."
-      
+
+      // The middleware chain (when the script registered any).
+      let chainDone = middlewares.length === 0;
+      let chainError: any;
+      let current = { returned: true, nextCalled: true };
+      const express = middlewares.length ? expressRequest(pmRequest || buildRequest({ url: '', method: 'GET', headers: {} })) : undefined;
+      if (express) {
+        const locals: Record<string, any> = {};
+        const res = pmResponse ? expressResponse(pmResponse, locals) : { locals };
+        const fail = (err: any) => { if (!chainDone) { chainError = err ?? new Error('Middleware failed'); chainDone = true; } };
+        const step = (i: number) => {
+          if (chainDone) return;
+          if (i >= middlewares.length) { chainDone = true; return; }
+          const me = { returned: false, nextCalled: false };
+          current = me;
+          const next = (err?: any) => {
+            if (me.nextCalled) return;
+            me.nextCalled = true;
+            if (err && err !== 'route') fail(err); else step(i + 1);
+          };
+          try {
+            const out = middlewares[i](express.req, res, next);
+            if (out && typeof out.then === 'function') out.then(() => { me.returned = true; }, (err: any) => { me.returned = true; fail(err); });
+            else me.returned = true;
+          } catch (err) {
+            me.returned = true;
+            fail(err);
+          }
+        };
+        step(0);
+      }
+
+      // pm.sendRequest callbacks and async middleware finish later: post the result once nothing is pending.
+      // A middleware that returns without calling next() ends the chain (the rest is skipped).
       const checkDone = () => {
-        if (callbacks.size === 0) {
+        const chainSettled = chainDone || (current.returned && !current.nextCalled && timers.size === 0);
+        if (callbacks.size === 0 && chainSettled) {
+          if (chainError) {
+            postMessage({ type: 'error', error: chainError?.message ?? String(chainError) });
+            return;
+          }
+          try {
+            if (express && pmRequest && !response) express.apply();
+          } catch (err: any) {
+            postMessage({ type: 'error', error: err.message });
+            return;
+          }
+          if (droppedLines) consoleLines.push({ level: 'warn', args: [`${droppedLines} more console lines not shown (limit ${MAX_CONSOLE_LINES})`] });
           postMessage({ type: 'result', variableWrites, testResults, consoleLines, visualizer, requestMods: pmRequest && !response ? requestMods(pmRequest) : undefined });
         } else {
           setTimeout(checkDone, 50);
         }
       };
+      // axios starts its request a few promise ticks after the call: let them run before the first check.
+      await new Promise((r) => setTimeout(r, 0));
       checkDone();
 
     } catch (err: any) {

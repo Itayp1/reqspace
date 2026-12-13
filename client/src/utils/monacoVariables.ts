@@ -1,7 +1,14 @@
-import { listVariableNames, fileVariables } from './variables';
+import { listVariableNames, fileVariables, variableLookup } from './variables';
+import { useSettingsStore } from '../store/settingsStore';
 import { base64Size, sizeLabel } from './saveVariable';
+import { maskJsonVariables, stripJsonComments, unquotedVariables } from './jsonComments';
 
 const registered = new Set<string>();
+
+/** A value that is plain text: not a number, true/false, null, an object, a list, or a string that already has its quotes. */
+export function isTextValue(value: string): boolean {
+  try { JSON.parse(value.trim()); return false; } catch { return true; }
+}
 const LANGS = ['json', 'plaintext', 'text', 'html', 'xml', 'javascript', 'graphql'];
 
 /**
@@ -23,9 +30,19 @@ export function setupVariableCompletion(editor: any, monaco: any) {
         const closed = after.startsWith('}}') ? 2 : 0;
         const range = { startLineNumber: pos.lineNumber, endLineNumber: pos.lineNumber, startColumn: pos.column - m[1].length, endColumn: pos.column + closed };
         const { env, dynamic } = listVariableNames();
-        const item = (name: string, detail: string) => ({
-          label: name, kind: monaco.languages.CompletionItemKind.Variable, detail, insertText: `${name}}}`, filterText: name, range,
-        });
+        // In JSON, a variable whose value is text goes in with quotes, unless it is already between quotes (a setting, on by default).
+        const line = model.getLineContent(pos.lineNumber);
+        const quoted = line[pos.column - m[1].length - 4] === '"' || line[pos.column - 1 + closed] === '"';
+        const lookup = model.getLanguageId() === 'json' && !quoted && useSettingsStore.getState().settings.quoteTextVariables !== false ? variableLookup() : null;
+        const whole = { ...range, startColumn: range.startColumn - 2 };
+        // Environment and global variables first, then temporary files, then the dynamic ones ($guid...).
+        let order = 0;
+        const item = (name: string, detail: string) => {
+          const sortText = String(order++).padStart(5, '0');
+          const value = lookup?.(name);
+          if (value !== undefined && isTextValue(value)) return { label: name, kind: monaco.languages.CompletionItemKind.Variable, detail, insertText: `"{{${name}}}"`, filterText: `{{${name}`, range: whole, sortText };
+          return { label: name, kind: monaco.languages.CompletionItemKind.Variable, detail, insertText: `${name}}}`, filterText: name, range, sortText };
+        };
         // A file variable says what it gives in a text body; the temporary files of the window are offered too.
         const files = fileVariables();
         const fileDetail = (n: string) => { const f = files.get(n)!; return `${sizeLabel(f.size)} · ${f.mode === 'asis' ? 'as is' : `${sizeLabel(base64Size(f.size))} as base64`} · ${f.temp ? 'Temporary · this window' : 'File'}`; };
@@ -34,6 +51,22 @@ export function setupVariableCompletion(editor: any, monaco: any) {
       },
     });
   }
+  // A {{variable}} written without quotes (a number, true/false) is valid once sent: JSON errors on it are not shown.
+  const markers = monaco.editor.onDidChangeMarkers((uris: any[]) => {
+    const m = editor.getModel();
+    if (!m || m.getLanguageId() !== 'json' || !uris.some((u) => u.toString() === m.uri.toString())) return;
+    const text = m.getValue();
+    const vars = unquotedVariables(text);
+    const all = monaco.editor.getModelMarkers({ owner: 'json', resource: m.uri });
+    if (!vars.length || !all.length) return;
+    let keep: any[] = [];
+    try { JSON.parse(stripJsonComments(maskJsonVariables(text))); } catch {
+      keep = all.filter((k: any) => { const o = m.getOffsetAt({ lineNumber: k.startLineNumber, column: k.startColumn }); return !vars.some(([s, e]) => o >= s && o <= e); });
+    }
+    // Not inside the event: Monaco's marker emitter drops an event fired while it delivers one, so the squiggles would stay.
+    if (keep.length !== all.length) queueMicrotask(() => { if (!m.isDisposed()) monaco.editor.setModelMarkers(m, 'json', keep); });
+  });
+  editor.onDidDispose(() => markers.dispose());
   editor.addAction({
     id: 'reqspace.addEnv',
     label: 'Insert variable…',

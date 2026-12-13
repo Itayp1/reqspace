@@ -21,7 +21,7 @@ const ENV_FILE = 'reqspace.env';
 interface Created { name: string; token: string; baseUrl?: string }
 const NEVER_WARNING = 'A token that never expires works until you revoke it or change your password. Prefer a short expiry.';
 
-function saveFile(data: Blob, filename: string) {
+export function saveFile(data: Blob, filename: string) {
   const url = URL.createObjectURL(data);
   const a = document.createElement('a');
   a.href = url;
@@ -151,7 +151,7 @@ export function AccessTokensTab({ onReveal }: { onReveal: (shown: boolean) => vo
             <button type="button" data-testid="token-copy-btn" onClick={copy} aria-label="Copy token" className="p-2 border border-border rounded hover:bg-hover"><Copy size={16} aria-hidden="true" /></button>
           </div>
           <p className="text-xs text-text-muted">
-            Or download it as <code dir="ltr">{ENV_FILE}</code> and save it in the same folder as the skill (<code dir="ltr">reqspace/</code>); the skill reads <code dir="ltr">.env</code> or <code dir="ltr">{ENV_FILE}</code> there.
+            Or download it as <code dir="ltr">{ENV_FILE}</code> and move it into the skill's <code dir="ltr">reqspace</code> folder, next to <code dir="ltr">SKILL.md</code>.
             Keep it out of version control. If it is lost, regenerate the token.
           </p>
           <div className="flex justify-between gap-2">

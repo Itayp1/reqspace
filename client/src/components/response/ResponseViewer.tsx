@@ -475,6 +475,11 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
               From history
             </span>
           )}
+          {activeResponse?.viaProxy && (
+            <span data-testid="response-via-proxy" title="This request was sent through the proxy" className="px-1.5 py-0.5 rounded bg-surface border border-border text-2xs text-text-muted">
+              Proxy
+            </span>
+          )}
           {!networkError && <span data-testid="response-meta" className="text-text-muted tabular-nums">
             {sample ? '—' : <>{responseTime}&nbsp;ms</>} · {oversized && !oversized.sizeKnown ? `over ${formatSize(MAX_RESPONSE_BYTES)}` : formatSize(size || 0)}
           </span>}
@@ -869,8 +874,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                   <div id="root"></div>
                   <script>
                     try {
-                      var templateStr = ${JSON.stringify(activeResponse.visualizerData.template)};
-                      var data = ${JSON.stringify(activeResponse.visualizerData.data || {})};
+                      var templateStr = ${JSON.stringify(activeResponse.visualizerData.template).replace(/</g, '\\u003c')};
+                      var data = ${JSON.stringify(activeResponse.visualizerData.data || {}).replace(/</g, '\\u003c')};
                       var template = Handlebars.compile(templateStr);
                       document.getElementById('root').innerHTML = template(data);
                     } catch (e) {

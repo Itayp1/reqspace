@@ -4,6 +4,7 @@ import { useCookieStore } from '../../store/cookieStore';
 import { bodyWithoutFiles } from '../../utils/historySnapshot';
 import React, { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
+import { useScriptHostStore } from '../../store/scriptHostStore';
 import { useEscape } from '../../hooks/useEscape';
 import { X, Play, CheckCircle, XCircle, Loader2 } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
@@ -136,6 +137,12 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     ], keys, variableLookup(collectionId));
     if (found.length) setMissing(found); else startRun();
   };
+
+  // A run never stops to ask about a script host: a host that is not on the list is blocked (spec: script-allowed-hosts).
+  useEffect(() => {
+    useScriptHostStore.setState({ prompts: !isRunning });
+    return () => useScriptHostStore.setState({ prompts: true });
+  }, [isRunning]);
 
   const startRun = async () => {
     const runList = runnable;

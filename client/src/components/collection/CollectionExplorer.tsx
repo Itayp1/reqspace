@@ -12,6 +12,8 @@ import type { CollectionSort } from '../../store/settingsStore';
 import { useToastStore } from '../../store/toastStore';
 import { InlineNameInput } from '../common/InlineNameInput';
 import { ConfirmModal } from '../common/ConfirmModal';
+import { unlessGuest, lockIcon } from '../common/GuestLock';
+import { useIsGuest, isGuestUser } from '../../utils/guestMode';
 import { MoveRequestModal } from '../request/MoveRequestModal';
 import { CollectionRunnerModal } from './CollectionRunnerModal';
 import { GroupEditModal } from './GroupEditModal';
@@ -56,7 +58,7 @@ interface MoveConfig {
 
 // ג”€ג”€ Action Menu ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
 
-type MenuOpt = { label: string; onClick: () => void; danger?: boolean; separator?: boolean };
+type MenuOpt = { label: string; onClick: () => void; danger?: boolean; separator?: boolean; icon?: React.ReactNode };
 
 export const ActionMenu = ({
   options: optionsProp,
@@ -145,7 +147,7 @@ export const ActionMenu = ({
                 setIsOpen(false);
               }}
             >
-              {opt.label}
+              {opt.label}{opt.icon}
             </button>
             </Fragment>
           ))}
@@ -367,14 +369,14 @@ const RequestNodeImpl = ({
   };
   const menuOptions = () => forRole(canEdit, [
     // Favorites are personal (per user, per workspace), so viewers have it too.
-    { label: isFavorite ? 'Remove from favorites' : 'Add to favorites', onClick: () => toggleFavorite('request', activeWsId, request._id) },
+    { label: isFavorite ? 'Remove from favorites' : 'Add to favorites', onClick: () => toggleFavoriteWithToast('request', activeWsId, request._id, request.name, isFavorite) },
     { label: 'Rename', separator: true, onClick: () => setIsRenaming(true) },
     { label: 'Duplicate', onClick: () => onDuplicate(request._id) },
     { label: 'Move to…', onClick: () => onMove(request._id, request.name) },
-    { label: 'Copy to workspace', onClick: () => {
+    { label: 'Copy to workspace', icon: isGuestUser() ? lockIcon : undefined, onClick: unlessGuest('copyws', () => {
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'request', id: request._id, name: request.name } });
       window.dispatchEvent(event);
-    }},
+    })},
     ...((request as any).settings?.schema ? [
       { label: 'Validate against WSDL', testId: 'context-menu-validate', separator: true, onClick: () => { void validateFromTree(); } },
       ...(gone ? [] : [{ label: 'Show a sample response', testId: 'context-menu-sample-response', onClick: () => { void sampleFromTree(); } }]),
@@ -439,7 +441,7 @@ const RequestNodeImpl = ({
           <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" /><span className="truncate">Not in WSDL</span>
         </span>
       )}
-      {!isRenaming && isFavorite && <FavoriteMark name={request.name} />}
+      {!isRenaming && isFavorite && <FavoriteMark name={request.name} onRemove={() => toggleFavorite('request', activeWsId, request._id)} />}
       {!isRenaming && (
         <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0 self-center">
           <ActionMenu options={menuOptions} />
@@ -451,11 +453,20 @@ const RequestNodeImpl = ({
 };
 
 /** The filled star on a favorite tree row: always shown, also on touch. */
-const FavoriteMark = ({ name }: { name: string }) => (
-  <span data-testid={`favorite-mark-${name}`} title="Favorite" className="self-center shrink-0 inline-flex mx-1 text-warning">
-    <Star size={12} className="fill-current" role="img" aria-label="Favorite" />
-  </span>
+const FavoriteMark = ({ name, onRemove }: { name: string; onRemove: () => void }) => (
+  <button type="button" data-testid={`favorite-mark-${name}`} title="Remove from favorites" aria-label={`Remove ${name} from favorites`}
+    onClick={(e) => { e.stopPropagation(); onRemove(); useToastStore.getState().addToast('info', `${name} was removed from favorites.`, { label: 'Undo', run: onRemove }); }}
+    className="self-center shrink-0 inline-flex items-center justify-center mx-1 p-0.5 pointer-coarse:min-w-11 pointer-coarse:min-h-11 rounded text-warning hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary">
+    <Star size={12} className="fill-current" aria-hidden="true" />
+  </button>
 );
+
+/** Starring from a menu: say where the favorite went. */
+const toggleFavoriteWithToast = (kind: 'request' | 'collection', wsId: string | null | undefined, id: string, name: string, wasFavorite: boolean) => {
+  toggleFavorite(kind, wsId, id);
+  if (wasFavorite) return;
+  useToastStore.getState().addToast('info', `${name} is a favorite. ${kind === 'collection' ? 'Favorite collections stay at the top of Collections.' : 'Find it under Favorite requests at the top of Collections.'}`);
+};
 
 // The tree can hold thousands of rows. The callback props are re-created on every
 // parent render but only close over ids/setters, so re-render a row only when its
@@ -617,7 +628,7 @@ const FolderNodeImpl = ({
                 aria-label={`Add request to ${folder.name}`}
                 title="Add request"
                 onClick={(e) => { e.stopPropagation(); setIsOpen(true); setCreating('request'); }}
-                className="w-0 p-0 overflow-hidden group-hover:w-auto group-hover:p-1 focus-visible:w-auto focus-visible:p-1 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary pointer-coarse:hidden text-text-muted hover:text-text"
+                className="p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary pointer-coarse:hidden text-text-muted hover:text-text"
               >
                 <Plus size={13} aria-hidden="true" />
               </button>
@@ -708,6 +719,7 @@ const CollectionNodeImpl = ({
   const { isFork, forkSyncError } = collection;
   const { showContextMenu } = useContextMenu();
   const { activeWorkspace } = useAuthStore();
+  const isGuest = useIsGuest();
   const canEdit = useCanEdit();
   const visibleIds = useContext(FilterContext);
   // Subscribe to this collection's own children only, so a change elsewhere in the tree does not re-render
@@ -727,6 +739,13 @@ const CollectionNodeImpl = ({
     window.addEventListener('create-request-in-collection', h);
     return () => window.removeEventListener('create-request-in-collection', h);
   }, [collection._id, isOpen, onToggle]);
+
+  // The "Rename it" action of the "My requests" toast opens this collection's inline rename.
+  useEffect(() => {
+    const h = (e: Event) => { if ((e as CustomEvent).detail?.id === collection._id) setIsRenaming(true); };
+    window.addEventListener('rename-collection', h);
+    return () => window.removeEventListener('rename-collection', h);
+  }, [collection._id]);
 
   const shown = <T extends { _id: string }>(items: T[]) => (visibleIds ? items.filter(i => visibleIds.has(i._id)) : items);
   const childFolders = shown(Array.isArray(foldersOfCollection) ? foldersOfCollection as Folder[] : []);
@@ -799,7 +818,7 @@ const CollectionNodeImpl = ({
       { label: 'Refresh WSDL…', testId: 'context-menu-refresh-wsdl', onClick: () => useWsdlRefresh.getState().open(collection._id) },
     ] : []),
     { label: 'Rename', onClick: () => setIsRenaming(true), separator: true },
-    { label: isFavorite ? 'Remove from favorites' : 'Add to favorites', onClick: () => toggleFavorite('collection', activeWorkspace?._id, collection._id) },
+    { label: isFavorite ? 'Remove from favorites' : 'Add to favorites', onClick: () => toggleFavoriteWithToast('collection', activeWorkspace?._id, collection._id, collection.name, isFavorite) },
     { label: 'Edit settings', onClick: () => {
       const event = new CustomEvent('edit-group', { detail: { type: 'collection', id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
@@ -810,32 +829,32 @@ const CollectionNodeImpl = ({
     // enforces "shared → the fork owner's own personal workspace" (see
     // routes/forks.ts), so offering it from inside the personal workspace
     // itself would just be a menu item that always errors.
-    ...(!activeWorkspace?.isPersonal ? [{ label: 'Fork (Auto-sync)', onClick: () => {
+    ...(!activeWorkspace?.isPersonal || isGuest ? [{ label: 'Fork (Auto-sync)', testId: 'cm-fork', icon: isGuest ? lockIcon : undefined, onClick: unlessGuest('fork', () => {
       // The smart fork (auto-syncing copy — see ForkModal) vs. the plain
       // one-off duplicate above: this was previously only wired up as an
       // event listener with nothing anywhere dispatching it, making the
       // feature unreachable from the UI.
       const event = new CustomEvent('fork-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
-    }}] : []),
+    })}] : []),
     // Stops auto-sync for good: the fork keeps everything and becomes a regular collection.
     ...(isFork ? [{ label: 'Detach from source', onClick: () => setAskDetach(true) }] : []),
     { label: 'Run collection', separator: true, onClick: () => {
       const event = new CustomEvent('run-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
-    { label: 'Share…', onClick: () => {
+    { label: 'Share…', testId: 'cm-share', icon: isGuest ? lockIcon : undefined, onClick: unlessGuest('share', () => {
       const event = new CustomEvent('share-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
-    }},
+    })},
     { label: 'View Documentation', onClick: () => {
       const event = new CustomEvent('view-documentation', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
     }},
-    { label: 'Copy to workspace', separator: true, onClick: () => {
+    { label: 'Copy to workspace', testId: 'cm-copy-ws', icon: isGuest ? lockIcon : undefined, separator: true, onClick: unlessGuest('copyws', () => {
       const event = new CustomEvent('copy-to-workspace', { detail: { type: 'collection', id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
-    }},
+    })},
     { label: 'Export', onClick: () => {
       const event = new CustomEvent('export-collection', { detail: { id: collection._id, name: collection.name } });
       window.dispatchEvent(event);
@@ -892,7 +911,7 @@ const CollectionNodeImpl = ({
             />
           </span>
         )}
-        {!isRenaming && isFavorite && <FavoriteMark name={collection.name} />}
+        {!isRenaming && isFavorite && <FavoriteMark name={collection.name} onRemove={() => toggleFavorite('collection', activeWorkspace?._id, collection._id)} />}
         {!isRenaming && (
           <div className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 flex items-center shrink-0">
             {canEdit && (
@@ -914,7 +933,7 @@ const CollectionNodeImpl = ({
                 aria-label={`Add request to ${collection.name}`}
                 title="Add request"
                 onClick={(e) => { e.stopPropagation(); if (!isOpen) onToggle(); setCreating('request'); }}
-                className="w-0 p-0 overflow-hidden group-hover:w-auto group-hover:p-1 focus-visible:w-auto focus-visible:p-1 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary pointer-coarse:hidden text-text-muted hover:text-text"
+                className="p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 rounded hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary pointer-coarse:hidden text-text-muted hover:text-text"
               >
                 <Plus size={13} aria-hidden="true" />
               </button>
@@ -1082,19 +1101,18 @@ const usePersistedOpen = (key: string): [boolean, () => void, (v: boolean) => vo
 };
 
 /**
- * The user's favorite requests and collections, at the top of the Collections tab. It scrolls with the tree (no box of
+ * The user's favorite requests, at the top of the Collections tab. It scrolls with the tree (no box of
  * its own): the first rows show, "Show all N" the rest. Collapsible; not rendered when empty.
  */
 const FavoritesSection = ({ items }: { items: ReturnType<typeof useFavoriteItems> }) => {
   const navigate = useNavigate();
-  const { wsId, cols, reqs } = items;
+  const { wsId, reqs } = items;
   const [open, toggle] = usePersistedOpen(FAV_OPEN_KEY);
   const [all, setAll] = useState(false);
   const collections = useCollectionStore(st => st.collections);
   const colName = useMemo(() => new Map(collections.map(c => [c._id, c.name])), [collections]);
-  const count = cols.length + reqs.length;
+  const count = reqs.length;
   const row = 'group flex items-center gap-2 px-2 py-1 pointer-coarse:min-h-11 rounded cursor-pointer hover:bg-hover text-sm';
-  // Requests first (opened most), then collections.
   const rows: React.ReactNode[] = [
     ...reqs.map(r => (
       <li key={r._id} data-testid="favorite-row" data-kind="request" className={row.replace('items-center', 'items-start')} title={`${r.name}\n${colName.get(r.collectionId) ?? ''}`} onClick={() => void openTreeRequest(r, navigate)}>
@@ -1105,16 +1123,7 @@ const FavoritesSection = ({ items }: { items: ReturnType<typeof useFavoriteItems
           <span dir="auto" data-testid="favorite-row-collection" className="truncate text-left text-[11px] leading-4 text-text-muted">{colName.get(r.collectionId)}</span>
         </span>
         <span className="self-center opacity-60 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0">
-          <ActionMenu options={() => [{ label: 'Remove from favorites', onClick: () => toggleFavorite('request', wsId, r._id) }]} />
-        </span>
-      </li>
-    )),
-    ...cols.map(c => (
-      <li key={c._id} data-testid="favorite-row" data-kind="collection" className={row} title={`Show ${c.name} in the tree`} onClick={() => revealCollection(c._id)}>
-        <FolderIcon size={13} className="shrink-0 text-text ml-1" aria-hidden="true" />
-        <span dir="auto" className="flex-1 min-w-0 truncate text-left font-medium text-text">{c.name}</span>
-        <span className="opacity-60 group-hover:opacity-100 pointer-coarse:opacity-100 shrink-0">
-          <ActionMenu options={() => [{ label: 'Remove from favorites', onClick: () => toggleFavorite('collection', wsId, c._id) }]} />
+          <ActionMenu options={() => [{ label: 'Show in collection', onClick: () => revealCollection(r.collectionId) }, { label: 'Remove from favorites', onClick: () => toggleFavorite('request', wsId, r._id) }]} />
         </span>
       </li>
     )),
@@ -1122,8 +1131,8 @@ const FavoritesSection = ({ items }: { items: ReturnType<typeof useFavoriteItems
   // "Show all" only when it reveals at least two more rows.
   const cut = rows.length > FAV_PREVIEW + 1;
   return (
-    <section data-testid="favorites-section" aria-label="Favorites" className="mb-1">
-      <SectionHeading testId="favorites" open={open} onToggle={toggle} label="Favorites" count={count}
+    <section data-testid="favorites-section" aria-label="Favorite requests" className="mb-1">
+      <SectionHeading testId="favorites" open={open} onToggle={toggle} label="Favorite requests" count={count}
         icon={<Star size={12} className="fill-current text-warning" aria-hidden="true" />} />
       {open && (
         <ul data-testid="favorites-list">
@@ -1152,8 +1161,10 @@ export const CollectionExplorer: React.FC = () => {
   } = useCollectionStore();
   const { activeWorkspace } = useAuthStore();
   const canEdit = useCanEdit();
+  const { showContextMenu: showTreeMenu } = useContextMenu();
   const favoriteItems = useFavoriteItems();
-  const hasFavorites = favoriteItems.cols.length + favoriteItems.reqs.length > 0;
+  const hasFavorites = favoriteItems.reqs.length > 0;
+  const favColIds = useMemo(() => new Set(favoriteItems.cols.map(c => c._id)), [favoriteItems.cols]);
   const [collectionsOpen, toggleCollections, setCollectionsOpen] = usePersistedOpen('reqspace-collections-open');
   // Revealing something in the tree (favorites, breadcrumb, search) needs the collections shown.
   useEffect(() => {
@@ -1295,7 +1306,9 @@ export const CollectionExplorer: React.FC = () => {
     setConfirmConfig({
       isOpen: true,
       title: 'Delete Collection',
-      message: <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
+      message: useAuthStore.getState().user?.isGuest
+        ? <>Delete "<bdi className="font-semibold text-text">{name}</bdi>" with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
+        : <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
       onConfirm: () => {
         setConfirmConfig(c => ({ ...c, isOpen: false }));
         deleteCollection(id);
@@ -1389,6 +1402,9 @@ export const CollectionExplorer: React.FC = () => {
     : sortMode === 'updated' ? (a, b) => time(b.updatedAt) - time(a.updatedAt)
     : (a, b) => (a.order || 0) - (b.order || 0);
   filteredCollections.sort(bySortMode);
+  // Favorite collections first (a stable partition keeps the chosen sort inside each group).
+  const favFirst = favColIds.size ? [...filteredCollections.filter(c => favColIds.has(c._id)), ...filteredCollections.filter(c => !favColIds.has(c._id))] : filteredCollections;
+  const favCount = favColIds.size ? favFirst.filter(c => favColIds.has(c._id)).length : 0;
 
   return (
     <>
@@ -1426,7 +1442,18 @@ export const CollectionExplorer: React.FC = () => {
         </div>
 
         {/* Tree (favorites scroll with it) */}
-        <div data-testid="collection-tree" className="p-2 flex-1 min-h-0 overflow-y-auto space-y-0.5">
+        <div
+          data-testid="collection-tree"
+          className="p-2 flex-1 min-h-0 overflow-y-auto space-y-0.5"
+          onContextMenu={(e) => {
+            // Rows stop propagation for their own menus; this is the empty space / headings.
+            if (!canEdit) return;
+            e.preventDefault();
+            showTreeMenu({ x: e.clientX, y: e.clientY, items: [
+              { label: 'New collection', icon: <Plus size={13} aria-hidden="true" />, testId: 'tree-context-new-collection', onClick: handleCreateCollection },
+            ] });
+          }}
+        >
           {hasFavorites && <FavoritesSection items={favoriteItems} />}
           {hasFavorites && (
             <SectionHeading testId="collections" open={collectionsOpen} onToggle={toggleCollections} label="Collections" count={collections.length} />
@@ -1449,15 +1476,17 @@ export const CollectionExplorer: React.FC = () => {
             </div>
           ) : (
             <FilterContext.Provider value={visibleIds}>
-            {filteredCollections.map(collection => (
+            {favFirst.map((collection, i) => (
+              <React.Fragment key={collection._id}>
+              {favCount > 0 && i === favCount && <div role="separator" data-testid="favorites-divider" className="my-1 border-t border-border" />}
               <CollectionNode
-                key={collection._id}
                 collection={collection}
                 isOpen={openCollectionIds.has(collection._id) || !!filterLower}
                 onDelete={stableHandlers.onDelete}
                 onDuplicate={stableHandlers.onDuplicate}
                 onMoveRequest={stableHandlers.onMoveRequest}
               />
+              </React.Fragment>
             ))}
             </FilterContext.Provider>
           )}

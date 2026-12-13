@@ -1,3 +1,7 @@
+import { LockPanel } from './GuestLock';
+import { LocalDataPanel } from './LocalDataPanel';
+import { useLocalMove } from '../../utils/localMove';
+import { useIsGuest } from '../../utils/guestMode';
 import { ASK_SAVE_KEY, askSave } from '../request/FileField';
 import { DialogPanel } from '../ui/Dialog';
 import { Tabs } from '../ui/Tabs';
@@ -7,7 +11,7 @@ import { X, Trash2, Plus, Sparkles } from 'lucide-react';
 import { useDesktopVersion, openWhatsNew } from './WhatsNew';
 import { FilePicker } from './FilePicker';
 import { MySharedLinksTab } from '../workspace/MySharedLinksTab';
-import { useSettingsStore, isValidProxyUrl, getMaxOpenTabs, DEFAULT_MAX_OPEN_TABS } from '../../store/settingsStore';
+import { useSettingsStore, isValidProxyUrl, proxyModeOf, getMaxOpenTabs, DEFAULT_MAX_OPEN_TABS } from '../../store/settingsStore';
 import { useRequestStore } from '../../store/requestStore';
 import { isExtensionInstalled } from '../../transport';
 import { DEFAULT_SHORTCUTS, validateShortcut, normalizeShortcut, formatShortcut } from '../../utils/shortcuts';
@@ -210,7 +214,7 @@ function ClientCertificatesManager() {
   );
 }
 
-export default function GlobalSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'shared' }) {
+export default function GlobalSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'shared' | 'local' | 'tokens' }) {
   const desktopVer = useDesktopVersion();
   const [askFile, setAskFile] = useState(askSave);
   // While a new access token value is on screen it can't be closed away: it is shown only once.
@@ -219,11 +223,17 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
   const { settings, updateSettings } = useSettingsStore();
   // Super admins can't use access tokens (server rejects them), so they get no tab.
   const canUseTokens = !useAuthStore(state => state.user?.isSuperAdmin);
-  type SettingsTab = 'general' | 'tokens' | 'shared';
-  const [tab, setTab] = useState<SettingsTab>(initialTab);
-  const tabs: SettingsTab[] = canUseTokens ? ['general', 'tokens', 'shared'] : ['general', 'shared'];
-  const TAB_LABEL: Record<SettingsTab, string> = { general: 'General', tokens: 'Access tokens', shared: 'My public links' };
-  const proxyUrlInvalid = settings.proxyEnabled && !isValidProxyUrl(settings.proxyUrl || '');
+  const isGuest = useIsGuest();
+  // A signed-in user keeps this tab while anything made without an account is still in the browser.
+  const hasLocalData = useLocalMove((s) => s.hasData);
+  const showLocal = isGuest || hasLocalData;
+  type SettingsTab = 'general' | 'local' | 'tokens' | 'shared';
+  const [tab, setTab] = useState<SettingsTab>((initialTab === 'local' && !showLocal) || (initialTab === 'tokens' && !canUseTokens) ? 'general' : initialTab);
+  const tabs: SettingsTab[] = [...(canUseTokens ? ['general', 'tokens', 'shared'] : ['general', 'shared']) as SettingsTab[]];
+  if (showLocal) tabs.splice(1, 0, 'local');
+  const TAB_LABEL: Record<SettingsTab, string> = { general: 'General', local: 'Local data', tokens: 'Access tokens', shared: 'My public links' };
+  const proxyMode = proxyModeOf(settings);
+  const proxyUrlInvalid = proxyMode === 'custom' && !isValidProxyUrl(settings.proxyUrl || '');
 
   return (
     <ModalOverlay role="dialog" aria-modal="true" aria-label="Global Settings">
@@ -236,15 +246,21 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
         <Tabs ariaLabel="Settings sections" value={tab} onChange={(id) => setTab(id as SettingsTab)} className="px-4"
           items={tabs.map(t => ({ id: t, domId: `settings-tab-${t}`, controls: `settings-panel-${t}`, testId: `settings-tab-${t}`, label: TAB_LABEL[t], disabled: tokenShown && tab !== t }))} />
 
+        {tab === 'local' && (
+          <div role="tabpanel" id="settings-panel-local" aria-labelledby="settings-tab-local" className="flex-1 overflow-y-auto p-6">
+            <LocalDataPanel />
+          </div>
+        )}
+
         {tab === 'shared' && (
           <div role="tabpanel" id="settings-panel-shared" aria-labelledby="settings-tab-shared" className="flex-1 overflow-y-auto p-6">
-            <MySharedLinksTab />
+            {isGuest ? <LockPanel feature="links" /> : <MySharedLinksTab />}
           </div>
         )}
 
         {canUseTokens && tab === 'tokens' && (
           <div role="tabpanel" id="settings-panel-tokens" aria-labelledby="settings-tab-tokens" className="flex-1 overflow-y-auto p-6">
-            <AccessTokensTab onReveal={setTokenShown} />
+            {isGuest ? <LockPanel feature="tokens" /> : <AccessTokensTab onReveal={setTokenShown} />}
           </div>
         )}
 
@@ -376,7 +392,7 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
               <div className="pt-4 mt-4 border-t border-border">
                 <h3 className="font-semibold mb-3">Client Certificates (mTLS)</h3>
                 {/* Only the desktop app can present a certificate; a browser (with or without the extension) can't */}
-                {(window as any).electron ? (
+                {isGuest ? <LockPanel feature="certs" /> : (window as any).electron ? (
                   <>
                     <p className="text-xs text-text-muted mb-4">Sent over HTTPS to the hostname they are added for.</p>
                     <ClientCertificatesManager />
@@ -392,6 +408,25 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
             <h3 className="font-semibold mb-3">Tabs</h3>
             <div className="bg-surface p-4 rounded border border-border">
               <MaxOpenTabsField />
+            </div>
+          </div>
+
+          <div>
+            <h3 className="font-semibold mb-3">Body editor</h3>
+            <div className="bg-surface p-4 rounded border border-border">
+              <div className="flex items-center justify-between gap-6">
+                <div>
+                  <label htmlFor="quoteTextVariables" className="text-sm font-medium block">Add quotes around text variables in JSON</label>
+                  <p className="text-xs text-text-muted">When you pick a variable whose value is text, it goes in as "{'{{name}}'}". Numbers, true/false and names that are not set stay without quotes.</p>
+                </div>
+                <input
+                  type="checkbox" role="switch" className="ui-switch"
+                  id="quoteTextVariables"
+                  data-testid="global-quote-text-variables"
+                  checked={settings.quoteTextVariables !== false}
+                  onChange={(e) => updateSettings({ quoteTextVariables: e.target.checked })}
+                />
+              </div>
             </div>
           </div>
 
@@ -423,20 +458,24 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
             <h3 className="font-semibold mb-3">Local proxy configuration</h3>
             <p className="text-xs text-text-muted mb-2">Apply these settings only to this browser session.</p>
             <div className="space-y-3 bg-surface p-4 rounded border border-border">
-              <div className="flex items-center gap-2 mb-2">
-                <input
-                  data-testid="proxy-enable-checkbox"
-                  type="checkbox" className="accent-primary shrink-0"
-                  id="proxyEnabled"
-                  checked={settings.proxyEnabled}
-                  onChange={(e) => updateSettings({ proxyEnabled: e.target.checked })}
-                />
-                <label htmlFor="proxyEnabled" className="text-sm font-medium">Enable local proxy</label>
+              <div>
+                <label htmlFor="proxyMode" className="block text-xs font-medium mb-1">Proxy</label>
+                <select
+                  id="proxyMode"
+                  data-testid="proxy-mode-select"
+                  value={proxyMode}
+                  onChange={(e) => { const mode = e.target.value as 'none' | 'system' | 'custom'; updateSettings({ proxyMode: mode, proxyEnabled: mode !== 'none' }); }}
+                  className="w-full p-2 border border-border rounded bg-background text-sm"
+                >
+                  <option value="none">No proxy</option>
+                  <option value="system">Use system proxy</option>
+                  <option value="custom">Custom proxy</option>
+                </select>
               </div>
 
-              {settings.proxyEnabled && (
+              {proxyMode !== 'none' && (
                 <>
-                  <div>
+                  {proxyMode === 'custom' && (<div>
                     <label className="block text-xs font-medium mb-1">Proxy URL (e.g. http://127.0.0.1:8080)</label>
                     <input
                       data-testid="proxy-url-input"
@@ -448,6 +487,31 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                     />
                     {proxyUrlInvalid && (
                       <p role="alert" data-testid="proxy-url-error" className="text-xs text-danger mt-1">Enter a full proxy URL such as http://127.0.0.1:8080 - the proxy will not be used until it is valid.</p>
+                    )}
+                  </div>)}
+
+                  <div>
+                    <label htmlFor="proxyScope" className="block text-xs font-medium mb-1">Use the proxy for</label>
+                    <select
+                      id="proxyScope"
+                      data-testid="proxy-scope-select"
+                      value={settings.proxyScope === 'domains' ? 'domains' : 'all'}
+                      onChange={(e) => updateSettings({ proxyScope: e.target.value as 'all' | 'domains' })}
+                      className="w-full p-2 border border-border rounded bg-background text-sm"
+                    >
+                      <option value="all">All requests</option>
+                      <option value="domains">Only these domains</option>
+                    </select>
+                    {settings.proxyScope === 'domains' && (
+                      <input
+                        data-testid="proxy-domains-input"
+                        type="text"
+                        aria-label="Domains that use the proxy"
+                        value={settings.proxyDomains || ''}
+                        onChange={(e) => updateSettings({ proxyDomains: e.target.value })}
+                        placeholder="api.example.com, *.corp.com"
+                        className="w-full p-2 mt-2 border border-border rounded bg-background text-sm"
+                      />
                     )}
                   </div>
 
@@ -462,7 +526,10 @@ export default function GlobalSettingsModal({ onClose, initialTab = 'general' }:
                       className="w-full p-2 border border-border rounded bg-background text-sm"
                     />
                   </div>
-                  {isPureBrowser() && (
+                  {proxyMode === 'system' && !isPureBrowser() && (
+                    <p data-testid="proxy-system-note" className="text-xs text-text-muted">The proxy configured in your operating system is used. Nothing to enter here unless it asks for a sign-in.</p>
+                  )}
+                  {proxyMode === 'custom' && isPureBrowser() && (
                     <p data-testid="proxy-browser-warning" className="text-xs text-warning">
                       A plain browser can't route requests through a proxy. The proxy applies only with the reqSpace Desktop app or browser extension transport.
                     </p>

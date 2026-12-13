@@ -102,6 +102,41 @@ test.describe('Get App download', () => {
     await expect(dialog.getByTestId('ext-offline-section')).toContainText('Drag the downloaded file onto that page and confirm Add extension.');
   });
 
+  test.describe('[SKILL-GET-APP] agent skill', () => {
+    // The failed download below is a stubbed 500 on purpose.
+    test.use({ allowFpErrors: [/agent-skill\.zip/] });
+
+    test('[SKILL-GET-APP] Get app offers the agent skill: jump line, download, token link to Settings', async ({ page }) => {
+      await registerUser(page, 'get_app_skill');
+      await page.getByTestId('get-app-btn').click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByTestId('gx-jump')).toHaveText('Also here: Desktop app · AI agent skill');
+      await dialog.getByTestId('gx-jump-skill').click();
+      const skill = dialog.getByTestId('gx-skill');
+      await expect(skill).toBeInViewport();
+      await expect(skill).toContainText('AI agent skill');
+      await expect(skill).toContainText('Lets an AI agent such as Claude Code work with your collections, environments and requests.');
+      await expect(skill).toContainText('This makes a reqspace folder with SKILL.md inside.');
+
+      // A failed download says so, inline and as a toast, and the button offers a retry.
+      await page.route('**/api/auth/agent-skill.zip', (r) => r.fulfill({ status: 500, json: { message: 'boom' } }), { times: 1 });
+      await dialog.getByTestId('gx-skill-download').click();
+      await expect(dialog.getByTestId('gx-skill-failed')).toHaveText('The download did not work. Check your connection and try again.');
+      await expect(page.getByTestId('toast-error').filter({ hasText: 'Could not download the skill' })).toBeVisible();
+      await expect(dialog.getByTestId('gx-skill-download')).toHaveText('Try again');
+
+      const dl = page.waitForEvent('download');
+      await dialog.getByTestId('gx-skill-download').click();
+      expect((await dl).suggestedFilename()).toBe('reqspace-skill.zip');
+      await expect(dialog.getByTestId('gx-skill-done')).toHaveText('Downloaded reqspace-skill.zip');
+      await expect(dialog.getByTestId('gx-skill-failed')).toHaveCount(0);
+
+      await dialog.getByTestId('gx-skill-token-link').click();
+      await expect(page.getByTestId('access-tokens-tab')).toBeVisible();
+      await expect(page.getByTestId('gx-skill')).toHaveCount(0);
+    });
+  });
+
   test('offline install: a server without the file says so and shows no dead-end steps', async ({ page }) => {
     await page.route('**/extension/version.json', (r) => r.fulfill({ json: { version: '1.5.1', changelog: [], offlineFile: false } }));
     await registerUser(page, 'get_app_nofile');

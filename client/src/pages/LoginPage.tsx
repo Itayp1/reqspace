@@ -6,6 +6,8 @@ import { apiErrorMessage } from '../utils/apiError';
 import { useAuthStore } from '../store/authStore';
 import OAuthButtons, { enabledOAuthProviders } from '../components/common/OAuthButtons';
 import SecretsSetup from '../components/common/SecretsSetup';
+import { markSignedIn } from '../utils/localMove';
+import { LocalWorkNote, ContinueWithoutAccount } from '../components/common/LocalMove';
 import { sessionCookieStored, SESSION_COOKIE_BLOCKED_MESSAGE } from '../utils/sessionCookie';
 
 export default function LoginPage() {
@@ -58,6 +60,7 @@ export default function LoginPage() {
         setSubmitting(false);
         return;
       }
+      markSignedIn('signin');
       setUser(res.data.user);
       navigate(takeReturnTo());
       window.location.reload(); // To fetch workspaces
@@ -81,6 +84,7 @@ export default function LoginPage() {
           <h1 className="text-2xl font-bold text-center text-balance">{config?.needsSetup ? 'Create the admin account' : 'Sign in to reqSpace'}</h1>
         </div>
         
+        <LocalWorkNote kind="login" />
         {error && <div id="login-error" data-testid="login-error" role="alert" className="bg-danger-subtle text-danger border border-danger p-2 rounded mb-4 text-sm">{error}</div>}
 
         {config?.adminLoginDisabled && !config.needsSetup && (
@@ -162,10 +166,18 @@ export default function LoginPage() {
           </button>
         )}
 
+        <ContinueWithoutAccount enabled={!!config?.guestMode && !config?.needsSetup} />
+
         {(window as any).electron?.workOffline && (
-          <button type="button" data-testid="login-work-offline" onClick={() => (window as any).electron.workOffline()} className="w-full mt-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">
-            Work offline instead
-          </button>
+          <>
+            <p data-testid="login-server" className="mt-4 text-center text-xs text-text-muted">
+              Connected to <span className="font-mono">{window.location.host}</span> ·{' '}
+              <button type="button" data-testid="login-change-server" onClick={() => (window as any).electron.changeConnection()} className="text-primary-strong dark:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">Change</button>
+            </p>
+            <button type="button" data-testid="login-work-offline" onClick={() => (window as any).electron.workOffline()} className="w-full mt-2 text-sm text-text-muted hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 rounded">
+              Continue offline instead
+            </button>
+          </>
         )}
 
         {!config?.needsSetup && config?.emailRegistration && (

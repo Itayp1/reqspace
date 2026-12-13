@@ -140,8 +140,8 @@ test.describe('URL, headers and body of a sent request', () => {
     await dialog.getByLabel('Param name').fill('limit');
     await dialog.getByLabel('Value', { exact: true }).fill('7');
     await apply();
-    // Typed values: closing asks first.
-    await page.getByRole('button', { name: 'Discard' }).click();
+    // FR-DISCARD: nothing is saved before Apply, so closing does not ask.
+    await expect(dialog).toHaveCount(0);
     await expect(page.getByTestId('request-url-input')).toHaveValue(`${base()}/bulk?limit=7`);
     await expect(page.getByTestId('kv-key-0')).toHaveValue('limit');
   });
@@ -487,6 +487,54 @@ test.describe('URL, headers and body of a sent request', () => {
       await btn(page).click();
       await expect.poll(() => editorText(page)).toBe('{\n  "user": {\n    "id": 7,\n    "name": "x"\n  }\n}');
       await expect(btn(page)).toHaveCount(0);
+    });
+
+    test('[JSON-VAR] a {{variable}} without quotes is not marked as broken JSON, Beautify keeps it, and environment variables lead the {{ list', async ({ page }) => {
+      await openBody(page, '{"Id": 1, "Price": }', [envVar('phone', '555')]);
+      const squiggles = page.getByTestId('monaco-editor-container').first().locator('.squiggly-error');
+      await expect(squiggles.first()).toBeVisible();
+      await replaceBody(page, '{"Id": 1, "Customer": {{phone}}, "Price": 10.00');
+      await page.keyboard.press('End');
+      await expect.poll(() => editorText(page)).toBe('{"Id": 1, "Customer": {{phone}}, "Price": 10.00}');
+      await page.waitForTimeout(1500);
+      await expect(squiggles).toHaveCount(0);
+      await beautify(page).click();
+      await expect.poll(() => editorText(page)).toBe('{\n  "Id": 1,\n  "Customer": {{phone}},\n  "Price": 10\n}');
+      // Typing {{ lists the environment variable before the dynamic ones ($guid...).
+      // The Beautify button holds the focus after its click: click into the editor to type there.
+      await page.getByTestId('monaco-editor-container').first().locator('.view-lines').click();
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type(' {{');
+      const first = page.locator('.suggest-widget .monaco-list-row').first();
+      await expect(first).toContainText('phone');
+    });
+
+    test('[JSON-VAR-QUOTES] picking a text variable in JSON adds quotes; a number, an unknown name or one already in quotes does not; Settings > Features turns it off', async ({ page }) => {
+      await openBody(page, '{}', [envVar('name', 'itay'), envVar('count', '5')]);
+      const pick = async (typed: string, name: string) => {
+        await page.keyboard.type(typed, { delay: 30 });
+        await expect(page.locator('.suggest-widget')).toBeVisible();
+        await page.keyboard.type(name.slice(0, 3));
+        await expect(page.locator('.suggest-widget .monaco-list-row.focused')).toContainText(name);
+        await page.keyboard.press('Enter');
+      };
+      await replaceBody(page, '{"a": ');
+      await pick('{{', 'name');
+      await page.keyboard.type(', "b": ');
+      await pick('{{', 'count');
+      await page.keyboard.type(', "c": "');
+      await pick('{{', 'name');
+      await expect.poll(() => editorText(page)).toMatch(/^\{"a": "\{\{name\}\}", "b": \{\{count\}\}, "c": "\{\{name\}\}"/);
+
+      await page.getByTestId('settings-btn').click();
+      const toggle = page.getByTestId('global-quote-text-variables');
+      await expect(toggle).toBeChecked();
+      await toggle.click();
+      await expect(toggle).not.toBeChecked();
+      await page.getByTestId('global-settings-close-btn').click();
+      await replaceBody(page, '{"a": ');
+      await pick('{{', 'name');
+      await expect.poll(() => editorText(page)).toMatch(/^\{"a": \{\{name\}\}/);
     });
 
     test('[P7] never in XML, Text or JavaScript; back in JSON it appears', async ({ page }) => {
@@ -1040,6 +1088,11 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
   test('[FILE-VARS] right-click on a form-data file field or the binary body opens the Choose file list, with its heading and the empty state', async ({ page }) => {
     await scene(page, { method: 'POST', body: { mode: 'form-data', formData: [{ key: 'doc', value: '', type: 'file', enabled: true }] } });
     await page.getByTestId('req-tab-body').click();
+    // The Key field ends before its Text/File type list, so its focus ring does not cover the list.
+    await page.getByLabel('Key, row 1').focus();
+    const keyBox = (await page.getByLabel('Key, row 1').boundingBox())!;
+    const typeBox = (await page.getByLabel('Type, row 1').boundingBox())!;
+    expect(keyBox.x + keyBox.width).toBeLessThanOrEqual(typeBox.x);
     await page.getByTestId('kv-file-0-btn').click({ button: 'right' });
     const menu = page.getByTestId('choose-menu');
     await expect(menu.getByTestId('choose-menu-head')).toHaveText('Choose file');
@@ -1054,7 +1107,18 @@ test.describe('[FILE-VARS] file variables in file fields', () => {
     await page.getByTestId('kv-file-0-btn').click();
     await expect(menu).toBeVisible();
     await expect(menu.getByTestId('choose-menu-head')).toHaveCount(0);
+    // The list is drawn above the key/value table, not clipped by it: its items take the clicks where they show.
+    const item = menu.getByTestId('choose-computer');
+    const box = (await item.boundingBox())!;
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[data-testid="choose-computer"]') !== null, [box.x + box.width / 2, box.y + box.height / 2])).toBe(true);
+    // Keyboard: focus goes to the first item, arrows move, Escape returns to the button.
+    await expect(item).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(item).not.toBeFocused();
+    await page.keyboard.press('Home');
+    await expect(item).toBeFocused();
     await page.keyboard.press('Escape');
+    await expect(page.getByTestId('kv-file-0-btn')).toBeFocused();
 
     await page.getByTestId('kv-file-0').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('aaa') });
     await page.getByTestId('file-name').click({ button: 'right' });

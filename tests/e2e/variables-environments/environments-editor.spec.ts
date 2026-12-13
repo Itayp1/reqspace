@@ -259,6 +259,16 @@ test.describe('environment selector UX', () => {
     await select.click();
     await page.getByTestId('env-manage').click();
     await expect(page.getByTestId('tab-environments')).toHaveAttribute('aria-selected', 'true');
+    // "New environment…" opens the panel with the name field ready, from another tab or from the panel itself.
+    for (const [from, name] of [['tab-collections', 'From Menu'], ['tab-environments', 'From Menu 2']] as const) {
+      await page.getByTestId(from).click();
+      await select.click();
+      await page.getByTestId('env-new').click();
+      await expect(page.getByTestId('tab-environments')).toHaveAttribute('aria-selected', 'true');
+      await page.getByTestId('prompt-input').fill(name);
+      await page.getByTestId('prompt-input').press('Enter');
+      await expect(page.getByTestId(`env-node-${name}`)).toBeVisible();
+    }
   });
 
   for (const [label, size] of [['desktop', { width: 1280, height: 800 }], ['mobile', { width: 390, height: 844 }]] as const) {

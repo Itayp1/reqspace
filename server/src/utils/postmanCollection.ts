@@ -7,7 +7,7 @@
  * one exported from this app — lost the URLs, methods, headers, bodies,
  * scripts and the whole folder tree.
  */
-import { isVar, maskRowSecrets, unmask, STRIPPED } from './fieldSecrets';
+import { isVar, maskRowSecrets, unmask, STRIPPED } from './secretMasks';
 
 export type AuthShape = { type: string; [k: string]: any };
 export interface KV { key: string; value: string; enabled: boolean; description?: string; type?: string }
@@ -248,7 +248,7 @@ function parseExamples(list: unknown): ParsedExample[] {
       request: { method: clip((str(o.method) || 'GET').toUpperCase(), 20), url, params, headers: headerList(o.header), auth: parseAuth(o.auth, 'none'), body: parseBody(o.body) },
       response: {
         status: Math.min(999, Math.max(0, Math.trunc(Number(e.code) || 0))), statusText: clip(str(e.status), 200), headers, body,
-        isBase64: !!meta.binary, bodyTruncated: !!meta.truncated, responseTime: Math.max(0, Number(e.responseTime) || 0), size: Math.max(0, Number(meta.size) || Buffer.byteLength(body)),
+        isBase64: !!meta.binary, bodyTruncated: !!meta.truncated, responseTime: Math.max(0, Number(e.responseTime) || 0), size: Math.max(0, Number(meta.size) || new TextEncoder().encode(body).length),
       },
     };
   });
@@ -261,12 +261,7 @@ function parseExamples(list: unknown): ParsedExample[] {
  */
 function parseSettings(node: any, url: any): Record<string, any> {
   const out: Record<string, any> = {};
-  const b = node.protocolProfileBehavior;
-  if (typeof b?.followRedirects === 'boolean') out.followRedirects = b.followRedirects;
-  if (typeof b?.strictSSL === 'boolean') out.verifySsl = b.strictSSL;
-  if (typeof b?.disableUrlEncoding === 'boolean') out.encodeUrl = !b.disableUrlEncoding;
   const own = node._reqspace?.settings;
-  if (Number.isInteger(own?.timeout) && own.timeout >= 0 && own.timeout <= 3600000) out.timeout = own.timeout;
   if (typeof own?.validateResponse === 'boolean') out.validateResponse = own.validateResponse;
   if (own?.connection && typeof own.connection === 'object' && !Array.isArray(own.connection)) out.connection = own.connection;
   const vars = (Array.isArray(url?.variable) ? url.variable : [])
@@ -286,13 +281,7 @@ function parseSchemaLink(raw: any): SchemaLink | undefined {
 
 function settingsOut(node: any, settings: any, includeSecrets: boolean, refs: Map<string, string>) {
   const s = settings ?? {};
-  const behavior: Record<string, boolean> = {};
-  if (typeof s.followRedirects === 'boolean') behavior.followRedirects = s.followRedirects;
-  if (typeof s.verifySsl === 'boolean') behavior.strictSSL = s.verifySsl;
-  if (typeof s.encodeUrl === 'boolean') behavior.disableUrlEncoding = !s.encodeUrl;
-  if (Object.keys(behavior).length) node.protocolProfileBehavior = behavior;
   const own: Record<string, unknown> = {};
-  if (typeof s.timeout === 'number') own.timeout = s.timeout;
   if (typeof s.validateResponse === 'boolean') own.validateResponse = s.validateResponse;
   if (s.connection) {
     const { secrets, sioAuth, ...connection } = s.connection;

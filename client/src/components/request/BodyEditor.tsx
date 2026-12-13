@@ -8,7 +8,7 @@ import Editor from '../common/LazyEditor';
 import { Wand2, FileCheck2, FileCode, Loader2, CircleCheck, CircleX, TriangleAlert, Info, Braces, File as FileIcon } from 'lucide-react';
 import { objectToJson, detectState, conversionSummary, bodyIndent, type DetectState } from '../../utils/objectToJson';
 import { useMonacoTheme } from '../../utils/useMonacoTheme';
-import { stripJsonComments } from '../../utils/jsonComments';
+import { beautifyJsonWithVariables } from '../../utils/jsonComments';
 import { useToastStore } from '../../store/toastStore';
 import { setupVariableCompletion } from '../../utils/monacoVariables';
 import { useSettingsStore } from '../../store/settingsStore';
@@ -179,9 +179,8 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
   const handleBeautifyJson = () => {
     if (!body.raw) return;
     try {
-      // // and /* */ comments are removed on send, so they are dropped here too.
-      const parsed = JSON.parse(stripJsonComments(body.raw));
-      updateActiveRequest({ body: { ...body, raw: JSON.stringify(parsed, null, 2) } });
+      // // and /* */ comments are removed on send, so they are dropped here too; {{variables}} outside strings stay.
+      updateActiveRequest({ body: { ...body, raw: beautifyJsonWithVariables(body.raw) } });
     } catch (e: any) {
       useToastStore.getState().addToast('error', `Cannot beautify - invalid JSON: ${e?.message || 'parse error'}`);
     }

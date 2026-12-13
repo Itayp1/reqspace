@@ -1002,10 +1002,9 @@ describe('prepareRequest (RUNNER-PREP): one preparation for Send, runner and loa
       params: [{ key: 'q', value: 'x y', enabled: true }],
       headers: [{ key: 'X', value: '1', enabled: true }, { key: 'x', value: '2', enabled: true }],
       body: { mode: 'raw', raw: '{"u":"{{h}}" /* c */}' } as any,
-      settings: { timeout: 9 } as any,
     }, ctx());
     expect(payload).toMatchObject({
-      url: 'http://api.test/p?q=x%20y', body: '{"u":"api.test" }', followRedirects: false, verifySsl: true, timeout: 9,
+      url: 'http://api.test/p?q=x%20y', body: '{"u":"api.test" }', followRedirects: false, verifySsl: true, timeout: 5,
       headers: { X: '1, 2', Cookie: 'a=1', Authorization: 'Bearer T', 'Content-Type': 'application/json' },
     });
   });
@@ -1158,17 +1157,32 @@ describe('path variables (EXPORT-SETTINGS)', () => {
 });
 
 describe('Encode URL (ENCODE-URL)', () => {
-  const send = async (url: string, global?: boolean, own?: boolean) => (await prepareRequest(
-    { url, settings: own === undefined ? undefined : { encodeUrl: own } },
+  const send = async (url: string, global?: boolean) => (await prepareRequest(
+    { url },
     { resolve: (t) => t, folders: [], settings: { encodeUrl: global }, filePart: async () => ({}), binaryBody: async () => undefined },
   )).payload.url;
 
-  it('is on by default, keeps %XX and delimiters, and follows the global and per-request settings', async () => {
+  it('is on by default, keeps %XX and delimiters, and follows the global setting', async () => {
     const raw = 'http://h.test:80/a b/%20/{{x}}?q=é&r=100%#f';
     const encoded = 'http://h.test:80/a%20b/%20/{{x}}?q=%C3%A9&r=100%25#f';
     expect(await send(raw)).toBe(encoded);
     expect(await send(raw, false)).toBe(raw);
-    expect(await send(raw, false, true)).toBe(encoded);
-    expect(await send(raw, true, false)).toBe(raw);
+    expect(await send(raw, true)).toBe(encoded);
+  });
+});
+
+describe('Proxy scope', () => {
+  const lp = (domains?: string) => ({ url: 'http://127.0.0.1:8080', domains });
+  const sent = async (url: string, domains?: string) => (await prepareRequest(
+    { url },
+    { resolve: (t) => t, folders: [], settings: {}, localProxy: lp(domains), filePart: async () => ({}), binaryBody: async () => undefined },
+  )).payload.localProxy;
+
+  it('is used for every request unless limited to domains, and then only for the listed ones', async () => {
+    expect(await sent('http://a.example.com/x')).toBeTruthy();
+    expect(await sent('http://a.example.com/x', 'a.example.com')).toBeTruthy();
+    expect(await sent('http://b.example.com/x', '*.example.com, other.org')).toBeTruthy();
+    expect(await sent('http://example.org/x', 'a.example.com')).toBeUndefined();
+    expect(await sent('http://example.org/x', '')).toBeUndefined();
   });
 });

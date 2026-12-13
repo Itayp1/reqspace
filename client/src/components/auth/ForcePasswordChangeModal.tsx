@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useAuthStore } from '../../store/authStore';
 import api, { beginSignOut } from '../../api/axios';
+import { signOutDestination } from '../../utils/localMove';
 import { Shield } from 'lucide-react';
 import { ModalOverlay } from '../common/ModalOverlay';
 
@@ -53,8 +54,9 @@ export default function ForcePasswordChangeModal() {
   const signOut = async () => {
     beginSignOut();
     try { await api.post('/auth/logout'); } catch { /* still leave locally */ }
+    const to = await signOutDestination();
     setUser(null);
-    window.location.href = '/login';
+    window.location.href = to;
   };
 
   // Only the field at fault gets the red border (UX-064).

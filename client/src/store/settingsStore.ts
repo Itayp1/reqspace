@@ -10,7 +10,12 @@ export interface GlobalSettings {
   encodeUrl: boolean;
   timeout: number; // ms, 0 = no timeout
   proxyEnabled: boolean;
+  /** 'none' (default), 'system' (the operating system's proxy) or 'custom' (proxyUrl). Older saves only have proxyEnabled. */
+  proxyMode?: 'none' | 'system' | 'custom';
   proxyUrl: string;
+  /** 'all' (default): every request; 'domains': only the hosts in proxyDomains. */
+  proxyScope?: 'all' | 'domains';
+  proxyDomains?: string; // comma-separated hosts the proxy is used for when proxyScope is 'domains'
   noProxy?: string; // comma-separated hosts that bypass the proxy
   proxyAuthEnabled: boolean;
   proxyUsername?: string;
@@ -32,6 +37,8 @@ export interface GlobalSettings {
   maxOpenTabs?: number;
   /** Validate responses of WSDL-linked requests after every send (a request can override it). Off by default. */
   validateResponses?: boolean;
+  /** Picking a text variable from the {{ list in a JSON body puts quotes around it. On unless turned off. */
+  quoteTextVariables?: boolean;
   collectionSort?: Record<string, CollectionSort>; // per workspace id
   /** Favorite collection ids per workspace id (the key keeps its old name, so collections pinned before are favorites). */
   pinnedCollections?: Record<string, string[]>;
@@ -57,12 +64,19 @@ export const isValidProxyUrl = (value: string): boolean => {
   }
 };
 
+export const proxyModeOf = (s: Pick<GlobalSettings, 'proxyEnabled' | 'proxyMode'>): 'none' | 'system' | 'custom' =>
+  s.proxyMode ?? (s.proxyEnabled ? 'custom' : 'none');
+
 export const getLocalProxyConfig = () => {
   const settings = useSettingsStore.getState().settings;
-  if (!settings.proxyEnabled || !settings.proxyUrl || !isValidProxyUrl(settings.proxyUrl)) return undefined;
+  const mode = proxyModeOf(settings);
+  if (mode === 'none') return undefined;
+  if (mode === 'custom' && (!settings.proxyUrl || !isValidProxyUrl(settings.proxyUrl))) return undefined;
   return {
-    url: settings.proxyUrl.trim(),
+    // 'system': the transport asks the operating system which proxy to use (the desktop app does; a browser already does).
+    ...(mode === 'system' ? { system: true } : { url: settings.proxyUrl.trim() }),
     noProxy: settings.noProxy,
+    domains: settings.proxyScope === 'domains' ? settings.proxyDomains || '' : undefined,
     authEnabled: settings.proxyAuthEnabled,
     username: settings.proxyUsername,
     password: settings.proxyPassword,
@@ -88,7 +102,10 @@ export const useSettingsStore = create<SettingsStore>()(
         encodeUrl: true,
         timeout: 0,
         proxyEnabled: false,
+        proxyMode: 'none',
         proxyUrl: 'http://127.0.0.1:8080',
+        proxyScope: 'all',
+        proxyDomains: '',
         noProxy: '',
         proxyAuthEnabled: false,
         proxyUsername: '',

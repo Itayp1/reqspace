@@ -12,6 +12,8 @@ interface User {
   clientCertificates?: any[];
   /** false for an account that signs in only through SSO/OAuth (from /me). */
   hasPassword?: boolean;
+  /** Guest mode: no account, everything lives in this browser. */
+  isGuest?: boolean;
 }
 
 export interface Workspace {
@@ -41,6 +43,7 @@ export const useAuthStore = create<AuthState>()(
       workspaces: [],
       setUser: (user) => {
         switchUserScope(user?.id);
+        if (user && !user.isGuest) { try { localStorage.setItem('reqspace-mode', 'account'); } catch { /* marker only */ } }
         set({ user, isAuthenticated: !!user });
       },
       setWorkspaces: (workspaces) => set({ workspaces }),

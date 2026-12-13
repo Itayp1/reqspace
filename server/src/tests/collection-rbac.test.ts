@@ -116,7 +116,7 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     const as = (r: request.Test) => r.set('Cookie', `token=${token}`);
     const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Round trip', createdBy: editorUser.id, roles: '[]' });
     const settings = {
-      followRedirects: false, verifySsl: false, encodeUrl: false, timeout: 1234, validateResponse: true,
+      validateResponse: true,
       connection: { kafkaTopic: 't', secrets: { wsToken: 'S3CRET' } },
       pathVariables: [{ key: 'id', value: '42' }],
     };
@@ -124,7 +124,7 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     expect(made.status).toBe(201);
 
     const file = (await as(request(server).get(`/api/collections/${col.id}/export?includeSecrets=true`))).body;
-    expect(file.item[0].protocolProfileBehavior).toEqual({ followRedirects: false, strictSSL: false, disableUrlEncoding: true });
+    expect(file.item[0].protocolProfileBehavior).toBeUndefined();
     expect(file.item[0].request.url.variable).toEqual([{ key: 'id', value: '42' }]);
     const imported = await as(request(server).post('/api/collections/import')).send({ workspaceId: workspace.id, collection: file });
     const [back] = (await as(request(server).get(`/api/collections/${imported.body.collectionId}/requests`))).body;
@@ -173,6 +173,56 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
   });
 
   // SCALE-4c: edits inside collections land in the audit log, under the workspace, without bodies or secrets.
+  describe('script allowed hosts (workspace allowlist for script requests)', () => {
+    let viewerToken: string;
+    beforeAll(async () => {
+      const viewer = await SqlUser.create({ name: 'Viewer User', email: 'viewer-hosts@example.com', passwordHash: 'hash' });
+      await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: viewer.id, role: 'viewer' }]);
+      workspaceRoleCache.clear();
+      viewerToken = sign({ sub: viewer.id }, getJwtSecret() as string, { expiresIn: '1h' });
+    });
+    const as = (t: string) => ({ Cookie: `token=${t}` });
+    let hostId: string;
+
+    it('an editor adds a host; it is normalised and records who added it', async () => {
+      const res = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token)).send({ host: 'https://API.Example.com/v1?x=1' });
+      expect(res.status).toBe(201);
+      expect(res.body.host).toBe('api.example.com');
+      expect(res.body.source).toBe('manual');
+      expect(res.body.addedBy.name).toBe('Editor User');
+      hostId = res.body.id;
+    });
+
+    it('rejects a duplicate (409) and a lone * (400)', async () => {
+      const dup = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token)).send({ host: 'api.example.com' });
+      expect(dup.status).toBe(409);
+      const star = await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(token)).send({ host: '*' });
+      expect(star.status).toBe(400);
+    });
+
+    it('a viewer can read the list but cannot add or remove (403)', async () => {
+      expect((await request(server).get(`/api/workspaces/${workspace.id}/script-hosts`).set(as(viewerToken))).body.map((h: any) => h.host)).toContain('api.example.com');
+      expect((await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(viewerToken)).send({ host: 'evil.example.net' })).status).toBe(403);
+      expect((await request(server).delete(`/api/workspaces/${workspace.id}/script-hosts/${hostId}`).set(as(viewerToken))).status).toBe(403);
+    });
+
+    it('an owner and a SuperAdmin can add hosts too', async () => {
+      const owner = await SqlUser.create({ name: 'Owner Hosts', email: 'owner-hosts@example.com', passwordHash: 'hash' });
+      const admin = await SqlUser.create({ name: 'Admin Hosts', email: 'admin-hosts@example.com', passwordHash: 'hash', isSuperAdmin: true } as any);
+      await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: owner.id, role: 'owner' }]);
+      workspaceRoleCache.clear();
+      const o = sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      const a = sign({ sub: admin.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      expect((await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(o)).send({ host: 'owner.example.com' })).status).toBe(201);
+      expect((await request(server).post(`/api/workspaces/${workspace.id}/script-hosts`).set(as(a)).send({ host: 'admin.example.com' })).status).toBe(201);
+    });
+
+    it('an editor removes a host (and a second delete is 404)', async () => {
+      expect((await request(server).delete(`/api/workspaces/${workspace.id}/script-hosts/${hostId}`).set(as(token))).status).toBe(200);
+      expect((await request(server).delete(`/api/workspaces/${workspace.id}/script-hosts/${hostId}`).set(as(token))).status).toBe(404);
+    });
+  });
+
   describe('WSDL-EXPORT a collection file carries its WSDL', () => {
     const wsdl = `<?xml version="1.0"?>
 <wsdl:definitions name="PingSvc" targetNamespace="urn:ping" xmlns:tns="urn:ping" xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema">
@@ -448,6 +498,100 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       expect((await auditFor('request.delete', rid))[0].details).toMatchObject({ requestId: rid });
       expect((await auditFor('folder.delete', fid))[0].details).toMatchObject({ folderId: fid });
     });
+  });
+});
+
+describe('POST /api/workspaces/:id/import-local (a guest\'s browser data moves into a workspace)', () => {
+  const server = loopbackServer(app);
+  let editor: any; let viewer: any; let workspace: any; let editorToken: string; let viewerToken: string;
+  const uuid = () => randomUUID();
+  const post = (token: string, body: unknown) => request(server).post(`/api/workspaces/${workspace.id}/import-local`).set('Cookie', `token=${token}`).send(body as any);
+  const payload = (over: Record<string, unknown> = {}) => {
+    const c = uuid(); const f = uuid(); const r = uuid();
+    return {
+      migrationId: uuid(),
+      collections: [{ id: c, name: 'Moved', order: 0, auth: { type: 'bearer', bearer: { token: 'tok-1' } } }],
+      folders: [{ id: f, collectionId: c, parentFolderId: null, name: 'F', order: 0 }],
+      requests: [{ id: r, collectionId: c, folderId: f, name: 'R', method: 'GET', url: 'http://x.test', order: 0 }],
+      snapshots: [{ id: uuid(), requestId: r, name: 's', request: { method: 'GET', url: 'http://x.test' }, response: { status: 200, statusText: 'OK', headers: {}, body: 'ok', responseTime: 1, size: 2 } }],
+      environments: [{ id: uuid(), name: 'E', variables: [{ key: 'a', value: '1', enabled: true }] }],
+      globalVariables: [{ key: 'g', value: 'local' }, { key: 'h', value: 'local' }],
+      history: [{ id: uuid(), method: 'GET', url: 'http://x.test', statusCode: 200, createdAt: new Date().toISOString(), requestSnapshot: { method: 'GET', url: 'http://x.test' }, responseSnapshot: { status: 200, body: 'ok' } }],
+      settings: { favoriteRequests: { local: [r] }, pinnedCollections: { local: [c] }, timeout: 5 },
+      ...over,
+    };
+  };
+
+  beforeAll(async () => {
+    _setDbStatusForTest('ok');
+    initSequelize({ type: 'sqlite', storagePath: ':memory:' });
+    initSqlModels();
+    await getSequelize().sync();
+    await SystemConfigRepository.ensure();
+    const tag = randomUUID();
+    editor = await SqlUser.create({ name: 'Mover', email: `mover-${tag}@example.com`, passwordHash: 'hash', settings: JSON.stringify({ timeout: 30 }) });
+    viewer = await SqlUser.create({ name: 'Viewer', email: `mover-viewer-${tag}@example.com`, passwordHash: 'hash' });
+    workspace = await SqlWorkspace.create({ name: 'Move target', ownerId: editor.id });
+    await writeWorkspaceMembers(workspace.id, [{ userId: editor.id, role: 'editor' }, { userId: viewer.id, role: 'viewer' }]);
+    editorToken = sign({ sub: editor.id }, getJwtSecret() as string, { expiresIn: '1h' });
+    viewerToken = sign({ sub: viewer.id }, getJwtSecret() as string, { expiresIn: '1h' });
+  });
+
+  it('needs write access to the workspace', async () => {
+    expect((await post(viewerToken, payload())).status).toBe(403);
+    expect((await request(server).post(`/api/workspaces/${workspace.id}/import-local`).send(payload())).status).toBe(401);
+  });
+
+  it('rejects what is not the expected shape, and attached files', async () => {
+    expect((await post(editorToken, { ...payload(), surprise: 1 })).status).toBe(400);
+    expect((await post(editorToken, payload({ migrationId: 'not-a-uuid' }))).status).toBe(400);
+    const p: any = payload();
+    p.requests[0].body = { mode: 'binary', binary: { sha256: 'a'.repeat(64) } };
+    expect((await post(editorToken, p)).status).toBe(400);
+    expect(await SqlCollection.count({ where: { workspaceId: workspace.id } })).toBe(0);
+  });
+
+  it('keeps the guest\'s ids, the tree, the favorites; the account\'s settings and existing global variables win', async () => {
+    const p: any = payload();
+    await request(server).put(`/api/workspaces/${workspace.id}/global-environment`).set('Cookie', `token=${editorToken}`).send({ variables: [{ key: 'g', value: 'workspace' }] });
+    const res = await post(editorToken, p);
+    expect(res.status).toBe(201);
+    expect(res.body.counts).toEqual({ collections: 1, folders: 1, requests: 1, snapshots: 1, environments: 1, history: 1 });
+    expect(res.body.idMap.collections).toEqual({});
+    expect(res.body.skippedGlobalKeys).toEqual(['g']);
+    expect((await SqlCollection.findByPk(p.collections[0].id))?.workspaceId).toBe(workspace.id);
+    expect((await SqlRequest.findByPk(p.requests[0].id))?.folderId).toBe(p.folders[0].id);
+    const globals = (await request(server).get(`/api/workspaces/${workspace.id}/global-environment`).set('Cookie', `token=${editorToken}`)).body.variables;
+    expect(globals).toEqual([{ key: 'g', value: 'workspace' }, { key: 'h', value: 'local' }]);
+    const settings = (await SqlUser.findByPk(editor.id))!.settings as any;
+    const parsed = typeof settings === 'string' ? JSON.parse(settings) : settings;
+    expect(parsed.timeout).toBe(30);
+    expect(parsed.favoriteRequests[workspace.id]).toEqual([p.requests[0].id]);
+    expect(parsed.pinnedCollections[workspace.id]).toEqual([p.collections[0].id]);
+  });
+
+  it('never overwrites a row: an id already taken gets a new one, returned in the id map', async () => {
+    const p: any = payload();
+    const taken = await SqlCollection.create({ id: p.collections[0].id, workspaceId: workspace.id, name: 'Mine', createdBy: editor.id, roles: '[]' });
+    const res = await post(editorToken, p);
+    expect(res.status).toBe(201);
+    const next = res.body.idMap.collections[p.collections[0].id];
+    expect(next).toMatch(/^[0-9a-f-]{36}$/);
+    expect((await SqlCollection.findByPk(taken.id))?.name).toBe('Mine');
+    expect((await SqlCollection.findByPk(next))?.name).toBe('Moved');
+    expect((await SqlRequest.findByPk(p.requests[0].id))?.collectionId).toBe(next);
+  });
+
+  it('a retry with the same migration id returns the first answer and writes nothing twice', async () => {
+    const p: any = payload();
+    const first = await post(editorToken, p);
+    const before = await SqlCollection.count();
+    const again = await post(editorToken, p);
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual(first.body);
+    expect(await SqlCollection.count()).toBe(before);
+    // a member without write access cannot use it either
+    expect((await post(viewerToken, p)).status).toBe(403);
   });
 });
 

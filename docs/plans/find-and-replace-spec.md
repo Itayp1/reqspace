@@ -35,7 +35,7 @@
 | U-3 | Global search | ב-Ctrl+K (`GlobalSearchModal`) פריט "**Find and replace in <collection>…**" שפותח את הדיאלוג על tab Find and replace. |
 | U-4 | שם הפעולה | "Add or set" (לא "Set value"); ברירת מחדל "Replace or create". |
 | U-5 | מיקום snippet | שלושה כפתורים (segmented), At the end כברירת מחדל. |
-| U-6 | Escape | Escape (וגם X / לחיצה מחוץ לדיאלוג) לא זורק בשקט טופס ממולא: אם יש Find/Replace/ערכים שהוזנו, שואל "Discard your changes?". טופס ריק נסגר מיד. |
+| U-6 | Escape | Escape (וגם X / Close / לחיצה מחוץ לדיאלוג) סוגר מיד, גם כשהוקלדו ערכים: בדיאלוג לא נשמר דבר עד Replace/Apply, ולכן אין שאלת "Discard your changes?" (בוטלה 2026-12-13). |
 | U-7 | Connection requests | פעולות Headers חלות גם על בקשות connection ששולחות את שורות ה-Headers. |
 
 ---
@@ -115,7 +115,7 @@
 
 בכל tab בחירת יעד. Find and replace: `URL · Query · Headers · Auth · Body · Pre-request Script · Tests · All`. Bulk edit: `Query · Headers · Auth · Body · Pre-request Script · Tests` (אין URL ואין All). מעבר בין tabs שומר את מה שהוזן בכל אחד.
 
-**Escape (U-6):** Escape, X או לחיצה מחוץ לדיאלוג כשיש ערכים שהוזנו -> "Discard your changes?" (Discard / Keep editing). טופס ריק נסגר מיד. Escape בתוך חלון האישור סוגר רק את חלון האישור.
+**Escape (U-6):** Escape, X, Close או לחיצה מחוץ לדיאלוג סוגרים מיד, גם כשהוקלדו ערכים (לא נשמר כלום עד Replace/Apply). Escape בתוך חלון האישור סוגר רק את חלון האישור.
 
 ### 6.1 Tab "Find and replace" (טקסט, כמו VS Code)
 
@@ -290,7 +290,7 @@ body: { previewId, include?: { [requestId]: 'all' | string[] /* matchIds */ }, e
 13. Body: Add or set / Remove field ב-form-data ו-urlencoded; בקשות raw ב-Unchanged.
 14. ערך סודי ממוסך ב-preview ולא נמצא בתשובת ה-preview.
 15. חלון האישור מציג ספירות, פעולות הרסניות ו-"This cannot be undone"; Cancel לא משנה כלום.
-16. Escape בטופס ממולא שואל "Discard your changes?" ולא סוגר בשקט; בטופס ריק סוגר מיד.
+16. Escape סוגר מיד, גם בטופס ממולא, בלי שאלת "Discard your changes?".
 17. בקשה שנשמרה ע"י משתמש אחר בין preview ל-apply -> 409, ושום בקשה לא השתנתה.
 18. משתמש B עם tab נקי רואה את הערך החדש בלי reload; tab מלוכלך (גם של אותו משתמש A) מקבל banner ולא נדרס בשקט.
 19. ב-fork מופיעה אזהרה, וההחלפה מותרת.

@@ -21,6 +21,9 @@ function withFilePaths(payload, files) {
 // an arbitrary remote server URL.
 contextBridge.exposeInMainWorld('reqspaceSetup', {
   choose: (choice) => ipcRenderer.send('setup-choice', choice),
+  // Validates and health-checks the address in the main process; resolves { url } or { error }.
+  checkServer: (kind, address) => ipcRenderer.invoke('reqspace:check-server', kind, address),
+  hostedUrl: () => ipcRenderer.invoke('reqspace:hosted-url'),
   pickDbFolder: () => ipcRenderer.invoke('reqspace:pick-db-folder'),
   defaultDbDir: () => ipcRenderer.invoke('reqspace:default-db-dir'),
 });
@@ -41,6 +44,8 @@ if (!process.argv.includes('--e2e-web-transport')) {
     certificatesChanged: () => ipcRenderer.send('reqspace:certificates-changed'),
     // Login screen escape hatch: restart in single-user offline mode.
     workOffline: () => ipcRenderer.send('reqspace:work-offline'),
+    // Login screen "Change": back to the start screen, keeping the current choice selected.
+    changeConnection: () => ipcRenderer.send('reqspace:change-connection'),
     // Live connections (Kafka, authenticated WebSocket); results are { ok, data | error }.
     connOpen: (id, kind, cfg) => ipcRenderer.invoke('reqspace:conn-open', id, kind, cfg),
     connClose: (id) => ipcRenderer.invoke('reqspace:conn-close', id),

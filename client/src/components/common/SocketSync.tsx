@@ -1,4 +1,5 @@
-﻿import { useEffect, useRef } from 'react';
+﻿import { useScriptHostStore } from '../../store/scriptHostStore';
+import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from '../../store/authStore';
 import { useCollectionStore, isWorkspaceLoading } from '../../store/collectionStore';
@@ -21,7 +22,8 @@ function isNewer(r: { version?: number; updatedAt?: any }, tab: { version?: numb
 export function SocketSync() {
   // Effects key on the id: a rename or role change builds a new workspace object and must not reconnect.
   const workspaceId = useAuthStore(state => state.activeWorkspace?._id);
-  const isAuthenticated = useAuthStore(state => state.isAuthenticated);
+  // A guest has no server to sync with.
+  const isAuthenticated = useAuthStore(state => state.isAuthenticated && !state.user?.isGuest);
   const socketRef = useRef<Socket | null>(null);
 
   useEffect(() => {
@@ -66,6 +68,7 @@ export function SocketSync() {
       // On reconnect after sleep, fetch full tree to be safe. On the first connect the explorer's own load is
       // usually still on the wire; asking again would only download the same tree twice.
       if (connectedBefore || !isWorkspaceLoading(workspaceId)) useCollectionStore.getState().loadWorkspace(workspaceId);
+      void useScriptHostStore.getState().load(workspaceId).catch(() => {});
       if (!connectedBefore) { connectedBefore = true; return; }
       void useSnapshotStore.getState().load(workspaceId);
       // Reconnect: events were missed, so also refresh environments and open tabs.
@@ -173,6 +176,7 @@ export function SocketSync() {
       if (auth.activeWorkspace?._id === p._id) auth.setActiveWorkspace(patch(auth.activeWorkspace));
     });
     // An invite was redeemed: an open members list swaps the pending row for the member.
+    socket.on('workspace:script-hosts', (p: { workspaceId: string }) => { if (p?.workspaceId === workspaceId) void useScriptHostStore.getState().load(workspaceId).catch(() => {}); });
     socket.on('workspace:members_changed', (p: { workspaceId: string }) =>
       window.dispatchEvent(new CustomEvent('workspace-members-changed', { detail: p.workspaceId })));
     socket.on('workspace:reordered', (payload) => useCollectionStore.getState().applyWorkspaceReordered(payload));

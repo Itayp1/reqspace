@@ -256,6 +256,8 @@ router.get('/config', async (_req: Request, res: Response) => {
     emailRegistration: smtpReady(config?.auth?.smtp) && !!publicUrl(),
     needsSetup: await needsSetup(),
     adminLoginDisabled: adminLoginDisabled(config),
+    // Guest mode: visitors work in this browser without an account. Off unless GUEST_MODE=true.
+    guestMode: process.env.GUEST_MODE === 'true',
   };
   // Public: only what the browser needs to start the redirect — never the secret.
   for (const id of OAUTH_PROVIDERS) {
@@ -560,9 +562,9 @@ for (const provider of OAUTH_PROVIDERS) {
 // ── PUT /api/auth/settings ───────────────────────────────────────────
 const ALLOWED_SETTINGS_KEYS = [
   'followRedirects', 'verifySsl', 'sendNoCacheHeader', 'encodeUrl', 'timeout',
-  'proxyEnabled', 'proxyUrl', 'noProxy', 'proxyAuthEnabled', 'proxyUsername', 'proxyPassword',
+  'proxyEnabled', 'proxyMode', 'proxyUrl', 'proxyScope', 'proxyDomains', 'noProxy', 'proxyAuthEnabled', 'proxyUsername', 'proxyPassword',
   'saveHistory', 'sendCookies', 'shortcuts', 'collectionSort', 'pinnedCollections', 'favoriteRequests', 'validateResponses',
-  'maxOpenTabs',
+  'maxOpenTabs', 'quoteTextVariables',
 ];
 
 router.put('/settings', validate(schemas.updateSettingsSchema), authenticate, cookieSessionOnly, async (req: AuthRequest, res: Response) => {

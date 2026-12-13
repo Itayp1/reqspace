@@ -9,6 +9,8 @@ import { X, UploadCloud, FileUp, Braces, Terminal, FileText, FileCode, TriangleA
 import * as yaml from 'js-yaml';
 import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
+import { useIsGuest } from '../../utils/guestMode';
+import { LockPanel } from '../common/GuestLock';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useToastStore } from '../../store/toastStore';
@@ -154,11 +156,12 @@ async function wsdlSchemaProblem(schemaId?: string): Promise<string | null> {
   }
 }
 
-export default function ImportModal({ onClose, initialFiles, initialTab }: { onClose: () => void; initialFiles?: File[]; initialTab?: 'wsdl' }) {
+export default function ImportModal({ onClose, initialFiles, initialTab, initialCurl }: { onClose: () => void; initialFiles?: File[]; initialTab?: 'wsdl' | 'curl'; initialCurl?: string }) {
   useEscape(onClose);
   const { activeWorkspace } = useAuthStore();
+  const isGuest = useIsGuest();
   const [activeTab, setActiveTab] = useState<'file' | 'openapi' | 'curl' | 'raw' | 'wsdl'>(initialTab ?? 'file');
-  const [rawData, setRawData] = useState('');
+  const [rawData, setRawData] = useState(initialCurl ?? '');
   const [openApiRaw, setOpenApiRaw] = useState('');
   const [wsdlUrl, setWsdlUrl] = useState('');
   const [loading, setLoading] = useState(false);
@@ -661,7 +664,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
               </div>
             </div>
           )}
-          {activeTab === 'wsdl' && !wsdlResult && (
+          {activeTab === 'wsdl' && isGuest && <LockPanel feature="wsdl" />}
+          {activeTab === 'wsdl' && !isGuest && !wsdlResult && (
             <div className="flex-1 flex flex-col">
               <label htmlFor="import-wsdl-input" className={labelClass}>WSDL URL</label>
               <input
@@ -809,7 +813,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab }: { onC
                 data-testid="import-submit"
                 onClick={handleImport}
                 disabled={
-                  loading || !!curlError || (activeTab === 'file' && fileQueue.some(f => !f.title.trim())) ||
+                  loading || !!curlError || (activeTab === 'wsdl' && isGuest) || (activeTab === 'file' && fileQueue.some(f => !f.title.trim())) ||
                   (activeTab === 'file' ? fileQueue.length === 0 : activeTab === 'openapi' ? !openApiRaw.trim() : (activeTab === 'curl' || activeTab === 'raw') ? !rawData.trim() : !wsdlUrl.trim() && !wsdlText.trim())
                 }
                 size="sm"
