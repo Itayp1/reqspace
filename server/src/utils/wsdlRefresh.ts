@@ -221,10 +221,47 @@ export function matchOperations(oldSet: ValidationSet, newSet: ValidationSet): M
 export const newKeyFor = (newSet: ValidationSet, key: string, matches?: Map<string, string | null>): string | null =>
   matches?.has(key) ? matches.get(key)! : findOperation(newSet, key)?.[0] ?? null;
 
+/** SOAP-REFRESH-DEFAULT: declared type of each element name in a set's schemas (local names; a name declared with two types is left out). */
+function elementTypes(set: ValidationSet): Map<string, string> {
+  const seen = new Map<string, string | null>();
+  for (const text of Object.values(set.files ?? {})) {
+    const doc = parseQuiet(text);
+    if (!doc) continue;
+    for (const el of Array.from(doc.getElementsByTagNameNS('http://www.w3.org/2001/XMLSchema', 'element')) as any[]) {
+      const name = el.getAttribute('name'), type = el.getAttribute('type');
+      if (!name) continue;
+      const t = type ? type.slice(type.indexOf(':') + 1) : null;
+      seen.set(name, seen.has(name) && seen.get(name) !== t ? null : t);
+    }
+  }
+  return new Map([...seen].filter((e): e is [string, string] => !!e[1]));
+}
+
+/** Element names inside a sample body's Body (SOAP Envelope / Header / Body left out), in document order. */
+function bodyElementNames(xml: string): string[] {
+  const doc = parseQuiet(xml);
+  if (!doc) return [];
+  const out: string[] = [];
+  const walk = (el: any) => { if (!['Envelope', 'Header', 'Body'].some((x) => isEnv(el, x))) out.push(el.localName); elementKids(el).forEach(walk); };
+  walk(doc.documentElement);
+  return [...new Set(out)];
+}
+
+/** What changed in an input's sample body, per element: "id: int → long; birthDate removed; email added". */
+function elementChanges(ob: string, nb: string, ot: Map<string, string>, nt: Map<string, string>): string[] {
+  const o = bodyElementNames(ob), n = bodyElementNames(nb);
+  return [
+    ...o.filter((x) => n.includes(x) && ot.get(x) && nt.get(x) && ot.get(x) !== nt.get(x)).map((x) => `${x}: ${ot.get(x)} → ${nt.get(x)}`),
+    ...o.filter((x) => !n.includes(x)).map((x) => `${x} removed`),
+    ...n.filter((x) => !o.includes(x)).map((x) => `${x} added`),
+  ];
+}
+
 export function diffSchemas(oldSet: ValidationSet, newSet: ValidationSet, oldPlanned: Map<string, PlannedRequest>, newPlanned: Map<string, PlannedRequest>): { operations: OpDiff[]; ports: PortDiff[]; matches: Map<string, string | null> } {
   const operations: OpDiff[] = [];
   const matched = new Set<string>();
   const matches = matchOperations(oldSet, newSet);
+  let types: [Map<string, string>, Map<string, string>] | undefined;
   const binding = (o: OperationMeta) => `SOAP ${o.soapVersion} · ${o.style} · ${o.use}`;
   const output = (o: OperationMeta) => (o.oneWay ? 'one-way' : qs(o.outputElement) || 'empty Body');
   const base = (key: string, op: OperationMeta) => ({ ...portOf(key, op), name: nameOf(key, op), input: qs(op.inputElement) || null, output: op.oneWay ? null : qs(op.outputElement) || null, oneWay: !!op.oneWay, soapVersion: op.soapVersion });
@@ -241,8 +278,12 @@ export function diffSchemas(oldSet: ValidationSet, newSet: ValidationSet, oldPla
     const faults = (x: OperationMeta) => (x.faults ?? []).map((f) => f.name).join(', ') || 'none';
     if (o.faults && faults(o) !== faults(n)) changes.push({ kind: 'faults', label: 'Faults', from: faults(o), to: faults(n) });
     const ob = oldPlanned.get(oldKey)?.body, nb = newPlanned.get(key)?.body;
-    if (ob !== undefined && nb !== undefined && canonicalXml(ob) !== canonicalXml(nb) && !changes.some((c) => c.kind === 'input')) {
-      changes.push({ kind: 'schema', label: 'Schema', text: 'The schema of the input changed: the sample body is different' });
+    if (ob !== undefined && nb !== undefined && !changes.some((c) => c.kind === 'input')) {
+      types ??= [elementTypes(oldSet), elementTypes(newSet)];
+      const what = elementChanges(ob, nb, ...types);
+      if (what.length || canonicalXml(ob) !== canonicalXml(nb)) {
+        changes.push({ kind: 'schema', label: 'Schema', text: `The schema of the input changed: ${what.length ? what.join('; ') : 'the sample body is different'}` });
+      }
     }
     const op = portOf(oldKey, o), np = portOf(key, n);
     // A renamed service / port alone is not a change of the operation: its requests only follow the new key.

@@ -1660,9 +1660,9 @@ describe('WSDL refresh helpers', () => {
 // RF-1 / RF-2: refresh matches operations across a renamed port / service and overloads by their input
 describe('WSDL refresh matching', () => {
   const XS = '<xs:schema targetNamespace="urn:t" elementFormDefault="qualified"><xs:element name="A"><xs:complexType><xs:sequence><xs:element name="a" type="xs:string"/></xs:sequence></xs:complexType></xs:element><xs:element name="B"><xs:complexType><xs:sequence><xs:element name="b" type="xs:string"/></xs:sequence></xs:complexType></xs:element></xs:schema>';
-  const W = (o: { svc?: string; port?: string; ops: [string, string][] }) => `<?xml version="1.0"?>
+  const W = (o: { svc?: string; port?: string; ops: [string, string][]; xs?: string }) => `<?xml version="1.0"?>
 <wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:tns="urn:t" targetNamespace="urn:t">
-<wsdl:types>${XS}</wsdl:types>
+<wsdl:types>${o.xs ?? XS}</wsdl:types>
 <wsdl:message name="InA"><wsdl:part name="p" element="tns:A"/></wsdl:message><wsdl:message name="InB"><wsdl:part name="p" element="tns:B"/></wsdl:message>
 <wsdl:portType name="PT">${o.ops.map(([n, x]) => `<wsdl:operation name="${n}"><wsdl:input name="${n}${x}" message="tns:In${x}"/></wsdl:operation>`).join('')}</wsdl:portType>
 <wsdl:binding name="Bd" type="tns:PT"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>${o.ops.map(([n, x]) => `<wsdl:operation name="${n}"><soap:operation soapAction="urn:${n}${x}"/><wsdl:input name="${n}${x}"><soap:body use="literal"/></wsdl:input></wsdl:operation>`).join('')}</wsdl:binding>
@@ -1699,6 +1699,17 @@ describe('WSDL refresh matching', () => {
     const onlyB = await imp(W({ ops: [['Get', 'B']] }));
     const b = run(o, onlyB, reqs);
     expect(b.r.map((x) => [x.id, x.status, inputOf(onlyB, x.newKey)])).toEqual([['rA', 'removed', null], ['rB', 'same', 'B']]);
+  });
+
+  it('SOAP-REFRESH-DEFAULT a changed input schema lists what changed per element (type changes, removed and added elements)', async () => {
+    const xs = (kids: string) => `<xs:schema targetNamespace="urn:t" elementFormDefault="qualified"><xs:element name="A"><xs:complexType><xs:sequence>${kids}</xs:sequence></xs:complexType></xs:element><xs:element name="B"><xs:complexType><xs:sequence><xs:element name="b" type="xs:string"/></xs:sequence></xs:complexType></xs:element></xs:schema>`;
+    const o = await imp(W({ ops: [['Get', 'A']], xs: xs('<xs:element name="id" type="xs:int"/><xs:element name="name" type="xs:string"/><xs:element name="birthDate" type="xs:date"/>') }));
+    const n = await imp(W({ ops: [['Get', 'A']], xs: xs('<xs:element name="id" type="xs:long"/><xs:element name="name" type="xs:string"/><xs:element name="email" type="xs:string"/>') }));
+    const { d } = run(o, n, []);
+    expect(d.operations[0].status).toBe('changed');
+    expect(d.operations[0].changes).toEqual([{ kind: 'schema', label: 'Schema', text: 'The schema of the input changed: id: int → long; birthDate removed; email added' }]);
+    const onlyType = await imp(W({ ops: [['Get', 'A']], xs: xs('<xs:element name="id" type="xs:long"/><xs:element name="name" type="xs:string"/><xs:element name="birthDate" type="xs:date"/>') }));
+    expect(run(o, onlyType, []).d.operations[0].changes.map((c: any) => c.text)).toEqual(['The schema of the input changed: id: int → long']);
   });
 });
 

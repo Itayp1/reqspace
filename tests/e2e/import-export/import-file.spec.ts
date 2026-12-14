@@ -2255,7 +2255,11 @@ ${body}
       // UX P3: code shows the characters as typed (no --> / <= ligatures).
       expect(await editedRow.locator('pre').first().evaluate((el) => getComputedStyle(el).fontVariantLigatures)).toBe('none');
       const opts = dlg.getByTestId('wsdl-refresh-options');
-      await expect(opts.getByTestId('wsdl-refresh-opt-removed')).toHaveValue('delete');
+      // SOAP-REFRESH-DEFAULT: requests of removed operations are kept and marked unless Delete is picked.
+      await expect(opts.getByTestId('wsdl-refresh-opt-removed')).toHaveValue('mark');
+      await expect(opts).not.toContainText('cannot be restored');
+      await expect(dlg.getByTestId('wsdl-refresh-summary-line')).toContainText('1 marked “Not in WSDL”');
+      await opts.getByTestId('wsdl-refresh-opt-removed').selectOption('delete');
       await expect(opts).toContainText('cannot be restored');
       await expect(opts.getByTestId('wsdl-refresh-opt-keep-values')).toBeChecked();
       await expect(opts.getByTestId('wsdl-refresh-opt-backup')).toBeChecked();
@@ -2362,6 +2366,20 @@ ${body}
       await expect(dlg.getByTestId('wsdl-refresh-error')).toContainText('changed since this review');
       await expect(dlg.getByTestId('wsdl-refresh-error')).toContainText('Nothing was changed');
       await expect(dlg.getByTestId('wsdl-refresh-result')).toHaveCount(0);
+    });
+
+    test('UI: SOAP-REFRESH-DEFAULT no removed operations: no choice about them', async ({ page }) => {
+      await seedUi(page, 'wsdl_refresh_none_removed');
+      await page.getByTestId('node-RefreshSvc').click({ button: 'right' });
+      await page.getByTestId('context-menu-refresh-wsdl').click();
+      const dlg = page.getByTestId('wsdl-refresh-dialog');
+      await dlg.getByTestId('wsdl-refresh-mode-paste').check();
+      await dlg.getByTestId('wsdl-refresh-paste').fill(refreshWsdl({ ...V2, legacy: true }));
+      await dlg.getByTestId('wsdl-refresh-check').click();
+      await expect(dlg.getByTestId('wsdl-refresh-filter-removed')).toContainText('0');
+      await expect(dlg.getByTestId('wsdl-refresh-options')).toBeVisible();
+      await expect(dlg.getByTestId('wsdl-refresh-opt-removed')).toHaveCount(0);
+      await expect(dlg.getByTestId('wsdl-refresh-options')).not.toContainText('removed operations');
     });
 
     test('UI: paste a WSDL from the WSDL tab of the collection; errors change nothing, the same WSDL is up to date; the Body link refreshes too @electron', async ({ page }) => {
