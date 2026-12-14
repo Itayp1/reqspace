@@ -5,6 +5,9 @@ import { useToastStore } from './toastStore';
 import { useAuthStore } from './authStore';
 import { toRequestPayload } from '../utils/requestPayload';
 
+/** R5-TOAST-NO-NAME: stands for a collection whose name is unknown (see quotedName in utils/collectionAccess). */
+export const NAMELESS_COLLECTION = '(unnamed collection)';
+
 const runWhenIdle = (fn: () => void) =>
   typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 0);
 
@@ -300,6 +303,10 @@ async function syncOpenTabsRequest(id: string, change: { name: string; collectio
     for (const t of state.tabs.filter(isTarget)) {
       // DELETE-DRAFT: someone else's delete never throws unsaved edits away; Save then offers "Save as new".
       if (change === 'deleted-remotely' && t.isDirty) {
+        // The "newer version" banner no longer applies: the deleted banner replaces it.
+        if (t.tabId) { const { useConflictBanner } = await import('./conflictStore'); useConflictBanner.getState().drop(t.tabId); }
+        const mark = <T extends { _id?: string; tabType?: string } | null>(x: T): T => (x && isTarget(x) ? { ...x, deletedRemotely: true } : x);
+        useRequestStore.setState((s) => ({ tabs: s.tabs.map(mark), activeRequest: mark(s.activeRequest) }));
         // R4-FALSE-DELETED: a view-only tab has no Save, so the toast does not offer it.
         useToastStore.getState().addToast('info', canEditCollection(t.collectionId) && !t.lostAccess
           ? `"${t.name}" was deleted. Your unsaved changes are still in its tab; Save keeps them as a new request.`
@@ -387,7 +394,7 @@ export async function loseCollectionAccess(collectionId: string, name: string, t
   const mark = <T extends { collectionId?: string; tabType?: string } | null>(t: T): T => (ofIt(t) ? { ...t, lostAccess: name } : t);
   useRequestStore.setState((st) => ({ tabs: st.tabs.map(mark), activeRequest: mark(st.activeRequest) }));
   useCollectionStore.setState((st) => ({ collections: st.collections.filter((c) => c._id !== collectionId) }));
-  useToastStore.getState().addToast('info', toast, undefined, `You no longer have access to “${name}”`);
+  useToastStore.getState().addToast('info', toast, undefined, `You no longer have access to ${!name || name === NAMELESS_COLLECTION ? 'a collection' : `“${name}”`}`);
 }
 
 // R4-LIMITED-STALE-TAB: a tab restored after a reload may belong to a collection this user can no longer open (it is
@@ -400,7 +407,7 @@ async function dropTabsWithoutAccess(collections: Collection[], names: Map<strin
     if (!t._id || !t.collectionId || t.tabType === 'environment' || t.lostAccess || visible.has(t.collectionId) || lost.has(t.collectionId)) return;
     try { await api.get(`/requests/${t._id}`); } catch (e: any) { if (e?.response?.status === 404) lost.add(t.collectionId); }
   }));
-  for (const id of lost) await loseCollectionAccess(id, names.get(id) ?? 'its collection', 'Its open tabs were closed; unsaved changes stay in their tab.');
+  for (const id of lost) await loseCollectionAccess(id, names.get(id) ?? NAMELESS_COLLECTION, 'Its open tabs were closed; unsaved changes stay in their tab.');
 }
 
 // R3-5: the open collections and folders are kept on this device, per user and workspace (oldest opened drop out first).
