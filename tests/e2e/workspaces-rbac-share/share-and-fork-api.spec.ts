@@ -1,5 +1,5 @@
 import { test, expect, type APIRequestContext, type Page, API_URL, request as pwRequest, registerApi } from '../fixtures';
-import { apiAsAdmin, registerUser, createCollectionUi, openNodeMenu, startNewRequest } from '../helpers';
+import { apiAsAdmin, registerUser, createCollectionUi, openNodeMenu, startNewRequest, expandNode } from '../helpers';
 import { makeUser, newCtx, makeWorkspace } from './invite-helpers';
 test.describe('Share links and forks (API + share page)', () => {
   // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
@@ -463,6 +463,28 @@ test.describe('Share links and forks (API + share page)', () => {
     await expect(page.getByTestId('share-page-fork')).toBeVisible();
     await page.getByTestId('share-page-fork').click();
     await expect.poll(async () => (await (await u.ctx.get(`/api/workspaces/${u.wsId}/collections`)).json()).length).toBe(2);
+  });
+
+  // SHARE-COPY (public-link-clarity §3, option A for a fork): the page and the fork say it is a snapshot of the link.
+  test('[M1.14] [SHARE-COPY] a fork says it does not get the sharer\'s later updates, and its bar opens the link', async ({ page }) => {
+    const sharer = await newUser('m114s');
+    const { colId } = await mkCollection(sharer.ctx, sharer.wsId, 'Snapshot Src', [{ name: 'Snap Req', url: 'http://x.test' }]);
+    const id = await share(sharer.ctx, colId);
+    const u = await newUser('m114f');
+    await loginUi(page, u);
+    await page.goto(`/share/${id}`);
+    await expect(page.getByTestId('share-copy-help')).toContainText('Your fork won’t change when');
+    await expect(page.getByTestId('share-copy-help')).toContainText('This link always shows the latest version.');
+    await page.getByTestId('share-page-fork').click();
+    await expect(page.getByText('It won’t get later updates from this link.')).toBeVisible();
+    await expandNode(page, 'Snapshot Src');
+    await page.getByTestId('node-Snap Req').click();
+    const bar = page.getByTestId('copy-info');
+    await expect(bar).toContainText(/^Copied from .+ shared link on .+\. It doesn’t get their later updates\./);
+    await expect(page.getByTestId('copy-follow-icon')).toHaveCount(0);
+    await page.getByTestId('copy-open-link').click();
+    await expect(page).toHaveURL(new RegExp(`/share/${id}$`));
+    await expect(page.getByTestId('shared-collection-name')).toHaveText('Snapshot Src');
   });
 
   // EXPLORE-FORK: "Fork to my workspace" from a link made a flat copy with no folders, params, body or auth.

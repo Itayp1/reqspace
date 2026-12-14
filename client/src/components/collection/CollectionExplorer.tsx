@@ -1,4 +1,5 @@
 import React, { Fragment, startTransition, useState, useRef, useEffect, useMemo, useCallback, createContext, useContext } from 'react';
+import { CopyFollowIcon } from '../share/ShareCopyBar';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useCollectionStore, findFolder, placePath, treeOpenSaving } from '../../store/collectionStore';
@@ -1026,6 +1027,7 @@ const CollectionNodeImpl = ({
             <GitFork size={12} className="text-text-muted" role="img" aria-label="Fork" data-testid={`fork-badge-${collection.name}`} />
           </span>
         )}
+        {!isRenaming && <CopyFollowIcon collection={collection} />}
         {!isRenaming && forkSyncError && (
           <span title={`Fork sync is failing: ${forkSyncError}`} className="shrink-0 mx-1 inline-flex">
             <AlertTriangle

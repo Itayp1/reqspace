@@ -459,9 +459,84 @@ test.describe('guest mode', () => {
     await page.goto('/');
     await expect(page.getByTestId('guest-identity')).toBeVisible();
     await page.goto(`/share/${link.shortId}`);
+    // Option B (public-link-clarity §3): the copy follows the link, and the page says so before the click.
+    await expect(page.getByTestId('share-page-save-local')).toHaveText(/Save to Local workspace/);
+    await expect(page.getByTestId('share-copy-help')).toContainText('Your own edits to it are kept.');
     await page.getByTestId('share-page-save-local').click();
+    await expect(page.getByText(/is in your Local workspace and will get/)).toBeVisible();
     await expect(page.getByTestId('node-Shared Copy')).toBeVisible();
     await treeNode(page, 'Shared Copy').click();
     await expect(page.getByTestId('node-Shared Req')).toBeVisible();
+    await expect(page.getByTestId('copy-follow-icon')).toBeVisible();
+    await page.getByTestId('node-Shared Req').click();
+    await expect(page.getByTestId('copy-info')).toContainText('Follows');
+    await expect(page.getByTestId('copy-info')).toContainText('Updated just now');
+  });
+
+  test('[GUEST-3] [SHARE-COPY] the saved copy offers the sharer\'s changes, applies them only on Get updates, and says when the link is off', async ({ page, context }) => {
+    const email = await makeAccount('follow');
+    const owner = await pwRequest.newContext({ baseURL: API_URL });
+    await owner.post('/api/auth/login', { data: { email, password: 'password123' } });
+    const list = await (await owner.get('/api/workspaces')).json();
+    const ws = (Array.isArray(list) ? list : list.workspaces)[0];
+    const col = await (await owner.post(`/api/workspaces/${ws._id ?? ws.id}/collections`, { data: { name: 'Follow Copy' } })).json();
+    const colId = col._id ?? col.id;
+    const kept = await (await owner.post(`/api/collections/${colId}/requests`, { data: { name: 'Kept Req', method: 'GET', url: 'https://guest.example.test/kept' } })).json();
+    const plain = await (await owner.post(`/api/collections/${colId}/requests`, { data: { name: 'Plain Req', method: 'GET', url: 'https://guest.example.test/plain' } })).json();
+    const link = await (await owner.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false } } })).json();
+
+    await guestServer(context);
+    await page.goto('/');
+    await expect(page.getByTestId('guest-identity')).toBeVisible();
+    await page.goto(`/share/${link.shortId}`);
+    await page.getByTestId('share-page-save-local').click();
+    await expandNode(page, 'Follow Copy');
+    // The guest edits one request of the copy and saves it.
+    await page.getByTestId('node-Kept Req').click();
+    await page.getByTestId('request-url-input').fill('https://guest.example.test/mine');
+    await page.getByTestId('request-save-btn').click();
+    await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+    await expect(page.getByTestId('copy-info')).toContainText('Follows');
+
+    // The sharer changes both requests and adds one.
+    await owner.put(`/api/requests/${kept._id ?? kept.id}`, { data: { url: 'https://guest.example.test/kept-v2' } });
+    await owner.put(`/api/requests/${plain._id ?? plain.id}`, { data: { url: 'https://guest.example.test/plain-v2' } });
+    await owner.post(`/api/collections/${colId}/requests`, { data: { name: 'New Req', method: 'GET', url: 'https://guest.example.test/new' } });
+
+    // The link's page lists the changes and says the saved copy gets them too.
+    await page.goto(`/share/${link.shortId}`);
+    await expect(page.getByTestId('share-update-summary')).toContainText('1 request added, 2 changed.');
+    await expect(page.getByTestId('share-copy-line')).toHaveText('Your saved copy in Local workspace gets these changes too.');
+    await page.goto('/');
+    await expandNode(page, 'Follow Copy');
+    await expect(page.getByTestId('copy-follow-dot')).toBeVisible();
+    await page.getByTestId('node-Plain Req').click();
+    const bar = page.getByTestId('copy-update-bar');
+    await expect(bar).toContainText('updated the shared Follow Copy: 1 request added, 2 changed.');
+    await expect(bar).toContainText('You changed Kept Req too: Get updates keeps your version of it.');
+    // Nothing is applied before the click.
+    await expect(page.getByTestId('node-New Req')).toHaveCount(0);
+
+    await page.getByTestId('copy-later').click();
+    await expect(bar).toHaveCount(0);
+    await page.getByTestId('copy-follow-icon').click();
+    await expect(bar).toBeVisible();
+
+    await page.getByTestId('copy-get-updates').click();
+    await expect(page.getByText('Follow Copy now matches the shared link.')).toBeVisible();
+    await expect(page.getByTestId('node-New Req')).toBeVisible();
+    await expect(page.getByTestId('copy-info')).toContainText('Follows');
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://guest.example.test/plain-v2');
+    await page.getByTestId('node-Kept Req').click();
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://guest.example.test/mine');
+
+    // The sharer turns the link off: the copy stays and says so.
+    await owner.delete(`/api/share/${link.shortId}`);
+    await owner.dispose();
+    await page.reload();
+    await expandNode(page, 'Follow Copy');
+    await page.getByTestId('node-Plain Req').click();
+    await expect(page.getByTestId('copy-link-off')).toContainText('turned off the shared link. This copy stays as it is and won’t get updates.');
+    await expect(page.getByTestId('node-New Req')).toBeVisible();
   });
 });

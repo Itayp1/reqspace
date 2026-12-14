@@ -13,6 +13,7 @@ import { SharedSnapshots } from '../components/share/SharedSnapshots';
 import { useShareDrafts, summarizeView, diffSharedViews, changeCounts, readSeen, writeSeen, type SharedSummary, type ShareChange } from '../utils/shareDrafts';
 import { customConfirm } from '../utils/dialog';
 import { MissingVariablesModal } from '../components/collection/MissingVariablesModal';
+import { rememberFork } from '../components/share/ShareCopyBar';
 import {
   shareVarsKey, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, privateTargetNotice, hostPort, buildShareSend,
   type MissingVariable,
@@ -177,6 +178,12 @@ export default function SharedCollectionPage() {
   const isAuthenticated = signedIn && !user?.isGuest;
   const isGuest = signedIn && !!user?.isGuest;
   const [forking, setForking] = useState(false);
+  /** A guest has a copy of this link in the Local workspace (the update banner says it gets the changes too). */
+  const [hasCopy, setHasCopy] = useState(false);
+  useEffect(() => {
+    if (!isGuest) return;
+    api.get('/workspaces/local/collections').then(res => setHasCopy((res.data ?? []).some((c: any) => c.shareOrigin?.shortId === shortId))).catch(() => {});
+  }, [isGuest, shortId]);
   const [session, setSession] = useState<Record<string, string>>(() => { try { return JSON.parse(read(shareVarsKey(shortId)) || '{}'); } catch { return {}; } });
   const [pending, setPending] = useState<{ req: any; missing: MissingVariable[] } | null>(null);
   const [reveal, setReveal] = useState<Record<string, boolean>>({});
@@ -353,8 +360,10 @@ export default function SharedCollectionPage() {
     if (!activeWorkspace) return;
     setForking(true);
     try {
-      await api.post('/share/' + shortId + '/fork', { workspaceId: activeWorkspace._id }, { headers: authHeaders() });
-      useToastStore.getState().addToast('success', 'Collection forked to your workspace');
+      const res = await api.post('/share/' + shortId + '/fork', { workspaceId: activeWorkspace._id }, { headers: authHeaders() });
+      // A fork is a snapshot (option A): only the user who forked it is reminded where it came from (this browser).
+      if (res.data?.collectionId) rememberFork(String(res.data.collectionId), { shortId, sharedBy: data?.sharedBy ?? null, at: new Date().toISOString() });
+      useToastStore.getState().addToast('success', 'It won’t get later updates from this link.', undefined, 'Collection forked to your workspace');
       navigate('/');
     } catch (err: any) {
       useToastStore.getState().addToast('error', err.response?.data?.message || 'Fork failed');
@@ -362,24 +371,14 @@ export default function SharedCollectionPage() {
     setForking(false);
   };
 
-  // A guest copies what the page shows into the Local workspace, through the local backend (no server call).
+  // A guest copies what the page shows into the Local workspace, through the local backend (no server call). The copy
+  // remembers the link and offers its later changes (public-link-clarity §3, option B).
   const saveToLocal = async () => {
     setForking(true);
     try {
-      const { data: col } = await api.post('/workspaces/local/collections', { name: data.collection.name, description: data.collection.description || '' });
-      const made = new Map<number, string>();
-      const addFolders = async (parent: number | null) => {
-        for (const f of folders.filter(x => (x.parent ?? null) === parent).sort(byOrder)) {
-          const { data: row } = await api.post(`/collections/${col._id}/folders`, { name: f.name, parentFolderId: parent == null ? null : made.get(parent) });
-          made.set(f.key, row._id);
-          await addFolders(f.key);
-        }
-      };
-      await addFolders(null);
-      for (const r of [...requests].sort(byOrder)) {
-        await api.post(`/collections/${col._id}/requests`, { name: r.name, method: r.method, url: r.url, description: r.description, headers: r.headers, params: r.params, body: r.body, auth: r.auth, folderId: r.folder == null ? null : made.get(r.folder), order: r.order });
-      }
-      useToastStore.getState().addToast('success', `${data.collection.name} is in your Local workspace`, undefined, 'Copy saved');
+      await api.post('/workspaces/local/share-copy', { view: { ...data, requests }, origin: { shortId } });
+      setHasCopy(true);
+      useToastStore.getState().addToast('success', `${data.collection.name} is in your Local workspace and will get ${data.sharedBy ? `${data.sharedBy}’s updates` : 'the updates from this link'}.`, undefined, 'Saved');
       navigate('/');
     } catch {
       useToastStore.getState().addToast('error', 'The copy could not be saved in this browser.');
@@ -716,6 +715,7 @@ export default function SharedCollectionPage() {
                     <button type="button" data-testid="share-changes-ok" onClick={acknowledge} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">OK</button>
                   </div>
                 </div>
+                {hasCopy && <p data-testid="share-copy-line" className="mt-1 text-text-muted">Your saved copy in Local workspace gets these changes too.</p>}
                 {showChanges && (
                   <ul data-testid="share-change-list" className="mt-2 space-y-1">
                     {diff.changes.map(c => (
@@ -758,8 +758,13 @@ export default function SharedCollectionPage() {
               title="Saves the shared version in this browser, not your edits."
               className="mt-3 inline-flex items-center gap-2 bg-primary-strong text-white px-3 py-1.5 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary-strong-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2"
             >
-              <GitFork size={16} aria-hidden="true" /> Save a copy to Local workspace
+              <GitFork size={16} aria-hidden="true" /> Save to Local workspace
             </button>
+          )}
+          {(isGuest || (isAuthenticated && activeWorkspace)) && (
+            <p data-testid="share-copy-help" className="mt-1 text-xs text-text-muted">{isGuest
+              ? `It keeps getting ${who ? `${who}’s` : 'this link’s'} updates. Your own edits to it are kept.`
+              : `Your fork won’t change when ${who || 'the person who shared it'} updates this collection. This link always shows the latest version.`}</p>
           )}
         </div>
 
