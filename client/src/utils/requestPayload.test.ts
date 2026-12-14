@@ -11,7 +11,7 @@ import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from '
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
 import { decodeResponseText } from '../transport/browser';
-import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem } from '../validation/soap';
+import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem, soapFaultSummary } from '../validation/soap';
 import { chipOf } from '../validation/store';
 import { insertInBody } from './bodyInsert';
 import { useRequestStore } from '../store/requestStore';
@@ -1386,6 +1386,25 @@ describe('descriptions: the safe Markdown renderer', () => {
     expect(descriptionSummary('\n```\ncode\n```\n## **Create** an `order` for [the shop](https://acme.test)')).toBe('Create an order for the shop');
     expect(descriptionSummary('- uses user_id')).toBe('uses user_id');
     expect(descriptionSummary('')).toBe('');
+  });
+});
+
+describe('SOAP-FAULT-SUMMARY: the one-line summary of a SOAP Fault response', () => {
+  it('SOAP 1.1: faultcode, faultstring and the first line of detail', () => {
+    const xml = `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring xml:lang="en">Invalid user id</faultstring><detail><e:Err xmlns:e="urn:e">
+      id must be positive
+      (got -1)</e:Err></detail></s:Fault></s:Body></s:Envelope>`;
+    expect(soapFaultSummary(xml)).toBe('SOAP Fault · s:Client: Invalid user id · id must be positive');
+  });
+  it('SOAP 1.2: Code/Value and Reason/Text; no detail', () => {
+    const xml = `<?xml version="1.0"?><env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"><env:Body><env:Fault><env:Code><env:Value>env:Sender</env:Value><env:Subcode><env:Value>m:Bad</env:Value></env:Subcode></env:Code><env:Reason><env:Text xml:lang="en">Bad request</env:Text></env:Reason></env:Fault></env:Body></env:Envelope>`;
+    expect(soapFaultSummary(xml)).toBe('SOAP Fault · env:Sender: Bad request');
+  });
+  it('not a Fault, not XML, or a Fault outside an envelope: nothing', () => {
+    expect(soapFaultSummary('<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><R/></s:Body></s:Envelope>')).toBeNull();
+    expect(soapFaultSummary('{"faultcode":"x"}')).toBeNull();
+    expect(soapFaultSummary('<Fault><faultcode>x</faultcode></Fault>')).toBeNull();
+    expect(soapFaultSummary('<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault>')).toBeNull();
   });
 });
 
