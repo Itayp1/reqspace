@@ -386,7 +386,7 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await loginAndOpenRunner(page, u.email, 'RunCol');
       await page.getByTestId('collection-runner-run-btn').click();
       await expect(page.getByTestId('collection-runner-rerun-failed-btn')).toBeVisible();
-      await page.getByRole('button', { name: 'Close' }).click();
+      await page.getByTestId('collection-runner-modal').getByLabel('Close').click();
       await expect(page.getByTestId('collection-runner-modal')).toHaveCount(0);
       await openRunner(page, 'RunCol');
       await expect(page.getByTestId('collection-runner-rerun-failed-btn')).toBeVisible();
