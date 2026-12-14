@@ -333,6 +333,9 @@ router.post(
       targetType: 'Workspace', targetId: req.params.id, ip: req.ip,
       details: { email: normalized, role },
     });
+    // EXPLORE-R2-INVITE-LIVE (owner decision 2026-12-14): an invitee who is signed in now is told at once. Their app
+    // reloads its workspace list, and that request redeems the invite (authenticate). The reply stays the same.
+    if (existing) emitToUser(String(existing._id), 'workspace:added', { workspaceId: req.params.id });
 
     return res.status(201).json({ message: 'Invitation sent', invite: { email: normalized, role } });
   }

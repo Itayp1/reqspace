@@ -177,6 +177,21 @@ test.describe('Workspace Management', () => {
   // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
   test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
 
+  // EXPLORE-R2-INVITE-LIVE: an existing user invited by email saw nothing until they reloaded.
+  test('an existing user invited by email gets the workspace live, with a notice, without reloading', async ({ browser }) => {
+    const memberCtx = await browser.newContext();
+    const memberPage = await memberCtx.newPage();
+    const memberEmail = await registerUser(memberPage, 'live_inv', 'Live Invitee');
+    const owner = (await makeUser('live_owner')).ctx;
+    const wsName = `Live Invite ${Date.now()}`;
+    const ws = await makeWorkspace(owner, wsName);
+    expect((await owner.post(`/api/workspaces/${ws}/members`, { data: { email: memberEmail, role: 'viewer' } })).status()).toBe(201);
+    await expect(memberPage.getByText(`You now have access to ${wsName}`)).toBeVisible();
+    await expectWorkspaceListed(memberPage, wsName);
+    await expect.poll(async () => (await members(owner, ws)).some(m => m.userId?.email === memberEmail)).toBe(true);
+    await memberCtx.close();
+  });
+
   test('removing a member immediately revokes their access', async ({ browser }) => {
     const ownerContext = await browser.newContext();
     const ownerPage = await ownerContext.newPage();

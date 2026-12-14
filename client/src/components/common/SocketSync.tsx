@@ -158,7 +158,15 @@ export function SocketSync() {
       leaveWorkspace(p.workspaceId, 'You no longer have access to this workspace'));
     // Added to (or duplicated into) a workspace: refresh the list so it shows up without a reload.
     socket.on('workspace:added', async () => {
-      try { useAuthStore.getState().setWorkspaces((await api.get('/workspaces')).data); } catch { /* next focus/reconnect retries */ }
+      try {
+        const before = new Set(useAuthStore.getState().workspaces.map((w: any) => w._id));
+        const list = (await api.get('/workspaces')).data;
+        useAuthStore.getState().setWorkspaces(list);
+        // EXPLORE-R2-INVITE-LIVE: say which workspace just appeared (an invite or a link joined elsewhere).
+        if (before.size) for (const w of Array.isArray(list) ? list : []) {
+          if (!before.has(w._id)) useToastStore.getState().addToast('info', `You now have access to ${w.name}`);
+        }
+      } catch { /* next focus/reconnect retries */ }
     });
     socket.on('workspace:role_changed', (p: { workspaceId: string; role: string }) => {
       const auth = useAuthStore.getState();
