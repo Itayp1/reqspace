@@ -2,6 +2,8 @@ import { useRequestStore } from '../../store/requestStore';
 import type { RequestAuth } from '../../store/requestStore';
 import { Eye, EyeOff } from 'lucide-react';
 import { useState } from 'react';
+import { useCollectionStore } from '../../store/collectionStore';
+import { folderChainClosestFirst, inheritedAuthSource } from '../../utils/requestAuth';
 
 const AUTH_TYPES: Array<{ value: RequestAuth['type']; label: string }> = [
   { value: 'inherit', label: 'Inherit auth from parent' },
@@ -27,6 +29,11 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
   const { activeRequest, updateActiveRequest } = useRequestStore();
   const [showToken, setShowToken] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const inheritFrom = useCollectionStore(st => {
+    if (controlled || activeRequest?.auth?.type !== 'inherit' || !activeRequest.collectionId) return '';
+    const folders = st.foldersByCollection[activeRequest.collectionId];
+    return inheritedAuthSource(folderChainClosestFirst(activeRequest.folderId, Array.isArray(folders) ? folders : []), st.collections.find(c => c._id === activeRequest.collectionId));
+  });
 
   const controlled = onChange !== undefined;
   if (!controlled && !activeRequest) return null;
@@ -206,6 +213,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
       {auth.type === 'inherit' && (
         <div className="p-4 bg-surface rounded-lg text-sm text-text-muted">
           This request will inherit authorization from its parent folder or collection.
+          {inheritFrom && <div data-testid="auth-inherit-source" className="mt-1 font-medium text-text">{inheritFrom}</div>}
         </div>
       )}
 
