@@ -1298,6 +1298,13 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect((await as('editor2').post(`/api/workspaces/${ws.id}/collections`, { name: 'x', copyAccessFrom: src.id })).status).toBe(404);
     });
 
+    it('R4-ADD-VIEWER-EDIT adding a workspace viewer with Can edit stores Can edit (the list may raise)', async () => {
+      const col = await SqlCollection.create({ workspaceId: ws.id, name: `Raise ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]' });
+      const v = (await as('owner').put(`/api/collections/${col.id}/access/people`, { userId: U.viewer.id, role: 'editor' }).expect(200)).body;
+      expect(v.people.find((p: any) => p.userId === U.viewer.id).role).toBe('editor');
+      expect((await as('viewer').post(`/api/collections/${col.id}/requests`, { name: 'x', method: 'GET', url: 'http://x.test' })).status).toBe(201);
+    });
+
     it('R4-TREE-SECRETS live collection events reach Can view people with secret variables blank', async () => {
       const { col } = await secretCol('Live');
       const sockets = ['owner', 'editor', 'viewer'].map((k) => ({ id: `s-${k}`, data: { userId: U[k].id } }));

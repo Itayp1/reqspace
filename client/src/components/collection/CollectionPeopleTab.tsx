@@ -42,8 +42,10 @@ export function CollectionPeopleTab({ collectionId }: { collectionId: string }) 
 
   const listed = useMemo(() => new Set((view?.people ?? []).map(keyOf)), [view]);
   const q = text.trim().toLowerCase();
+  // R4-ADD-VIEWER-EDIT: a picked suggestion fills the box (with their email), so the access chosen beside Add applies.
+  const picked = (view?.members ?? []).some((m) => m.email && m.email.toLowerCase() === q);
   const suggestions = useMemo(() => (view?.members ?? [])
-    .filter((m) => !listed.has(m.userId) && q && (m.name.toLowerCase().includes(q) || m.email.toLowerCase().includes(q))), [view, listed, q]);
+    .filter((m) => !picked && !listed.has(m.userId) && q && (m.name.toLowerCase().includes(q) || m.email.toLowerCase().includes(q))), [view, listed, q, picked]);
   const isNewEmail = EMAIL_RE.test(text.trim()) && !(view?.members ?? []).some((m) => m.email.toLowerCase() === q)
     && !(view?.owners ?? []).some((o) => o.email.toLowerCase() === q) && !listed.has(text.trim());
 
@@ -78,12 +80,14 @@ export function CollectionPeopleTab({ collectionId }: { collectionId: string }) 
       if (await put({ userId: pick.userId, role: addRole })) {
         toast('success', `${pick.name} can now ${verb(addRole)} “${col}”.`, undefined, 'Access updated');
         setText('');
+        setAddError('');
       }
       return;
     }
     if (await put({ email: t.toLowerCase(), role: addRole })) {
       toast('success', `${t.toLowerCase()} will see only “${col}” after they sign in.`, undefined, 'Invitation sent');
       setText('');
+      setAddError('');
     }
   };
 
@@ -136,7 +140,7 @@ export function CollectionPeopleTab({ collectionId }: { collectionId: string }) 
                 <ul data-testid="share-suggestions" role="listbox" aria-label="Suggestions" className="absolute z-10 left-0 right-0 mt-1 border border-border rounded bg-background shadow-lg max-h-56 overflow-y-auto">
                   {suggestions.map((m) => (
                     <li key={m.userId} role="option" aria-selected="false">
-                      <button type="button" data-testid={`share-sugg-${m.userId}`} onClick={() => void add(m)} className="w-full text-left px-3 py-2 hover:bg-surface focus-visible:bg-surface">
+                      <button type="button" data-testid={`share-sugg-${m.userId}`} onClick={() => { if (m.email) { setText(m.email); setAddError(''); } else void add(m); }} className="w-full text-left px-3 py-2 hover:bg-surface focus-visible:bg-surface">
                         <span className="block text-sm" dir="auto">{m.name}</span>
                         <span className="block text-xs text-text-muted">{m.email} · {WS_LABEL[m.workspaceRole] ?? m.workspaceRole}</span>
                       </button>
@@ -153,7 +157,7 @@ export function CollectionPeopleTab({ collectionId }: { collectionId: string }) 
                 </ul>
               )}
             </div>
-            <select data-testid="share-add-role" aria-label="Access for the people you add" value={addRole} onChange={(e) => setAddRole(e.target.value as Access)} className={field}>
+            <select data-testid="share-add-role" aria-label="Access for the people you add" value={addRole} onChange={(e) => { setAddRole(e.target.value as Access); setAddError(''); }} className={field}>
               <option value="viewer">Can view</option>
               <option value="editor">Can edit</option>
             </select>

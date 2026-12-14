@@ -225,6 +225,41 @@ describe('ShareLinkModal revoke', () => {
       expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { email: 'lee@vendor.test', role: 'viewer' });
     });
 
+    it('R4-ADD-VIEWER-EDIT: Add stores the access chosen beside it (a viewer raised to Can edit), and clears the old error', async () => {
+      await open(view());
+      await act(async () => { $('share-add-btn').click(); });
+      expect($('share-add-error')).not.toBeNull();
+      await type('Noa');
+      await act(async () => {
+        const sel = $('share-add-role') as unknown as HTMLSelectElement;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'editor');
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      mocks.put.mockResolvedValue({ data: view({ people: [{ userId: 'u2', name: 'Noa', email: 'noa@acme.test', workspaceRole: 'viewer', role: 'editor' }] }) });
+      await act(async () => { $('share-add-btn').click(); });
+      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { userId: 'u2', role: 'editor' });
+      expect($('share-add-error')).toBeNull();
+      // Picking a suggestion only fills the box: the access chosen next to Add applies when Add is clicked.
+      mocks.put.mockClear();
+      await act(async () => {
+        const sel = $('share-add-role') as unknown as HTMLSelectElement;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'viewer');
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await type('Avi');
+      await act(async () => { $('share-sugg-u1').click(); });
+      expect(mocks.put).not.toHaveBeenCalled();
+      expect($('share-add-input').value).toBe('avi@acme.test');
+      expect($('share-suggestions')).toBeNull();
+      await act(async () => {
+        const sel = $('share-add-role') as unknown as HTMLSelectElement;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'editor');
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await act(async () => { $('share-add-btn').click(); });
+      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { userId: 'u1', role: 'editor' });
+    });
+
     it('a workspace editor sees it read-only', async () => {
       await open(view({ canManage: false, members: undefined }));
       expect($('share-readonly-note').textContent).toBe('Only workspace owners can change who has access.');
