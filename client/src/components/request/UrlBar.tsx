@@ -888,9 +888,10 @@ export function UrlBar() {
         <FindReplaceButton />
 
         {/* Code Gen Button */}
-        <IconButton data-testid="codegen-btn" onClick={() => setIsCodeGenOpen(true)} title="Code snippet" aria-label="Generate code" className="text-text-muted max-sm:hidden">
-          <Code2 size={16} />
-        </IconButton>
+        <button type="button" data-testid="gen-code" onClick={() => setIsCodeGenOpen(true)} title="Generate code" className="inline-flex items-center gap-1.5 h-8 px-2 rounded text-sm text-text-muted hover:text-text hover:bg-hover max-sm:hidden">
+          <Code2 size={16} aria-hidden="true" />
+          <span>Code</span>
+        </button>
 
         {/* Below sm the cookie / code / load-test actions live in this menu so Save and Send stay on one row. */}
         <div ref={moreMenuRef} className="relative sm:hidden">

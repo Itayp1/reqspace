@@ -61,7 +61,7 @@ test.describe('App shell', () => {
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('response-pane')).toBeHidden();
-    await expect(page.getByTestId('response-splitter')).toBeHidden();
+    await expect(page.getByTestId('splitter')).toBeHidden();
   });
 
   test('[V4.2] browser Back / Forward never lands on a blank screen', async ({ page }) => {
@@ -184,7 +184,7 @@ test('UI-SEND-WRAP: mobile more menu works from the keyboard', async ({ page }) 
 test('UI-P1-3: URL bar action buttons are uniform ghost icon buttons', async ({ page }) => {
   await registerUser(page, 'uip13');
   await page.getByTestId('create-request-btn').click();
-  for (const loc of [page.getByTestId('load-test-open-btn'), page.getByTestId('codegen-btn'), page.locator('button[title="Manage Cookies"]')]) {
+  for (const loc of [page.getByTestId('load-test-open-btn'), page.getByTestId('gen-code'), page.locator('button[title="Manage Cookies"]')]) {
     await expect(loc).toBeVisible();
     const st = await loc.evaluate((el) => { const c = getComputedStyle(el); return { bg: c.backgroundColor, bw: c.borderTopWidth, h: c.height }; });
     expect(st.bg).toBe('rgba(0, 0, 0, 0)');
