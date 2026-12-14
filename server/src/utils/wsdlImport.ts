@@ -550,7 +550,7 @@ class SampleBuilder {
       if (!g) return `${indent}<${this.tag(q.ns, q.local)}>?</${this.tag(q.ns, q.local)}>`;
       // A recursive element ref: an optional one is left out, a required one stays empty.
       const ek = `e:{${q.ns}}${q.local}`;
-      if (stack.includes(ek) || depth > SAMPLE_MAX_DEPTH) return optional ? '' : `${indent}<${this.tag(q.ns, q.local)}/>`;
+      if (stack.includes(ek) || depth > SAMPLE_MAX_DEPTH) return optional ? '' : `${indent}<${this.tag(q.ns, q.local)}><!-- recursive element: the sample stops here --></${this.tag(q.ns, q.local)}>`;
       stack = [...stack, ek];
       decl = g.node; dsd = g.sd; qualifiedOverride = true;
     }

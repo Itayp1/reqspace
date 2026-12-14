@@ -11,7 +11,7 @@ import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from '
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName, nameForImport } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
 import { decodeResponseText } from '../transport/browser';
-import { dropUnmappedLines, scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem, soapFaultSummary } from '../validation/soap';
+import { cutSampleIssues, dropUnmappedLines, scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem, soapFaultSummary } from '../validation/soap';
 import { chipOf } from '../validation/store';
 import { insertInBody, setBodyEditor } from './bodyInsert';
 import { useRequestStore } from '../store/requestStore';
@@ -1424,6 +1424,20 @@ describe('SOAP-FAULT-SUMMARY: the one-line summary of a SOAP Fault response', ()
     expect(soapFaultSummary('{"faultcode":"x"}')).toBeNull();
     expect(soapFaultSummary('<Fault><faultcode>x</faultcode></Fault>')).toBeNull();
     expect(soapFaultSummary('<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault>')).toBeNull();
+  });
+});
+
+describe('R5-SOAP-RECURSIVE-SAMPLE: a cut sample is not reported as a pile of errors', () => {
+  const errs = [1, 2, 3].map((n) => ({ severity: 'error', code: 'xsd', message: `m${n}`, line: n }) as any);
+  it('with the cut comment in the body, the schema errors become one warning', () => {
+    const out = cutSampleIssues('<a><!-- recursive element: the sample stops here --></a>', errs);
+    expect(out).toHaveLength(1);
+    expect(out[0].severity).toBe('warning');
+    expect(out[0].message).toContain('3 required elements');
+    expect(cutSampleIssues('<a><!-- truncated: the sample body stops here (schema too large to expand) --></a>', errs)).toHaveLength(1);
+  });
+  it('without it, nothing changes', () => {
+    expect(cutSampleIssues('<a/>', errs)).toEqual(errs);
   });
 });
 

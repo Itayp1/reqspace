@@ -551,6 +551,17 @@ export function remapToRaw(issues: ValidationIssue[], raw: string, resolved: str
   });
 }
 
+/**
+ * R5-SOAP-RECURSIVE-SAMPLE: a generated sample that was cut (a recursive or huge schema) carries a comment saying so;
+ * what the schema finds missing after that comment is the cut, so the errors become one warning.
+ */
+export function cutSampleIssues(text: string, issues: ValidationIssue[]): ValidationIssue[] {
+  const errors = issues.filter((i) => i.severity === 'error' && i.code === 'xsd');
+  if (!errors.length || !/<!--[^>]*the sample (?:body )?stops here/.test(text)) return issues;
+  const note: ValidationIssue = { severity: 'warning', code: 'sample-cut', message: `The generated sample was cut where the schema repeats itself or is very large (see the comment in the body), so ${errors.length === 1 ? '1 required element is' : `${errors.length} required elements are`} missing. Fill in the rest to validate it fully.` };
+  return [...issues.filter((i) => !errors.includes(i)), note];
+}
+
 /** R5-SOAP-VALIDATE-LINES: an issue whose line is past the end of the body points into an internal document; drop its position. */
 export function dropUnmappedLines(issues: ValidationIssue[], raw: string): ValidationIssue[] {
   const lines = raw.split('\n').length;

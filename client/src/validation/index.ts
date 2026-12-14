@@ -1,5 +1,5 @@
 import api from '../api/axios';
-import { blankPrologDoctype, buildXsdDocument, checkSoap, checkSoapResponse, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, type OperationInfo, type ResponseOperationInfo, type ValidationIssue } from './soap';
+import { cutSampleIssues, blankPrologDoctype, buildXsdDocument, checkSoap, checkSoapResponse, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, type OperationInfo, type ResponseOperationInfo, type ValidationIssue } from './soap';
 
 export type { ValidationIssue } from './soap';
 
@@ -219,6 +219,6 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
     issues.push({ severity: 'info', code: 'not-validatable', message: `No schema of this WSDL declares ${p.ns ? `{${p.ns}}${p.local}` : p.local}, so the payload cannot be validated against the schema. The envelope was checked.` });
     return done(issues);
   }
-  issues.push(...parsed.filter((i) => !(mismatch && /No matching global declaration available for the validation root/.test(i.message))));
+  issues.push(...cutSampleIssues(text, parsed.filter((i) => !(mismatch && /No matching global declaration available for the validation root/.test(i.message)))));
   return done(issues, { payloadChecked: true });
 }
