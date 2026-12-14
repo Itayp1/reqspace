@@ -74,3 +74,17 @@ describe('dismissed notices', () => {
     } finally { vi.useRealTimers(); }
   });
 });
+
+describe('R4-LIMITED-TOAST: a refusal by workspace role reads in plain language', () => {
+  it('"Requires viewer role (your role: limited)" is never shown raw', async () => {
+    const { default: api } = await import('../api/axios');
+    useToastStore.setState({ toasts: [] });
+    const refuse = async (config: InternalAxiosRequestConfig) => Promise.reject(Object.assign(new Error('Request failed with status code 403'), {
+      isAxiosError: true, config, response: { status: 403, data: { message: 'Requires viewer role (your role: limited)' }, headers: {}, config },
+    }));
+    await api.get('/workspaces/w1/activity', { adapter: refuse }).catch(() => {});
+    const shown = useToastStore.getState().toasts.map((t) => `${t.title ?? ''} ${t.message}`);
+    expect(shown.join('|')).not.toMatch(/Requires|your role:/);
+    expect(shown).toEqual([expect.stringMatching(/limited member/i)]);
+  });
+});
