@@ -525,7 +525,9 @@ test.describe('[COLLECTION-ACCESS] per-collection access', () => {
     await page.getByTestId('share-general-listed').click();
     const dialog = page.getByTestId('restrict-dialog');
     await expect(dialog).toContainText('Restrict “Orders API”?');
-    await expect(dialog).toContainText(/2 people in .+ will lose access right away\. Tick anyone who should keep it:/);
+    await expect(dialog).toContainText(/2 people in .+ can open it now\. Tick who should keep access; everyone else loses it right away:/);
+    await expect(dialog.getByTestId(`restrict-keep-${avi.id}`).locator('xpath=..')).toContainText('· keeps Can edit');
+    await expect(dialog).toContainText('Workspace owners always keep access. You can add more people after this.');
     await expect(dialog).toContainText('Their open tabs of this collection close. Unsaved changes stay in the tab until they close it.');
     await page.getByTestId(`restrict-keep-${avi.id}`).check();
     await dialog.getByTestId('confirm-btn').click();

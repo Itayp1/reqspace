@@ -240,7 +240,7 @@ export function CollectionPeopleTab({ collectionId }: { collectionId: string }) 
           tone="primary"
           title={`Restrict “${col}”?`}
           confirmLabel="Restrict access"
-          message={`${restrict.losing.length} ${restrict.losing.length === 1 ? 'person' : 'people'} in ${ws} will lose access right away. Tick anyone who should keep it:`}
+          message={`${restrict.losing.length} ${restrict.losing.length === 1 ? 'person' : 'people'} in ${ws} can open it now. Tick who should keep access; everyone else loses it right away:`}
           onCancel={() => setRestrict(null)}
           onConfirm={() => {
             const keep = restrict.losing.filter((m) => restrict.keep.has(m.userId)).map((m) => ({ userId: m.userId, role: m.role }));
@@ -259,11 +259,12 @@ export function CollectionPeopleTab({ collectionId }: { collectionId: string }) 
                       if (e.target.checked) keep.add(m.userId); else keep.delete(m.userId);
                       return { ...r, keep };
                     })} />
-                  <span dir="auto">{m.name} · keep with {m.role === 'editor' ? 'Can edit' : 'Can view'}</span>
+                  <span dir="auto">{m.name} · keeps {m.role === 'editor' ? 'Can edit' : 'Can view'}</span>
                 </label>
               </li>
             ))}
           </ul>
+          <p data-testid="restrict-owners-note" className="text-xs text-text-muted mb-1">Workspace owners always keep access. You can add more people after this.</p>
           <p className="text-xs text-text-muted mb-1">Their open tabs of this collection close. Unsaved changes stay in the tab until they close it.</p>
           {view.activeLinks > 0 && <p data-testid="restrict-link-note" className="text-xs text-text-muted mb-3">Its public link keeps working. You can turn it off under Public link.</p>}
         </ConfirmModal>
