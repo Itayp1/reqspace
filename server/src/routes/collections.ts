@@ -344,10 +344,13 @@ router.put('/collections/:id/environments', validate(schemas.setCollectionEnviro
   const attached = ids.filter((id) => !before.environmentIds.includes(id));
   const detached = before.environmentIds.filter((id) => !ids.includes(id));
   const nameOf = new Map(found.map((e) => [String(e.id), e.name]));
+  // R5-ACTIVITY-DETAIL: a detached environment is named too (it is no longer in `found`).
+  const goneIds = detached.filter((id) => !nameOf.has(id));
+  if (goneIds.length) for (const e of await SqlEnvironment.findAll({ where: { id: goneIds }, attributes: ['id', 'name'], raw: true }) as any[]) nameOf.set(String(e.id), e.name);
   auditChange(req, wsId, 'collection.environments', {
     collectionId: collection._id, name: collection.name,
     ...(attached.length ? { attached: attached.map((id) => nameOf.get(id)) } : {}),
-    ...(detached.length ? { detached: detached.length } : {}),
+    ...(detached.length ? { detached: detached.map((id) => nameOf.get(id) ?? 'a deleted environment') } : {}),
     ...(!attached.length && !detached.length ? { default: nameOf.get(ids[0]) ?? null } : {}),
   });
   await emitCollection(wsId, collection, 'collection:updated');
@@ -555,10 +558,13 @@ router.post('/collections/:collectionId/requests', validate(schemas.createReques
   // filters audit rows by targetId, so logging the request id here meant the
   // workspace Activity tab could never show this (or anything else). The
   // request's own id and name stay in `details`.
+  // R5-ACTIVITY-DETAIL: where it was created (collection and folder names), so the feed does not say only "created request".
+  const homeCollection = await CollectionRepository.findById(req.params.collectionId).catch(() => null);
+  const homeFolder = request.folderId ? await FolderRepository.findById(request.folderId).catch(() => null) : null;
   logAudit(String(req.user!._id), 'request.create', {
     targetType: 'Workspace',
     targetId: String((req as any).resolvedWorkspaceId),
-    details: { requestId: request._id, requestName: request.name, collectionId: req.params.collectionId },
+    details: { requestId: request._id, requestName: request.name, collectionId: req.params.collectionId, ...(homeCollection ? { collectionName: homeCollection.name } : {}), ...(homeFolder ? { folderName: homeFolder.name } : {}) },
   }).catch(() => {});
   (await roomOf(req)).emit('request:created', request);
   syncForksAsync(req.params.collectionId);

@@ -10,7 +10,7 @@ import { sign } from 'jsonwebtoken';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { randomUUID, createHash } from 'crypto';
 import { FileRepository } from '../repositories/FileRepository';
-import { workspaceRoleCache, superAdminCache } from '../utils/cache';
+import { workspaceRoleCache, superAdminCache, systemConfigCache } from '../utils/cache';
 import { redisState } from '../utils/redisAdapter';
 import { generatedHash } from '../utils/wsdlRefresh';
 
@@ -796,6 +796,10 @@ describe('COLLECTION-ACCESS per-collection access', () => {
     initSqlModels();
     await getSequelize().sync();
     await SystemConfigRepository.ensure();
+    // This suite makes more than the 300 writes a minute one address may send.
+    systemConfigCache.delete('global'); // the config cached by an earlier suite belongs to another database
+    await SystemConfigRepository.ensure();
+    await SystemConfigRepository.updateConfig({ server: { rateLimit: { mutationMax: 100000 } } });
     const tag = randomUUID().slice(0, 8);
     for (const k of ['owner', 'editor', 'editor2', 'viewer', 'limited', 'outsider']) {
       U[k] = await SqlUser.create({ name: `CA ${k}`, email: `ca-${k}-${tag}@example.com`, passwordHash: 'hash' });
@@ -1589,6 +1593,21 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(seen).toBeTruthy();
       expect(seen.details.detachedFrom ?? []).toEqual([open.id]);
       expect(JSON.stringify(seen)).not.toContain(shut.id);
+    });
+
+    it('R5-ACTIVITY-DETAIL environment changes name the environments, and a created request names its collection', async () => {
+      const { SqlEnvironment } = await import('../db/sql-models');
+      const env = await SqlEnvironment.create({ workspaceId: ws.id, name: 'ce-detail', createdBy: U.owner.id, variables: '[]' } as any);
+      await attach('owner', open, [env.id]).expect(200);
+      await attach('owner', open, []).expect(200);
+      await as('owner').post(`/api/collections/${open.id}/requests`, { name: 'detail req', method: 'GET', url: 'http://x.test/d' }).expect(201);
+      await new Promise((r) => setTimeout(r, 50));
+      const log = (await as('owner').get(`/api/workspaces/${ws.id}/activity?limit=200`).expect(200)).body;
+      const envs = log.filter((a: any) => a.action === 'collection.environments' && a.details?.collectionId === open.id);
+      expect(envs.some((a: any) => (a.details.attached ?? []).includes('ce-detail'))).toBe(true);
+      expect(envs.some((a: any) => (a.details.detached ?? []).includes('ce-detail'))).toBe(true);
+      const created = log.find((a: any) => a.action === 'request.create' && a.details?.requestName === 'detail req');
+      expect(created.details.collectionName).toBeTruthy();
     });
 
     it('R5-ACTIVITY-PAGING a page is filled with entries the viewer can see, and the next page continues after it', async () => {
