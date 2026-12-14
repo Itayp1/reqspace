@@ -1,12 +1,7 @@
 import { loopbackServer } from './setupEnv';
 import request from 'supertest';
 
-jest.mock('../socketUtils', () => ({
-  emitToWorkspace: jest.fn(),
-}));
-
-import { app, _setDbStatusForTest } from '../index';
-import { emitToWorkspace } from '../socketUtils';
+import { app, _setDbStatusForTest, io } from '../index';
 import { SqlUser, SqlWorkspace, SqlEnvironment, initSqlModels } from '../db/sql-models';
 import { getSequelize, initSequelize } from '../db/sequelize';
 import { writeWorkspaceMembers } from '../db/workspaceMembersSync';
@@ -17,7 +12,9 @@ import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 
 const server = loopbackServer(app);
 
-const emit = emitToWorkspace as unknown as jest.Mock;
+// Environment events go to the workspace room (minus limited members who cannot read the environment): io.to(room).emit.
+const emit = jest.fn();
+let toSpy: jest.SpyInstance;
 
 describe('superadmin environment broadcasts', () => {
   let owner: any;
@@ -68,7 +65,9 @@ describe('superadmin environment broadcasts', () => {
 
   beforeEach(() => {
     emit.mockClear();
+    toSpy = jest.spyOn(io, 'to').mockImplementation(((room: string) => ({ emit: (event: string, data: unknown) => emit(String(room).replace(/^workspace:/, ''), event, data), except: () => ({ emit: () => true }) })) as any);
   });
+  afterEach(() => toSpy.mockRestore());
 
   it('broadcasts environment:updated with the workspace id when a superadmin edits', async () => {
     const res = await request(server)

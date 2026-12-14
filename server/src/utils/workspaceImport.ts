@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { SqlCollection, SqlFolder, SqlRequest, SqlApiSchema, SqlRequestSnapshot } from '../db/sql-models';
 import { FileRepository, FileQuotaError, bodyHashes, ownerHashes, withoutHashes, withoutVariableHashes, fileLimit, sha256Of } from '../repositories/FileRepository';
 import { EnvironmentRepository, type IGlobalEnvRecord } from '../repositories/EnvironmentRepository';
+import { parseEnvironmentIds } from '../repositories/CollectionRepository';
 import { TransferError, foldersParentsFirst, readHeader, openEncrypted } from './systemTransfer';
 
 /** A workspace export with secrets is encrypted like a system backup, under its own format name. */
@@ -123,7 +124,7 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
   // (too big, over quota, damaged) leaves its row marked not saved, and the garbage collector removes anything a
   // failed import leaves behind.
   const collectionIds = new Map<string, string>(), folderIds = new Map<string, string>();
-  const requestIds = new Map<string, string>(), schemaIds = new Map<string, string>();
+  const requestIds = new Map<string, string>(), schemaIds = new Map<string, string>(), environmentIds = new Map<string, string>();
   const wanted = new Set<string>(), ofVariables = new Set<string>();
   for await (const { section, key, value } of entries(read)) {
     if (section === 'files') {
@@ -142,6 +143,7 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
         for (const h of bodyHashes(parseJson(value.body))) wanted.add(h);
       }
       if (section === 'requestSnapshots') for (const h of bodyHashes(parseJson(value.request)?.body)) wanted.add(h);
+      if (section === 'environments' && value.id) environmentIds.set(String(value.id), uuidv4());
       if (section === 'environments' || section === 'globals') for (const h of ownerHashes('environment', parseJson(value.variables))) { wanted.add(h); ofVariables.add(h); }
     }
   }
@@ -162,7 +164,8 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
 
         const collectionId = collectionIds.get(row.collectionId) || row.collectionId;
         if (section === 'collections') {
-          rows.push({ ...row, workspaceId, id: collectionIds.get(row.id) });
+          // Attached environments point at the imported copies (collection-environment-spec); others are dropped.
+          rows.push({ ...row, workspaceId, id: collectionIds.get(row.id), environmentIds: JSON.stringify(parseEnvironmentIds(row.environmentIds).map((e) => environmentIds.get(e)).filter(Boolean)) });
         } else if (section === 'folders') {
           if (row.parentFolderId && !folderIds.has(row.parentFolderId)) throw new Error('Dangling parentFolderId');
           rows.push({ ...row, id: folderIds.get(row.id), collectionId, parentFolderId: row.parentFolderId ? folderIds.get(row.parentFolderId) : null });
@@ -191,7 +194,7 @@ export async function importWorkspaceFile(path: string, workspaceId: string, use
         } else {
           // Environments, through their repository; a file variable whose file was not stored is left "not set".
           const variables = withoutVariableHashes(parseJson(row.variables) || [], unsaved);
-          await EnvironmentRepository.create({ workspaceId, name: row.name, variables, createdBy: row.createdBy }, { transaction: t });
+          await EnvironmentRepository.create({ id: environmentIds.get(String(row.id)), workspaceId, name: row.name, variables, createdBy: row.createdBy }, { transaction: t });
         }
         for (const v of Object.values(row)) if (typeof v === 'string') chars += v.length;
         if (section !== 'folders' && (rows.length >= BATCH_ROWS || chars >= BATCH_CHARS)) await flush();

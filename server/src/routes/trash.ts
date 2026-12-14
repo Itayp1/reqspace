@@ -1,4 +1,4 @@
-import { atLeast, effectiveRole, emitToCollection, visibleCollections } from '../utils/collectionAccess';
+import { atLeast, effectiveRole, emitToCollection, visibleCollections, trackLimitedEnvironments } from '../utils/collectionAccess';
 import { Router, Response, NextFunction } from 'express';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { requireWorkspaceRole, getUserWorkspaceRole } from '../middleware/rbac';
@@ -36,6 +36,17 @@ router.get('/workspaces/:workspaceId/trash', requireWorkspaceRole('viewer'), asy
   return res.json(out);
 });
 
+/** A restored collection keeps only the attached environments that still exist (one deleted meanwhile left every list). */
+async function dropMissingEnvironments(workspaceId: string, collectionId: string) {
+  const { SqlCollection, SqlEnvironment } = await import('../db/sql-models');
+  const { parseEnvironmentIds } = await import('../repositories/CollectionRepository');
+  const row = await SqlCollection.findByPk(collectionId, { attributes: ['environmentIds'], raw: true }) as any;
+  const ids = parseEnvironmentIds(row?.environmentIds);
+  if (!ids.length) return;
+  const alive = new Set((await SqlEnvironment.findAll({ where: { id: ids, workspaceId }, attributes: ['id'], raw: true }) as any[]).map((e) => String(e.id)));
+  if (alive.size !== ids.length) await SqlCollection.update({ environmentIds: JSON.stringify(ids.filter((x) => alive.has(x))) }, { where: { id: collectionId } });
+}
+
 router.post('/workspaces/:workspaceId/trash/:id/restore', validate(emptyBodySchema), requireWorkspaceRole('editor'), async (req: AuthRequest, res: Response, next: NextFunction) => {
   const { workspaceId, id } = req.params;
   const userId = String(req.user!._id);
@@ -47,11 +58,15 @@ router.post('/workspaces/:workspaceId/trash/:id/restore', validate(emptyBodySche
       if (!role) return res.status(404).json({ message: 'This item is no longer in the recycle bin' });
       if (!atLeast(role, 'editor')) return res.status(403).json({ message: 'Requires editor role on this collection' });
     }
+    const envsAfter = await trackLimitedEnvironments(workspaceId);
     const restored = await TrashRepository.restore(workspaceId, id);
+    if (restored.itemType === 'collection') await dropMissingEnvironments(workspaceId, restored.collectionId);
     logAudit(userId, 'trash.restore', { targetType: 'Workspace', targetId: workspaceId, details: { itemType: restored.itemType, itemId: entry?.itemId, name: entry?.name, collectionId: restored.collectionId } });
     // Clients reload the collection list and this collection's tree.
     await emitToCollection(workspaceId, restored.collectionId, 'collection:fork-synced', { collectionId: restored.collectionId });
     void import('./forks').then((m) => m.syncForksOfCollection(restored.collectionId)).catch(() => {});
+    // A restored collection brings its environments back to the limited members it is shared with.
+    await envsAfter({ reason: 'access', collectionId: restored.collectionId });
     return res.json(restored);
   } catch (e) {
     if (e instanceof TrashError) return res.status(e.status).json({ message: e.message });

@@ -958,6 +958,9 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       const { SqlEnvironment } = await import('../db/sql-models');
       const env = await SqlEnvironment.create({ workspaceId: ws.id, name: 'Dev', createdBy: U.owner.id,
         variables: JSON.stringify([{ key: 'baseUrl', value: 'http://x.test', enabled: true }, { key: 'token', value: 'S3CRET', enabled: true, type: 'secret' }]) } as any);
+      // Limited members read only environments attached to a collection shared with them (collection-environment-spec).
+      expect((await as('limited').get(`/api/workspaces/${ws.id}/environments`).expect(200)).body.map((e: any) => e._id)).not.toContain(env.id);
+      await as('owner').put(`/api/collections/${shut.id}/environments`, { environmentIds: [env.id] }).expect(200);
       const envs = (await as('limited').get(`/api/workspaces/${ws.id}/environments`).expect(200)).body;
       const vars = envs.find((e: any) => e._id === env.id).variables;
       expect(vars.find((v: any) => v.key === 'baseUrl').value).toBe('http://x.test');
@@ -965,6 +968,7 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect((await as('limited').get(`/api/workspaces/${ws.id}/global-environment`)).status).toBe(200);
       expect((await as('limited').put(`/api/environments/${env.id}`, { name: 'x' })).status).toBe(403);
       expect((await as('limited').get(`/api/workspaces/${ws.id}`)).status).toBe(200);
+      await as('owner').put(`/api/collections/${shut.id}/environments`, { environmentIds: [] }).expect(200);
     });
   });
 
@@ -1382,6 +1386,149 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(JSON.stringify(got['s-viewer'].variables)).not.toMatch(SECRET);
       expect(got['s-viewer'].description).toBe('changed');
       expect(JSON.stringify(got['s-editor'].variables)).toMatch(/COLVAR-SECRET-888/);
+    });
+  });
+
+  // docs/plans/collection-environment-spec.md: an environment reaches a limited member only through a collection they can open.
+  describe('COLLECTION-ENV environments attached to a collection', () => {
+    let dev: any; let prod: any; let stage: any;
+    const envVars = (secret: string) => JSON.stringify([{ key: 'baseUrl', value: 'http://x.test', enabled: true }, { key: 'apiKey', value: secret, enabled: true, type: 'secret' }]);
+    const ids = async (who: string) => (await as(who).get(`/api/workspaces/${ws.id}/environments`).expect(200)).body.map((e: any) => e._id);
+    const attach = (who: string, col: any, list: string[]) => as(who).put(`/api/collections/${col.id}/environments`, { environmentIds: list });
+    /** Every io.to(...).emit(...) while `run` runs, with the rooms excepted. */
+    const capture = async (run: () => Promise<unknown>) => {
+      const calls: Array<{ to: any; except: string[]; event: string; data: any }> = [];
+      const target = (to: any, except: string[] = []): any => ({
+        except: (more: any) => target(to, except.concat(more)),
+        emit: (event: string, data: any) => { calls.push({ to, except, event, data }); return true; },
+      });
+      const spy = jest.spyOn(io, 'to').mockImplementation(((to: any) => target(to)) as any);
+      try { await run(); await new Promise((r) => setTimeout(r, 30)); } finally { spy.mockRestore(); }
+      return calls;
+    };
+
+    beforeAll(async () => {
+      const { SqlEnvironment } = await import('../db/sql-models');
+      dev = await SqlEnvironment.create({ workspaceId: ws.id, name: 'ce-dev', createdBy: U.owner.id, variables: envVars('DEV-SECRET-1') } as any);
+      prod = await SqlEnvironment.create({ workspaceId: ws.id, name: 'ce-prod', createdBy: U.owner.id, variables: envVars('PROD-SECRET-1') } as any);
+      stage = await SqlEnvironment.create({ workspaceId: ws.id, name: 'ce-stage', createdBy: U.owner.id, variables: envVars('STAGE-SECRET-1') } as any);
+    });
+    afterEach(async () => {
+      for (const c of [open, shut, raised]) await SqlCollection.update({ environmentIds: '[]' } as any, { where: { id: c.id } });
+    });
+
+    it('only a workspace editor or owner with Can edit on the collection attaches; the order is kept, default first', async () => {
+      const res = await attach('editor', open, [prod.id, dev.id]).expect(200);
+      expect(res.body.environmentIds).toEqual([prod.id, dev.id]);
+      expect((await as('owner').get(`/api/workspaces/${ws.id}/tree`).expect(200)).body.collections.find((c: any) => c._id === open.id).environmentIds).toEqual([prod.id, dev.id]);
+      // Make default = the same list, reordered.
+      expect((await attach('owner', open, [dev.id, prod.id]).expect(200)).body.environmentIds).toEqual([dev.id, prod.id]);
+      // A workspace viewer (Can view), a viewer raised to Can edit, an editor with only Can view, a limited member with Can edit: no.
+      expect((await attach('viewer', open, [dev.id])).status).toBe(403);
+      expect((await attach('viewer', raised, [dev.id])).status).toBe(403);
+      expect((await attach('editor', shut, [dev.id])).status).toBe(403);
+      expect((await attach('limited', shut, [dev.id])).status).toBe(403);
+      // Someone who cannot open it: not found.
+      expect((await attach('editor2', shut, [dev.id])).status).toBe(404);
+      expect((await attach('outsider', open, [dev.id])).status).toBe(403);
+    });
+
+    it('rejects an environment of another workspace and more than 10', async () => {
+      const { SqlEnvironment } = await import('../db/sql-models');
+      const other = await SqlWorkspace.create({ name: 'other', ownerId: U.owner.id });
+      const foreign = await SqlEnvironment.create({ workspaceId: other.id, name: 'theirs', createdBy: U.owner.id, variables: '[]' } as any);
+      expect((await attach('owner', open, [foreign.id])).status).toBe(404);
+      expect((await attach('owner', open, Array.from({ length: 11 }, () => randomUUID()))).status).toBe(400);
+    });
+
+    it('a limited member reads only the environments attached to collections they can open, secret values blank', async () => {
+      expect(await ids('limited')).not.toEqual(expect.arrayContaining([dev.id]));
+      await attach('owner', shut, [dev.id]).expect(200);
+      // prod is attached only to a collection the limited member cannot open.
+      await attach('owner', open, [prod.id]).expect(200);
+      const seen = await ids('limited');
+      expect(seen).toContain(dev.id);
+      expect(seen).not.toContain(prod.id);
+      expect(seen).not.toContain(stage.id);
+      const body = JSON.stringify((await as('limited').get(`/api/workspaces/${ws.id}/environments`).expect(200)).body);
+      expect(body).not.toMatch(/DEV-SECRET|PROD-SECRET|STAGE-SECRET/);
+      // Full members are unchanged: every environment; a viewer reads secrets blank, an editor as stored.
+      expect(await ids('viewer')).toEqual(expect.arrayContaining([dev.id, prod.id, stage.id]));
+      expect(JSON.stringify((await as('viewer').get(`/api/workspaces/${ws.id}/environments`).expect(200)).body)).not.toMatch(/DEV-SECRET/);
+      expect(JSON.stringify((await as('editor').get(`/api/workspaces/${ws.id}/environments`).expect(200)).body)).toMatch(/DEV-SECRET-1/);
+      // Losing the collection takes the environment away.
+      await attach('owner', shut, []).expect(200);
+      expect(await ids('limited')).not.toContain(dev.id);
+    });
+
+    it('F2P: the docs file and a fork give a limited member no environment that is not attached to a collection they can open', async () => {
+      const docs = (envId: string) => as('limited').get(`/api/share/collection/${shut.id}/docs-export?environmentId=${envId}`);
+      expect((await docs(stage.id)).status).toBe(404);
+      await attach('owner', shut, [stage.id]).expect(200);
+      expect((await docs(stage.id)).status).toBe(200);
+      const mine = await SqlWorkspace.create({ name: 'limited own', ownerId: U.limited.id, isPersonal: true } as any);
+      await writeWorkspaceMembers(mine.id, [{ userId: U.limited.id, role: 'owner' }]);
+      const { SqlEnvironment } = await import('../db/sql-models');
+      await as('limited').post(`/api/collections/${shut.id}/fork`, { targetWorkspaceId: mine.id, copyEnvironmentId: prod.id }).expect(201);
+      expect(await SqlEnvironment.count({ where: { workspaceId: mine.id } })).toBe(0);
+      // The attached one is copied, attached to the fork, secret values blank.
+      const fork = (await as('limited').post(`/api/collections/${shut.id}/fork`, { targetWorkspaceId: mine.id, copyEnvironmentIds: [stage.id, prod.id] }).expect(201)).body.fork.collection;
+      const copies = await SqlEnvironment.findAll({ where: { workspaceId: mine.id }, raw: true }) as any[];
+      expect(copies.map((e) => e.name)).toEqual(['ce-stage (Fork)']);
+      expect(copies[0].variables).not.toMatch(/STAGE-SECRET/);
+      expect(fork.environmentIds).toEqual([copies[0].id]);
+    });
+
+    it('F2P: environment events reach a limited member only for environments attached to a collection they can open', async () => {
+      const ups = await capture(() => as('owner').put(`/api/environments/${prod.id}`, { name: 'ce-prod' }).expect(200));
+      const ev = ups.find((c) => c.event === 'environment:updated')!;
+      expect(ev.except).toContain(`user:${U.limited.id}`);
+      await attach('owner', shut, [prod.id]).expect(200);
+      const after = await capture(() => as('owner').put(`/api/environments/${prod.id}`, { name: 'ce-prod' }).expect(200));
+      expect(after.find((c) => c.event === 'environment:updated')!.except).not.toContain(`user:${U.limited.id}`);
+      expect(JSON.stringify(after.map((c) => c.data))).not.toMatch(/PROD-SECRET/);
+      // A new environment is attached nowhere yet.
+      const made = await capture(() => as('owner').post(`/api/workspaces/${ws.id}/environments`, { name: 'ce-new', variables: [] }).expect(201));
+      expect(made.find((c) => c.event === 'environment:created')!.except).toContain(`user:${U.limited.id}`);
+    });
+
+    it('attach and detach tell the limited members who gain or lose an environment, on their own sockets only', async () => {
+      const on = await capture(() => attach('owner', shut, [dev.id]).expect(200));
+      const told = on.filter((c) => c.event === 'environments:changed');
+      expect(told.map((c) => c.to)).toEqual([`user:${U.limited.id}`]);
+      expect(told[0].data).toEqual(expect.objectContaining({ workspaceId: ws.id, gained: [dev.id], lost: [], reason: 'attached', collectionName: 'Payments API' }));
+      // Attaching to a collection they cannot open tells them nothing.
+      expect((await capture(() => attach('owner', open, [stage.id]).expect(200))).some((c) => c.event === 'environments:changed')).toBe(false);
+      const off = (await capture(() => attach('owner', shut, []).expect(200))).filter((c) => c.event === 'environments:changed');
+      expect(off[0].data).toEqual(expect.objectContaining({ gained: [], lost: [dev.id], reason: 'detached' }));
+      // Being taken off the collection's list takes its environments away too.
+      await attach('owner', shut, [dev.id]).expect(200);
+      const gone = await capture(() => as('owner').put(`/api/collections/${shut.id}/access/people`, { userId: U.limited.id, role: null }).expect(200));
+      expect(gone.find((c) => c.event === 'environments:changed' && c.to === `user:${U.limited.id}`)!.data).toEqual(expect.objectContaining({ lost: [dev.id], reason: 'access' }));
+      await as('owner').put(`/api/collections/${shut.id}/access/people`, { userId: U.limited.id, role: 'editor' }).expect(200);
+    });
+
+    it('deleting an environment takes it off every collection, in the same change', async () => {
+      const { SqlEnvironment } = await import('../db/sql-models');
+      const temp = await SqlEnvironment.create({ workspaceId: ws.id, name: 'ce-temp', createdBy: U.owner.id, variables: '[]' } as any);
+      await attach('owner', shut, [temp.id, dev.id]).expect(200);
+      await attach('owner', open, [temp.id]).expect(200);
+      const calls = await capture(() => as('owner').del(`/api/environments/${temp.id}`).expect(204));
+      expect((await SqlCollection.findByPk(shut.id, { raw: true }) as any).environmentIds).toBe(JSON.stringify([dev.id]));
+      expect((await SqlCollection.findByPk(open.id, { raw: true }) as any).environmentIds).toBe('[]');
+      expect(calls.find((c) => c.event === 'environments:changed')!.data).toEqual(expect.objectContaining({ lost: [temp.id], reason: 'deleted' }));
+      expect(calls.filter((c) => c.event === 'collection:updated').length).toBeGreaterThan(0);
+    });
+
+    it('a duplicate keeps the links, the export names them and an import re-attaches by name', async () => {
+      await attach('owner', open, [stage.id, dev.id]).expect(200);
+      const dup = (await as('owner').post(`/api/workspaces/${ws.id}/collections`, { name: `Copy ${randomUUID().slice(0, 4)}`, copyAccessFrom: open.id }).expect(201)).body;
+      expect(dup.environmentIds).toEqual([stage.id, dev.id]);
+      const file = (await as('owner').get(`/api/collections/${open.id}/export`).expect(200)).body;
+      expect(file._reqspace.environments).toEqual(['ce-stage', 'ce-dev']);
+      expect(JSON.stringify(file)).not.toMatch(/STAGE-SECRET|DEV-SECRET/);
+      const back = (await as('owner').post('/api/collections/import', { workspaceId: ws.id, collection: { ...file, _reqspace: { environments: ['ce-dev', 'nope'] } } }).expect(200)).body;
+      expect(back.collection.environmentIds).toEqual([dev.id]);
     });
   });
 });

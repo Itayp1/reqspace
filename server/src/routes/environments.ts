@@ -10,6 +10,8 @@ import { UserRepository } from '../repositories/UserRepository';
 import { isValidId } from '../utils/ids';
 import { NextFunction } from "express";
 import { emitToWorkspace } from '../socketUtils';
+import { readableEnvironmentIds, emitEnvironment, environmentRoom, trackLimitedEnvironments, emitCollection } from '../utils/collectionAccess';
+import { CollectionRepository } from '../repositories/CollectionRepository';
 const router = Router();
 
 function checkEnvPermission(minRole: 'viewer' | 'editor') {
@@ -61,7 +63,9 @@ router.use(authenticate);
 router.get('/workspaces/:workspaceId/environments',
   requireWorkspaceRole('limited'),
   async (req: AuthRequest, res: Response) => {
-    const envs = await EnvironmentRepository.findByWorkspace(req.params.workspaceId);
+    // A limited member reads only the environments attached to the collections they can open (collection-environment-spec).
+    const readable = await readableEnvironmentIds(req.user, req.params.workspaceId);
+    const envs = (await EnvironmentRepository.findByWorkspace(req.params.workspaceId)).filter((e) => readable === 'all' || !!readable?.has(String(e._id)));
     return res.json(envs.map((e) => maskSecretsForViewer(e, req)));
   }
 );
@@ -108,7 +112,9 @@ async function patchVariable(req: AuthRequest, res: Response, scope: { id: strin
   const isGlobal = 'workspaceId' in scope;
   if (isGlobal) logAudit(String(req.user!._id), 'environment.global.update', { targetType: 'Workspace', targetId: workspaceId });
   else logAudit(String(req.user!._id), 'environment.update', { targetType: 'Workspace', targetId: workspaceId, details: { environmentId: done.record._id, name: (done.record as any).name } });
-  emitToWorkspace(workspaceId, 'environment:updated', { ...blankSecrets(done.record), ...(isGlobal ? { isGlobal: true } : {}), updatedByName: req.user!.name });
+  const event = { ...blankSecrets(done.record), ...(isGlobal ? { isGlobal: true } : {}), updatedByName: req.user!.name };
+  if (isGlobal) emitToWorkspace(workspaceId, 'environment:updated', event);
+  else await emitEnvironment(workspaceId, String(done.record._id), 'environment:updated', event);
   return res.json({ variable: done.variable, version: done.record.version, usedBytes: await FileRepository.usedBytes(workspaceId) });
 }
 
@@ -135,7 +141,7 @@ router.post('/workspaces/:workspaceId/environments', validate(schemas.createEnvi
       createdBy: req.user!._id
     });
     logAudit(String(req.user!._id), 'environment.create', { targetType: 'Workspace', targetId: req.params.workspaceId, details: { environmentId: env._id, name: env.name } });
-    emitToWorkspace(req.params.workspaceId, 'environment:created', blankSecrets(env));
+    await emitEnvironment(req.params.workspaceId, env._id, 'environment:created', blankSecrets(env));
     return res.status(201).json(env);
   }
 );
@@ -153,7 +159,7 @@ router.put('/environments/:id', validate(schemas.updateEnvironmentSchema),
     }
     if (!env) return res.status(404).json({ message: 'Not found' });
     logAudit(String(req.user!._id), 'environment.update', { targetType: 'Workspace', targetId: req.params.workspaceId, details: { environmentId: req.params.id, name: env.name } });
-    emitToWorkspace(req.params.workspaceId, 'environment:updated', { ...blankSecrets(env), updatedByName: req.user!.name });
+    await emitEnvironment(req.params.workspaceId, String(env._id), 'environment:updated', { ...blankSecrets(env), updatedByName: req.user!.name });
     return res.json(env);
   }
 );
@@ -180,7 +186,7 @@ router.post('/environments/:id/duplicate', validate(schemas.duplicateEnvironment
       variables: maskSecretsForViewer(source, req).variables || [],
       createdBy: String(req.user!._id),
     }, { from: source.workspaceId });
-    emitToWorkspace(targetWorkspaceId, 'environment:created', blankSecrets(env));
+    await emitEnvironment(targetWorkspaceId, env._id, 'environment:created', blankSecrets(env));
     return res.status(201).json(env);
   }
 );
@@ -188,9 +194,21 @@ router.post('/environments/:id/duplicate', validate(schemas.duplicateEnvironment
 router.delete('/environments/:id',
   checkEnvPermission('editor'),
   async (req: AuthRequest, res: Response) => {
-    await EnvironmentRepository.delete(req.params.id);
-    logAudit(String(req.user!._id), 'environment.delete', { targetType: 'Workspace', targetId: req.params.workspaceId, details: { environmentId: req.params.id } });
-    emitToWorkspace(req.params.workspaceId, 'environment:deleted', req.params.id);
+    const { workspaceId } = req.params;
+    // Who may hear about it, and which limited members lose it, are worked out while it is still attached.
+    const [room, after] = await Promise.all([
+      environmentRoom(workspaceId, req.params.id),
+      trackLimitedEnvironments(workspaceId),
+    ]);
+    const detachedFrom = await EnvironmentRepository.delete(req.params.id);
+    logAudit(String(req.user!._id), 'environment.delete', { targetType: 'Workspace', targetId: workspaceId, details: { environmentId: req.params.id, ...(detachedFrom.length ? { detachedFrom } : {}) } });
+    room.emit('environment:deleted', req.params.id);
+    // The collections it was attached to change for everyone who can open them.
+    for (const id of detachedFrom) {
+      const c = await CollectionRepository.findById(id);
+      if (c) await emitCollection(workspaceId, c, 'collection:updated').catch(() => {});
+    }
+    await after({ reason: 'deleted' });
     return res.status(204).end();
   }
 );
