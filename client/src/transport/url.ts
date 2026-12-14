@@ -8,6 +8,13 @@ import type { TransportRequest } from './types';
  * Reject the first; default the second to http://, as Postman does.
  */
 export function normalizeRequestUrl(raw: string): string {
+  const out = normalizeUrlText(raw);
+  // EXPLORE-R3-BADHOST: an address the URL parser refuses (a space in the host...) is the user's to fix, not a network error.
+  try { new URL(out); } catch { throw Object.assign(new Error(`"${out}" is not a valid address`), { code: 'INVALID_URL' }); }
+  return out;
+}
+
+function normalizeUrlText(raw: string): string {
   const url = (raw || '').trim();
   if (!url) throw Object.assign(new Error('Enter a request URL'), { code: 'EMPTY_URL' });
   const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(url)?.[1]

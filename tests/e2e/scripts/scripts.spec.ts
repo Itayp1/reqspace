@@ -363,6 +363,17 @@ test('Pre-request scripts run at Collection and Folder levels', async ({ page })
   expect(capturedUrl).toBe('https://example.com/from-col/from-folder');
 });
 
+// EXPLORE-R3-PRESCRIPT: a pre-request script with a syntax error still sent the request; only the Console said why.
+test('a pre-request script that fails stops the send and says why, like Postman', async ({ page }) => {
+  const sent: string[] = [];
+  await page.route('https://mock.test/**', (route) => { sent.push(route.request().url()); return route.fulfill({ status: 200, body: 'ok' }); });
+  await scene(page, { preRequestScript: 'const x = ;' });
+  await page.getByTestId('request-send-btn').click();
+  await expect(page.getByTestId('response-status')).toContainText('Pre-request script error');
+  await expect(page.getByText('Nothing was sent: the pre-request script failed.')).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
 // QA-42: the "Check Status Code is 200" snippet (pm.response.to.have.status) threw in the sandbox.
 test('QA-42: pm.response.to.have.status(200) passes, a wrong status fails, in a test script', async ({ page }) => {
   await mockServer(page);

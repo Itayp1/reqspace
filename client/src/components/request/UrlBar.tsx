@@ -1,3 +1,4 @@
+import { SCRIPT_ERROR_TEST } from '../../utils/runReport';
 import type React from 'react';
 import { withoutFileContent } from '../../utils/historySnapshot';
 import { matchesShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
@@ -331,6 +332,11 @@ export function UrlBar() {
       // 1. Run combined Pre-request script
       const origRequest = scriptRequest(activeRequest);
       const preResult = await runPreRequestScript(scripts.preRequest, colId, undefined, localVariables, origRequest, abortController.signal);
+      // EXPLORE-R3-PRESCRIPT: like Postman, a pre-request script that fails stops the send (the runner already fails the row).
+      const preError = preResult?.testResults?.find((t: any) => t.name === SCRIPT_ERROR_TEST && !t.passed);
+      if (preError && preError.error !== 'Canceled' && !abortController.signal.aborted) {
+        throw Object.assign(new Error(`Nothing was sent: the pre-request script failed.\n\n${preError.error}`), { code: 'PRE_SCRIPT' });
+      }
 
       // 2. Variables, params, auth, body and settings, the same way the runner and load tester do it.
       // pm.request changes made by the pre-request script (F1.2)
@@ -468,7 +474,7 @@ export function UrlBar() {
         && /failed to fetch|networkerror|load failed/i.test(err.message);
       // Input the user must fix (e.g. empty URL) is not a server failure.
       // An address the browser cannot parse (EXPLORE-R2-BADURL) is the user's input too.
-      const isClientError = err?.code === 'EMPTY_URL' || (!err.response && /failed to parse url|invalid url/i.test(String(err?.message ?? '')));
+      const isClientError = err?.code === 'EMPTY_URL' || err?.code === 'PRE_SCRIPT' || err?.code === 'INVALID_URL' || (!err.response && /failed to parse url|invalid url/i.test(String(err?.message ?? '')));
       const corsBlocked = isNetworkError && !/\{\{/.test(sentUrl) && await isCorsBlocked(sentUrl);
       // Without the extension a CORS block can only be fixed by installing it (or allowing this site): show how.
       if (corsBlocked && !(window as any).electron && !isExtensionInstalled()) {
@@ -482,7 +488,7 @@ export function UrlBar() {
           : err.message;
       setResponseForTab(tabId, {
         status: err.response?.status || ((isNetworkError || isClientError) ? 0 : 500),
-        statusText: err.response?.statusText || (isNetworkError ? 'Network Error' : isClientError ? 'Invalid request' : 'Error'),
+        statusText: err.response?.statusText || (isNetworkError ? 'Network Error' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : isClientError ? 'Invalid request' : 'Error'),
         headers: err.response?.headers || {},
         body: errorBody,
         responseTime: 0,
@@ -494,7 +500,7 @@ export function UrlBar() {
       recordHistory({
         responseBody: errorBody,
         responseStatus: err.response?.status || ((isNetworkError || isClientError) ? 0 : 500),
-        responseStatusText: err.response?.statusText || (isNetworkError ? 'Network Error' : isClientError ? 'Invalid request' : 'Error'),
+        responseStatusText: err.response?.statusText || (isNetworkError ? 'Network Error' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : isClientError ? 'Invalid request' : 'Error'),
         responseHeaders: {},
         responseTime: Date.now() - startTime,
         responseSize: 0,

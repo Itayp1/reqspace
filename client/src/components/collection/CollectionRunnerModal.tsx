@@ -288,7 +288,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                 ...item,
                 // No answer at all (host down, refused, CORS): status 0, shown as "No response", never a made-up 500.
                 status: err.response?.status || 0,
-                statusText: err.response ? 'Error' : 'No response',
+                statusText: err.response ? 'Error' : (err?.code === 'EMPTY_URL' || err?.code === 'INVALID_URL') ? 'Invalid request' : 'No response',
                 time: Date.now() - startTime,
                 passed: false,
                 error: err.message,
@@ -529,7 +529,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                     {res?.status !== undefined ? (
                       <>
                         {res.status === 0 ? (
-                          <span data-testid="runner-no-response" title={res.error || 'The request got no answer'} className="font-semibold text-delete">No response</span>
+                          <span data-testid="runner-no-response" title={res.error || 'The request got no answer'} className="font-semibold text-delete">{res.statusText === 'Invalid request' ? 'Invalid request' : 'No response'}</span>
                         ) : (
                           <span className={`font-mono font-semibold ${res.passed ? 'text-get' : 'text-delete'}`}>
                             {res.status}

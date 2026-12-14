@@ -520,6 +520,8 @@ test.describe('Runner, empty URL, code snippets', () => {
     await expect(modal).toContainText('Passed2');
     await expect(modal).toContainText('Failed1');
     await expect(modal.getByText('Pending')).toHaveCount(0);
+    // EXPLORE-R3-RUNLABEL: a request with no URL never left the app: it is an invalid request, not "No response".
+    await expect(modal.getByTestId('runner-no-response')).toHaveText('Invalid request');
   });
 
   // EXPLORE-R2-RUN2: a request that got no answer (host down) showed as "500 · 0 ms", like a server error.

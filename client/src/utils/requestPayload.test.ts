@@ -1227,3 +1227,11 @@ describe('EXPLORE-R2-PARAMS: Params follow the URL typed', () => {
       .toEqual([row('phone', '1', true, 'Customer phone'), row('x', '2'), row('off', 'y', false)]);
   });
 });
+
+describe('EXPLORE-R3-BADHOST', () => {
+  it('an address the parser refuses is an invalid request, not a network error', async () => {
+    const { normalizeRequestUrl } = await import('../transport/url');
+    expect(() => normalizeRequestUrl('http://exa mple')).toThrow(expect.objectContaining({ code: 'INVALID_URL' }));
+    expect(normalizeRequestUrl('api.example.com/x')).toBe('http://api.example.com/x');
+  });
+});
