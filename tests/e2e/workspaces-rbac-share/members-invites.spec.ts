@@ -813,6 +813,21 @@ test.describe('invite links UI', () => {
     expect(sw[0]).toBeLessThanOrEqual(sw[1]);
   });
 
+  // EXPLORE-R3-JOIN-TOAST: joining by link showed "You joined <ws>" and, from the live update, "You now have access to <ws>".
+  test('joining by an invite link shows one notice, not two', async ({ page }) => {
+    const owner = await makeUser('r3join_owner');
+    const wsName = `Join Once ${Date.now()}`;
+    const ws = await makeWorkspace(owner.ctx, wsName);
+    const { token } = await createLink(owner.ctx, ws);
+    await registerUser(page, 'r3join_member');
+    await page.goto('/invite/' + token);
+    await page.getByTestId('invite-join-btn').click();
+    await expect(page.getByTestId('workspace-select')).toHaveAttribute('data-value', ws);
+    await expect(page.getByText(`You joined ${wsName}`)).toBeVisible();
+    await page.waitForTimeout(1500); // the live workspace:added update arrives in well under this
+    await expect(page.getByText(`You now have access to ${wsName}`)).toHaveCount(0);
+  });
+
   test('error states on the invite page: unknown, revoked', async ({ page }) => {
     const owner = await makeUser('pg_owner');
     const ws = await makeWorkspace(owner.ctx);

@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import api from '../api/axios';
 import { useAuthStore } from '../store/authStore';
 import { useToastStore } from '../store/toastStore';
+import { joinedHere } from '../components/common/SocketSync';
 
 interface Invite { workspaceId: string; workspaceName: string; role: string; invitedByName: string; expiresAt: string; alreadyMember: boolean }
 type Err = { title: string; body: string; retry?: boolean };
@@ -57,9 +58,11 @@ export default function InvitePage() {
     if (joining || !invite) return;
     setJoining(true);
     try {
+      joinedHere.add(invite.workspaceId);
       await api.post(`/invite-links/${encodeURIComponent(token)}/accept`);
       await open(invite, true);
     } catch (e) {
+      joinedHere.delete(invite.workspaceId);
       setError(toError(e));
       setJoining(false);
     }

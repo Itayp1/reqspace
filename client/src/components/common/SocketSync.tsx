@@ -19,6 +19,9 @@ function isNewer(r: { version?: number; updatedAt?: any }, tab: { version?: numb
   return !!r.updatedAt && !!tab.updatedAt && new Date(r.updatedAt).getTime() > new Date(tab.updatedAt).getTime();
 }
 
+/** Workspaces this tab is joining itself (invite page): the live "workspace:added" update adds no second notice. */
+export const joinedHere = new Set<string>();
+
 export function SocketSync() {
   // Effects key on the id: a rename or role change builds a new workspace object and must not reconnect.
   const workspaceId = useAuthStore(state => state.activeWorkspace?._id);
@@ -167,7 +170,8 @@ export function SocketSync() {
         useAuthStore.getState().setWorkspaces(list);
         // EXPLORE-R2-INVITE-LIVE: say which workspace just appeared (an invite or a link joined elsewhere).
         if (before.size) for (const w of Array.isArray(list) ? list : []) {
-          if (!before.has(w._id)) useToastStore.getState().addToast('info', `You now have access to ${w.name}`);
+          // EXPLORE-R3-JOIN-TOAST: a workspace this tab joined itself already has its own notice.
+          if (!before.has(w._id) && !joinedHere.delete(w._id)) useToastStore.getState().addToast('info', `You now have access to ${w.name}`);
         }
       } catch { /* next focus/reconnect retries */ }
     });
