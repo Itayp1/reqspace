@@ -218,7 +218,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
   const valid = (mode !== 'environment' || !!envId) && (!ownCode || (ownCode.length >= 4 && ownCode.length <= 12)) && servers.every(serverOk) && namesDiffer;
 
   const hint = requireCode
-    ? 'People need the link and a code to open it. 3 wrong codes lock the link until you unlock it.'
+    ? 'People need the link and a code to open it. After 3 wrong codes, that visitor waits before trying again; the link keeps working for everyone else.'
     : 'Anyone who has the link can open it. Use this only for collections with nothing private.';
 
   return (

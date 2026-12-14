@@ -1279,7 +1279,7 @@ test.describe('[SHARE-ux] creator dialog and link lists', () => {
 
     const code = page.getByTestId('share-link-require-code');
     await expect(code).toBeChecked();
-    await expect(page.getByTestId('share-code-hint')).toContainText('3 wrong codes lock the link');
+    await expect(page.getByTestId('share-code-hint')).toContainText('After 3 wrong codes, that visitor waits');
     await page.getByTestId('share-vars-environment').click();
     await page.getByTestId('share-env-select').selectOption({ label: 'QA' });
     await expect(page.getByTestId('share-var-row')).toHaveCount(6);
