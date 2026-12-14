@@ -813,12 +813,12 @@ const FolderNodeImpl = ({
           <button
             type="button"
             data-testid="add-request-row"
-            className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded hover:bg-hover mt-0.5"
+            className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded border border-dashed border-border hover:bg-hover mt-0.5"
             onClick={() => setCreating('request')}
             style={{ display: isLoading || !canEdit || creating || childFolders.length > 0 || childRequests.length > 0 ? 'none' : 'flex' }}
           >
-            <FilePlus size={11} aria-hidden="true" />
-            <span>Add request</span>
+            <Plus size={11} aria-hidden="true" />
+            <span className="italic">Add request</span>
           </button>
         </div>
       )}
@@ -1140,12 +1140,12 @@ const CollectionNodeImpl = ({
           <button
             type="button"
             data-testid="add-request-row"
-            className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded hover:bg-hover mt-0.5"
+            className="w-full flex items-center gap-1.5 px-2 py-1 max-sm:py-2.5 pointer-coarse:py-2.5 text-xs text-text-muted hover:text-text cursor-pointer rounded border border-dashed border-border hover:bg-hover mt-0.5"
             onClick={() => setCreating('request')}
             style={{ display: isLoading || !canEdit || creating || childFolders.length > 0 || childRequests.length > 0 ? 'none' : 'flex' }}
           >
-            <FilePlus size={11} aria-hidden="true" />
-            <span>Add request</span>
+            <Plus size={11} aria-hidden="true" />
+            <span className="italic">Add request</span>
           </button>
         </div>
       )}
