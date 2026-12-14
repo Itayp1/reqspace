@@ -6,7 +6,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useScriptHostStore } from '../../store/scriptHostStore';
 import { useEscape } from '../../hooks/useEscape';
-import { X, Play, CheckCircle, XCircle, Loader2 } from 'lucide-react';
+import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { variableLookup } from '../../utils/variables';
 import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
@@ -23,7 +23,7 @@ import { MissingVariablesModal } from './MissingVariablesModal';
 import { RunExportMenu } from './RunExportMenu';
 import { RunnerCliPanel } from './RunnerCliPanel';
 import { MAX_ITERATIONS, parseDataFile } from '../../utils/dataFile';
-import { formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunResult, type RunTest } from '../../utils/runReport';
+import { failedRows, formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunResult, type RunTest } from '../../utils/runReport';
 
 interface CollectionRunnerModalProps {
   collectionId: string;
@@ -41,10 +41,10 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // pm.environment writes use it), and the app's own choice comes back when the run ends.
   const [runEnvId, setRunEnvId] = useState(() => useEnvironmentStore.getState().activeEnvironmentId || '');
   const appEnv = useRef<{ app: string | null; run: string | null } | null>(null);
-  const applyRunEnv = () => {
+  const applyRunEnv = (envId = runEnvId) => {
     const app = appEnv.current ? appEnv.current.app : useEnvironmentStore.getState().activeEnvironmentId;
-    appEnv.current = { app, run: runEnvId || null };
-    useEnvironmentStore.setState({ activeEnvironmentId: runEnvId || null });
+    appEnv.current = { app, run: envId || null };
+    useEnvironmentStore.setState({ activeEnvironmentId: envId || null });
   };
   const restoreAppEnv = () => {
     const saved = appEnv.current;
@@ -174,13 +174,141 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     try { await runLoop(); } finally { restoreAppEnv(); }
   };
 
-  const runLoop = async () => {
-    const runList = runnable;
+  // What the last run used, so Rerun failed runs those rows the same way (requests, data rows, environment).
+  const lastRunRef = useRef<{ runList: ApiRequest[]; data: Record<string, any>[]; envId: string } | null>(null);
+  const [currentRow, setCurrentRow] = useState(-1);
+
+  interface RunCtx { collection: any; folders: Folder[]; localVariables: Map<string, string>; abortController: AbortController }
+
+  const beginRun = async (): Promise<RunCtx> => {
     const abortController = new AbortController();
     abortRef.current = abortController;
     stopRequestedRef.current = false;
     setIsRunning(true);
-    
+    const collection = useCollectionStore.getState().collections.find(c => c._id === collectionId);
+    let folders: Folder[] = [];
+    try {
+      const folderRes = await api.get(`/collections/${collectionId}/folders`);
+      folders = Array.isArray(folderRes.data) ? folderRes.data : [];
+    } catch {
+      folders = [];
+    }
+    return { collection, folders, localVariables: new Map<string, string>(), abortController };
+  };
+
+  /** The delay between two requests; Stop ends it at once. */
+  const pause = (signal: AbortSignal) => new Promise<void>(resolve => {
+    const timer = setTimeout(resolve, delayMs);
+    signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+
+  /**
+   * Runs one request into result row `rowIdx`. `halt`: the run ends here (Stop, Stop on first failure, or no
+   * extension); otherwise `next` is what setNextRequest asked for.
+   */
+  const runOne = async (req: any, iterationData: Record<string, any>, rowIdx: number, ctx: RunCtx): Promise<{ halt: true } | { halt: false; next: string | null | undefined }> => {
+    const { collection, folders, localVariables, abortController } = ctx;
+    const startTime = Date.now();
+    setCurrentRow(rowIdx);
+    try {
+      let nextReqName: string | null | undefined = undefined;
+
+      // The same preparation as Send: script chain, variables, params, auth, body, cookies, proxy and settings.
+      const scripts = scriptChain(req, collection, folders);
+      const orig = scriptRequest(req);
+      let mods: ReturnType<typeof diffRequestMods> = {};
+      let preRes: Awaited<ReturnType<typeof runPreRequestScript>>;
+      if (scripts.preRequest) {
+        preRes = await runPreRequestScript(scripts.preRequest, collectionId, iterationData, localVariables, orig, abortController.signal);
+        if (preRes && preRes.nextRequest !== undefined) nextReqName = preRes.nextRequest;
+        mods = diffRequestMods(orig, preRes?.requestMods);
+      }
+      const { payload, wire } = await prepareRequest(req, appRequestContext(collectionId, { collection, folders, mods, scriptHeaders: preRes }, { iterationData, localVariables }));
+      const { method: reqMethod, url: sentUrl, headers: sentHeaders = {}, body: requestBody } = payload;
+
+      // The transport gets the file variables filled in; history and the scripts keep `payload` ({{name}} as written).
+      const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
+      useCookieStore.getState().storeSetCookies(sentUrl, (res.headers as any)?.['set-cookie'] ?? (res.headers as any)?.['Set-Cookie']);
+
+      const duration = Date.now() - startTime;
+      const statusCode = res.status;
+      const responseBody = res.body || '';
+      recordRunnerHistory(
+        { method: reqMethod, url: sentUrl, name: req.name, requestId: req._id, headers: sentHeaders, body: bodyWithoutFiles(requestBody) },
+        { responseBody: (res.size || 0) > 512 * 1024 ? `[Response body not saved to history: ${((res.size || 0) / (1024 * 1024)).toFixed(1)} MB, over the 512 KB limit]` : responseBody, responseStatus: statusCode, responseStatusText: res.statusText || '', responseHeaders: res.headers || {}, responseTime: duration, responseSize: res.size || 0 },
+      );
+
+      const preTests: RunTest[] = preRes?.testResults || [];
+      let testResults: RunTest[] = [];
+      if (scripts.test) {
+        const scriptReturn = await runTestScript(scripts.test, {
+          status: statusCode,
+          statusText: res.statusText,
+          headers: res.headers || {},
+          body: responseBody,
+          time: duration,
+        }, collectionId, iterationData, localVariables, {
+          ...orig, url: sentUrl, method: reqMethod, headers: sentHeaders,
+          body: typeof requestBody === 'string' ? requestBody : undefined,
+        }, abortController.signal);
+        // Stopped during the script: the row stays without a status, as for a stop mid-request.
+        if (stopRequestedRef.current) return { halt: true };
+
+        if (scriptReturn?.nextRequest !== undefined) {
+          nextReqName = scriptReturn.nextRequest;
+        }
+
+        testResults = scriptReturn?.testResults || [];
+      }
+      const testPassed = requestPassed(statusCode, testResults, preTests);
+
+      setResults(prev => prev.map((item, idx) => idx !== rowIdx ? item : {
+        ...item,
+        status: statusCode,
+        statusText: res.statusText || 'OK',
+        time: duration,
+        passed: testPassed,
+        tests: [...preTests, ...testResults],
+      }));
+      if (bail && !testPassed) {
+        // The rest show "Not run (stopped)", as after Stop.
+        stopRequestedRef.current = true;
+        return { halt: true };
+      }
+      return { halt: false, next: nextReqName };
+    } catch (err: any) {
+      // Stopped mid-request: leave the row as it was (no status) and end the run.
+      if (stopRequestedRef.current) return { halt: true };
+      if ((err as any).code === EXTENSION_NOT_INSTALLED_ERROR) {
+        // Stop the runner and prompt the user to install the extension
+        setShowDownloadModal(true);
+        return { halt: true };
+      }
+      recordRunnerHistory(
+        { method: req.method || 'GET', url: req.url || '', name: req.name, requestId: req._id, headers: {}, body: undefined },
+        { responseBody: err.message || '', responseStatus: err.response?.status || 0, responseStatusText: 'Error', responseHeaders: {}, responseTime: Date.now() - startTime, responseSize: 0 },
+      );
+      setResults(prev => prev.map((item, idx) => idx !== rowIdx ? item : {
+        ...item,
+        // No answer at all (host down, refused, CORS): status 0, shown as "No response", never a made-up 500.
+        status: err.response?.status || 0,
+        statusText: err.response ? 'Error' : (err?.code === 'EMPTY_URL' || err?.code === 'INVALID_URL') ? 'Invalid request' : 'No response',
+        time: Date.now() - startTime,
+        passed: false,
+        error: err.message,
+      }));
+      if (bail) {
+        stopRequestedRef.current = true;
+        return { halt: true };
+      }
+      return { halt: false, next: undefined };
+    }
+  };
+
+  const runLoop = async () => {
+    const runList = runnable;
+    lastRunRef.current = { runList, data: dataArray, envId: runEnvId };
+
     // We will unroll the runs based on iterations
     const allRuns: RunResult[] = [];
     for (let iter = 0; iter < iterations; iter++) {
@@ -195,158 +323,52 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       }
     }
     setResults(allRuns);
-
-    const localVariables = new Map<string, string>(); // Persist across the entire runner session
-    const collection = useCollectionStore.getState().collections.find(c => c._id === collectionId);
-    let folders: Folder[] = [];
-    try {
-      const folderRes = await api.get(`/collections/${collectionId}/folders`);
-      folders = Array.isArray(folderRes.data) ? folderRes.data : [];
-    } catch {
-      folders = [];
-    }
+    const ctx = await beginRun(); // localVariables persist across the entire runner session
 
     for (let iter = 0; iter < iterations; iter++) {
       const iterationData = dataArray[iter] || {};
 
       for (let i = 0; i < runList.length; i++) {
-        if (stopRequestedRef.current) {
-          setIsRunning(false);
-          return;
-        }
-        const req: any = runList[i];
-        const startTime = Date.now();
-        // The row of this request in this iteration (setNextRequest jumps `i`), captured because the
-        // setResults updaters below run after the loop has moved on.
-        const rowIdx = iter * runList.length + i;
-
-        try {
-          let nextReqName: string | null | undefined = undefined;
-
-          // The same preparation as Send: script chain, variables, params, auth, body, cookies, proxy and settings.
-          const scripts = scriptChain(req, collection, folders);
-          const orig = scriptRequest(req);
-          let mods: ReturnType<typeof diffRequestMods> = {};
-          let preRes: Awaited<ReturnType<typeof runPreRequestScript>>;
-          if (scripts.preRequest) {
-            preRes = await runPreRequestScript(scripts.preRequest, collectionId, iterationData, localVariables, orig, abortController.signal);
-            if (preRes && preRes.nextRequest !== undefined) nextReqName = preRes.nextRequest;
-            mods = diffRequestMods(orig, preRes?.requestMods);
-          }
-          const { payload, wire } = await prepareRequest(req, appRequestContext(collectionId, { collection, folders, mods, scriptHeaders: preRes }, { iterationData, localVariables }));
-          const { method: reqMethod, url: sentUrl, headers: sentHeaders = {}, body: requestBody } = payload;
-
-          // The transport gets the file variables filled in; history and the scripts keep `payload` ({{name}} as written).
-          const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
-          useCookieStore.getState().storeSetCookies(sentUrl, (res.headers as any)?.['set-cookie'] ?? (res.headers as any)?.['Set-Cookie']);
-
-          const duration = Date.now() - startTime;
-          const statusCode = res.status;
-          const responseBody = res.body || '';
-          recordRunnerHistory(
-            { method: reqMethod, url: sentUrl, name: req.name, requestId: req._id, headers: sentHeaders, body: bodyWithoutFiles(requestBody) },
-            { responseBody: (res.size || 0) > 512 * 1024 ? `[Response body not saved to history: ${((res.size || 0) / (1024 * 1024)).toFixed(1)} MB, over the 512 KB limit]` : responseBody, responseStatus: statusCode, responseStatusText: res.statusText || '', responseHeaders: res.headers || {}, responseTime: duration, responseSize: res.size || 0 },
-          );
-
-          const preTests: RunTest[] = preRes?.testResults || [];
-          let testResults: RunTest[] = [];
-          if (scripts.test) {
-            const scriptReturn = await runTestScript(scripts.test, {
-              status: statusCode,
-              statusText: res.statusText,
-              headers: res.headers || {},
-              body: responseBody,
-              time: duration,
-            }, collectionId, iterationData, localVariables, {
-              ...orig, url: sentUrl, method: reqMethod, headers: sentHeaders,
-              body: typeof requestBody === 'string' ? requestBody : undefined,
-            }, abortController.signal);
-            // Stopped during the script: the row stays without a status, as for a stop mid-request.
-            if (stopRequestedRef.current) {
-              setIsRunning(false);
-              return;
-            }
-            
-            if (scriptReturn?.nextRequest !== undefined) {
-              nextReqName = scriptReturn.nextRequest;
-            }
-
-            testResults = scriptReturn?.testResults || [];
-          }
-          const testPassed = requestPassed(statusCode, testResults, preTests);
-
-          setResults(prev => prev.map((item, idx) => {
-            if (idx === rowIdx) {
-              return {
-                ...item,
-                status: statusCode,
-                statusText: res.statusText || 'OK',
-                time: duration,
-                passed: testPassed,
-                tests: [...preTests, ...testResults],
-              };
-            }
-            return item;
-          }));
-          if (bail && !testPassed) {
-            // The rest show "Not run (stopped)", as after Stop.
-            stopRequestedRef.current = true;
-            setIsRunning(false);
-            return;
-          }
-
-          if (nextReqName === null) {
-            break; // Stop iteration
-          }
-          i = jumpIndex(runList, i, nextReqName); // will be incremented by loop
-        } catch (err: any) {
-          if (stopRequestedRef.current) {
-            // Stopped mid-request: leave the row as it was (no status) and end the run.
-            setIsRunning(false);
-            return;
-          }
-          if ((err as any).code === EXTENSION_NOT_INSTALLED_ERROR) {
-            // Stop the runner and prompt the user to install the extension
-            setShowDownloadModal(true);
-            setIsRunning(false);
-            return;
-          }
-          recordRunnerHistory(
-            { method: req.method || 'GET', url: req.url || '', name: req.name, requestId: req._id, headers: {}, body: undefined },
-            { responseBody: err.message || '', responseStatus: err.response?.status || 0, responseStatusText: 'Error', responseHeaders: {}, responseTime: Date.now() - startTime, responseSize: 0 },
-          );
-          setResults(prev => prev.map((item, idx) => {
-            if (idx === rowIdx) {
-              return {
-                ...item,
-                // No answer at all (host down, refused, CORS): status 0, shown as "No response", never a made-up 500.
-                status: err.response?.status || 0,
-                statusText: err.response ? 'Error' : (err?.code === 'EMPTY_URL' || err?.code === 'INVALID_URL') ? 'Invalid request' : 'No response',
-                time: Date.now() - startTime,
-                passed: false,
-                error: err.message,
-              };
-            }
-            return item;
-          }));
-          if (bail) {
-            stopRequestedRef.current = true;
-            setIsRunning(false);
-            return;
-          }
-        }
+        if (stopRequestedRef.current) break;
+        // The row of this request in this iteration (setNextRequest jumps `i`).
+        const outcome = await runOne(runList[i], iterationData, iter * runList.length + i, ctx);
+        if (outcome.halt) { setIsRunning(false); return; }
+        if (outcome.next === null) break; // Stop iteration
+        i = jumpIndex(runList, i, outcome.next); // will be incremented by loop
 
         // `i` already points before the next request here, also after setNextRequest.
-        if (delayMs > 0 && (i + 1 < runList.length || iter + 1 < iterations)) {
-          await new Promise<void>(resolve => {
-            const timer = setTimeout(resolve, delayMs);
-            abortController.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
-          });
-        }
+        if (delayMs > 0 && (i + 1 < runList.length || iter + 1 < iterations)) await pause(ctx.abortController.signal);
       }
+      if (stopRequestedRef.current) break;
     }
 
     setIsRunning(false);
+  };
+
+  /** Rerun failed: only the failed rows again, each with its own data row, in the last run's environment. Passed rows keep their results. */
+  const rerunFailed = async () => {
+    const last = lastRunRef.current;
+    if (!last) return;
+    const rows = failedRows(results);
+    applyRunEnv(last.envId);
+    try {
+      const ctx = await beginRun();
+      for (let n = 0; n < rows.length; n++) {
+        if (stopRequestedRef.current) break;
+        const rowIdx = rows[n];
+        const row = results[rowIdx];
+        const req = last.runList.find(r => r._id === row.requestId);
+        if (!req) continue;
+        // Cleared when its turn comes, so a Stop keeps the old result of the rows not rerun.
+        setResults(prev => prev.map((item, idx) => idx !== rowIdx ? item : { requestId: item.requestId, name: item.name, method: item.method, url: item.url, iteration: item.iteration }));
+        const outcome = await runOne(req, last.data[(row.iteration || 1) - 1] || {}, rowIdx, ctx);
+        if (outcome.halt) break;
+        if (delayMs > 0 && n + 1 < rows.length) await pause(ctx.abortController.signal);
+      }
+      setIsRunning(false);
+    } finally {
+      restoreAppEnv();
+    }
   };
 
   const dataFileInputRef = useRef<HTMLInputElement>(null);
@@ -600,7 +622,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                           <XCircle size={15} className="text-danger" aria-label="Failed" />
                         )}
                       </>
-                    ) : isRunning && results.length > 0 && results.findIndex(r => r.status === undefined) === idx ? (
+                    ) : isRunning && currentRow === idx ? (
                       <Loader2 size={14} className="animate-spin text-primary-strong dark:text-primary" />
                     ) : results.length > 0 ? (
                       <span className="text-text-muted">{!isRunning && stopRequestedRef.current ? 'Not run (stopped)' : 'Pending'}</span>
@@ -632,6 +654,16 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           >
             Run in CI from the command line
           </button>
+          {failedCount > 0 && !isRunning && lastRunRef.current && (
+            <button
+              data-testid="collection-runner-rerun-failed-btn"
+              onClick={() => void rerunFailed()}
+              className="flex items-center gap-1.5 px-4 py-1.5 text-xs rounded border border-border text-text hover:bg-surface"
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              Rerun failed ({failedCount})
+            </button>
+          )}
           {results.length > 0 && !isRunning && (
             <button
               data-testid="collection-runner-reset-btn"

@@ -48,6 +48,11 @@ export function jumpIndex(list: { name?: string; _id?: string }[], i: number, ne
   return target === -1 ? i : target - 1;
 }
 
+/** The rows Rerun failed runs again: those that ran and failed (not the ones a stop left unrun). */
+export function failedRows(results: RunResult[]): number[] {
+  return results.flatMap((r, i) => (r.status !== undefined && r.passed === false ? [i] : []));
+}
+
 export function reportFileName(collection: string, kind: ReportKind): string {
   const base = collection.replace(/[^\p{L}\p{N}._-]+/gu, '_') || 'collection';
   return base + { html: '-run-report.html', junit: '-run-junit.xml', json: '-run-results.json' }[kind];

@@ -331,6 +331,35 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await expect(rows.nth(2)).toContainText('200');
       expect(hits).toEqual(['/a', '/b', '/a', '/b', '/c']);
     });
+
+    test('[RUNNER-RERUN] Rerun failed runs only the failed rows, with their data row, and keeps the passed results', async ({ page }) => {
+      const u = await newUser('rerun');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [
+        { name: 'A', url: 'http://runner-test.local/a?n={{n}}' }, { name: 'B', url: 'http://runner-test.local/b?n={{n}}' }]);
+      const hits: string[] = [];
+      let failedOnce = false;
+      await page.route('http://runner-test.local/*', async (r) => {
+        const url = new URL(r.request().url());
+        hits.push(url.pathname + url.search);
+        const fail = url.pathname === '/b' && url.search === '?n=2' && !failedOnce;
+        if (fail) failedOnce = true;
+        await r.fulfill({ status: fail ? 401 : 200, body: 'ok' });
+      });
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-data-file').setInputFiles({ name: 'd.json', mimeType: 'application/json', buffer: Buffer.from('[{"n":1},{"n":2}]') });
+      await page.getByTestId('collection-runner-run-btn').click();
+      const rows = page.getByTestId('collection-runner-row');
+      await expect(rows.nth(3)).toContainText('401');
+      await expect(page.getByTestId('runner-failed')).toContainText('1');
+      await page.getByTestId('collection-runner-rerun-failed-btn').click();
+      await expect(rows.nth(3)).toContainText('200');
+      await expect(page.getByTestId('runner-passed')).toContainText('4');
+      await expect(page.getByTestId('runner-failed')).toContainText('0');
+      expect(hits).toEqual(['/a?n=1', '/b?n=1', '/a?n=2', '/b?n=2', '/b?n=2']);
+      await expect(rows).toHaveCount(4);
+      for (const i of [0, 1, 2]) await expect(rows.nth(i)).toContainText('200');
+      await expect(page.getByTestId('collection-runner-rerun-failed-btn')).toHaveCount(0);
+    });
   });
 
 });

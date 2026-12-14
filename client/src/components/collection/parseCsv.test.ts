@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
 import { parseCsv } from '../../utils/dataFile';
-import { jumpIndex, reportFileName, requestPassed, toHtml, toJUnit, inTreeOrder, type RunReport } from '../../utils/runReport';
+import { failedRows, jumpIndex, reportFileName, requestPassed, toHtml, toJUnit, inTreeOrder, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
 
 describe('parseCsv', () => {
@@ -57,6 +57,11 @@ describe('run reports', () => {
     expect(doc.querySelector('.chips')!.textContent).toBe('4 failed1 passed1 not run');
     expect([...doc.querySelectorAll('tbody tr')].map((tr) => tr.lastElementChild!.textContent)).toEqual(['Failed', 'Failed', 'Failed', 'Failed', 'Passed', 'Not run']);
     expect(doc.querySelector('tbody tr bdi')!.textContent).toBe('<script>alert(1)</script>');
+  });
+
+  it('RUNNER-RERUN: Rerun failed picks the rows that ran and failed', () => {
+    expect(failedRows(report.results)).toEqual([1, 2, 3, 4]);
+    expect(failedRows([])).toEqual([]);
   });
 
   it('names the files, keeping Unicode letters', () => {
