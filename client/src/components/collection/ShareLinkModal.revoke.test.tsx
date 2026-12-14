@@ -23,6 +23,8 @@ vi.mock('../../store/toastStore', () => ({
 }));
 
 import { ShareLinkModal } from './ShareLinkModal';
+import { GroupEditModal } from './GroupEditModal';
+import { useCollectionStore } from '../../store/collectionStore';
 
 describe('ShareLinkModal revoke', () => {
   let container: HTMLDivElement;
@@ -400,5 +402,93 @@ describe('ShareLinkModal revoke', () => {
       expect($('share-general-listed').disabled || ($('share-general') as unknown as HTMLFieldSetElement).disabled).toBe(true);
       expect($('share-person-role-u3').textContent).toBe('Can view');
     });
+  });
+});
+
+// R6-SETTINGS-KEEP-OVERWRITE: no existing vitest file covers GroupEditModal; this is the closest collection component test file.
+describe('GroupEditModal newer version', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const col = (over: Record<string, unknown> = {}) => ({ _id: 'c1', name: 'Orders', description: 'Old', variables: [], auth: { type: 'none' }, preRequestScript: '', testScript: '', version: 1, updatedByName: 'Bob', ...over });
+  const $ = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+  const typeDesc = async (v: string) => {
+    await act(async () => { $('group-desc-write').click(); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call($('group-desc-input'), v);
+      $('group-desc-input').dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const bob = async (over: Record<string, unknown>) => { await act(async () => { useCollectionStore.setState({ collections: [col({ version: 2, ...over }) as any] }); }); };
+  const mount = async (onClose = vi.fn()) => {
+    useCollectionStore.setState({ collections: [col() as any], foldersByCollection: {} });
+    mocks.get.mockResolvedValue({ data: [] });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<GroupEditModal type="collection" id="c1" name="Orders" onClose={onClose} />); });
+    return onClose;
+  };
+  const button = (text: string) => Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent === text) as HTMLButtonElement;
+  afterEach(() => {
+    if (root) act(() => { root.unmount(); });
+    container?.remove();
+    document.body.innerHTML = '';
+    mocks.get.mockReset(); mocks.put.mockReset();
+  });
+
+  it('a clean dialog follows the newer version: fields updated, no banner, a notice', async () => {
+    await mount();
+    await bob({ description: 'Bob text' });
+    expect($('group-desc-preview').textContent).toContain('Bob text');
+    expect($('group-conflict-banner')).toBeNull();
+    expect($('group-updated-notice').textContent).toContain('Loaded the newer version saved by Bob.');
+    expect($('group-unsaved')).toBeNull();
+  });
+
+  it('Keep my edits only hides the banner: Save asks, and nothing is PUT until Overwrite', async () => {
+    await mount();
+    await typeDesc('Mine');
+    await bob({ description: 'Bob text' });
+    expect($('group-conflict-banner').textContent).toContain('Saving asks before replacing it.');
+    await act(async () => { $('group-conflict-keep').click(); });
+    expect($('group-conflict-banner')).toBeNull();
+    await act(async () => { $('group-edit-save-btn').click(); });
+    expect(mocks.put).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('A newer version of these settings exists on the server, updated by Bob');
+    mocks.put.mockResolvedValue({ data: col({ version: 3, description: 'Mine' }) });
+    await act(async () => { button('Overwrite').click(); });
+    expect(mocks.put).toHaveBeenCalledTimes(1);
+    expect(mocks.put.mock.calls[0][1]).toMatchObject({ baseVersion: 2, description: 'Mine' });
+  });
+
+  it('Save with nothing changed closes and sends nothing', async () => {
+    const onClose = await mount();
+    await act(async () => { $('group-edit-save-btn').click(); });
+    expect(mocks.put).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('a newer version that changed only other fields is merged and the edits are kept', async () => {
+    await mount();
+    await typeDesc('Mine');
+    await bob({ variables: [{ key: 'a', value: '1', enabled: true }] });
+    expect($('group-conflict-banner')).toBeNull();
+    expect($('group-updated-notice').textContent).toContain('Loaded Variables from the newer version saved by Bob. Your Description edits are kept.');
+    expect(($('group-desc-input') as HTMLTextAreaElement).value).toBe('Mine');
+    expect($('group-unsaved')).not.toBeNull();
+    mocks.put.mockResolvedValue({ data: col({ version: 3 }) });
+    await act(async () => { $('group-edit-save-btn').click(); });
+    expect(mocks.put.mock.calls[0][1]).toMatchObject({ baseVersion: 2, description: 'Mine', variables: [{ key: 'a' }] });
+  });
+
+  it('a 409 STALE on Save opens the conflict dialog; Cancel keeps the edits', async () => {
+    await mount();
+    await typeDesc('Mine');
+    mocks.put.mockRejectedValue({ response: { status: 409, data: { code: 'STALE', current: col({ version: 2, description: 'Bob text' }) } } });
+    await act(async () => { $('group-edit-save-btn').click(); });
+    expect(document.body.textContent).toContain('A newer version of these settings exists on the server, updated by Bob');
+    await act(async () => { button('Cancel').click(); });
+    expect(($('group-desc-input') as HTMLTextAreaElement).value).toBe('Mine');
+    expect(mocks.put).toHaveBeenCalledTimes(1);
   });
 });
