@@ -152,3 +152,13 @@ export async function exportEnvironmentFiles(envs: Environment[]) {
     exportEnvironment(env.name, variables, false, true, undefined, environmentFileName(env.name));
   }
 }
+
+/**
+ * A collection file names its attached environments. Environments imported in the same go may have been renamed
+ * (a name taken in this workspace): the collection points at those, not at an older one with the original name.
+ */
+export function renameAttached(doc: any, renames: Map<string, string>): any {
+  const names = doc?._reqspace?.environments;
+  if (!renames.size || !Array.isArray(names)) return doc;
+  return { ...doc, _reqspace: { ...doc._reqspace, environments: names.map((n: unknown) => (typeof n === 'string' && renames.get(n)) || n) } };
+}

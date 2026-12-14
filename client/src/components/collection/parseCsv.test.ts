@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
 import { parseCsv } from '../../utils/dataFile';
-import { environmentFileName } from '../../utils/collectionEnvironments';
+import { environmentFileName, renameAttached } from '../../utils/collectionEnvironments';
 import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
 import { environmentFile } from '../../utils/exportFiles';
@@ -141,6 +141,12 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
       { name: 'ws', reasons: ['a WebSocket / Socket.IO / SSE connection'] },
       { name: 'scripts', reasons: ['script uses use() middleware', 'script uses axios', 'script uses reqSpace.setNextRequest', 'script uses req.headers / req.variables', 'script uses xpath()', 'script uses pm.require() (write require())'] },
     ]);
+  });
+
+  it('R5-ENV-SAME-NAME-IMPORT: a collection imported with its environments points at the renamed ones', () => {
+    const doc = { info: {}, _reqspace: { environments: ['Mock local', 'Prod'] } };
+    expect(renameAttached(doc, new Map([['Mock local', 'Mock local (2)']]))._reqspace.environments).toEqual(['Mock local (2)', 'Prod']);
+    expect(renameAttached(doc, new Map())).toBe(doc);
   });
 
   it('the files are Postman\'s formats', () => {
