@@ -276,6 +276,61 @@ test.describe('Workspace Management', () => {
   });
 });
 
+test.describe('Members list stays live', () => {
+  // EXPLORE-R3-MEMBERS-LIVE / -LEAVE / -REMOVE-NAME: another owner's open Members list kept a changed role, a removed
+  // member and a member who left until a reload; "Leave Workspace" asked with a red "Delete" button; the activity
+  // entry for a removal said "removed a member" without saying who.
+  test('an open Members list follows role changes, removals and leaves; Leave says Leave; the removal names the member', async ({ page, browser }) => {
+    const ownerEmail = await registerUser(page, 'r3live_owner', 'R3 Owner');
+    const ownerApi = await apiAs(ownerEmail);
+    const wsName = `Live Members ${Date.now()}`;
+    const wsId = await makeWorkspace(ownerApi, wsName);
+    const coOwner = await makeUser('r3live_co');
+    const bob = await makeUser('r3live_bob');
+    for (const [u, role] of [[coOwner, 'owner'], [bob, 'editor']] as const) {
+      expect((await ownerApi.post(`/api/workspaces/${wsId}/members`, { data: { email: u.email, role } })).status()).toBe(201);
+      await u.ctx.get('/api/workspaces'); // redeems the pending invite
+    }
+    const leaverCtx = await browser.newContext();
+    const leaverPage = await leaverCtx.newPage();
+    const leaverEmail = await registerUser(leaverPage, 'r3live_leaver', 'R3 Leaver');
+    expect((await ownerApi.post(`/api/workspaces/${wsId}/members`, { data: { email: leaverEmail, role: 'viewer' } })).status()).toBe(201);
+    await leaverPage.reload();
+    await expectWorkspaceListed(leaverPage, wsName);
+    await selectWorkspace(leaverPage, wsId);
+
+    await page.reload();
+    await selectWorkspace(page, wsId);
+    await openSettingsTab(page, 'workspace-members-tab');
+    const bobRow = page.getByTestId('member-row').filter({ hasText: bob.email });
+    const leaverRow = page.getByTestId('member-row').filter({ hasText: leaverEmail });
+    await expect(bobRow.getByTestId('member-role-select')).toHaveAttribute('data-value', 'editor');
+    await expect(leaverRow).toBeVisible();
+
+    // Another owner changes Bob's role, then removes him: the open list follows without a reload.
+    expect((await coOwner.ctx.put(`/api/workspaces/${wsId}/members/${bob.id}`, { data: { role: 'viewer' } })).status()).toBe(200);
+    await expect(bobRow.getByTestId('member-role-select')).toHaveAttribute('data-value', 'viewer');
+    expect((await coOwner.ctx.delete(`/api/workspaces/${wsId}/members/${bob.id}`)).status()).toBe(200);
+    await expect(bobRow).toHaveCount(0);
+
+    // A member leaves: the confirmation's button says Leave, and the owner's list drops them live.
+    await leaverPage.getByTestId('workspace-settings-btn').click();
+    await leaverPage.getByTestId('workspace-members-tab').click();
+    await leaverPage.getByTestId('leave-workspace-btn').click();
+    await expect(leaverPage.getByTestId('confirm-btn')).toHaveText('Leave');
+    await leaverPage.getByTestId('confirm-btn').click();
+    await expect(leaverRow).toHaveCount(0);
+    await leaverCtx.close();
+
+    // The activity entry for the removal names who was removed.
+    await page.getByTestId('close-workspace-modal').first().click();
+    await page.getByTestId('workspace-settings-btn').click();
+    await page.getByTestId('workspace-activity-tab').click();
+    await expect(page.getByTestId('activity-log-entry').filter({ hasText: 'removed a member' })).toContainText('r3live_bob user');
+    await ownerApi.dispose();
+  });
+});
+
 test.describe('App shell', () => {
   test('an owner changes a member\'s role from Workspace Settings and it takes effect', async ({ page, browser }) => {
     const ts = Date.now();

@@ -464,6 +464,8 @@ router.put(
 
     // The member's open tabs switch to the new permissions without a reload.
     emitToUser(req.params.userId, 'workspace:role_changed', { workspaceId: req.params.id, role });
+    // EXPLORE-R3-MEMBERS-LIVE: other members' open Members lists show the new role.
+    emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
 
     return res.json({ message: 'Role updated', userId: req.params.userId, role });
   }
@@ -504,7 +506,8 @@ router.delete(
     await detachForksWithoutSourceAccess(req.params.id);
     // EXPLORE-R2-RELINK: a link is not tied to one person, so a removed member could come back through any open one.
     const linksRevoked = isSelf ? 0 : await WorkspaceRepository.revokeAllInviteLinks(req.params.id);
-    if (linksRevoked) emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
+    // EXPLORE-R3-MEMBERS-LIVE: every removal and leave reaches the open Members lists (also the revoked links).
+    emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
 
     return res.json({ message: 'Member removed', linksRevoked });
   }
