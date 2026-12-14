@@ -301,6 +301,20 @@ async function syncOpenTabsRequest(id: string, change: { name: string } | 'delet
   }));
 }
 
+/** Ids of the loaded requests under a collection or folder, at any depth (read before the store drops them). */
+function requestIdsUnder(rootId: string, state: Pick<CollectionStore, 'foldersByCollection' | 'requestsByFolder'>): string[] {
+  const ids: string[] = [];
+  const stack = [rootId];
+  while (stack.length) {
+    const id = stack.pop()!;
+    const reqs = state.requestsByFolder[id];
+    if (Array.isArray(reqs)) for (const r of reqs as ApiRequest[]) ids.push(r._id);
+    const folders = state.foldersByCollection[id];
+    if (Array.isArray(folders)) for (const f of folders as Folder[]) stack.push(f._id);
+  }
+  return ids;
+}
+
 /** FOLDER-DELETE-TABS: a folder or collection is gone; ask the server which open requests went with it. */
 async function syncTabsAfterTreeDelete() {
   const { useRequestStore } = await import('./requestStore');
@@ -700,6 +714,8 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
 
   deleteCollection: async (id) => {
     dropCopyInside(id);
+    // The deleter's own tabs of requests inside it close, as they do for every other member.
+    for (const rid of requestIdsUnder(id, get())) void syncOpenTabsRequest(rid, 'deleted');
     set((state) => {
       const nextF = { ...state.foldersByCollection };
       delete nextF[id];
@@ -796,6 +812,8 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
 
   deleteFolder: async (id) => {
     dropCopyInside(id);
+    // The deleter's own tabs of requests inside it close, as they do for every other member.
+    for (const rid of requestIdsUnder(id, get())) void syncOpenTabsRequest(rid, 'deleted');
     set((state) => {
       const nextF = { ...state.foldersByCollection };
       for (const key of Object.keys(nextF)) {

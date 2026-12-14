@@ -1028,6 +1028,32 @@ for (const what of ['folder', 'collection'] as const) {
   });
 }
 
+// FOLDER-DELETE-TABS-SELF: the member who deleted the folder kept its tabs open (they asked for the gone request: 404).
+test('[FOLDER-DELETE-TABS] deleting a folder closes your own tabs of the requests inside it, at any depth', async ({ page }) => {
+  await registerUser(page, 'delself');
+  await createCollectionUi(page, 'DsCol');
+  await addViaMenu(page, 'DsCol', 'new-folder', 'DsOuter');
+  await addViaMenu(page, 'DsOuter', 'new-folder', 'DsInner');
+  await addViaMenu(page, 'DsInner', 'new-request', 'DsDeep');
+  await addViaMenu(page, 'DsCol', 'new-request', 'DsKeep');
+  for (const name of ['DsDeep', 'DsKeep']) {
+    await treeNode(page, name).click();
+    await expect(page.getByRole('tab', { name: new RegExp(name) })).toHaveCount(1);
+  }
+  const gone: string[] = [];
+  page.on('response', r => { if (r.status() === 404 && /\/api\/requests\//.test(r.url())) gone.push(r.url()); });
+
+  await openNodeMenu(page, 'DsOuter');
+  await page.getByTestId('action-menu-delete').click();
+  const deleted = page.waitForResponse(r => /\/api\/folders\//.test(r.url()) && r.request().method() === 'DELETE');
+  await page.getByTestId('confirm-btn').click();
+  await deleted;
+  await expect(page.getByRole('tab', { name: /DsDeep/ })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: /DsKeep/ })).toHaveCount(1);
+  await page.waitForTimeout(1000);
+  expect(gone).toEqual([]);
+});
+
 // SAVE-FALSE-CONFLICT-2: after a clean tab silently took another window's save, Ctrl+Z brought back the
 // tab's own older text, and the next Ctrl+S overwrote the other window's change with no conflict prompt.
 test('undo cannot step back past a version taken from another window', async ({ page, browser }) => {
