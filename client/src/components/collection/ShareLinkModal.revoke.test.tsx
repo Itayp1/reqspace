@@ -201,6 +201,20 @@ describe('ShareLinkModal revoke', () => {
     expect($('share-link-exposure').textContent).toContain('Secret values you chose to share: apiToken.');
   });
 
+
+  it('[R4-LINK-ROWS] Active links rows can be told apart: the link’s end of id and an Access code badge', async () => {
+    const link = (shortId: string, hasCode: boolean) => ({ shortId, url: '/share/' + shortId, expiresAt: null, label: null, envMode: 'none', variableKeys: [], variablesSet: 0, variablesAsked: 0, accessCount: 0, lastAccessedAt: null, hasCode, locked: false, canRevoke: true });
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/links') ? [link('aaaaaaaaaaaa111111', true), link('bbbbbbbbbbbb222222', false)] : [] }));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />); });
+    await act(async () => { (document.body.querySelector('[data-testid="share-tab-active"]') as HTMLButtonElement).click(); });
+    const rows = [...document.body.querySelectorAll('[data-testid="share-link-existing-row"]')];
+    expect(rows.map((r) => r.querySelector('[data-testid="share-link-id"]')?.textContent)).toEqual(['…111111', '…222222']);
+    expect(rows.map((r) => !!r.querySelector('[data-testid="share-link-code-badge"]'))).toEqual([true, false]);
+  });
+
   describe('People tab', () => {
     const view = (over: Record<string, unknown> = {}) => ({
       collectionId: 'col-1', name: 'Payments API', workspaceId: 'w1', workspaceName: 'Acme team', access: 'everyone', canManage: true, activeLinks: 1,

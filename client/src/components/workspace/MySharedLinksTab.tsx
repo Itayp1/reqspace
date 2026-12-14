@@ -117,7 +117,12 @@ export function ShareLinksTable({ links, prefix, onChanged, showCollection, coll
       {links.map(l => (
         <li key={l.shortId} data-testid={`${prefix}-row`} className="p-3 space-y-1">
           <div className="flex items-center justify-between gap-2 min-w-0">
-            <span className="text-sm font-medium truncate" title={[title(l), sub(l)].filter(Boolean).join(' · ')}>{title(l)}</span>
+            <span className="flex items-center gap-1.5 min-w-0">
+              <span className="text-sm font-medium truncate" title={[title(l), sub(l)].filter(Boolean).join(' · ')}>{title(l)}</span>
+              {/* R4-LINK-ROWS: several links of one collection read alike; the end of the link and its code tell them apart. */}
+              <span data-testid="share-link-id" className="shrink-0 font-mono text-xs text-text-muted" title={l.url}>…{l.shortId.slice(-6)}</span>
+              {l.hasCode && <span data-testid="share-link-code-badge" className="shrink-0 inline-flex items-center gap-1 px-1.5 rounded bg-surface border border-border text-2xs text-text-muted"><Lock size={10} aria-hidden="true" />Access code</span>}
+            </span>
             <span className="shrink-0"><Status l={l} /></span>
           </div>
           {sub(l) && <div className="text-xs text-text-muted truncate">{sub(l)}</div>}
