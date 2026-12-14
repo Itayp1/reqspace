@@ -150,7 +150,8 @@ async function wsdlSchemaProblem(schemaId?: string): Promise<string | null> {
     const set = await (await import('../../validation')).getValidationSet(schemaId);
     if (!set) return null;
     const r = await (await import('../../validation/xsdWorker')).runXsd({ root: set.root, files: set.files }, 'probe.xml', '<probe/>');
-    return r.schemaError ? `The schema of this WSDL could not be compiled, so Validate will not check request payloads: ${r.schemaError.replace(/^[^:]*:\d+: (?:element \w+: )?Schemas parser error : /, '')}` : null;
+    // EXPLORE-R3-WSDL-5: libxml writes {namespace}local; the local name is what the WSDL's reader knows.
+    return r.schemaError ? `The schema of this WSDL could not be compiled, so Validate will not check request payloads: ${r.schemaError.replace(/^[^:]*:\d+: (?:element \w+: )?Schemas parser error : /, '').replace(/\{[^}\s]*\}(?=[A-Za-z_])/g, '')}` : null;
   } catch {
     return null; // the validator is not available here: Validate says so when it is used
   }

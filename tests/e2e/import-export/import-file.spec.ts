@@ -1614,13 +1614,15 @@ ${body}
         const abstract = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' }).replace(/<wsdl:binding[\s\S]*<\/wsdl:service>/, '');
         expect(codes((await imported(abstract)).warnings)).toMatch(/no service/);
         const noBinding = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' }).replace('binding="tns:B"', 'binding="tns:Nope"');
-        expect(codes((await imported(noBinding)).warnings)).toMatch(/binding \{urn:main\}Nope, which is not in the WSDL/);
+        expect(codes((await imported(noBinding)).warnings)).toMatch(/binding tns:Nope, which is not in the WSDL/);
         const noPt = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' }).replace('type="tns:PT"', 'type="tns:Gone"');
-        expect(codes((await imported(noPt)).warnings)).toMatch(/portType \{urn:main\}Gone, which is not in the WSDL/);
+        expect(codes((await imported(noPt)).warnings)).toMatch(/portType tns:Gone, which is not in the WSDL/);
         const noOp = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' }).replace('<wsdl:operation name="Submit"><wsdl:input', '<wsdl:operation name="Other"><wsdl:input');
         expect(codes((await imported(noOp)).warnings)).toMatch(/operation Submit is not in portType/);
         const undeclared = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' });
-        expect(codes((await imported(undeclared)).warnings)).toMatch(/element \{urn:a\}Order, which no schema declares/);
+        expect(codes((await imported(undeclared)).warnings)).toMatch(/element a:Order, which no schema declares/);
+        // EXPLORE-R3-WSDL-5: names as the WSDL writes them (tns:Nope), never {namespace}local
+        expect(codes((await imported(undeclared)).warnings) + codes((await imported(noBinding)).warnings) + codes((await imported(noPt)).warnings)).not.toMatch(/\{urn:/);
         const outOnly = dwsdl({ types: '<xs:schema targetNamespace="urn:a" elementFormDefault="qualified"><xs:element name="Order" type="xs:int"/></xs:schema>' })
           .replace('<wsdl:operation name="Submit"><wsdl:input message="tns:In"/></wsdl:operation>', '<wsdl:operation name="Submit"><wsdl:output message="tns:In"/></wsdl:operation>');
         expect(codes((await imported(outOnly)).warnings)).toMatch(/Submit has no input/);
@@ -1880,6 +1882,8 @@ ${body}
         await page.getByTestId('import-wsdl-text').fill(docWsdl('<xs:schema targetNamespace="urn:t" xmlns:t="urn:t" elementFormDefault="qualified"><xs:element name="Req" type="t:Nope"/></xs:schema>'));
         await page.getByTestId('import-submit').click();
         await expect(page.getByTestId('import-wsdl-warning')).toContainText(/could not be compiled/, { timeout: 30_000 });
+        // EXPLORE-R3-WSDL-5: the compiler's {urn:t}Nope is shown without the {namespace}
+        await expect(page.getByTestId('import-wsdl-warning')).not.toContainText('{urn:t}');
       });
     });
   });

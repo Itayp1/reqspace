@@ -895,7 +895,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   const encodedByBinding = new Map<string, number>();
   // rpc/literal wrappers, and document/literal parts given by type= (`bare`: the part element itself, in no namespace)
   const rpcSchemas: { name: string; opKey: string; output?: boolean; ns: string; local: string; bare?: { ns: string; local: string }; parts: { name: string; typeQ?: { ns: string; local: string }; elementQ?: { ns: string; local: string } }[] }[] = [];
-  const partElements: [{ ns: string; local: string }, string][] = [];
+  const partElements: [{ ns: string; local: string }, string, string][] = [];
   const planned: { svc: PlannedService; port: PlannedPort; req: PlannedRequest; render: (sb: SampleBuilder) => string; renderSample: (sb: SampleBuilder, message: string) => SampleMessage | null }[] = [];
 
   for (const svc of services) {
@@ -914,8 +914,8 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
       const binding = lookup(bindings, port, attr(port, 'binding'));
       const soapBinding = binding && (kid(binding, NS.soap11, 'binding') ?? kid(binding, NS.soap12, 'binding'));
       if (!binding) {
-        const q = resolveQName(port, attr(port, 'binding'));
-        warnings.push({ code: 'missing-component', message: `Port ${portName} refers to binding {${q.ns}}${q.local}, which is not in the WSDL; the port was skipped.` });
+        // EXPLORE-R3-WSDL-5: the name as the WSDL writes it (tns:Nope), not {namespace}Nope.
+        warnings.push({ code: 'missing-component', message: `Port ${portName} refers to binding ${attr(port, 'binding')}, which is not in the WSDL; the port was skipped.` });
         continue;
       }
       if (!soapBinding) {
@@ -938,8 +938,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
       const url = (address && attr(address, 'location')) || sanitizeSourceUrl(opts.sourceUrl)?.split('?')[0] || '';
       const pt = lookup(portTypes, binding, attr(binding, 'type'));
       if (!pt) {
-        const q = resolveQName(binding, attr(binding, 'type'));
-        note('missing-component', `Binding ${attr(binding, 'name')} refers to portType {${q.ns}}${q.local}, which is not in the WSDL: the body of its operations is not known.`);
+        note('missing-component', `Binding ${attr(binding, 'name')} refers to portType ${attr(binding, 'type')}, which is not in the WSDL: the body of its operations is not known.`);
       }
       const pp: PlannedPort = { name: portName, requests: [] };
       ps.ports.push(pp);
@@ -983,7 +982,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
         // Port names are unique per service only, and an overloaded operation repeats its name.
         let key = `${ps.name}/${portName}#${opName}`;
         for (let n = 2; operations[key]; n++) key = `${ps.name}/${portName}#${opName}~${n}`;
-        for (const p of parts) if (attr(p, 'element')) partElements.push([resolveQName(p, attr(p, 'element')), `Part ${attr(p, 'name')} of message ${attr(msg, 'name')}`]);
+        for (const p of parts) if (attr(p, 'element')) partElements.push([resolveQName(p, attr(p, 'element')), `Part ${attr(p, 'name')} of message ${attr(msg, 'name')}`, attr(p, 'element')]);
         const partInfo = parts.map((p) => ({
           el: p,
           name: attr(p, 'name'),
@@ -1246,7 +1245,7 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
 
   // ── request bodies ──
   const sb = new SampleBuilder(Array.from(schemaFiles.values()).filter((s) => !s.alt).map((s) => s.content));
-  for (const [q, where] of partElements) if (!sb.hasElement(q.ns, q.local)) note('missing-component', `${where} refers to element {${q.ns}}${q.local}, which no schema declares: its body cannot be validated.`);
+  for (const [q, where, written] of partElements) if (!sb.hasElement(q.ns, q.local)) note('missing-component', `${where} refers to element ${written}, which no schema declares: its body cannot be validated.`);
   let sampleBytes = 0, skipped = 0;
   for (const p of planned) {
     // UX P2-6: type-valid placeholders (like the sample response), so a fresh request passes Validate.
