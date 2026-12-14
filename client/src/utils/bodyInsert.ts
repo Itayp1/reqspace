@@ -24,6 +24,15 @@ export function defaultInsertAt(raw: string): number {
   return root && raw.trimStart().startsWith('<') ? root.index : raw.length;
 }
 
+/** True when `at` is in the raw XML but outside its root element (before it, or after its closing tag). */
+function outsideXmlRoot(raw: string, at: number): boolean {
+  if (!raw.trimStart().startsWith('<')) return false;
+  const first = /<(?![?!])[\w.:-]/.exec(raw);
+  const last = /<\/[\w.:-]+\s*>\s*$/.exec(raw);
+  if (!first || !last) return false;
+  return at <= first.index || at >= last.index + last[0].trimEnd().length;
+}
+
 /** Puts `text` over `range` (offsets in the raw body), else over the selection / at the caret. Returns the line. */
 export function insertInBody(text: string, range?: TextRange): number | null {
   const st = useRequestStore.getState();
@@ -31,8 +40,13 @@ export function insertInBody(text: string, range?: TextRange): number | null {
   if (!body || body.mode !== 'raw') return null;
   const m = model();
   if (m) {
-    const a = range ? m.getPositionAt(range.start) : editor.getSelection().getStartPosition();
-    const b = range ? m.getPositionAt(range.end) : editor.getSelection().getEndPosition();
+    let a = range ? m.getPositionAt(range.start) : editor.getSelection().getStartPosition();
+    let b = range ? m.getPositionAt(range.end) : editor.getSelection().getEndPosition();
+    if (!range && a.lineNumber === b.lineNumber && a.column === b.column) {
+      // R5-SOAP-INSERT-CARET: a caret left outside the XML root (the default end / start) goes to the default place
+      const raw = m.getValue();
+      if (outsideXmlRoot(raw, m.getOffsetAt(a))) a = b = m.getPositionAt(defaultInsertAt(raw));
+    }
     editor.pushUndoStop();
     editor.executeEdits('reqspace.insert', [{ range: { startLineNumber: a.lineNumber, startColumn: a.column, endLineNumber: b.lineNumber, endColumn: b.column }, text, forceMoveMarkers: true }]);
     editor.pushUndoStop();

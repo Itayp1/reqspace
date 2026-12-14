@@ -13,7 +13,7 @@ import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker
 import { decodeResponseText } from '../transport/browser';
 import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem, soapFaultSummary } from '../validation/soap';
 import { chipOf } from '../validation/store';
-import { insertInBody } from './bodyInsert';
+import { insertInBody, setBodyEditor } from './bodyInsert';
 import { useRequestStore } from '../store/requestStore';
 
 describe('cleanSettings', () => {
@@ -1439,6 +1439,36 @@ describe('SOAP-INSERT-FILE: Insert file with no caret goes inside the Body, neve
     expect(out).toContain(`{{temp.frag}}</${p}:Body>`);
     expect(out.trimEnd().endsWith(`</${p}:Envelope>`)).toBe(true);
     expect(xmlWellFormedProblem(out)).toBeFalsy();
+  });
+  describe('R5-SOAP-INSERT-CARET: the editor is open and the caret was never placed', () => {
+    const run = (raw: string, offset: number) => {
+      let value = raw;
+      const pos = (o: number) => { const t = value.slice(0, o).split('\n'); return { lineNumber: t.length, column: t[t.length - 1].length + 1 }; };
+      const off = (p: any) => value.split('\n').slice(0, p.lineNumber - 1).reduce((n, l) => n + l.length + 1, 0) + p.column - 1;
+      const model = { isDisposed: () => false, getValue: () => value, getPositionAt: pos, getOffsetAt: off };
+      const ed = {
+        getModel: () => model, pushUndoStop: () => {},
+        getSelection: () => ({ getStartPosition: () => pos(offset), getEndPosition: () => pos(offset) }),
+        executeEdits: (_s: string, e: any[]) => { const o = off({ lineNumber: e[0].range.startLineNumber, column: e[0].range.startColumn }); value = value.slice(0, o) + e[0].text + value.slice(o); },
+      };
+      useRequestStore.setState({ activeTabId: 'soap-ins2', tabs: [], activeRequest: { name: 'x', body: { mode: 'raw', raw } } as any });
+      setBodyEditor(ed);
+      try { insertInBody('{{temp.frag}}'); } finally { setBodyEditor(null); }
+      return value;
+    };
+    const raw = env('soapenv');
+    it('caret at the end (after the envelope): inside Body', () => {
+      const out = run(raw, raw.length);
+      expect(out).toContain('{{temp.frag}}</soapenv:Body>');
+      expect(xmlWellFormedProblem(out)).toBeFalsy();
+    });
+    it('caret at the very start: inside Body', () => {
+      expect(run(raw, 0)).toContain('{{temp.frag}}</soapenv:Body>');
+    });
+    it('caret inside the root: kept', () => {
+      const at = raw.indexOf('<GetUser/>');
+      expect(run(raw, at)).toContain('{{temp.frag}}<GetUser/>');
+    });
   });
   it('plain XML (no Body): before the root closing tag; other text: at the end', () => {
     expect(put('<a>\n  <b/>\n</a>')).toBe('<a>\n  <b/>\n{{temp.frag}}</a>');
