@@ -13,6 +13,17 @@ const model = () => { const m = editor?.getModel?.(); return m && !m.isDisposed?
 export interface TextRange { start: number; end: number }
 export const lineOf = (text: string, offset: number) => text.slice(0, offset).split('\n').length;
 
+/**
+ * SOAP-INSERT-FILE: where an insert goes when there is no caret. XML never gets text after its root element: a SOAP
+ * envelope takes it before its closing Body tag (any prefix), other XML before its root's closing tag; else the end.
+ */
+export function defaultInsertAt(raw: string): number {
+  const body = [...raw.matchAll(/<\/(?:[\w.-]+:)?Body\s*>/g)].pop();
+  if (body) return body.index!;
+  const root = /<\/[\w.:-]+\s*>\s*$/.exec(raw);
+  return root && raw.trimStart().startsWith('<') ? root.index : raw.length;
+}
+
 /** Puts `text` over `range` (offsets in the raw body), else over the selection / at the caret. Returns the line. */
 export function insertInBody(text: string, range?: TextRange): number | null {
   const st = useRequestStore.getState();
@@ -28,7 +39,8 @@ export function insertInBody(text: string, range?: TextRange): number | null {
     return a.lineNumber;
   }
   const raw = body.raw || '';
-  const r = range ?? { start: raw.length, end: raw.length };
+  const at = range ? range.start : defaultInsertAt(raw);
+  const r = range ?? { start: at, end: at };
   st.updateActiveRequest({ body: { ...body, raw: raw.slice(0, r.start) + text + raw.slice(r.end) } });
   return lineOf(raw, r.start);
 }

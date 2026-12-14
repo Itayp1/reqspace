@@ -13,6 +13,8 @@ import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker
 import { decodeResponseText } from '../transport/browser';
 import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem } from '../validation/soap';
 import { chipOf } from '../validation/store';
+import { insertInBody } from './bodyInsert';
+import { useRequestStore } from '../store/requestStore';
 
 describe('cleanSettings', () => {
   it('saves connection passwords and tokens with the request', () => {
@@ -1384,5 +1386,24 @@ describe('descriptions: the safe Markdown renderer', () => {
     expect(descriptionSummary('\n```\ncode\n```\n## **Create** an `order` for [the shop](https://acme.test)')).toBe('Create an order for the shop');
     expect(descriptionSummary('- uses user_id')).toBe('uses user_id');
     expect(descriptionSummary('')).toBe('');
+  });
+});
+
+describe('SOAP-INSERT-FILE: Insert file with no caret goes inside the Body, never after the root element', () => {
+  const env = (p: string) => `<?xml version="1.0"?>\n<${p}:Envelope xmlns:${p}="http://schemas.xmlsoap.org/soap/envelope/">\n  <${p}:Body>\n    <GetUser/>\n  </${p}:Body>\n</${p}:Envelope>\n`;
+  const put = (raw: string) => {
+    useRequestStore.setState({ activeTabId: 'soap-ins', tabs: [], activeRequest: { name: 'x', body: { mode: 'raw', raw } } as any });
+    insertInBody('{{temp.frag}}');
+    return (useRequestStore.getState().activeRequest as any).body.raw as string;
+  };
+  it.each(['soapenv', 'soap', 's12'])('a %s: body gets it before its closing Body tag', (p) => {
+    const out = put(env(p));
+    expect(out).toContain(`{{temp.frag}}</${p}:Body>`);
+    expect(out.trimEnd().endsWith(`</${p}:Envelope>`)).toBe(true);
+    expect(xmlWellFormedProblem(out)).toBeFalsy();
+  });
+  it('plain XML (no Body): before the root closing tag; other text: at the end', () => {
+    expect(put('<a>\n  <b/>\n</a>')).toBe('<a>\n  <b/>\n{{temp.frag}}</a>');
+    expect(put('hello ')).toBe('hello {{temp.frag}}');
   });
 });
