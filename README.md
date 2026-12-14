@@ -39,7 +39,8 @@ reqSpace is a self-hosted alternative to Postman, Insomnia, Hoppscotch and Bruno
 - **📥 Import & export:** Postman, OpenAPI/Swagger, cURL, raw HTTP and WSDL in; Postman v2.1 out.
 - **🔖 Saved responses:** save a response with its request, with secrets masked; exported as Postman examples. [More](https://reqspace-docs.aidigitalservices.org/saved-responses)
 - **🔐 Request auth:** Bearer, Basic, API key, OAuth 2.0 token, client certificates (mTLS) and a proxy (desktop app). [More](https://reqspace-docs.aidigitalservices.org/request-authentication)
-- **🗂️ Team workspaces:** viewer, editor and owner roles, invite links, forks that sync, live sync between users, a recycle bin and an audit log. [More](https://reqspace-docs.aidigitalservices.org/shared-workspaces)
+- **🗂️ Team workspaces:** viewer, editor, owner and limited roles, invite links, forks that sync, live sync between users, a recycle bin and an audit log. [More](https://reqspace-docs.aidigitalservices.org/shared-workspaces)
+- **🔒 Collection access:** choose who in the workspace can open each collection (Share, People tab): everyone in the workspace, or only the people in its list, each with Can edit or Can view. A Limited member sees only the collections shared with them, so you can invite someone for one collection. Workspace owners always have access and are the ones who change it.
 - **🔗 Sharing:** expiring public links with an access code, and offline HTML documentation for a collection.
 - **🔑 Sign-in:** local accounts, Google, GitHub, Microsoft and any OAuth2/OIDC provider, set in the admin UI; guest mode to start without an account. [More](https://reqspace-docs.aidigitalservices.org/oauth-providers)
 - **🤖 Access tokens and an agent skill** for the REST API (Swagger UI at `/api/docs/`). [More](https://reqspace-docs.aidigitalservices.org/api-and-access-tokens)
