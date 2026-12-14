@@ -247,3 +247,30 @@ describe('EXPLORE-R3-EMPTY-503: a failed tree load never shows as an empty works
     expect(l.seen).toHaveLength(1);
   });
 });
+
+describe('R4-LIMITED-STALE-TAB: a restored tab of a collection the user can no longer open', () => {
+  it('after the tree loads, a clean tab closes and a dirty one stays marked without Save; tabs of open collections stay', async () => {
+    const { useRequestStore } = await import('./requestStore');
+    const { useToastStore } = await import('./toastStore');
+    useToastStore.setState({ toasts: [] });
+    const t = (id: string, collectionId: string, isDirty = false) => ({ tabId: id, _id: id, name: `Req ${id}`, collectionId, folderId: null, isDirty } as any);
+    useRequestStore.setState({ tabs: [t('gone', 'shut'), t('draft', 'shut', true), t('mine', 'c1'), t('moved', 'old')], activeTabId: 'draft', activeRequest: t('draft', 'shut', true) });
+    useCollectionStore.setState({ collections: [{ _id: 'shut', name: 'Salaries' } as any] });
+    apiGet.mockReset();
+    toArray.mockReset();
+    toArray.mockResolvedValue([]);
+    apiGet.mockImplementation((url: string) => {
+      if (url.endsWith('/tree')) return Promise.resolve(tree([{ _id: 'c1', name: 'Open', order: 0 }]));
+      if (url === '/requests/moved') return Promise.resolve({ data: { _id: 'moved', collectionId: 'c1' } });
+      return Promise.reject({ response: { status: 404 } });
+    });
+    await useCollectionStore.getState().loadWorkspace('ws-stale');
+    for (let i = 0; i < 5; i++) await flush();
+    const s = useRequestStore.getState();
+    expect(s.tabs.map((x) => x._id)).toEqual(['draft', 'mine', 'moved']);
+    expect(s.tabs[0].lostAccess).toBe('Salaries');
+    expect(s.activeRequest?.lostAccess).toBe('Salaries');
+    expect(s.tabs[1].lostAccess).toBeUndefined();
+    expect(useToastStore.getState().toasts.some((x) => /no longer have access to “Salaries”/.test(`${x.title ?? ''} ${x.message}`))).toBe(true);
+  });
+});

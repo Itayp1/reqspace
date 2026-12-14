@@ -360,6 +360,34 @@ async function syncTabsAfterTreeDelete(id: string) {
     : `${closed.length} tabs were closed because their requests were deleted: ${closed.map((n) => `“${n}”`).join(', ')}`);
 }
 
+/**
+ * This user can no longer open a collection (collection-access-spec): its clean tabs close, a tab with unsaved changes
+ * stays, marked, without Save, until the user closes it; one toast says so.
+ */
+export async function loseCollectionAccess(collectionId: string, name: string, toast = 'A workspace owner changed who can open it.') {
+  const { useRequestStore } = await import('./requestStore');
+  const ofIt = (t: { collectionId?: string; tabType?: string } | null) => !!t && t.collectionId === collectionId && t.tabType !== 'environment';
+  const rs = useRequestStore.getState();
+  for (const t of rs.tabs.filter((x) => ofIt(x) && !x.isDirty)) if (t.tabId) rs.closeTab(t.tabId);
+  const mark = <T extends { collectionId?: string; tabType?: string } | null>(t: T): T => (ofIt(t) ? { ...t, lostAccess: name } : t);
+  useRequestStore.setState((st) => ({ tabs: st.tabs.map(mark), activeRequest: mark(st.activeRequest) }));
+  useCollectionStore.setState((st) => ({ collections: st.collections.filter((c) => c._id !== collectionId) }));
+  useToastStore.getState().addToast('info', toast, undefined, `You no longer have access to “${name}”`);
+}
+
+// R4-LIMITED-STALE-TAB: a tab restored after a reload may belong to a collection this user can no longer open (it is
+// not in the tree and its request answers 404). It follows the live path above.
+async function dropTabsWithoutAccess(collections: Collection[], names: Map<string, string>) {
+  const { useRequestStore } = await import('./requestStore');
+  const visible = new Set(collections.map((c) => c._id));
+  const lost = new Set<string>();
+  await Promise.all(useRequestStore.getState().tabs.map(async (t) => {
+    if (!t._id || !t.collectionId || t.tabType === 'environment' || t.lostAccess || visible.has(t.collectionId) || lost.has(t.collectionId)) return;
+    try { await api.get(`/requests/${t._id}`); } catch (e: any) { if (e?.response?.status === 404) lost.add(t.collectionId); }
+  }));
+  for (const id of lost) await loseCollectionAccess(id, names.get(id) ?? 'its collection', 'Its open tabs were closed; unsaved changes stay in their tab.');
+}
+
 // R3-5: the open collections and folders are kept on this device, per user and workspace (oldest opened drop out first).
 const OPEN_MAX = 1000;
 const openKey = (workspaceId: string) => {
@@ -525,6 +553,8 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
 
   loadWorkspace: async (workspaceId: string) => {
     const seq = ++workspaceLoadSeq;
+    // Names of the collections shown before this load (and in the cache), for "You no longer have access to …".
+    const names = new Map(get().collections.map((c) => [c._id, c.name] as const));
     if (workspaceId !== loadedWorkspaceId) set({ copiedRequest: null });
     // Start the network read before touching IndexedDB: a cold browser context
     // can leave the Dexie read pending, and awaiting it first would mean the
@@ -546,6 +576,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
               db.requests.where('collectionId').anyOf(ids).toArray(),
             ])
           : [[], []];
+        for (const c of localCols) if (!names.has(c._id)) names.set(c._id, c.name);
         return { localCols, ids, localFolders, localReqs };
       })();
 
@@ -580,6 +611,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       const folders: Folder[] = Array.isArray(res.data?.folders) ? res.data.folders : [];
       const requests: ApiRequest[] = Array.isArray(res.data?.requests) ? res.data.requests : [];
       const tree = { collections, ...buildTree(collections, folders, requests) };
+      void dropTabsWithoutAccess(collections, names).catch(() => {});
       applied = { etag, state: tree };
       set(tree);
       // Saved open ids that no longer exist are dropped (R3-5).
