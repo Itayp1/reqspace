@@ -1541,6 +1541,36 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(calls.filter((c) => c.event === 'collection:updated').length).toBeGreaterThan(0);
     });
 
+    it('R5-ACTIVITY-DETACHED-LEAK an environment.delete entry does not list the collections the viewer cannot open', async () => {
+      const { SqlEnvironment } = await import('../db/sql-models');
+      const temp = await SqlEnvironment.create({ workspaceId: ws.id, name: 'ce-leak', createdBy: U.owner.id, variables: '[]' } as any);
+      await attach('owner', shut, [temp.id]).expect(200);
+      await attach('owner', open, [temp.id]).expect(200);
+      await as('owner').del(`/api/environments/${temp.id}`).expect(204);
+      await new Promise((r) => setTimeout(r, 50));
+      const entry = async (who: string) => (await as(who).get(`/api/workspaces/${ws.id}/activity?limit=200`).expect(200)).body
+        .find((a: any) => a.action === 'environment.delete' && a.details?.environmentId === temp.id);
+      expect([...(await entry('owner')).details.detachedFrom].sort()).toEqual([open.id, shut.id].sort());
+      const seen = await entry('editor2');
+      expect(seen).toBeTruthy();
+      expect(seen.details.detachedFrom ?? []).toEqual([open.id]);
+      expect(JSON.stringify(seen)).not.toContain(shut.id);
+    });
+
+    it('R5-ACTIVITY-PAGING a page is filled with entries the viewer can see, and the next page continues after it', async () => {
+      const { logAudit } = await import('../repositories/AuditLogRepository');
+      for (let i = 0; i < 4; i++) await logAudit(U.owner.id, 'request.create', { targetType: 'Workspace', targetId: ws.id, details: { requestId: randomUUID(), requestName: `visible ${i}`, collectionId: open.id } });
+      for (let i = 0; i < 8; i++) await logAudit(U.owner.id, 'request.create', { targetType: 'Workspace', targetId: ws.id, details: { requestId: randomUUID(), requestName: `hidden ${i}`, collectionId: shut.id } });
+      const page = async (skip: number) => (await as('editor2').get(`/api/workspaces/${ws.id}/activity?limit=3&skip=${skip}`).expect(200)).body;
+      const first = await page(0);
+      expect(first).toHaveLength(3);
+      const second = await page(3);
+      expect(second.length).toBeGreaterThan(0);
+      const ids = [...first, ...second].map((a: any) => a._id);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(JSON.stringify([...first, ...second])).not.toContain('hidden ');
+    });
+
     it('a duplicate keeps the links, the export names them and an import re-attaches by name', async () => {
       await attach('owner', open, [stage.id, dev.id]).expect(200);
       const dup = (await as('owner').post(`/api/workspaces/${ws.id}/collections`, { name: `Copy ${randomUUID().slice(0, 4)}`, copyAccessFrom: open.id }).expect(201)).body;
