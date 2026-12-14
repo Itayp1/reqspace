@@ -158,6 +158,23 @@ export const WorkspaceRepository = {
     return joined;
   },
 
+  /**
+   * A person who joined another way (invite link, added by a super admin) takes the collection entries shared with their
+   * email (Share > People > Invite), and their pending invite there is used up. SEC15: a self-registered account has not
+   * proven its email, so it claims only when an invite for it was sent after the account existed. `trusted`: an admin
+   * chose this account by its email.
+   */
+  async claimForNewMember(workspaceId: string, userId: string, trusted = false): Promise<void> {
+    const user = await UserRepository.findById(userId);
+    if (!user?.email) return;
+    const email = user.email.toLowerCase();
+    const invite = await SqlWorkspaceInvite.findOne({ where: { workspaceId, email } });
+    if (!trusted && user.selfRegistered && !(invite && invite.createdAt > user.createdAt)) return;
+    if (invite) await SqlWorkspaceInvite.destroy({ where: { id: invite.id } });
+    const { CollectionRepository } = await import('./CollectionRepository');
+    await CollectionRepository.claimEmailEntries(workspaceId, email, userId);
+  },
+
   // Invite links: the token is never stored, only its sha256.
   async createInviteLink(workspaceId: string, createdBy: string, o: { role: string; singleUse: boolean; expiresIn: '1h' | '1d' }) {
     const token = crypto.randomBytes(32).toString('base64url');

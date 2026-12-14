@@ -374,6 +374,7 @@ router.post(
     // A super admin may see who is registered, so a registered user is added at once (no pending step).
     if (req.user?.isSuperAdmin && existing) {
       await WorkspaceRepository.addMember(req.params.id, String(existing._id), role, String(req.user._id));
+      await WorkspaceRepository.claimForNewMember(req.params.id, String(existing._id), true);
       invalidateCache({ cache: 'role', op: 'delete', key: `${existing._id}:${req.params.id}` });
       logAudit(String(req.user._id), 'workspace.member.invite', {
         targetType: 'Workspace', targetId: req.params.id, ip: req.ip,

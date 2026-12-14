@@ -63,6 +63,7 @@ router.post('/:token/accept', validate(z.any()), limiter, async (req: AuthReques
       return res.status(410).json({ message: GONE[problem || 'used'] });
     }
     await WorkspaceRepository.addMember(r.ws.id, userId, r.link.role, r.link.createdBy);
+    await WorkspaceRepository.claimForNewMember(r.ws.id, userId);
     invalidateCache({ cache: 'role', op: 'delete', key: `${userId}:${r.ws.id}` });
     logAudit(userId, 'workspace.invite_link.accept', {
       targetType: 'Workspace', targetId: r.ws.id, ip: req.ip, details: { linkId: r.link.id, role: r.link.role },

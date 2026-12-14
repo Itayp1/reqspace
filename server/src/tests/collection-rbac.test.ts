@@ -1186,5 +1186,35 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       try { await emitToCollection(ws.id, randomUUID(), 'request:updated', {}); } finally { spy.mockRestore(); }
       expect(rooms).toEqual([]);
     });
+
+    it('CLAIM: joining through an invite link turns the collection entries for that email into the person', async () => {
+      const email = `ca-link-${randomUUID().slice(0, 6)}@example.com`;
+      const col = await restricted('Claimed', [{ email, role: 'editor' }]);
+      const { token } = (await as('owner').post(`/api/workspaces/${ws.id}/invite-links`, { role: 'limited', singleUse: true, expiresIn: '1h' }).expect(201)).body;
+      const joiner = await SqlUser.create({ name: 'Joiner', email, passwordHash: 'hash' });
+      const jt = sign({ sub: joiner.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      await request(server).post(`/api/invite-links/${token}/accept`).set('Cookie', `token=${jt}`).send({}).expect(200);
+      const roles = JSON.parse(((await SqlCollection.findByPk(col.id, { raw: true })) as any).roles);
+      expect(roles).toEqual([{ userId: joiner.id, role: 'editor' }]);
+      expect((await request(server).get(`/api/collections/${col.id}/requests`).set('Cookie', `token=${jt}`)).status).toBe(200);
+      // SEC15: a self-registered account has not proven its email, so with no invite sent to it, it claims nothing.
+      const other = `ca-self-${randomUUID().slice(0, 6)}@example.com`;
+      const col2 = await restricted('Unclaimed', [{ email: other, role: 'editor' }]);
+      const link2 = (await as('owner').post(`/api/workspaces/${ws.id}/invite-links`, { role: 'limited', singleUse: true, expiresIn: '1h' }).expect(201)).body.token;
+      const self = await SqlUser.create({ name: 'Self', email: other, passwordHash: 'hash', selfRegistered: true } as any);
+      const st = sign({ sub: self.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      await request(server).post(`/api/invite-links/${link2}/accept`).set('Cookie', `token=${st}`).send({}).expect(200);
+      expect(JSON.parse(((await SqlCollection.findByPk(col2.id, { raw: true })) as any).roles)).toEqual([{ email: other, role: 'editor' }]);
+    });
+
+    it('CLAIM: a registered user a super admin adds directly gets the collection entries for their email', async () => {
+      const admin = await SqlUser.create({ name: 'Root', email: `ca-root-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash', isSuperAdmin: true });
+      const at = sign({ sub: admin.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      const person = await SqlUser.create({ name: 'Direct', email: `ca-direct-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash' });
+      const col = await restricted('Direct', [{ email: person.email, role: 'viewer' }]);
+      await request(server).post(`/api/workspaces/${ws.id}/members`).set('Cookie', `token=${at}`).send({ email: person.email, role: 'limited' }).expect(201);
+      const roles = JSON.parse(((await SqlCollection.findByPk(col.id, { raw: true })) as any).roles);
+      expect(roles).toEqual([{ userId: person.id, role: 'viewer' }]);
+    });
   });
 });
