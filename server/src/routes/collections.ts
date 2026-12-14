@@ -1,5 +1,6 @@
 import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/collections.schemas';
+import { descriptionTooLong } from '../schemas/collections.schemas';
 import { Router, Response, NextFunction } from 'express';
 import { authenticate, AuthRequest, originOf } from '../middleware/auth';
 import { requireWorkspaceRole, getUserWorkspaceRole, canSave } from '../middleware/rbac';
@@ -284,7 +285,8 @@ router.put('/collections/:id', validate(schemas.updateCollectionSchema), checkPe
   const { name, description, variables, auth, preRequestScript, testScript, order } = req.body;
   const patch: any = {};
   for (const [k, v] of Object.entries({ name, description, variables, auth, preRequestScript, testScript, order })) { if (v !== undefined) patch[k] = v; }
-  const before = patch.name !== undefined ? await CollectionRepository.findById(req.params.id) : null;
+  const before = patch.name !== undefined || descriptionTooLong(description) ? await CollectionRepository.findById(req.params.id) : null;
+  if (descriptionTooLong(description, before?.description)) return res.status(400).json({ code: 'DESCRIPTION_TOO_LONG', message: schemas.DESCRIPTION_TOO_LONG });
   const collection = await CollectionRepository.update(req.params.id, patch);
   const wsId = (req as any).resolvedWorkspaceId;
   if (before && collection && before.name !== collection.name) auditChange(req, wsId, 'collection.rename', { collectionId: req.params.id, name: collection.name, from: before.name, to: collection.name });
@@ -345,6 +347,7 @@ async function updateFolder(req: AuthRequest, res: Response) {
 
   const current = await FolderRepository.findById(req.params.id);
   if (!current) return res.status(404).json({ message: 'Folder not found' });
+  if (descriptionTooLong(description, current.description)) return res.status(400).json({ code: 'DESCRIPTION_TOO_LONG', message: schemas.DESCRIPTION_TOO_LONG });
   const destCollectionId: string = collectionId ?? current.collectionId;
   const collectionChanged = destCollectionId !== current.collectionId;
   const parentChanged = parentFolderId !== undefined && (parentFolderId ?? null) !== (current.parentFolderId ?? null);
@@ -1169,6 +1172,7 @@ router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermissi
 
   const current = await RequestRepository.findById(req.params.id);
   if (!current) return res.status(404).json({ message: 'Request not found' });
+  if (descriptionTooLong(description, current.description)) return res.status(400).json({ code: 'DESCRIPTION_TOO_LONG', message: schemas.DESCRIPTION_TOO_LONG });
   const destCollectionId: string = collectionId ?? current.collectionId;
   const collectionChanged = destCollectionId !== current.collectionId;
   const folderChanged = folderId !== undefined && (folderId ?? null) !== (current.folderId ?? null);

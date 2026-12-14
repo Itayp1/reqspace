@@ -454,6 +454,43 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     });
   });
 
+  describe('DESCRIPTIONS: edits are limited to 100,000 characters, imported ones are kept whole', () => {
+    const api = (method: 'put' | 'post' | 'get', url: string) => (request(server) as any)[method](url).set('Cookie', `token=${token}`);
+    const long = 'x'.repeat(100_001);
+    const fits = 'y'.repeat(100_000);
+
+    it('saves a Markdown description on a collection, a folder and a request, and refuses one over the limit with a clear 400', async () => {
+      const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Described', createdBy: editorUser.id, roles: '[]' });
+      const folder = (await api('post', `/api/collections/${col.id}/folders`).send({ name: 'F' }).expect(201)).body;
+      const fid = folder.id ?? folder._id;
+      const created = (await api('post', `/api/collections/${col.id}/requests`).send({ name: 'R', method: 'GET', url: 'https://x.test' }).expect(201)).body;
+      const rid = created.id ?? created._id;
+
+      expect((await api('put', `/api/collections/${col.id}`).send({ description: '# Orders\n**bold**' }).expect(200)).body.description).toBe('# Orders\n**bold**');
+      expect((await api('put', `/api/folders/${fid}`).send({ description: fits }).expect(200)).body.description).toHaveLength(100_000);
+      expect((await api('put', `/api/requests/${rid}`).send({ description: 'Returns **201**.' }).expect(200)).body.description).toBe('Returns **201**.');
+
+      for (const url of [`/api/collections/${col.id}`, `/api/folders/${fid}`, `/api/requests/${rid}`]) {
+        const res = await api('put', url).send({ description: long });
+        expect(res.status).toBe(400);
+        expect(res.body).toMatchObject({ code: 'DESCRIPTION_TOO_LONG', message: 'The description is longer than 100,000 characters.' });
+      }
+      // Nothing of a refused save is stored.
+      expect((await api('get', `/api/requests/${rid}`).expect(200)).body.description).toBe('Returns **201**.');
+      expect((await SqlCollection.findByPk(col.id))!.description).toBe('# Orders\n**bold**');
+    });
+
+    it('a save that resends an unchanged longer (imported) description goes through; changing it is refused', async () => {
+      const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Imported', createdBy: editorUser.id, roles: '[]', description: long });
+      const req = await SqlRequest.create({ collectionId: col.id, name: 'Imported req', method: 'GET', url: 'https://x.test', description: long, createdBy: editorUser.id } as any);
+      await api('put', `/api/collections/${col.id}`).send({ description: long, preRequestScript: '// ok' }).expect(200);
+      await api('put', `/api/requests/${req.id}`).send({ description: long, url: 'https://y.test' }).expect(200);
+      expect((await api('put', `/api/requests/${req.id}`).send({ description: long + 'z' })).status).toBe(400);
+      // Shortening it under the limit is an ordinary edit.
+      expect((await api('put', `/api/requests/${req.id}`).send({ description: 'short' }).expect(200)).body.description).toBe('short');
+    });
+  });
+
   describe('audit log of collection changes', () => {
     const auditFor = async (action: string, id: string) => {
       const { SqlAuditLog } = await import('../db/sql-models');
