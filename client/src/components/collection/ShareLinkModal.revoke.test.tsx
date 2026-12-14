@@ -253,8 +253,9 @@ describe('ShareLinkModal revoke', () => {
       await act(async () => { $('share-general-listed').click(); });
       const dialog = $('restrict-dialog');
       expect(dialog.textContent).toContain('Restrict “Payments API”?');
-      expect(dialog.textContent).toContain('2 people in Acme team will lose access right away. Tick anyone who should keep it:');
-      expect($('restrict-keep-u1').parentElement!.textContent).toBe('Avi · keep with Can edit');
+      expect(dialog.textContent).toContain('2 people in Acme team can open it now. Tick who should keep access; everyone else loses it right away:');
+      expect($('restrict-keep-u1').parentElement!.textContent).toBe('Avi · keeps Can edit');
+      expect($('restrict-owners-note').textContent).toBe('Workspace owners always keep access. You can add more people after this.');
       expect($('restrict-link-note').textContent).toBe('Its public link keeps working. You can turn it off under Public link.');
       expect(mocks.put).not.toHaveBeenCalled();
       await act(async () => { $('restrict-keep-u1').click(); });
