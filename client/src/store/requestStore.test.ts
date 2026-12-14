@@ -260,6 +260,10 @@ describe('requestStore tab order and limit', () => {
     // Duplicate closes the next one ('d').
     s().duplicateTab(s().tabs[0].tabId!);
     expect(ids()).toEqual(['a', 'a (Copy)', 'b', 'e', 'f']);
+    // R5-RUN-TAB-TOAST: a second auto-close in a short time merges into one toast.
+    const merged = useToastStore.getState().toasts.filter(t => t.message.startsWith('Closed'));
+    expect(merged).toHaveLength(1);
+    expect(merged[0].message).toBe('Closed 2 tabs to stay under 5 tabs.');
     // Reopen brings 'c' back (closing the next least recently used clean tab).
     toast.action!.run();
     expect(s().activeRequest?.name).toBe('c');
