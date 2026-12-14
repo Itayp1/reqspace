@@ -943,13 +943,17 @@ async function mayManageLink(user: AuthRequest['user'], link: SqlSharedLink): Pr
   if ((await getUserWorkspaceRole(String(user!._id), String(col.workspaceId))) === 'owner') return true;
   return String(link.createdBy) === String(user!._id) && atLeast(await roleOnCollection(user, col), 'editor');
 }
+/** Why a link cannot be managed: its creator lost edit access (R4-REMOVED-CREATOR-TEXT), or it is someone else's. */
+const manageRefusal = (user: AuthRequest['user'], link: SqlSharedLink, verb: 'manage' | 'revoke') => (String(link.createdBy) === String(user!._id)
+  ? `You no longer have edit access to this collection, so only a workspace owner can ${verb} this link.`
+  : `Only the creator or a workspace owner can ${verb} this link`);
 
 // The creator, a workspace owner or a super admin clears a lock, or replaces the code (which also clears it).
 router.post('/:shortId/reset', authenticate, validate(schemas.resetShareSchema), async (req: AuthRequest, res: Response) => {
   if (!SHORT_ID_RE.test(String(req.params.shortId))) return res.status(404).json({ message: 'Link not found' });
   const link = await SqlSharedLink.findOne({ where: { shortId: req.params.shortId } });
   if (!link) return res.status(404).json({ message: 'Link not found' });
-  if (!(await mayManageLink(req.user, link))) return res.status(403).json({ message: 'Only the creator or a workspace owner can manage this link' });
+  if (!(await mayManageLink(req.user, link))) return res.status(403).json({ message: manageRefusal(req.user, link, 'manage') });
   const base = { targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip, details: { linkId: link.id, collectionId: String(link.collectionId) } };
   // Both lift every visitor's wait on this link.
   for (const k of codeGuards.keys()) if (k.startsWith(link.id + '|')) codeGuards.delete(k);
@@ -972,7 +976,7 @@ router.delete('/:shortId', authenticate, async (req: AuthRequest, res: Response)
   if (!link) {
     return res.status(404).json({ message: 'Link not found' });
   }
-  if (!(await mayManageLink(req.user, link))) return res.status(403).json({ message: 'Only the creator or a workspace owner can revoke this link' });
+  if (!(await mayManageLink(req.user, link))) return res.status(403).json({ message: manageRefusal(req.user, link, 'revoke') });
   await link.destroy();
   logAudit(String(req.user!._id), 'share.revoke', {
     targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip,

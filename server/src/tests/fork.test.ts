@@ -426,6 +426,22 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
 });
 
 describe('share link access code', () => {
+  it('[R4-REMOVED-CREATOR-TEXT] a creator who lost edit access is told why, not that only the creator may manage the link', async () => {
+    const owner = await SqlUser.create({ name: 'Own3', email: 'own3@example.com', passwordHash: 'hash' });
+    const maker = await SqlUser.create({ name: 'Maker3', email: 'maker3@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'WS3', ownerId: owner.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }, { userId: maker.id, role: 'editor' }]);
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'C3', createdBy: owner.id });
+    const cookie = `token=${sign({ sub: maker.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1 });
+    expect(created.status).toBe(200);
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }, { userId: maker.id, role: 'viewer' }]);
+    applyCacheInvalidation({ cache: 'role', op: 'delete', key: `${maker.id}:${ws.id}` });
+    const res = await request(server).post(`/api/share/${created.body.shortId}/reset`).set('Cookie', cookie).send({ action: 'new-code' });
+    expect(res.status).toBe(403);
+    expect(res.body.message).toBe('You no longer have edit access to this collection, so only a workspace owner can manage this link.');
+  });
+
   it('[R4-LINK-LOCK] wrong codes block only the visitor who sent them, never the link for others', async () => {
     const owner = await SqlUser.create({ name: 'Sharer2', email: 'sharer2@example.com', passwordHash: 'hash' });
     const ws = await SqlWorkspace.create({ name: 'Shared WS2', ownerId: owner.id });
