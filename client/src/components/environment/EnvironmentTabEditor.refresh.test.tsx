@@ -189,4 +189,17 @@ describe('EnvironmentTabEditor refresh', () => {
     expect((container.querySelector('[data-testid="env-var-initial-0"]') as HTMLInputElement).value).toBe('my draft');
     mocks.activeRequest.isDirty = false;
   });
+
+  it('[R5-ENV-SCRIPT-VALUES] says script values are session-only, and warns before unloading unsaved edits', async () => {
+    useEnvironmentStore.setState({ environments: [{ _id: 'env-1', name: 'Dev', isGlobal: false, variables: [{ ...variable('tok'), scriptOriginal: null, scriptValue: 'current' } as any] }] });
+    await renderEditor();
+    expect(container.querySelector('[data-testid="env-script-values-note"]')!.textContent).toContain('Persist all');
+
+    const unload = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+    expect(unload()).toBe(false);
+    mocks.activeRequest.isDirty = true;
+    await act(async () => { root.render(<EnvironmentTabEditor />); });
+    expect(unload()).toBe(true);
+    mocks.activeRequest.isDirty = false;
+  });
 });

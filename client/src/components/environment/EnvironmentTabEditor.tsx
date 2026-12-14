@@ -111,6 +111,15 @@ export function EnvironmentTabEditor() {
     // reload) refreshes the buffer; keystrokes only touch localVars.
   }, [envId, env?.variables, env?.name]);
 
+  // Closing or reloading the page with unsaved edits asks first (the browser shows its own text).
+  const isDirtyNow = !!activeRequest?.isDirty;
+  useEffect(() => {
+    if (!isDirtyNow) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isDirtyNow]);
+
   // Dirty = differs from the saved env; a blank row or a reverted edit is not a change.
   const markDirty = (vars: EnvironmentVariable[], nm: string) => {
     const norm = (v: EnvironmentVariable[]) => JSON.stringify(v.filter(x => !isPlaceholder(x) && (x.key || x.initialValue || x.currentValue)));
@@ -539,7 +548,10 @@ export function EnvironmentTabEditor() {
       ) : activeRequest?.isDirty ? (
         <div data-testid="env-unsaved" className="flex flex-wrap items-center gap-2 -mt-1 mb-2.5 text-xs text-warning"><AlertTriangle size={14} aria-hidden="true" className="shrink-0" /><span>Not saved yet{unsavedNames.length ? `: ${unsavedNames.join(', ')}` : ''}. Requests do not use these changes until you Save.</span></div>
       ) : (
-        <div data-testid="env-save-help" className="-mt-1 mb-2.5 text-xs text-text-muted">File variables are saved as soon as you change them. Text variables are saved with Save.</div>
+        <div data-testid="env-save-help" className="-mt-1 mb-2.5 text-xs text-text-muted">Press Save to keep your changes. File variables are saved as soon as you add them.</div>
+      )}
+      {canWrite && localVars.some((v: any) => v.scriptOriginal !== undefined) && (
+        <div data-testid="env-script-values-note" className="flex items-center gap-1.5 -mt-1 mb-2.5 text-xs text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />Values set by scripts last until you reload the page. Use Persist all to keep them.</div>
       )}
       <div className="flex-1 overflow-auto border border-border rounded">
         {/* Below lg (the editor pane is narrow) each variable is a small card: name, type and actions on the first line,
