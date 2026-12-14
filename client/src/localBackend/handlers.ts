@@ -121,7 +121,7 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     const now = clock();
     const row = withId({
       _id: newId(), collectionId, folderId: body.folderId ?? null, name: body.name || 'New Request', method: body.method || 'GET', url: body.url ?? '',
-      params: body.params || [], headers: body.headers || [], auth: body.auth || { type: 'none' }, body: body.body || { mode: 'none' },
+      params: body.params || [], headers: body.headers || [], auth: body.auth || { type: 'inherit' }, body: body.body || { mode: 'none' },
       settings: body.settings || {}, preRequestScript: body.preRequestScript || '', testScript: body.testScript || '', description: body.description || '',
       order: body.order ?? await countIn('requests', collectionId, body.folderId ?? null, 'folderId'), comments: [],
       createdBy: GUEST_ID, updatedBy: GUEST_ID, updatedBySession: null, version: 0, createdAt: now, updatedAt: now,

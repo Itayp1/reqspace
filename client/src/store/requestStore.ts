@@ -641,7 +641,7 @@ export const useRequestStore = create<RequestStore>()(
           url: '',
           params: [],
           headers: [],
-          auth: { type: 'none' },
+          auth: { type: 'inherit' }, // EXPLORE-R2-AUTH: saved into a collection, it uses the collection's auth
           body: { mode: 'none' },
           isDirty: false,
         };

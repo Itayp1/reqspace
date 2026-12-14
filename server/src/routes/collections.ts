@@ -441,7 +441,8 @@ router.post('/collections/:collectionId/requests', validate(schemas.createReques
   }
   const fileError = savedBody && await FileRepository.checkBody(targetWs, savedBody);
   if (fileError) return res.status(400).json({ message: fileError });
-  const request = await RequestRepository.create({ name: name || 'New Request', method, url, params, headers, auth, body: savedBody, settings, preRequestScript, testScript, description, folderId: folderId ?? null, collectionId: req.params.collectionId, order: order ?? defaultOrder, createdBy: String(req.user!._id), ...createdByOrigin(req) });
+  // EXPLORE-R2-AUTH: a new request uses the folder's or collection's auth unless told otherwise (Postman does the same).
+  const request = await RequestRepository.create({ name: name || 'New Request', method, url, params, headers, auth: auth ?? { type: 'inherit' }, body: savedBody, settings, preRequestScript, testScript, description, folderId: folderId ?? null, collectionId: req.params.collectionId, order: order ?? defaultOrder, createdBy: String(req.user!._id), ...createdByOrigin(req) });
   if (snapshotSource) {
     const wsId = String((req as any).resolvedWorkspaceId);
     // Like a fork: a viewer of the source gets the secrets masked.
