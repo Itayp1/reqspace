@@ -534,6 +534,10 @@ test('[SEC-L3] presence shows the sender as the server knows them, not the ident
   const wsId: string = ws.id ?? ws._id;
   expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } })).status()).toBe(201);
   await viewer.ctx.get('/api/workspaces'); // the pending invite becomes a membership
+  // Presence goes to the people who can open the request's collection, so it names a real request.
+  const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'L3' } })).json();
+  const made = await (await owner.ctx.post(`/api/collections/${col._id ?? col.id}/requests`, { data: { name: 'r', method: 'GET', url: 'http://x.test' } })).json();
+  const requestId = (made._id ?? made.id) as string;
 
   const connect = (cookie: string) => io(API_URL, { path: '/ws', extraHeaders: { Cookie: cookie }, transports: ['websocket'], reconnection: false });
   const a = connect(owner.cookie);
@@ -544,9 +548,9 @@ test('[SEC-L3] presence shows the sender as the server knows them, not the ident
     b.emit('join:workspace', wsId);
     await new Promise(r => setTimeout(r, 700));
     const got = new Promise<any>(resolve => a.on('presence:open', resolve));
-    b.emit('presence:open', { workspaceId: wsId, requestId: 'req-l3', user: { id: owner.id, name: 'Owner (spoofed)', email: 'ceo@corp.test' } });
+    b.emit('presence:open', { workspaceId: wsId, requestId, user: { id: owner.id, name: 'Owner (spoofed)', email: 'ceo@corp.test' } });
     const payload = await Promise.race([got, new Promise(r => setTimeout(() => r(null), 3000))]) as any;
-    expect(payload, 'presence relayed').toMatchObject({ requestId: 'req-l3' });
+    expect(payload, 'presence relayed').toMatchObject({ requestId });
     expect(payload.user?.id).toBe(viewer.id);
     expect(JSON.stringify(payload)).not.toContain('spoofed');
     expect(JSON.stringify(payload)).not.toContain('ceo@corp.test');

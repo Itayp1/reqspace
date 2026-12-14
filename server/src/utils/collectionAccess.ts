@@ -1,4 +1,4 @@
-import { SqlCollection, SqlUser } from '../db/sql-models';
+import { SqlCollection, SqlRequest, SqlUser } from '../db/sql-models';
 import { readWorkspaceMembers } from '../db/workspaceMembersSync';
 import { getUserWorkspaceRole } from '../middleware/rbac';
 import { superAdminCache } from './cache';
@@ -97,8 +97,8 @@ async function isSuperAdmin(userId: string): Promise<boolean> {
   return v;
 }
 
-type Room = { emit: (event: string, data: unknown) => void };
-const nowhere: Room = { emit: () => {} };
+type Room = { emit: (event: string, data: unknown) => void; except: (rooms: string | string[]) => Room };
+const nowhere: Room = { emit: () => {}, except: () => nowhere };
 
 /**
  * The sockets of a workspace room that may receive events about collection `c`. A collection open to everyone goes to
@@ -150,6 +150,18 @@ export async function emitToCollection(workspaceId: string, collection: AccessCo
 /** Fire-and-forget form for routes: a failed emit never fails the write that caused it. */
 export function emitToCollectionAsync(workspaceId: string, collection: AccessCollection | string | null | undefined, event: string, data: unknown): void {
   emitToCollection(workspaceId, collection, event, data).catch(() => {});
+}
+
+/**
+ * Where "who has this request open" goes: the people who can open the request's collection, and only when the sender
+ * can open it too (an unknown request, or one in another workspace, goes nowhere).
+ */
+export async function presenceRoom(userId: string, workspaceId: string, requestId: string): Promise<Room> {
+  const r = await SqlRequest.findByPk(requestId, { attributes: ['collectionId'], raw: true }).catch(() => null) as any;
+  const c = r ? await accessRow(r.collectionId) : null;
+  if (!c || String(c.workspaceId) !== workspaceId) return nowhere;
+  if (!(await isSuperAdmin(userId)) && !effectiveRole(userId, await getUserWorkspaceRole(userId, workspaceId), c)) return nowhere;
+  return collectionRoom(workspaceId, c);
 }
 
 /** Each member's access on a collection, by user id (null: cannot open it). Owners included. */

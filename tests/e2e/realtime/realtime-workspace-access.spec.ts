@@ -446,6 +446,10 @@ test.describe('realtime access changes', () => {
       expect(created.ok(), 'create workspace').toBeTruthy();
       const body = await created.json();
       const workspaceId = (body.id ?? body._id) as string;
+      // Presence goes to the people who can open the request's collection, so it names a real request.
+      const col = await (await ctx.post(`/api/workspaces/${workspaceId}/collections`, { data: { name: 'SEC02' } })).json();
+      const req = await (await ctx.post(`/api/collections/${col._id ?? col.id}/requests`, { data: { name: 'r', method: 'GET', url: 'http://x.test' } })).json();
+      const requestId = (req._id ?? req.id) as string;
 
       const sender = await connect(cookie);
       const receiver = await connect(cookie);
@@ -454,13 +458,13 @@ test.describe('realtime access changes', () => {
       await new Promise((r) => setTimeout(r, 500));
 
       const received = new Promise<any>((resolve) => receiver.on('presence:open', resolve));
-      sender.emit('presence:open', { workspaceId, requestId: 'req-sec02', user: { name: 'SEC02 User' } });
+      sender.emit('presence:open', { workspaceId, requestId, user: { name: 'SEC02 User' } });
       const payload = await Promise.race([received, new Promise((r) => setTimeout(() => r(null), 3000))]);
 
       sender.disconnect();
       receiver.disconnect();
       await ctx.dispose();
-      expect(payload, 'valid presence event relayed to the workspace room').toMatchObject({ requestId: 'req-sec02' });
+      expect(payload, 'valid presence event relayed to the workspace room').toMatchObject({ requestId });
     });
 
     // Secure behaviour: an anonymous socket sending malformed payloads must not

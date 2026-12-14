@@ -1135,5 +1135,40 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       const roles = JSON.parse(((await SqlCollection.findByPk(col.id, { raw: true })) as any).roles);
       expect(roles).toEqual([{ email: pending, role: 'viewer' }]);
     });
+
+    it('PRESENCE: who has a request open goes only to the people who can open its collection', async () => {
+      const connect = io.sockets.listeners('connection') as Array<(s: any) => void>;
+      const presence = async (who: string, requestId: string) => {
+        const handlers: Record<string, (p: any) => any> = {};
+        const viaSocket: any[] = [];
+        const fake: any = {
+          id: `sock-${who}`, data: { userId: U[who].id, presenceUser: { id: U[who].id, name: who } }, rooms: new Set([`workspace:${ws.id}`]),
+          join: () => {}, emit: () => {}, disconnect: () => {}, conn: { close: () => {} },
+          on: (e: string, fn: any) => { handlers[e] = fn; },
+          to: (room: any) => ({ emit: (e: string) => viaSocket.push([room, e]) }),
+        };
+        const sockets = ['owner', 'editor', 'editor2', 'viewer'].map((k) => ({ id: `sock-${k}`, data: { userId: U[k].id } }));
+        const inSpy = jest.spyOn(io, 'in').mockReturnValue({ fetchSockets: async () => sockets } as any);
+        const viaIo: any[] = [];
+        const toSpy = jest.spyOn(io, 'to').mockImplementation(((ids: any) => {
+          const op: any = { except: (x: any) => { op.except_ = x; return op; }, emit: (e: string) => { viaIo.push([ids, op.except_, e]); return true; } };
+          return op;
+        }) as any);
+        try {
+          for (const l of connect) l(fake);
+          await handlers['presence:open']({ workspaceId: ws.id, requestId });
+          await new Promise((r) => setTimeout(r, 50));
+        } finally { inSpy.mockRestore(); toSpy.mockRestore(); handlers.disconnect?.(undefined); }
+        return { viaSocket, viaIo };
+      };
+      const left = await presence('editor2', shutReq.id);
+      expect(left.viaSocket).toEqual([]);
+      expect(left.viaIo).toEqual([]);
+      const listed = await presence('editor', shutReq.id);
+      expect(listed.viaSocket).toEqual([]);
+      expect(listed.viaIo).toEqual([[['sock-owner', 'sock-editor'], 'sock-editor', 'presence:open']]);
+      const unknown = await presence('editor', randomUUID());
+      expect(unknown.viaSocket.concat(unknown.viaIo)).toEqual([]);
+    });
   });
 });
