@@ -572,6 +572,26 @@ test.describe('Share links and forks (API + share page)', () => {
     for (const leaked of ['LITERALKEY', 'LITERALBODY', 'LITERALPW']) expect(text, leaked).not.toContain(leaked);
   });
 
+  // EXPLORE-R3-FORKVALUES: a snapshot of a link with no servers lost the values the link shares (baseUrl), so Send asked for them.
+  test('a snapshot of a link with no servers keeps the shared values in one environment, never a secret', async () => {
+    const owner = await newUser('shfv1');
+    const { colId } = await mkCollection(owner.ctx, owner.wsId, 'Values Src');
+    await owner.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'List', method: 'GET', url: '{{baseUrl}}/pets' } });
+    const made = await owner.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false }, label: 'Pets docs',
+      variables: { mode: 'custom', items: [{ key: 'baseUrl', value: 'https://pets.example.test' }, { key: 'token', value: 'SECRETVALUE', secret: true }] } } });
+    expect(made.ok(), await made.text()).toBeTruthy();
+    const b = await made.json();
+    const id = (b.shortId ?? b.url?.split('/').pop()) as string;
+    const visitor = await newUser('shfv2');
+    const forked = await visitor.ctx.post(`/api/share/${id}/fork`, { data: { workspaceId: visitor.wsId } });
+    expect(forked.ok(), await forked.text()).toBeTruthy();
+    expect((await forked.json()).environments.map((e: any) => e.name)).toEqual(['Pets docs']);
+    const envs = await (await visitor.ctx.get(`/api/workspaces/${visitor.wsId}/environments`)).json();
+    const env = envs.find((e: any) => e.name === 'Pets docs');
+    expect(env.variables.map((v: any) => [v.key, v.initialValue])).toEqual([['baseUrl', 'https://pets.example.test']]);
+    expect(JSON.stringify(envs)).not.toContain('SECRETVALUE');
+  });
+
   // SHARE-SERVERS (public-link-clarity §4): Test and Production on one link.
   test('[SHARE-SERVERS] a link stores 1-3 checked servers (an environment\'s baseUrl read at creation, never a secret), the view lists them, and a fork makes one environment per server', async () => {
     const u = await newUser('shsrv');

@@ -865,6 +865,16 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
       environments.push({ id: env._id, name: env.name });
       emitToWorkspace(workspaceId, 'environment:created', env);
     }
+  } else {
+    // EXPLORE-R3-FORKVALUES: no servers: the values the link shares (baseUrl...) still come along, in one environment
+    // named after the link's note, like a guest's synced copy.
+    const values = linkVariables(found.link).filter(v => v.value && !v.secret && !v.notShared)
+      .map(v => ({ key: v.key, value: String(v.value), initialValue: String(v.value), enabled: true, type: 'default' }));
+    if (values.length) {
+      const env = await EnvironmentRepository.create({ workspaceId, name: String(found.link.label || collection.name), createdBy: userId, variables: values as any });
+      environments.push({ id: env._id, name: env.name });
+      emitToWorkspace(workspaceId, 'environment:created', env);
+    }
   }
   logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: collection._id, name: collection.name, requests: requests.length, via: 'share-link', environments: environments.map(e => e.name) } }).catch(() => {});
   emitToWorkspace(workspaceId, 'collection:created', collection);
