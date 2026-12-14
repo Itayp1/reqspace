@@ -7,6 +7,8 @@ import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
 import { downloadDocsHtml } from '../../utils/docsHtml';
 import { expandVariables } from '../../utils/dynamicVars';
+import { Markdown } from '../common/Description';
+import { useCanEditCollection } from '../../utils/collectionAccess';
 
 interface DocumentationModalProps {
   collectionId: string;
@@ -19,9 +21,9 @@ interface DocumentationModalProps {
   folderName?: string;
 }
 
-/** A description as the reader wrote it: plain text, line breaks kept (no markdown is drawn). */
+/** A description drawn with the safe Markdown subset (DESCRIPTIONS). */
 const Description: React.FC<{ text?: string | null; testId: string; className?: string }> = ({ text, testId, className = '' }) =>
-  text ? <p data-testid={testId} dir="auto" className={`text-sm text-text-muted whitespace-pre-line break-words ${className}`}>{text}</p> : null;
+  text?.trim() ? <Markdown text={text} testId={testId} className={className} /> : null;
 
 const SENSITIVE_KEY = /authorization|cookie|token|secret|password|passwd|api[-_]?key|apikey|auth/i;
 
@@ -83,6 +85,22 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
     if (folderIds) folderIds.split(',').forEach(id => loadFolderChildren(collectionId, id));
   }, [collectionId, folderIds, loadFolderChildren]);
   const collection = collections.find(c => c._id === collectionId);
+  const canEdit = useCanEditCollection(collectionId);
+  // An editor sees where a collection or folder has no description, with a way to write one (Edit settings > Description).
+  const GroupDescription = ({ kind, id, name, text, testId, className = '' }: { kind: 'collection' | 'folder'; id: string; name: string; text?: string | null; testId: string; className?: string }) => {
+    if (text?.trim()) return <Description text={text} testId={testId} className={className} />;
+    if (!canEdit) return null;
+    return (
+      <div data-testid={`docs-empty-${id}`} className={`flex items-center gap-2 text-sm text-text-muted ${className}`}>
+        No description yet.
+        <button type="button" data-testid={`docs-add-${id}`}
+          onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('edit-group', { detail: { type: kind, id, name, tab: 'description' } })); }}
+          className="text-primary-strong dark:text-primary hover:underline rounded outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+          Add a description
+        </button>
+      </div>
+    );
+  };
 
   // Key / value / description table for params and headers (enabled rows with a key only).
   const renderKeyTable = (title: string, items: any[] | undefined, testId: string) => {
@@ -194,7 +212,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
           <FolderIcon size={18} className="text-text-muted shrink-0" aria-hidden="true" />
           {folder.name}
         </h2>
-        <Description text={(folder as { description?: string }).description} testId="doc-folder-description" className="-mt-2 mb-4" />
+        <GroupDescription kind="folder" id={folder._id} name={folder.name} text={(folder as { description?: string }).description} testId="doc-folder-description" className="-mt-2 mb-4" />
         {childFolders.map(f => renderFolderDocs(f._id, level + 1))}
         {childRequests.map(r => renderRequestDocs(r, level + 1))}
       </div>
@@ -260,7 +278,8 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
 
         <div className="p-4 sm:p-8 overflow-y-auto flex-1 bg-background">
           <div className="max-w-3xl mx-auto">
-            <Description text={(folderId ? folders.find(f => f._id === folderId) as { description?: string } | undefined : collection as { description?: string })?.description} testId="doc-description" className="mb-6" />
+            <GroupDescription kind={folderId ? 'folder' : 'collection'} id={folderId || collectionId} name={folderName || collectionName}
+              text={(folderId ? folders.find(f => f._id === folderId) as { description?: string } | undefined : collection as { description?: string })?.description} testId="doc-description" className="mb-6" />
             {rootFolders.map(f => renderFolderDocs(f._id, 0))}
             {rootRequests.map(r => renderRequestDocs(r, 0))}
             

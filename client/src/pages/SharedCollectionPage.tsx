@@ -21,6 +21,7 @@ import {
   type MissingVariable, type ShareServer,
 } from '../utils/missingVariables';
 import { rememberActiveEnvironment } from '../store/environmentStore';
+import { Markdown } from '../components/common/Description';
 
 interface CodeGate { locked: boolean; attemptsUsed: number; maxAttempts: number; wrong?: boolean }
 interface LinkVar { key: string; value: string | null; secret: boolean; /** A file variable of the shared environment: listed, never sent. */ file?: { name: string; size: number }; notShared?: boolean }
@@ -654,7 +655,7 @@ export default function SharedCollectionPage() {
 
         {!open && <RequestSummary req={req} />}
 
-        {open && req.description && <p data-testid="shared-request-description" dir="auto" className="px-4 py-3 text-sm text-text-muted whitespace-pre-line break-words border-b border-border">{req.description}</p>}
+        {open && <Markdown text={req.description} testId="shared-request-description" className="px-4 py-3 text-sm border-b border-border" />}
 
         {open && (
           <SharedRequestEditor
@@ -724,7 +725,7 @@ export default function SharedCollectionPage() {
               <FolderIcon size={16} className="text-text-muted shrink-0" aria-hidden="true" />
               {f.name}
             </h2>
-            {f.description && <p data-testid="shared-folder-description" dir="auto" className="-mt-2 mb-3 text-sm text-text-muted whitespace-pre-line break-words">{f.description}</p>}
+            <Markdown text={f.description} testId="shared-folder-description" className="-mt-2 mb-3" />
             <div className="space-y-4 ml-1 sm:ml-2 pl-3 sm:pl-4 border-l border-border">{renderLevel(f.key, depth + 1)}</div>
           </section>
         ))}
@@ -805,7 +806,7 @@ export default function SharedCollectionPage() {
             </p>
           )}
           {data.note && <p data-testid="share-note" className="mt-2 border-l-4 border-primary pl-3 text-sm break-words">{data.note}</p>}
-          {data.collection.description && <p data-testid="share-description" dir="auto" className="mt-2 text-sm text-text-muted whitespace-pre-line break-words">{data.collection.description}</p>}
+          <Markdown text={data.collection.description} testId="share-description" className="mt-2" />
           {isAuthenticated && activeWorkspace && (
             <button
               data-testid="share-page-fork"
