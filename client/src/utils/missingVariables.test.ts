@@ -344,3 +344,11 @@ describe('[R5-SHARE-SNAPSHOT-WS][R5-SHARE-DUP-COPY] share copy targets', () => {
     expect(findSyncedCopy(cols, 'B')).toBeUndefined();
   });
 });
+
+describe('[R5-SHARE-SAVE-ACCOUNT] registrationOpen', () => {
+  it('is closed with no email link and no provider, open with an email link', async () => {
+    const { registrationOpen } = await import('./guestMode');
+    expect(registrationOpen({ emailRegistration: false })).toBe(false);
+    expect(registrationOpen({ emailRegistration: true })).toBe(true);
+  });
+});

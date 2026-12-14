@@ -3,7 +3,7 @@ import { Info, TriangleAlert, X, RefreshCw } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { DialogPanel } from '../ui/Dialog';
 import { ModalOverlay } from './ModalOverlay';
-import { useIsGuest } from '../../utils/guestMode';
+import { useIsGuest, useRegistrationOpen } from '../../utils/guestMode';
 import { exportEverything, refreshGuestData, showLocalFlash } from '../../utils/localBackup';
 import { dismissNotice, dismissedNotices, FULL_RATIO, onOtherTabChange, refreshStorageInfo, useLocalStorageInfo, usedRatio } from '../../localBackend/storage';
 
@@ -29,6 +29,7 @@ export function GuestNotice() {
   const isGuest = useIsGuest();
   const info = useLocalStorageInfo();
   const [dismissed, setDismissed] = useState(dismissedNotices);
+  const canRegister = useRegistrationOpen();
   if (!isGuest) return null;
   const pct = Math.round(usedRatio(info) * 100);
   const kind: Kind | null = info.browser === 'private' && !dismissed.includes('private') ? 'private'
@@ -43,7 +44,7 @@ export function GuestNotice() {
     private: { warn: true, text: 'This is a private window. Everything you make here is deleted when you close it.', acts: [save, ['learnMore', 'Learn more', learnMore]] },
     full: { warn: true, text: `Browser storage is almost full (${pct}% used). New changes may not be saved.`, acts: [['exportAll', 'Export backup', exportEverything], save] },
   };
-  const n = N[kind];
+  const n = { ...N[kind], acts: N[kind].acts.filter(a => canRegister || a !== save) };
   return (
     <div role="status" data-testid={`notice-${kind}`} className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-xs border-b border-border ${n.warn ? 'bg-warning-subtle' : 'bg-info-subtle'}`}>
       {n.warn ? <TriangleAlert className="w-4 h-4 shrink-0 text-warning" aria-hidden="true" /> : <Info className="w-4 h-4 shrink-0 text-info" aria-hidden="true" />}

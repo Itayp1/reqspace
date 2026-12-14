@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import { useAuthStore } from '../store/authStore';
+import { enabledOAuthProviders } from '../components/common/OAuthButtons';
 import { LOCAL_WORKSPACE } from '../localBackend/handlers';
 
 /** localStorage key: 'guest' while working without an account, 'account' once the user signed in. */
@@ -26,4 +28,20 @@ export function enterGuestMode() {
   void import('../api/axios').then(({ default: api }) => api.get('/auth/settings'))
     .then(async (res) => { const { useSettingsStore } = await import('../store/settingsStore'); useSettingsStore.getState().setSettings(res.data); })
     .catch(() => { /* nothing saved yet */ });
+}
+
+/** Can a guest make an account here? Only by an emailed link or by a sign-in provider (R5-SHARE-SAVE-ACCOUNT). */
+export const registrationOpen = (config: any): boolean => !!config?.emailRegistration || enabledOAuthProviders(config).length > 0;
+
+let registrationAnswer: Promise<boolean> | null = null;
+/** True until the server says registration is off, so "Save to account" is not a dead end. Asked once per page load. */
+export function useRegistrationOpen(): boolean {
+  const [open, setOpen] = useState(true);
+  useEffect(() => {
+    registrationAnswer ??= fetch('/api/auth/config', { credentials: 'omit' }).then(r => (r.ok ? r.json() : null)).then(c => (c ? registrationOpen(c) : true)).catch(() => true);
+    let live = true;
+    void registrationAnswer.then(v => { if (live) setOpen(v); });
+    return () => { live = false; };
+  }, []);
+  return open;
 }
