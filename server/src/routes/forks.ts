@@ -699,7 +699,7 @@ router.post('/collections/:id/sync-upstream', validate(syncSchema), async (req: 
   if (!req.user!.isSuperAdmin) {
     const role = await roleOnCollection(req.user, sourceCol);
     if (!role) return res.status(404).json({ message: 'Collection not found' });
-    if (!atLeast(role, 'editor')) return res.status(403).json({ message: 'Editor role required' });
+    if (!atLeast(role, 'editor')) return res.status(403).json({ message: `You can only view “${sourceCol.name}”, so you can't sync it.` });
   }
   // Fire async — do not block response
   syncForksOfCollection(sourceId).catch(() => {});

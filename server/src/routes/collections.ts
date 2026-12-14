@@ -107,7 +107,8 @@ function checkPermission(kind: ItemKind, minRole: UserRole, getId?: (req: AuthRe
       if (req.user?.isSuperAdmin) { (req as any).collectionRole = 'owner'; return next(); }
 
       const wsRole = await getUserWorkspaceRole(String(req.user!._id), workspaceId);
-      if (!wsRole) return res.status(403).json({ message: 'Access denied: not a workspace member' });
+      // A non-member gets the same "not found" as for an id that does not exist (no existence oracle).
+      if (!wsRole) return res.status(404).json({ message: 'Item not found' });
       const effective = effectiveRole(String(req.user!._id), wsRole, collection);
       if (!effective) return res.status(404).json({ message: 'Item not found' });
       (req as any).collectionRole = effective;

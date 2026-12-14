@@ -355,6 +355,8 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
     const op = { kind: 'text', find: 'NEEDLE-FIND', replace: 'NEEDLE-REPLACE', matchCase: false, wholeWord: false, regex: false };
 
     it('is refused for a workspace viewer', async () => {
+      // Earlier tests rewrite the member list; make sure the viewer is a member here.
+      await writeWorkspaceMembers(workspace.id, [{ userId: editorUser.id, role: 'editor' }, { userId: (await SqlUser.findOne({ where: { email: 'viewer-narrow@example.com' } }))!.id, role: 'viewer' }]);
       const postV = (url: string, body: object) => request(server).post(url).set('Cookie', `token=${viewerToken}`).send(body);
       await postV(`/api/collections/${collNarrowed.id}/find-replace/preview`, { target: 'all', op }).expect(403);
       await postV(`/api/collections/${collNarrowed.id}/find-replace/apply`, { previewId: 'x' }).expect(403);
@@ -955,6 +957,26 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect((await as('limited').get(`/api/share/collection/${shut.id}/links`)).status).toBe(403);
       expect((await as('viewer').post(`/api/share/collection/${raised.id}`, { expiresInDays: 7 })).status).toBe(200);
     });
+    it('R6-SHARE-REASON: a collection the caller can only view says so when they try to share or sync it', async () => {
+      // ACCESS-ONLY-RAISE: a grant never lowers an editor, so only a workspace viewer is view-only now.
+      const wsViewer = await as('viewer').post(`/api/share/collection/${open.id}`, { expiresInDays: 7 });
+      expect(wsViewer.body.message).toBe('You can only view “Orders API”, so you can\'t share it.');
+      const sync = await as('viewer').post(`/api/collections/${open.id}/sync-upstream`, {});
+      expect(sync.status).toBe(403);
+      expect(sync.body.message).toBe('You can only view “Orders API”, so you can\'t sync it.');
+    });
+    it('R6-EXISTENCE-ORACLE: a non-member gets the same 404 for a real id and a random one', async () => {
+      const random = randomUUID();
+      const probes = [
+        () => as('outsider').get(`/api/requests/${openReq.id}`), () => as('outsider').get(`/api/requests/${random}`),
+        () => as('outsider').put(`/api/folders/${shutFolder.id}`, { name: 'x' }), () => as('outsider').put(`/api/folders/${random}`, { name: 'x' }),
+        () => as('outsider').get(`/api/collections/${open.id}/requests`), () => as('outsider').get(`/api/collections/${random}/requests`),
+      ];
+      for (const probe of probes) {
+        const res = await probe();
+        expect({ status: res.status, message: res.body.message }).toEqual({ status: 404, message: 'Item not found' });
+      }
+    });
     it('saved responses of a collection the caller cannot open are not listed or served', async () => {
       const snap = { name: 'ok', request: { method: 'POST', url: 'http://x.test/p' }, response: { status: 200, statusText: 'OK', headers: {}, body: '{}', responseTime: 1, size: 2 } };
       const made = await as('owner').post(`/api/requests/${shutReq.id}/snapshots`, snap).expect(201);
@@ -1494,7 +1516,7 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect((await attach('editor', shut, [dev.id])).status).toBe(200);
       // Someone who cannot open it: not found.
       expect((await attach('limited2', shut, [dev.id])).status).toBe(404);
-      expect((await attach('outsider', open, [dev.id])).status).toBe(403);
+      expect((await attach('outsider', open, [dev.id])).status).toBe(404); // not a member: the same not found as a missing id
     });
 
     it('rejects an environment of another workspace and more than 10', async () => {
