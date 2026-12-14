@@ -525,6 +525,60 @@ test.describe('Share links and forks (API + share page)', () => {
     for (const leaked of ['LITERALKEY', 'LITERALBODY', 'LITERALPW']) expect(text, leaked).not.toContain(leaked);
   });
 
+  // SHARE-SERVERS (public-link-clarity §4): Test and Production on one link.
+  test('[SHARE-SERVERS] a link stores 1-3 checked servers (an environment\'s baseUrl read at creation, never a secret), the view lists them, and a fork makes one environment per server', async () => {
+    const u = await newUser('shsrv');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Orders API', [{ name: 'Get order', url: '{{baseUrl}}/orders/7' }]);
+    const mkEnv = async (name: string, variables: any[]) => idOf(await (await u.ctx.post(`/api/workspaces/${u.wsId}/environments`, { data: { name, variables } })).json());
+    const prodEnv = await mkEnv('Production', [{ key: 'baseUrl', initialValue: 'https://api.acme.test/', enabled: true, type: 'default' }]);
+    const secretEnv = await mkEnv('Vault', [{ key: 'baseUrl', initialValue: 'https://hidden.acme.test', enabled: true, type: 'secret' }]);
+    const create = (servers: any, extra: Record<string, any> = {}) => u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false }, servers, ...extra } });
+    const test1 = { name: 'Test', address: 'https://test.api.acme.test' };
+
+    // Refused: 4 servers, two defaults, the same name twice, no address, a non-web address, a secret baseUrl, another workspace's environment.
+    expect((await create({ items: [1, 2, 3, 4].map(i => ({ name: 'S' + i, address: 'https://s.test' })) })).status()).toBe(400);
+    expect((await create({ items: [{ ...test1, default: true }, { name: 'B', address: 'https://b.test', default: true }] })).status()).toBe(400);
+    expect((await create({ items: [test1, { ...test1, name: 'test' }] })).status()).toBe(400);
+    expect((await create({ items: [{ name: 'Nowhere' }] })).status()).toBe(400);
+    expect((await create({ items: [{ name: 'Bad', address: 'ftp://x.test' }] })).status()).toBe(400);
+    expect((await create({ items: [{ name: 'Long'.repeat(11), address: 'https://x.test' }] })).status()).toBe(400);
+    const secretRes = await create({ items: [test1, { name: 'Vault', environmentId: secretEnv }] });
+    expect(secretRes.status()).toBe(400);
+    expect(await secretRes.text()).not.toContain('hidden.acme.test');
+    const other = await newUser('shsrv2');
+    const foreignEnv = idOf(await (await other.ctx.post(`/api/workspaces/${other.wsId}/environments`, { data: { name: 'X', variables: [{ key: 'baseUrl', initialValue: 'https://x.test', enabled: true }] } })).json());
+    expect((await create({ items: [test1, { name: 'X', environmentId: foreignEnv }] })).status()).toBe(404);
+
+    const res = await create({ items: [{ ...test1, address: 'https://user:pw@test.api.acme.test/' }, { name: 'Production', environmentId: prodEnv, live: true }] }, { variables: { mode: 'custom', items: [{ key: 'tenant', value: 'acme' }, { key: 'token', value: 'S3CRET', secret: true }], allowSecretKeys: ['token'] } });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    const link = await res.json();
+    const anon = await newCtx();
+    const view = await (await anon.get(`/api/share/${link.shortId}`)).json();
+    expect(view.hostVariable).toBe('baseUrl');
+    // The first server is the default when none is picked; no user:pass@, no trailing slash; the environment's value as it was.
+    expect(view.servers).toEqual([
+      { name: 'Test', address: 'https://test.api.acme.test', live: false, default: true },
+      { name: 'Production', address: 'https://api.acme.test', live: true, default: false },
+    ]);
+    // Read at creation: a later edit of the environment does not change the link.
+    expect((await u.ctx.put(`/api/environments/${prodEnv}`, { data: { variables: [{ key: 'baseUrl', initialValue: 'https://moved.acme.test', enabled: true }] } })).ok()).toBeTruthy();
+    expect((await (await anon.get(`/api/share/${link.shortId}`)).json()).servers[1].address).toBe('https://api.acme.test');
+
+    // A link without servers has no servers key, so its version is what it was before servers existed.
+    const plain = await (await anon.get(`/api/share/${await share(u.ctx, colId)}`)).json();
+    expect('servers' in plain || 'hostVariable' in plain).toBe(false);
+
+    // Fork: one environment per server, holding baseUrl and the link's other values; the secret stays out.
+    const visitor = await newUser('shsrv3');
+    const forked = await visitor.ctx.post(`/api/share/${link.shortId}/fork`, { data: { workspaceId: visitor.wsId } });
+    expect(forked.ok(), await forked.text()).toBeTruthy();
+    expect((await forked.json()).environments.map((e: any) => e.name)).toEqual(['Test', 'Production']);
+    const envs = await (await visitor.ctx.get(`/api/workspaces/${visitor.wsId}/environments`)).json();
+    const prod = envs.find((e: any) => e.name === 'Production');
+    expect(prod.variables.map((v: any) => [v.key, v.initialValue])).toEqual([['baseUrl', 'https://api.acme.test'], ['tenant', 'acme']]);
+    expect(JSON.stringify(envs)).not.toContain('S3CRET');
+  });
+
   test('[M2.6] a second fork of the same source collection succeeds (no 500)', async () => {
     const u = await newUser('m26');
     const w1 = await (await u.ctx.post('/api/workspaces', { data: { name: uniq('team') } })).json();

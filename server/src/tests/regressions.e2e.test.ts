@@ -1137,6 +1137,23 @@ describe('E2E Share - SEC-0.6', () => {
     expect((await call('DELETE', `/share/${link.shortId}`, cookie)).status).toBe(200);
     expect((await call('GET', `/share/${link.shortId}/version`, '')).status).toBe(404);
   });
+
+  it('[SHARE-SERVERS] the servers are part of the public view (so of its version); a link without them looks as before', async () => {
+    const col = (await call('POST', `/workspaces/${workspaceId}/collections`, cookie, { name: 'Servers Col' })).data;
+    const colId = col.id || col._id;
+    await call('POST', `/collections/${colId}/requests`, cookie, { name: 'Get', method: 'GET', url: '{{apiUrl}}/orders' });
+    const plain = (await call('POST', `/share/collection/${colId}`, cookie, { expiresInDays: 7, accessCode: { enabled: false } })).data;
+    const servers = { hostVariable: 'apiUrl', items: [{ name: 'Test', address: 'https://test.acme.test' }, { name: 'Production', address: 'https://api.acme.test', live: true, default: true }] };
+    const made = await call('POST', `/share/collection/${colId}`, cookie, { expiresInDays: 7, accessCode: { enabled: false }, servers });
+    expect(made.status).toBe(200);
+    const a = (await call('GET', `/share/${plain.shortId}`, '')).data;
+    const b = (await call('GET', `/share/${made.data.shortId}`, '')).data;
+    expect(a.servers).toBeUndefined();
+    expect(b.hostVariable).toBe('apiUrl');
+    expect(b.servers).toEqual([{ name: 'Test', address: 'https://test.acme.test', live: false, default: false }, { name: 'Production', address: 'https://api.acme.test', live: true, default: true }]);
+    expect((await call('GET', `/share/${made.data.shortId}/version`, '')).data.v).toBe(b.version);
+    expect((await call('POST', `/share/collection/${colId}`, cookie, { expiresInDays: 7, servers: { items: [] } })).status).toBe(400);
+  });
 });
 });
 

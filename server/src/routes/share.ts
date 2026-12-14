@@ -361,6 +361,7 @@ router.get('/:shortId/snapshots/:key', shareGetLimiter, shareLinkLimiter, async 
 
 /** The page's view of a collection through a link: exactly what GET /:shortId returns, minus the code state. */
 async function buildPublicView(link: SqlSharedLink, collection: any) {
+  const servers = linkServers(link);
   const rawRequests = await RequestRepository.findByCollection(String(collection.id));
   // Folders are exposed by position only (no internal ids, no auth or scripts),
   // so the page can group requests the way the sidebar does (UX-023).
@@ -393,6 +394,8 @@ async function buildPublicView(link: SqlSharedLink, collection: any) {
     variables: linkVariables(link).map(v => ({ key: v.key, value: v.value ?? null, secret: !!v.secret, ...(v.notShared ? { file: v.file, notShared: true } : {}) })),
     usedVariables: usedVariableNames(safeRequests.map(({ snapshots: _s, ...r }) => r)),
     expiresAt: link.expiresAt,
+    // Only on a link that has servers, so the version of every older link stays what it was.
+    ...(servers ? { servers: servers.items, hostVariable: servers.hostVariable } : {}),
   };
 }
 
@@ -505,6 +508,18 @@ function linkVariables(link: SqlSharedLink): IShareVar[] {
   } catch { return []; }
 }
 
+interface IShareServer { name: string; address: string; live: boolean; default: boolean }
+interface IShareServers { hostVariable: string; items: IShareServer[] }
+
+/** The servers the visitor chooses between (public-link-clarity §4), or null on a link without them. */
+function linkServers(link: SqlSharedLink): IShareServers | null {
+  if (!link.servers) return null;
+  try {
+    const v = JSON.parse(link.servers);
+    return v && typeof v.hostVariable === 'string' && Array.isArray(v.items) && v.items.length ? v : null;
+  } catch { return null; }
+}
+
 /** What the list endpoints say about a link's variables: names and counts, never values. */
 function variableSummary(vars: IShareVar[], used: string[] = []) {
   const set = vars.filter(v => v.value).length;
@@ -579,6 +594,29 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     if (value && secret) secretKeysWithValue.push(item.key);
     stored.push({ key: item.key, value, secret: secret || (!!value && SECRET_NAME_RE.test(item.key)), origin: fromEnv ? 'environment' : 'custom' });
   }
+  // Servers: a typed address as given (no user:pass@, no trailing slash); an environment's host variable read now, under
+  // the same rules as a shared value (a secret or a file never becomes an address).
+  let servers: IShareServers | null = null;
+  if (req.body.servers) {
+    const { hostVariable, items } = req.body.servers as NonNullable<z.infer<typeof schemas.createShareSchema>['servers']>;
+    const out: IShareServer[] = [];
+    for (const item of items) {
+      let address = item.address ?? '';
+      if (item.environmentId) {
+        const e = await EnvironmentRepository.findById(item.environmentId);
+        if (!e || String(e.workspaceId) !== String(collection.workspaceId)) return res.status(404).json({ message: 'Environment not found' });
+        const v = (e.variables ?? []).find(x => x.enabled !== false && x.key === hostVariable);
+        if (!v || v.type === 'file' || v.type === 'secret' || (v as any).isSecret === true) return res.status(400).json({ message: `${e.name} has no ${hostVariable} to use as the server's address. Type the address instead.` });
+        address = envEffective(v).trim();
+      }
+      address = sanitizeSharedUrl(address.split(/[?#]/)[0]).replace(/\/+$/, '');
+      if (!/^https?:\/\/[^\s/?#]+/i.test(address)) return res.status(400).json({ message: `“${item.name}” needs an address that starts with http:// or https://` });
+      out.push({ name: item.name, address, live: !!item.live, default: !!item.default });
+    }
+    if (!out.some(x => x.default)) out[0].default = true;
+    servers = { hostVariable, items: out };
+  }
+
   if (stored.some(v => v.value) && process.env.NODE_ENV === 'production') {
     try { sealValue('probe'); } catch {
       return res.status(409).json({ code: 'NO_ENCRYPTION_KEY', message: 'Values cannot be stored in a link until an encryption key (CERT_ENCRYPTION_KEY) is configured on the server.' });
@@ -602,6 +640,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     sourceEnvironmentId: env?.id ?? null,
     sourceEnvironmentName: env?.name ?? null,
     variables: stored.length ? JSON.stringify(stored) : null,
+    servers: servers ? JSON.stringify(servers) : null,
     codeHash: accessCode ? hashCode(accessCode) : null,
   });
 
@@ -612,6 +651,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
       linkId: link.id, collectionId: String(collection.id), expiresAt, label: label || null, envMode: mode,
       environmentName: env?.name ?? null, keys: stored.map(v => v.key),
       keysWithValue: stored.filter(v => v.value).map(v => v.key), secretKeysWithValue, accessCode: !!accessCode,
+      servers: servers?.items.map(x => x.name) ?? [],
     },
   }).catch(() => {});
 
@@ -624,6 +664,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     envMode: mode,
     // Shown once, here only: the server keeps just a salted hash.
     accessCode: accessCode ?? null,
+    servers: servers?.items ?? [],
     ...variableSummary(stored, await usedNamesOf(String(collection.id)).catch(() => [])),
   });
 });
@@ -779,9 +820,25 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
       comments: [], createdBy: userId, order: raw.order ?? 0,
     });
   }
-  logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: collection._id, name: collection.name, requests: requests.length, via: 'share-link' } }).catch(() => {});
+  // Each server becomes an environment named after it: its address in the host variable, plus the link's other
+  // values the page shows (a secret or a file stays out). The page picks the active one.
+  const environments: { id: string; name: string }[] = [];
+  const servers = linkServers(found.link);
+  if (servers) {
+    const others = linkVariables(found.link).filter(v => v.key !== servers.hostVariable && v.value && !v.secret && !v.notShared)
+      .map(v => ({ key: v.key, value: String(v.value), initialValue: String(v.value), enabled: true, type: 'default' }));
+    for (const srv of servers.items) {
+      const env = await EnvironmentRepository.create({
+        workspaceId, name: srv.name, createdBy: userId,
+        variables: [{ key: servers.hostVariable, value: srv.address, initialValue: srv.address, enabled: true, type: 'default' }, ...others] as any,
+      });
+      environments.push({ id: env._id, name: env.name });
+      emitToWorkspace(workspaceId, 'environment:created', env);
+    }
+  }
+  logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: collection._id, name: collection.name, requests: requests.length, via: 'share-link', environments: environments.map(e => e.name) } }).catch(() => {});
   emitToWorkspace(workspaceId, 'collection:created', collection);
-  return res.json({ collectionId: collection._id, requests: requests.length });
+  return res.json({ collectionId: collection._id, requests: requests.length, environments });
 });
 
 // The creator, a workspace owner or a super admin clears a lock, or replaces the code (which also clears it).
