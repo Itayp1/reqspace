@@ -177,11 +177,14 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
     }
   };
 
-  const handleRemove = (userId: string) => {
+  const handleRemove = (member: any) => {
+    const userId = member.userId?._id;
+    const who = [member.userId?.name, member.userId?.email && `(${member.userId.email})`].filter(Boolean).join(' ') || 'this member';
     setConfirmConfig({
       isOpen: true,
-      title: 'Remove Member',
-      message: 'Are you sure you want to remove this member from the workspace?',
+      title: 'Remove member',
+      message: `Remove ${who} from ${activeWorkspace?.name || 'this workspace'}? They lose access to all of its collections.`,
+      confirmLabel: 'Remove',
       onConfirm: () => {
         setConfirmConfig(prev => ({ ...prev, isOpen: false }));
         executeRemoveMember(userId);
@@ -396,7 +399,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                         <span className="px-1.5 text-sm text-text-muted capitalize" data-testid="member-role-text">{m.role}</span>
                       )}
                       {isOwner && (m.role !== 'owner' || ownerCount > 1) && (
-                        <button data-testid="member-remove-btn" aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" onClick={() => handleRemove(m.userId?._id)} className="text-text-muted hover:text-danger p-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-primary">
+                        <button data-testid="member-remove-btn" aria-label={`Remove ${m.userId?.name || 'member'}`} title="Remove member" onClick={() => handleRemove(m)} className="text-text-muted hover:text-danger p-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-primary">
                           <Trash2 className="w-4 h-4" aria-hidden="true" />
                         </button>
                       )}

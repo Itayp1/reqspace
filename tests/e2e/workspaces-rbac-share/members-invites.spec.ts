@@ -229,6 +229,12 @@ test.describe('Workspace Management', () => {
     const memberRow = ownerPage.locator('[data-testid="member-row"]').filter({ hasText: memberEmail });
     await expect(memberRow).toBeVisible();
     await memberRow.locator('[data-testid="member-remove-btn"]').click();
+    // The confirmation names who is removed and from where, and its button says Remove (not Delete).
+    const confirm = ownerPage.getByRole('alertdialog');
+    await expect(confirm).toContainText('Member User');
+    await expect(confirm).toContainText(memberEmail);
+    await expect(confirm).toContainText(wsName);
+    await expect(ownerPage.getByTestId('confirm-btn')).toHaveText('Remove');
     const removed = ownerPage.waitForResponse(
       (r) => r.url().includes('/members/') && r.request().method() === 'DELETE' && r.ok(),
     );
