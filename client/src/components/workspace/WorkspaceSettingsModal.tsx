@@ -42,8 +42,11 @@ function activityText(log: { action: string; details?: any }) {
 export default function WorkspaceSettingsModal({ onClose, initialTab = 'general' }: { onClose: () => void; initialTab?: 'general' | 'members' | 'links' | 'script-hosts' | 'activity' }) {
   const { activeWorkspace, workspaces, setWorkspaces, setActiveWorkspace, user } = useAuthStore();
   // A limited member has no Members tab (collection access).
+  const isLimited = activeWorkspace?.myRole === 'limited' && !user?.isSuperAdmin;
   const [activeTab, setActiveTab] = useState<'general' | 'members' | 'links' | 'script-hosts' | 'activity'>(
-    initialTab === 'members' && activeWorkspace?.myRole === 'limited' && !user?.isSuperAdmin ? 'general' : initialTab);
+    (initialTab === 'members' || initialTab === 'activity') && isLimited ? 'general' : initialTab);
+  // Made limited while the modal is open: the hidden tab is left too.
+  useEffect(() => { if (isLimited && (activeTab === 'members' || activeTab === 'activity')) setActiveTab('general'); }, [isLimited, activeTab]);
   // On a phone the tab row is wider than the dialog: fade the cut edge while more tabs are off-screen (UX-056/220).
   const [name, setName] = useState(activeWorkspace?.name || '');
   const [description, setDescription] = useState('');
@@ -72,7 +75,8 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
       setLoading(true);
       Promise.all([
         api.get(`/workspaces/${activeWorkspace._id}`),
-        api.get(`/workspaces/${activeWorkspace._id}/activity`).catch(() => ({ data: [] }))
+        // R4-LIMITED-TOAST: a limited member has no Activity tab (the server refuses it to them).
+        isLimited ? Promise.resolve({ data: [] }) : api.get(`/workspaces/${activeWorkspace._id}/activity`).catch(() => ({ data: [] }))
       ]).then(([res, actRes]) => {
         if (!edited.current.name) setName(res.data.name);
         if (!edited.current.description) setDescription(res.data.description || '');
@@ -261,7 +265,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
             { id: 'members', label: 'Members', testId: 'workspace-members-tab', hidden: activeWorkspace?.myRole === 'limited' && !user?.isSuperAdmin },
             { id: 'links', label: 'Invite links', testId: 'workspace-links-tab', hidden: !isOwner },
             { id: 'script-hosts', label: 'Script hosts', testId: 'workspace-script-hosts-tab' },
-            { id: 'activity', label: 'Activity', testId: 'workspace-activity-tab' },
+            { id: 'activity', label: 'Activity', testId: 'workspace-activity-tab', hidden: isLimited },
           ]} />
 
         <div className="flex-1 overflow-y-auto p-4 relative">

@@ -3,6 +3,7 @@ import { readWorkspaceMembers } from '../db/workspaceMembersSync';
 import { getUserWorkspaceRole } from '../middleware/rbac';
 import { superAdminCache } from './cache';
 import { io } from '../index';
+import { maskRowSecrets } from './secretMasks';
 
 /**
  * Collection access (docs/plans/collection-access-spec.md).
@@ -62,6 +63,19 @@ export async function accessRow(collectionId: string | null | undefined): Promis
   if (!collectionId) return null;
   const c = await SqlCollection.findByPk(collectionId, { attributes: ['id', 'workspaceId', 'name', 'access', 'roles'], raw: true }) as any;
   return c ? { ...c, _id: c.id } : null;
+}
+
+/**
+ * What a person with Can view gets of a collection's content: secret values blank, as in their export (owner decision:
+ * a viewer's fork, tree and live events carry no credential). Other roles get it as stored.
+ */
+export function viewOfCollection<T extends { variables?: unknown }>(c: T, role: CollectionRole | null | undefined): T {
+  return role === 'viewer' && c.variables !== undefined ? { ...c, variables: maskRowSecrets('collections', { variables: c.variables }).variables } : c;
+}
+export function viewOfRequest<T extends Record<string, any>>(r: T, role: CollectionRole | null | undefined): T {
+  if (role !== 'viewer') return r;
+  const { url, params, headers, auth, body } = r;
+  return { ...r, ...maskRowSecrets('requests', { url, params, headers, auth, body }) };
 }
 
 /** A collection as clients get it: the people list stays on the server (GET /collections/:id/access shows it). */
@@ -132,14 +146,32 @@ async function roomWhere(workspaceId: string, test: (userId: string, wsRole: str
     const hidden = members.filter((m) => !test(String(m.userId), m.role)).map((m) => 'user:' + m.userId);
     return hidden.length ? io.to(room).except(hidden) : io.to(room);
   }
+  const ids = await socketIdsWhere(workspaceId, test, admins, members);
+  return ids.length ? io.to(ids) : nowhere;
+}
+
+/** The ids of the sockets in a workspace room whose member passes `test` (and of super admins who are not members, if `admins`). */
+async function socketIdsWhere(workspaceId: string, test: (userId: string, wsRole: string) => boolean, admins: boolean, known?: Array<{ userId: unknown; role: string }>): Promise<string[]> {
+  const members = known ?? (await readWorkspaceMembers([workspaceId])).get(workspaceId) ?? [];
   const memberIds = new Set(members.map((m) => String(m.userId)));
   const allowed = new Set(members.filter((m) => test(String(m.userId), m.role)).map((m) => String(m.userId)));
   const ids: string[] = [];
-  for (const s of await io.in(room).fetchSockets()) {
+  for (const s of await io.in('workspace:' + workspaceId).fetchSockets()) {
     const uid = s.data?.userId as string | undefined;
     if (uid && (allowed.has(uid) || (admins && !memberIds.has(uid) && await isSuperAdmin(uid)))) ids.push(s.id);
   }
-  return ids.length ? io.to(ids) : nowhere;
+  return ids;
+}
+
+/**
+ * collection:created / collection:updated, which carry the collection's variables: the people who can edit it get them
+ * as stored, everyone else who can open it gets the secret values blank (R4-TREE-SECRETS, like the tree).
+ */
+export async function emitCollection(workspaceId: string, c: AccessCollection & { variables?: unknown }, event: string, extra: Record<string, unknown> = {}): Promise<void> {
+  const room = await collectionRoom(workspaceId, c);
+  const editors = await socketIdsWhere(workspaceId, (uid, wsRole) => atLeast(effectiveRole(uid, wsRole, c), 'editor'), true);
+  if (editors.length) io.to(editors).emit(event, { ...forClient(c), ...extra });
+  (editors.length ? room.except(editors) : room).emit(event, { ...forClient(viewOfCollection(c, 'viewer')), ...extra });
 }
 
 /** Emits one event about collection `c` to the people who can open it. */

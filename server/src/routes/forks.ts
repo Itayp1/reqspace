@@ -31,7 +31,7 @@ import { z } from 'zod';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { requireWorkspaceRole, getUserWorkspaceRole, canSave } from '../middleware/rbac';
-import { accessRow, atLeast, emitToCollection, forClient, roleOnCollection } from '../utils/collectionAccess';
+import { accessRow, atLeast, emitCollection, emitToCollection, forClient, roleOnCollection, viewOfCollection, viewOfRequest, type CollectionRole } from '../utils/collectionAccess';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository, StaleVersionError } from '../repositories/RequestRepository';
@@ -194,7 +194,8 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
       workspaceId: targetWorkspaceId,
       name: name || `${sourceCol.name} (Fork)`,
       description: sourceCol.description || '',
-      variables: shouldCopyVariables ? (sourceCol.variables || []) : [],
+      // Can view forks what their export gives: secret values blank (R4-FORK-SECRETS).
+      variables: shouldCopyVariables ? (viewOfCollection(sourceCol, sourceRole).variables || []) : [],
       preRequestScript: sourceCol.preRequestScript || '',
       testScript: sourceCol.testScript || '',
       order: colOrder,
@@ -247,7 +248,9 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
 
     // 3. Copy requests
     const sourceRequests = await RequestRepository.findByCollection(sourceId);
-    for (const sr of sourceRequests) {
+    for (const source of sourceRequests) {
+      // Hashed as written, so the sync below compares like with like.
+      const sr = viewOfRequest(source, sourceRole);
       const forkedFolderId = sr.folderId ? (folderIdMap.get(sr.folderId) ?? null) : null;
       const forkedReq = await RequestRepository.create({
         collectionId: forkedCol._id,
@@ -312,7 +315,7 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
     }
 
     logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(targetWorkspaceId), details: { collectionId: forkedCol._id, name: forkedCol.name, sourceCollectionId: sourceId } }).catch(() => {});
-    await emitToCollection(targetWorkspaceId, forkedCol, 'collection:created', { ...forClient(forkedCol), isFork: true });
+    await emitCollection(targetWorkspaceId, forkedCol, 'collection:created', { isFork: true });
     return res.status(201).json({ fork: { id: forkId, collection: forClient(forkedCol) } });
   } catch (err) {
     console.error('[fork] error:', err);
@@ -358,12 +361,17 @@ export function syncForksOfCollection(sourceCollectionId: string): Promise<void>
 // Whether the owner of the fork's workspace can still open the source
 // collection (or is a superadmin). Checked on every sync, not only at fork time.
 async function forkOwnerCanReadSource(forkedWorkspaceId: string, sourceCollectionId: string): Promise<boolean> {
+  return !!(await forkOwnerRoleOnSource(forkedWorkspaceId, sourceCollectionId));
+}
+
+/** The fork owner's access on the source now (a Can view owner's fork gets the source masked like their export). */
+async function forkOwnerRoleOnSource(forkedWorkspaceId: string, sourceCollectionId: string): Promise<CollectionRole | null> {
   const forkWs = await WorkspaceRepository.findById(forkedWorkspaceId);
-  if (!forkWs) return false;
+  if (!forkWs) return null;
   const owner = await UserRepository.findById(String(forkWs.ownerId));
-  if (!owner) return false;
-  if (owner.isSuperAdmin) return true;
-  return !!(await roleOnCollection(owner, await accessRow(sourceCollectionId)));
+  if (!owner) return null;
+  if (owner.isSuperAdmin) return 'owner';
+  return roleOnCollection(owner, await accessRow(sourceCollectionId));
 }
 
 // ── Detach (FORK-DETACH) ────────────────────────────────────────────────────
@@ -466,10 +474,13 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
       if (!forkedCol) continue;
       // The fork owner lost access to the source (e.g. was removed from it):
       // detach, so new source content, secrets included, never reaches them.
-      if (!(await forkOwnerCanReadSource(forkedCol.workspaceId, sourceCollectionId))) {
+      const ownerRole = await forkOwnerRoleOnSource(forkedCol.workspaceId, sourceCollectionId);
+      if (!ownerRole) {
         await detachForks([forkRow], 'access-lost');
         continue;
       }
+      // What the fork owner may have of the source (R4-FORK-SECRETS): hashed and written in this form.
+      const sourceView = viewOfCollection(sourceCol, ownerRole);
 
       const forkedFolders = await FolderRepository.findByCollection(forkedColId);
       const forkedRequests = await RequestRepository.findByCollection(forkedColId);
@@ -504,12 +515,12 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
       const colHashEntry = hashes.find(h => h.itemType === 'collection' && h.sourceItemId === sourceCollectionId);
       if (colHashEntry) {
         const currentForkedColHash = hashCollection(forkedCol);
-        const newSourceHash = hashCollection(sourceCol);
+        const newSourceHash = hashCollection(sourceView);
         if (currentForkedColHash === colHashEntry.baseHash && newSourceHash !== colHashEntry.baseHash) {
           // Fork owner hasn't changed collection vars/scripts — update
           await CollectionRepository.update(forkedColId, {
             description: sourceCol.description || '',
-            variables: sourceCol.variables || [],
+            variables: sourceView.variables || [],
             preRequestScript: sourceCol.preRequestScript || '',
             testScript: sourceCol.testScript || '',
           });
@@ -565,7 +576,8 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
       }
 
       // Sync requests
-      for (const sr of sourceRequests) {
+      for (const source of sourceRequests) {
+        const sr = viewOfRequest(source, ownerRole);
         seenSourceRequests.add(sr._id);
         const hashEntry = hashBySourceId.get(sr._id);
         const forkedReq = forkedRequestBySourceId.get(sr._id);

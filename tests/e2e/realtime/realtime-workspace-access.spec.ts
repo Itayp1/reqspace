@@ -383,6 +383,40 @@ test.describe('realtime access changes', () => {
     await mctx.close();
   });
 
+  test('[R4-REMOVE-ROW] a limited member taken out of the list keeps a dirty tab behind the banner and gets the toast', async ({ page, browser }) => {
+    const { owner, wsId, mpage, mctx, memberId } = await setup(browser, page, 'editor');
+    expect((await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Payroll' } })).ok()).toBeTruthy();
+    expect((await owner.put(`/api/workspaces/${wsId}/members/${memberId}`, { data: { role: 'limited' } })).ok()).toBeTruthy();
+    const col = await colId(owner, wsId, 'Payroll');
+    expect((await owner.post(`/api/collections/${col}/requests`, { data: { name: 'Salaries', method: 'GET', url: 'https://x.test/s' } })).ok()).toBeTruthy();
+    expect((await owner.put(`/api/collections/${col}/access/people`, { data: { userId: memberId, role: 'editor' } })).ok()).toBeTruthy();
+    await expect(treeNode(mpage, 'Payroll')).toBeVisible({ timeout: 8000 });
+    await expandNode(mpage, 'Payroll');
+    await mpage.getByTestId('node-Salaries').click();
+    await mpage.getByTestId('request-url-input').fill('https://x.test/edited');
+    expect((await owner.put(`/api/collections/${col}/access/people`, { data: { userId: memberId, role: null } })).ok()).toBeTruthy();
+    await expect(treeNode(mpage, 'Payroll')).toHaveCount(0, { timeout: 8000 });
+    await expect(mpage.getByTestId('toast-info').filter({ hasText: 'You no longer have access to “Payroll”' }).first()).toBeVisible();
+    await expect(mpage.getByTestId('lost-banner')).toBeVisible();
+    await expect(mpage.getByTestId('request-url-input')).toHaveValue('https://x.test/edited');
+    await mctx.close();
+  });
+
+  test('[R4-LIMITED-TOAST] made limited with Workspace settings open: no raw role toast, and no Activity tab', async ({ page, browser }) => {
+    const { owner, wsId, mpage, mctx, memberId } = await setup(browser, page, 'editor');
+    await mpage.getByTestId('workspace-settings-btn').click();
+    await mpage.getByTestId('workspace-activity-tab').click();
+    expect((await owner.put(`/api/workspaces/${wsId}/members/${memberId}`, { data: { role: 'limited' } })).ok()).toBeTruthy();
+    await expect(mpage.getByTestId('workspace-activity-tab')).toHaveCount(0, { timeout: 8000 });
+    await expect(mpage.getByTestId('workspace-general-tab')).toHaveAttribute('aria-selected', 'true');
+    await expect(mpage.getByText(/Requires \w+ role/)).toHaveCount(0);
+    await expect(mpage.getByTestId('toast-error')).toHaveCount(0);
+    // R4-LIMITED-UI: no Recycle bin for a limited member either.
+    await mpage.getByTestId('close-workspace-modal').click();
+    await expect(mpage.getByTestId('recycle-bin-btn')).toHaveCount(0);
+    await mctx.close();
+  });
+
   test('[COLLECTION-ACCESS] events of a restricted collection do not reach a member who is not in its list', async ({ page, browser }) => {
     const { owner, wsId, mpage, mctx } = await setup(browser, page, 'editor');
     expect((await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Secret Col' } })).ok()).toBeTruthy();

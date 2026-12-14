@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { apiGet, toArray, bulkPut } = vi.hoisted(() => ({
+const { apiGet, apiPost, toArray, bulkPut } = vi.hoisted(() => ({
   apiGet: vi.fn(),
+  apiPost: vi.fn(),
   toArray: vi.fn(),
   bulkPut: vi.fn(),
 }));
 
-vi.mock('../api/axios', () => ({ default: { get: apiGet } }));
+vi.mock('../api/axios', () => ({ default: { get: apiGet, post: apiPost } }));
 
 const table = (rows: () => unknown) => ({
   where: () => ({
@@ -245,5 +246,82 @@ describe('EXPLORE-R3-EMPTY-503: a failed tree load never shows as an empty works
     await useCollectionStore.getState().loadWorkspace('ws-down');
     l.off();
     expect(l.seen).toHaveLength(1);
+  });
+});
+
+describe('R4-LIMITED-STALE-TAB: a restored tab of a collection the user can no longer open', () => {
+  it('after the tree loads, a clean tab closes and a dirty one stays marked without Save; tabs of open collections stay', async () => {
+    const { useRequestStore } = await import('./requestStore');
+    const { useToastStore } = await import('./toastStore');
+    useToastStore.setState({ toasts: [] });
+    const t = (id: string, collectionId: string, isDirty = false) => ({ tabId: id, _id: id, name: `Req ${id}`, collectionId, folderId: null, isDirty } as any);
+    useRequestStore.setState({ tabs: [t('gone', 'shut'), t('draft', 'shut', true), t('mine', 'c1'), t('moved', 'old')], activeTabId: 'draft', activeRequest: t('draft', 'shut', true) });
+    useCollectionStore.setState({ collections: [{ _id: 'shut', name: 'Salaries' } as any] });
+    apiGet.mockReset();
+    toArray.mockReset();
+    toArray.mockResolvedValue([]);
+    apiGet.mockImplementation((url: string) => {
+      if (url.endsWith('/tree')) return Promise.resolve(tree([{ _id: 'c1', name: 'Open', order: 0 }]));
+      if (url === '/requests/moved') return Promise.resolve({ data: { _id: 'moved', collectionId: 'c1' } });
+      return Promise.reject({ response: { status: 404 } });
+    });
+    await useCollectionStore.getState().loadWorkspace('ws-stale');
+    for (let i = 0; i < 5; i++) await flush();
+    const s = useRequestStore.getState();
+    expect(s.tabs.map((x) => x._id)).toEqual(['draft', 'mine', 'moved']);
+    expect(s.tabs[0].lostAccess).toBe('Salaries');
+    expect(s.activeRequest?.lostAccess).toBe('Salaries');
+    expect(s.tabs[1].lostAccess).toBeUndefined();
+    expect(useToastStore.getState().toasts.some((x) => /no longer have access to “Salaries”/.test(`${x.title ?? ''} ${x.message}`))).toBe(true);
+  });
+});
+
+describe('R4-DUP-ACCESS: a duplicate keeps who can open the original', () => {
+  it('a copy in the same workspace asks the server to keep the access; a copy into another workspace does not', async () => {
+    apiGet.mockReset();
+    toArray.mockReset();
+    toArray.mockResolvedValue([]);
+    apiGet.mockResolvedValue(tree([{ _id: 'pay', name: 'Payroll', order: 0, access: 'listed' }]));
+    await useCollectionStore.getState().loadWorkspace('ws-dup');
+    apiPost.mockReset();
+    apiPost.mockResolvedValue({ data: { _id: 'copy', name: 'Copy of Payroll' } });
+    await useCollectionStore.getState().duplicateCollection('pay', 'ws-dup');
+    expect(apiPost).toHaveBeenCalledWith('/workspaces/ws-dup/collections', expect.objectContaining({ name: 'Copy of Payroll', copyAccessFrom: 'pay' }));
+    apiPost.mockClear();
+    await useCollectionStore.getState().duplicateCollection('pay', 'ws-other');
+    expect(apiPost.mock.calls[0][1].copyAccessFrom).toBeUndefined();
+  });
+});
+
+describe('R4-FALSE-DELETED: deleting a folder touches only the tabs of requests that were in it', () => {
+  it('a dirty tab of a collection the user lost (404) is not called deleted when an unrelated folder goes', async () => {
+    const { useRequestStore } = await import('./requestStore');
+    const { useToastStore } = await import('./toastStore');
+    useToastStore.setState({ toasts: [] });
+    useCollectionStore.setState({
+      collections: [{ _id: 'c1', name: 'C' } as any],
+      foldersByCollection: { c1: [{ _id: 'f1', collectionId: 'c1' } as any], f1: [] },
+      requestsByFolder: { c1: [], f1: [{ _id: 'in', collectionId: 'c1', folderId: 'f1' } as any] },
+    });
+    const t = (id: string, collectionId: string, folderId: string | null, extra: object = {}) => ({ tabId: id, _id: id, name: id === 'lost' ? 'Salaries' : `Req ${id}`, collectionId, folderId, isDirty: true, ...extra } as any);
+    useRequestStore.setState({ tabs: [t('in', 'c1', 'f1'), t('lost', 'pay', null, { lostAccess: 'Payroll' }), t('gone', 'pay2', null)], activeTabId: 'in', activeRequest: t('in', 'c1', 'f1') });
+    apiGet.mockReset();
+    apiGet.mockRejectedValue({ response: { status: 404 } });
+    useCollectionStore.getState().applyFolderDeleted('f1');
+    for (let i = 0; i < 5; i++) await flush();
+    const said = useToastStore.getState().toasts.map((x) => x.message).join('|');
+    expect(said).toContain('"Req in" was deleted');
+    expect(said).not.toContain('Salaries');
+    expect(said).not.toContain('Req gone');
+  });
+});
+
+describe('R4-DENY-TEXT: why Save is refused names the real reason', () => {
+  it('a workspace editor on a view-only collection hears about the collection; a workspace viewer about the workspace', async () => {
+    const { saveDeniedText } = await import('../utils/collectionAccess');
+    expect(saveDeniedText('editor', 'Payroll')).toBe('You can only view “Payroll”. Copy this request to a collection you can edit?');
+    expect(saveDeniedText('limited', 'Payroll')).toBe('You can only view “Payroll”. Copy this request to a collection you can edit?');
+    expect(saveDeniedText('editor', 'Payroll', 'Payroll')).toBe('You no longer have access to “Payroll”. Copy this request to a collection you can edit?');
+    expect(saveDeniedText('viewer', 'Payroll')).toMatch(/^You do not have permission to edit this workspace/);
   });
 });

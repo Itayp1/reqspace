@@ -225,6 +225,77 @@ describe('ShareLinkModal revoke', () => {
       expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { email: 'lee@vendor.test', role: 'viewer' });
     });
 
+    it('R4-ADD-VIEWER-EDIT: Add stores the access chosen beside it (a viewer raised to Can edit), and clears the old error', async () => {
+      await open(view());
+      await act(async () => { $('share-add-btn').click(); });
+      expect($('share-add-error')).not.toBeNull();
+      await type('Noa');
+      await act(async () => {
+        const sel = $('share-add-role') as unknown as HTMLSelectElement;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'editor');
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      mocks.put.mockResolvedValue({ data: view({ people: [{ userId: 'u2', name: 'Noa', email: 'noa@acme.test', workspaceRole: 'viewer', role: 'editor' }] }) });
+      await act(async () => { $('share-add-btn').click(); });
+      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { userId: 'u2', role: 'editor' });
+      expect($('share-add-error')).toBeNull();
+      // Picking a suggestion only fills the box: the access chosen next to Add applies when Add is clicked.
+      mocks.put.mockClear();
+      await act(async () => {
+        const sel = $('share-add-role') as unknown as HTMLSelectElement;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'viewer');
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await type('Avi');
+      await act(async () => { $('share-sugg-u1').click(); });
+      expect(mocks.put).not.toHaveBeenCalled();
+      expect($('share-add-input').value).toBe('avi@acme.test');
+      expect($('share-suggestions')).toBeNull();
+      await act(async () => {
+        const sel = $('share-add-role') as unknown as HTMLSelectElement;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'editor');
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await act(async () => { $('share-add-btn').click(); });
+      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { userId: 'u1', role: 'editor' });
+    });
+
+    it('R4-REMOVE-ROW: removing someone who then loses access asks first, with what happens to their tabs', async () => {
+      await open(view());
+      const pick = async (value: string) => act(async () => {
+        const sel = $('share-person-role-u3') as unknown as HTMLSelectElement;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, value);
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await pick('remove');
+      expect(mocks.put).not.toHaveBeenCalled();
+      const dialog = $('remove-person-dialog');
+      expect(dialog.textContent).toContain('Maya will lose access to “Payments API” right away.');
+      expect(dialog.textContent).toContain('Their open tabs of this collection close. Unsaved changes stay in the tab until they close it.');
+      await act(async () => { (dialog.querySelector('[data-testid="confirm-cancel-btn"]') as HTMLButtonElement).click(); });
+      expect(mocks.put).not.toHaveBeenCalled();
+      expect(($('share-person-role-u3') as unknown as HTMLSelectElement).value).toBe('viewer');
+      await pick('remove');
+      mocks.put.mockResolvedValue({ data: view({ people: [] }) });
+      await act(async () => { ($('remove-person-dialog').querySelector('[data-testid="confirm-btn"]') as HTMLButtonElement).click(); });
+      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { userId: 'u3', role: null });
+    });
+
+    it('R4-LIMITED-UI: someone who can only view the collection asks nothing the server refuses, and is told why', async () => {
+      const { useAuthStore } = await import('../../store/authStore');
+      const before = useAuthStore.getState().activeWorkspace;
+      useAuthStore.setState({ activeWorkspace: { _id: 'w1', name: 'Acme team', myRole: 'viewer' } as any });
+      try {
+        await open(view());
+        const asked = mocks.get.mock.calls.map((c) => String(c[0]));
+        expect(asked.filter((u) => /\/access$|\/links$|\/used-variables$/.test(u))).toEqual([]);
+        expect($('share-people-viewonly').textContent).toBe('Only people who can edit “Payments API” see who has access.');
+        await act(async () => { $('share-tab-link').click(); });
+        expect($('share-link-viewonly').textContent).toBe('Only people who can edit “Payments API” can create public links.');
+        expect($('share-link-generate-btn')).toBeNull();
+      } finally { useAuthStore.setState({ activeWorkspace: before }); }
+    });
+
     it('a workspace editor sees it read-only', async () => {
       await open(view({ canManage: false, members: undefined }));
       expect($('share-readonly-note').textContent).toBe('Only workspace owners can change who has access.');

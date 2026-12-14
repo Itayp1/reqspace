@@ -2,7 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from '../../store/authStore';
-import { useCollectionStore, isWorkspaceLoading } from '../../store/collectionStore';
+import { useCollectionStore, isWorkspaceLoading, loseCollectionAccess } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
@@ -107,15 +107,10 @@ export function SocketSync() {
     socket.on('collection:access_changed', (p: { workspaceId: string; collectionId: string; name: string; role: string | null; before: string | null; by?: string }) => {
       if (p.workspaceId !== useAuthStore.getState().activeWorkspace?._id) return;
       const addToast = useToastStore.getState().addToast;
-      const ofIt = (t: { collectionId?: string; tabType?: string } | null) => !!t && t.collectionId === p.collectionId && t.tabType !== 'environment';
       if (!p.role) {
-        // Clean tabs close; a tab with unsaved changes stays, marked, without Save, until the user closes it.
-        const rs = useRequestStore.getState();
-        for (const t of rs.tabs.filter((x) => ofIt(x) && !x.isDirty)) if (t.tabId) rs.closeTab(t.tabId);
-        const mark = <T extends { collectionId?: string; tabType?: string } | null>(t: T): T => (ofIt(t) ? { ...t, lostAccess: p.name } : t);
-        useRequestStore.setState((st) => ({ tabs: st.tabs.map(mark), activeRequest: mark(st.activeRequest) }));
-        useCollectionStore.setState((st) => ({ collections: st.collections.filter((c) => c._id !== p.collectionId) }));
-        addToast('info', 'A workspace owner changed who can open it.', undefined, `You no longer have access to “${p.name}”`);
+        // Clean tabs close; a tab with unsaved changes stays, marked, without Save, until the user closes it. The same
+        // path whatever took the access away (row removed, restricted, made limited: see dropTabsWithoutAccess).
+        void loseCollectionAccess(p.collectionId, p.name);
       } else {
         const unmark = <T extends { collectionId?: string; lostAccess?: string } | null>(t: T): T => (t && t.collectionId === p.collectionId && t.lostAccess ? { ...t, lostAccess: undefined } : t);
         useRequestStore.setState((st) => ({ tabs: st.tabs.map(unmark), activeRequest: unmark(st.activeRequest) }));

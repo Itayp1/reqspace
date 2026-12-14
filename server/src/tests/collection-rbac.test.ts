@@ -1254,4 +1254,129 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(roles).toEqual([{ userId: person.id, role: 'viewer' }]);
     });
   });
+
+  describe('round 4: secrets never reach Can view', () => {
+    const SECRET = /COLVAR-SECRET|HDR-SECRET|AUTH-SECRET|PARAM-SECRET/;
+    const secretCol = async (name: string) => {
+      const col = await SqlCollection.create({ workspaceId: ws.id, name: `${name} ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]',
+        variables: JSON.stringify([{ key: 'sdSecret', value: 'COLVAR-SECRET-888', type: 'secret' }, { key: 'plain', value: 'plain-value' }]) } as any);
+      const r = await as('owner').post(`/api/collections/${col.id}/requests`, { name: 'Pay', method: 'POST', url: 'http://x.test/pay?api_key=PARAM-SECRET-1',
+        auth: { type: 'bearer', bearer: { token: 'AUTH-SECRET-1' } }, headers: [{ key: 'Authorization', value: 'Bearer HDR-SECRET-1' }, { key: 'Accept', value: 'json' }] }).expect(201);
+      return { col, reqId: r.body._id as string };
+    };
+    const personalOf = async (who: string) => {
+      const p = await SqlWorkspace.create({ name: `mine ${who}`, ownerId: U[who].id, isPersonal: true } as any);
+      await writeWorkspaceMembers(p.id, [{ userId: U[who].id, role: 'owner' }]);
+      return p;
+    };
+    const forkContent = async (forkColId: string) => {
+      const { SqlFolder } = await import('../db/sql-models');
+      const rows = [await SqlCollection.findByPk(forkColId, { raw: true }), ...(await SqlRequest.findAll({ where: { collectionId: forkColId }, raw: true })),
+        ...(await SqlFolder.findAll({ where: { collectionId: forkColId }, raw: true }))];
+      return JSON.stringify(rows);
+    };
+
+    it('R4-FORK-SECRETS a fork by Can view is masked like their export, also when the fork syncs; an editor keeps them', async () => {
+      const { col, reqId } = await secretCol('Forked');
+      const vp = await personalOf('viewer');
+      const vf = (await as('viewer').post(`/api/collections/${col.id}/fork`, { targetWorkspaceId: vp.id }).expect(201)).body.fork.collection._id;
+      const seen = await forkContent(vf);
+      expect(seen).not.toMatch(SECRET);
+      expect(seen).toContain('plain-value');
+      expect(seen).toContain('Accept');
+      // An editor's fork is a full copy.
+      const ep = await personalOf('editor2');
+      const ef = (await as('editor2').post(`/api/collections/${col.id}/fork`, { targetWorkspaceId: ep.id }).expect(201)).body.fork.collection._id;
+      expect(await forkContent(ef)).toMatch(/AUTH-SECRET-1/);
+      // Source changes reach the viewer's fork (sync still works), without the new secrets.
+      const { syncForksOfCollection } = await import('../routes/forks');
+      await SqlRequest.update({ url: 'http://x.test/pay2', headers: JSON.stringify([{ key: 'Authorization', value: 'Bearer HDR-SECRET-2' }]) } as any, { where: { id: reqId } });
+      await SqlCollection.update({ variables: JSON.stringify([{ key: 'sdSecret', value: 'COLVAR-SECRET-999', type: 'secret' }, { key: 'plain', value: 'plain-2' }]) } as any, { where: { id: col.id } });
+      await SqlRequest.create({ collectionId: col.id, name: 'Added', method: 'GET', url: 'http://x.test/new', createdBy: U.owner.id,
+        auth: JSON.stringify({ type: 'bearer', bearer: { token: 'AUTH-SECRET-NEW' } }) } as any);
+      await syncForksOfCollection(col.id);
+      const synced = await forkContent(vf);
+      expect(synced).not.toMatch(SECRET);
+      expect(synced).toContain('http://x.test/pay2');
+      expect(synced).toContain('plain-2');
+      expect(synced).toContain('http://x.test/new');
+      expect(await forkContent(ef)).toMatch(/HDR-SECRET-2/);
+    });
+
+    it('R4-TREE-SECRETS tree and collection list blank secret collection variables for Can view, not for editors', async () => {
+      const { col } = await secretCol('Tree');
+      const varsOf = (list: any[]) => list.find((c: any) => c._id === col.id).variables;
+      for (const url of [`/api/workspaces/${ws.id}/tree`, `/api/workspaces/${ws.id}/tree?full=1`]) {
+        const v = varsOf((await as('viewer').get(url).expect(200)).body.collections);
+        expect(JSON.stringify(v)).not.toMatch(SECRET);
+        expect(v.find((x: any) => x.key === 'sdSecret')).toEqual(expect.objectContaining({ type: 'secret', value: '' }));
+        expect(v.find((x: any) => x.key === 'plain').value).toBe('plain-value');
+        expect(JSON.stringify(varsOf((await as('editor').get(url).expect(200)).body.collections))).toMatch(/COLVAR-SECRET-888/);
+      }
+      expect(JSON.stringify(varsOf((await as('viewer').get(`/api/workspaces/${ws.id}/collections`).expect(200)).body))).not.toMatch(SECRET);
+      // An editor lowered to Can view on this collection gets it blank too.
+      await SqlCollection.update({ roles: JSON.stringify([{ userId: U.editor.id, role: 'viewer' }]) } as any, { where: { id: col.id } });
+      expect(JSON.stringify(varsOf((await as('editor').get(`/api/workspaces/${ws.id}/collections`).expect(200)).body))).not.toMatch(SECRET);
+    });
+
+    it('R4-DUP-ACCESS a duplicate in the same workspace keeps "Who can open it" and the people list', async () => {
+      const src = await SqlCollection.create({ workspaceId: ws.id, name: `Payroll ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, access: 'listed',
+        roles: list({ userId: U.editor.id, role: 'editor' }, { userId: U.viewer.id, role: 'viewer' }) } as any);
+      // An editor in its list duplicates it, as the client does: create, then copy the requests in.
+      const made = await as('editor').post(`/api/workspaces/${ws.id}/collections`, { name: 'Copy of Payroll', copyAccessFrom: src.id });
+      expect(made.status).toBe(201);
+      await as('editor').post(`/api/collections/${made.body._id}/requests`, { name: 'Salaries', method: 'GET', url: 'http://x.test/s' }).expect(201);
+      expect((await as('editor2').get(`/api/collections/${made.body._id}/requests`)).status).toBe(404);
+      expect((await as('viewer').get(`/api/collections/${made.body._id}/requests`)).status).toBe(200);
+      expect((await as('viewer').post(`/api/collections/${made.body._id}/requests`, { name: 'x', method: 'GET', url: 'http://x.test' })).status).toBe(403);
+      const row = (await SqlCollection.findByPk(made.body._id, { raw: true })) as any;
+      expect(row.access).toBe('listed');
+      // A collection the caller cannot open gives nothing away (and is refused).
+      expect((await as('editor2').post(`/api/workspaces/${ws.id}/collections`, { name: 'x', copyAccessFrom: src.id })).status).toBe(404);
+    });
+
+    it('R4-ADD-VIEWER-EDIT adding a workspace viewer with Can edit stores Can edit (the list may raise)', async () => {
+      const col = await SqlCollection.create({ workspaceId: ws.id, name: `Raise ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]' });
+      const v = (await as('owner').put(`/api/collections/${col.id}/access/people`, { userId: U.viewer.id, role: 'editor' }).expect(200)).body;
+      expect(v.people.find((p: any) => p.userId === U.viewer.id).role).toBe('editor');
+      expect((await as('viewer').post(`/api/collections/${col.id}/requests`, { name: 'x', method: 'GET', url: 'http://x.test' })).status).toBe(201);
+    });
+
+    it('R4-ACTIVITY-COPY a restore from the bin of a collection (or an item in it) the caller cannot open is not in their activity', async () => {
+      const pay = await SqlCollection.create({ workspaceId: ws.id, name: `Payroll ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, access: 'listed', roles: '[]' } as any);
+      const r = await SqlRequest.create({ collectionId: pay.id, name: 'Salaries', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
+      await as('owner').del(`/api/requests/${r.id}`).expect(200);
+      let entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === r.id)!;
+      await as('owner').post(`/api/workspaces/${ws.id}/trash/${entry._id}/restore`, {}).expect(200);
+      await as('owner').del(`/api/collections/${pay.id}`).expect(200);
+      entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === pay.id)!;
+      await as('owner').post(`/api/workspaces/${ws.id}/trash/${entry._id}/restore`, {}).expect(200);
+      await new Promise((res) => setTimeout(res, 50));
+      const restores = async (who: string) => (await as(who).get(`/api/workspaces/${ws.id}/activity?limit=200`).expect(200)).body
+        .filter((a: any) => a.action === 'trash.restore' && (a.details?.itemId === pay.id || a.details?.itemId === r.id));
+      expect(await restores('editor2')).toHaveLength(0);
+      expect(await restores('owner')).toHaveLength(2);
+    });
+
+    it('R4-TREE-SECRETS live collection events reach Can view people with secret variables blank', async () => {
+      const { col } = await secretCol('Live');
+      const sockets = ['owner', 'editor', 'viewer'].map((k) => ({ id: `s-${k}`, data: { userId: U[k].id } }));
+      const inSpy = jest.spyOn(io, 'in').mockReturnValue({ fetchSockets: async () => sockets } as any);
+      const got: Record<string, any> = {};
+      const target = (ids: any, except: string[] = []) => ({
+        except: (more: any) => target(ids, except.concat(more)),
+        emit: (e: string, data: any) => {
+          const to = Array.isArray(ids) ? ids : sockets.map((s) => s.id).filter((id) => !except.includes(id) && !except.includes(`user:${sockets.find((x) => x.id === id)!.data.userId}`));
+          for (const id of to) got[id] = data;
+          return true;
+        },
+      });
+      const toSpy = jest.spyOn(io, 'to').mockImplementation(((ids: any) => target(ids)) as any);
+      try { await as('owner').put(`/api/collections/${col.id}`, { description: 'changed' }).expect(200); await new Promise((r) => setTimeout(r, 50)); }
+      finally { inSpy.mockRestore(); toSpy.mockRestore(); }
+      expect(JSON.stringify(got['s-viewer'].variables)).not.toMatch(SECRET);
+      expect(got['s-viewer'].description).toBe('changed');
+      expect(JSON.stringify(got['s-editor'].variables)).toMatch(/COLVAR-SECRET-888/);
+    });
+  });
 });

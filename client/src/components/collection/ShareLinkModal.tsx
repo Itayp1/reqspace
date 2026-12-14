@@ -11,6 +11,7 @@ import { apiErrorMessage } from '../../utils/apiError';
 import { ShareLinksTable, type ShareLinkInfo } from '../workspace/MySharedLinksTab';
 import { useCollectionStore } from '../../store/collectionStore';
 import { CollectionPeopleTab } from './CollectionPeopleTab';
+import { useCanEditCollection } from '../../utils/collectionAccess';
 import { hostVariableOf, serverCoverage, withHostVariable } from '../../utils/missingVariables';
 
 interface Props {
@@ -66,17 +67,21 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
   const isSuperAdmin = useAuthStore(s => s.user?.isSuperAdmin);
   const canEditRequests = !myRole || ['editor', 'owner'].includes(myRole) || !!isSuperAdmin;
   const resultRef = useRef<HTMLTextAreaElement>(null);
+  // R4-LIMITED-UI: without Can edit the server refuses who-has-access, the links and creating one: nothing is asked.
+  const canEdit = useCanEditCollection(collectionId);
+  const canLink = canEdit && myRole !== 'limited';
 
   const loadLinks = useCallback(async () => {
+    if (!canLink) { setLinks([]); return; }
     try {
       const res = await api.get('/share/collection/' + collectionId + '/links');
       setLinks(res.data);
     } catch {
       setLinks([]);
     }
-  }, [collectionId]);
+  }, [collectionId, canLink]);
   useEffect(() => { loadLinks(); }, [loadLinks]);
-  useEffect(() => { (async () => { try { const r = await api.get('/share/collection/' + collectionId + '/used-variables'); setUsed(Array.isArray(r.data) ? r.data : []); } catch { setUsed([]); } })(); }, [collectionId]);
+  useEffect(() => { if (canLink) (async () => { try { const r = await api.get('/share/collection/' + collectionId + '/used-variables'); setUsed(Array.isArray(r.data) ? r.data : []); } catch { setUsed([]); } })(); }, [collectionId, canLink]);
   useEffect(() => { if (sharedLink) resultRef.current?.focus(); }, [sharedLink]);
   // The requests, for the Servers section: which use the host variable, which are written with an address.
   useEffect(() => { (async () => { try { const r = await api.get('/collections/' + collectionId + '/requests'); setColRequests(Array.isArray(r.data) ? r.data.map((x: any) => ({ _id: x._id || x.id, name: x.name, url: x.url || '' })) : []); } catch { setColRequests([]); } })(); }, [collectionId]);
@@ -236,10 +241,18 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
         )}
 
         {!sharedLink && section === 'people' && (
-          <div role="tabpanel" id="share-section" aria-labelledby="share-tab-people"><CollectionPeopleTab collectionId={collectionId} /></div>
+          <div role="tabpanel" id="share-section" aria-labelledby="share-tab-people">{canEdit
+            ? <CollectionPeopleTab collectionId={collectionId} />
+            : <p data-testid="share-people-viewonly" role="note" className="text-sm text-text-muted py-4">Only people who can edit “{collectionName}” see who has access.</p>}</div>
         )}
 
-        {!sharedLink && section === 'link' && (
+        {!sharedLink && section === 'link' && !canLink && (
+          <p data-testid="share-link-viewonly" role="note" className="text-sm text-text-muted py-4">{canEdit
+            ? 'Only full workspace members who can edit it can create public links.'
+            : `Only people who can edit “${collectionName}” can create public links.`}</p>
+        )}
+
+        {!sharedLink && section === 'link' && canLink && (
           <Tabs ariaLabel="Share link sections" value={tab} onChange={(id) => setTab(id as 'create' | 'active')} className="mb-3"
             items={[
               { id: 'create', label: 'New link', testId: 'share-tab-create', domId: 'share-tab-create', controls: 'share-panel' },
@@ -247,7 +260,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
             ]} />
         )}
 
-        {!sharedLink && section === 'link' && tab === 'create' && (
+        {!sharedLink && section === 'link' && canLink && tab === 'create' && (
           <div role="tabpanel" id="share-panel" aria-labelledby="share-tab-create" className="space-y-3">
             <p className="text-sm text-text-muted">
               A read-only page {requireCode ? 'anyone with the link and its code' : 'anyone with the link'} can open without signing in.
@@ -396,7 +409,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
           </div>
         )}
 
-        {!sharedLink && section === 'link' && tab === 'active' && (
+        {!sharedLink && section === 'link' && canLink && tab === 'active' && (
           <div role="tabpanel" id="share-panel" aria-labelledby="share-tab-active" data-testid="share-link-existing">
             {links.length === 0
               ? <p className="text-sm text-text-muted text-center py-6">No active links for this collection.</p>
@@ -454,7 +467,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
             <button data-testid="share-done" onClick={onClose} className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Done</button>
           </div>
         )}
-        {!sharedLink && section === 'link' && tab === 'create' && (
+        {!sharedLink && section === 'link' && canLink && tab === 'create' && (
           <div className="border-t border-border p-3 sm:px-6 flex items-center justify-end gap-2">
             {error ? <div role="alert" className="text-danger text-sm mr-auto">{error}</div> : <span className="mr-auto text-sm">{seeAll}</span>}
             <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
@@ -468,7 +481,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
             </button>
           </div>
         )}
-        {!sharedLink && section === 'link' && tab === 'active' && (
+        {!sharedLink && section === 'link' && canLink && tab === 'active' && (
           <div className="border-t border-border p-3 sm:px-6 flex justify-end">
             <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Close</button>
           </div>

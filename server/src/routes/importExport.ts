@@ -20,7 +20,7 @@ import { generatedMark, plannedAsRequest } from '../utils/wsdlRefresh';
 import { noteRouteError } from '../utils/errorReporter';
 import { parseCurl } from '../utils/curlParser';
 import { parseRawHttp } from '../utils/rawHttp';
-import { emitToCollection, forClient } from '../utils/collectionAccess';
+import { emitCollection, emitToCollection, forClient } from '../utils/collectionAccess';
 import { getSequelize } from '../db/sequelize';
 import { logAudit } from '../repositories/AuditLogRepository';
 import { parsePostmanCollection, toPostmanCollection, ImportError, type ParsedCollection, type ParsedRequest } from '../utils/postmanCollection';
@@ -223,7 +223,7 @@ router.post('/collections/import',
     // One summary event for the whole import, not one per folder/request.
     logAudit(userId, 'collection.import', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: newCol._id, name: newCol.name, folders: folderCount, requests: requestCount, snapshots: snapshotCount } }).catch(() => {});
     // New collections are open to everyone in the workspace: not to its limited members (collection-access-spec).
-    await emitToCollection(workspaceId, newCol, 'collection:created', forClient(newCol));
+    await emitCollection(workspaceId, newCol, 'collection:created');
     res.json({ collectionId: newCol._id, collection: forClient(newCol), folders: folderCount, requests: requestCount, warnings });
   });
 

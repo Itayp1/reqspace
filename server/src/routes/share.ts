@@ -9,7 +9,7 @@ import { sealValue } from '../utils/fieldSecrets';
 import { EnvironmentRepository, type IEnvironmentRecord } from '../repositories/EnvironmentRepository';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { getUserWorkspaceRole, canSave } from '../middleware/rbac';
-import { atLeast, effectiveRole, emitToCollection, forClient, roleOnCollection } from '../utils/collectionAccess';
+import { atLeast, effectiveRole, emitCollection, emitToCollection, forClient, roleOnCollection } from '../utils/collectionAccess';
 import { UserRepository } from '../repositories/UserRepository';
 import { RequestRepository, type IRequestRecord } from '../repositories/RequestRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
@@ -885,7 +885,7 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
     }
   }
   logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: collection._id, name: collection.name, requests: requests.length, via: 'share-link', environments: environments.map(e => e.name) } }).catch(() => {});
-  await emitToCollection(workspaceId, collection, 'collection:created', forClient(collection));
+  await emitCollection(workspaceId, collection, 'collection:created');
   return res.json({ collectionId: collection._id, requests: requests.length, environments });
 });
 
