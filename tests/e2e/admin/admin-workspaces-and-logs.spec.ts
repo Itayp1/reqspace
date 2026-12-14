@@ -370,6 +370,23 @@ test.describe('Admin workspaces (API)', () => {
     expect(JSON.stringify(Object.keys(w))).toMatch(/size|bytes|storage/i);
   });
 
+  // EXPLORE-R3-ADMIN-OWNER: the Owner column showed the creator, even after they stepped down and left.
+  test('the Owner is a current owner, not the creator who stepped down and left', async () => {
+    const creator = await newUser('r3cre');
+    const heir = await newUser('r3heir');
+    const name = uniq('r3handover');
+    const wsId = await newWorkspace(creator.ctx, name);
+    expect((await creator.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: heir.email, role: 'owner' } })).status()).toBe(201);
+    await heir.ctx.get('/api/workspaces'); // redeems the pending invite
+    expect((await creator.ctx.put(`/api/workspaces/${wsId}/members/${creator.id}`, { data: { role: 'editor' } })).status()).toBe(200);
+    expect((await creator.ctx.delete(`/api/workspaces/${wsId}/members/${creator.id}`)).status()).toBe(200);
+    const admin = await apiAsAdmin();
+    const body = await (await admin.get(`/api/admin/workspaces?q=${encodeURIComponent(name)}`)).json();
+    const row = body.workspaces.find((w: any) => w._id === wsId);
+    expect(row.owner?.email).toBe(heir.email);
+    expect(row.owners.map((o: any) => o.email)).toEqual([heir.email]);
+  });
+
   test('[Q5.3] an admin adding themselves as owner to another workspace is audited', async () => {
     const owner = await newUser('q53');
     const wsId = await newWorkspace(owner.ctx);
