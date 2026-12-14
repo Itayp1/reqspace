@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useRequestStore, suggestTabsToClose, type ActiveRequest } from './requestStore';
 import { useSettingsStore } from './settingsStore';
+import { useToastStore } from './toastStore';
 import { switchUserScope, flushDeferredWrites } from './userScope';
 import { getClientSession, isOwnVersion } from '../utils/clientSession';
 
@@ -243,8 +244,32 @@ describe('requestStore tab order and limit', () => {
     expect(ids()).toEqual(['a', 'b', 'c']);
   });
 
-  it('at the limit a new tab is held for the dialog; an open one is just selected', () => {
+  const dirtyAll = () => s().tabs.forEach(t => s().updateTab(t.tabId!, { isDirty: true }));
+
+  it('TABS-AUTOCLOSE: at the limit a new tab quietly closes the least recently used clean tab, with Reopen', () => {
     ['a', 'b', 'c', 'd', 'e'].forEach(n => open(n));
+    s().selectTab(s().tabs[0].tabId!); // 'a' is now recently used
+    s().updateTab(s().tabs[1].tabId!, { isDirty: true }); // 'b' has unsaved changes
+    useToastStore.setState({ toasts: [] });
+    expect(open('f')).toBe(true);
+    expect(s().tabLimit).toBeNull();
+    expect(ids()).toEqual(['a', 'b', 'd', 'e', 'f']);
+    expect(s().activeRequest?.name).toBe('f');
+    const toast = useToastStore.getState().toasts.at(-1)!;
+    expect(toast).toMatchObject({ type: 'info', message: 'Closed c to stay under 5 tabs.' });
+    // Duplicate closes the next one ('d').
+    s().duplicateTab(s().tabs[0].tabId!);
+    expect(ids()).toEqual(['a', 'a (Copy)', 'b', 'e', 'f']);
+    // Reopen brings 'c' back (closing the next least recently used clean tab).
+    toast.action!.run();
+    expect(s().activeRequest?.name).toBe('c');
+    expect(s().tabs).toHaveLength(5);
+    expect(ids()).toContain('c');
+  });
+
+  it('at the limit with every other tab unsaved, a new tab is held for the dialog; an open one is just selected', () => {
+    ['a', 'b', 'c', 'd', 'e'].forEach(n => open(n));
+    dirtyAll();
     const active = s().activeTabId;
     expect(open('f')).toBe(false);
     expect(s().tabs).toHaveLength(5);
@@ -258,8 +283,9 @@ describe('requestStore tab order and limit', () => {
     expect(s().tabLimit?.pending.kind).toBe('open');
   });
 
-  it('duplicateTab at the limit is gated', () => {
+  it('duplicateTab at the limit is gated when every other tab is unsaved', () => {
     ['a', 'b', 'c', 'd', 'e'].forEach(n => open(n));
+    dirtyAll();
     s().duplicateTab(s().tabs[0].tabId!);
     expect(s().tabs).toHaveLength(5);
     expect(s().tabLimit?.pending).toEqual({ kind: 'duplicate', sourceTabId: s().tabs[0].tabId });
@@ -267,6 +293,7 @@ describe('requestStore tab order and limit', () => {
 
   it('resolving the dialog closes the chosen tabs, then opens the pending item; Cancel opens nothing', () => {
     ['a', 'b', 'c', 'd', 'e'].forEach(n => open(n));
+    dirtyAll();
     const onOpen = vi.fn();
     s().setActiveRequest({ _id: 'id-f', name: 'f', method: 'GET', url: '', params: [], headers: [], auth: { type: 'none' }, body: { mode: 'none' } }, { onOpen });
     s().resolveTabLimit(null);
@@ -282,6 +309,7 @@ describe('requestStore tab order and limit', () => {
 
     // A duplicate whose source was closed in the dialog goes at the end.
     open('g');
+    dirtyAll();
     s().duplicateTab(s().tabs[0].tabId!);
     s().resolveTabLimit([s().tabs[0].tabId!]);
     expect(ids()).toEqual(['d', 'e', 'f', 'g', 'a (Copy)']);

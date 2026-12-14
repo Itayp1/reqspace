@@ -597,6 +597,12 @@ test.describe('Tab reorder and limit', () => {
     await expect(barTabs(page).nth(index).locator('xpath=..').getByTestId('dirty-indicator')).toBeVisible();
   }
 
+  /** TABS-AUTOCLOSE: the limit dialog only shows when no other tab can be closed quietly, so make every tab dirty. */
+  async function dirtyAll(page: Page) {
+    const n = await barTabs(page).count();
+    for (let i = 0; i < n; i++) await dirty(page, i);
+  }
+
   test('T1 drag shows a single drop line and drops after the last tab on the empty area', async ({ page }) => {
     await seedRequests(page, 'tabs_t1', ['One', 'Two', 'Three']);
     await openFromTree(page, ['One', 'Two', 'Three']);
@@ -814,38 +820,42 @@ test.describe('Tab reorder and limit', () => {
     await expect(btn.getByTestId('open-tabs-count')).toHaveText('18/20');
   });
 
-  test('T8 the 21st tab opens the limit dialog with clean LRU tabs preselected', async ({ page }) => {
+  test('T8 TABS-AUTOCLOSE the 21st tab quietly closes the least recently used clean tab, with Reopen', async ({ page }) => {
     await registerUser(page, 'tabs_t8');
     await newTabs(page, 20);
     await expect(page.getByTestId('open-tabs-count')).toHaveText('20/20');
     await expect(page.getByTestId('open-tabs-count')).toHaveClass(/text-danger/);
+    // Tab 0 is the oldest unused clean tab; tabs 1 and 2 have unsaved changes.
     await dirty(page, 1);
     await dirty(page, 2);
+    const tabId = (i: number) => barTabs(page).nth(i).locator('xpath=..').getAttribute('data-tab-id');
+    const oldest = await tabId(0);
+    const next = await tabId(3);
     await page.getByTestId('new-tab-btn').click();
-    await expect(dialog(page)).toBeVisible();
-    await expect(dialog(page)).toContainText('Tab limit reached');
-    const checked = dialog(page).locator('[data-testid="tab-limit-row"]:has(input:checked)');
-    await expect(checked).toHaveCount(1);
-    await expect(checked).not.toContainText('Unsaved');
-    await expect(checked).not.toContainText('Current');
-    const closedId = await checked.getAttribute('data-tab-id');
-    await expect(page.getByTestId('tab-limit-confirm')).toHaveText('Close 1 tab and open');
-    await page.getByTestId('tab-limit-confirm').click();
     await expect(dialog(page)).toBeHidden();
+    await expect(page.getByText('Closed New Request to stay under 20 tabs.')).toBeVisible();
     await expect(barTabs(page)).toHaveCount(20);
     await expect(barTabs(page).last()).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId(`tab-${closedId}`)).toHaveCount(0);
+    await expect(page.getByTestId(`tab-${oldest}`)).toHaveCount(0);
+    await expect(page.locator('[data-testid="dirty-indicator"]')).toHaveCount(2);
+    // Reopen brings it back, closing the next least recently used clean tab.
+    await page.getByTestId('tab-autoclose-reopen').click();
+    await expect(page.getByTestId(`tab-${oldest}`)).toHaveCount(1);
+    await expect(page.getByTestId(`tab-${next}`)).toHaveCount(0);
+    await expect(barTabs(page)).toHaveCount(20);
     await expect(page.locator('[data-testid="dirty-indicator"]')).toHaveCount(2);
   });
 
   test('T9 limit dialog never closes a dirty tab unless ticked; ticking warns', async ({ page }) => {
     await registerUser(page, 'tabs_t9');
     await newTabs(page, 20);
-    await dirty(page, 3);
+    await dirtyAll(page);
     await page.getByTestId('new-connection-btn').click();
     await expect(dialog(page)).toBeVisible();
-    const dirtyRow = dialog(page).getByTestId('tab-limit-row').filter({ hasText: 'Unsaved' });
-    await expect(dirtyRow.locator('input')).not.toBeChecked();
+    await expect(dialog(page)).toContainText('Tab limit reached');
+    const dirtyRow = dialog(page).getByTestId('tab-limit-row').filter({ hasText: 'Unsaved' }).nth(3);
+    await expect(dialog(page).locator('[data-testid="tab-limit-row"] input:checked')).toHaveCount(0);
+    await expect(page.getByTestId('tab-limit-confirm')).toBeDisabled();
     await expect(page.getByTestId('tab-limit-warning')).toBeHidden();
     await expect(page.getByTestId('tab-limit-danger-icon')).toHaveCount(0);
     await dirtyRow.locator('input').check();
@@ -857,27 +867,28 @@ test.describe('Tab reorder and limit', () => {
     await page.getByTestId('tab-limit-cancel').click();
     await expect(dialog(page)).toBeHidden();
     await expect(barTabs(page)).toHaveCount(20);
-    await expect(page.locator('[data-testid="dirty-indicator"]')).toHaveCount(1);
+    await expect(page.locator('[data-testid="dirty-indicator"]')).toHaveCount(20);
     await expect(barTabs(page).filter({ hasText: 'New Connection' })).toHaveCount(0);
   });
 
   test('T9b Select all ticks every tab, unsaved ones too, and is tri-state', async ({ page }) => {
     await registerUser(page, 'tabs_t9b');
     await newTabs(page, 20);
-    await dirty(page, 2);
-    await dirty(page, 5);
+    await dirtyAll(page);
     await page.getByTestId('new-tab-btn').click();
     const all = page.getByTestId('tab-limit-select-all');
     const boxes = dialog(page).getByTestId('tab-limit-row').locator('input');
-    // One suggested tab is ticked: some, not all -> indeterminate.
+    // Every tab is unsaved: nothing is suggested.
     await expect(all).not.toBeChecked();
+    await expect(all).toHaveJSProperty('indeterminate', false);
+    await boxes.nth(0).check();
     await expect(all).toHaveJSProperty('indeterminate', true);
     await all.click();
     await expect(all).toBeChecked();
     await expect(all).toHaveJSProperty('indeterminate', false);
     await expect(dialog(page).locator('[data-testid="tab-limit-row"] input:checked')).toHaveCount(20);
     // Unsaved tabs are among them: the same red warning and button as ticking them by hand.
-    await expect(page.getByTestId('tab-limit-warning')).toHaveText('2 selected tabs have unsaved changes. They will be lost.');
+    await expect(page.getByTestId('tab-limit-warning')).toHaveText('20 selected tabs have unsaved changes. They will be lost.');
     await expect(page.getByTestId('tab-limit-confirm')).toHaveClass(/bg-danger-strong/);
     await expect(page.getByTestId('tab-limit-danger-icon')).toBeVisible();
     await expect(page.getByTestId('tab-limit-confirm')).toHaveText('Close 20 tabs and open');
@@ -900,6 +911,7 @@ test.describe('Tab reorder and limit', () => {
   test('T9c TABS-LIMIT-DANGER on a 375x667 bottom sheet the list scrolls above a visible footer', async ({ page }) => {
     await registerUser(page, 'tabs_t9c');
     await newTabs(page, 20);
+    await dirtyAll(page);
     await page.setViewportSize({ width: 375, height: 667 });
     await page.getByTestId('new-tab-btn').click();
     await expect(dialog(page)).toBeVisible();
@@ -935,6 +947,8 @@ test.describe('Tab reorder and limit', () => {
     await page.getByTestId('request-send-btn').click();
     await saved;
     await newTabs(page, 19);
+    // TABS-AUTOCLOSE: with a clean tab to spare each path would close it quietly; all unsaved, each shows the dialog.
+    await dirtyAll(page);
     const gate = async () => {
       await expect(dialog(page)).toBeVisible();
       await page.getByTestId('tab-limit-cancel').click();
@@ -974,6 +988,7 @@ test.describe('Tab reorder and limit', () => {
   test('T11 import cURL at the limit: Cancel opens nothing and says so', async ({ page }) => {
     await registerUser(page, 'tabs_t11');
     await newTabs(page, 20);
+    await dirtyAll(page);
     await page.getByTestId('import-btn').click();
     await page.getByTestId('import-tab-curl').click();
     await page.getByTestId('import-curl-input').fill('curl -X PUT "https://curl.example.test/items/7"');
@@ -985,19 +1000,17 @@ test.describe('Tab reorder and limit', () => {
     await expect(barTabs(page).filter({ hasText: 'Imported cURL' })).toHaveCount(0);
   });
 
-  test('T12 lowering the limit closes nothing; the next open asks for the excess', async ({ page }) => {
+  test('T12 lowering the limit closes nothing; the next open closes the excess', async ({ page }) => {
     await registerUser(page, 'tabs_t12');
     await newTabs(page, 12);
     await setTabLimit(page, 10);
-    await expect(page.getByTestId('max-open-tabs-hint')).toHaveText('You have 12 tabs open. Nothing is closed now; the next tab you open will ask you to close 3.');
+    await expect(page.getByTestId('max-open-tabs-hint')).toHaveText('You have 12 tabs open. Nothing is closed now; the next tab you open closes the 3 least recently used ones.');
     await closeSettings(page);
     await expect(barTabs(page)).toHaveCount(12);
     await expect(page.getByTestId('open-tabs-count')).toHaveText('12/10');
     await page.getByTestId('new-tab-btn').click();
-    await expect(dialog(page)).toBeVisible();
-    await expect(dialog(page).locator('[data-testid="tab-limit-row"] input:checked')).toHaveCount(3);
-    await expect(page.getByTestId('tab-limit-confirm')).toHaveText('Close 3 tabs and open');
-    await page.getByTestId('tab-limit-confirm').click();
+    await expect(dialog(page)).toBeHidden();
+    await expect(page.getByText('Closed 3 tabs to stay under 10 tabs.')).toBeVisible();
     await expect(barTabs(page)).toHaveCount(10);
     // The limit is stored for the user.
     await page.reload();
