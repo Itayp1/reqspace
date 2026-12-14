@@ -147,7 +147,7 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
     const c = toPostmanCollection({ _id: 'c1', name: 'C', variables: [] }, [], [], { includeSecrets: true });
     expect(c.info).toMatchObject({ _postman_id: 'c1', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' });
     const env = environmentFile('Staging', [{ key: 'a', currentValue: '1' }, { key: 'k', currentValue: 's', isSecret: true }]);
-    expect(env).toMatchObject({ name: 'Staging', _postman_variable_scope: 'environment', values: [{ key: 'a', value: '1', type: 'default', enabled: true }, { key: 'k', value: 's', type: 'secret', enabled: true }] });
+    expect(env).toMatchObject({ name: 'Staging', _postman_variable_scope: 'environment', values: [{ key: 'a', value: '1', type: 'default', enabled: true }, { key: 'k', value: '', type: 'secret', enabled: true }] });
     expect(env.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(environmentFile(undefined, [], true)).toMatchObject({ name: 'Globals', _postman_variable_scope: 'globals', _reqSpace_variable_scope: 'globals' });
   });

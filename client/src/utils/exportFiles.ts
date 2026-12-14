@@ -52,7 +52,8 @@ export function environmentFile(name: string | undefined, variables: any[], isGl
     } : {
       key: v.key,
       // Same precedence as resolution: an empty current value falls back to the initial one.
-      value: v.currentValue || v.initialValue || v.value || '',
+      // A secret never leaves in a file: its value is left empty (the runner passes it with --env-var).
+      value: v.isSecret ? '' : v.currentValue || v.initialValue || v.value || '',
       type: v.isSecret ? 'secret' : 'default',
       enabled: v.enabled !== false,
     })),
