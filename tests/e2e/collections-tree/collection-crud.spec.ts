@@ -1344,6 +1344,26 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     expect(await page.getByTestId('doc-folder-description').innerText()).toBe('Folder line A\nFolder line B');
   });
 
+  test('[EXPLORE-R3-DOCSENV] the documentation preview shows the URLs with the chosen environment\'s values, a secret masked', async ({ page }) => {
+    const { api, wsId } = await seedTreeUser(page, 'docsenv');
+    const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'DocsEnv' } })).json();
+    await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Get order', method: 'GET', url: '{{baseUrl}}/orders?key={{apiKey}}&id={{orderId}}' } });
+    const env = await (await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Test', variables: [
+      { key: 'baseUrl', currentValue: 'https://docs-env.test', type: 'default', enabled: true },
+      { key: 'apiKey', currentValue: 'ENVKEY999', type: 'secret', enabled: true },
+    ] } })).json();
+    await page.reload();
+    await openNodeMenu(page, 'DocsEnv');
+    await menuItem(page, /documentation/i).click();
+    const modal = page.getByTestId('documentation-modal');
+    await modal.getByTestId('docs-env-select').selectOption('');
+    const url = modal.getByTestId('doc-request-Get order').getByTestId('doc-request-url');
+    await expect(url).toHaveText('{{baseUrl}}/orders?key={{apiKey}}&id={{orderId}}');
+    await modal.getByTestId('docs-env-select').selectOption(idOf(env));
+    await expect(url).toHaveText('https://docs-env.test/orders?key=••••••••&id={{orderId}}');
+    await expect(modal).not.toContainText('ENVKEY999');
+  });
+
   test('[C10.5] a failure part-way through Copy to Workspace leaves no partial collection', async ({ page }) => {
     const { api, wsId } = await seedTreeUser(page, 'c105');
     const target = await (await api.post('/api/workspaces', { data: { name: uniq('Target') } })).json();

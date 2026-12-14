@@ -6,6 +6,7 @@ import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
 import { downloadDocsHtml } from '../../utils/docsHtml';
+import { expandVariables } from '../../utils/dynamicVars';
 
 interface DocumentationModalProps {
   collectionId: string;
@@ -51,6 +52,15 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
   const [envId, setEnvId] = useState(activeEnvironmentId || '');
   const [downloading, setDownloading] = useState(false);
   const chosenEnv = environments.find(e => e._id === envId);
+  // EXPLORE-R3-DOCSENV: the URLs show the chosen environment's values; a secret (by type or name) stays masked.
+  const envValue = (name: string): string | undefined => {
+    const v = chosenEnv?.variables?.find((x: any) => x.enabled !== false && x.key === name && x.type !== 'file');
+    if (!v) return undefined;
+    const value = String(v.currentValue || v.initialValue || v.value || '');
+    if (!value) return undefined;
+    return v.type === 'secret' || v.isSecret === true || SENSITIVE_KEY.test(name) ? '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022' : value;
+  };
+  const shownUrl = (url: string) => (chosenEnv ? expandVariables(url, envValue, { keep: n => n.startsWith('$') }) : url);
   const localEnv = chosenEnv && chosenEnv.variables?.some((v: any) => /(^|\/\/)(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(String(v.currentValue || v.initialValue || v.value || ''))) ? chosenEnv.name : null;
   const download = async () => {
     setDownloading(true);
@@ -117,8 +127,8 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
         </h3>
         <Description text={request.description} testId="doc-request-description" className="mb-3" />
 
-        <div className="bg-surface border border-border rounded p-3 mb-4 font-mono text-xs text-text whitespace-nowrap overflow-x-auto sm:whitespace-normal sm:break-all">
-          {request.url || 'No URL specified'}
+        <div data-testid="doc-request-url" className="bg-surface border border-border rounded p-3 mb-4 font-mono text-xs text-text whitespace-nowrap overflow-x-auto sm:whitespace-normal sm:break-all">
+          {request.url ? shownUrl(request.url) : 'No URL specified'}
         </div>
 
         {renderKeyTable('Query params', request.params, 'doc-params')}
