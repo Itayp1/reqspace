@@ -154,7 +154,7 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
     takeBlockedHosts();
     expect(await askScriptHost('http://192.168.1.5:8080/x')).toBe(false);
     expect(await askScriptHost('http://192.168.1.5:8080/y')).toBe(false);
-    expect(takeBlockedHosts()).toEqual(['192.168.1.5']);
+    expect(takeBlockedHosts()).toEqual(['192.168.1.5:8080']);
     expect(takeBlockedHosts()).toEqual([]);
     useScriptHostStore.setState({ prompts: true });
   });

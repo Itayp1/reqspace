@@ -30,7 +30,7 @@ export function AuthEditor({ value, onChange, hideInherit, allowedTypes }: {
   const [showToken, setShowToken] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const inheritFrom = useCollectionStore(st => {
-    if (controlled || activeRequest?.auth?.type !== 'inherit' || !activeRequest.collectionId) return '';
+    if (onChange !== undefined || activeRequest?.auth?.type !== 'inherit' || !activeRequest.collectionId) return '';
     const folders = st.foldersByCollection[activeRequest.collectionId];
     return inheritedAuthSource(folderChainClosestFirst(activeRequest.folderId, Array.isArray(folders) ? folders : []), st.collections.find(c => c._id === activeRequest.collectionId));
   });
