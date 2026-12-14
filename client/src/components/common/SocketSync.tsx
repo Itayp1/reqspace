@@ -5,6 +5,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useCollectionStore, isWorkspaceLoading, loseCollectionAccess } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
+import { closeTabsOfGoneEnvironments } from '../../utils/collectionEnvironments';
 import { useToastStore } from '../../store/toastStore';
 import { useSnapshotStore } from '../../store/snapshotStore';
 import api from '../../api/axios';
@@ -193,7 +194,7 @@ export function SocketSync() {
         }
       } catch { /* next focus/reconnect retries */ }
     });
-    socket.on('workspace:role_changed', (p: { workspaceId: string; role: string }) => {
+    socket.on('workspace:role_changed', async (p: { workspaceId: string; role: string }) => {
       const auth = useAuthStore.getState();
       const patch = (w: any) => (w._id === p.workspaceId ? { ...w, myRole: p.role } : w);
       auth.setWorkspaces(auth.workspaces.map(patch));
@@ -202,7 +203,10 @@ export function SocketSync() {
         useToastStore.getState().addToast('info', `Your role in this workspace is now ${p.role}`);
         // To or from Limited changes which collections (and which environments) this user sees.
         void useCollectionStore.getState().loadWorkspace(p.workspaceId);
-        void useEnvironmentStore.getState().fetchEnvironments(p.workspaceId);
+        const before = useEnvironmentStore.getState().environments;
+        await useEnvironmentStore.getState().fetchEnvironments(p.workspaceId);
+        // Environment tabs of what this role no longer sees close, like on a detach.
+        closeTabsOfGoneEnvironments(before);
       }
     });
     socket.on('workspace:updated', (p: { _id: string; name: string; description?: string; isPublic?: boolean }) => {

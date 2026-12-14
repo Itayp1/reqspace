@@ -3,6 +3,7 @@ import { useAuthStore } from '../store/authStore';
 import { useCollectionStore, type Collection } from '../store/collectionStore';
 import { useEnvironmentStore, type Environment } from '../store/environmentStore';
 import { useToastStore } from '../store/toastStore';
+import { useRequestStore } from '../store/requestStore';
 import { usedVariableNames } from './missingVariables';
 
 // Environments attached to a collection (docs/plans/collection-environment-spec.md). A collection carries
@@ -175,4 +176,13 @@ export function renameAttached(doc: any, renames: Map<string, string>): any {
   const names = doc?._reqspace?.environments;
   if (!renames.size || !Array.isArray(names)) return doc;
   return { ...doc, _reqspace: { ...doc._reqspace, environments: names.map((n: unknown) => (typeof n === 'string' && renames.get(n)) || n) } };
+}
+
+/** Closes the open tabs of environments that left the list (a role change to Limited), with the detach toast. */
+export function closeTabsOfGoneEnvironments(before: Environment[]) {
+  const now = useEnvironmentStore.getState().environments;
+  for (const e of before.filter((b) => !now.some((n) => n._id === b._id))) {
+    useRequestStore.getState().closeEnvironmentTab(e._id);
+    useToastStore.getState().addToast('info', 'It is not attached to a collection shared with you.', undefined, `${e.name} is no longer available to you`);
+  }
 }

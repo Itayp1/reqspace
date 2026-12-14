@@ -1,7 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate } from './missingVariables';
 import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields, rememberShareAccess, shareAccessToken } from './shareDrafts';
-import { attachedEnvironments, collectionsOfEnvironment, missingIn, namesOr, scriptSetNames } from './collectionEnvironments';
+import { useEnvironmentStore } from '../store/environmentStore';
+import { useRequestStore } from '../store/requestStore';
+import { closeTabsOfGoneEnvironments, attachedEnvironments, collectionsOfEnvironment, missingIn, namesOr, scriptSetNames } from './collectionEnvironments';
 
 describe('findMissingVariables', () => {
   it('reports only names with no record; empty values and disabled records count as defined', () => {
@@ -321,5 +323,15 @@ describe('COLLECTION-ENV: environments attached to a collection', () => {
     expect(missingIn(env('dev', ['a']), ['a', 'b', 'c'], null, ['b'])).toEqual(['c']);
     expect(scriptSetNames(["pm.environment.set('token', 1); pm.variables.set(\"id\", 2)", undefined, 'x.get("y")'])).toEqual(['token', 'id']);
     expect([namesOr([]), namesOr(['dev']), namesOr(['dev', 'stg']), namesOr(['dev', 'stg', 'qa'])]).toEqual(['', 'dev', 'dev or stg', 'dev, stg or qa']);
+  });
+  it('R5-ENV-LIMITED-TABS: the tab of an environment that left the list closes', () => {
+    const closed = vi.fn();
+    const orig = useRequestStore.getState().closeEnvironmentTab;
+    useRequestStore.setState({ closeEnvironmentTab: closed });
+    useEnvironmentStore.setState({ environments: [env('stg', [])] });
+    closeTabsOfGoneEnvironments([env('dev', []), env('stg', [])]);
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(closed).toHaveBeenCalledWith('dev');
+    useRequestStore.setState({ closeEnvironmentTab: orig });
   });
 });
