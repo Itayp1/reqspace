@@ -1306,6 +1306,26 @@ ${body}
       expect(hits).toEqual([]);
     });
 
+    // EXPLORE-R3-WSDL-6: pasted text was called "service.wsdl"; a URL answering JSON was "anything is not well-formed
+    // XML"; the parser's 0-based "Line: 0" was shown as is.
+    test('import errors name the source as the user gave it: the pasted text, a URL that returned JSON, 1-based lines', async ({ page }) => {
+      await serve(page, { 'https://deep.example.test/anything': '{"args":{},"url":"https://deep.example.test/anything"}' });
+      await openWsdl(page, 'wsdl_error_names');
+      const error = page.getByTestId('import-error');
+      await page.getByTestId('import-wsdl-text').fill('<foo/>');
+      await page.getByTestId('import-submit').click();
+      await expect(error).toContainText('The pasted text is not a WSDL document (root element <foo>)');
+      await expect(error).not.toContainText('service.wsdl');
+      await page.getByTestId('import-wsdl-text').fill('<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" name="X">\n<wsdl:types>\n</wsdl:definitions>');
+      await page.getByTestId('import-submit').click();
+      await expect(error).toContainText('Unexpected close tag');
+      await expect(error).toContainText('Line: 3');
+      await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/anything');
+      await page.getByTestId('import-submit').click();
+      await expect(error).toContainText('https://deep.example.test/anything returned JSON, not XML');
+      await expect(error).not.toContainText('not well-formed');
+    });
+
     // EXPLORE-R3-WSDL-1: a file chosen before a URL stayed shown; pasted text and a chosen file were both kept. Each of
     // the three sources (URL, file, pasted text) clears the other two, in state and on screen.
     test('the WSDL comes from one place: URL, file and pasted text each clear the other two', async ({ page }) => {

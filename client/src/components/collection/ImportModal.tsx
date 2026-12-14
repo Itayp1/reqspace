@@ -495,6 +495,12 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
           throw new Error([failedMsg, otherHosts(remote.length)].filter(Boolean).join(' '));
         }
         if (failedMsg) throw new Error(failedMsg);
+        // EXPLORE-R3-WSDL-6: an API answering JSON is not "not well-formed XML": say what the URL returned.
+        if (!useText && /^\s*[[{]/.test(files[0]?.content ?? '')) {
+          let json = false;
+          try { JSON.parse(files[0].content); json = true; } catch { /* not JSON: the server names the XML problem */ }
+          if (json) throw new Error(`${wsdlUrl.trim()} returned JSON, not XML. Use the address of the WSDL document (often the service address with ?wsdl).`);
+        }
         const res = await api.post(`/import/wsdl`, {
           workspaceId: activeWorkspace._id,
           main: 'f0',
@@ -515,7 +521,9 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
       }
       onClose();
     } catch (err: any) {
-      const message = err.response?.data?.message || err.message || 'Import failed';
+      let message: string = err.response?.data?.message || err.message || 'Import failed';
+      // EXPLORE-R3-WSDL-6: pasted text is sent as service.wsdl; the user never named it so.
+      if (activeTab === 'wsdl' && !wsdlFileName && wsdlText.trim()) message = message.replace(/^service\.wsdl\b/, 'The pasted text').replace(/\bservice\.wsdl\b/g, 'the pasted text');
       setError(message);
       useToastStore.getState().addToast('error', message);
     } finally {

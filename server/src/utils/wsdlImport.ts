@@ -769,7 +769,8 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
   } catch (e: any) {
     // A TypeError is the soap library tripping over a shape it does not model (e.g. a part element in no namespace);
     // the bundle was already parsed and every import resolved above, so the import goes on without it.
-    if (!(e instanceof TypeError)) throw new WsdlImportError('Failed to parse WSDL: ' + (e?.message ?? e));
+    // EXPLORE-R3-WSDL-6: the XML parser counts lines from 0; editors (and the user) count from 1.
+    if (!(e instanceof TypeError)) throw new WsdlImportError('Failed to parse WSDL: ' + String(e?.message ?? e).replace(/\bLine: (\d+)/g, (_m, n) => `Line: ${Number(n) + 1}`));
   } finally {
     if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
   }
