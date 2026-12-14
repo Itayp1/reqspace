@@ -363,7 +363,7 @@ router.delete('/collections/:id', checkPermission('collection', 'editor'), async
   const room = await roomOf(req);
   const envsAfter = await trackLimitedEnvironments(String((req as any).resolvedWorkspaceId));
   // Folders, requests, share links and fork bookkeeping go with it.
-  const detachedForks = (await TrashRepository.moveToTrash('collection', req.params.id, String(req.user!._id)))?.detached ?? [];
+  const detachedForks = (await TrashRepository.moveToTrash(req.params.id, String(req.user!._id)))?.detached ?? [];
   workspaceIdCache.delete(`collection:${req.params.id}`);
   // Its forks are kept as regular collections (FORK-DETACH); tell their owners.
   if (detachedForks.length) await (await import('./forks')).announceForksDetached(detachedForks, 'source-deleted');
@@ -477,9 +477,9 @@ async function updateFolder(req: AuthRequest, res: Response) {
 
 router.delete('/folders/:id', checkPermission('folder', 'editor'), async (req: AuthRequest, res: Response) => {
   const folder = await FolderRepository.findById(req.params.id);
-  // The whole subtree: nested folders and the requests inside any of them.
+  // The whole subtree: nested folders and the requests inside any of them, deleted for good (BIN-COLLECTIONS-ONLY).
   // Deleting one level used to orphan everything below it.
-  const removed = (await TrashRepository.moveToTrash('folder', req.params.id, String(req.user!._id)))?.folderIds ?? [];
+  const removed = await TrashRepository.deleteForGood('folder', req.params.id);
   for (const id of removed) workspaceIdCache.delete(`folder:${id}`);
   logAudit(String(req.user!._id), 'folder.delete', { targetType: 'Workspace', targetId: String((req as any).resolvedWorkspaceId), details: { folderId: req.params.id, name: folder?.name } });
   (await roomOf(req)).emit('folder:deleted', req.params.id);
@@ -1312,7 +1312,7 @@ router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermissi
 
 router.delete('/requests/:id', checkPermission('request', 'editor'), async (req: AuthRequest, res: Response) => {
   const request = await RequestRepository.findById(req.params.id);
-  await TrashRepository.moveToTrash('request', req.params.id, String(req.user!._id));
+  await TrashRepository.deleteForGood('request', req.params.id);
   workspaceIdCache.delete(`request:${req.params.id}`);
   auditChange(req, (req as any).resolvedWorkspaceId, 'request.delete', { requestId: req.params.id, requestName: request?.name, collectionId: request?.collectionId });
   (await roomOf(req)).emit('request:deleted', req.params.id);

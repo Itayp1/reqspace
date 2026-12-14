@@ -1880,7 +1880,12 @@ describe('FileRepository (attached files)', () => {
       }),
       environment: (sha256) => EnvironmentRepository.create({ workspaceId: ws, name: 'e', createdBy: user, variables: fileVar(sha256) }),
       global: (sha256) => EnvironmentRepository.upsertGlobal(ws, fileVar(sha256)),
-      trash: async (sha256) => TrashRepository.moveToTrash('request', (await request(sha256))._id, user),
+      // Only a deleted collection keeps files in the bin: its requests' file references move to the bin entry.
+      trash: async (sha256) => {
+        const bin = await CollectionRepository.create({ name: 'bin', workspaceId: ws, createdBy: user });
+        await RequestRepository.create({ name: 'r', collectionId: bin._id, createdBy: user, body: bodyWith(sha256) });
+        return TrashRepository.moveToTrash(bin._id, user);
+      },
     };
     const types = Object.keys(OWNERS).sort() as Owner[];
     expect(Object.keys(hold).sort()).toEqual(types);

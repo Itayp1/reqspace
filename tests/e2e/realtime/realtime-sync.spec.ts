@@ -260,8 +260,10 @@ test('[EXPLORE-R3-TRASH-LIVE] the open Recycle bin shows a teammate delete and r
   const bin = page.getByRole('dialog', { name: 'Recycle bin' });
   await expect(bin.getByText('The recycle bin is empty')).toBeVisible();
 
-  expect((await bob.delete(`/api/requests/${id}`)).ok()).toBeTruthy();
-  await expect(bin.getByTestId('trash-entry').filter({ hasText: 'Req26' })).toBeVisible();
+  // The bin keeps collections only (BIN-COLLECTIONS-ONLY): a teammate's collection delete is the one that shows up.
+  const { collectionId } = await (await bob.get(`/api/requests/${id}`)).json();
+  expect((await bob.delete(`/api/collections/${collectionId}`)).ok()).toBeTruthy();
+  await expect(bin.getByTestId('trash-entry').filter({ hasText: 'Col26' })).toBeVisible();
 
   const [entry] = await (await bob.get(`/api/workspaces/${wsId}/trash`)).json();
   expect((await bob.post(`/api/workspaces/${wsId}/trash/${entry._id}/restore`, { data: {} })).ok()).toBeTruthy();
