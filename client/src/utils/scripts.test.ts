@@ -206,3 +206,41 @@ describe('script allowed hosts (hostOfUrl / hostAllowed)', () => {
     expect(hostOfUrl('ftp://x.com')).toBeNull();
   });
 });
+
+import { executeScript } from './scriptHost';
+describe('[R4-PM-ENV-GET] pm.environment.get after a set in an earlier request', () => {
+  // A fake worker: posts the given writes back and records the variables it was given.
+  const host = (env: { list: any[] }, writes: any[], seen: any[]) => ({
+    createWorker: () => {
+      const w: any = {
+        terminate() {},
+        postMessage(msg: any) {
+          if (msg.type !== 'run') return;
+          seen.push(msg.variables);
+          w.onmessage({ data: { type: 'result', testResults: [], variableWrites: writes } });
+        },
+      };
+      return w;
+    },
+    send: async () => ({}),
+    log: () => {},
+    scopes: () => ({ environment: env.list }),
+    readScope: () => env.list,
+    writeScope: (_s: any, v: any[]) => { env.list = v; },
+  });
+
+  it.each([
+    ['a number', 70, '70'],
+    ['a string', 'abc', 'abc'],
+    ['an object', { a: 1 }, '{"a":1}'],
+  ])('a value set as %s reads back as text the next request can use', async (_n, value, text) => {
+    for (const existing of [false, true]) {
+      const env = { list: existing ? [{ key: 'newPetId', initialValue: '', currentValue: '1', enabled: true }] : [] as any[] };
+      const seen: any[] = [];
+      await executeScript(host(env, [{ scope: 'environment', action: 'set', key: 'newPetId', value }], seen) as any, 'test', 'set', {});
+      await executeScript(host(env, [], seen) as any, 'test', 'get', {});
+      expect(seen[1].environment.newPetId).toBe(text);
+      if (typeof value === 'number') expect(Number(seen[1].environment.newPetId)).toBe(70);
+    }
+  });
+});

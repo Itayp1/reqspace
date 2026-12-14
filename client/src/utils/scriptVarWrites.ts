@@ -22,7 +22,9 @@ export function writtenVariables(vars: any[], w: { action: string; key: string; 
       return [{ ...v, enabled: false, scriptOriginal: stored(v), scriptValue: UNSET }];
     });
   }
-  const value = w.value;
+  // Stored values are text: a number or object a script set (pm.environment.set('id', 70)) is kept as its text, so the
+  // next request's pm.environment.get / {{id}} read '70' (an object as JSON), never the raw value.
+  const value = typeof w.value === 'string' ? w.value : w.value !== null && typeof w.value === 'object' ? JSON.stringify(w.value) : String(w.value);
   if (vars.some((v) => v.key === w.key)) {
     return vars.map((v) => {
       if (v.key !== w.key) return v;
