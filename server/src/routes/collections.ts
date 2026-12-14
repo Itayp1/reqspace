@@ -1285,7 +1285,11 @@ router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermissi
     const base = { requestId: request._id, requestName: request.name, collectionId: request.collectionId };
     const renamed = patch.name !== undefined && patch.name !== current.name;
     if (renamed) auditChange(req, wsId, 'request.rename', { ...base, from: current.name, to: request.name });
-    if (collectionChanged || folderChanged) auditChange(req, wsId, 'request.move', { ...base, fromCollectionId: current.collectionId, folderId: request.folderId ?? null });
+    if (collectionChanged || folderChanged) {
+      // R6-ACTIVITY-WORDING: where it went (the folder, else the collection), so the feed can say "moved request “X” to “Y”".
+      const dest = request.folderId ? await FolderRepository.findById(request.folderId).catch(() => null) : await CollectionRepository.findById(request.collectionId).catch(() => null);
+      auditChange(req, wsId, 'request.move', { ...base, fromCollectionId: current.collectionId, folderId: request.folderId ?? null, ...(dest?.name ? { toName: dest.name } : {}) });
+    }
     // Only the fields whose value actually differs from the stored row (names only, never values).
     const sameValue = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
     const fields = Object.keys(patch).filter(k => !['order', 'collectionId', 'folderId', 'updatedBy'].includes(k) && !(k === 'name' && renamed) && !sameValue(patch[k], (current as any)[k]));

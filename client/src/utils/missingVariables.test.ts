@@ -401,3 +401,12 @@ describe('[R5-SHARE-REVOKED-POLL] a revoked link is asked about once', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('R6-ACTIVITY-WORDING', () => {
+  it('names where a request went, which environment was deleted and which collection a link shares', async () => {
+    const { activityText } = await import('./auditActions');
+    expect(activityText({ action: 'request.move', details: { requestName: 'X', toName: 'Folder A' } })).toEqual({ verb: 'moved request', name: 'X', extra: ' to “Folder A”' });
+    expect(activityText({ action: 'environment.delete', details: { name: 'Dev' } })).toMatchObject({ verb: 'deleted an environment', name: 'Dev' });
+    expect(activityText({ action: 'share.create', details: { collectionName: 'Pets' } }).extra).toBe(' for “Pets”');
+  });
+});

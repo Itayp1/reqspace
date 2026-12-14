@@ -539,7 +539,7 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       expect(JSON.stringify(upd)).not.toMatch(/BODY-SECRET|other\.example/);
       const onlyMethod = (await auditFor('request.update', rid)).find((a: any) => a.details.fields.length === 1 && a.details.fields[0] === 'method');
       expect(onlyMethod).toBeTruthy();
-      expect((await auditFor('request.move', rid))[0].details).toMatchObject({ requestId: rid, folderId: fid });
+      expect((await auditFor('request.move', rid))[0].details).toMatchObject({ requestId: rid, folderId: fid, toName: 'F1' }); // R6-ACTIVITY-WORDING: where it went
       expect((await auditFor('folder.rename', fid))[0].details).toMatchObject({ folderId: fid, from: 'F1', to: 'F1b' });
       expect((await auditFor('request.delete', rid))[0].details).toMatchObject({ requestId: rid });
       expect((await auditFor('folder.delete', fid))[0].details).toMatchObject({ folderId: fid });
@@ -1589,6 +1589,7 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       const entry = async (who: string) => (await as(who).get(`/api/workspaces/${ws.id}/activity?limit=200`).expect(200)).body
         .find((a: any) => a.action === 'environment.delete' && a.details?.environmentId === temp.id);
       expect([...(await entry('owner')).details.detachedFrom].sort()).toEqual([open.id, shut.id].sort());
+      expect((await entry('owner')).details.name).toBe('ce-leak'); // R6-ACTIVITY-WORDING: the entry names it
       const seen = await entry('editor2');
       expect(seen).toBeTruthy();
       expect(seen.details.detachedFrom ?? []).toEqual([open.id]);
