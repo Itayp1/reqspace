@@ -711,16 +711,26 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
     createdBy: userId,
     order: await CollectionRepository.countByWorkspace(workspaceId),
   });
+  // EXPLORE-FORK: the copy keeps what the public page shows: folders (names and nesting only, no auth or scripts),
+  // params, body and placeholder-only auth. Secrets stay out (toSafeRequest).
+  const rawFolders = await FolderRepository.findByCollection(String(source.id));
+  const newId = new Map(rawFolders.map(f => [String(f.id), crypto.randomUUID()]));
+  const parentOf = new Map(rawFolders.map(f => [String(f.id), f.parentFolderId != null ? String(f.parentFolderId) : null]));
+  const depth = (id: string) => { let d = 0; for (let p = parentOf.get(id); p && d < rawFolders.length; p = parentOf.get(p) ?? null) d++; return d; };
+  for (const f of [...rawFolders].sort((a, b) => depth(String(a.id)) - depth(String(b.id)))) {
+    const parent = f.parentFolderId != null ? newId.get(String(f.parentFolderId)) ?? null : null;
+    await FolderRepository.create({ id: newId.get(String(f.id)), collectionId: String(collection._id), name: f.name, parentFolderId: parent, order: f.order ?? 0 });
+  }
   const requests = await RequestRepository.findByCollection(String(source.id));
-  let order = 0;
-  for (const r of requests.map(r => toSafeRequest(r))) {
+  for (const raw of requests) {
+    const r = toSafeRequest(raw);
     await RequestRepository.create({
       collectionId: collection._id,
-      folderId: null,
+      folderId: raw.folderId != null ? newId.get(String(raw.folderId)) ?? null : null,
       name: r.name, method: r.method, url: r.url, description: r.description,
-      headers: r.headers || [], params: [], auth: { type: 'none' },
-      body: { mode: 'none' }, preRequestScript: '', testScript: '',
-      comments: [], createdBy: userId, order: order++,
+      headers: r.headers || [], params: r.params, auth: r.auth,
+      body: r.body, preRequestScript: '', testScript: '',
+      comments: [], createdBy: userId, order: raw.order ?? 0,
     });
   }
   logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: collection._id, name: collection.name, requests: requests.length, via: 'share-link' } }).catch(() => {});

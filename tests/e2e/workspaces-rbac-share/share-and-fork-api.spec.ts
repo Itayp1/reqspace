@@ -429,6 +429,44 @@ test.describe('Share links and forks (API + share page)', () => {
     await expect.poll(async () => (await (await u.ctx.get(`/api/workspaces/${u.wsId}/collections`)).json()).length).toBe(2);
   });
 
+  // EXPLORE-FORK: "Fork to my workspace" from a link made a flat copy with no folders, params, body or auth.
+  test('[SHARE-fork] a fork from a link keeps folders, params, body and placeholder auth, and still leaves secrets out', async () => {
+    const owner = await newUser('shfk1');
+    const { colId } = await mkCollection(owner.ctx, owner.wsId, 'ForkSrc');
+    const outer = await (await owner.ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'Orders' } })).json();
+    const inner = await (await owner.ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'Refunds', parentFolderId: idOf(outer) } })).json();
+    const mk = (data: Record<string, any>) => owner.ctx.post(`/api/collections/${colId}/requests`, { data: { method: 'GET', ...data } });
+    await mk({
+      name: 'Refund', method: 'POST', url: 'https://o.test/refunds?dry=1&api_key=LITERALKEY', folderId: idOf(inner),
+      params: [{ key: 'dry', value: '1', enabled: true, description: 'Validate only' }, { key: 'api_key', value: 'LITERALKEY', enabled: true }],
+      body: { mode: 'raw', rawLanguage: 'json', raw: '{"amount":5,"secret":"LITERALBODY"}' },
+      auth: { type: 'bearer', bearer: { token: '{{token}}' } },
+    });
+    await mk({ name: 'Root', url: 'https://o.test/root', auth: { type: 'basic', basic: { username: 'u', password: 'LITERALPW' } } });
+    const id = await share(owner.ctx, colId);
+
+    const visitor = await newUser('shfk2');
+    const forked = await visitor.ctx.post(`/api/share/${id}/fork`, { data: { workspaceId: visitor.wsId } });
+    expect(forked.ok(), await forked.text()).toBeTruthy();
+    const { collectionId } = await forked.json();
+    const tree = await (await visitor.ctx.get(`/api/workspaces/${visitor.wsId}/tree?full=1`)).json();
+    const folders = tree.folders.filter((f: any) => String(f.collectionId) === String(collectionId));
+    const reqs = tree.requests.filter((r: any) => String(r.collectionId) === String(collectionId));
+    const fOuter = folders.find((f: any) => f.name === 'Orders');
+    const fInner = folders.find((f: any) => f.name === 'Refunds');
+    expect(fOuter && fInner, 'folders copied').toBeTruthy();
+    expect(String(fInner.parentFolderId)).toBe(String(idOf(fOuter)));
+    const refund = reqs.find((r: any) => r.name === 'Refund');
+    expect(String(refund.folderId)).toBe(String(idOf(fInner)));
+    expect(refund.params.find((p: any) => p.key === 'dry')).toMatchObject({ value: '1', description: 'Validate only' });
+    expect(refund.params.find((p: any) => p.key === 'api_key').value).toBe('');
+    expect(JSON.parse(refund.body.raw)).toEqual({ amount: 5, secret: '' });
+    expect(refund.auth).toEqual({ type: 'bearer', bearer: { token: '{{token}}' } });
+    expect(reqs.find((r: any) => r.name === 'Root').folderId ?? null).toBeNull();
+    const text = JSON.stringify(reqs);
+    for (const leaked of ['LITERALKEY', 'LITERALBODY', 'LITERALPW']) expect(text, leaked).not.toContain(leaked);
+  });
+
   test('[M2.6] a second fork of the same source collection succeeds (no 500)', async () => {
     const u = await newUser('m26');
     const w1 = await (await u.ctx.post('/api/workspaces', { data: { name: uniq('team') } })).json();
