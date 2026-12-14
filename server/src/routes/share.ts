@@ -466,6 +466,8 @@ async function buildPublicView(link: SqlSharedLink, collection: any) {
     // A secret no request of the link uses is not sent at all (R5-SHARE-SECRET-PAYLOAD): the page only shows it as hidden.
     variables: linkVariables(link).map(v => ({ key: v.key, value: v.secret && !usedNames.includes(v.key) ? null : v.value ?? null, secret: !!v.secret, ...(v.notShared ? { file: v.file, notShared: true } : {}) })),
     usedVariables: usedNames,
+    // The environment the values were copied from: a copy of the link names its environment after it (R5-SHARE-COPY-ENVNAME).
+    ...(link.sourceEnvironmentName ? { environmentName: link.sourceEnvironmentName } : {}),
     expiresAt: link.expiresAt,
     // Only on a link that has servers, so the version of every older link stays what it was.
     ...(servers ? { servers: servers.items, hostVariable: servers.hostVariable } : {}),
@@ -915,7 +917,7 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
     const values = linkVariables(found.link).filter(v => v.value && !v.secret && !v.notShared)
       .map(v => ({ key: v.key, value: String(v.value), initialValue: String(v.value), enabled: true, type: 'default' }));
     if (values.length) {
-      const env = await EnvironmentRepository.create({ workspaceId, name: String(found.link.label || collection.name), createdBy: userId, variables: values as any });
+      const env = await EnvironmentRepository.create({ workspaceId, name: String(found.link.sourceEnvironmentName || found.link.label || collection.name), createdBy: userId, variables: values as any });
       environments.push({ id: env._id, name: env.name });
       await emitEnvironment(workspaceId, env._id, 'environment:created', env);
     }

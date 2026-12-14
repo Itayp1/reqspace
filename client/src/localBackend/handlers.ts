@@ -224,7 +224,7 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     if (!servers.length) {
       const all = (view.variables ?? []).filter((v: any) => v?.key && v.value && !v.secret && !v.notShared)
         .map((v: any) => ({ key: v.key, value: String(v.value), initialValue: String(v.value), enabled: true, type: 'default' }));
-      if (all.length) await put(String(view.note || view.collection.name), all);
+      if (all.length) await put(String(view.environmentName || view.note || view.collection.name), all);
     }
     return out;
   };
