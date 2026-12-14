@@ -4,7 +4,7 @@ import { Search, Eye, EyeOff, X, Settings, Cookie, Sun, Moon, SlidersHorizontal,
 import { openWhatsNew } from '../common/WhatsNew';
 import { Listbox } from '../ui/Listbox';
 import { requestNewEnvironment } from '../../utils/newEnvironment';
-import { matchesShortcut, formatShortcut, parseShortcut, isMacPlatform, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
+import { matchesShortcut, parseShortcut, isMacPlatform, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { useEnvironmentStore, type Environment, type EnvironmentVariable } from '../../store/environmentStore';
 import { useExtensionStore } from '../../store/extensionStore';
 import { useToastStore } from '../../store/toastStore';
@@ -243,11 +243,14 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         {/* Theme Toggle Button */}
         <button
           onClick={toggleTheme}
-          className="max-sm:hidden p-1.5 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
-          title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
-          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+          data-testid="theme-toggle"
+          aria-pressed={theme === 'dark'}
+          className="max-sm:hidden p-1.5 px-2 hover:bg-border rounded text-text-muted hover:text-text transition-colors shrink-0 flex items-center gap-1.5 text-sm max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
+          title="Switch between light and dark mode"
+          aria-label="Switch between light and dark mode"
         >
           {theme === 'dark' ? <Sun className="w-4 h-4 text-warning" aria-hidden="true" /> : <Moon className="w-4 h-4 text-slate-600" aria-hidden="true" />}
+          <span>Dark mode</span>
         </button>
 
         {!onAdmin && (<>
@@ -416,8 +419,9 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         <div className="flex items-center gap-1 shrink-0">
           <button
             className="p-1.5 hover:bg-border rounded text-text-muted hover:text-text flex items-center max-sm:min-w-8 max-sm:min-h-8 pointer-coarse:min-w-8 pointer-coarse:min-h-8 justify-center"
-            title={`Global search (${formatShortcut(searchBinding)})`}
-            aria-label={`Global search (${formatShortcut(searchBinding)})`}
+            data-testid="search-btn"
+            title="Search requests"
+            aria-label="Search requests"
             aria-keyshortcuts={ariaKeys(searchBinding)}
             onClick={() => setIsSearchModalOpen(true)}
           >

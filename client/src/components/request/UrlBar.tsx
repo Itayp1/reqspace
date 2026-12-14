@@ -816,7 +816,7 @@ export function UrlBar() {
           </span>
         )}
         {isUnsaved && !isRenamingTitle && (
-          <span className="text-xs text-text-muted shrink-0 max-sm:hidden">{activeRequest.collectionId ? 'Unsaved changes' : 'Unsaved'}</span>
+          <span data-testid="unsaved-label" className="text-xs text-warning shrink-0 max-sm:hidden">Unsaved</span>
         )}
         {(activeRequest.tabType ?? 'request') === 'request' && (() => {
           // Descriptions: the first readable line next to the breadcrumb (opens the Description tab), or a way in for an editor.
@@ -925,19 +925,16 @@ export function UrlBar() {
         {/* Save Button Group (Only for Editors) */}
         {canEditActive && !activeRequest.lostAccess && (
           <div ref={saveMenuRef} className="relative flex items-stretch">
-            <div className={`flex flex-1 items-stretch rounded-md border divide-x transition-colors ${isDirty ? 'border-warning divide-warning' : 'border-border divide-border'}`}>
+            <div className="flex flex-1 items-stretch rounded-md border border-border divide-x divide-border transition-colors">
               <button
                 data-testid="request-save-btn"
                 onClick={() => handleSaveClick(false)}
-                className={`flex flex-1 items-center justify-center gap-1.5 px-3 h-8 pointer-coarse:h-11 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-l-md ${
-                  isDirty
-                    ? 'text-warning hover:bg-warning-subtle'
-                    : 'text-text hover:bg-hover'
-                }`}
-                title="Save request"
+                className="flex flex-1 items-center justify-center gap-1.5 px-3 h-8 pointer-coarse:h-11 text-sm font-medium text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-l-md"
+                title={isDirty ? 'Unsaved' : 'Save request'}
               >
                 <Save size={16} />
                 <span>Save</span>
+                {isDirty && <span data-testid="save-dirty" role="img" aria-label="Unsaved" className="w-1.5 h-1.5 rounded-full bg-warning" />}
               </button>
 
               <button
@@ -946,11 +943,7 @@ export function UrlBar() {
                 aria-haspopup="menu"
                 aria-expanded={isSaveMenuOpen}
                 aria-label="Save options"
-                className={`px-1.5 pointer-coarse:px-3 max-sm:px-3 h-8 pointer-coarse:h-11 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-r-md ${
-                  isDirty
-                    ? 'text-warning hover:bg-warning-subtle'
-                    : 'text-text hover:bg-hover'
-                }`}
+                className="px-1.5 pointer-coarse:px-3 max-sm:px-3 h-8 pointer-coarse:h-11 flex items-center justify-center text-text hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary rounded-r-md"
                 title="Save options"
               >
                 <ChevronDown size={14} />

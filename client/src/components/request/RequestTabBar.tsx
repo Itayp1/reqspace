@@ -422,7 +422,7 @@ export const RequestTabBar: React.FC = () => {
                     <AlertTriangle data-testid="conflict-indicator" aria-label="Conflicted with server version" className="w-3 h-3 text-warning shrink-0"><title>Conflicted with server version</title></AlertTriangle>
                   )}
                   {tab.isDirty && !tab.isConflicted && (
-                    <div data-testid="dirty-indicator" role="img" aria-label="Unsaved changes" className="w-1.5 h-1.5 rounded-full bg-primary-strong dark:bg-primary shrink-0" title="Unsaved changes" />
+                    <div data-testid="dirty-indicator" role="img" aria-label="Unsaved" className="w-1.5 h-1.5 rounded-full bg-warning shrink-0" title="Unsaved" />
                   )}
                 </div>
                 <button

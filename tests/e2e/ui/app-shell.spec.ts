@@ -420,13 +420,13 @@ test.describe('Tab Operations', () => {
     await expect(page.getByTestId('method-select')).toHaveValue('POST');
     
     // The tab should also have an unsaved indicator (isDirty)
-    await expect(tabs.nth(0).locator('[title="Unsaved changes"]')).toBeVisible();
+    await expect(tabs.nth(0).locator('[title="Unsaved"]')).toBeVisible();
 
     // Switch to second tab
     await tabs.nth(1).click();
     await expect(page.getByTestId('request-url-input')).toHaveValue('https://example.com/2');
     await expect(page.getByTestId('method-select')).toHaveValue('PUT');
-    await expect(tabs.nth(1).locator('[title="Unsaved changes"]')).toBeVisible();
+    await expect(tabs.nth(1).locator('[title="Unsaved"]')).toBeVisible();
 
     // Drag second tab before first tab
     await dragTabOnto(page, tabs.nth(1), tabs.nth(0));
@@ -1144,7 +1144,7 @@ test.describe('Tabs, history and theme', () => {
   test('the theme toggle switches dark/light and the choice survives a reload', async ({ page }) => {
     const html = page.locator('html');
     const startsDark = await html.evaluate(el => el.classList.contains('dark'));
-    await page.getByRole('button', { name: startsDark ? 'Switch to light mode' : 'Switch to dark mode' }).click();
+    await page.getByRole('button', { name: 'Switch between light and dark mode' }).click();
     await expect.poll(() => html.evaluate(el => el.classList.contains('dark'))).toBe(!startsDark);
     await page.reload();
     await expect(page.getByTestId('workspace-select')).toBeVisible();
@@ -1205,7 +1205,7 @@ test.describe('Theme follows the system and the editor', () => {
     const startsDark = await html.evaluate((el) => el.classList.contains('dark'));
     const isDarkEditor = () => monaco.evaluate((el) => el.classList.contains('vs-dark'));
     expect(await isDarkEditor()).toBe(startsDark);
-    await page.getByRole('button', { name: startsDark ? 'Switch to light mode' : 'Switch to dark mode' }).click();
+    await page.getByRole('button', { name: 'Switch between light and dark mode' }).click();
     await expect.poll(isDarkEditor).toBe(!startsDark);
   });
 });

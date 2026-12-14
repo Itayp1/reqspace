@@ -129,11 +129,14 @@ export default function MainLayout() {
           >
             <Terminal size={11} aria-hidden="true" />
             <span>Console</span>
-            {logs.length > 0 && (
-              <span className="bg-border px-1 rounded text-2xs text-text" aria-label={`${logs.length} log entries`}>
-                {logs.length}
-              </span>
-            )}
+            {(() => {
+              const errors = logs.filter((l) => l.type === 'error').length;
+              return (
+                <span data-testid="console-count" title="Errors from requests and scripts in this session" className={`px-1 rounded text-2xs ${errors ? 'bg-danger-subtle text-danger' : 'text-text-muted'}`}>
+                  {errors ? `${errors} error${errors === 1 ? '' : 's'}` : 'No errors'}
+                </span>
+              );
+            })()}
           </button>
           <div className="flex items-center gap-3 text-text-muted" aria-label="Connection status">
             <span>Online</span>
