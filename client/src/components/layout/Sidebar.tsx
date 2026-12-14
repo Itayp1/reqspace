@@ -22,6 +22,7 @@ import { ModalOverlay } from '../common/ModalOverlay';
 import { useIsGuest } from '../../utils/guestMode';
 import { signOutDestination, openMove } from '../../utils/localMove';
 import { useLocalWork } from '../common/LocalMove';
+import { workspaceRoleLabel } from '../../utils/collectionAccess';
 
 export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { activeWorkspace, workspaces, setActiveWorkspace, user } = useAuthStore();
@@ -157,9 +158,9 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       </div>
 
       <div className="p-2 pt-0 border-b border-border flex items-center gap-1">
-        <Button variant="secondary" data-testid={isGuest ? 'invite-btn' : 'workspace-share-btn'} onClick={unlessGuest('invite', () => openWsModal('members'))} title={canInvite ? 'Invite people to this workspace' : 'Who is in this workspace (only owners invite)'} className="shrink-0">
+        {activeWorkspace?.myRole !== 'limited' && <Button variant="secondary" data-testid={isGuest ? 'invite-btn' : 'workspace-share-btn'} onClick={unlessGuest('invite', () => openWsModal('members'))} title={canInvite ? 'Invite people to this workspace' : 'Who is in this workspace (only owners invite)'} className="shrink-0">
           {canInvite ? <><UserPlus className="w-4 h-4" aria-hidden="true" /> Invite</> : <><Users className="w-4 h-4" aria-hidden="true" /> Members</>}
-        </Button>
+        </Button>}
         <div className="ml-auto flex items-center gap-1">
         {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <IconButton
           data-testid="import-btn"
@@ -248,7 +249,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
             </div>
             <div className="text-sm">
               <div className="font-semibold">{user?.name}</div>
-              {activeWorkspace?.myRole && <div className="text-xs text-text-muted">Workspace {activeWorkspace.myRole}</div>}
+              {activeWorkspace?.myRole && <div className="text-xs text-text-muted" data-testid="me-role">{workspaceRoleLabel(activeWorkspace.myRole)}</div>}
             </div>
           </div>
           <div className="flex items-center gap-1">
