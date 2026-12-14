@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate } from './missingVariables';
+import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate, withBlanks } from './missingVariables';
 import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields, rememberShareAccess, shareAccessToken } from './shareDrafts';
 import { attachedEnvironments, collectionsOfEnvironment, missingIn, namesOr } from './collectionEnvironments';
 
@@ -318,5 +318,14 @@ describe('COLLECTION-ENV: environments attached to a collection', () => {
   it('names what an environment misses (Globals count) and joins names with or', () => {
     expect(missingIn(env('dev', ['a']), ['a', 'b', 'g'], env('globals', ['g']))).toEqual(['b']);
     expect([namesOr([]), namesOr(['dev']), namesOr(['dev', 'stg']), namesOr(['dev', 'stg', 'qa'])]).toEqual(['', 'dev', 'dev or stg', 'dev, stg or qa']);
+  });
+});
+
+describe('[R5-SHARE-BLANKS] withBlanks', () => {
+  it('sends an empty value, not the literal {{name}}, for a variable sent with blanks', () => {
+    const look = withBlanks(makeShareLookup({}, [{ key: 'base', value: 'https://x.test' }]), ['apiKey']);
+    const out = buildShareSend({ method: 'GET', url: '{{base}}/a?k={{apiKey}}', headers: [{ key: 'X-Key', value: '{{apiKey}}', enabled: true }], auth: { type: 'none' }, body: { mode: 'none' } }, look);
+    expect(out.url).toBe('https://x.test/a?k=');
+    expect(JSON.stringify(out)).not.toContain('{{apiKey}}');
   });
 });

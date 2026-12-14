@@ -17,7 +17,7 @@ import { ModalOverlay, CONFIRM_Z } from '../components/common/ModalOverlay';
 import { rememberFork } from '../components/share/ShareCopyBar';
 import {
   shareVarsKey, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, privateTargetNotice, hostPort, buildShareSend,
-  shareServerKey, pickedServer, needsLiveConfirm, leadingVariable,
+  shareServerKey, pickedServer, needsLiveConfirm, leadingVariable, withBlanks,
   type MissingVariable, type ShareServer,
 } from '../utils/missingVariables';
 import { rememberActiveEnvironment } from '../store/environmentStore';
@@ -246,7 +246,7 @@ export default function SharedCollectionPage() {
   };
   const lookup = useMemo(() => lookFor(session), [session, data, srvChoice]); // eslint-disable-line react-hooks/exhaustive-deps
   const liveOkKey = `reqspace.share.${shortId}.liveOk`;
-  const [liveAsk, setLiveAsk] = useState<{ req: any; values: Record<string, string>; dontAsk: boolean } | null>(null);
+  const [liveAsk, setLiveAsk] = useState<{ req: any; values: Record<string, string>; dontAsk: boolean; blanks?: string[] } | null>(null);
   // A secret the link supplies is never shown, not even on request; a name that looks secret is masked until revealed.
   const linkSecret = (name: string) => !!linkVars.find(v => v.key === name)?.secret;
   const isSecret = (name: string) => linkSecret(name) || SECRET_NAME.test(name);
@@ -440,9 +440,9 @@ export default function SharedCollectionPage() {
     setForking(false);
   };
 
-  const send = async (req: any, values: Record<string, string>) => {
+  const send = async (req: any, values: Record<string, string>, blanks: string[] = []) => {
     const index = req.key as string;
-    const look = lookFor(values);
+    const look = withBlanks(lookFor(values), blanks);
     const shown = (name: string) => { const v = look(name); return v && isSecret(name) ? MASK : v; };
     setRowNotes(n => { const { [index]: _gone, ...rest } = n; return rest; });
     const host = emptyHostVariable(req.url, look);
@@ -503,9 +503,9 @@ export default function SharedCollectionPage() {
     go(req, session);
   };
   /** Sends, but asks first before a request that can change data goes to a live server (unless told not to in this tab). */
-  const go = (req: any, values: Record<string, string>) => {
-    if (multi && needsLiveConfirm(req, chosen, hostVar) && !read(liveOkKey)) { setLiveAsk({ req, values, dontAsk: false }); return; }
-    send(req, values);
+  const go = (req: any, values: Record<string, string>, blanks: string[] = []) => {
+    if (multi && needsLiveConfirm(req, chosen, hostVar) && !read(liveOkKey)) { setLiveAsk({ req, values, dontAsk: false, blanks }); return; }
+    send(req, values, blanks);
   };
 
   const resetOne = (req: any) => {
@@ -955,7 +955,7 @@ export default function SharedCollectionPage() {
             const p = pending; setPending(null);
             go(p.req, next);
           }}
-          onRunAnyway={() => { const p = pending; setPending(null); go(p.req, session); }}
+          onRunAnyway={() => { const p = pending; setPending(null); go(p.req, session, p.missing.filter(m => !m.value).map(m => m.name)); }}
           onCancel={() => setPending(null)}
         />
       )}
@@ -969,7 +969,7 @@ export default function SharedCollectionPage() {
             <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11"><input type="checkbox" data-testid="live-dont-ask" checked={liveAsk.dontAsk} onChange={e => setLiveAsk(a => (a ? { ...a, dontAsk: e.target.checked } : a))} className="accent-primary" /> Don’t ask again in this tab</label>
             <div className="flex gap-3 justify-end max-md:flex-col-reverse">
               <button type="button" autoFocus data-testid="live-cancel" onClick={() => setLiveAsk(null)} className="px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
-              <button type="button" data-testid="live-send" onClick={() => { const a = liveAsk; setLiveAsk(null); if (a.dontAsk) write(liveOkKey, '1'); send(a.req, a.values); }} className="px-4 py-2 text-sm rounded-lg bg-danger text-white font-medium hover:opacity-90 max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">Send to {chosen.name}</button>
+              <button type="button" data-testid="live-send" onClick={() => { const a = liveAsk; setLiveAsk(null); if (a.dontAsk) write(liveOkKey, '1'); send(a.req, a.values, a.blanks); }} className="px-4 py-2 text-sm rounded-lg bg-danger text-white font-medium hover:opacity-90 max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">Send to {chosen.name}</button>
             </div>
           </div>
         </ModalOverlay>
