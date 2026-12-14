@@ -2,7 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from '../../store/authStore';
-import { useCollectionStore, isWorkspaceLoading } from '../../store/collectionStore';
+import { useCollectionStore, isWorkspaceLoading, loseCollectionAccess } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
@@ -18,6 +18,9 @@ function isNewer(r: { version?: number; updatedAt?: any }, tab: { version?: numb
   if (typeof r.version === 'number' && typeof tab.version === 'number') return r.version > tab.version;
   return !!r.updatedAt && !!tab.updatedAt && new Date(r.updatedAt).getTime() > new Date(tab.updatedAt).getTime();
 }
+
+/** Workspaces this tab is joining itself (invite page): the live "workspace:added" update adds no second notice. */
+export const joinedHere = new Set<string>();
 
 export function SocketSync() {
   // Effects key on the id: a rename or role change builds a new workspace object and must not reconnect.
@@ -100,8 +103,29 @@ export function SocketSync() {
     });
     socket.on('collection:created', (data) => useCollectionStore.getState().applyCollectionUpserted(data));
     socket.on('collection:updated', (data) => useCollectionStore.getState().applyCollectionUpserted(data));
-    socket.on('collection:deleted', (id) => useCollectionStore.getState().applyCollectionDeleted(id));
+    // Collection access (docs/plans/collection-access-spec.md): a workspace owner changed what this user can do on one collection.
+    socket.on('collection:access_changed', (p: { workspaceId: string; collectionId: string; name: string; role: string | null; before: string | null; by?: string }) => {
+      if (p.workspaceId !== useAuthStore.getState().activeWorkspace?._id) return;
+      const addToast = useToastStore.getState().addToast;
+      if (!p.role) {
+        // Clean tabs close; a tab with unsaved changes stays, marked, without Save, until the user closes it. The same
+        // path whatever took the access away (row removed, restricted, made limited: see dropTabsWithoutAccess).
+        void loseCollectionAccess(p.collectionId, p.name);
+      } else {
+        const unmark = <T extends { collectionId?: string; lostAccess?: string } | null>(t: T): T => (t && t.collectionId === p.collectionId && t.lostAccess ? { ...t, lostAccess: undefined } : t);
+        useRequestStore.setState((st) => ({ tabs: st.tabs.map(unmark), activeRequest: unmark(st.activeRequest) }));
+        if (!p.before) addToast('success', `${p.by || 'A workspace owner'} gave you ${p.role === 'viewer' ? 'view' : 'edit'} access.`, undefined, `“${p.name}” was shared with you`);
+        else if (p.role === 'viewer') addToast('info', 'A workspace owner changed your access.', undefined, `You can now only view “${p.name}”`);
+        else addToast('success', `You can now edit “${p.name}”`);
+      }
+      // The tree brings the collection (or not) with this user's access on it.
+      void useCollectionStore.getState().loadWorkspace(p.workspaceId);
+    });
+    // EXPLORE-R3-TRASH-LIVE: an open Recycle bin reloads on a delete or a restore (a restore arrives as fork-synced).
+    const trashChanged = () => window.dispatchEvent(new Event('trash-changed'));
+    socket.on('collection:deleted', (id) => { useCollectionStore.getState().applyCollectionDeleted(id); trashChanged(); });
     socket.on('collection:fork-synced', (data: any) => {
+      trashChanged();
       useCollectionStore.getState().loadWorkspace(workspaceId);
       // loadWorkspace only refreshes the top-level collection list — an
       // already-open fork's cached folder/request children wouldn't otherwise
@@ -118,9 +142,9 @@ export function SocketSync() {
     });
     socket.on('folder:created', (data) => useCollectionStore.getState().applyFolderUpserted(data));
     socket.on('folder:updated', (data) => useCollectionStore.getState().applyFolderUpserted(data));
-    socket.on('folder:deleted', (id) => useCollectionStore.getState().applyFolderDeleted(id));
+    socket.on('folder:deleted', (id) => { useCollectionStore.getState().applyFolderDeleted(id); trashChanged(); });
     socket.on('request:created', (data) => useCollectionStore.getState().applyRequestUpserted(data));
-    socket.on('request:deleted', (id) => { useCollectionStore.getState().applyRequestDeleted(id); useSnapshotStore.getState().removeForRequest(id); });
+    socket.on('request:deleted', (id) => { useCollectionStore.getState().applyRequestDeleted(id); useSnapshotStore.getState().removeForRequest(id); trashChanged(); });
     socket.on('snapshot:created', (s) => useSnapshotStore.getState().upsert(s));
     // A WSDL was refreshed (or its source URL set): new operation keys ("Not in WSDL"), and a toast for the other members.
     socket.on('schema:updated', (p: any) => {
@@ -158,7 +182,16 @@ export function SocketSync() {
       leaveWorkspace(p.workspaceId, 'You no longer have access to this workspace'));
     // Added to (or duplicated into) a workspace: refresh the list so it shows up without a reload.
     socket.on('workspace:added', async () => {
-      try { useAuthStore.getState().setWorkspaces((await api.get('/workspaces')).data); } catch { /* next focus/reconnect retries */ }
+      try {
+        const before = new Set(useAuthStore.getState().workspaces.map((w: any) => w._id));
+        const list = (await api.get('/workspaces')).data;
+        useAuthStore.getState().setWorkspaces(list);
+        // EXPLORE-R2-INVITE-LIVE: say which workspace just appeared (an invite or a link joined elsewhere).
+        if (before.size) for (const w of Array.isArray(list) ? list : []) {
+          // EXPLORE-R3-JOIN-TOAST: a workspace this tab joined itself already has its own notice.
+          if (!before.has(w._id) && !joinedHere.delete(w._id)) useToastStore.getState().addToast('info', `You now have access to ${w.name}`);
+        }
+      } catch { /* next focus/reconnect retries */ }
     });
     socket.on('workspace:role_changed', (p: { workspaceId: string; role: string }) => {
       const auth = useAuthStore.getState();
@@ -167,6 +200,8 @@ export function SocketSync() {
       if (auth.activeWorkspace?._id === p.workspaceId) {
         auth.setActiveWorkspace(patch(auth.activeWorkspace));
         useToastStore.getState().addToast('info', `Your role in this workspace is now ${p.role}`);
+        // To or from Limited changes which collections this user sees.
+        void useCollectionStore.getState().loadWorkspace(p.workspaceId);
       }
     });
     socket.on('workspace:updated', (p: { _id: string; name: string; description?: string; isPublic?: boolean }) => {

@@ -22,6 +22,21 @@ export function parseUrlParams(url: string): KeyValueItem[] {
   }
 }
 
+/**
+ * The Params rows after the URL was typed (EXPLORE-R2-PARAMS): the URL's query, each row keeping the description it had,
+ * then the unchecked rows (they are not in the URL). An enabled row the URL no longer has is gone.
+ */
+export function paramsForUrl(url: string, prev: KeyValueItem[]): KeyValueItem[] {
+  const parsed = parseUrlParams(url);
+  const used = new Set<KeyValueItem>();
+  const rows = parsed.map((p) => {
+    const old = prev.find((o) => o.enabled && o.key === p.key && !used.has(o));
+    if (old) used.add(old);
+    return old?.description ? { ...p, description: old.description } : p;
+  });
+  return [...rows, ...prev.filter((o) => !o.enabled)];
+}
+
 /** encodeURIComponent that leaves {{variables}} as they are, so they are still substituted on send. */
 const encodeKeepingVars = (s: string) => s.split(/(\{\{[^{}]*\}\})/).map((part, i) => (i % 2 ? part : encodeURIComponent(part))).join('');
 

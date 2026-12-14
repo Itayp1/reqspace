@@ -742,6 +742,20 @@ test('missing variable scope defaults to Personal', async ({ page }) => {
   await expect(dialog.getByLabel('Scope for seg')).toHaveValue('profile');
 });
 
+test('[R4-EMPTY-SECRET] a missing variable left empty is not created: the next run asks for it again', async ({ page }) => {
+  await registerUser(page, 'mvt-empty');
+  const dialog = await openMissingModal(page, ['seg', 'apiKey']);
+  await page.getByTestId('missing-var-value-seg').fill('v1');
+  await expect(page.getByTestId('missing-variables-create')).toHaveText('Create & Run (1)');
+  await page.getByTestId('missing-variables-create').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId('collection-runner-row').first()).toContainText('200');
+  await page.getByTestId('collection-runner-reset-btn').click();
+  await page.getByTestId('collection-runner-run-btn').click();
+  await expect(dialog).toContainText('apiKey');
+  await expect(dialog).not.toContainText('seg');
+});
+
 test('missing variable can be created in a chosen environment', async ({ page }) => {
   const email = await registerUser(page, 'mvt2');
   const wsId = await activeWorkspaceId(page);
@@ -971,6 +985,30 @@ test('[UI-F05] one recommendation names the environment that defines ALL missing
   await dialog.getByTestId('missing-var-activate-env').click();
   await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', staging.id ?? staging._id);
   await expect(page.getByTestId('missing-variables-modal')).toHaveCount(0);
+  await api.dispose();
+});
+
+test('[EXPLORE-R3-ENVSWITCH] an environment that lacks a variable the active one supplies is not switched to; its value is copied and the send works', async ({ page }) => {
+  const email = await registerUser(page, 'mvr3');
+  const wsId = await activeWorkspaceId(page);
+  const api = await apiAs(email);
+  const v = (key: string, value: string) => ({ key, initialValue: value, currentValue: value, type: 'default', enabled: true });
+  const local = await (await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'R3 Local', variables: [v('baseUrl', 'https://mvr3.example.test')] } })).json();
+  await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'R3 Globals', variables: [v('org', 'acme')] } });
+  const hits: string[] = [];
+  await page.route('https://mvr3.example.test/**', (route) => { hits.push(route.request().url()); return route.fulfill({ status: 200, body: 'ok' }); });
+  await page.reload();
+  await pickOption(page, 'env-select', 'R3 Local');
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('request-url-input').fill('{{baseUrl}}/orgs/{{org}}');
+  await page.getByTestId('request-send-btn').click();
+  const dialog = page.getByTestId('missing-variables-modal');
+  await expect(dialog.getByTestId('missing-var-activate-env')).toHaveCount(0);
+  await expect(dialog.getByTestId('missing-var-copy-note')).toContainText('R3 Globals has no baseUrl');
+  await dialog.getByTestId('missing-var-copy-env').click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => hits).toEqual(['https://mvr3.example.test/orgs/acme']);
+  await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', local.id ?? local._id);
   await api.dispose();
 });
 

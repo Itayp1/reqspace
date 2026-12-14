@@ -21,6 +21,8 @@ export interface RunInput {
   settings: { followRedirects: boolean; verifySsl: boolean; timeout: number };
   /** Hosts scripts may call (--allow-host). A script request to any other host fails. */
   allowedHosts?: string[];
+  /** --bail: the run ends at the first request that fails; the rest are not run. */
+  bail?: boolean;
 }
 
 export interface RunIo {
@@ -165,6 +167,7 @@ export async function runCollection(input: RunInput, io: RunIo): Promise<RunResu
         Object.assign(row, { status: 500, statusText: 'Error', time: 0, passed: false, error: err.message || String(err), tests: preTests });
       }
       io.onResult(row);
+      if (input.bail && !row.passed) return results;
       if (next === null) break;
       i = jumpIndex(requests, i, next);
       if (input.delayMs > 0 && (i + 1 < requests.length || iteration + 1 < input.iterations)) {

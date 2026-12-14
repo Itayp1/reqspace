@@ -62,6 +62,7 @@ test.describe('Request Operations', () => {
     // and gets auto-selected by the modal, so this is just name + submit.
     await page.getByTestId('request-save-btn').click();
     await page.getByTestId('save-req-name-input').fill('My GET Request');
+    await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'Test Collection', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await page.getByTestId('save-req-submit-btn').click();
     await expect(page.getByTestId('save-req-name-input')).toBeHidden();
     // Save opens the collection. Clicking the row toggles it shut.
@@ -110,6 +111,7 @@ test.describe('Request Operations', () => {
 
     await page.getByTestId('request-save-btn').click();
     await page.getByTestId('save-req-name-input').fill('Bearer Test');
+    await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'Test Collection', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await page.getByTestId('save-req-submit-btn').click();
     await expect(page.getByTestId('dirty-indicator')).not.toBeVisible();
 
@@ -143,6 +145,7 @@ test.describe('Request Operations', () => {
 
     await page.getByTestId('request-save-btn').click();
     await page.getByTestId('save-req-name-input').fill('Basic Test');
+    await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'Test Collection', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await page.getByTestId('save-req-submit-btn').click();
     await expect(page.getByTestId('dirty-indicator')).not.toBeVisible();
 
@@ -227,6 +230,7 @@ test.describe('Request Operations', () => {
 
     await page.getByTestId('request-save-btn').click();
     await page.getByTestId('save-req-name-input').fill('JSON Test');
+    await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'Test Collection', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await page.getByTestId('save-req-submit-btn').click();
     await expect(page.getByTestId('dirty-indicator')).not.toBeVisible();
 
@@ -262,6 +266,7 @@ test.describe('Request Operations', () => {
 
     await page.getByTestId('request-save-btn').click();
     await page.getByTestId('save-req-name-input').fill('Form Test');
+    await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'Test Collection', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await page.getByTestId('save-req-submit-btn').click();
     await expect(page.getByTestId('dirty-indicator')).not.toBeVisible();
 
@@ -298,6 +303,7 @@ test.describe('Request Operations', () => {
 
     await page.getByTestId('request-save-btn').click();
     await page.getByTestId('save-req-name-input').fill('UrlEncoded Test');
+    await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'Test Collection', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await page.getByTestId('save-req-submit-btn').click();
     await expect(page.getByTestId('dirty-indicator')).not.toBeVisible();
 
@@ -333,6 +339,7 @@ test.describe('Request Operations', () => {
     // Save request to clear dirty state
     await page.getByTestId('request-save-btn').click();
     await page.getByTestId('save-req-name-input').fill('Dirty Test Request');
+    await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'Test Collection', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await page.getByTestId('save-req-submit-btn').click();
 
     // Dirty indicator should be gone after save
@@ -392,6 +399,7 @@ test.describe('Request Operations', () => {
     await page.waitForTimeout(600);
     await page.getByTestId('request-save-btn').click();
     await page.getByTestId('save-req-name-input').fill('Undo After Save');
+    await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'Test Collection', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await page.getByTestId('save-req-submit-btn').click();
     await expect(page.getByTestId('dirty-indicator')).not.toBeVisible();
     await page.waitForTimeout(600);

@@ -1,5 +1,5 @@
 import { test, expect, registerApi } from '../fixtures';
-import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, registerUser, createCollectionUi, openNodeMenu, treeNode, apiAs, loginUi, expandNode } from '../helpers';
+import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, registerUser, createCollectionUi, openNodeMenu, treeNode, apiAs, loginUi, expandNode, addViaMenu } from '../helpers';
 import { seedRequest } from '../requests/seed';
 import { type Page } from '@playwright/test';
 const uuidv4 = () => require('crypto').randomUUID();
@@ -113,6 +113,8 @@ test.describe('Collection Operations', () => {
     await folderNode.getByTestId('action-menu-btn').click();
 
     await page.getByTestId('action-menu-delete').click();
+    // EXPLORE-R2-FOLDER-DEL: the dialog says what goes with the folder and where, like the collection one.
+    await expect(page.getByRole('alertdialog')).toContainText('Delete "Test Folder"? It moves to the recycle bin with all its folders and requests.');
     await page.getByTestId('confirm-btn').click();
 
     await expect(page.getByTestId('node-Test Folder')).not.toBeVisible();
@@ -1291,7 +1293,7 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'DocsFol' } })).json();
     const folder = await (await api.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Orders' } })).json();
     const sub = await (await api.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Refunds', parentFolderId: idOf(folder) } })).json();
-    await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Create order', method: 'POST', url: 'https://o.test/orders', folderId: idOf(folder) } });
+    await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Create order', method: 'POST', url: 'https://o.test/orders?dryRun=true', params: [{ key: 'dryRun', value: 'true', enabled: true, description: 'Validate only, do not store' }], folderId: idOf(folder) } });
     await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Refund order', method: 'POST', url: 'https://o.test/refunds', folderId: idOf(sub) } });
     await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Outside', method: 'GET', url: 'https://o.test/outside' } });
     const localEnv = await (await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Laptop', variables: [{ key: 'baseUrl', currentValue: 'http://localhost:8080', type: 'default', enabled: true }] } })).json();
@@ -1303,6 +1305,8 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     await expect(modal).toContainText('DocsFol / Orders Documentation');
     await expect(modal.getByTestId('doc-request-Refund order')).toBeVisible();
     await expect(modal.getByTestId('doc-request-Outside')).toHaveCount(0);
+    // Query params are documented with their descriptions.
+    await expect(modal.getByTestId('doc-request-Create order').getByTestId('doc-params')).toContainText('Validate only, do not store');
     await expect(modal.getByTestId('docs-share-link-btn')).toHaveCount(0);
     // An environment that points at localhost would not work on the reader's computer: say so.
     await expect(modal.getByTestId('docs-local-warning')).toHaveCount(0);
@@ -1319,6 +1323,63 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     await expect(page.getByTestId('doc-folder-Refunds')).toBeVisible();
     await expect(page.getByTestId('doc-request-Refund order')).toBeVisible();
     await expect(page.getByTestId('doc-request-Outside')).toHaveCount(0);
+  });
+
+  test('[EXPLORE-R3-DESC] [DESCRIPTIONS] the documentation preview and the downloaded file draw collection, folder and request descriptions as Markdown, line breaks kept', async ({ page }) => {
+    const { api, wsId } = await seedTreeUser(page, 'docsdesc');
+    const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'DocsDesc', description: 'Collection line 1\nCollection line 2' } })).json();
+    const folder = await (await api.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Orders', description: 'Folder line A\nFolder line B' } })).json();
+    const getOrder = await (await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Get order', method: 'GET', url: 'https://o.test/orders/1', folderId: idOf(folder), description: 'Request line 1\n**Request line 2**\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n<img src=x onerror="window.__xss=1">' } })).json();
+    // EXPLORE-R3-NOTIME: an example with no time (0, e.g. imported) shows none in the file, not "0 ms".
+    expect((await api.post(`/api/requests/${idOf(getOrder)}/snapshots`, { data: { name: 'Imported', request: { method: 'GET', url: 'https://o.test/orders/1' },
+      response: { status: 200, statusText: 'OK', headers: {}, body: '{}', responseTime: 0, size: 2 } } })).status()).toBe(201);
+    await page.reload();
+    await openNodeMenu(page, 'DocsDesc');
+    await menuItem(page, /documentation/i).click();
+    const modal = page.getByTestId('documentation-modal');
+    expect(await modal.getByTestId('doc-description').innerText()).toBe('Collection line 1\nCollection line 2');
+    expect(await modal.getByTestId('doc-folder-Orders').getByTestId('doc-folder-description').innerText()).toBe('Folder line A\nFolder line B');
+    const reqDesc = modal.getByTestId('doc-request-Get order').getByTestId('doc-request-description');
+    await expect(reqDesc.locator('p').first()).toHaveText('Request line 1Request line 2');
+    await expect(reqDesc.locator('strong')).toHaveText('Request line 2');
+    await expect(reqDesc.locator('table td')).toHaveText(['1', '2']);
+    await expect(reqDesc.locator('img')).toHaveCount(0);
+    const [download] = await Promise.all([page.waitForEvent('download'), modal.getByTestId('docs-download-html-btn').click()]);
+    const file = test.info().outputPath('desc-docs.html');
+    await download.saveAs(file);
+    await page.goto('file://' + file);
+    expect(await page.getByTestId('doc-folder-description').innerText()).toBe('Folder line A\nFolder line B');
+    const panel = page.getByTestId('doc-request-Get order');
+    await panel.locator('summary').click();
+    await expect(panel.getByTestId('doc-examples')).toContainText('Imported');
+    await expect(panel.getByTestId('doc-examples')).not.toContainText(' ms');
+    // The file draws the same Markdown: the HTML was sanitised when it was made, nothing in it runs.
+    const fileDesc = panel.getByTestId('doc-request-description');
+    await expect(fileDesc.locator('strong')).toHaveText('Request line 2');
+    await expect(fileDesc.locator('table td')).toHaveText(['1', '2']);
+    await expect(fileDesc.locator('img')).toHaveCount(0);
+    await expect(fileDesc).toContainText('<img src=x onerror="window.__xss=1">');
+    expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
+  });
+
+  test('[EXPLORE-R3-DOCSENV] the documentation preview shows the URLs with the chosen environment\'s values, a secret masked', async ({ page }) => {
+    const { api, wsId } = await seedTreeUser(page, 'docsenv');
+    const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'DocsEnv' } })).json();
+    await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Get order', method: 'GET', url: '{{baseUrl}}/orders?key={{apiKey}}&id={{orderId}}' } });
+    const env = await (await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Test', variables: [
+      { key: 'baseUrl', currentValue: 'https://docs-env.test', type: 'default', enabled: true },
+      { key: 'apiKey', currentValue: 'ENVKEY999', type: 'secret', enabled: true },
+    ] } })).json();
+    await page.reload();
+    await openNodeMenu(page, 'DocsEnv');
+    await menuItem(page, /documentation/i).click();
+    const modal = page.getByTestId('documentation-modal');
+    await modal.getByTestId('docs-env-select').selectOption('');
+    const url = modal.getByTestId('doc-request-Get order').getByTestId('doc-request-url');
+    await expect(url).toHaveText('{{baseUrl}}/orders?key={{apiKey}}&id={{orderId}}');
+    await modal.getByTestId('docs-env-select').selectOption(idOf(env));
+    await expect(url).toHaveText('https://docs-env.test/orders?key=••••••••&id={{orderId}}');
+    await expect(modal).not.toContainText('ENVKEY999');
   });
 
   test('[C10.5] a failure part-way through Copy to Workspace leaves no partial collection', async ({ page }) => {
@@ -1405,6 +1466,13 @@ test('UI-BDI-DIALOG: the delete dialog isolates the collection name', async ({ p
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.locator('bdi')).toHaveText(name);
   await expect(dialog).toContainText(`Delete "${name}"? It moves to the recycle bin with all its folders and requests.`);
+  await page.getByTestId('confirm-cancel-btn').click();
+
+  // EXPLORE-R3-DEL-COPY: the request dialog says where it goes, like the folder and collection ones.
+  await addViaMenu(page, name, 'new-request', 'BdiReq');
+  await openNodeMenu(page, 'BdiReq');
+  await page.getByTestId('action-menu-delete').click();
+  await expect(page.getByRole('alertdialog')).toContainText('Delete "BdiReq"? It moves to the recycle bin.');
 });
 
 test('a deleted collection comes back from the recycle bin, and the owner can empty it', async ({ page }) => {
@@ -1432,4 +1500,45 @@ test('a deleted collection comes back from the recycle bin, and the owner can em
   await bin.getByRole('button', { name: 'Empty recycle bin' }).click();
   await page.getByRole('alertdialog').getByTestId('confirm-btn').click();
   await expect(bin).toContainText('The recycle bin is empty');
+});
+
+// EXPLORE-R2-TRASH: a request read while its folder was in the bin answered 404 for 30 s after the restore
+// (the server remembered "not found"), so the open tab fell back to the list data.
+test('a request inside a restored folder opens right away, also when it was asked for while deleted', async ({ page }) => {
+  await seedRequest(page, 'trashreq', 'https://example.test/x');
+  const ws = await (await page.request.get('/api/workspaces')).json();
+  const list = Array.isArray(ws) ? ws : ws.workspaces;
+  const wsId = (list.find((w: any) => w.isPersonal) ?? list[0])._id;
+  const cols = await (await page.request.get(`/api/workspaces/${wsId}/collections`)).json();
+  const colId = (Array.isArray(cols) ? cols : cols.collections)[0]._id;
+  const folder = await (await page.request.post(`/api/collections/${colId}/folders`, { data: { name: 'Archive' } })).json();
+  const created = await page.request.post(`/api/collections/${colId}/requests`, { data: { name: 'List admins', method: 'GET', url: 'https://example.test/admins', folderId: folder._id } });
+  expect(created.ok()).toBeTruthy();
+  const reqId = (await created.json())._id;
+
+  expect((await page.request.delete(`/api/folders/${folder._id}`)).ok()).toBeTruthy();
+  expect((await page.request.get(`/api/requests/${reqId}`)).status()).toBe(404);
+  const entry = (await (await page.request.get(`/api/workspaces/${wsId}/trash`)).json()).find((e: any) => e.name === 'Archive');
+  expect((await page.request.post(`/api/workspaces/${wsId}/trash/${entry._id}/restore`, { data: {} })).ok()).toBeTruthy();
+
+  const back = await page.request.get(`/api/requests/${reqId}`);
+  expect(back.status()).toBe(200);
+  expect((await back.json()).url).toBe('https://example.test/admins');
+});
+
+
+// EXPLORE-R3-EMPTY-503: with the database down, the tree load failed and the app showed an empty workspace
+// ("No collections yet") while a teammate saw the Database Connection Error screen.
+test.describe('database down while loading the tree', () => {
+  test.use({ allowFpErrors: [/503/] });
+  test('[EXPLORE-R3-EMPTY-503] a 503 on the tree shows the connection error screen, not an empty workspace', async ({ page }) => {
+    await registerUser(page, 'tree503');
+    await page.route('**/api/workspaces/*/tree**', (route) => route.fulfill({
+      status: 503, contentType: 'application/json',
+      body: JSON.stringify({ message: 'Database not available', dbError: 'Database is not connected', dbStatus: 'error' }),
+    }));
+    await page.reload();
+    await expect(page.getByText('Database Connection Error')).toBeVisible();
+    await expect(page.getByText('No collections yet')).toHaveCount(0);
+  });
 });

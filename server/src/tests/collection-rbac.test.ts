@@ -249,6 +249,15 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       return res.body as { collectionId: string; schemaId: string };
     };
 
+    // EXPLORE-R3-WSDL-4: the WSDL tab said "Last refreshed: Never" right after the import.
+    it('a WSDL import counts as its first refresh: refreshedAt / refreshedBy are set', async () => {
+      const before = Date.now();
+      const { collectionId } = await makeWsdlCollection('http://x.test/ping.wsdl');
+      const [row] = await schemasOf(collectionId);
+      expect(row.refreshedBy).toBeTruthy();
+      expect(new Date(row.refreshedAt).getTime()).toBeGreaterThanOrEqual(before - 1000);
+    });
+
     it('round trip: the document is in the file once, the imported requests link to a new copy and validation works', async () => {
       const { collectionId, schemaId } = await makeWsdlCollection();
       const file = (await as(request(server).get(`/api/collections/${collectionId}/export?includeSecrets=true`))).body;
@@ -442,6 +451,43 @@ describe('FEAT-5.1 Collection-level RBAC', () => {
       expect(entries.some((e) => e.name === 'r0')).toBe(false);
       await api('delete', `/api/workspaces/${workspace.id}/trash/${entries[0]._id}`).expect(403);
       await api('delete', `/api/workspaces/${workspace.id}/trash`).expect(403);
+    });
+  });
+
+  describe('DESCRIPTIONS: edits are limited to 100,000 characters, imported ones are kept whole', () => {
+    const api = (method: 'put' | 'post' | 'get', url: string) => (request(server) as any)[method](url).set('Cookie', `token=${token}`);
+    const long = 'x'.repeat(100_001);
+    const fits = 'y'.repeat(100_000);
+
+    it('saves a Markdown description on a collection, a folder and a request, and refuses one over the limit with a clear 400', async () => {
+      const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Described', createdBy: editorUser.id, roles: '[]' });
+      const folder = (await api('post', `/api/collections/${col.id}/folders`).send({ name: 'F' }).expect(201)).body;
+      const fid = folder.id ?? folder._id;
+      const created = (await api('post', `/api/collections/${col.id}/requests`).send({ name: 'R', method: 'GET', url: 'https://x.test' }).expect(201)).body;
+      const rid = created.id ?? created._id;
+
+      expect((await api('put', `/api/collections/${col.id}`).send({ description: '# Orders\n**bold**' }).expect(200)).body.description).toBe('# Orders\n**bold**');
+      expect((await api('put', `/api/folders/${fid}`).send({ description: fits }).expect(200)).body.description).toHaveLength(100_000);
+      expect((await api('put', `/api/requests/${rid}`).send({ description: 'Returns **201**.' }).expect(200)).body.description).toBe('Returns **201**.');
+
+      for (const url of [`/api/collections/${col.id}`, `/api/folders/${fid}`, `/api/requests/${rid}`]) {
+        const res = await api('put', url).send({ description: long });
+        expect(res.status).toBe(400);
+        expect(res.body).toMatchObject({ code: 'DESCRIPTION_TOO_LONG', message: 'The description is longer than 100,000 characters.' });
+      }
+      // Nothing of a refused save is stored.
+      expect((await api('get', `/api/requests/${rid}`).expect(200)).body.description).toBe('Returns **201**.');
+      expect((await SqlCollection.findByPk(col.id))!.description).toBe('# Orders\n**bold**');
+    });
+
+    it('a save that resends an unchanged longer (imported) description goes through; changing it is refused', async () => {
+      const col = await SqlCollection.create({ workspaceId: workspace.id, name: 'Imported', createdBy: editorUser.id, roles: '[]', description: long });
+      const req = await SqlRequest.create({ collectionId: col.id, name: 'Imported req', method: 'GET', url: 'https://x.test', description: long, createdBy: editorUser.id } as any);
+      await api('put', `/api/collections/${col.id}`).send({ description: long, preRequestScript: '// ok' }).expect(200);
+      await api('put', `/api/requests/${req.id}`).send({ description: long, url: 'https://y.test' }).expect(200);
+      expect((await api('put', `/api/requests/${req.id}`).send({ description: long + 'z' })).status).toBe(400);
+      // Shortening it under the limit is an ordinary edit.
+      expect((await api('put', `/api/requests/${req.id}`).send({ description: 'short' }).expect(200)).body.description).toBe('short');
     });
   });
 
@@ -726,4 +772,616 @@ describe('workspace role cache invalidation', () => {
     });
   });
 });
+});
+
+// ── COLLECTION-ACCESS (docs/plans/collection-access-spec.md): who in the workspace can open each collection ──
+describe('COLLECTION-ACCESS per-collection access', () => {
+  const server = loopbackServer(app);
+  const { effectiveRole } = require('../utils/collectionAccess') as typeof import('../utils/collectionAccess');
+  const U: Record<string, any> = {};
+  const T: Record<string, string> = {};
+  let ws: any; let open: any; let shut: any; let raised: any;
+  let openReq: any; let shutReq: any; let shutFolder: any; let raisedReq: any;
+  const as = (who: string) => ({
+    get: (url: string) => request(server).get(url).set('Cookie', `token=${T[who]}`),
+    put: (url: string, body?: any) => request(server).put(url).set('Cookie', `token=${T[who]}`).send(body),
+    post: (url: string, body?: any) => request(server).post(url).set('Cookie', `token=${T[who]}`).send(body),
+    del: (url: string) => request(server).delete(url).set('Cookie', `token=${T[who]}`),
+  });
+  const list = (...entries: any[]) => JSON.stringify(entries);
+
+  beforeAll(async () => {
+    _setDbStatusForTest('ok');
+    initSequelize({ type: 'sqlite', storagePath: ':memory:' });
+    initSqlModels();
+    await getSequelize().sync();
+    await SystemConfigRepository.ensure();
+    const tag = randomUUID().slice(0, 8);
+    for (const k of ['owner', 'editor', 'editor2', 'viewer', 'limited', 'outsider']) {
+      U[k] = await SqlUser.create({ name: `CA ${k}`, email: `ca-${k}-${tag}@example.com`, passwordHash: 'hash' });
+      T[k] = sign({ sub: U[k].id }, getJwtSecret() as string, { expiresIn: '1h' });
+    }
+    ws = await SqlWorkspace.create({ name: 'Acme team', ownerId: U.owner.id });
+    await writeWorkspaceMembers(ws.id, [
+      { userId: U.owner.id, role: 'owner' }, { userId: U.editor.id, role: 'editor' }, { userId: U.editor2.id, role: 'editor' },
+      { userId: U.viewer.id, role: 'viewer' }, { userId: U.limited.id, role: 'limited' },
+    ]);
+    open = await SqlCollection.create({ workspaceId: ws.id, name: 'Orders API', createdBy: U.owner.id, roles: '[]' });
+    // Only the list: the editor may only view it, the limited member may edit it; editor2 and the viewer are left out.
+    shut = await SqlCollection.create({ workspaceId: ws.id, name: 'Payments API', createdBy: U.owner.id, access: 'listed',
+      roles: list({ userId: U.editor.id, role: 'viewer' }, { userId: U.limited.id, role: 'editor' }) } as any);
+    // Open to everyone, and the viewer is raised to Can edit on it (owner decision Q3).
+    raised = await SqlCollection.create({ workspaceId: ws.id, name: 'Partners API', createdBy: U.owner.id, roles: list({ userId: U.viewer.id, role: 'editor' }) });
+    const { SqlFolder } = await import('../db/sql-models');
+    shutFolder = await SqlFolder.create({ collectionId: shut.id, name: 'Cards' });
+    openReq = await SqlRequest.create({ collectionId: open.id, name: 'Get order', method: 'GET', url: 'http://x.test/o', createdBy: U.owner.id });
+    shutReq = await SqlRequest.create({ collectionId: shut.id, folderId: shutFolder.id, name: 'Charge card', method: 'POST', url: 'http://x.test/p', createdBy: U.owner.id });
+    raisedReq = await SqlRequest.create({ collectionId: raised.id, name: 'List partners', method: 'GET', url: 'http://x.test/q', createdBy: U.owner.id });
+  });
+
+  describe('the rule (effective access)', () => {
+    const c = (access: string, roles: any[] = []) => ({ workspaceId: 'w', access, roles });
+    it.each([
+      ['owner always edits, even when not listed', 'owner', c('listed'), 'owner'],
+      ['the list raises a viewer', 'viewer', c('everyone', [{ userId: 'u', role: 'editor' }]), 'editor'],
+      ['the list lowers an editor', 'editor', c('everyone', [{ userId: 'u', role: 'viewer' }]), 'viewer'],
+      ['open to everyone: the workspace role', 'editor', c('everyone'), 'editor'],
+      ['open to everyone: a viewer views', 'viewer', c('everyone'), 'viewer'],
+      ['only the list: left out', 'editor', c('listed'), null],
+      ['only the list: listed', 'viewer', c('listed', [{ userId: 'u', role: 'viewer' }]), 'viewer'],
+      ['limited, not listed: nothing, even open to everyone', 'limited', c('everyone'), null],
+      ['limited, listed: the access in the list', 'limited', c('everyone', [{ userId: 'u', role: 'editor' }]), 'editor'],
+      ['not a member: nothing', null, c('everyone'), null],
+      ['an email invite is not the user', 'viewer', c('listed', [{ email: 'u@x.test', role: 'editor' }]), null],
+    ])('%s', (_label, wsRole, col, expected) => {
+      expect(effectiveRole('u', wsRole as any, col as any)).toBe(expected);
+    });
+    it('a super admin always has full access', () => expect(effectiveRole('u', null, c('listed') as any, true)).toBe('owner'));
+  });
+
+  describe('tree and lists show only what the person can open', () => {
+    const names = (res: any) => res.body.collections.map((x: any) => x.name).sort();
+    it('a full member does not see a collection open only to the list; the list is not sent', async () => {
+      const res = await as('viewer').get(`/api/workspaces/${ws.id}/tree`).expect(200);
+      expect(names(res)).toEqual(['Orders API', 'Partners API']);
+      expect(res.body.requests.map((r: any) => r._id)).not.toContain(shutReq.id);
+      expect(res.body.folders.map((f: any) => f._id)).not.toContain(shutFolder.id);
+      for (const col of res.body.collections) expect(col.roles).toBeUndefined();
+      expect(res.body.collections.find((x: any) => x.name === 'Partners API').myRole).toBe('editor');
+      expect(res.body.collections.find((x: any) => x.name === 'Orders API').myRole).toBe('viewer');
+    });
+    it('a limited member sees only the collections shared with them, with the access shown in the list', async () => {
+      const res = await as('limited').get(`/api/workspaces/${ws.id}/tree`).expect(200);
+      expect(names(res)).toEqual(['Payments API']);
+      expect(res.body.collections[0]).toEqual(expect.objectContaining({ access: 'listed', myRole: 'editor' }));
+      expect(names({ body: { collections: (await as('limited').get(`/api/workspaces/${ws.id}/collections`).expect(200)).body } })).toEqual(['Payments API']);
+    });
+    it('the owner sees everything, the editor sees the restricted one view-only', async () => {
+      expect(names(await as('owner').get(`/api/workspaces/${ws.id}/tree`).expect(200))).toEqual(['Orders API', 'Partners API', 'Payments API']);
+      const ed = await as('editor').get(`/api/workspaces/${ws.id}/tree`).expect(200);
+      expect(ed.body.collections.find((x: any) => x.name === 'Payments API').myRole).toBe('viewer');
+      expect(names(await as('editor2').get(`/api/workspaces/${ws.id}/tree`).expect(200))).toEqual(['Orders API', 'Partners API']);
+    });
+    it('a non-member sees nothing', async () => {
+      expect((await as('outsider').get(`/api/workspaces/${ws.id}/tree`)).status).toBe(403);
+    });
+  });
+
+  // F2P: before collection access, folder and request routes ignored the collection entirely.
+  describe('every read and write path checks the collection', () => {
+    it('folders and requests of a collection the caller cannot open are not found', async () => {
+      const v = as('viewer');
+      expect((await v.get(`/api/collections/${shut.id}/folders`)).status).toBe(404);
+      expect((await v.get(`/api/collections/${shut.id}/requests`)).status).toBe(404);
+      expect((await v.get(`/api/requests/${shutReq.id}`)).status).toBe(404);
+      expect((await v.post(`/api/requests/${shutReq.id}/comments`, { text: 'hi' })).status).toBe(404);
+      const e2 = as('editor2');
+      expect((await e2.put(`/api/requests/${shutReq.id}`, { name: 'x' })).status).toBe(404);
+      expect((await e2.put(`/api/folders/${shutFolder.id}`, { name: 'x' })).status).toBe(404);
+      expect((await e2.del(`/api/folders/${shutFolder.id}`)).status).toBe(404);
+      expect((await e2.del(`/api/requests/${shutReq.id}`)).status).toBe(404);
+      expect((await e2.post(`/api/collections/${shut.id}/requests`, { name: 'x', method: 'GET', url: 'http://x.test' })).status).toBe(404);
+      expect((await e2.put(`/api/collections/${shut.id}`, { name: 'x' })).status).toBe(404);
+      expect((await SqlRequest.findByPk(shutReq.id))!.name).toBe('Charge card');
+    });
+    it('Can view on a collection makes its folders and requests read-only, also for a workspace editor', async () => {
+      const e = as('editor');
+      expect((await e.get(`/api/requests/${shutReq.id}`)).status).toBe(200);
+      expect((await e.put(`/api/requests/${shutReq.id}`, { name: 'x' })).status).toBe(403);
+      expect((await e.put(`/api/folders/${shutFolder.id}`, { name: 'x' })).status).toBe(403);
+      expect((await e.del(`/api/requests/${shutReq.id}`)).status).toBe(403);
+      expect((await e.post(`/api/collections/${shut.id}/folders`, { name: 'x' })).status).toBe(403);
+      expect((await e.post(`/api/requests/${shutReq.id}/comments`, { text: 'a viewer may comment' })).status).toBe(200);
+    });
+    it('the list raises: a workspace viewer with Can edit edits that collection (and only that one)', async () => {
+      const v = as('viewer');
+      expect((await v.put(`/api/requests/${raisedReq.id}`, { name: 'Renamed by viewer' })).status).toBe(200);
+      expect((await v.put(`/api/requests/${openReq.id}`, { name: 'x' })).status).toBe(403);
+    });
+    it('a limited member edits what is shared with Can edit and nothing else', async () => {
+      const l = as('limited');
+      expect((await l.put(`/api/requests/${shutReq.id}`, { description: 'by limited' })).status).toBe(200);
+      expect((await l.get(`/api/requests/${openReq.id}`)).status).toBe(404);
+      expect((await l.post(`/api/workspaces/${ws.id}/collections`, { name: 'New' })).status).toBe(403);
+    });
+    it('a move needs Can edit on both ends, and the target must be openable', async () => {
+      expect((await as('editor').put(`/api/requests/${openReq.id}`, { collectionId: shut.id })).status).toBe(403);
+      expect((await as('editor2').put(`/api/requests/${openReq.id}`, { collectionId: shut.id })).status).toBe(404);
+      expect((await SqlRequest.findByPk(openReq.id))!.collectionId).toBe(open.id);
+    });
+    it('copy with saved responses, export, docs and fork refuse a collection the caller cannot open', async () => {
+      const e2 = as('editor2');
+      expect((await e2.post(`/api/collections/${open.id}/requests`, { name: 'copy', method: 'GET', url: 'http://x.test', copySnapshotsFrom: shutReq.id })).status).toBe(404);
+      expect((await e2.get(`/api/collections/${shut.id}/export`)).status).toBe(404);
+      expect((await e2.get(`/api/share/collection/${shut.id}/docs-export`)).status).toBe(404);
+      const personal = await SqlWorkspace.create({ name: 'mine', ownerId: U.editor2.id, isPersonal: true } as any);
+      await writeWorkspaceMembers(personal.id, [{ userId: U.editor2.id, role: 'owner' }]);
+      expect((await e2.post(`/api/collections/${shut.id}/fork`, { targetWorkspaceId: personal.id })).status).toBe(404);
+      expect((await e2.get(`/api/collections/${shut.id}/fork-status`)).status).toBe(404);
+    });
+    it('public links: only full members with Can edit create them; a limited member cannot', async () => {
+      expect((await as('editor2').post(`/api/share/collection/${shut.id}`, { expiresInDays: 7 })).status).toBe(404);
+      expect((await as('editor').post(`/api/share/collection/${shut.id}`, { expiresInDays: 7 })).status).toBe(403);
+      expect((await as('limited').post(`/api/share/collection/${shut.id}`, { expiresInDays: 7 })).status).toBe(403);
+      expect((await as('limited').get(`/api/share/collection/${shut.id}/links`)).status).toBe(403);
+      expect((await as('viewer').post(`/api/share/collection/${raised.id}`, { expiresInDays: 7 })).status).toBe(200);
+    });
+    it('saved responses of a collection the caller cannot open are not listed or served', async () => {
+      const snap = { name: 'ok', request: { method: 'POST', url: 'http://x.test/p' }, response: { status: 200, statusText: 'OK', headers: {}, body: '{}', responseTime: 1, size: 2 } };
+      const made = await as('owner').post(`/api/requests/${shutReq.id}/snapshots`, snap).expect(201);
+      const ids = (await as('viewer').get(`/api/workspaces/${ws.id}/snapshots`).expect(200)).body.map((s: any) => s._id);
+      expect(ids).not.toContain(made.body._id);
+      expect((await as('viewer').get(`/api/snapshots/${made.body._id}`)).status).toBe(404);
+      expect((await as('limited').get(`/api/workspaces/${ws.id}/snapshots`).expect(200)).body.map((s: any) => s._id)).toContain(made.body._id);
+    });
+    it('history stays, but an entry from a collection the person cannot open is not linked to it', async () => {
+      const { SqlHistory } = await import('../db/sql-models');
+      const h = await SqlHistory.create({ userId: U.editor2.id, workspaceId: ws.id, method: 'POST', url: 'http://x.test/p', statusCode: 200,
+        requestData: JSON.stringify({ method: 'POST', url: 'http://x.test/p', name: 'Charge card', requestId: shutReq.id }), responseData: '{}' } as any);
+      const row = (await as('editor2').get(`/api/workspaces/${ws.id}/history`).expect(200)).body.items.find((i: any) => i._id === h.id);
+      expect(row.noAccess).toEqual({ collectionName: 'Payments API' });
+      expect(row.requestSnapshot.requestId).toBeUndefined();
+      expect((await as('editor2').get(`/api/history/${h.id}`).expect(200)).body.requestSnapshot.requestId).toBeUndefined();
+      expect((await as('editor2').post(`/api/history/${h.id}/save`, { collectionId: shut.id })).status).toBe(404);
+    });
+    it('the activity log and the recycle bin leave out what happened in a collection the caller cannot open', async () => {
+      const gone = await SqlRequest.create({ collectionId: shut.id, name: 'To bin', method: 'GET', url: 'http://x.test/b', createdBy: U.owner.id });
+      await as('owner').del(`/api/requests/${gone.id}`).expect(200);
+      await new Promise((r) => setTimeout(r, 50));
+      const acts = (await as('viewer').get(`/api/workspaces/${ws.id}/activity`).expect(200)).body;
+      expect(acts.some((a: any) => a.details?.collectionId === shut.id)).toBe(false);
+      expect((await as('owner').get(`/api/workspaces/${ws.id}/activity`).expect(200)).body.some((a: any) => a.details?.collectionId === shut.id)).toBe(true);
+      expect((await as('viewer').get(`/api/workspaces/${ws.id}/trash`).expect(200)).body.some((e: any) => e.itemId === gone.id)).toBe(false);
+      expect((await as('owner').get(`/api/workspaces/${ws.id}/trash`).expect(200)).body.some((e: any) => e.itemId === gone.id)).toBe(true);
+    });
+    it('a limited member reads environments and Globals like a viewer: secret values blank, no changes', async () => {
+      const { SqlEnvironment } = await import('../db/sql-models');
+      const env = await SqlEnvironment.create({ workspaceId: ws.id, name: 'Dev', createdBy: U.owner.id,
+        variables: JSON.stringify([{ key: 'baseUrl', value: 'http://x.test', enabled: true }, { key: 'token', value: 'S3CRET', enabled: true, type: 'secret' }]) } as any);
+      const envs = (await as('limited').get(`/api/workspaces/${ws.id}/environments`).expect(200)).body;
+      const vars = envs.find((e: any) => e._id === env.id).variables;
+      expect(vars.find((v: any) => v.key === 'baseUrl').value).toBe('http://x.test');
+      expect(vars.find((v: any) => v.key === 'token').value).toBe('');
+      expect((await as('limited').get(`/api/workspaces/${ws.id}/global-environment`)).status).toBe(200);
+      expect((await as('limited').put(`/api/environments/${env.id}`, { name: 'x' })).status).toBe(403);
+      expect((await as('limited').get(`/api/workspaces/${ws.id}`)).status).toBe(200);
+    });
+  });
+
+  describe('Share > People (the access API)', () => {
+    let fresh: any;
+    beforeEach(async () => {
+      fresh = await SqlCollection.create({ workspaceId: ws.id, name: `Fresh ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]' });
+    });
+    const emitted = () => {
+      const calls: Array<{ room: any; event: string; data: any }> = [];
+      const spy = jest.spyOn(io, 'to').mockImplementation(((room: any) => {
+        const op: any = { emit: (event: string, data: any) => { calls.push({ room, event, data }); return true; }, except: () => op };
+        return op;
+      }) as any);
+      return { calls, restore: () => spy.mockRestore() };
+    };
+
+    it('workspace editors with Can edit read it; only owners change it', async () => {
+      const view = (await as('editor').get(`/api/collections/${fresh.id}/access`).expect(200)).body;
+      expect(view).toEqual(expect.objectContaining({ access: 'everyone', canManage: false, workspaceName: 'Acme team' }));
+      expect(view.members).toBeUndefined();
+      expect(view.owners.map((o: any) => o.userId)).toEqual([U.owner.id]);
+      expect((await as('viewer').get(`/api/collections/${fresh.id}/access`)).status).toBe(403);
+      expect((await as('editor').put(`/api/collections/${fresh.id}/access`, { access: 'listed' })).status).toBe(403);
+      expect((await as('editor').put(`/api/collections/${fresh.id}/access/people`, { userId: U.viewer.id, role: 'editor' })).status).toBe(403);
+      const own = (await as('owner').get(`/api/collections/${fresh.id}/access`).expect(200)).body;
+      expect(own.canManage).toBe(true);
+      expect(own.members.map((m: any) => m.workspaceRole).sort()).toEqual(['editor', 'editor', 'limited', 'viewer']);
+    });
+
+    it('restricting keeps the ticked people, tells each affected person, and is logged', async () => {
+      const ev = emitted();
+      let res;
+      try {
+        res = await as('owner').put(`/api/collections/${fresh.id}/access`, { access: 'listed', keep: [{ userId: U.editor.id, role: 'editor' }] }).expect(200);
+      } finally { ev.restore(); }
+      expect(res.body.access).toBe('listed');
+      expect(res.body.people).toEqual([expect.objectContaining({ userId: U.editor.id, role: 'editor', workspaceRole: 'editor' })]);
+      const changed = ev.calls.filter((c) => c.event === 'collection:access_changed');
+      expect(changed.map((c) => c.room).sort()).toEqual([`user:${U.editor2.id}`, `user:${U.viewer.id}`].sort());
+      expect(changed[0].data).toEqual(expect.objectContaining({ collectionId: fresh.id, role: null, workspaceId: ws.id }));
+      expect((await as('viewer').get(`/api/collections/${fresh.id}/requests`)).status).toBe(404);
+      expect((await as('editor').get(`/api/collections/${fresh.id}/requests`)).status).toBe(200);
+      await new Promise((r) => setTimeout(r, 50));
+      const { SqlAuditLog } = await import('../db/sql-models');
+      const log = await SqlAuditLog.findOne({ where: { action: 'collection.access_change', targetId: ws.id }, order: [['createdAt', 'DESC']] }) as any;
+      const details = typeof log.details === 'string' ? JSON.parse(log.details) : log.details;
+      expect(details).toEqual(expect.objectContaining({ collectionId: fresh.id, access: { from: 'everyone', to: 'listed' }, kept: [U.editor.id] }));
+    });
+
+    it('adds, changes and removes one person; the limited member gets it shared, then loses it', async () => {
+      const ev = emitted();
+      try {
+        await as('owner').put(`/api/collections/${fresh.id}/access/people`, { userId: U.limited.id, role: 'viewer' }).expect(200);
+        await as('owner').put(`/api/collections/${fresh.id}/access/people`, { userId: U.limited.id, role: 'editor' }).expect(200);
+        const out = await as('owner').put(`/api/collections/${fresh.id}/access/people`, { userId: U.limited.id, role: null }).expect(200);
+        expect(out.body.people).toEqual([]);
+      } finally { ev.restore(); }
+      const toLimited = ev.calls.filter((c) => c.event === 'collection:access_changed' && c.room === `user:${U.limited.id}`).map((c) => [c.data.before, c.data.role]);
+      expect(toLimited).toEqual([[null, 'viewer'], ['viewer', 'editor'], ['editor', null]]);
+      expect((await as('owner').put(`/api/collections/${fresh.id}/access/people`, { userId: U.owner.id, role: 'viewer' })).body.code).toBe('OWNER');
+      expect((await as('owner').put(`/api/collections/${fresh.id}/access/people`, { userId: U.outsider.id, role: 'viewer' })).status).toBe(404);
+    });
+
+    it('inviting an email makes a limited invite; signing in turns the entry into the person', async () => {
+      const email = `lee-${randomUUID().slice(0, 6)}@vendor.test`;
+      const res = await as('owner').put(`/api/collections/${fresh.id}/access/people`, { email, role: 'viewer' }).expect(200);
+      expect(res.body.people).toEqual([{ email, role: 'viewer', invited: true }]);
+      const invites = (await as('owner').get(`/api/workspaces/${ws.id}`).expect(200)).body.invites;
+      expect(invites.find((i: any) => i.email === email).role).toBe('limited');
+      const lee = await SqlUser.create({ name: 'Lee', email, passwordHash: 'hash' });
+      const leeToken = sign({ sub: lee.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      const tree = await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${leeToken}`).expect(200);
+      expect(tree.body.collections.map((c: any) => c.name)).toEqual([fresh.name]);
+      expect(tree.body.collections[0].myRole).toBe('viewer');
+      const after = (await as('owner').get(`/api/collections/${fresh.id}/access`).expect(200)).body.people;
+      expect(after).toEqual([expect.objectContaining({ userId: lee.id, workspaceRole: 'limited', role: 'viewer' })]);
+    });
+
+    it('cancelling the invite of an email takes it out of the list', async () => {
+      const email = `gone-${randomUUID().slice(0, 6)}@vendor.test`;
+      await as('owner').put(`/api/collections/${fresh.id}/access/people`, { email, role: 'editor' }).expect(200);
+      await as('owner').del(`/api/workspaces/${ws.id}/invites/${encodeURIComponent(email)}`).expect(200);
+      expect((await as('owner').get(`/api/collections/${fresh.id}/access`).expect(200)).body.people).toEqual([]);
+    });
+  });
+
+  describe('live events go only to the people who can open the collection', () => {
+    it('an open collection skips limited members who are not listed', async () => {
+      const { collectionRoom, accessRow } = await import('../utils/collectionAccess');
+      const excepted: string[][] = [];
+      const spy = jest.spyOn(io, 'to').mockImplementation((() => ({ except: (rooms: string[]) => { excepted.push(rooms); return { emit: () => true }; }, emit: () => true })) as any);
+      try { await collectionRoom(ws.id, await accessRow(open.id)); } finally { spy.mockRestore(); }
+      // Every limited member not in its list (others were added by the tests above), and nobody else.
+      expect(excepted).toHaveLength(1);
+      expect(excepted[0]).toContain(`user:${U.limited.id}`);
+      for (const k of ['owner', 'editor', 'editor2', 'viewer']) expect(excepted[0]).not.toContain(`user:${U[k].id}`);
+    });
+    it('a collection open only to the list goes to the sockets of listed people, owners and super admins only', async () => {
+      const { emitToCollection } = await import('../utils/collectionAccess');
+      const admin = await SqlUser.create({ name: 'Admin', email: `ca-admin-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash', isSuperAdmin: true });
+      const sockets = ['owner', 'editor', 'editor2', 'viewer', 'limited', 'outsider'].map((k) => ({ id: `s-${k}`, data: { userId: U[k].id } }))
+        .concat([{ id: 's-admin', data: { userId: admin.id } }, { id: 's-anon', data: {} as any }]);
+      const inSpy = jest.spyOn(io, 'in').mockReturnValue({ fetchSockets: async () => sockets } as any);
+      const sent: any[] = [];
+      const toSpy = jest.spyOn(io, 'to').mockImplementation(((ids: any) => ({ emit: (e: string) => { sent.push([ids, e]); return true; } })) as any);
+      try { await emitToCollection(ws.id, shut.id, 'request:updated', {}); } finally { inSpy.mockRestore(); toSpy.mockRestore(); }
+      expect(sent).toEqual([[['s-owner', 's-editor', 's-limited', 's-admin'], 'request:updated']]);
+    });
+    it('an item moved to a collection someone cannot open is deleted from their tree, not updated', async () => {
+      const { movedAwayRoom, accessRow } = await import('../utils/collectionAccess');
+      const sockets = ['owner', 'editor', 'editor2', 'viewer', 'limited'].map((k) => ({ id: `s-${k}`, data: { userId: U[k].id } }));
+      const inSpy = jest.spyOn(io, 'in').mockReturnValue({ fetchSockets: async () => sockets } as any);
+      const sent: any[] = [];
+      const toSpy = jest.spyOn(io, 'to').mockImplementation(((ids: any) => ({ emit: (e: string) => { sent.push([ids, e]); return true; } })) as any);
+      try { (await movedAwayRoom(ws.id, await accessRow(open.id), await accessRow(shut.id))).emit('request:deleted', 'x'); } finally { inSpy.mockRestore(); toSpy.mockRestore(); }
+      expect(sent).toEqual([[['s-editor2', 's-viewer'], 'request:deleted']]);
+    });
+  });
+
+  describe('workspace members', () => {
+    it('the Limited role can be given and invited', async () => {
+      const someone = await SqlUser.create({ name: 'Noa', email: `ca-noa-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash' });
+      await as('owner').post(`/api/workspaces/${ws.id}/members`, { email: someone.email, role: 'limited' }).expect(201);
+      const t = sign({ sub: someone.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      // Their next request redeems the invite: a limited member with nothing shared sees no collections.
+      expect((await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${t}`).expect(200)).body.collections).toEqual([]);
+      await as('owner').put(`/api/workspaces/${ws.id}/members/${someone.id}`, { role: 'viewer' }).expect(200);
+      expect((await request(server).get(`/api/workspaces/${ws.id}/tree`).set('Cookie', `token=${t}`).expect(200)).body.collections.length).toBeGreaterThan(0);
+      await as('owner').put(`/api/workspaces/${ws.id}/members/${someone.id}`, { role: 'limited' }).expect(200);
+    });
+    it('owners see what each member sees; others do not', async () => {
+      const members = (await as('owner').get(`/api/workspaces/${ws.id}`).expect(200)).body.members;
+      const of = (k: string) => members.find((m: any) => (m.userId?._id ?? m.userId) === U[k].id);
+      expect(of('limited').seesOnly).toEqual(expect.arrayContaining(['Payments API']));
+      expect(of('editor2').doesntSee).toEqual(expect.arrayContaining(['Payments API']));
+      expect(of('owner').seesOnly).toBeUndefined();
+      const asViewer = (await as('viewer').get(`/api/workspaces/${ws.id}`).expect(200)).body.members;
+      expect(asViewer.some((m: any) => m.doesntSee || m.seesOnly)).toBe(false);
+      // What "Make limited" would take away from a full member (the confirmation lists it).
+      expect(of('editor').ifLimited).toEqual(expect.arrayContaining(['Orders API', 'Partners API']));
+      expect(of('editor').ifLimited).not.toContain('Payments API'); // listed there: kept
+      // A limited member has no Members tab: the roster sent to them is their own row only.
+      const asLimited = (await as('limited').get(`/api/workspaces/${ws.id}`).expect(200)).body.members;
+      expect(asLimited.map((m: any) => m.userId?._id ?? m.userId)).toEqual([U.limited.id]);
+    });
+    it('a removed member leaves every list (coming back starts from the role given then)', async () => {
+      const temp = await SqlUser.create({ name: 'Temp', email: `ca-temp-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash' });
+      const { WorkspaceRepository } = await import('../repositories/WorkspaceRepository');
+      await WorkspaceRepository.addMember(ws.id, temp.id, 'limited', U.owner.id);
+      await as('owner').put(`/api/collections/${shut.id}/access/people`, { userId: temp.id, role: 'editor' }).expect(200);
+      await as('owner').del(`/api/workspaces/${ws.id}/members/${temp.id}`).expect(200);
+      const people = (await as('owner').get(`/api/collections/${shut.id}/access`).expect(200)).body.people;
+      expect(people.some((p: any) => p.userId === temp.id)).toBe(false);
+    });
+  });
+
+  // Security review of COLLECTION-ACCESS (2026-12-14): each test failed before its fix.
+  describe('security review follow-ups', () => {
+    const restricted = async (name: string, roles: any[] = []) =>
+      SqlCollection.create({ workspaceId: ws.id, name: `${name} ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, access: 'listed', roles: JSON.stringify(roles) } as any);
+
+    it('SHARE: a link creator restricted out of the collection no longer manages its link; the link keeps working', async () => {
+      const col = await SqlCollection.create({ workspaceId: ws.id, name: `Linked ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]' });
+      await SqlRequest.create({ collectionId: col.id, name: 'r', method: 'GET', url: 'http://x.test/l', createdBy: U.owner.id });
+      const made = (await as('editor2').post(`/api/share/collection/${col.id}`, { expiresInDays: 7, accessCode: { enabled: false } }).expect(200)).body;
+      await as('owner').put(`/api/collections/${col.id}/access`, { access: 'listed' }).expect(200);
+      expect((await as('editor2').get('/api/share/mine').expect(200)).body.some((l: any) => l.shortId === made.shortId)).toBe(false);
+      expect((await as('editor2').post(`/api/share/${made.shortId}/reset`, { action: 'new-code' })).status).toBe(403);
+      expect((await as('editor2').del(`/api/share/${made.shortId}`)).status).toBe(403);
+      expect((await request(server).get(`/api/share/${made.shortId}`)).status).toBe(200);
+      expect((await as('owner').del(`/api/share/${made.shortId}`)).status).toBe(200);
+    });
+
+    it('ACTIVITY: entries of a restricted collection stay hidden once it is in the bin or purged; an open one stays visible while in the bin', async () => {
+      const hidden = await restricted('Hidden');
+      const shown = await SqlCollection.create({ workspaceId: ws.id, name: `Shown ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]' });
+      await as('owner').del(`/api/collections/${hidden.id}`).expect(200);
+      await as('owner').del(`/api/collections/${shown.id}`).expect(200);
+      await new Promise((r) => setTimeout(r, 50));
+      const seen = async (who: string, id: string) => (await as(who).get(`/api/workspaces/${ws.id}/activity?limit=200`).expect(200)).body.some((a: any) => a.details?.collectionId === id);
+      expect(await seen('viewer', hidden.id)).toBe(false);
+      expect(await seen('viewer', shown.id)).toBe(true);
+      expect(await seen('owner', hidden.id)).toBe(true);
+      const entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === hidden.id)!;
+      await TrashRepository.purge(ws.id, entry._id);
+      expect(await seen('viewer', hidden.id)).toBe(false);
+      expect(await seen('owner', hidden.id)).toBe(true);
+    });
+
+    it('RESTORE: a member removed while the collection was in the bin does not regain listed access when it comes back', async () => {
+      const temp = await SqlUser.create({ name: 'Back', email: `ca-back-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash' });
+      const tempToken = sign({ sub: temp.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      const { WorkspaceRepository } = await import('../repositories/WorkspaceRepository');
+      await WorkspaceRepository.addMember(ws.id, temp.id, 'limited', U.owner.id);
+      const pending = `pending-${randomUUID().slice(0, 6)}@vendor.test`;
+      const col = await restricted('Binned', [{ userId: temp.id, role: 'editor' }, { email: pending, role: 'viewer' }]);
+      await as('owner').del(`/api/collections/${col.id}`).expect(200);
+      await as('owner').del(`/api/workspaces/${ws.id}/members/${temp.id}`).expect(200);
+      await WorkspaceRepository.addMember(ws.id, temp.id, 'limited', U.owner.id);
+      workspaceRoleCache.clear();
+      const entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === col.id)!;
+      await as('owner').post(`/api/workspaces/${ws.id}/trash/${entry._id}/restore`, {}).expect(200);
+      expect((await request(server).get(`/api/collections/${col.id}/requests`).set('Cookie', `token=${tempToken}`)).status).toBe(404);
+      const roles = JSON.parse(((await SqlCollection.findByPk(col.id, { raw: true })) as any).roles);
+      expect(roles).toEqual([{ email: pending, role: 'viewer' }]);
+    });
+
+    it('PRESENCE: who has a request open goes only to the people who can open its collection', async () => {
+      const connect = io.sockets.listeners('connection') as Array<(s: any) => void>;
+      const presence = async (who: string, requestId: string) => {
+        const handlers: Record<string, (p: any) => any> = {};
+        const viaSocket: any[] = [];
+        const fake: any = {
+          id: `sock-${who}`, data: { userId: U[who].id, presenceUser: { id: U[who].id, name: who } }, rooms: new Set([`workspace:${ws.id}`]),
+          join: () => {}, emit: () => {}, disconnect: () => {}, conn: { close: () => {} },
+          on: (e: string, fn: any) => { handlers[e] = fn; },
+          to: (room: any) => ({ emit: (e: string) => viaSocket.push([room, e]) }),
+        };
+        const sockets = ['owner', 'editor', 'editor2', 'viewer'].map((k) => ({ id: `sock-${k}`, data: { userId: U[k].id } }));
+        const inSpy = jest.spyOn(io, 'in').mockReturnValue({ fetchSockets: async () => sockets } as any);
+        const viaIo: any[] = [];
+        const toSpy = jest.spyOn(io, 'to').mockImplementation(((ids: any) => {
+          const op: any = { except: (x: any) => { op.except_ = x; return op; }, emit: (e: string) => { viaIo.push([ids, op.except_, e]); return true; } };
+          return op;
+        }) as any);
+        try {
+          for (const l of connect) l(fake);
+          await handlers['presence:open']({ workspaceId: ws.id, requestId });
+          await new Promise((r) => setTimeout(r, 50));
+        } finally { inSpy.mockRestore(); toSpy.mockRestore(); handlers.disconnect?.(undefined); }
+        return { viaSocket, viaIo };
+      };
+      const left = await presence('editor2', shutReq.id);
+      expect(left.viaSocket).toEqual([]);
+      expect(left.viaIo).toEqual([]);
+      const listed = await presence('editor', shutReq.id);
+      expect(listed.viaSocket).toEqual([]);
+      expect(listed.viaIo).toEqual([[['sock-owner', 'sock-editor'], 'sock-editor', 'presence:open']]);
+      const unknown = await presence('editor', randomUUID());
+      expect(unknown.viaSocket.concat(unknown.viaIo)).toEqual([]);
+    });
+
+    it('ACCESS-VIEW: a limited member listed as editor sees names in Share > People, not emails', async () => {
+      const body = (await as('limited').get(`/api/collections/${shut.id}/access`).expect(200)).body;
+      expect(body.owners.map((o: any) => o.name)).toEqual(['CA owner']);
+      const text = JSON.stringify(body);
+      for (const k of ['owner', 'editor', 'limited']) expect(text).not.toContain(U[k].email);
+      expect(text).not.toContain('@');
+    });
+
+    it('FAIL-CLOSED: an event about a collection that cannot be found goes nowhere', async () => {
+      const { emitToCollection } = await import('../utils/collectionAccess');
+      const rooms: any[] = [];
+      const spy = jest.spyOn(io, 'to').mockImplementation(((room: any) => { rooms.push(room); return { emit: () => true, except: () => ({ emit: () => true }) }; }) as any);
+      try { await emitToCollection(ws.id, randomUUID(), 'request:updated', {}); } finally { spy.mockRestore(); }
+      expect(rooms).toEqual([]);
+    });
+
+    it('CLAIM: joining through an invite link turns the collection entries for that email into the person', async () => {
+      const email = `ca-link-${randomUUID().slice(0, 6)}@example.com`;
+      const col = await restricted('Claimed', [{ email, role: 'editor' }]);
+      const { token } = (await as('owner').post(`/api/workspaces/${ws.id}/invite-links`, { role: 'limited', singleUse: true, expiresIn: '1h' }).expect(201)).body;
+      const joiner = await SqlUser.create({ name: 'Joiner', email, passwordHash: 'hash' });
+      const jt = sign({ sub: joiner.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      await request(server).post(`/api/invite-links/${token}/accept`).set('Cookie', `token=${jt}`).send({}).expect(200);
+      const roles = JSON.parse(((await SqlCollection.findByPk(col.id, { raw: true })) as any).roles);
+      expect(roles).toEqual([{ userId: joiner.id, role: 'editor' }]);
+      expect((await request(server).get(`/api/collections/${col.id}/requests`).set('Cookie', `token=${jt}`)).status).toBe(200);
+      // SEC15: a self-registered account has not proven its email, so with no invite sent to it, it claims nothing.
+      const other = `ca-self-${randomUUID().slice(0, 6)}@example.com`;
+      const col2 = await restricted('Unclaimed', [{ email: other, role: 'editor' }]);
+      const link2 = (await as('owner').post(`/api/workspaces/${ws.id}/invite-links`, { role: 'limited', singleUse: true, expiresIn: '1h' }).expect(201)).body.token;
+      const self = await SqlUser.create({ name: 'Self', email: other, passwordHash: 'hash', selfRegistered: true } as any);
+      const st = sign({ sub: self.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      await request(server).post(`/api/invite-links/${link2}/accept`).set('Cookie', `token=${st}`).send({}).expect(200);
+      expect(JSON.parse(((await SqlCollection.findByPk(col2.id, { raw: true })) as any).roles)).toEqual([{ email: other, role: 'editor' }]);
+    });
+
+    it('CLAIM: a registered user a super admin adds directly gets the collection entries for their email', async () => {
+      const admin = await SqlUser.create({ name: 'Root', email: `ca-root-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash', isSuperAdmin: true });
+      const at = sign({ sub: admin.id }, getJwtSecret() as string, { expiresIn: '1h' });
+      const person = await SqlUser.create({ name: 'Direct', email: `ca-direct-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash' });
+      const col = await restricted('Direct', [{ email: person.email, role: 'viewer' }]);
+      await request(server).post(`/api/workspaces/${ws.id}/members`).set('Cookie', `token=${at}`).send({ email: person.email, role: 'limited' }).expect(201);
+      const roles = JSON.parse(((await SqlCollection.findByPk(col.id, { raw: true })) as any).roles);
+      expect(roles).toEqual([{ userId: person.id, role: 'viewer' }]);
+    });
+  });
+
+  describe('round 4: secrets never reach Can view', () => {
+    const SECRET = /COLVAR-SECRET|HDR-SECRET|AUTH-SECRET|PARAM-SECRET/;
+    const secretCol = async (name: string) => {
+      const col = await SqlCollection.create({ workspaceId: ws.id, name: `${name} ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]',
+        variables: JSON.stringify([{ key: 'sdSecret', value: 'COLVAR-SECRET-888', type: 'secret' }, { key: 'plain', value: 'plain-value' }]) } as any);
+      const r = await as('owner').post(`/api/collections/${col.id}/requests`, { name: 'Pay', method: 'POST', url: 'http://x.test/pay?api_key=PARAM-SECRET-1',
+        auth: { type: 'bearer', bearer: { token: 'AUTH-SECRET-1' } }, headers: [{ key: 'Authorization', value: 'Bearer HDR-SECRET-1' }, { key: 'Accept', value: 'json' }] }).expect(201);
+      return { col, reqId: r.body._id as string };
+    };
+    const personalOf = async (who: string) => {
+      const p = await SqlWorkspace.create({ name: `mine ${who}`, ownerId: U[who].id, isPersonal: true } as any);
+      await writeWorkspaceMembers(p.id, [{ userId: U[who].id, role: 'owner' }]);
+      return p;
+    };
+    const forkContent = async (forkColId: string) => {
+      const { SqlFolder } = await import('../db/sql-models');
+      const rows = [await SqlCollection.findByPk(forkColId, { raw: true }), ...(await SqlRequest.findAll({ where: { collectionId: forkColId }, raw: true })),
+        ...(await SqlFolder.findAll({ where: { collectionId: forkColId }, raw: true }))];
+      return JSON.stringify(rows);
+    };
+
+    it('R4-FORK-SECRETS a fork by Can view is masked like their export, also when the fork syncs; an editor keeps them', async () => {
+      const { col, reqId } = await secretCol('Forked');
+      const vp = await personalOf('viewer');
+      const vf = (await as('viewer').post(`/api/collections/${col.id}/fork`, { targetWorkspaceId: vp.id }).expect(201)).body.fork.collection._id;
+      const seen = await forkContent(vf);
+      expect(seen).not.toMatch(SECRET);
+      // With an encryption key set a leaked secret would be stored encrypted: a masked copy holds no encrypted value.
+      expect(seen).not.toMatch(/v1\.gcm\./);
+      expect(seen).toContain('plain-value');
+      expect(seen).toContain('Accept');
+      // An editor's fork is a full copy.
+      const ep = await personalOf('editor2');
+      const ef = (await as('editor2').post(`/api/collections/${col.id}/fork`, { targetWorkspaceId: ep.id }).expect(201)).body.fork.collection._id;
+      // The editor's copy keeps the token: stored encrypted when a key is set, so check it is not blank, not its text.
+      const editorFork = await forkContent(ef);
+      expect(editorFork).toMatch(/HDR-SECRET-1/);
+      expect(editorFork).toMatch(/\\"token\\":\\"(AUTH-SECRET-1|v1\.gcm\.[^\\]+)\\"/);
+      // Source changes reach the viewer's fork (sync still works), without the new secrets.
+      const { syncForksOfCollection } = await import('../routes/forks');
+      await SqlRequest.update({ url: 'http://x.test/pay2', headers: JSON.stringify([{ key: 'Authorization', value: 'Bearer HDR-SECRET-2' }]) } as any, { where: { id: reqId } });
+      await SqlCollection.update({ variables: JSON.stringify([{ key: 'sdSecret', value: 'COLVAR-SECRET-999', type: 'secret' }, { key: 'plain', value: 'plain-2' }]) } as any, { where: { id: col.id } });
+      await SqlRequest.create({ collectionId: col.id, name: 'Added', method: 'GET', url: 'http://x.test/new', createdBy: U.owner.id,
+        auth: JSON.stringify({ type: 'bearer', bearer: { token: 'AUTH-SECRET-NEW' } }) } as any);
+      await syncForksOfCollection(col.id);
+      const synced = await forkContent(vf);
+      expect(synced).not.toMatch(SECRET);
+      expect(synced).toContain('http://x.test/pay2');
+      expect(synced).toContain('plain-2');
+      expect(synced).toContain('http://x.test/new');
+      expect(await forkContent(ef)).toMatch(/HDR-SECRET-2/);
+    });
+
+    it('R4-TREE-SECRETS tree and collection list blank secret collection variables for Can view, not for editors', async () => {
+      const { col } = await secretCol('Tree');
+      const varsOf = (list: any[]) => list.find((c: any) => c._id === col.id).variables;
+      for (const url of [`/api/workspaces/${ws.id}/tree`, `/api/workspaces/${ws.id}/tree?full=1`]) {
+        const v = varsOf((await as('viewer').get(url).expect(200)).body.collections);
+        expect(JSON.stringify(v)).not.toMatch(SECRET);
+        expect(v.find((x: any) => x.key === 'sdSecret')).toEqual(expect.objectContaining({ type: 'secret', value: '' }));
+        expect(v.find((x: any) => x.key === 'plain').value).toBe('plain-value');
+        expect(JSON.stringify(varsOf((await as('editor').get(url).expect(200)).body.collections))).toMatch(/COLVAR-SECRET-888/);
+      }
+      expect(JSON.stringify(varsOf((await as('viewer').get(`/api/workspaces/${ws.id}/collections`).expect(200)).body))).not.toMatch(SECRET);
+      // An editor lowered to Can view on this collection gets it blank too.
+      await SqlCollection.update({ roles: JSON.stringify([{ userId: U.editor.id, role: 'viewer' }]) } as any, { where: { id: col.id } });
+      expect(JSON.stringify(varsOf((await as('editor').get(`/api/workspaces/${ws.id}/collections`).expect(200)).body))).not.toMatch(SECRET);
+    });
+
+    it('R4-DUP-ACCESS a duplicate in the same workspace keeps "Who can open it" and the people list', async () => {
+      const src = await SqlCollection.create({ workspaceId: ws.id, name: `Payroll ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, access: 'listed',
+        roles: list({ userId: U.editor.id, role: 'editor' }, { userId: U.viewer.id, role: 'viewer' }) } as any);
+      // An editor in its list duplicates it, as the client does: create, then copy the requests in.
+      const made = await as('editor').post(`/api/workspaces/${ws.id}/collections`, { name: 'Copy of Payroll', copyAccessFrom: src.id });
+      expect(made.status).toBe(201);
+      await as('editor').post(`/api/collections/${made.body._id}/requests`, { name: 'Salaries', method: 'GET', url: 'http://x.test/s' }).expect(201);
+      expect((await as('editor2').get(`/api/collections/${made.body._id}/requests`)).status).toBe(404);
+      expect((await as('viewer').get(`/api/collections/${made.body._id}/requests`)).status).toBe(200);
+      expect((await as('viewer').post(`/api/collections/${made.body._id}/requests`, { name: 'x', method: 'GET', url: 'http://x.test' })).status).toBe(403);
+      const row = (await SqlCollection.findByPk(made.body._id, { raw: true })) as any;
+      expect(row.access).toBe('listed');
+      // A collection the caller cannot open gives nothing away (and is refused).
+      expect((await as('editor2').post(`/api/workspaces/${ws.id}/collections`, { name: 'x', copyAccessFrom: src.id })).status).toBe(404);
+    });
+
+    it('R4-ADD-VIEWER-EDIT adding a workspace viewer with Can edit stores Can edit (the list may raise)', async () => {
+      const col = await SqlCollection.create({ workspaceId: ws.id, name: `Raise ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]' });
+      const v = (await as('owner').put(`/api/collections/${col.id}/access/people`, { userId: U.viewer.id, role: 'editor' }).expect(200)).body;
+      expect(v.people.find((p: any) => p.userId === U.viewer.id).role).toBe('editor');
+      expect((await as('viewer').post(`/api/collections/${col.id}/requests`, { name: 'x', method: 'GET', url: 'http://x.test' })).status).toBe(201);
+    });
+
+    it('R4-ACTIVITY-COPY a restore from the bin of a collection (or an item in it) the caller cannot open is not in their activity', async () => {
+      const pay = await SqlCollection.create({ workspaceId: ws.id, name: `Payroll ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, access: 'listed', roles: '[]' } as any);
+      const r = await SqlRequest.create({ collectionId: pay.id, name: 'Salaries', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
+      await as('owner').del(`/api/requests/${r.id}`).expect(200);
+      let entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === r.id)!;
+      await as('owner').post(`/api/workspaces/${ws.id}/trash/${entry._id}/restore`, {}).expect(200);
+      await as('owner').del(`/api/collections/${pay.id}`).expect(200);
+      entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === pay.id)!;
+      await as('owner').post(`/api/workspaces/${ws.id}/trash/${entry._id}/restore`, {}).expect(200);
+      await new Promise((res) => setTimeout(res, 50));
+      const restores = async (who: string) => (await as(who).get(`/api/workspaces/${ws.id}/activity?limit=200`).expect(200)).body
+        .filter((a: any) => a.action === 'trash.restore' && (a.details?.itemId === pay.id || a.details?.itemId === r.id));
+      expect(await restores('editor2')).toHaveLength(0);
+      expect(await restores('owner')).toHaveLength(2);
+    });
+
+    it('R4-TREE-SECRETS live collection events reach Can view people with secret variables blank', async () => {
+      const { col } = await secretCol('Live');
+      const sockets = ['owner', 'editor', 'viewer'].map((k) => ({ id: `s-${k}`, data: { userId: U[k].id } }));
+      const inSpy = jest.spyOn(io, 'in').mockReturnValue({ fetchSockets: async () => sockets } as any);
+      const got: Record<string, any> = {};
+      const target = (ids: any, except: string[] = []) => ({
+        except: (more: any) => target(ids, except.concat(more)),
+        emit: (e: string, data: any) => {
+          const to = Array.isArray(ids) ? ids : sockets.map((s) => s.id).filter((id) => !except.includes(id) && !except.includes(`user:${sockets.find((x) => x.id === id)!.data.userId}`));
+          for (const id of to) got[id] = data;
+          return true;
+        },
+      });
+      const toSpy = jest.spyOn(io, 'to').mockImplementation(((ids: any) => target(ids)) as any);
+      try { await as('owner').put(`/api/collections/${col.id}`, { description: 'changed' }).expect(200); await new Promise((r) => setTimeout(r, 50)); }
+      finally { inSpy.mockRestore(); toSpy.mockRestore(); }
+      expect(JSON.stringify(got['s-viewer'].variables)).not.toMatch(SECRET);
+      expect(got['s-viewer'].description).toBe('changed');
+      expect(JSON.stringify(got['s-editor'].variables)).toMatch(/COLVAR-SECRET-888/);
+    });
+  });
 });

@@ -1,11 +1,13 @@
 /**
  * DOCS-HTML: one self-contained HTML file of a collection's documentation (requests, saved example responses and a
  * Try it form), to mail to people without reqspace. The data comes from GET /share/collection/:id/docs-export, which
- * already removed secrets; the page draws it with textContent at runtime.
+ * already removed secrets; the page draws it with textContent at runtime. Descriptions are the exception: they are drawn
+ * here with the app's safe Markdown renderer (sanitised by DOMPurify) and the page shows that HTML (DESCRIPTIONS).
  */
 import api from '../../api/axios';
 import pageCss from './page.css?raw';
 import pageJs from './page.js?raw';
+import { renderDescription } from '../markdown';
 
 export interface DocsExport {
   collection: { name: string; description?: string | null };
@@ -16,7 +18,17 @@ export interface DocsExport {
 const safeJson = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
 const escHtml = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
-export function buildDocsHtml(data: DocsExport): string {
+type Described = { description?: string | null; descriptionHtml?: string };
+/** The drawn description next to the text (the page shows the HTML; the text stays for search and older readers). */
+const withHtml = <T extends Described>(o: T): T => (o && typeof o.description === 'string' && o.description.trim() ? { ...o, descriptionHtml: renderDescription(o.description) } : o);
+
+export function buildDocsHtml(source: DocsExport): string {
+  const data = {
+    ...source,
+    collection: withHtml(source.collection),
+    ...(Array.isArray(source.folders) ? { folders: (source.folders as Described[]).map(withHtml) } : {}),
+    ...(Array.isArray(source.requests) ? { requests: (source.requests as Described[]).map(withHtml) } : {}),
+  };
   return `<!DOCTYPE html>
 <html lang="en">
 <head>

@@ -65,6 +65,8 @@ export interface ActiveRequest {
   body: RequestBody;
   preRequestScript?: string;
   testScript?: string;
+  /** Markdown shown in the docs and on shared links (DESCRIPTIONS). */
+  description?: string;
   comments?: any[];
   isConflicted?: boolean;
   updatedAt?: number;
@@ -73,6 +75,8 @@ export interface ActiveRequest {
   updatedBy?: string | null;
   updatedBySession?: string | null;
   isDirty?: boolean;
+  /** Collection access: the collection this tab came from was taken away (its name); kept only for unsaved changes, no Save. */
+  lostAccess?: string;
   // Connection tabs only (WS / Socket.IO / SSE): settings that must survive a refresh.
   connection?: ConnectionSettings;
   /** Per-request settings: WSDL link, response validation, path variables, connection. */
@@ -143,6 +147,8 @@ export interface ResponseData {
   oversized?: OversizedResponse;
   /** A big body, kept as bytes for the download (`body` is then empty). */
   blob?: Blob;
+  /** Sent, but something about the request is worth saying (a SOAP body that is not well-formed XML). */
+  sendWarning?: string;
 }
 
 /** TABS-LIMIT: what a full tab bar holds back until the limit dialog closes tabs (or is cancelled). */
@@ -176,8 +182,9 @@ interface RequestStore {
   setActiveRequest: (req: ActiveRequest | null, opts?: OpenTabOptions) => boolean;
   /** Set while the limit dialog is open. */
   tabLimit: { pending: TabLimitPending } | null;
-  /** Limit dialog result: null = Cancel; otherwise close these tabs, then open the pending item. */
-  resolveTabLimit: (closeTabIds: string[] | null) => void;
+  /** Limit dialog result: null = Cancel; otherwise close these tabs, then open the pending item.
+   *  `auto` (TABS-AUTOCLOSE): the gate closed clean tabs on its own; the toast names them and offers Reopen. */
+  resolveTabLimit: (closeTabIds: string[] | null, auto?: boolean) => void;
   /** Moves a tab to this position (0-based, clamped). */
   moveTab: (tabId: string, toIndex: number) => void;
   updateActiveRequest: (updates: Partial<ActiveRequest>) => void;
@@ -347,6 +354,18 @@ function restoreSecrets(tab: ActiveRequest, saved?: TabSecrets): ActiveRequest {
   };
 }
 
+/** TABS-AUTOCLOSE: with a pending open held at the limit, close the least recently used clean tabs (not the
+ *  active one, not a live connection) and open it, with an info toast. Returns false when there are not enough
+ *  such tabs: the limit dialog stays up for the user to choose. */
+function autoCloseForLimit(): boolean {
+  const st = useRequestStore.getState();
+  const need = Math.max(1, st.tabs.length - getMaxOpenTabs() + 1);
+  const close = suggestTabsToClose(st.tabs.map(t => ({ ...t, lastUsedAt: tabLastUsedAt(t.tabId) })), need, st.activeTabId);
+  if (close.length < need) return false;
+  st.resolveTabLimit(close, true);
+  return true;
+}
+
 export const useRequestStore = create<RequestStore>()(
   persist(
     (set, get) => ({
@@ -378,7 +397,7 @@ export const useRequestStore = create<RequestStore>()(
         get().moveTab(draggedId, targetIdx === -1 ? rest.length : pos === 'before' ? targetIdx : targetIdx + 1);
       },
 
-      resolveTabLimit: (closeTabIds) => {
+      resolveTabLimit: (closeTabIds, auto) => {
         const limit = get().tabLimit;
         if (!limit) return;
         set({ tabLimit: null });
@@ -394,6 +413,7 @@ export const useRequestStore = create<RequestStore>()(
           ? (pending.sourceTabId === st.activeTabId && st.activeRequest ? st.activeRequest : st.tabs.find(t => t.tabId === pending.sourceTabId))
           : undefined;
         const close = new Set(closeTabIds);
+        const closedTabs = st.tabs.filter(t => t.tabId && close.has(t.tabId));
         const responsesByTab = { ...st.responsesByTab };
         for (const id of close) { delete responsesByTab[id]; delete usedAt[id]; }
         const activeGone = !!st.activeTabId && close.has(st.activeTabId);
@@ -421,6 +441,14 @@ export const useRequestStore = create<RequestStore>()(
           bypassGate = false;
         }
         const n = close.size;
+        if (auto) {
+          const what = n === 1 ? closedTabs[0]?.name ?? '1 tab' : `${n} tabs`;
+          toast('info', `Closed ${what} to stay under ${getMaxOpenTabs()} tabs.`, {
+            label: 'Reopen', testId: 'tab-autoclose-reopen',
+            run: () => closedTabs.forEach(t => get().setActiveRequest(t)),
+          });
+          return;
+        }
         toast('success', `Closed ${n} tab${n === 1 ? '' : 's'} and opened "${name}"`);
       },
 
@@ -468,7 +496,7 @@ export const useRequestStore = create<RequestStore>()(
         // TABS-LIMIT: the one gate for every path that adds a tab (re-selecting an open one never counts).
         if (existingIndex < 0 && !bypassGate && tabs.length >= getMaxOpenTabs()) {
           set({ tabLimit: { pending: { kind: 'open', req: activeRequest, createdNote: opts?.createdNote, onOpen: opts?.onOpen } } });
-          return false;
+          return autoCloseForLimit();
         }
 
         if (!historyMap[tabId]) {
@@ -569,6 +597,9 @@ export const useRequestStore = create<RequestStore>()(
       }),
 
       confirmSaved: (tabId, saved, updates) => set((state) => {
+        // SAVE-ECHO-FLAKE: a later save was answered first; this older answer must not move the saved text or version back.
+        const cur = state.tabs.find(t => t.tabId === tabId);
+        if (typeof updates.version === 'number' && typeof cur?.version === 'number' && cur.version > updates.version) return state;
         savedMap[tabId] = fingerprint(saved);
         const fix = (t: ActiveRequest): ActiveRequest => ({ ...t, ...updates, isDirty: fingerprint(t) !== savedMap[tabId] });
         return {
@@ -581,7 +612,9 @@ export const useRequestStore = create<RequestStore>()(
         if (historyMap[tabId]) historyMap[tabId] = { undo: [], redo: [], lastPush: Date.now() };
       },
 
-      takeServerVersion: (tabId, fresh) => {
+      takeServerVersion: (tabId, server) => {
+        // The tab now holds the stored version: it is clean, whatever the caller's object says (R4-STALE-DIRTY).
+        const fresh = { ...server, isDirty: false };
         const st = get();
         const before = st.activeTabId === tabId ? st.activeRequest : st.tabs.find(t => t.tabId === tabId);
         // The echo of our own save is the text we already have: take only the server metadata, so it adds
@@ -641,7 +674,7 @@ export const useRequestStore = create<RequestStore>()(
           url: '',
           params: [],
           headers: [],
-          auth: { type: 'none' },
+          auth: { type: 'inherit' }, // EXPLORE-R2-AUTH: saved into a collection, it uses the collection's auth
           body: { mode: 'none' },
           isDirty: false,
         };
@@ -654,6 +687,7 @@ export const useRequestStore = create<RequestStore>()(
         if (index < 0 || tabs[index].tabType === 'environment') return;
         if (!bypassGate && tabs.length >= getMaxOpenTabs()) {
           set({ tabLimit: { pending: { kind: 'duplicate', sourceTabId: tabId } } });
+          autoCloseForLimit();
           return;
         }
         const source = tabId === activeTabId && activeRequest ? activeRequest : tabs[index];

@@ -1,7 +1,9 @@
+import { SCRIPT_ERROR_TEST } from '../../utils/runReport';
 import type React from 'react';
 import { withoutFileContent } from '../../utils/historySnapshot';
 import { matchesShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { runValidation, afterResponse } from '../../validation/run';
+import { xmlWellFormedProblem } from '../../validation/soap';
 import { useSampleStore } from '../../store/sampleStore';
 import { saveShortcutClaimed } from '../../hooks/useSaveShortcut';
 import { useState, useCallback, useEffect, useRef } from 'react';
@@ -16,7 +18,9 @@ import { revealState } from '../collection/CollectionExplorer';
 import { useConsoleStore } from '../../store/consoleStore';
 import { useCookieStore } from '../../store/cookieStore';
 import { useSettingsStore, useFavoriteIds, toggleFavorite } from '../../store/settingsStore';
-import { Save, Play, Code2, Cookie, Activity, Loader2, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace } from 'lucide-react';
+import { Save, Play, Code2, Cookie, Activity, Loader2, ChevronDown, MoreHorizontal, FileCheck2, Star, Replace, Eye, FileText, Plus } from 'lucide-react';
+import { descriptionSummary } from '../../utils/markdown';
+import { openRequestDescription, DESCRIPTION_TOO_LONG } from '../common/Description';
 import { VariableInput } from '../common/VariableInput';
 import { AddressWarning, addressBorder, badInField, sentAddressProblem, type AddressProblem } from './AddressWarning';
 import api from '../../api/axios';
@@ -36,7 +40,7 @@ import { useFileStore } from '../../store/fileStore';
 import { openSaveTemps } from './SaveTempsDialog';
 import { bodyWithoutFiles } from '../../utils/historySnapshot';
 import { waitForUploads } from '../../store/fileStore';
-import { buildUrlWithParams, parseUrlParams } from '../../utils/urlParams';
+import { buildUrlWithParams, parseUrlParams, paramsForUrl } from '../../utils/urlParams';
 import { prepareRequest, scriptChain, scriptRequest } from '../../utils/prepareRequest';
 import { appRequestContext } from '../../utils/appRequestContext';
 import { variableLookup } from '../../utils/variables';
@@ -50,8 +54,9 @@ import { findMissingVariables, type MissingVariable } from '../../utils/missingV
 import { MissingVariablesModal } from '../collection/MissingVariablesModal';
 import { isExtensionInstalled, getExtensionTransportWarnings } from '../../transport/extension';
 import { useExtensionStore } from '../../store/extensionStore';
+import { canEditCollection, useCanEditCollection, saveDeniedText } from '../../utils/collectionAccess';
 
-function ViewerForkModal({ onClose, onCopy }: { onClose: () => void, onCopy: () => void }) {
+function ViewerForkModal({ onClose, onCopy, text }: { onClose: () => void, onCopy: () => void, text: string }) {
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
       <div data-testid="viewer-fork-modal" className="bg-background text-text rounded-lg shadow-xl w-[400px] max-w-[95vw] border border-border flex flex-col overflow-hidden">
@@ -59,7 +64,7 @@ function ViewerForkModal({ onClose, onCopy }: { onClose: () => void, onCopy: () 
           <h2 className="text-lg font-bold text-text">Permission Denied</h2>
         </div>
         <div className="p-4 text-sm text-text-muted">
-          <p>You do not have permission to edit this workspace. Would you like to copy this request to your personal workspace?</p>
+          <p>{text}</p>
         </div>
         <div className="p-4 border-t border-border bg-surface flex justify-end gap-2">
           <button data-testid="viewer-fork-cancel" onClick={onClose} className="px-4 py-2 text-sm font-medium text-text-muted hover:text-text">Cancel</button>
@@ -169,7 +174,8 @@ function FindReplaceButton() {
 
 export function UrlBar() {
   const crumbCollections = useCollectionStore(st => st.collections);
-  const crumbFolders = useCollectionStore(st => st.foldersByCollection);
+  // Every loaded folder, not only the collection's top level: a nested request (or a folder moved into another) keeps its full path.
+  const crumbFolders = useLoadedTree().folders;
   // Favorites are personal (per user, per workspace), so viewers can star too.
   const favWsId = useAuthStore(s => s.activeWorkspace?._id);
   const favIds = useFavoriteIds('request', favWsId);
@@ -205,6 +211,8 @@ export function UrlBar() {
   const [isViewerForkModalOpen, setIsViewerForkModalOpen] = useState(false);
 
   const isDirty = !!activeRequest?.isDirty;
+  // Collection access: Can view on this request's collection = no Save, read-only URL (like a workspace viewer).
+  const canEditActive = useCanEditCollection(activeRequest?.collectionId);
   const sending = sendingTabs[activeRequest?.tabId ?? ''];
 
   useEffect(() => {
@@ -220,8 +228,7 @@ export function UrlBar() {
 
   const handleUrlChange = useCallback((newUrl: string) => {
     if (!activeRequest) return;
-    const parsedParams = parseUrlParams(newUrl);
-    updateActiveRequest({ url: newUrl, params: parsedParams.length > 0 ? parsedParams : activeRequest.params });
+    updateActiveRequest({ url: newUrl, params: paramsForUrl(newUrl, activeRequest.params || []) });
   }, [activeRequest, updateActiveRequest]);
 
   // Pasting a whole cURL command fills in method, URL, headers, body and auth.
@@ -254,6 +261,7 @@ export function UrlBar() {
 
   // Ask once about names no scope defines; "Run Anyway" is remembered for the session.
   const [missing, setMissing] = useState<MissingVariable[] | null>(null);
+  const usedNames = useRef<string[]>([]); // every variable the send uses, so the dialog never offers an environment that loses one
   // The address is checked only on Send, after every pre-request script (collection, folders, request) has run:
   // a script may complete it. The warning stays until the address is edited or sent again; the request still goes.
   const [sentProblems, setSentProblems] = useState<Record<string, { url: string; problem: AddressProblem | null }>>({});
@@ -284,11 +292,9 @@ export function UrlBar() {
     const folders = (foldersByCollection[activeRequest.collectionId ?? ''] ?? []) as Folder[];
     const scripts = [col, ...folderChainClosestFirst(activeRequest.folderId, folders)]
       .map(g => ({ label: 'Parent', fields: { preRequestScript: g?.preRequestScript, testScript: g?.testScript } }));
-    const found = findMissingVariables(
-      [...scripts, { label: r.name || 'Request', fields: { url: r.url, params: r.params, headers: r.headers, auth: r.auth, body: r.body, preRequestScript: r.preRequestScript, testScript: r.testScript } }],
-      keys,
-      variableLookup(activeRequest.collectionId),
-    ).filter(m => !IGNORED_MISSING.has(m.name));
+    const sources = [...scripts, { label: r.name || 'Request', fields: { url: r.url, params: r.params, headers: r.headers, auth: r.auth, body: r.body, preRequestScript: r.preRequestScript, testScript: r.testScript } }];
+    const found = findMissingVariables(sources, keys, variableLookup(activeRequest.collectionId)).filter(m => !IGNORED_MISSING.has(m.name));
+    usedNames.current = findMissingVariables(sources, [], variableLookup(activeRequest.collectionId)).map(m => m.name);
     if (found.length) setMissing(found); else doSend();
   };
 
@@ -332,6 +338,12 @@ export function UrlBar() {
       // 1. Run combined Pre-request script
       const origRequest = scriptRequest(activeRequest);
       const preResult = await runPreRequestScript(scripts.preRequest, colId, undefined, localVariables, origRequest, abortController.signal);
+      // EXPLORE-R3-PRESCRIPT: like Postman, a pre-request script that fails stops the send (the runner already fails the row).
+      const preError = preResult?.testResults?.find((t: any) => t.name === SCRIPT_ERROR_TEST && !t.passed);
+      // A script cut off by the time limit still lets the request go (BUG-10); one that throws stops it.
+      if (preError && preError.error !== 'Canceled' && !/^Script timed out/.test(String(preError.error)) && !abortController.signal.aborted) {
+        throw Object.assign(new Error(`Nothing was sent: the pre-request script failed.\n\n${preError.error}`), { code: 'PRE_SCRIPT' });
+      }
 
       // 2. Variables, params, auth, body and settings, the same way the runner and load tester do it.
       // pm.request changes made by the pre-request script (F1.2)
@@ -364,6 +376,11 @@ export function UrlBar() {
           useToastStore.getState().addToast('info', message);
         });
       }
+
+      // A SOAP body (WSDL-linked, or an XML body with an Envelope) that is not well-formed is sent anyway, with a note.
+      const rawBody = activeRequest.body?.mode === 'raw' && activeRequest.body.rawLanguage === 'xml' && typeof requestBody === 'string' ? requestBody : '';
+      const xmlProblem = rawBody && (activeRequest.settings?.schema || /:Envelope\b|<Envelope\b/.test(rawBody)) ? xmlWellFormedProblem(rawBody) : null;
+      const sendWarning = xmlProblem ? `The body is not well-formed XML: ${xmlProblem}. Sent anyway.` : undefined;
 
       // File variables are filled in only here, for the transport: history, the Console and the scripts keep `payload`.
       const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
@@ -418,6 +435,7 @@ export function UrlBar() {
         oversized: res.oversized,
         blob: res.blob,
         viaProxy: !!payload.localProxy && !(transport instanceof BrowserTransport),
+        sendWarning,
         testResults,
         visualizerData,
       } as any);
@@ -468,7 +486,8 @@ export function UrlBar() {
       const isNetworkError = !err.response && err instanceof TypeError
         && /failed to fetch|networkerror|load failed/i.test(err.message);
       // Input the user must fix (e.g. empty URL) is not a server failure.
-      const isClientError = err?.code === 'EMPTY_URL';
+      // An address the browser cannot parse (EXPLORE-R2-BADURL) is the user's input too.
+      const isClientError = err?.code === 'EMPTY_URL' || err?.code === 'PRE_SCRIPT' || err?.code === 'INVALID_URL' || (!err.response && /failed to parse url|invalid url/i.test(String(err?.message ?? '')));
       const corsBlocked = isNetworkError && !/\{\{/.test(sentUrl) && await isCorsBlocked(sentUrl);
       // Without the extension a CORS block can only be fixed by installing it (or allowing this site): show how.
       if (corsBlocked && !(window as any).electron && !isExtensionInstalled()) {
@@ -482,7 +501,7 @@ export function UrlBar() {
           : err.message;
       setResponseForTab(tabId, {
         status: err.response?.status || ((isNetworkError || isClientError) ? 0 : 500),
-        statusText: err.response?.statusText || (isNetworkError ? 'Network Error' : isClientError ? 'Invalid request' : 'Error'),
+        statusText: err.response?.statusText || (isNetworkError ? 'Network Error' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : isClientError ? 'Invalid request' : 'Error'),
         headers: err.response?.headers || {},
         body: errorBody,
         responseTime: 0,
@@ -494,7 +513,7 @@ export function UrlBar() {
       recordHistory({
         responseBody: errorBody,
         responseStatus: err.response?.status || ((isNetworkError || isClientError) ? 0 : 500),
-        responseStatusText: err.response?.statusText || (isNetworkError ? 'Network Error' : isClientError ? 'Invalid request' : 'Error'),
+        responseStatusText: err.response?.statusText || (isNetworkError ? 'Network Error' : err?.code === 'PRE_SCRIPT' ? 'Pre-request script error' : isClientError ? 'Invalid request' : 'Error'),
         responseHeaders: {},
         responseTime: Date.now() - startTime,
         responseSize: 0,
@@ -524,15 +543,21 @@ export function UrlBar() {
     if (st.activeTabId === tabId) st.updateActiveRequest({ isDirty: true });
   };
   const reportSaveFailure = (err: any, tabId?: string) => {
-    console.error('Failed to update request', err);
     markTabDirty(tabId);
+    if (err?.response?.data?.code === 'DESCRIPTION_TOO_LONG') {
+      // Nothing of this save is stored (one save, one result): say why and show the description. Not a fault.
+      useToastStore.getState().addToast('error', DESCRIPTION_TOO_LONG, undefined, 'Not saved');
+      if (tabId && useRequestStore.getState().activeTabId === tabId) openRequestDescription();
+      return;
+    }
+    console.error('Failed to update request', err);
     const status = err?.response?.status;
     if (status === 403) {
       // Permission was downgraded: the axios interceptor already toasted the
       // reason; offer to keep the work as a copy in a workspace the user can edit.
       setIsViewerForkModalOpen(true);
     } else if (status === 404) {
-      useToastStore.getState().addToast('error', 'This request no longer exists - it was deleted by someone else.');
+      // EXPLORE-R3-DEL-SAVE: the dialog alone (a toast said the same thing at the same time).
       setConfirmConfig({
         isOpen: true,
         title: 'Request was deleted',
@@ -552,7 +577,7 @@ export function UrlBar() {
   /** Resolves true only when the server has the changes. */
   const handleSaveClick = async (isAutoSave = false, keepTemps = false, savedNote?: string): Promise<boolean> => {
     if (!activeRequest) return false;
-    const canSave = !activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || useAuthStore.getState().user?.isSuperAdmin;
+    const canSave = canEditCollection(activeRequest.collectionId) && !activeRequest.lostAccess;
     if (!canSave) {
       if (!isAutoSave) setIsViewerForkModalOpen(true);
       return false;
@@ -721,18 +746,15 @@ export function UrlBar() {
   if (activeRequest.collectionId) {
     const col = crumbCollections.find(c => c._id === activeRequest.collectionId);
     if (col) crumbs.push({ id: col._id, name: col.name, kind: 'collection' });
-    const folders = crumbFolders[activeRequest.collectionId];
-    if (Array.isArray(folders)) {
-      const chain: typeof crumbs = [];
-      let fid: string | null | undefined = (activeRequest as any).folderId;
-      for (let n = 0; fid && n < 20; n++) {
-        const f = folders.find(x => x._id === fid);
-        if (!f) break;
-        chain.unshift({ id: f._id, name: f.name, kind: 'folder' });
-        fid = f.parentFolderId;
-      }
-      crumbs.push(...chain);
+    const chain: typeof crumbs = [];
+    let fid: string | null | undefined = (activeRequest as any).folderId;
+    for (let n = 0; fid && n < 20; n++) {
+      const f = crumbFolders.find(x => x._id === fid);
+      if (!f) break;
+      chain.unshift({ id: f._id, name: f.name, kind: 'folder' });
+      fid = f.parentFolderId;
     }
+    crumbs.push(...chain);
   }
   const canFavorite = !!activeRequest._id && !!activeRequest.collectionId && (activeRequest.tabType ?? 'request') === 'request';
   const isFavorite = canFavorite && favIds.includes(activeRequest._id!);
@@ -748,7 +770,7 @@ export function UrlBar() {
   return (
     <>
       {/* Request Name + Unsaved Indicator */}
-      <div className="flex items-center gap-1.5 px-4 pt-2 pb-1 bg-background border-b border-border min-w-0">
+      <div className="flex items-center gap-1.5 px-4 pt-2 pb-1 bg-background border-b border-border min-w-0 max-sm:flex-wrap">
         {crumbs.length > 0 && (
           <nav aria-label="Breadcrumb" data-testid="request-breadcrumb" className="min-w-0">
             <ol className="flex items-center gap-1.5 min-w-0 text-sm text-text-muted">
@@ -760,6 +782,11 @@ export function UrlBar() {
               ))}
             </ol>
           </nav>
+        )}
+        {crumbs.length > 0 && !canEditActive && !activeRequest.lostAccess && (
+          <span data-testid="crumb-view-only" className="inline-flex items-center gap-1 text-xs text-text-muted shrink-0" title="View only: you can open and send, not change">
+            <Eye size={12} aria-hidden="true" /> View only
+          </span>
         )}
         {crumbs.length === 0 && !activeRequest.collectionId && (
           <span data-testid="request-breadcrumb-draft" className="text-sm text-text-muted shrink-0">Not saved to a collection /</span>
@@ -791,6 +818,21 @@ export function UrlBar() {
         {isUnsaved && !isRenamingTitle && (
           <span className="text-xs text-text-muted shrink-0 max-sm:hidden">{activeRequest.collectionId ? 'Unsaved changes' : 'Unsaved'}</span>
         )}
+        {(activeRequest.tabType ?? 'request') === 'request' && (() => {
+          // Descriptions: the first readable line next to the breadcrumb (opens the Description tab), or a way in for an editor.
+          const summary = descriptionSummary(activeRequest.description);
+          const canEditDesc = (canEditActive && !activeRequest.lostAccess) || !activeRequest._id;
+          if (!summary && !canEditDesc) return null;
+          return (
+            <button type="button" data-testid={summary ? 'desc-summary' : 'desc-add'}
+              onClick={() => openRequestDescription(activeRequest.tabId, !summary)}
+              title={summary ? 'Open the description' : undefined}
+              className={`flex items-center gap-1.5 min-w-0 max-w-[46%] ml-2 px-1.5 py-0.5 rounded text-sm hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary max-sm:max-w-full max-sm:ml-0 max-sm:basis-full max-sm:order-last ${summary ? 'text-text-muted hover:text-text' : 'text-primary-strong dark:text-primary'}`}>
+              {summary ? <FileText size={14} aria-hidden="true" className="shrink-0" /> : <Plus size={14} aria-hidden="true" className="shrink-0" />}
+              <span dir="auto" className="truncate">{summary || 'Add a description'}</span>
+            </button>
+          );
+        })()}
         {canFavorite && (
           <button type="button" data-testid="request-favorite-btn" aria-pressed={isFavorite}
             title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
@@ -824,7 +866,7 @@ export function UrlBar() {
               aria-label="Request URL"
               multilineOnFocus
               mono
-              readOnly={!!activeWorkspace && !['editor', 'owner'].includes(activeWorkspace.myRole) && !useAuthStore.getState().user?.isSuperAdmin}
+              readOnly={!!activeRequest._id && !canEditActive}
               value={activeRequest.url}
               onChange={(val) => handleUrlChange(val)}
               onPaste={handleUrlPaste}
@@ -881,7 +923,7 @@ export function UrlBar() {
         </div>
 
         {/* Save Button Group (Only for Editors) */}
-        {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || useAuthStore.getState().user?.isSuperAdmin) && (
+        {canEditActive && !activeRequest.lostAccess && (
           <div ref={saveMenuRef} className="relative flex items-stretch">
             <div className={`flex flex-1 items-stretch rounded-md border divide-x transition-colors ${isDirty ? 'border-warning divide-warning' : 'border-border divide-border'}`}>
               <button
@@ -979,6 +1021,7 @@ export function UrlBar() {
       {missing && (
         <MissingVariablesModal
           missing={missing}
+          used={usedNames.current}
           collectionId={activeRequest.collectionId || ''}
           onCreated={() => { setMissing(null); doSend(); }}
           onRunAnyway={() => { missing.forEach(m => IGNORED_MISSING.add(m.name)); setMissing(null); doSend(); }}
@@ -1006,6 +1049,8 @@ export function UrlBar() {
       )}
       {isViewerForkModalOpen && (
         <ViewerForkModal
+          text={saveDeniedText(useAuthStore.getState().activeWorkspace?.myRole,
+            useCollectionStore.getState().collections.find((c) => c._id === activeRequest.collectionId)?.name, activeRequest.lostAccess)}
           onClose={() => setIsViewerForkModalOpen(false)}
           onCopy={() => {
             const event = new CustomEvent('copy-to-workspace', { detail: { type: 'request', id: activeRequest._id, name: activeRequest.name } });

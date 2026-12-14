@@ -31,6 +31,16 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+// R4-LIMITED-TOAST: the server's "Requires viewer role (your role: limited)" is for logs, not people.
+const ROLE_NAMES: Record<string, string> = { limited: 'a limited member', viewer: 'a viewer', editor: 'an editor', owner: 'an owner' };
+function plainRefusal(message: unknown): string | undefined {
+  const m = /^Requires (\w+) role \(your role: (\w+)\)$/.exec(String(message ?? ''));
+  if (!m) return message ? String(message) : undefined;
+  return m[2] === 'limited'
+    ? 'As a limited member you only see the collections shared with you.'
+    : `You are ${ROLE_NAMES[m[2]] ?? m[2]} here, so you can't do this.`;
+}
+
 api.interceptors.response.use(
   (response) => response,
   (error) => {
@@ -54,7 +64,7 @@ api.interceptors.response.use(
     } else if (error.response?.status === 403) {
       // Handle forbidden (the sign-in/setup/register forms show their own inline error; a toast would repeat it)
       if (/^\/api\/auth\/(setup|login|register|google|github|microsoft|custom)$/.test(url)) return Promise.reject(error);
-      const message = error.response.data?.message || 'You do not have permission to perform this action.';
+      const message = plainRefusal(error.response.data?.message) || 'You do not have permission to perform this action.';
       useToastStore.getState().addToast('error', message);
     } else if (
       !axios.isCancel(error)

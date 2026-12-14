@@ -249,7 +249,12 @@ router.get('/workspaces', async (req: AuthRequest, res: Response) => {
   // Owner and size are what an admin scans this table for; the stored row only
   // has the owner's id and no counts.
   const wsIds = result.items.map(w => w.id);
-  const ownerIds = [...new Set(result.items.map(w => w.ownerId))];
+  // EXPLORE-R3-ADMIN-OWNER: the owners are the members with the owner role now; ownerId is only who created it.
+  const ownerIdsOf = (w: typeof result.items[number]) => {
+    const current = w.members.filter(m => m.role === 'owner').map(m => String(m.userId));
+    return current.length ? [...current].sort((a, b) => Number(b === String(w.ownerId)) - Number(a === String(w.ownerId))) : [String(w.ownerId)];
+  };
+  const ownerIds = [...new Set(result.items.flatMap(ownerIdsOf))];
   const owners = ownerIds.length ? await SqlUser.findAll({ where: { id: ownerIds }, attributes: ['id', 'name', 'email'], raw: true }) : [];
   const ownerById = new Map(owners.map((u: any) => [String(u.id), u]));
   const collections = wsIds.length ? await SqlCollection.findAll({ where: { workspaceId: wsIds }, attributes: ['id', 'workspaceId'], raw: true }) : [];
@@ -281,10 +286,11 @@ router.get('/workspaces', async (req: AuthRequest, res: Response) => {
   }
 
   const workspaces = result.items.map(w => {
-    const o: any = ownerById.get(String(w.ownerId));
+    const owners = ownerIdsOf(w).map(id => ownerById.get(id)).filter(Boolean).map((o: any) => ({ _id: o.id, name: o.name, email: o.email }));
     return {
       ...w,
-      owner: o ? { _id: o.id, name: o.name, email: o.email } : null,
+      owner: owners[0] ?? null,
+      owners,
       collectionCount: collectionCount.get(w.id) || 0,
       requestCount: requestCount.get(w.id) || 0,
       storageBytes: storageBytes.get(w.id) || 0,

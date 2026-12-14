@@ -155,4 +155,12 @@ describe('static client cache headers', () => {
       expect((await request(server).get(url)).headers['cache-control']).toBe('public, max-age=0');
     }
   });
+
+  // EXPLORE-R3-304: API answers carried only Express's ETag, so the browser revalidated them and a 304 reached
+  // axios as an error ("Failed to load environments ... status code 304"). They are never cached.
+  it('API answers are not stored by the browser, so no 304 reaches the app', async () => {
+    for (const url of ['/api/health', '/api/no-such-route']) {
+      expect((await request(server).get(url)).headers['cache-control']).toBe('no-store');
+    }
+  });
 });

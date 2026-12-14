@@ -1,8 +1,9 @@
 import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/collections.schemas';
+import { descriptionTooLong } from '../schemas/collections.schemas';
 import { Router, Response, NextFunction } from 'express';
 import { authenticate, AuthRequest, originOf } from '../middleware/auth';
-import { requireWorkspaceRole, getUserWorkspaceRole } from '../middleware/rbac';
+import { requireWorkspaceRole, getUserWorkspaceRole, canSave } from '../middleware/rbac';
 import { ApiSchemaRepository } from '../repositories/ApiSchemaRepository';
 import { SnapshotRepository, MAX_SNAPSHOTS_PER_REQUEST } from '../repositories/SnapshotRepository';
 import { planFor, upgradedSchema, findOperation } from '../utils/wsdlSchemas';
@@ -20,7 +21,10 @@ import { RequestRepository, StaleVersionError } from '../repositories/RequestRep
 import { UserRepository } from '../repositories/UserRepository';
 import { logAudit, withDbLock, FOLDER_MOVE_LOCK_ID } from '../repositories/AuditLogRepository';
 export type UserRole = 'viewer' | 'editor' | 'owner';
-import { emitToWorkspace } from '../socketUtils';
+import { emitToWorkspace, emitToUser } from '../socketUtils';
+import { SqlFolder } from '../db/sql-models';
+import { accessRow, atLeast, collectionRoom, emitCollection, viewOfCollection, movedAwayRoom, visibleCollections, effectiveRole, emitToCollection, forClient, isListed, memberAccess, peopleOf, roleOnCollection, type AccessCollection, type AccessEntry, type CollectionRole } from '../utils/collectionAccess';
+import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { workspaceIdCache } from '../utils/cache';
 import { TrashRepository } from '../repositories/TrashRepository';
 import { recordHandledError } from '../utils/errorReporter';
@@ -71,10 +75,24 @@ async function resolveWorkspaceId(kind: ItemKind, id: string): Promise<string | 
     }
   }
   
-  workspaceIdCache.set(cacheKey, workspaceId);
+  // "Not found" is not remembered: the item may come back from the recycle bin a moment later.
+  if (workspaceId) workspaceIdCache.set(cacheKey, workspaceId);
   return workspaceId;
 }
 
+/** The collection an item lives in (one primary-key read of only that column). */
+async function collectionIdOf(kind: ItemKind, id: string): Promise<string | null> {
+  if (kind === 'collection') return id;
+  const Model = kind === 'folder' ? SqlFolder : SqlRequest;
+  const row = await (Model as any).findByPk(id, { attributes: ['collectionId'], raw: true });
+  return row ? String(row.collectionId) : null;
+}
+
+/**
+ * Requires `minRole` on the collection of the item (collection-access-spec): its "Who can open it" and people list
+ * apply to the collection and to every folder, request, schema and saved response in it. A collection the caller
+ * cannot open answers 404, as if it did not exist; one they can open with too little access answers 403.
+ */
 function checkPermission(kind: ItemKind, minRole: UserRole, getId?: (req: AuthRequest) => Promise<string | undefined>) {
   return async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
@@ -83,25 +101,18 @@ function checkPermission(kind: ItemKind, minRole: UserRole, getId?: (req: AuthRe
       if (!workspaceId) return res.status(404).json({ message: 'Item not found' });
       req.params.workspaceId = workspaceId;
       (req as any).resolvedWorkspaceId = workspaceId;
-      if (req.user?.isSuperAdmin) return next();
+      const collection = await accessRow(await collectionIdOf(kind, id!));
+      if (!collection) return res.status(404).json({ message: 'Item not found' });
+      (req as any).accessCollection = collection;
+      if (req.user?.isSuperAdmin) { (req as any).collectionRole = 'owner'; return next(); }
 
       const wsRole = await getUserWorkspaceRole(String(req.user!._id), workspaceId);
       if (!wsRole) return res.status(403).json({ message: 'Access denied: not a workspace member' });
-
-      let effectiveRole: UserRole = wsRole as UserRole;
-      if (kind === 'collection') {
-        const collectionId = id;
-        const collection = await CollectionRepository.findById(collectionId);
-        if (collection && Array.isArray(collection.roles) && collection.roles.length > 0) {
-          const colEntry = collection.roles.find((r: any) => String(r.userId) === String(req.user!._id));
-          if (colEntry && ROLE_RANK[colEntry.role as UserRole] < ROLE_RANK[effectiveRole]) {
-            effectiveRole = colEntry.role as UserRole;
-          }
-        }
-      }
-
-      if (ROLE_RANK[effectiveRole] < ROLE_RANK[minRole]) {
-        return res.status(403).json({ message: `Requires ${minRole} role (your role: ${effectiveRole})` });
+      const effective = effectiveRole(String(req.user!._id), wsRole, collection);
+      if (!effective) return res.status(404).json({ message: 'Item not found' });
+      (req as any).collectionRole = effective;
+      if (ROLE_RANK[effective] < ROLE_RANK[minRole]) {
+        return res.status(403).json({ message: `Requires ${minRole} role (your role: ${effective})` });
       }
       return next();
     } catch (e) {
@@ -110,19 +121,17 @@ function checkPermission(kind: ItemKind, minRole: UserRole, getId?: (req: AuthRe
   };
 }
 
-/** The caller's role on a request (its workspace role, lowered by a collection role), or null when they cannot read it. */
+/** The caller's access on a request's collection, or null when they cannot open it. */
 async function readableRole(req: AuthRequest, kind: 'request', id: string): Promise<UserRole | null> {
-  const workspaceId = await resolveWorkspaceId(kind, id);
-  if (!workspaceId) return null;
-  if (req.user?.isSuperAdmin) return 'owner';
-  let role = await getUserWorkspaceRole(String(req.user!._id), workspaceId) as UserRole | null;
-  if (!role) return null;
-  const r = await RequestRepository.findById(id);
-  const collection = r ? await CollectionRepository.findById(r.collectionId) : null;
-  const entry = Array.isArray(collection?.roles) ? collection!.roles.find((x: any) => String(x.userId) === String(req.user!._id)) : undefined;
-  if (entry && ROLE_RANK[entry.role as UserRole] < ROLE_RANK[role]) role = entry.role as UserRole;
-  return role;
+  return roleOnCollection(req.user, await accessRow(await collectionIdOf(kind, id)));
 }
+
+/**
+ * The sockets of the people who can open the collection of the request (`req.accessCollection`, set by
+ * checkPermission), worked out once per request: every live event about that collection's content goes there.
+ */
+const roomOf = (req: AuthRequest): ReturnType<typeof collectionRoom> =>
+  ((req as any).collectionRoomOnce ??= collectionRoom(String((req as any).resolvedWorkspaceId), (req as any).accessCollection));
 
 router.use(authenticate);
 
@@ -135,12 +144,12 @@ async function authorizeMoveTarget(req: AuthRequest, res: Response, targetCollec
     return false;
   }
   if (req.user?.isSuperAdmin) return true;
-  const wsRole = await getUserWorkspaceRole(String(req.user!._id), targetWs);
-  let effectiveRole = (wsRole || 'viewer') as UserRole;
-  const target = await CollectionRepository.findById(targetCollectionId);
-  const entry = Array.isArray(target?.roles) ? target!.roles.find((r: any) => String(r.userId) === String(req.user!._id)) : undefined;
-  if (entry && ROLE_RANK[entry.role as UserRole] < ROLE_RANK[effectiveRole]) effectiveRole = entry.role as UserRole;
-  if (!wsRole || ROLE_RANK[effectiveRole] < ROLE_RANK.editor) {
+  const role = await roleOnCollection(req.user, await accessRow(targetCollectionId));
+  if (!role) {
+    res.status(404).json({ message: 'Target collection not found' });
+    return false;
+  }
+  if (!atLeast(role, 'editor')) {
     res.status(403).json({ message: 'Requires editor role on the target collection' });
     return false;
   }
@@ -158,9 +167,21 @@ function auditChange(req: AuthRequest, workspaceId: string, action: string, deta
   logAudit(String(req.user!._id), action, { targetType: 'Workspace', targetId: String(workspaceId), details }).catch(() => {});
 }
 
-router.get('/workspaces/:workspaceId/tree', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
+/** The collections of a workspace the caller can open, as clients get them (with `myRole`, without the people list). */
+function openable(req: AuthRequest, list: Awaited<ReturnType<typeof CollectionRepository.findByWorkspace>>) {
+  const wsRole = (req as any).workspaceRole as string | undefined;
+  const out: Array<ReturnType<typeof forClient<(typeof list)[number]>>> = [];
+  for (const c of list) {
+    const role = effectiveRole(String(req.user!._id), wsRole, c, !!req.user!.isSuperAdmin);
+    if (role) out.push(forClient(viewOfCollection(c, role), role));
+  }
+  return out;
+}
+
+router.get('/workspaces/:workspaceId/tree', requireWorkspaceRole('limited'), async (req: AuthRequest, res: Response) => {
   const full = req.query.full === '1' || req.query.full === 'true';
-  const found = await CollectionRepository.findByWorkspace(req.params.workspaceId, full ? undefined : { limit: 200 });
+  // Only the collections the caller can open (collection-access-spec): the rest is never read past this line.
+  const found = openable(req, await CollectionRepository.findByWorkspace(req.params.workspaceId, full ? undefined : { limit: 200 }));
   const ids = found.map(c => c._id);
   // hasSchemas: the tree offers "New SOAP request…" without loading each collection's WSDL list first.
   const [withSchemas, forks] = await Promise.all([
@@ -189,19 +210,29 @@ router.get('/workspaces/:workspaceId/tree', requireWorkspaceRole('viewer'), asyn
   return res.type('json').send(json);
 });
 
-router.get('/workspaces/:workspaceId/collections', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
-  const collections = await CollectionRepository.findByWorkspace(req.params.workspaceId);
-  return res.json(collections);
+router.get('/workspaces/:workspaceId/collections', requireWorkspaceRole('limited'), async (req: AuthRequest, res: Response) => {
+  return res.json(openable(req, await CollectionRepository.findByWorkspace(req.params.workspaceId)));
 });
 
 router.post('/workspaces/:workspaceId/collections', validate(schemas.createCollectionSchema), requireWorkspaceRole('editor'), async (req: AuthRequest, res: Response) => {
-  const { name, description, variables, preRequestScript, testScript } = req.body;
+  const { name, description, variables, preRequestScript, testScript, copyAccessFrom } = req.body;
   if (!name) return res.status(400).json({ message: 'name required' });
+  // R4-DUP-ACCESS: a duplicate keeps who can open the original, so its content reaches no one new.
+  let copied: { access?: 'everyone' | 'listed'; roles?: AccessEntry[] } = {};
+  if (copyAccessFrom) {
+    const from = await accessRow(String(copyAccessFrom));
+    if (!from || String(from.workspaceId) !== String(req.params.workspaceId) || !(await roleOnCollection(req.user, from))) {
+      return res.status(404).json({ message: 'Collection not found' });
+    }
+    const me = String(req.user!._id);
+    // The person duplicating it fills the copy, so they edit it.
+    copied = { access: isListed(from) ? 'listed' : 'everyone', roles: peopleOf(from).map((e) => (e.userId === me ? { ...e, role: 'editor' as const } : e)) };
+  }
   const order = await CollectionRepository.countByWorkspace(req.params.workspaceId);
-  const collection = await CollectionRepository.create({ workspaceId: req.params.workspaceId, name, description, variables, preRequestScript, testScript, order, createdBy: String(req.user!._id) });
+  const collection = await CollectionRepository.create({ workspaceId: req.params.workspaceId, name, description, variables, preRequestScript, testScript, order, createdBy: String(req.user!._id), ...copied });
   logAudit(String(req.user!._id), 'collection.create', { targetType: 'Workspace', targetId: String(req.params.workspaceId), details: { collectionId: collection._id, name: collection.name } });
-  emitToWorkspace(req.params.workspaceId, 'collection:created', collection);
-  return res.status(201).json(collection);
+  await emitCollection(req.params.workspaceId, collection, 'collection:created');
+  return res.status(201).json(forClient(collection, req.user!.isSuperAdmin ? 'owner' : (req as any).workspaceRole));
 });
 
 // Registered before '/collections/:id' — Express matches routes in
@@ -219,16 +250,17 @@ router.put('/collections/reorder', validate(schemas.reorderSchema), async (req: 
 
   const workspaceIds = new Set<string>();
   const itemIds = items.map(it => it.id);
+  let touched: any[] = [];
 
   if (type === 'collection') {
-    const collections = await SqlCollection.findAll({ where: { id: itemIds }, attributes: ['id', 'workspaceId'], raw: true });
-    collections.forEach((c: any) => workspaceIds.add(c.workspaceId));
+    touched = await SqlCollection.findAll({ where: { id: itemIds }, attributes: ['id', 'workspaceId', 'access', 'roles'], raw: true });
+    touched.forEach((c: any) => workspaceIds.add(c.workspaceId));
   } else {
     const records = await (Model as any).findAll({ where: { id: itemIds }, attributes: ['id', 'collectionId'], raw: true });
     const colIds = [...new Set(records.map((r: any) => r.collectionId))];
     if (colIds.length > 0) {
-      const collections = await SqlCollection.findAll({ where: { id: colIds }, attributes: ['id', 'workspaceId'], raw: true });
-      collections.forEach((c: any) => workspaceIds.add(c.workspaceId));
+      touched = await SqlCollection.findAll({ where: { id: colIds }, attributes: ['id', 'workspaceId', 'access', 'roles'], raw: true });
+      touched.forEach((c: any) => workspaceIds.add(c.workspaceId));
     }
   }
 
@@ -240,7 +272,13 @@ router.put('/collections/reorder', validate(schemas.reorderSchema), async (req: 
     // Usually only 1 workspace is involved, but if multiple, this is a small loop over unique workspaces.
     for (const workspaceId of workspaceIds) {
       const role = await getUserWorkspaceRole(String(req.user!._id), workspaceId);
-      if (!role || role === 'viewer') return res.status(403).json({ message: 'Editor role required in this workspace' });
+      // Collections are arranged at workspace level (workspace editors); folders and requests by Can edit on their collection.
+      if (type === 'collection' && !canSave(role)) return res.status(403).json({ message: 'Editor role required in this workspace' });
+      for (const c of touched.filter((x: any) => x.workspaceId === workspaceId)) {
+        const effective = effectiveRole(String(req.user!._id), role, c);
+        if (!effective) return res.status(404).json({ message: 'Item not found' });
+        if (type !== 'collection' && !atLeast(effective, 'editor')) return res.status(403).json({ message: 'Editor role required on this collection' });
+      }
     }
   }
 
@@ -258,25 +296,28 @@ router.put('/collections/:id', validate(schemas.updateCollectionSchema), checkPe
   const { name, description, variables, auth, preRequestScript, testScript, order } = req.body;
   const patch: any = {};
   for (const [k, v] of Object.entries({ name, description, variables, auth, preRequestScript, testScript, order })) { if (v !== undefined) patch[k] = v; }
-  const before = patch.name !== undefined ? await CollectionRepository.findById(req.params.id) : null;
+  const before = patch.name !== undefined || descriptionTooLong(description) ? await CollectionRepository.findById(req.params.id) : null;
+  if (descriptionTooLong(description, before?.description)) return res.status(400).json({ code: 'DESCRIPTION_TOO_LONG', message: schemas.DESCRIPTION_TOO_LONG });
   const collection = await CollectionRepository.update(req.params.id, patch);
   const wsId = (req as any).resolvedWorkspaceId;
   if (before && collection && before.name !== collection.name) auditChange(req, wsId, 'collection.rename', { collectionId: req.params.id, name: collection.name, from: before.name, to: collection.name });
   const fields = Object.keys(patch).filter(k => k !== 'order' && !(k === 'name' && before && collection && before.name !== collection.name));
   if (fields.length) auditChange(req, wsId, 'collection.update', { collectionId: req.params.id, name: collection?.name, fields });
-  emitToWorkspace((req as any).resolvedWorkspaceId, 'collection:updated', collection);
+  if (collection) await emitCollection(wsId, collection, 'collection:updated');
   syncForksAsync(req.params.id);
-  return res.json(collection);
+  return res.json(collection && forClient(collection, (req as any).collectionRole));
 });
 
 router.delete('/collections/:id', checkPermission('collection', 'editor'), async (req: AuthRequest, res: Response) => {
+  // Who may hear about it is decided before it goes (its access row goes with it).
+  const room = await roomOf(req);
   // Folders, requests, share links and fork bookkeeping go with it.
   const detachedForks = (await TrashRepository.moveToTrash('collection', req.params.id, String(req.user!._id)))?.detached ?? [];
   workspaceIdCache.delete(`collection:${req.params.id}`);
   // Its forks are kept as regular collections (FORK-DETACH); tell their owners.
   if (detachedForks.length) await (await import('./forks')).announceForksDetached(detachedForks, 'source-deleted');
   logAudit(String(req.user!._id), 'collection.delete', { targetType: 'Workspace', targetId: String((req as any).resolvedWorkspaceId), details: { collectionId: req.params.id } });
-  emitToWorkspace((req as any).resolvedWorkspaceId, 'collection:deleted', req.params.id);
+  room.emit('collection:deleted', req.params.id);
   return res.json({ message: 'Collection deleted' });
 });
 
@@ -295,7 +336,7 @@ router.post('/collections/:collectionId/folders', validate(schemas.createFolderS
   const order = await FolderRepository.countInCollection(req.params.collectionId, parentFolderId ?? null);
   const folder = await FolderRepository.create({ collectionId: req.params.collectionId, parentFolderId: parentFolderId ?? null, name, description, preRequestScript, testScript, order });
   logAudit(String(req.user!._id), 'folder.create', { targetType: 'Workspace', targetId: String((req as any).resolvedWorkspaceId), details: { folderId: folder._id, name: folder.name, collectionId: req.params.collectionId } });
-  emitToWorkspace((req as any).resolvedWorkspaceId, 'folder:created', folder);
+  (await roomOf(req)).emit('folder:created', folder);
   syncForksAsync(req.params.collectionId);
   return res.status(201).json(folder);
 });
@@ -317,6 +358,7 @@ async function updateFolder(req: AuthRequest, res: Response) {
 
   const current = await FolderRepository.findById(req.params.id);
   if (!current) return res.status(404).json({ message: 'Folder not found' });
+  if (descriptionTooLong(description, current.description)) return res.status(400).json({ code: 'DESCRIPTION_TOO_LONG', message: schemas.DESCRIPTION_TOO_LONG });
   const destCollectionId: string = collectionId ?? current.collectionId;
   const collectionChanged = destCollectionId !== current.collectionId;
   const parentChanged = parentFolderId !== undefined && (parentFolderId ?? null) !== (current.parentFolderId ?? null);
@@ -351,16 +393,21 @@ async function updateFolder(req: AuthRequest, res: Response) {
     const fields = Object.keys(patch).filter(k => !['order', 'name', 'collectionId', 'parentFolderId'].includes(k));
     if (fields.length) auditChange(req, wsId, 'folder.update', { ...base, fields });
   }
-  emitToWorkspace((req as any).resolvedWorkspaceId, 'folder:updated', folder);
+  // Moved to another collection: its people get the update; people who could open only the old one see it go.
+  const dest = collectionChanged ? await accessRow(destCollectionId) : null;
+  const room = collectionChanged ? await collectionRoom(String((req as any).resolvedWorkspaceId), dest) : await roomOf(req);
+  const away = collectionChanged ? await movedAwayRoom(String((req as any).resolvedWorkspaceId), (req as any).accessCollection, dest) : null;
+  room.emit('folder:updated', folder);
+  away?.emit('folder:deleted', folder._id);
   if (collectionChanged) {
     for (const fid of subtreeFolderIds) {
       if (fid !== folder._id) {
         const child = await FolderRepository.update(fid, { collectionId: destCollectionId });
-        if (child) emitToWorkspace((req as any).resolvedWorkspaceId, 'folder:updated', child);
+        if (child) { room.emit('folder:updated', child); away?.emit('folder:deleted', fid); }
       }
       for (const r of await RequestRepository.findByFolder(fid)) {
         const moved = await RequestRepository.update(r._id, { collectionId: destCollectionId }, { silent: true });
-        if (moved) emitToWorkspace((req as any).resolvedWorkspaceId, 'request:updated', moved);
+        if (moved) { room.emit('request:updated', moved); away?.emit('request:deleted', r._id); }
       }
     }
     syncForksAsync(current.collectionId);
@@ -376,7 +423,7 @@ router.delete('/folders/:id', checkPermission('folder', 'editor'), async (req: A
   const removed = (await TrashRepository.moveToTrash('folder', req.params.id, String(req.user!._id)))?.folderIds ?? [];
   for (const id of removed) workspaceIdCache.delete(`folder:${id}`);
   logAudit(String(req.user!._id), 'folder.delete', { targetType: 'Workspace', targetId: String((req as any).resolvedWorkspaceId), details: { folderId: req.params.id, name: folder?.name } });
-  emitToWorkspace((req as any).resolvedWorkspaceId, 'folder:deleted', req.params.id);
+  (await roomOf(req)).emit('folder:deleted', req.params.id);
   if (folder) syncForksAsync(folder.collectionId);
   return res.json({ message: 'Folder deleted' });
 });
@@ -440,12 +487,13 @@ router.post('/collections/:collectionId/requests', validate(schemas.createReques
   }
   const fileError = savedBody && await FileRepository.checkBody(targetWs, savedBody);
   if (fileError) return res.status(400).json({ message: fileError });
-  const request = await RequestRepository.create({ name: name || 'New Request', method, url, params, headers, auth, body: savedBody, settings, preRequestScript, testScript, description, folderId: folderId ?? null, collectionId: req.params.collectionId, order: order ?? defaultOrder, createdBy: String(req.user!._id), ...createdByOrigin(req) });
+  // EXPLORE-R2-AUTH: a new request uses the folder's or collection's auth unless told otherwise (Postman does the same).
+  const request = await RequestRepository.create({ name: name || 'New Request', method, url, params, headers, auth: auth ?? { type: 'inherit' }, body: savedBody, settings, preRequestScript, testScript, description, folderId: folderId ?? null, collectionId: req.params.collectionId, order: order ?? defaultOrder, createdBy: String(req.user!._id), ...createdByOrigin(req) });
   if (snapshotSource) {
     const wsId = String((req as any).resolvedWorkspaceId);
     // Like a fork: a viewer of the source gets the secrets masked.
     const copies = await SnapshotRepository.copyToRequest(copySnapshotsFrom, { requestId: request._id, collectionId: req.params.collectionId, workspaceId: wsId }, { mask: snapshotSource === 'viewer' });
-    for (const s of copies) emitToWorkspace(wsId, 'snapshot:created', s);
+    for (const s of copies) (await roomOf(req)).emit('snapshot:created', s);
   }
   // targetId is the workspace, not the request: GET /workspaces/:id/activity
   // filters audit rows by targetId, so logging the request id here meant the
@@ -456,7 +504,7 @@ router.post('/collections/:collectionId/requests', validate(schemas.createReques
     targetId: String((req as any).resolvedWorkspaceId),
     details: { requestId: request._id, requestName: request.name, collectionId: req.params.collectionId },
   }).catch(() => {});
-  emitToWorkspace((req as any).resolvedWorkspaceId, 'request:created', request);
+  (await roomOf(req)).emit('request:created', request);
   syncForksAsync(req.params.collectionId);
   return res.status(201).json(request);
 });
@@ -581,11 +629,11 @@ router.post('/schemas/:id/requests', validate(schemas.createSoapRequestsSchema),
   }
   for (const f of newFolders) {
     auditChange(req, wsId, 'folder.create', { folderId: f._id, name: f.name, collectionId });
-    emitToWorkspace(wsId, 'folder:created', f);
+    (await roomOf(req)).emit('folder:created', f);
   }
   for (const r of created) {
     auditChange(req, wsId, 'request.create', { requestId: r._id, requestName: r.name, collectionId, source: 'wsdl', operation: r.settings?.schema?.operation });
-    emitToWorkspace(wsId, 'request:created', r);
+    (await roomOf(req)).emit('request:created', r);
   }
   syncForksAsync(collectionId);
   return res.status(201).json({ requests: created, folders: newFolders });
@@ -643,7 +691,7 @@ router.patch('/schemas/:id', validate(schemas.updateApiSchemaSchema), checkPermi
   const wsId = (req as any).resolvedWorkspaceId;
   auditChange(req, wsId, 'schema.update', { schemaId: stored.id, name: stored.name, collectionId: stored.collectionId, fields: ['sourceUrl'] });
   const payload = await schemaPayload(stored.id, stored.collectionId);
-  emitToWorkspace(wsId, 'schema:updated', payload);
+  (await roomOf(req)).emit('schema:updated', payload);
   return res.json(payload);
 });
 
@@ -675,7 +723,7 @@ router.post('/schemas/:id/refresh/preview', validate(schemas.refreshPreviewSchem
     await ApiSchemaRepository.update(stored.id, { refreshedAt: new Date(), refreshedBy: userId });
     auditChange(req, wsId, 'schema.refresh', { schemaId: stored.id, name: stored.name, collectionId: stored.collectionId, same: true, sha256: stored.sha256 });
     const payload = await schemaPayload(stored.id, stored.collectionId);
-    emitToWorkspace(wsId, 'schema:updated', { ...payload, refresh: { same: true, byUserId: userId } });
+    (await roomOf(req)).emit('schema:updated', { ...payload, refresh: { same: true, byUserId: userId } });
     return res.json({ same: true, baseSha256: stored.sha256, newSha256: plan.sha256, files: plan.storedFiles.length, schema: payload });
   }
   const oldSet = parseSet(stored.validation);
@@ -889,13 +937,13 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
 
   const byName = await displayName(userId);
   const tag = { by: byName, byUserId: userId, schemaId: stored.id };
-  for (const f of out.folders) emitToWorkspace(wsId, 'folder:created', f);
-  for (const r of out.created) emitToWorkspace(wsId, 'request:created', r);
-  for (const r of out.updated) if (r) emitToWorkspace(wsId, 'request:updated', { ...r, _wsdlRefresh: tag });
-  for (const id of out.deleted) { workspaceIdCache.delete(`request:${id}`); emitToWorkspace(wsId, 'request:deleted', id); }
-  for (const s of out.snapshots) emitToWorkspace(wsId, 'snapshot:created', snapshotEvent(s));
+  for (const f of out.folders) (await roomOf(req)).emit('folder:created', f);
+  for (const r of out.created) (await roomOf(req)).emit('request:created', r);
+  for (const r of out.updated) if (r) (await roomOf(req)).emit('request:updated', { ...r, _wsdlRefresh: tag });
+  for (const id of out.deleted) { workspaceIdCache.delete(`request:${id}`); (await roomOf(req)).emit('request:deleted', id); }
+  for (const s of out.snapshots) (await roomOf(req)).emit('snapshot:created', snapshotEvent(s));
   const payload = await schemaPayload(stored.id, collectionId);
-  emitToWorkspace(wsId, 'schema:updated', { ...payload, refresh: { ...summary, byUserId: userId, by: byName } });
+  (await roomOf(req)).emit('schema:updated', { ...payload, refresh: { ...summary, byUserId: userId, by: byName } });
   auditChange(req, wsId, 'schema.refresh', { schemaId: stored.id, name: stored.name, collectionId, baseSha256, sha256: plan.sha256, ...summary, sourceKind: preview.sourceKind });
   syncForksAsync(collectionId);
   return res.json({ summary, ...(summary.snapshots ? { backupName } : {}), schema: payload, created: out.created.map((r) => r._id), updated: out.updated.filter(Boolean).map((r) => r._id), deleted: out.deleted });
@@ -1054,7 +1102,7 @@ router.post('/collections/:id/find-replace/apply', validate(schemas.findReplaceA
   const changed = { requests: updated.length, matches: run.matches };
   if (updated.length) {
     const tag = { by: await displayName(userId), byUserId: userId, batchId: preview.id, collectionId, collectionName: collection?.name ?? '', ...changed };
-    for (const r of updated) if (r) emitToWorkspace(wsId, 'request:updated', { ...r, _bulkReplace: tag });
+    for (const r of updated) if (r) (await roomOf(req)).emit('request:updated', { ...r, _bulkReplace: tag });
     // Names and counts only: never the find / replace text, keys, values or snippet.
     auditChange(req, wsId, 'collection.findReplace', {
       collectionId, folderId: preview.folderId, tab: op.kind === 'text' ? 'findReplace' : 'bulkEdit', target, op: op.kind, ...changed, fields: [...fields],
@@ -1068,8 +1116,10 @@ router.post('/collections/:id/find-replace/apply', validate(schemas.findReplaceA
 const snapshotCollection = async (req: AuthRequest) => (await SnapshotRepository.findById(req.params.id))?.collectionId;
 const snapshotEvent = (s: any) => { const { request: _r, response: _b, ...summary } = s; return summary; };
 
-router.get('/workspaces/:workspaceId/snapshots', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
-  return res.json(await SnapshotRepository.listByWorkspace(req.params.workspaceId));
+router.get('/workspaces/:workspaceId/snapshots', requireWorkspaceRole('limited'), async (req: AuthRequest, res: Response) => {
+  // Only the saved responses of collections the caller can open.
+  const visible = await visibleCollections(req.user!, req.params.workspaceId);
+  return res.json((await SnapshotRepository.listByWorkspace(req.params.workspaceId)).filter((s: any) => visible.can(s.collectionId)));
 });
 
 router.get('/snapshots/:id', checkPermission('collection', 'viewer', snapshotCollection), async (req: AuthRequest, res: Response) => {
@@ -1103,7 +1153,7 @@ router.post('/requests/:id/snapshots', validate(schemas.createSnapshotSchema), c
     return res.status(409).json({ code: 'SNAPSHOT_LIMIT', limit: MAX_SNAPSHOTS_PER_REQUEST, message: `${request.name} already has ${MAX_SNAPSHOTS_PER_REQUEST} saved responses, the most a request keeps. Delete one to save another.` });
   }
   auditChange(req, wsId, 'snapshot.create', { snapshotId: s._id, name: s.name, requestId: request._id, requestName: request.name, collectionId: request.collectionId, secretsIncluded: s.secretsIncluded, isSample: s.isSample });
-  emitToWorkspace(wsId, 'snapshot:created', snapshotEvent(s));
+  (await roomOf(req)).emit('snapshot:created', snapshotEvent(s));
   return res.status(201).json(s);
 });
 
@@ -1112,7 +1162,7 @@ router.patch('/snapshots/:id', validate(schemas.updateSnapshotSchema), checkPerm
   if (!s) return res.status(404).json({ message: 'Saved response not found' });
   const wsId = (req as any).resolvedWorkspaceId;
   auditChange(req, wsId, 'snapshot.update', { snapshotId: s._id, name: s.name, requestId: s.requestId, collectionId: s.collectionId, fields: Object.keys(req.body) });
-  emitToWorkspace(wsId, 'snapshot:updated', snapshotEvent(s));
+  (await roomOf(req)).emit('snapshot:updated', snapshotEvent(s));
   return res.json(s);
 });
 
@@ -1122,7 +1172,7 @@ router.delete('/snapshots/:id', checkPermission('collection', 'editor', snapshot
   await SnapshotRepository.delete(s._id);
   const wsId = (req as any).resolvedWorkspaceId;
   auditChange(req, wsId, 'snapshot.delete', { snapshotId: s._id, name: s.name, requestId: s.requestId, collectionId: s.collectionId });
-  emitToWorkspace(wsId, 'snapshot:deleted', { id: s._id, requestId: s.requestId, collectionId: s.collectionId });
+  (await roomOf(req)).emit('snapshot:deleted', { id: s._id, requestId: s.requestId, collectionId: s.collectionId });
   return res.json({ message: 'Saved response deleted' });
 });
 
@@ -1133,6 +1183,7 @@ router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermissi
 
   const current = await RequestRepository.findById(req.params.id);
   if (!current) return res.status(404).json({ message: 'Request not found' });
+  if (descriptionTooLong(description, current.description)) return res.status(400).json({ code: 'DESCRIPTION_TOO_LONG', message: schemas.DESCRIPTION_TOO_LONG });
   const destCollectionId: string = collectionId ?? current.collectionId;
   const collectionChanged = destCollectionId !== current.collectionId;
   const folderChanged = folderId !== undefined && (folderId ?? null) !== (current.folderId ?? null);
@@ -1176,7 +1227,13 @@ router.put('/requests/:id', validate(schemas.updateRequestSchema), checkPermissi
     if (fields.length) auditChange(req, wsId, 'request.update', { ...base, fields });
   }
   // updatedByName: a conflicted tab's banner names who saved (CONFLICT-UX).
-  emitToWorkspace((req as any).resolvedWorkspaceId, 'request:updated', { ...request, updatedByName: req.user!.name });
+  if (collectionChanged) {
+    // Moved to another collection: its people get the update; people who could open only the old one see it go.
+    const wsId = String((req as any).resolvedWorkspaceId);
+    const dest = await accessRow(destCollectionId);
+    (await collectionRoom(wsId, dest)).emit('request:updated', { ...request, updatedByName: req.user!.name });
+    (await movedAwayRoom(wsId, (req as any).accessCollection, dest)).emit('request:deleted', request._id);
+  } else (await roomOf(req)).emit('request:updated', { ...request, updatedByName: req.user!.name });
   if (collectionChanged) syncForksAsync(current.collectionId);
   syncForksAsync(request.collectionId);
   return res.json(request);
@@ -1187,7 +1244,7 @@ router.delete('/requests/:id', checkPermission('request', 'editor'), async (req:
   await TrashRepository.moveToTrash('request', req.params.id, String(req.user!._id));
   workspaceIdCache.delete(`request:${req.params.id}`);
   auditChange(req, (req as any).resolvedWorkspaceId, 'request.delete', { requestId: req.params.id, requestName: request?.name, collectionId: request?.collectionId });
-  emitToWorkspace((req as any).resolvedWorkspaceId, 'request:deleted', req.params.id);
+  (await roomOf(req)).emit('request:deleted', req.params.id);
   if (request) syncForksAsync(request.collectionId);
   return res.json({ message: 'Request deleted' });
 });
@@ -1204,7 +1261,7 @@ router.post('/requests/:id/comments', validate(schemas.addCommentSchema), checkP
   // "newer version on the server" conflict.
   const updated = await RequestRepository.update(req.params.id, { comments }, { silent: true });
   const body = await withCommentAuthors(updated);
-  emitToWorkspace((req as any).resolvedWorkspaceId, 'request:comments', { requestId: req.params.id, comments: body?.comments });
+  (await roomOf(req)).emit('request:comments', { requestId: req.params.id, comments: body?.comments });
   return res.json(body);
 });
 
@@ -1214,17 +1271,154 @@ router.delete('/requests/:id/comments/:commentId', checkPermission('request', 'v
   const comment = request.comments.find((c: any) => String(c.id ?? c._id) === req.params.commentId);
   if (!comment) return res.status(404).json({ message: 'Comment not found' });
   const isAuthor = String(comment.userId) === String(req.user!._id);
-  let isEditor = !!req.user!.isSuperAdmin;
-  if (!isEditor) {
-    const role = await getUserWorkspaceRole(String(req.user!._id), (req as any).resolvedWorkspaceId);
-    isEditor = role === 'editor' || role === 'owner';
-  }
+  // Can edit on the collection (collection-access-spec), not the workspace role.
+  const isEditor = !!req.user!.isSuperAdmin || atLeast((req as any).collectionRole, 'editor');
   if (!isAuthor && !isEditor) return res.status(403).json({ message: 'You can only delete your own comments' });
   const comments = request.comments.filter((c: any) => String(c.id ?? c._id) !== req.params.commentId);
   const updated = await RequestRepository.update(req.params.id, { comments }, { silent: true });
   const body = await withCommentAuthors(updated);
-  emitToWorkspace((req as any).resolvedWorkspaceId, 'request:comments', { requestId: req.params.id, comments: body?.comments });
+  (await roomOf(req)).emit('request:comments', { requestId: req.params.id, comments: body?.comments });
   return res.json(body);
+});
+
+// ── Collection access: the Share dialog's People tab (docs/plans/collection-access-spec.md) ──
+// Workspace owners change it; workspace members with Can edit read it.
+
+/** What the People tab shows: "Who can open it", the owners (always), the list, and (for owners) the add-box members. */
+async function accessView(req: AuthRequest, collectionId: string) {
+  const c = await accessRow(collectionId);
+  if (!c) return null;
+  const ws = await WorkspaceRepository.findById(c.workspaceId);
+  const members = ws?.members ?? [];
+  const { SqlUser, SqlSharedLink } = await import('../db/sql-models');
+  const ids = [...new Set(members.map((m) => String(m.userId)))];
+  const users = ids.length ? await SqlUser.findAll({ where: { id: ids }, attributes: ['id', 'name', 'email'], raw: true }) as any[] : [];
+  const byId = new Map(users.map((u) => [String(u.id), u]));
+  const roleOf = new Map(members.map((m) => [String(m.userId), m.role]));
+  // A limited member has no Members tab (collection-access-spec): they see names here, never emails or pending invites.
+  const limited = !req.user!.isSuperAdmin && roleOf.get(String(req.user!._id)) === 'limited';
+  const person = (userId: string) => (limited
+    ? { userId, name: byId.get(userId)?.name || 'Unknown user', email: '' }
+    : { userId, name: byId.get(userId)?.name || byId.get(userId)?.email || 'Unknown user', email: byId.get(userId)?.email ?? '' });
+  const canManage = !!req.user!.isSuperAdmin || roleOf.get(String(req.user!._id)) === 'owner';
+  const people = peopleOf(c).filter((e) => (e.userId ? roleOf.has(e.userId) && roleOf.get(e.userId) !== 'owner' : !limited)).map((e) => (e.userId
+    ? { ...person(e.userId), workspaceRole: roleOf.get(e.userId), role: e.role }
+    : { email: e.email!, role: e.role, invited: true }));
+  const now = new Date();
+  const links = await SqlSharedLink.findAll({ where: { collectionId }, attributes: ['expiresAt'], raw: true }) as any[];
+  return {
+    collectionId, name: c.name, workspaceId: c.workspaceId, workspaceName: ws?.name ?? '',
+    access: isListed(c) ? 'listed' : 'everyone',
+    canManage,
+    owners: members.filter((m) => m.role === 'owner').map((m) => person(String(m.userId))),
+    people,
+    activeLinks: links.filter((l) => !l.expiresAt || new Date(l.expiresAt) >= now).length,
+    // The add box suggests members who are not owners; only the people who can add see them.
+    ...(canManage ? { members: members.filter((m) => m.role !== 'owner').map((m) => ({ ...person(String(m.userId)), workspaceRole: m.role })) } : {}),
+  };
+}
+
+router.get('/collections/:id/access', checkPermission('collection', 'editor'), async (req: AuthRequest, res: Response) => {
+  return res.json(await accessView(req, req.params.id));
+});
+
+const requireCollectionOwner = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  if (req.user!.isSuperAdmin) return next();
+  const role = await getUserWorkspaceRole(String(req.user!._id), String((req as any).resolvedWorkspaceId));
+  if (role !== 'owner') return res.status(403).json({ message: 'Only workspace owners can change who has access.' });
+  return next();
+};
+
+/**
+ * Saves the new access of a collection, then tells each member whose access changed (removed / view / edit / shared),
+ * refreshes the collection for the people who can still open it, and writes `collection.access_change` to the log.
+ */
+async function saveAccess(req: AuthRequest, before: AccessCollection, patch: { access?: 'everyone' | 'listed'; roles?: AccessEntry[] }, details: Record<string, unknown>) {
+  const id = String(before._id ?? before.id);
+  const wsId = before.workspaceId;
+  const { SqlCollection } = await import('../db/sql-models');
+  await SqlCollection.update({ ...(patch.access ? { access: patch.access } : {}), ...(patch.roles ? { roles: JSON.stringify(patch.roles) } : {}) }, { where: { id } });
+  const after = (await accessRow(id))!;
+  const [was, now] = await Promise.all([memberAccess(wsId, before), memberAccess(wsId, after)]);
+  const by = req.user!.name || req.user!.email || 'A workspace owner';
+  for (const [userId, b] of was) {
+    const a = now.get(userId);
+    if (!a || a.role === b.role) continue;
+    emitToUser(userId, 'collection:access_changed', { workspaceId: wsId, collectionId: id, name: after.name, role: a.role, before: b.role, by });
+  }
+  const full = await CollectionRepository.findById(id);
+  if (full) await emitCollection(wsId, full, 'collection:updated');
+  logAudit(String(req.user!._id), 'collection.access_change', {
+    targetType: 'Workspace', targetId: String(wsId),
+    details: { collectionId: id, name: after.name, ...(patch.access && patch.access !== (isListed(before) ? 'listed' : 'everyone') ? { access: { from: isListed(before) ? 'listed' : 'everyone', to: patch.access } } : {}), ...details },
+  }).catch(() => {});  // A fork owned by someone who can no longer open this collection stops syncing from it (like leaving the workspace).
+  await (await import('./forks')).detachForksWithoutSourceAccess(String(wsId)).catch(() => {});
+}
+
+router.put('/collections/:id/access', validate(schemas.updateCollectionAccessSchema), checkPermission('collection', 'viewer'), requireCollectionOwner, async (req: AuthRequest, res: Response) => {
+  const before = (req as any).accessCollection as AccessCollection;
+  const access = req.body.access as 'everyone' | 'listed';
+  const list = peopleOf(before);
+  const members = new Map(((await WorkspaceRepository.findById(before.workspaceId))?.members ?? []).map((m) => [String(m.userId), m.role]));
+  // The members ticked in the restrict confirmation keep their access: they join the list with it.
+  const kept: string[] = [];
+  for (const k of (req.body.keep ?? []) as Array<{ userId: string; role: 'viewer' | 'editor' }>) {
+    const wsRole = members.get(k.userId);
+    if (!wsRole || wsRole === 'owner' || list.some((e) => e.userId === k.userId)) continue;
+    list.push({ userId: k.userId, role: k.role });
+    kept.push(k.userId);
+  }
+  await saveAccess(req, before, { access, ...(kept.length ? { roles: list } : {}) }, kept.length ? { kept } : {});
+  return res.json(await accessView(req, req.params.id));
+});
+
+router.put('/collections/:id/access/people', validate(schemas.updateCollectionPersonSchema), checkPermission('collection', 'viewer'), requireCollectionOwner, async (req: AuthRequest, res: Response) => {
+  const before = (req as any).accessCollection as AccessCollection;
+  const role = req.body.role as 'viewer' | 'editor' | null;
+  const ws = await WorkspaceRepository.findById(before.workspaceId);
+  if (!ws) return res.status(404).json({ message: 'Workspace not found' });
+  let userId: string | undefined = req.body.userId;
+  const email: string | undefined = req.body.email;
+  // A full email of a member is that member.
+  if (!userId && email) {
+    const found = await UserRepository.findByEmail(email);
+    if (found && ws.members.some((m) => String(m.userId) === String(found._id))) userId = String(found._id);
+  }
+  const list = peopleOf(before);
+  if (userId) {
+    const member = ws.members.find((m) => String(m.userId) === userId);
+    if (!member) return res.status(404).json({ message: 'Not a member of this workspace' });
+    if (member.role === 'owner') return res.status(400).json({ code: 'OWNER', message: 'A workspace owner always has access.' });
+    const at = list.findIndex((e) => e.userId === userId);
+    const from = at >= 0 ? list[at].role : null;
+    if (role === null) { if (at >= 0) list.splice(at, 1); } else if (at >= 0) list[at] = { userId, role }; else list.push({ userId, role });
+    await saveAccess(req, before, { roles: list }, { targetUserId: userId, from, to: role });
+    return res.json(await accessView(req, req.params.id));
+  }
+  // Invite by email: they join the workspace as a limited member (an invite already pending keeps its role).
+  const e = email!;
+  const at = list.findIndex((x) => x.email === e);
+  if (role === null) {
+    if (at >= 0) list.splice(at, 1);
+    await saveAccess(req, before, { roles: list }, { email: e, from: at >= 0 ? 'invited' : null, to: null });
+    // A limited invite that no collection lists any more is cancelled.
+    const pending = (await WorkspaceRepository.listInvites(ws.id)).find((i) => i.email === e);
+    const stillListed = (await CollectionRepository.findByWorkspace(ws.id)).some((c) => peopleOf(c).some((x) => x.email === e));
+    if (pending?.role === 'limited' && !stillListed) await WorkspaceRepository.deleteInvite(ws.id, e);
+    return res.json(await accessView(req, req.params.id));
+  }
+  if (at >= 0) list[at] = { email: e, role }; else list.push({ email: e, role });
+  const pending = (await WorkspaceRepository.listInvites(ws.id)).find((i) => i.email === e);
+  if (!pending) {
+    await WorkspaceRepository.upsertInvite(ws.id, e, 'limited', String(req.user!._id));
+    logAudit(String(req.user!._id), 'workspace.member.invite', { targetType: 'Workspace', targetId: ws.id, ip: req.ip, details: { email: e, role: 'limited', collectionId: before._id } }).catch(() => {});
+  }
+  await saveAccess(req, before, { roles: list }, { email: e, to: role });
+  // Signed in now: their app reloads its workspace list, which redeems the invite (as for workspace invites).
+  const existing = await UserRepository.findByEmail(e);
+  if (existing) emitToUser(String(existing._id), 'workspace:added', { workspaceId: ws.id });
+  emitToWorkspace(ws.id, 'workspace:members_changed', { workspaceId: ws.id });
+  return res.json(await accessView(req, req.params.id));
 });
 
 export default router;

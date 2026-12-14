@@ -57,7 +57,8 @@ export class SqlCollection extends Model {
   declare auth: string; // JSON
   declare preRequestScript: string;
   declare testScript: string;
-  declare roles: string; // JSON
+  declare roles: string; // JSON: the people list [{ userId | email, role: 'viewer' | 'editor' }]
+  declare access: string; // 'everyone' | 'listed' (docs/plans/collection-access-spec.md)
   declare order: number;
   declare createdBy: string;
   declare createdAt: Date;
@@ -195,6 +196,7 @@ export class SqlSharedLink extends Model {
   declare envMode: string | null; // 'none' | 'environment' | 'custom'
   declare sourceEnvironmentId: string | null;
   declare sourceEnvironmentName: string | null;
+  declare servers: string | null; // JSON { hostVariable, items: [{ name, address, live, default }] }: Test / Production on one link
   declare label: string | null;
   declare showName: boolean;
   declare accessCount: number;
@@ -487,6 +489,8 @@ export function initSqlModels() {
     preRequestScript: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
     testScript: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
     roles: { type: DataTypes.TEXT, defaultValue: '[]' },
+    // Who can open it: everyone in the workspace (by workspace role) or only the people in `roles`. See migration 041.
+    access: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'everyone' },
     order: { type: DataTypes.INTEGER, defaultValue: 0 },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
   }, {
@@ -612,6 +616,7 @@ export function initSqlModels() {
     envMode: { type: DataTypes.STRING(16), allowNull: true },
     sourceEnvironmentId: { type: DataTypes.STRING(36), allowNull: true },
     sourceEnvironmentName: { type: DataTypes.STRING(255), allowNull: true },
+    servers: { type: DataTypes.TEXT, allowNull: true },
     label: { type: DataTypes.STRING(120), allowNull: true },
     showName: { type: DataTypes.BOOLEAN, allowNull: true, defaultValue: true },
     accessCount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },

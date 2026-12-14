@@ -6,7 +6,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useScriptHostStore } from '../../store/scriptHostStore';
 import { useEscape } from '../../hooks/useEscape';
-import { X, Play, CheckCircle, XCircle, Loader2 } from 'lucide-react';
+import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { variableLookup } from '../../utils/variables';
 import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
@@ -23,7 +23,90 @@ import { MissingVariablesModal } from './MissingVariablesModal';
 import { RunExportMenu } from './RunExportMenu';
 import { RunnerCliPanel } from './RunnerCliPanel';
 import { MAX_ITERATIONS, parseDataFile } from '../../utils/dataFile';
-import { formatReport, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunResult, type RunTest } from '../../utils/runReport';
+import { formatXml } from '../../validation/soap';
+import { capBody, failedRows, truncatedNote, formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunDetails, type RunResult, type RunTest } from '../../utils/runReport';
+
+/** A response body as the response pane shows it in Pretty: indented JSON or XML; anything else (or a cut body) as is. */
+function prettyBody(body: string, headers: Record<string, string | string[]> = {}): string {
+  const typeKey = Object.keys(headers).find(k => k.toLowerCase() === 'content-type');
+  const type = String(typeKey ? headers[typeKey] : '').toLowerCase();
+  const start = body.trimStart()[0];
+  if (type.includes('json') || start === '{' || start === '[') {
+    try { return JSON.stringify(JSON.parse(body), null, 2); } catch { return body; }
+  }
+  if (type.includes('xml') || type.includes('html') || start === '<') {
+    try { return formatXml(body); } catch { return body; }
+  }
+  return body;
+}
+
+const detailHeading = 'font-semibold text-text mb-1';
+const detailPre = 'max-h-72 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-background p-2 font-mono text-text';
+
+function HeaderList({ title, headers, testId }: { title: string; headers: Record<string, string | string[]>; testId: string }) {
+  const entries = Object.entries(headers);
+  return (
+    <section data-testid={testId}>
+      <h4 className={detailHeading}>{title}</h4>
+      {entries.length === 0 ? <p className="text-text-muted">None</p> : (
+        <dl dir="ltr" className="grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-3 gap-y-0.5 font-mono">
+          {entries.map(([k, v]) => (
+            <React.Fragment key={k}>
+              <dt className="text-text-muted break-all">{k}</dt>
+              <dd className="text-text break-all">{Array.isArray(v) ? v.join(', ') : String(v)}</dd>
+            </React.Fragment>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+}
+
+/** A result row opened: what was actually sent (variables resolved) and received, and the tests. */
+function RunRowDetails({ result }: { result: RunResult }) {
+  const d = result.details;
+  const body = React.useMemo(() => (d?.responseBody ? prettyBody(d.responseBody, d.responseHeaders) : ''), [d]);
+  return (
+    <div data-testid="collection-runner-row-details" className="p-3 pl-6 bg-surface text-xs space-y-3">
+      {d
+        ? <div data-testid="runner-details-url" dir="ltr" className="font-mono break-all text-text"><b>{d.method}</b> {d.url}</div>
+        : <p className="text-text-muted">The request was not sent.</p>}
+      <p className="text-text-muted">
+        {result.status === 0 ? result.statusText : `Status ${result.status}${result.statusText ? ` ${result.statusText}` : ''}`} · {result.time} ms
+        {d?.size !== undefined && ` · ${d.size < 1024 ? `${d.size} B` : `${(d.size / 1024).toFixed(1)} KB`}`}
+      </p>
+      {(!!result.tests?.length || result.error) && (
+        <section data-testid="runner-details-tests">
+          <h4 className={detailHeading}>Tests</h4>
+          <ul className="space-y-0.5">
+            {result.tests?.map((t, i) => (
+              <li key={i} className={t.passed ? 'text-success' : 'text-danger'}>
+                {t.passed ? 'Passed' : 'Failed'}: <bdi>{t.name}</bdi>{t.error && <span className="text-text-muted"> {t.error}</span>}
+              </li>
+            ))}
+            {result.error && <li className="text-danger">Error: <span className="text-text-muted">{result.error}</span></li>}
+          </ul>
+        </section>
+      )}
+      {d && <HeaderList title="Request headers" headers={d.requestHeaders} testId="runner-details-request-headers" />}
+      {d?.requestBody && (
+        <section>
+          <h4 className={detailHeading}>Request body</h4>
+          {d.requestTruncated && <p data-testid="runner-details-request-truncated" className="text-warning mb-1">{truncatedNote(d.requestSize || 0)}</p>}
+          <pre dir="ltr" className={detailPre}>{d.requestBody}</pre>
+        </section>
+      )}
+      {d?.responseHeaders && <HeaderList title="Response headers" headers={d.responseHeaders} testId="runner-details-response-headers" />}
+      {d?.responseBody !== undefined && (
+        <section>
+          <h4 className={detailHeading}>Response body</h4>
+          {d.responseTruncated && <p data-testid="runner-details-truncated" className="text-warning mb-1">{truncatedNote(d.size || 0)}</p>}
+          {d.responseBody ? <pre dir="ltr" data-testid="runner-details-body" className={detailPre}>{body}</pre> : <p className="text-text-muted">Empty</p>}
+        </section>
+      )}
+    </div>
+  );
+}
 
 interface CollectionRunnerModalProps {
   collectionId: string;
@@ -36,7 +119,23 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   collectionName,
   onClose,
 }) => {
-  const { environments, activeEnvironmentId, setActiveEnvironmentId } = useEnvironmentStore();
+  const environments = useEnvironmentStore(s => s.environments);
+  // The runner's environment is for the run only: it is the active one while the run goes (so {{vars}} and
+  // pm.environment writes use it), and the app's own choice comes back when the run ends.
+  const [runEnvId, setRunEnvId] = useState(() => useEnvironmentStore.getState().activeEnvironmentId || '');
+  const appEnv = useRef<{ app: string | null; run: string | null } | null>(null);
+  const applyRunEnv = (envId = runEnvId) => {
+    const app = appEnv.current ? appEnv.current.app : useEnvironmentStore.getState().activeEnvironmentId;
+    appEnv.current = { app, run: envId || null };
+    useEnvironmentStore.setState({ activeEnvironmentId: envId || null });
+  };
+  const restoreAppEnv = () => {
+    const saved = appEnv.current;
+    appEnv.current = null;
+    // Unless the user (or the dialog) picked another environment meanwhile.
+    if (saved && useEnvironmentStore.getState().activeEnvironmentId === saved.run) useEnvironmentStore.setState({ activeEnvironmentId: saved.app });
+  };
+  useEffect(() => () => restoreAppEnv(), []); // eslint-disable-line react-hooks/exhaustive-deps
   const { setShowDownloadModal } = useExtensionStore();
 
   // Fetched directly rather than read from the collection tree's store: that
@@ -45,7 +144,10 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // collection (especially ones nested in folders never opened).
   const [collectionRequests, setCollectionRequests] = useState<ApiRequest[]>([]);
   useEffect(() => {
-    api.get(`/collections/${collectionId}/requests`).then(res => setCollectionRequests(res.data)).catch(() => {});
+    // In the order of the sidebar (EXPLORE-R2-RUN-ORDER), not a flat sort on the per-folder order.
+    Promise.all([api.get(`/collections/${collectionId}/requests`), api.get(`/collections/${collectionId}/folders`).catch(() => ({ data: [] }))])
+      .then(([r, f]) => setCollectionRequests(inTreeOrder(r.data, Array.isArray(f.data) ? f.data : [])))
+      .catch(() => {});
   }, [collectionId]);
 
   useEscape(onClose);
@@ -55,8 +157,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // iteration check rather than waiting for a re-render to read fresh state.
   const stopRequestedRef = useRef(false);
   const [results, setResults] = useState<RunResult[]>([]);
-  const [delayMs, setDelayMs] = useState(0);
+  const [delayText, setDelayText] = useState('0');
   const [iterationsText, setIterationsText] = useState('1');
+  const [bail, setBail] = useState(false); // Stop on first failure
   const [dataArray, setDataArray] = useState<Record<string, any>[]>([]);
   const [dataFileName, setDataFileName] = useState('');
   const [dataFileError, setDataFileError] = useState('');
@@ -68,6 +171,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
 
   const iterations = Number(iterationsText);
   const iterationsValid = /^\d+$/.test(iterationsText.trim()) && iterations >= 1 && iterations <= MAX_ITERATIONS;
+  const delayMs = Number(delayText);
+  const delayValid = /^\d+$/.test(delayText.trim());
   const runnable = collectionRequests.filter(r => !excludedIds.has(r._id));
 
   const toggleExcluded = (id: string) => setExcludedIds(prev => {
@@ -111,10 +216,12 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   };
 
   const [missing, setMissing] = useState<MissingVariable[] | null>(null);
+  const usedNames = useRef<string[]>([]); // every variable the run uses, so the dialog never offers an environment that loses one
 
   // Before running: names used by the run that no scope has a record for open the Missing Variables dialog.
   const runAll = async () => {
-    if (runnable.length === 0 || !iterationsValid) return;
+    if (runnable.length === 0 || !iterationsValid || !delayValid) return;
+    applyRunEnv();
     let folders: Folder[] = [];
     try {
       const folderRes = await api.get(`/collections/${collectionId}/folders`);
@@ -130,11 +237,13 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     ].map(v => v.key);
     for (const row of dataArray) keys.push(...Object.keys(row));
     const pick = (o: any, ...f: string[]) => Object.fromEntries(f.map(k => [k, o?.[k]]));
-    const found = findMissingVariables([
+    const sources = [
       { label: 'Collection', fields: pick(collection, 'auth', 'preRequestScript', 'testScript') },
       ...folders.map(f => ({ label: `Folder ${f.name}`, fields: pick(f, 'auth', 'preRequestScript', 'testScript') })),
       ...runnable.map(r => ({ label: r.name, fields: pick(r, 'url', 'params', 'headers', 'auth', 'body', 'preRequestScript', 'testScript') })),
-    ], keys, variableLookup(collectionId));
+    ];
+    const found = findMissingVariables(sources, keys, variableLookup(collectionId));
+    usedNames.current = findMissingVariables(sources, [], variableLookup(collectionId)).map(m => m.name);
     if (found.length) setMissing(found); else startRun();
   };
 
@@ -145,12 +254,156 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   }, [isRunning]);
 
   const startRun = async () => {
-    const runList = runnable;
+    try { await runLoop(); } finally { restoreAppEnv(); }
+  };
+
+  // What the last run used, so Rerun failed runs those rows the same way (requests, data rows, environment).
+  const lastRunRef = useRef<{ runList: ApiRequest[]; data: Record<string, any>[]; envId: string } | null>(null);
+  const [currentRow, setCurrentRow] = useState(-1);
+  // The last full run ended early (Stop, Stop on first failure): rows without a result never ran, also during a rerun.
+  const [stopped, setStopped] = useState(false);
+  // The rows the last Rerun failed took, for its summary line.
+  const [rerunRows, setRerunRows] = useState<number[] | null>(null);
+  const [openRow, setOpenRow] = useState<number | null>(null); // the result row whose details are open
+
+  interface RunCtx { collection: any; folders: Folder[]; localVariables: Map<string, string>; abortController: AbortController }
+
+  const beginRun = async (): Promise<RunCtx> => {
     const abortController = new AbortController();
     abortRef.current = abortController;
     stopRequestedRef.current = false;
     setIsRunning(true);
-    
+    const collection = useCollectionStore.getState().collections.find(c => c._id === collectionId);
+    let folders: Folder[] = [];
+    try {
+      const folderRes = await api.get(`/collections/${collectionId}/folders`);
+      folders = Array.isArray(folderRes.data) ? folderRes.data : [];
+    } catch {
+      folders = [];
+    }
+    return { collection, folders, localVariables: new Map<string, string>(), abortController };
+  };
+
+  /** The delay between two requests; Stop ends it at once. */
+  const pause = (signal: AbortSignal) => new Promise<void>(resolve => {
+    const timer = setTimeout(resolve, delayMs);
+    signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+
+  /**
+   * Runs one request into result row `rowIdx`. `halt`: the run ends here (Stop, Stop on first failure, or no
+   * extension); otherwise `next` is what setNextRequest asked for.
+   */
+  const runOne = async (req: any, iterationData: Record<string, any>, rowIdx: number, ctx: RunCtx): Promise<{ halt: true } | { halt: false; next: string | null | undefined }> => {
+    const { collection, folders, localVariables, abortController } = ctx;
+    const startTime = Date.now();
+    setCurrentRow(rowIdx);
+    let sent: RunDetails | undefined; // the resolved request, once prepared
+    try {
+      let nextReqName: string | null | undefined = undefined;
+
+      // The same preparation as Send: script chain, variables, params, auth, body, cookies, proxy and settings.
+      const scripts = scriptChain(req, collection, folders);
+      const orig = scriptRequest(req);
+      let mods: ReturnType<typeof diffRequestMods> = {};
+      let preRes: Awaited<ReturnType<typeof runPreRequestScript>>;
+      if (scripts.preRequest) {
+        preRes = await runPreRequestScript(scripts.preRequest, collectionId, iterationData, localVariables, orig, abortController.signal);
+        if (preRes && preRes.nextRequest !== undefined) nextReqName = preRes.nextRequest;
+        mods = diffRequestMods(orig, preRes?.requestMods);
+      }
+      const { payload, wire } = await prepareRequest(req, appRequestContext(collectionId, { collection, folders, mods, scriptHeaders: preRes }, { iterationData, localVariables }));
+      const { method: reqMethod, url: sentUrl, headers: sentHeaders = {}, body: requestBody } = payload;
+      const reqBody = capBody(bodyWithoutFiles(requestBody));
+      sent = { method: reqMethod, url: sentUrl, requestHeaders: { ...sentHeaders }, requestBody: reqBody.text || undefined, requestTruncated: reqBody.truncated, requestSize: reqBody.size };
+
+      // The transport gets the file variables filled in; history and the scripts keep `payload` ({{name}} as written).
+      const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
+      useCookieStore.getState().storeSetCookies(sentUrl, (res.headers as any)?.['set-cookie'] ?? (res.headers as any)?.['Set-Cookie']);
+
+      const duration = Date.now() - startTime;
+      const statusCode = res.status;
+      const responseBody = res.body || '';
+      recordRunnerHistory(
+        { method: reqMethod, url: sentUrl, name: req.name, requestId: req._id, headers: sentHeaders, body: bodyWithoutFiles(requestBody) },
+        { responseBody: (res.size || 0) > 512 * 1024 ? `[Response body not saved to history: ${((res.size || 0) / (1024 * 1024)).toFixed(1)} MB, over the 512 KB limit]` : responseBody, responseStatus: statusCode, responseStatusText: res.statusText || '', responseHeaders: res.headers || {}, responseTime: duration, responseSize: res.size || 0 },
+      );
+
+      const preTests: RunTest[] = preRes?.testResults || [];
+      let testResults: RunTest[] = [];
+      if (scripts.test) {
+        const scriptReturn = await runTestScript(scripts.test, {
+          status: statusCode,
+          statusText: res.statusText,
+          headers: res.headers || {},
+          body: responseBody,
+          time: duration,
+        }, collectionId, iterationData, localVariables, {
+          ...orig, url: sentUrl, method: reqMethod, headers: sentHeaders,
+          body: typeof requestBody === 'string' ? requestBody : undefined,
+        }, abortController.signal);
+        // Stopped during the script: the row stays without a status, as for a stop mid-request.
+        if (stopRequestedRef.current) return { halt: true };
+
+        if (scriptReturn?.nextRequest !== undefined) {
+          nextReqName = scriptReturn.nextRequest;
+        }
+
+        testResults = scriptReturn?.testResults || [];
+      }
+      const testPassed = requestPassed(statusCode, testResults, preTests);
+      const resBody = res.isBase64 ? { text: `[binary, ${res.size || 0} bytes]`, truncated: false } : capBody(responseBody);
+      const details: RunDetails = { ...sent, responseHeaders: res.headers || {}, responseBody: resBody.text, size: res.size || resBody.size, responseTruncated: resBody.truncated };
+
+      setResults(prev => prev.map((item, idx) => idx !== rowIdx ? item : {
+        ...item,
+        status: statusCode,
+        statusText: res.statusText || 'OK',
+        time: duration,
+        passed: testPassed,
+        tests: [...preTests, ...testResults],
+        details,
+      }));
+      if (bail && !testPassed) {
+        // The rest show "Not run (stopped)", as after Stop.
+        stopRequestedRef.current = true;
+        return { halt: true };
+      }
+      return { halt: false, next: nextReqName };
+    } catch (err: any) {
+      // Stopped mid-request: leave the row as it was (no status) and end the run.
+      if (stopRequestedRef.current) return { halt: true };
+      if ((err as any).code === EXTENSION_NOT_INSTALLED_ERROR) {
+        // Stop the runner and prompt the user to install the extension
+        setShowDownloadModal(true);
+        return { halt: true };
+      }
+      recordRunnerHistory(
+        { method: req.method || 'GET', url: req.url || '', name: req.name, requestId: req._id, headers: {}, body: undefined },
+        { responseBody: err.message || '', responseStatus: err.response?.status || 0, responseStatusText: 'Error', responseHeaders: {}, responseTime: Date.now() - startTime, responseSize: 0 },
+      );
+      setResults(prev => prev.map((item, idx) => idx !== rowIdx ? item : {
+        ...item,
+        // No answer at all (host down, refused, CORS): status 0, shown as "No response", never a made-up 500.
+        status: err.response?.status || 0,
+        statusText: err.response ? 'Error' : (err?.code === 'EMPTY_URL' || err?.code === 'INVALID_URL') ? 'Invalid request' : 'No response',
+        time: Date.now() - startTime,
+        passed: false,
+        error: err.message,
+        details: sent,
+      }));
+      if (bail) {
+        stopRequestedRef.current = true;
+        return { halt: true };
+      }
+      return { halt: false, next: undefined };
+    }
+  };
+
+  const runLoop = async () => {
+    const runList = runnable;
+    lastRunRef.current = { runList, data: dataArray, envId: runEnvId };
+
     // We will unroll the runs based on iterations
     const allRuns: RunResult[] = [];
     for (let iter = 0; iter < iterations; iter++) {
@@ -165,146 +418,58 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       }
     }
     setResults(allRuns);
-
-    const localVariables = new Map<string, string>(); // Persist across the entire runner session
-    const collection = useCollectionStore.getState().collections.find(c => c._id === collectionId);
-    let folders: Folder[] = [];
-    try {
-      const folderRes = await api.get(`/collections/${collectionId}/folders`);
-      folders = Array.isArray(folderRes.data) ? folderRes.data : [];
-    } catch {
-      folders = [];
-    }
+    setOpenRow(null);
+    setStopped(false);
+    setRerunRows(null);
+    const ctx = await beginRun(); // localVariables persist across the entire runner session
 
     for (let iter = 0; iter < iterations; iter++) {
       const iterationData = dataArray[iter] || {};
 
       for (let i = 0; i < runList.length; i++) {
-        if (stopRequestedRef.current) {
-          setIsRunning(false);
-          return;
-        }
-        const req: any = runList[i];
-        const startTime = Date.now();
-        // The row of this request in this iteration (setNextRequest jumps `i`), captured because the
-        // setResults updaters below run after the loop has moved on.
-        const rowIdx = iter * runList.length + i;
-
-        try {
-          let nextReqName: string | null | undefined = undefined;
-
-          // The same preparation as Send: script chain, variables, params, auth, body, cookies, proxy and settings.
-          const scripts = scriptChain(req, collection, folders);
-          const orig = scriptRequest(req);
-          let mods: ReturnType<typeof diffRequestMods> = {};
-          let preRes: Awaited<ReturnType<typeof runPreRequestScript>>;
-          if (scripts.preRequest) {
-            preRes = await runPreRequestScript(scripts.preRequest, collectionId, iterationData, localVariables, orig, abortController.signal);
-            if (preRes && preRes.nextRequest !== undefined) nextReqName = preRes.nextRequest;
-            mods = diffRequestMods(orig, preRes?.requestMods);
-          }
-          const { payload, wire } = await prepareRequest(req, appRequestContext(collectionId, { collection, folders, mods, scriptHeaders: preRes }, { iterationData, localVariables }));
-          const { method: reqMethod, url: sentUrl, headers: sentHeaders = {}, body: requestBody } = payload;
-
-          // The transport gets the file variables filled in; history and the scripts keep `payload` ({{name}} as written).
-          const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
-          useCookieStore.getState().storeSetCookies(sentUrl, (res.headers as any)?.['set-cookie'] ?? (res.headers as any)?.['Set-Cookie']);
-
-          const duration = Date.now() - startTime;
-          const statusCode = res.status;
-          const responseBody = res.body || '';
-          recordRunnerHistory(
-            { method: reqMethod, url: sentUrl, name: req.name, requestId: req._id, headers: sentHeaders, body: bodyWithoutFiles(requestBody) },
-            { responseBody: (res.size || 0) > 512 * 1024 ? `[Response body not saved to history: ${((res.size || 0) / (1024 * 1024)).toFixed(1)} MB, over the 512 KB limit]` : responseBody, responseStatus: statusCode, responseStatusText: res.statusText || '', responseHeaders: res.headers || {}, responseTime: duration, responseSize: res.size || 0 },
-          );
-
-          const preTests: RunTest[] = preRes?.testResults || [];
-          let testResults: RunTest[] = [];
-          if (scripts.test) {
-            const scriptReturn = await runTestScript(scripts.test, {
-              status: statusCode,
-              statusText: res.statusText,
-              headers: res.headers || {},
-              body: responseBody,
-              time: duration,
-            }, collectionId, iterationData, localVariables, {
-              ...orig, url: sentUrl, method: reqMethod, headers: sentHeaders,
-              body: typeof requestBody === 'string' ? requestBody : undefined,
-            }, abortController.signal);
-            // Stopped during the script: the row stays without a status, as for a stop mid-request.
-            if (stopRequestedRef.current) {
-              setIsRunning(false);
-              return;
-            }
-            
-            if (scriptReturn?.nextRequest !== undefined) {
-              nextReqName = scriptReturn.nextRequest;
-            }
-
-            testResults = scriptReturn?.testResults || [];
-          }
-          const testPassed = requestPassed(statusCode, testResults, preTests);
-
-          setResults(prev => prev.map((item, idx) => {
-            if (idx === rowIdx) {
-              return {
-                ...item,
-                status: statusCode,
-                statusText: res.statusText || 'OK',
-                time: duration,
-                passed: testPassed,
-                tests: [...preTests, ...testResults],
-              };
-            }
-            return item;
-          }));
-
-          if (nextReqName === null) {
-            break; // Stop iteration
-          }
-          i = jumpIndex(runList, i, nextReqName); // will be incremented by loop
-        } catch (err: any) {
-          if (stopRequestedRef.current) {
-            // Stopped mid-request: leave the row as it was (no status) and end the run.
-            setIsRunning(false);
-            return;
-          }
-          if ((err as any).code === EXTENSION_NOT_INSTALLED_ERROR) {
-            // Stop the runner and prompt the user to install the extension
-            setShowDownloadModal(true);
-            setIsRunning(false);
-            return;
-          }
-          recordRunnerHistory(
-            { method: req.method || 'GET', url: req.url || '', name: req.name, requestId: req._id, headers: {}, body: undefined },
-            { responseBody: err.message || '', responseStatus: err.response?.status || 0, responseStatusText: 'Error', responseHeaders: {}, responseTime: Date.now() - startTime, responseSize: 0 },
-          );
-          setResults(prev => prev.map((item, idx) => {
-            if (idx === rowIdx) {
-              return {
-                ...item,
-                status: err.response?.status || 500,
-                statusText: 'Error',
-                time: 0,
-                passed: false,
-                error: err.message,
-              };
-            }
-            return item;
-          }));
-        }
+        if (stopRequestedRef.current) break;
+        // The row of this request in this iteration (setNextRequest jumps `i`).
+        const outcome = await runOne(runList[i], iterationData, iter * runList.length + i, ctx);
+        if (outcome.halt) { setStopped(true); setIsRunning(false); return; }
+        if (outcome.next === null) break; // Stop iteration
+        i = jumpIndex(runList, i, outcome.next); // will be incremented by loop
 
         // `i` already points before the next request here, also after setNextRequest.
-        if (delayMs > 0 && (i + 1 < runList.length || iter + 1 < iterations)) {
-          await new Promise<void>(resolve => {
-            const timer = setTimeout(resolve, delayMs);
-            abortController.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
-          });
-        }
+        if (delayMs > 0 && (i + 1 < runList.length || iter + 1 < iterations)) await pause(ctx.abortController.signal);
       }
+      if (stopRequestedRef.current) break;
     }
 
+    if (stopRequestedRef.current) setStopped(true);
     setIsRunning(false);
+  };
+
+  /** Rerun failed: only the failed rows again, each with its own data row, in the last run's environment. Passed rows keep their results. */
+  const rerunFailed = async () => {
+    const last = lastRunRef.current;
+    if (!last) return;
+    const rows = failedRows(results);
+    setRerunRows(rows);
+    applyRunEnv(last.envId);
+    try {
+      const ctx = await beginRun();
+      for (let n = 0; n < rows.length; n++) {
+        if (stopRequestedRef.current) break;
+        const rowIdx = rows[n];
+        const row = results[rowIdx];
+        const req = last.runList.find(r => r._id === row.requestId);
+        if (!req) continue;
+        // Cleared when its turn comes, so a Stop keeps the old result of the rows not rerun.
+        setResults(prev => prev.map((item, idx) => idx !== rowIdx ? item : { requestId: item.requestId, name: item.name, method: item.method, url: item.url, iteration: item.iteration }));
+        setOpenRow(o => (o === rowIdx ? null : o));
+        const outcome = await runOne(req, last.data[(row.iteration || 1) - 1] || {}, rowIdx, ctx);
+        if (outcome.halt) break;
+        if (delayMs > 0 && n + 1 < rows.length) await pause(ctx.abortController.signal);
+      }
+      setIsRunning(false);
+    } finally {
+      restoreAppEnv();
+    }
   };
 
   const dataFileInputRef = useRef<HTMLInputElement>(null);
@@ -336,8 +501,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             <select
               className="h-7 bg-background border border-border rounded px-2 text-text focus-visible:outline-none focus-visible:border-primary"
               aria-label="Environment"
-              value={activeEnvironmentId || ''}
-              onChange={e => setActiveEnvironmentId(e.target.value || null)}
+              value={runEnvId}
+              disabled={isRunning}
+              onChange={e => setRunEnvId(e.target.value)}
             >
               <option value="">No Environment</option>
               {environments.map(e => (
@@ -353,11 +519,18 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               min="0"
               step="100"
               aria-label="Delay between requests in milliseconds"
-              value={delayMs}
-              onChange={e => setDelayMs(Number(e.target.value))}
-              className="h-7 bg-background border border-border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right"
+              value={delayText}
+              data-testid="collection-runner-delay"
+              aria-invalid={!delayValid}
+              onChange={e => setDelayText(e.target.value)}
+              className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right ${delayValid ? 'border-border' : 'border-danger'}`}
             />
             <span className="text-text-muted">ms</span>
+            {!delayValid && (
+              <span data-testid="collection-runner-delay-error" className="text-danger">
+                0 or more, whole number
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -379,6 +552,18 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               </span>
             )}
           </div>
+
+          <label className="flex items-center gap-2 text-text-muted" title="When a request fails, the run stops; the rest are not run">
+            <input
+              type="checkbox"
+              className="accent-primary"
+              data-testid="collection-runner-bail"
+              checked={bail}
+              disabled={isRunning}
+              onChange={e => setBail(e.target.checked)}
+            />
+            Stop on first failure
+          </label>
 
           <div className="flex items-center gap-2">
             <span className="text-text-muted">Data file:</span>
@@ -450,7 +635,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             <button
               data-testid="collection-runner-run-btn"
               onClick={runAll}
-              disabled={runnable.length === 0 || !iterationsValid}
+              disabled={runnable.length === 0 || !iterationsValid || !delayValid}
               className="h-7 flex items-center gap-1.5 px-4 rounded bg-primary-strong hover:bg-primary-strong-hover text-white font-medium disabled:opacity-50 transition-colors"
             >
               <Play size={13} />
@@ -481,6 +666,18 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           </div>
         )}
 
+        {!isRunning && (stopped || rerunRows) && results.length > 0 && (
+          <p data-testid="collection-runner-summary" className="px-3 py-1.5 text-xs text-text border-b border-border">
+            {stopped && `Stopped after ${completedCount} of ${results.length} · ${results.length - completedCount} not run`}
+            {stopped && rerunRows && ' · '}
+            {rerunRows && (() => {
+              const ran = rerunRows.filter(i => results[i]?.status !== undefined);
+              const passed = ran.filter(i => results[i].passed).length;
+              return `Reran ${ran.length} failed: ${passed} passed, ${ran.length - passed} failed`;
+            })()}
+          </p>
+        )}
+
         {completedCount > 0 && failedCount > 0 && (
           <p data-testid="collection-runner-fail-hint" className="px-3 py-1.5 text-2xs text-text-muted border-b border-border">
             Requests without tests count as failed on a 4xx/5xx status or a network error.
@@ -497,8 +694,20 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               : collectionRequests.map(r => ({ name: r.name, method: r.method || 'GET', url: r.url, id: r._id }))
             ).map((row, idx) => {
               const res = results[idx];
+              const canOpen = res?.status !== undefined;
+              const isOpen = canOpen && openRow === idx;
+              const toggle = () => setOpenRow(isOpen ? null : idx);
               return (
-                <div key={`${row.id}-${idx}`} data-testid="collection-runner-row" className="p-3 flex items-center justify-between text-xs hover:bg-surface">
+                <React.Fragment key={`${row.id}-${idx}`}>
+                <div
+                  data-testid="collection-runner-row"
+                  className={`p-3 flex flex-wrap items-center justify-between text-xs hover:bg-surface ${canOpen ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary' : ''}`}
+                  {...(canOpen ? {
+                    role: 'button', tabIndex: 0, 'aria-expanded': isOpen, title: isOpen ? 'Hide details' : 'Show what was sent and received',
+                    onClick: toggle,
+                    onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } },
+                  } : {})}
+                >
                   <div className="flex items-center gap-2 min-w-0 flex-1">
                     {results.length === 0 && (
                       <input
@@ -524,9 +733,13 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                   <div className="flex items-center gap-3 shrink-0 ml-2">
                     {res?.status !== undefined ? (
                       <>
-                        <span className={`font-mono font-semibold ${res.passed ? 'text-get' : 'text-delete'}`}>
-                          {res.status}
-                        </span>
+                        {res.status === 0 ? (
+                          <span data-testid="runner-no-response" title={res.error || 'The request got no answer'} className="font-semibold text-delete">{res.statusText === 'Invalid request' ? 'Invalid request' : 'No response'}</span>
+                        ) : (
+                          <span className={`font-mono font-semibold ${res.passed ? 'text-get' : 'text-delete'}`}>
+                            {res.status}
+                          </span>
+                        )}
                         <span className="text-text-muted w-14 text-right">{res.time} ms</span>
                         {res.passed ? (
                           <CheckCircle size={15} className="text-success" aria-label="Passed" />
@@ -534,19 +747,27 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                           <XCircle size={15} className="text-danger" aria-label="Failed" />
                         )}
                       </>
-                    ) : isRunning && results.length > 0 && results.findIndex(r => r.status === undefined) === idx ? (
+                    ) : isRunning && currentRow === idx ? (
                       <Loader2 size={14} className="animate-spin text-primary-strong dark:text-primary" />
                     ) : results.length > 0 ? (
-                      <span className="text-text-muted">Pending</span>
+                      <span className="text-text-muted">{stopped ? 'Not run (stopped)' : 'Pending'}</span>
                     ) : null}
                   </div>
+                  {/* EXPLORE-R2-RUN-WHY: a failed row says why (the first failed test, or the error), without opening the request. */}
+                  {res?.status !== undefined && !res.passed && (() => {
+                    const t = res.tests?.find(x => !x.passed);
+                    const why = t ? `${t.name}${t.error ? `: ${t.error}` : ''}` : res.error || (res.status >= 400 ? `Status ${res.status}` : '');
+                    return why ? <div data-testid="runner-fail-reason" className="basis-full mt-1 pl-6 text-delete truncate" title={why}>{why}</div> : null;
+                  })()}
                 </div>
+                {isOpen && <RunRowDetails result={res} />}
+                </React.Fragment>
               );
             })
           )}
         </div>
 
-        {showCli && <RunnerCliPanel id="collection-runner-cli" collectionId={collectionId} collectionName={collectionName} />}
+        {showCli && <RunnerCliPanel id="collection-runner-cli" collectionId={collectionId} collectionName={collectionName} requests={collectionRequests} envId={runEnvId} dataFile={dataFileName || undefined} iterations={iterationsValid ? iterations : 1} bail={bail} />}
 
         {/* Footer */}
         <div className="relative sm:static p-3 border-t border-border flex flex-wrap justify-end gap-2">
@@ -560,10 +781,20 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           >
             Run in CI from the command line
           </button>
+          {failedCount > 0 && !isRunning && lastRunRef.current && (
+            <button
+              data-testid="collection-runner-rerun-failed-btn"
+              onClick={() => void rerunFailed()}
+              className="flex items-center gap-1.5 px-4 py-1.5 text-xs rounded border border-border text-text hover:bg-surface"
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              Rerun failed ({failedCount})
+            </button>
+          )}
           {results.length > 0 && !isRunning && (
             <button
               data-testid="collection-runner-reset-btn"
-              onClick={() => setResults([])}
+              onClick={() => { setResults([]); setOpenRow(null); setStopped(false); setRerunRows(null); }}
               className="px-4 py-1.5 text-xs rounded border border-border text-text-muted hover:bg-surface"
             >
               Clear results
@@ -583,10 +814,11 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       {missing && (
         <MissingVariablesModal
           missing={missing}
+          used={usedNames.current}
           collectionId={collectionId}
           onCreated={() => { setMissing(null); startRun(); }}
           onRunAnyway={() => { setMissing(null); startRun(); }}
-          onCancel={() => setMissing(null)}
+          onCancel={() => { setMissing(null); restoreAppEnv(); }}
         />
       )}
     </>

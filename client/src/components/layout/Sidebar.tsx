@@ -2,7 +2,7 @@ import { useLocalStorageInfo } from '../../localBackend/storage';
 import { exportEverything } from '../../utils/localBackup';
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '../../store/authStore';
-import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus, Trash2 } from 'lucide-react';
+import { ServerCog, Settings2, DownloadCloud, LogOut, ChevronsLeft, UserPlus, Users, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CollectionExplorer from '../collection/CollectionExplorer';
 import WorkspaceSettingsModal from '../workspace/WorkspaceSettingsModal';
@@ -22,10 +22,13 @@ import { ModalOverlay } from '../common/ModalOverlay';
 import { useIsGuest } from '../../utils/guestMode';
 import { signOutDestination, openMove } from '../../utils/localMove';
 import { useLocalWork } from '../common/LocalMove';
+import { workspaceRoleLabel } from '../../utils/collectionAccess';
 
 export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { activeWorkspace, workspaces, setActiveWorkspace, user } = useAuthStore();
   const isGuest = useIsGuest();
+  // A guest sees Invite (it asks them to sign in); a member who is not an owner sees who is in the workspace.
+  const canInvite = isGuest || !activeWorkspace || activeWorkspace.myRole === 'owner' || !!user?.isSuperAdmin;
   const localWork = useLocalWork();
   const [showWhereSaved, setShowWhereSaved] = useState(false);
   const browser = useLocalStorageInfo((s) => s.browser);
@@ -155,9 +158,9 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       </div>
 
       <div className="p-2 pt-0 border-b border-border flex items-center gap-1">
-        <Button variant="secondary" data-testid={isGuest ? 'invite-btn' : 'workspace-share-btn'} onClick={unlessGuest('invite', () => openWsModal('members'))} title="Invite people to this workspace" className="shrink-0">
-          <UserPlus className="w-4 h-4" aria-hidden="true" /> Invite
-        </Button>
+        {activeWorkspace?.myRole !== 'limited' && <Button variant="secondary" data-testid={isGuest ? 'invite-btn' : 'workspace-share-btn'} onClick={unlessGuest('invite', () => openWsModal('members'))} title={canInvite ? 'Invite people to this workspace' : 'Who is in this workspace (only owners invite)'} className="shrink-0">
+          {canInvite ? <><UserPlus className="w-4 h-4" aria-hidden="true" /> Invite</> : <><Users className="w-4 h-4" aria-hidden="true" /> Members</>}
+        </Button>}
         <div className="ml-auto flex items-center gap-1">
         {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <IconButton
           data-testid="import-btn"
@@ -168,7 +171,8 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         >
           <DownloadCloud className="w-4 h-4" aria-hidden="true" />
         </IconButton>}
-        {activeWorkspace && <IconButton
+        {/* R4-LIMITED-UI: the bin is refused to limited members (it lists the workspace's deletions). */}
+        {activeWorkspace && (activeWorkspace.myRole !== 'limited' || user?.isSuperAdmin) && <IconButton
           data-testid="recycle-bin-btn"
           className="text-text-muted hover:text-text"
           title="Recycle bin"
@@ -246,7 +250,7 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
             </div>
             <div className="text-sm">
               <div className="font-semibold">{user?.name}</div>
-              {activeWorkspace?.myRole && <div className="text-xs text-text-muted">Workspace {activeWorkspace.myRole}</div>}
+              {activeWorkspace?.myRole && <div className="text-xs text-text-muted" data-testid="me-role">{workspaceRoleLabel(activeWorkspace.myRole)}</div>}
             </div>
           </div>
           <div className="flex items-center gap-1">

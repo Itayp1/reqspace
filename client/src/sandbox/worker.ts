@@ -54,6 +54,8 @@ const requireModule = (name: string) => {
 };
 
 const callbacks = new Map<string, (err: any, res: any) => void>();
+// Set by the running script: an error thrown after it returned (a pm.sendRequest callback) goes to its Console.
+let reportAsyncError: (err: any) => void = () => {};
 
 // axios and fetch for scripts: the same host request as pm.sendRequest, as a promise of the transport response.
 const net = netApi((request) => new Promise((resolve, reject) => {
@@ -70,12 +72,17 @@ self.onmessage = async (e) => {
     const cb = callbacks.get(data.id);
     if (cb) {
       callbacks.delete(data.id);
-      if (data.error) cb(data.error, null);
-      else {
-        const resObj = { ...data.response };
-        resObj.json = () => typeof resObj.body === 'string' ? JSON.parse(resObj.body) : resObj.body;
-        resObj.text = () => typeof resObj.body === 'string' ? resObj.body : JSON.stringify(resObj.body);
-        cb(null, resObj);
+      // Postman's (err, res): a refused or failed request passes an Error. A throw in the callback is a Console error.
+      try {
+        if (data.error) cb(new Error(String(data.error)), null);
+        else {
+          const resObj = { ...data.response };
+          resObj.json = () => typeof resObj.body === 'string' ? JSON.parse(resObj.body) : resObj.body;
+          resObj.text = () => typeof resObj.body === 'string' ? resObj.body : JSON.stringify(resObj.body);
+          cb(null, resObj);
+        }
+      } catch (err: any) {
+        reportAsyncError(err);
       }
     }
     return;
@@ -151,6 +158,7 @@ self.onmessage = async (e) => {
       if (consoleLines.length < MAX_CONSOLE_LINES) consoleLines.push({ level, args: args.map(safeString) });
       else droppedLines++;
     };
+    reportAsyncError = (err: any) => logLine('error', [err instanceof Error ? `${err.name}: ${err.message}` : err]);
 
     let testIndex = 0;
     const test: any = (name: string, fn: () => void) => {

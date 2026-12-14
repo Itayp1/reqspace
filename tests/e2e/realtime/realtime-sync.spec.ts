@@ -35,7 +35,8 @@ test('a rename from another user updates the sidebar with zero HTTP requests', a
   await pageA.getByTestId('workspace-members-tab').click();
   await pageA.getByTestId('user-autocomplete-input').fill(emailB);
   await pageA.getByTestId('workspace-invite-btn').click();
-  await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB })).toBeVisible();
+  // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+  await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB }).or(pageA.getByTestId('member-email').filter({ hasText: emailB })).first()).toBeVisible();
   await pageA.getByTestId('close-workspace-modal').click();
 
   await pageB.reload();
@@ -107,7 +108,8 @@ test.describe('WebSocket Advanced Sync', () => {
     await pageA.getByTestId('workspace-members-tab').click();
     await pageA.getByTestId('user-autocomplete-input').fill(emailB);
     await pageA.getByTestId('workspace-invite-btn').click();
-    await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB })).toBeVisible();
+    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB }).or(pageA.getByTestId('member-email').filter({ hasText: emailB })).first()).toBeVisible();
     await pageA.getByTestId('close-workspace-modal').click();
 
     // 5. User B switches to the workspace
@@ -211,6 +213,61 @@ test('a request and a folder moved by a teammate appear once, in their new place
   await a.dispose();
 });
 
+
+// Alice has a request of a team workspace open in her tab; Bob (an editor there) can save it from his own session.
+async function openTeamRequest(page: Page, prefix: string) {
+  await registerUser(page, `${prefix}a`, 'Alice Editor');
+  const bobEmail = `${prefix}b_${Date.now()}_${Math.floor(Math.random() * 1e5)}@example.com`;
+  expect((await registerApi(await pwRequest.newContext({ baseURL: API_URL }), { name: 'Bob Editor', email: bobEmail, password: 'password123' })).ok()).toBeTruthy();
+  const ws = await (await page.request.post('/api/workspaces', { data: { name: `Team ${prefix} ${Date.now()}` } })).json();
+  const wsId = ws.id ?? ws._id;
+  expect((await page.request.post(`/api/workspaces/${wsId}/members`, { data: { email: bobEmail, role: 'editor' } })).ok()).toBeTruthy();
+  const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Col26' } })).json();
+  const created = await (await page.request.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'Req26', method: 'GET', url: 'https://mock.test/a' } })).json();
+  await page.reload();
+  await selectWorkspace(page, wsId);
+  await page.getByTestId('node-Col26').click();
+  const loaded = page.waitForResponse(r => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'GET');
+  await page.getByTestId('node-Req26').click();
+  await loaded;
+  return { id: (created.id ?? created._id) as string, bob: await apiAs(bobEmail) };
+}
+
+// EXPLORE-R3-MOVE-TAB: a teammate's move left the open tab's breadcrumb and "Bulk edit … in" label on the old path until reload.
+test('[EXPLORE-R3-MOVE-TAB] a request or folder moved by a teammate updates the open tab breadcrumb and Bulk edit label', async ({ page }) => {
+  const { id, bob } = await openTeamRequest(page, 'movetab');
+  const open = await (await bob.get(`/api/requests/${id}`)).json();
+  const dest = await (await bob.post(`/api/collections/${open.collectionId}/folders`, { data: { name: 'DestFolder' } })).json();
+  const outer = await (await bob.post(`/api/collections/${open.collectionId}/folders`, { data: { name: 'OuterFolder' } })).json();
+  await expect(page.getByTestId('node-OuterFolder')).toBeVisible();
+  const crumb = page.getByTestId('request-breadcrumb');
+  await expect(crumb).not.toContainText('DestFolder');
+
+  expect((await bob.put(`/api/requests/${id}`, { data: { folderId: dest._id } })).ok()).toBeTruthy();
+  await expect(crumb).toContainText('DestFolder');
+  await expect(page.getByTestId('bulk-edit-link')).toContainText('in DestFolder');
+
+  expect((await bob.put(`/api/folders/${dest._id}`, { data: { parentFolderId: outer._id } })).ok()).toBeTruthy();
+  await expect(crumb).toContainText(/OuterFolder.*DestFolder/);
+  await bob.dispose();
+});
+
+// EXPLORE-R3-TRASH-LIVE: an open Recycle bin did not show a teammate's delete or restore until it was reopened.
+test('[EXPLORE-R3-TRASH-LIVE] the open Recycle bin shows a teammate delete and restore live', async ({ page }) => {
+  const { id, bob } = await openTeamRequest(page, 'trashlive');
+  const wsId = await activeWorkspaceId(page);
+  await page.getByTestId('recycle-bin-btn').click();
+  const bin = page.getByRole('dialog', { name: 'Recycle bin' });
+  await expect(bin.getByText('The recycle bin is empty')).toBeVisible();
+
+  expect((await bob.delete(`/api/requests/${id}`)).ok()).toBeTruthy();
+  await expect(bin.getByTestId('trash-entry').filter({ hasText: 'Req26' })).toBeVisible();
+
+  const [entry] = await (await bob.get(`/api/workspaces/${wsId}/trash`)).json();
+  expect((await bob.post(`/api/workspaces/${wsId}/trash/${entry._id}/restore`, { data: {} })).ok()).toBeTruthy();
+  await expect(bin.getByText('The recycle bin is empty')).toBeVisible();
+  await bob.dispose();
+});
 
 /** FILE-VARS: a file variable saved by a teammate shows up live, and the event carries its description only. */
 test('[FILE-VARS] a teammate adds a file variable: the open editor shows it, and the socket event has no file content', async ({ page, browser }) => {
@@ -477,6 +534,10 @@ test('[SEC-L3] presence shows the sender as the server knows them, not the ident
   const wsId: string = ws.id ?? ws._id;
   expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email: viewer.email, role: 'viewer' } })).status()).toBe(201);
   await viewer.ctx.get('/api/workspaces'); // the pending invite becomes a membership
+  // Presence goes to the people who can open the request's collection, so it names a real request.
+  const col = await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'L3' } })).json();
+  const made = await (await owner.ctx.post(`/api/collections/${col._id ?? col.id}/requests`, { data: { name: 'r', method: 'GET', url: 'http://x.test' } })).json();
+  const requestId = (made._id ?? made.id) as string;
 
   const connect = (cookie: string) => io(API_URL, { path: '/ws', extraHeaders: { Cookie: cookie }, transports: ['websocket'], reconnection: false });
   const a = connect(owner.cookie);
@@ -487,9 +548,9 @@ test('[SEC-L3] presence shows the sender as the server knows them, not the ident
     b.emit('join:workspace', wsId);
     await new Promise(r => setTimeout(r, 700));
     const got = new Promise<any>(resolve => a.on('presence:open', resolve));
-    b.emit('presence:open', { workspaceId: wsId, requestId: 'req-l3', user: { id: owner.id, name: 'Owner (spoofed)', email: 'ceo@corp.test' } });
+    b.emit('presence:open', { workspaceId: wsId, requestId, user: { id: owner.id, name: 'Owner (spoofed)', email: 'ceo@corp.test' } });
     const payload = await Promise.race([got, new Promise(r => setTimeout(() => r(null), 3000))]) as any;
-    expect(payload, 'presence relayed').toMatchObject({ requestId: 'req-l3' });
+    expect(payload, 'presence relayed').toMatchObject({ requestId });
     expect(payload.user?.id).toBe(viewer.id);
     expect(JSON.stringify(payload)).not.toContain('spoofed');
     expect(JSON.stringify(payload)).not.toContain('ceo@corp.test');
@@ -621,6 +682,7 @@ test('[BUG-3] a tab saved from New Request receives live updates', async ({ page
   await page.getByTestId('request-save-btn').click();
   const created = page.waitForResponse((r) => /\/requests$/.test(r.url()) && r.request().method() === 'POST');
   await page.getByTestId('save-req-name-input').fill('B3Req');
+  await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'B3Col', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
   await page.getByTestId('save-req-submit-btn').click();
   const saved = await (await created).json();
   await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
@@ -661,7 +723,8 @@ test.describe('Conflict Resolution', () => {
     // request later in this test, which a viewer can't do.
     await pickOption(pageA, 'workspace-invite-role', { value: 'editor' });
     await pageA.getByTestId('workspace-invite-btn').click();
-    await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB })).toBeVisible();
+    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    await expect(pageA.getByTestId('invite-email').filter({ hasText: emailB }).or(pageA.getByTestId('member-email').filter({ hasText: emailB })).first()).toBeVisible();
     await pageA.getByTestId('close-workspace-modal').click();
 
     // 5. User B switches to the workspace
@@ -683,6 +746,7 @@ test.describe('Conflict Resolution', () => {
     await pageA.getByTestId('request-url-input').fill('https://httpbin.org/get');
     await pageA.getByTestId('request-save-btn').click();
     await pageA.getByTestId('save-req-name-input').fill('Conflict Request');
+    await pageA.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'Conflict Collection', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await pageA.getByTestId('save-req-submit-btn').click();
 
     // 7. User B opens the request. The collection socket-synced in collapsed
@@ -729,24 +793,6 @@ test.describe('Conflict Resolution', () => {
 });
 
 
-// Alice has a request of a team workspace open in her tab; Bob (an editor there) can save it from his own session.
-async function openTeamRequest(page: Page, prefix: string) {
-  await registerUser(page, `${prefix}a`, 'Alice Editor');
-  const bobEmail = `${prefix}b_${Date.now()}_${Math.floor(Math.random() * 1e5)}@example.com`;
-  expect((await registerApi(await pwRequest.newContext({ baseURL: API_URL }), { name: 'Bob Editor', email: bobEmail, password: 'password123' })).ok()).toBeTruthy();
-  const ws = await (await page.request.post('/api/workspaces', { data: { name: `Team ${prefix} ${Date.now()}` } })).json();
-  const wsId = ws.id ?? ws._id;
-  expect((await page.request.post(`/api/workspaces/${wsId}/members`, { data: { email: bobEmail, role: 'editor' } })).ok()).toBeTruthy();
-  const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Col26' } })).json();
-  const created = await (await page.request.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'Req26', method: 'GET', url: 'https://mock.test/a' } })).json();
-  await page.reload();
-  await selectWorkspace(page, wsId);
-  await page.getByTestId('node-Col26').click();
-  const loaded = page.waitForResponse(r => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'GET');
-  await page.getByTestId('node-Req26').click();
-  await loaded;
-  return { id: (created.id ?? created._id) as string, bob: await apiAs(bobEmail) };
-}
 
 // QA-26 / QA-39: the conflict dialog must say who updated the request and when.
 test('[QA-26] conflict dialog names the other editor and when they saved', async ({ page }) => {
@@ -999,6 +1045,8 @@ test('[DELETE-DRAFT] a request deleted by a teammate keeps my unsaved tab and of
 
   await page.getByTestId('request-save-btn').click();
   await expect(page.locator('#confirm-modal-description')).toContainText('Save your version as a new request?');
+  // EXPLORE-R3-DEL-SAVE: the dialog says it all; no toast repeats it at the same time.
+  await expect(page.getByText('This request no longer exists')).toHaveCount(0);
 });
 });
 
@@ -1025,8 +1073,40 @@ for (const what of ['folder', 'collection'] as const) {
     await expect(page.getByRole('tab', { name: /CleanOne/ })).toHaveCount(0);
     // The request outside the folder stays; one in a deleted collection goes with it.
     await expect(page.getByRole('tab', { name: /Req26/ })).toHaveCount(what === 'folder' ? 1 : 0);
+    // EXPLORE-R3-CLOSED-TOAST: the clean tabs say why they closed, in one toast for the whole delete.
+    await expect(page.getByText(what === 'folder'
+      ? '“CleanOne” was closed: it was deleted.'
+      : /^2 tabs were closed because their requests were deleted: .*CleanOne/)).toBeVisible();
   });
 }
+
+// FOLDER-DELETE-TABS-SELF: the member who deleted the folder kept its tabs open (they asked for the gone request: 404).
+test('[FOLDER-DELETE-TABS] deleting a folder closes your own tabs of the requests inside it, at any depth', async ({ page }) => {
+  await registerUser(page, 'delself');
+  await createCollectionUi(page, 'DsCol');
+  await addViaMenu(page, 'DsCol', 'new-folder', 'DsOuter');
+  await addViaMenu(page, 'DsOuter', 'new-folder', 'DsInner');
+  await addViaMenu(page, 'DsInner', 'new-request', 'DsDeep');
+  await addViaMenu(page, 'DsCol', 'new-request', 'DsKeep');
+  for (const name of ['DsDeep', 'DsKeep']) {
+    await treeNode(page, name).click();
+    await expect(page.getByRole('tab', { name: new RegExp(name) })).toHaveCount(1);
+  }
+  const gone: string[] = [];
+  page.on('response', r => { if (r.status() === 404 && /\/api\/requests\//.test(r.url())) gone.push(r.url()); });
+
+  await openNodeMenu(page, 'DsOuter');
+  await page.getByTestId('action-menu-delete').click();
+  const deleted = page.waitForResponse(r => /\/api\/folders\//.test(r.url()) && r.request().method() === 'DELETE');
+  await page.getByTestId('confirm-btn').click();
+  await deleted;
+  await expect(page.getByRole('tab', { name: /DsDeep/ })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: /DsKeep/ })).toHaveCount(1);
+  await page.waitForTimeout(1000);
+  expect(gone).toEqual([]);
+  // EXPLORE-R3-CLOSED-TOAST: your own delete needs no "was closed" toast.
+  await expect(page.getByText(/was closed: it was deleted|tabs were closed because/)).toHaveCount(0);
+});
 
 // SAVE-FALSE-CONFLICT-2: after a clean tab silently took another window's save, Ctrl+Z brought back the
 // tab's own older text, and the next Ctrl+S overwrote the other window's change with no conflict prompt.
@@ -1189,7 +1269,8 @@ test.describe('Request comments', () => {
     await owner.getByTestId('user-autocomplete-input').fill(mateEmail);
     await pickOption(owner, 'workspace-invite-role', { value: 'editor' });
     await owner.getByTestId('workspace-invite-btn').click();
-    await expect(owner.getByTestId('invite-email').filter({ hasText: mateEmail })).toBeVisible();
+    // A signed-in invitee joins at once (EXPLORE-R2-INVITE-LIVE), so the row may already be a member.
+    await expect(owner.getByTestId('invite-email').filter({ hasText: mateEmail }).or(owner.getByTestId('member-email').filter({ hasText: mateEmail })).first()).toBeVisible();
     await owner.getByTestId('close-workspace-modal').click();
 
     // The teammate reloads into the shared workspace and reads the comment.

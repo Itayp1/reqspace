@@ -138,7 +138,15 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await link.click();
       const panel = page.getByTestId('collection-runner-cli-panel');
       await expect(panel).toContainText('Run this collection without the browser');
-      await expect(page.getByTestId('collection-runner-cli-command')).toContainText('reqspace run collection.json -e environment.json --reporter junit --out results.xml');
+      // R4-CI-FLAGS: the command follows the runner's settings (no environment selected here).
+      const command = page.getByTestId('collection-runner-cli-command');
+      await expect(command).toContainText('reqspace run collection.json --reporter junit --out results.xml');
+      await page.getByTestId('collection-runner-bail').check();
+      await page.getByTestId('collection-runner-iterations').fill('3');
+      await expect(command).toContainText('reqspace run collection.json -n 3 --bail --reporter junit --out results.xml');
+      // NEWMAN: Newman first, built from the same settings; nothing here is reqSpace-only.
+      await expect(page.getByTestId('collection-runner-cli-newman')).toHaveText('npx newman run collection.json -n 3 --bail -r cli,junit --reporter-junit-export results.xml');
+      await expect(page.getByTestId('collection-runner-cli-gaps')).toHaveCount(0);
       await expect(panel.getByRole('button', { name: 'Export environment' })).toBeDisabled();
       const dl = page.waitForEvent('download');
       await panel.getByRole('button', { name: 'Export collection' }).click();
@@ -253,6 +261,26 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await expect(page.getByTestId('collection-runner-run-btn')).toBeVisible({ timeout: 2000 });
     });
 
+    test('[EXPLORE-R3-RUNENV] the runner\'s environment applies to the run only; the app keeps its own', async ({ page }) => {
+      const hits: string[] = [];
+      await page.route('https://mock.test/**', (r) => { hits.push(new URL(r.request().url()).pathname); return r.fulfill({ status: 200, body: 'ok' }); });
+      const { wsId } = await scene(page, { url: 'https://mock.test/{{seg}}' }, [envVar('seg', 'a')]);
+      await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'EnvB', variables: [envVar('seg', 'b')] } });
+      await page.reload();
+      await expect(page.getByTestId('workspace-select')).toBeVisible();
+      await pickOption(page, 'env-select', 'EnvA');
+      const appEnv = await page.getByTestId('env-select').getAttribute('data-value');
+      expect(appEnv).toBeTruthy();
+      await openRunner(page, 'Col');
+      await page.getByTestId('collection-runner-modal').getByLabel('Environment').selectOption({ label: 'EnvB' });
+      await page.getByTestId('collection-runner-run-btn').click();
+      await expect(page.getByTestId('collection-runner-row').first()).toContainText('200');
+      expect(hits).toEqual(['/b']);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('collection-runner-modal')).toHaveCount(0);
+      await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', appEnv!);
+    });
+
     test('[J3.2] Stop interrupts the delay between requests immediately', async ({ page }) => {
       const u = await newUser('j32');
       await mkCollection(u.ctx, u.wsId, 'RunCol', [{ name: 'A', url: 'http://runner-test.local/a' }, { name: 'B', url: 'http://runner-test.local/b' }]);
@@ -263,6 +291,147 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await expect(page.getByTestId('collection-runner-row').first()).toContainText('200');
       await page.getByTestId('collection-runner-stop-btn').click();
       await expect(page.getByTestId('collection-runner-run-btn')).toBeVisible({ timeout: 2000 });
+      // EXPLORE-R3-STOPPED: the row the stop skipped says so, not "Pending".
+      await expect(page.getByTestId('collection-runner-row').nth(1)).toContainText('Not run (stopped)');
+      await expect(page.getByTestId('collection-runner-modal').getByText('Pending')).toHaveCount(0);
+    });
+
+    test('[EXPLORE-R3-DELAY] the delay field refuses negative and non-whole values, like Iterations', async ({ page }) => {
+      const u = await newUser('r3d');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [{ name: 'A', url: 'http://runner-test.local/a' }]);
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      const delay = page.getByTestId('collection-runner-delay');
+      const run = page.getByTestId('collection-runner-run-btn');
+      for (const bad of ['-5', '1.5', '']) {
+        await delay.fill(bad);
+        await expect(run, bad).toBeDisabled();
+        await expect(page.getByTestId('collection-runner-delay-error'), bad).toBeVisible();
+      }
+      await delay.fill('0');
+      await expect(run).toBeEnabled();
+      await expect(page.getByTestId('collection-runner-delay-error')).toHaveCount(0);
+    });
+
+    test('[RUNNER-BAIL] Stop on first failure ends the run at the first failed request', async ({ page }) => {
+      const u = await newUser('bail');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [
+        { name: 'A', url: 'http://runner-test.local/a' }, { name: 'B', url: 'http://runner-test.local/b' }, { name: 'C', url: 'http://runner-test.local/c' }]);
+      const hits: string[] = [];
+      await page.route('http://runner-test.local/*', async (r) => {
+        const path = new URL(r.request().url()).pathname;
+        hits.push(path);
+        await r.fulfill({ status: path === '/b' ? 401 : 200, body: 'ok' });
+      });
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      const bail = page.getByTestId('collection-runner-bail');
+      await expect(bail).not.toBeChecked();
+      await bail.check();
+      await page.getByTestId('collection-runner-run-btn').click();
+      const rows = page.getByTestId('collection-runner-row');
+      await expect(rows.nth(1)).toContainText('401');
+      await expect(page.getByTestId('collection-runner-run-btn')).toBeVisible();
+      await expect(rows.nth(2)).toContainText('Not run (stopped)');
+      expect(hits).toEqual(['/a', '/b']);
+      // Off again: the whole collection runs.
+      await page.getByTestId('collection-runner-reset-btn').click();
+      await bail.uncheck();
+      await page.getByTestId('collection-runner-run-btn').click();
+      await expect(rows.nth(2)).toContainText('200');
+      expect(hits).toEqual(['/a', '/b', '/a', '/b', '/c']);
+    });
+
+    test('[RUNNER-RERUN] Rerun failed runs only the failed rows, with their data row, and keeps the passed results', async ({ page }) => {
+      const u = await newUser('rerun');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [
+        { name: 'A', url: 'http://runner-test.local/a?n={{n}}' }, { name: 'B', url: 'http://runner-test.local/b?n={{n}}' }]);
+      const hits: string[] = [];
+      let failedOnce = false;
+      await page.route('http://runner-test.local/*', async (r) => {
+        const url = new URL(r.request().url());
+        hits.push(url.pathname + url.search);
+        const fail = url.pathname === '/b' && url.search === '?n=2' && !failedOnce;
+        if (fail) failedOnce = true;
+        await r.fulfill({ status: fail ? 401 : 200, body: 'ok' });
+      });
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-data-file').setInputFiles({ name: 'd.json', mimeType: 'application/json', buffer: Buffer.from('[{"n":1},{"n":2}]') });
+      await page.getByTestId('collection-runner-run-btn').click();
+      const rows = page.getByTestId('collection-runner-row');
+      await expect(rows.nth(3)).toContainText('401');
+      await expect(page.getByTestId('runner-failed')).toContainText('1');
+      await page.getByTestId('collection-runner-rerun-failed-btn').click();
+      await expect(rows.nth(3)).toContainText('200');
+      await expect(page.getByTestId('runner-passed')).toContainText('4');
+      await expect(page.getByTestId('runner-failed')).toContainText('0');
+      expect(hits).toEqual(['/a?n=1', '/b?n=1', '/a?n=2', '/b?n=2', '/b?n=2']);
+      await expect(rows).toHaveCount(4);
+      for (const i of [0, 1, 2]) await expect(rows.nth(i)).toContainText('200');
+      await expect(page.getByTestId('collection-runner-rerun-failed-btn')).toHaveCount(0);
+      await expect(page.getByTestId('collection-runner-summary')).toHaveText('Reran 1 failed: 1 passed, 0 failed');
+    });
+
+    test('[R4-RERUN-PENDING] after a stop, Rerun failed keeps "Not run (stopped)" on the rows that never ran and says what happened', async ({ page }) => {
+      const u = await newUser('rerunstop');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [
+        { name: 'A', url: 'http://runner-test.local/a' }, { name: 'B', url: 'http://runner-test.local/b' }, { name: 'C', url: 'http://runner-test.local/c' }]);
+      const hits: string[] = [];
+      let failB = true;
+      await page.route('http://runner-test.local/*', async (r) => {
+        const path = new URL(r.request().url()).pathname;
+        hits.push(path);
+        await r.fulfill({ status: path === '/b' && failB ? 401 : 200, body: 'ok' });
+      });
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-bail').check();
+      await page.getByTestId('collection-runner-run-btn').click();
+      const rows = page.getByTestId('collection-runner-row');
+      await expect(rows.nth(2)).toContainText('Not run (stopped)');
+      await expect(page.getByTestId('collection-runner-summary')).toHaveText('Stopped after 2 of 3 · 1 not run');
+      failB = false;
+      await page.getByTestId('collection-runner-rerun-failed-btn').click();
+      await expect(rows.nth(1)).toContainText('200');
+      await expect(rows.nth(2)).toContainText('Not run (stopped)');
+      await expect(page.getByTestId('collection-runner-summary')).toHaveText('Stopped after 2 of 3 · 1 not run · Reran 1 failed: 1 passed, 0 failed');
+      expect(hits).toEqual(['/a', '/b', '/b']);
+    });
+
+    test('[RUNNER-DETAILS] a result row opens what was sent and received: resolved URL, headers, pretty body, tests', async ({ page }) => {
+      const u = await newUser('details');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [
+        { name: 'Pet', url: 'http://runner-test.local/pets/{{id}}', headers: [{ key: 'X-Req', value: 'id-{{id}}', enabled: true }],
+          testScript: "pm.test('is 201', () => pm.response.to.have.status(201));" },
+        { name: 'Big', url: 'http://runner-test.local/big' }]);
+      await page.route('http://runner-test.local/**', (r) => r.request().url().endsWith('/big')
+        ? r.fulfill({ status: 200, body: 'x'.repeat(300 * 1024), headers: { 'content-type': 'text/plain' } })
+        : r.fulfill({ status: 200, body: '{"name":"Rex","tags":["a"]}', headers: { 'content-type': 'application/json', 'x-resp': 'yes', 'access-control-allow-origin': '*', 'access-control-expose-headers': 'x-resp' } }));
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-data-file').setInputFiles({ name: 'd.json', mimeType: 'application/json', buffer: Buffer.from('[{"id":7}]') });
+      await page.getByTestId('collection-runner-run-btn').click();
+      const rows = page.getByTestId('collection-runner-row');
+      await expect(rows.nth(1)).toContainText('200');
+      await expect(page.getByTestId('collection-runner-row-details')).toHaveCount(0);
+      await rows.nth(0).click();
+      const details = page.getByTestId('collection-runner-row-details');
+      await expect(details).toHaveCount(1);
+      await expect(details.getByTestId('runner-details-url')).toHaveText('GET http://runner-test.local/pets/7');
+      await expect(details.getByTestId('runner-details-request-headers')).toContainText('X-Req');
+      await expect(details.getByTestId('runner-details-request-headers')).toContainText('id-7');
+      await expect(details.getByTestId('runner-details-response-headers')).toContainText('x-resp');
+      await expect(details.getByTestId('runner-details-body')).toContainText('"name": "Rex"');
+      await expect(details.getByTestId('runner-details-tests')).toContainText('is 201');
+      await expect(details.getByTestId('runner-details-tests')).toContainText(/expected|201/);
+      // Closes again; the large body is kept only up to a cap.
+      await rows.nth(0).click();
+      await expect(details).toHaveCount(0);
+      await rows.nth(1).click();
+      await expect(details.getByTestId('runner-details-truncated')).toHaveText('Truncated: showing 256 KB of 300.0 KB');
+      // Reports keep only the saved URL: what was sent is not exported.
+      const dl = page.waitForEvent('download');
+      await page.getByTestId('collection-runner-export-btn').click();
+      await page.getByRole('menuitem', { name: 'JSON' }).click();
+      const text = fs.readFileSync((await (await dl).path())!, 'utf8');
+      expect(text).toContain('{{id}}');
+      expect(text).not.toContain('id-7');
     });
   });
 
@@ -520,6 +689,31 @@ test.describe('Runner, empty URL, code snippets', () => {
     await expect(modal).toContainText('Passed2');
     await expect(modal).toContainText('Failed1');
     await expect(modal.getByText('Pending')).toHaveCount(0);
+    // EXPLORE-R3-RUNLABEL: a request with no URL never left the app: it is an invalid request, not "No response".
+    await expect(modal.getByTestId('runner-no-response')).toHaveText('Invalid request');
+  });
+
+  // EXPLORE-R2-RUN2: a request that got no answer (host down) showed as "500 · 0 ms", like a server error.
+  test('a request that got no answer shows No response with the reason, not a made-up 500', async ({ page }) => {
+    await page.route('https://rcu.example.test/down', (route) => route.abort('connectionrefused'));
+    await createCollectionUi(page, 'Down Col');
+    await addViaMenu(page, 'Down Col', 'new-request', 'Down');
+    await treeNode(page, 'Down').click();
+    await page.getByTestId('request-url-input').fill('https://rcu.example.test/down');
+    await page.getByTestId('request-save-btn').click();
+    await expect(page.getByTestId('dirty-indicator')).toHaveCount(0);
+    await openNodeMenu(page, 'Down Col');
+    await page.getByTestId('action-menu-run-collection').click();
+    await page.getByTestId('collection-runner-run-btn').click();
+    const modal = page.getByTestId('collection-runner-modal');
+    await expect(modal).toContainText('1 / 1');
+    await expect(modal).toContainText('Failed1');
+    const row = modal.getByTestId('runner-no-response');
+    await expect(row).toHaveText('No response');
+    await expect(row).toHaveAttribute('title', /.+/);
+    await expect(modal).not.toContainText('500');
+    // EXPLORE-R2-RUN-WHY: the row says why without opening the request.
+    await expect(modal.getByTestId('runner-fail-reason')).toHaveText(/.+/);
   });
 });
 });
@@ -634,6 +828,9 @@ test('[FILE-VARS][CLI-PANEL] what the command-line runner needs is in the export
   await page.getByTestId('action-menu-run-collection').click();
   await page.getByTestId('collection-runner-cli-btn').click();
   const panel = page.getByTestId('collection-runner-cli-panel');
+  // NEWMAN: a collection file carries no files, so Newman cannot send this one; the panel says so.
+  await expect(page.getByTestId('collection-runner-cli-gaps')).toContainText("won't run under Newman");
+  await expect(page.getByTestId('collection-runner-cli-gaps')).toContainText('a file field');
   let dl = page.waitForEvent('download');
   await panel.getByRole('button', { name: 'Export collection' }).click();
   const collection = JSON.parse(fs.readFileSync((await (await dl).path())!, 'utf8'));

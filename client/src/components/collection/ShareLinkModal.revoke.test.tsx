@@ -5,12 +5,16 @@ import { createRoot, type Root } from 'react-dom/client';
 const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   delete: vi.fn(),
+  get: vi.fn(),
+  put: vi.fn(),
 }));
 
 vi.mock('../../api/axios', () => ({
   default: {
     post: mocks.post,
     delete: mocks.delete,
+    get: mocks.get,
+    put: mocks.put,
   },
 }));
 
@@ -34,6 +38,8 @@ describe('ShareLinkModal revoke', () => {
     document.body.innerHTML = '';
     mocks.post.mockReset();
     mocks.delete.mockReset();
+    mocks.get.mockReset();
+    mocks.put.mockReset();
   });
 
   it('has no unconfirmed revoke on the result screen; Active links is one click away', async () => {
@@ -48,7 +54,7 @@ describe('ShareLinkModal revoke', () => {
 
     await act(async () => {
       root.render(
-        <ShareLinkModal collectionId="col-1" collectionName="Shared" onClose={() => {}} />,
+        <ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />,
       );
     });
 
@@ -75,7 +81,7 @@ describe('ShareLinkModal revoke', () => {
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => {
-      root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" onClose={() => {}} />);
+      root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />);
     });
 
     (document.body.querySelector('[data-testid="share-expiry-30"]') as HTMLInputElement).click();
@@ -86,5 +92,277 @@ describe('ShareLinkModal revoke', () => {
     expect(document.body.querySelector('[data-testid="share-link-code"]')?.textContent).toBe('123456');
 
     expect(document.body.querySelector('[data-testid="share-link-revoke-btn"]')).toBeNull();
+  });
+
+  it('[SHARE-SERVERS] Servers: Live ticks itself for Production, the coverage and hard-coded lines, the fix edits the saved request, and the link gets the servers', async () => {
+    const requests = [
+      { _id: 'r1', name: 'Get order', url: '{{baseUrl}}/orders/7' },
+      { _id: 'r2', name: 'Login', url: 'http://localhost:3000/login' },
+      { _id: 'r3', name: 'Health', url: 'https://status.acme.test/health' },
+    ];
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/requests') ? requests : [] }));
+    mocks.put.mockImplementation(async (_url: string, body: any) => ({ data: { ...requests[1], url: body.url } }));
+    mocks.post.mockResolvedValue({ data: { url: '/share/s1', shortId: 's1' } });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Orders API" initialSection="link" onClose={() => {}} />); });
+
+    const $ = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLInputElement;
+    const type = async (id: string, value: string) => {
+      const el = $(id);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    expect($('dlg-servers').textContent).toContain('Add servers to let the visitor choose where requests go, e.g. Test and Production. Without servers, baseUrl is a variable like the others.');
+    expect($('dlg-server-coverage')).toBeNull();
+    await act(async () => { $('dlg-server-add').click(); });
+    expect($('dlg-servers').textContent).toContain('With one server, the page shows its address and no choice.');
+    await act(async () => { $('dlg-server-add').click(); });
+    await type('dlg-server-name-0', 'Local');
+    await type('dlg-server-value-0', 'http://localhost:3000');
+    await type('dlg-server-name-1', 'Production');
+    await type('dlg-server-value-1', 'https://api.acme.test');
+    expect($('dlg-server-live-0').checked).toBe(false);
+    expect($('dlg-server-live-1').checked).toBe(true); // the name says prod
+    expect($('dlg-server-default-0').checked).toBe(true); // the first until another is picked
+    expect($('dlg-server-coverage').textContent).toBe('Each server sets {{baseUrl}}. It changes 1 of 3 requests.');
+    const hard = $('dlg-server-hardcoded').textContent!;
+    expect(hard).toContain('2 requests don’t use {{baseUrl}}, so the server choice won’t change them:');
+    expect(hard).toContain('Login · http://localhost:3000/login (same address as Local)');
+    expect(hard).toContain('Health · https://status.acme.test/health');
+    expect(hard).not.toContain('health (same address');
+    expect($('dlg-server-fix').textContent).toBe('Use {{baseUrl}} in 1 request');
+
+    await act(async () => { $('dlg-server-fix').click(); });
+    expect(mocks.put).toHaveBeenCalledWith('/requests/r2', { url: '{{baseUrl}}/login' });
+    expect($('dlg-server-coverage').textContent).toBe('Each server sets {{baseUrl}}. It changes 2 of 3 requests.');
+    expect($('dlg-server-fix')).toBeNull(); // Health is on another host: listed only
+
+    await act(async () => { $('dlg-server-add').click(); });
+    expect($('dlg-server-add')).toBeNull();
+    expect($('dlg-server-max').textContent).toBe('Up to 3 servers.');
+    expect(($('share-link-generate-btn') as unknown as HTMLButtonElement).disabled).toBe(true); // the new row has no name or address
+    await act(async () => { $('dlg-server-remove-2').click(); });
+    await act(async () => { $('dlg-server-default-1').click(); });
+    await act(async () => { ($('share-link-generate-btn') as unknown as HTMLButtonElement).click(); });
+    expect(mocks.post.mock.calls[0][1].servers).toEqual({
+      hostVariable: 'baseUrl',
+      items: [{ name: 'Local', address: 'http://localhost:3000', live: false, default: false }, { name: 'Production', address: 'https://api.acme.test', live: true, default: true }],
+    });
+  });
+
+  // COLLECTION-ACCESS: Share opens on People; owners change who can open it, editors read it.
+
+  it('[R4-MANUAL-SECRET] a secret value typed under Choose values myself is shared only after the same confirmation, before it is sent', async () => {
+    mocks.post.mockResolvedValue({ data: { url: '/share/s9', shortId: 's9' } });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />); });
+    const $ = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLInputElement;
+    const type = async (el: HTMLInputElement, value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    await act(async () => { $('share-vars-custom').click(); });
+    await type($('share-var-new'), 'clientSecret');
+    await act(async () => { $('share-var-new').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    await type($('share-var-value-clientSecret'), 'csec_123');
+    await act(async () => { $('share-link-generate-btn').click(); });
+    expect(mocks.post).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('Share a secret value?');
+    await act(async () => { $('confirm-btn').click(); });
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(mocks.post.mock.calls[0][1].variables.allowSecretKeys).toEqual(['clientSecret']);
+  });
+
+  it('[R4-MANUAL-SECRET] the What is shared note lists the secret values the owner chose', async () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />); });
+    const $ = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLInputElement;
+    expect($('share-link-exposure').textContent).not.toContain('Secret values you chose');
+    await act(async () => { $('share-vars-custom').click(); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call($('share-var-new'), 'apiToken');
+      $('share-var-new').dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { $('share-var-new').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call($('share-var-value-apiToken'), 't0k');
+      $('share-var-value-apiToken').dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect($('share-link-exposure').textContent).toContain('Secret values you chose to share: apiToken.');
+  });
+
+
+  it('[R4-LINK-ROWS] Active links rows can be told apart: the link’s end of id and an Access code badge', async () => {
+    const link = (shortId: string, hasCode: boolean) => ({ shortId, url: '/share/' + shortId, expiresAt: null, label: null, envMode: 'none', variableKeys: [], variablesSet: 0, variablesAsked: 0, accessCount: 0, lastAccessedAt: null, hasCode, locked: false, canRevoke: true });
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/links') ? [link('aaaaaaaaaaaa111111', true), link('bbbbbbbbbbbb222222', false)] : [] }));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />); });
+    await act(async () => { (document.body.querySelector('[data-testid="share-tab-active"]') as HTMLButtonElement).click(); });
+    const rows = [...document.body.querySelectorAll('[data-testid="share-link-existing-row"]')];
+    expect(rows.map((r) => r.querySelector('[data-testid="share-link-id"]')?.textContent)).toEqual(['…111111', '…222222']);
+    expect(rows.map((r) => !!r.querySelector('[data-testid="share-link-code-badge"]'))).toEqual([true, false]);
+  });
+
+  describe('People tab', () => {
+    const view = (over: Record<string, unknown> = {}) => ({
+      collectionId: 'col-1', name: 'Payments API', workspaceId: 'w1', workspaceName: 'Acme team', access: 'everyone', canManage: true, activeLinks: 1,
+      owners: [{ userId: 'o1', name: 'Dana', email: 'dana@acme.test' }],
+      people: [{ userId: 'u3', name: 'Maya', email: 'maya@acme.test', workspaceRole: 'limited', role: 'viewer' }],
+      members: [
+        { userId: 'u1', name: 'Avi', email: 'avi@acme.test', workspaceRole: 'editor' },
+        { userId: 'u2', name: 'Noa', email: 'noa@acme.test', workspaceRole: 'viewer' },
+        { userId: 'u3', name: 'Maya', email: 'maya@acme.test', workspaceRole: 'limited' },
+      ],
+      ...over,
+    });
+    const $ = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLInputElement;
+    const open = async (v: unknown) => {
+      mocks.get.mockImplementation(async (url: string) => (url.endsWith('/access') ? { data: v } : { data: [] }));
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Payments API" onClose={() => {}} />); });
+    };
+    const type = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call($('share-add-input'), value);
+        $('share-add-input').dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+
+    it('opens on People; restricting asks who keeps access and sends the ticked people', async () => {
+      await open(view());
+      expect($('share-tab-people').getAttribute('aria-selected')).toBe('true');
+      expect(document.body.querySelector('[data-testid="share-chooser"]')).toBeNull();
+      expect($('share-else-line').textContent).toBe('Everyone else in Acme team gets their workspace role. Limited members see it only if they are in the list.');
+      expect($('share-person-o1').textContent).toContain('Owner · always has access');
+      expect($('share-person-u3').textContent).toContain('maya@acme.test · Limited member');
+      mocks.put.mockResolvedValue({ data: view({ access: 'listed', people: [] }) });
+      await act(async () => { $('share-general-listed').click(); });
+      const dialog = $('restrict-dialog');
+      expect(dialog.textContent).toContain('Restrict “Payments API”?');
+      expect(dialog.textContent).toContain('2 people in Acme team can open it now. Tick who should keep access; everyone else loses it right away:');
+      expect($('restrict-keep-u1').parentElement!.textContent).toBe('Avi · keeps Can edit');
+      expect($('restrict-owners-note').textContent).toBe('Workspace owners always keep access. You can add more people after this.');
+      expect($('restrict-link-note').textContent).toBe('Its public link keeps working. You can turn it off under Public link.');
+      expect(mocks.put).not.toHaveBeenCalled();
+      await act(async () => { $('restrict-keep-u1').click(); });
+      await act(async () => { (dialog.querySelector('[data-testid="confirm-btn"]') as HTMLButtonElement).click(); });
+      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access', { access: 'listed', keep: [{ userId: 'u1', role: 'editor' }] });
+      expect($('share-else-line').textContent).toBe('No one else can open it.');
+    });
+
+    it('the add box: suggestions, an email invite, and the errors', async () => {
+      await open(view());
+      await act(async () => { $('share-add-btn').click(); });
+      expect($('share-add-error').textContent).toBe('Type a name or an email address.');
+      await type('zed');
+      await act(async () => { $('share-add-btn').click(); });
+      expect($('share-add-error').textContent).toBe('No one in Acme team matches “zed”. To invite someone new, type their full email, like name@company.com.');
+      await type('a');
+      expect($('share-sugg-u1')).not.toBeNull();
+      expect($('share-sugg-u3')).toBeNull(); // already in the list
+      await act(async () => { $('share-add-btn').click(); });
+      expect($('share-add-error').textContent).toBe('Several people match “a”. Pick one from the list.');
+      await type('Dana');
+      await act(async () => { $('share-add-btn').click(); });
+      expect($('share-add-error').textContent).toBe('Dana is a workspace owner and always has access.');
+      await type('lee@vendor.test');
+      expect($('share-sugg-invite').textContent).toContain('They join Acme team as a limited member and see only this collection.');
+      mocks.put.mockResolvedValue({ data: view() });
+      await act(async () => { $('share-sugg-invite').click(); });
+      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { email: 'lee@vendor.test', role: 'viewer' });
+    });
+
+    it('R4-ADD-VIEWER-EDIT: Add stores the access chosen beside it (a viewer raised to Can edit), and clears the old error', async () => {
+      await open(view());
+      await act(async () => { $('share-add-btn').click(); });
+      expect($('share-add-error')).not.toBeNull();
+      await type('Noa');
+      await act(async () => {
+        const sel = $('share-add-role') as unknown as HTMLSelectElement;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'editor');
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      mocks.put.mockResolvedValue({ data: view({ people: [{ userId: 'u2', name: 'Noa', email: 'noa@acme.test', workspaceRole: 'viewer', role: 'editor' }] }) });
+      await act(async () => { $('share-add-btn').click(); });
+      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { userId: 'u2', role: 'editor' });
+      expect($('share-add-error')).toBeNull();
+      // Picking a suggestion only fills the box: the access chosen next to Add applies when Add is clicked.
+      mocks.put.mockClear();
+      await act(async () => {
+        const sel = $('share-add-role') as unknown as HTMLSelectElement;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'viewer');
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await type('Avi');
+      await act(async () => { $('share-sugg-u1').click(); });
+      expect(mocks.put).not.toHaveBeenCalled();
+      expect($('share-add-input').value).toBe('avi@acme.test');
+      expect($('share-suggestions')).toBeNull();
+      await act(async () => {
+        const sel = $('share-add-role') as unknown as HTMLSelectElement;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'editor');
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await act(async () => { $('share-add-btn').click(); });
+      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { userId: 'u1', role: 'editor' });
+    });
+
+    it('R4-REMOVE-ROW: removing someone who then loses access asks first, with what happens to their tabs', async () => {
+      await open(view());
+      const pick = async (value: string) => act(async () => {
+        const sel = $('share-person-role-u3') as unknown as HTMLSelectElement;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, value);
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await pick('remove');
+      expect(mocks.put).not.toHaveBeenCalled();
+      const dialog = $('remove-person-dialog');
+      expect(dialog.textContent).toContain('Maya will lose access to “Payments API” right away.');
+      expect(dialog.textContent).toContain('Their open tabs of this collection close. Unsaved changes stay in the tab until they close it.');
+      await act(async () => { (dialog.querySelector('[data-testid="confirm-cancel-btn"]') as HTMLButtonElement).click(); });
+      expect(mocks.put).not.toHaveBeenCalled();
+      expect(($('share-person-role-u3') as unknown as HTMLSelectElement).value).toBe('viewer');
+      await pick('remove');
+      mocks.put.mockResolvedValue({ data: view({ people: [] }) });
+      await act(async () => { ($('remove-person-dialog').querySelector('[data-testid="confirm-btn"]') as HTMLButtonElement).click(); });
+      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { userId: 'u3', role: null });
+    });
+
+    it('R4-LIMITED-UI: someone who can only view the collection asks nothing the server refuses, and is told why', async () => {
+      const { useAuthStore } = await import('../../store/authStore');
+      const before = useAuthStore.getState().activeWorkspace;
+      useAuthStore.setState({ activeWorkspace: { _id: 'w1', name: 'Acme team', myRole: 'viewer' } as any });
+      try {
+        await open(view());
+        const asked = mocks.get.mock.calls.map((c) => String(c[0]));
+        expect(asked.filter((u) => /\/access$|\/links$|\/used-variables$/.test(u))).toEqual([]);
+        expect($('share-people-viewonly').textContent).toBe('Only people who can edit “Payments API” see who has access.');
+        await act(async () => { $('share-tab-link').click(); });
+        expect($('share-link-viewonly').textContent).toBe('Only people who can edit “Payments API” can create public links.');
+        expect($('share-link-generate-btn')).toBeNull();
+      } finally { useAuthStore.setState({ activeWorkspace: before }); }
+    });
+
+    it('a workspace editor sees it read-only', async () => {
+      await open(view({ canManage: false, members: undefined }));
+      expect($('share-readonly-note').textContent).toBe('Only workspace owners can change who has access.');
+      expect($('share-add-input')).toBeNull();
+      expect($('share-general-listed').disabled || ($('share-general') as unknown as HTMLFieldSetElement).disabled).toBe(true);
+      expect($('share-person-role-u3').textContent).toBe('Can view');
+    });
   });
 });

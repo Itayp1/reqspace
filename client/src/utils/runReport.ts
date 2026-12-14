@@ -1,7 +1,7 @@
 /**
  * Results of a collection run: the pass rules and the JSON, JUnit XML and HTML reports. Pure, shared by the
- * collection runner and the command-line runner. Reports only carry what is passed in: the saved URL
- * (with {{variables}}), never resolved headers, bodies or auth.
+ * collection runner and the command-line runner. Reports carry the saved URL (with {{variables}}), never
+ * resolved headers, bodies or auth: a row's `details` stay in the window.
  */
 export interface RunTest { name: string; passed: boolean; error?: string }
 
@@ -18,6 +18,46 @@ export interface RunResult {
   /** Network or preparation error: no response. */
   error?: string;
   tests?: RunTest[];
+  /** What was sent and received (runner row details). Kept in the window only: reports leave it out. */
+  details?: RunDetails;
+}
+
+/** A runner row's details: the resolved request as sent and the response, bodies capped at RUN_BODY_CAP. */
+export interface RunDetails {
+  method: string;
+  url: string;
+  requestHeaders: Record<string, string>;
+  requestBody?: string;
+  responseHeaders?: Record<string, string | string[]>;
+  responseBody?: string;
+  /** Bytes of the whole response. */
+  size?: number;
+  /** The request body was cut at RUN_BODY_CAP; its whole length. */
+  requestSize?: number;
+  requestTruncated?: boolean;
+  /** The response body was cut at RUN_BODY_CAP. */
+  responseTruncated?: boolean;
+}
+
+/** Per row, so a long run keeps memory sane. */
+export const RUN_BODY_CAP = 256 * 1024;
+
+const sizeLabel = (n: number) => (n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`);
+
+/** The note under a body the details cut at RUN_BODY_CAP. `size`: the whole body. */
+export const truncatedNote = (size: number) => `Truncated: showing ${RUN_BODY_CAP / 1024} KB of ${sizeLabel(size)}`;
+
+const fileLabel = (name?: string) => (name ? `[file ${name}]` : '[file]');
+
+/** A body as the details keep it: text up to `cap` characters. Form data and files are named, not read. */
+export function capBody(body: unknown, cap = RUN_BODY_CAP): { text: string; truncated: boolean; size?: number } {
+  let text: string;
+  if (body === undefined || body === null) text = '';
+  else if (typeof body === 'string') text = body;
+  else if ((body as any)._isFormData) text = ((body as any).items || []).map((i: any) => `${i.key}: ${i.type === 'file' ? fileLabel(i.filename || i.name) : i.value ?? ''}`).join('\n');
+  else if ((body as any)._isBinary) text = fileLabel((body as any).filename);
+  else text = JSON.stringify(body);
+  return text.length > cap ? { text: text.slice(0, cap), truncated: true, size: text.length } : { text, truncated: false };
 }
 
 export interface RunReport {
@@ -48,6 +88,94 @@ export function jumpIndex(list: { name?: string; _id?: string }[], i: number, ne
   return target === -1 ? i : target - 1;
 }
 
+/** The rows Rerun failed runs again: those that ran and failed (not the ones a stop left unrun). */
+export function failedRows(results: RunResult[]): number[] {
+  return results.flatMap((r, i) => (r.status !== undefined && r.passed === false ? [i] : []));
+}
+
+/** A shell word: as it is when safe, otherwise in single quotes. */
+const arg = (s: string) => (/^[\w./=-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+
+/** The CI variable a secret comes from: `api-key` -> `$API_KEY`. */
+export const ciVariable = (key: string) => key.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^(?=\d)/, '_').toUpperCase() || 'SECRET';
+
+export interface CliOptions {
+  environment?: boolean; globals?: boolean; dataFile?: string; iterations?: number; bail?: boolean;
+  /** Secret variables of the environment / Globals: their values come from the CI's secrets, not from the file. */
+  secrets?: { environment?: string[]; globals?: string[] };
+}
+
+/**
+ * The runner's "Run in CI" command for Newman, Postman's own command-line runner: the exported collection,
+ * environment and Globals are Postman files, so Newman runs them as they are.
+ */
+export function newmanCommand(o: CliOptions): string {
+  const secret = (flag: string, key: string) => `${flag} ${arg(`${key}=`)}"$${ciVariable(key)}"`;
+  return [
+    'npx newman run collection.json',
+    o.environment && '-e environment.json',
+    o.globals && '-g globals.json',
+    o.dataFile && `-d ${arg(o.dataFile)}`,
+    (o.iterations || 1) > 1 && `-n ${o.iterations}`,
+    o.bail && '--bail',
+    ...(o.secrets?.environment ?? []).map((k) => secret('--env-var', k)),
+    ...(o.secrets?.globals ?? []).map((k) => secret('--global-var', k)),
+    '-r cli,junit --reporter-junit-export results.xml',
+  ].filter(Boolean).join(' ');
+}
+
+/** What a script can call here but not under Newman (the Postman sandbox). */
+const REQSPACE_SCRIPT_APIS: Array<[RegExp, string]> = [
+  [/(?<![\w$.])(?:app\.)?use\s*\(/, 'use() middleware'],
+  [/(?<![\w$.])axios\b/, 'axios'],
+  [/(?<![\w$.])fetch\s*\(/, 'fetch()'],
+  [/(?<![\w$.])reqSpace\./, 'reqSpace.setNextRequest'],
+  [/(?<![\w$.])req\.(?:headers|variables)\b/, 'req.headers / req.variables'],
+  [/(?<![\w$.])xpath\s*\(/, 'xpath()'],
+  [/\bpm\.require\s*\(/, 'pm.require() (write require())'],
+];
+
+interface CliRequest {
+  name?: string; url?: string; params?: unknown; headers?: unknown; body?: any; auth?: unknown;
+  preRequestScript?: string; testScript?: string; settings?: { connection?: unknown } | null;
+}
+
+/** Why a script will not run under Newman, or []. */
+export function reqSpaceOnlyScript(script: string | undefined): string[] {
+  return script ? REQSPACE_SCRIPT_APIS.filter(([re]) => re.test(script)).map(([, what]) => `script uses ${what}`) : [];
+}
+
+/**
+ * The requests that use what only reqSpace has, so they will not run under Newman as exported, with the reasons.
+ * `fileVariables`: the keys of the run's file variables (their bytes never travel in the exported files).
+ */
+export function newmanGaps(requests: CliRequest[], fileVariables: string[] = []): Array<{ name: string; reasons: string[] }> {
+  return requests.flatMap((r) => {
+    const reasons: string[] = [];
+    if (r.settings?.connection) reasons.push('a WebSocket / Socket.IO / SSE connection');
+    if (r.body?.mode === 'form-data' && (r.body.formData ?? []).some((f: any) => f?.type === 'file' && f.enabled !== false)) reasons.push('a file field');
+    if (r.body?.mode === 'binary') reasons.push('a file body');
+    const text = JSON.stringify([r.url, r.params, r.headers, r.body, r.auth]);
+    if (/\{\{temp\./.test(text)) reasons.push('a temporary file ({{temp.…}})');
+    for (const key of fileVariables) if (text.includes(`{{${key}}}`)) reasons.push(`the file variable {{${key}}}`);
+    reasons.push(...reqSpaceOnlyScript(`${r.preRequestScript ?? ''}\n${r.testScript ?? ''}`));
+    return reasons.length ? [{ name: r.name || r.url || 'Request', reasons: [...new Set(reasons)] }] : [];
+  });
+}
+
+/** The runner's "Run in CI" command for its current settings: the Docker image of `version` runs the exported files. */
+export function runnerCommand(version: string, o: { environment?: boolean; globals?: boolean; dataFile?: string; iterations?: number; bail?: boolean }): string {
+  return [
+    `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work itayp/reqspace:${version} reqspace run collection.json`,
+    o.environment && '-e environment.json',
+    o.globals && '-g globals.json',
+    o.dataFile && `-d ${arg(o.dataFile)}`,
+    (o.iterations || 1) > 1 && `-n ${o.iterations}`,
+    o.bail && '--bail',
+    '--reporter junit --out results.xml',
+  ].filter(Boolean).join(' ');
+}
+
 export function reportFileName(collection: string, kind: ReportKind): string {
   const base = collection.replace(/[^\p{L}\p{N}._-]+/gu, '_') || 'collection';
   return base + { html: '-run-report.html', junit: '-run-junit.xml', json: '-run-results.json' }[kind];
@@ -66,7 +194,7 @@ const notRun = (r: RunResult) => r.status === undefined;
 const seconds = (ms = 0) => (ms / 1000).toFixed(3);
 
 export function toJson(report: RunReport): string {
-  return JSON.stringify(report, null, 2);
+  return JSON.stringify(report, (key, value) => (key === 'details' ? undefined : value), 2);
 }
 
 export function toJUnit(report: RunReport): string {
@@ -152,4 +280,25 @@ ${rows.join('\n')}
 
 export function formatReport(report: RunReport, kind: ReportKind): string {
   return kind === 'html' ? toHtml(report) : kind === 'junit' ? toJUnit(report) : toJson(report);
+}
+
+/**
+ * EXPLORE-R2-RUN-ORDER: requests in the order the sidebar shows them: in each container its folders first (depth-first),
+ * then its requests, each by its own `order`. (`order` counts within one folder, so a flat sort mixed the folders.)
+ */
+export function inTreeOrder<R extends { folderId?: string | null; order?: number }>(
+  requests: R[], folders: { _id: string; parentFolderId?: string | null; order?: number }[],
+): R[] {
+  const byOrder = (a: { order?: number }, b: { order?: number }) => (a.order ?? 0) - (b.order ?? 0);
+  const known = new Set(folders.map(f => f._id));
+  const out: R[] = [];
+  const seen = new Set<string>();
+  const walk = (parent: string | null) => {
+    if (parent && seen.has(parent)) return;
+    if (parent) seen.add(parent);
+    for (const f of folders.filter(f => (f.parentFolderId ?? null) === parent).sort(byOrder)) walk(f._id);
+    out.push(...requests.filter(r => (r.folderId && known.has(r.folderId) ? r.folderId : null) === parent).sort(byOrder));
+  };
+  walk(null);
+  return out;
 }

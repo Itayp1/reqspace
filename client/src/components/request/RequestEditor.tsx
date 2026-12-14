@@ -5,7 +5,7 @@ import { useFindReplace, useCanBulkEdit, type FrOpen } from '../collection/FindR
 import { formatShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { Tabs } from '../ui/Tabs';
 import { Button } from '../ui/Button';
-import { Plus, DownloadCloud } from 'lucide-react';
+import { Plus, DownloadCloud, Info } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { replayHistoryItem, splitUrl, relTime } from '../history/HistorySidebar';
 import { useRequestStore } from '../../store/requestStore';
@@ -24,6 +24,8 @@ import { LockPanel } from '../common/GuestLock';
 import { useIsGuest } from '../../utils/guestMode';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useRefreshBanner } from '../collection/WsdlRefreshDialog';
+import { useCanEditCollection } from '../../utils/collectionAccess';
+import { DescriptionEditor, requestDescriptionMode, type DescriptionMode } from '../common/Description';
 
 const TABS = [
   'Params',
@@ -32,6 +34,7 @@ const TABS = [
   'Body',
   'Pre-request Script',
   'Tests',
+  'Description',
   'Comments',
   'Settings',
 ] as const;
@@ -163,9 +166,14 @@ function BulkEditLink({ tab }: { tab: TabType }) {
 export function RequestEditor() {
   const { activeRequest, updateActiveRequest } = useRequestStore();
   const [activeTab, setActiveTab] = useState<TabType>('Params');
+  // Description: Write / Preview, remembered per tab while it stays open (re-render on a switch).
+  const [, setDescModeTick] = useState(0);
   const globalSettings = useSettingsStore((s) => s.settings);
   const isGuest = useIsGuest();
-  const canEdit = useAuthStore((s) => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
+  // Collection access: the access on this request's collection (a workspace viewer may have Can edit on it, and back).
+  const canEditWorkspace = useCanEditCollection(activeRequest?.collectionId) && !activeRequest?.lostAccess;
+  // EXPLORE-R3-VIEWER-SCRATCH: an unsaved tab is not in the workspace, so a viewer edits and sends it freely.
+  const canEdit = canEditWorkspace || (!!activeRequest && !activeRequest._id);
   // The tree's "Validate against WSDL" and the phone menu open the Body tab first.
   useEffect(() => {
     const h = (e: Event) => { const t = (e as CustomEvent).detail; if ((TABS as readonly string[]).includes(t)) setActiveTab(t); };
@@ -174,7 +182,7 @@ export function RequestEditor() {
   }, []);
 
   if (!activeRequest) {
-    if (!canEdit) {
+    if (!canEditWorkspace) {
       return (
         <div className="flex-1 flex flex-col items-center justify-center bg-background text-text-muted p-8 h-full">
           <p data-testid="viewer-empty-hint" className="text-sm">Select a request from the sidebar to view it</p>
@@ -191,6 +199,12 @@ export function RequestEditor() {
   const hasBody = activeRequest.body?.mode && activeRequest.body.mode !== 'none';
   const hasPreScript = !!activeRequest.preRequestScript?.trim();
   const hasTests = !!activeRequest.testScript?.trim();
+  const description = activeRequest.description ?? '';
+  const hasDescription = !!description.trim();
+  const descKey = activeRequest.tabId ?? '';
+  // Opens in Preview when there is text, in Write when empty; then stays as chosen (typing never flips it).
+  const descMode: DescriptionMode = requestDescriptionMode.get(descKey) ?? (hasDescription ? 'preview' : 'write');
+  if (activeTab === 'Description' && descKey && !requestDescriptionMode.has(descKey)) requestDescriptionMode.set(descKey, descMode);
 
   const tabBadge = (tab: TabType): string | null => {
     if (tab === 'Params' && activeParamCount > 0) return String(activeParamCount);
@@ -199,6 +213,7 @@ export function RequestEditor() {
     if (tab === 'Body' && hasBody) return '●';
     if (tab === 'Pre-request Script' && hasPreScript) return '●';
     if (tab === 'Tests' && hasTests) return '●';
+    if (tab === 'Description' && hasDescription) return '●';
     return null;
   };
 
@@ -213,11 +228,17 @@ export function RequestEditor() {
 
       <RefreshedBanner tabId={activeRequest?.tabId} />
       <ConflictBanner tabId={activeRequest?.tabId} />
+      {activeRequest?.lostAccess && (
+        <div data-testid="lost-banner" role="alert" className="px-4 py-1.5 text-xs bg-warning-subtle text-text border-b border-warning/30 flex items-center gap-2">
+          <Info size={14} aria-hidden="true" className="shrink-0" />
+          <span>You no longer have access to “{activeRequest.lostAccess}”. Your unsaved changes stay in this tab until you close it.</span>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex flex-wrap bg-background">
         <Tabs ariaLabel="Request sections" value={activeTab} onChange={(id) => setActiveTab(id as typeof activeTab)} className="px-4 flex-1 min-w-0"
-          items={TABS.map((tab) => ({ id: tab, label: tab, badge: tabBadge(tab) || undefined, testId: `req-tab-${tab.toLowerCase().replace(/\s+/g, '-')}` }))} />
+          items={TABS.map((tab) => ({ id: tab, label: tab, badge: tabBadge(tab) || undefined, testId: tab === 'Description' ? 'rtab-Description' : `req-tab-${tab.toLowerCase().replace(/\s+/g, '-')}` }))} />
         <BulkEditLink tab={activeTab} />
       </div>
 
@@ -303,6 +324,20 @@ export function RequestEditor() {
             <ScriptEditor
               value={activeRequest.testScript || ''}
               onChange={(val) => updateActiveRequest({ testScript: val })}
+            />
+          </div>
+        )}
+
+        {activeTab === 'Description' && (
+          <div className="h-full flex flex-col">
+            <DescriptionEditor
+              kind="request"
+              testBase="desc"
+              editable={canEdit}
+              value={description}
+              onChange={(val) => updateActiveRequest({ description: val })}
+              mode={descMode}
+              onMode={(m) => { requestDescriptionMode.set(descKey, m); setDescModeTick((n) => n + 1); }}
             />
           </div>
         )}

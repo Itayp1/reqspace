@@ -39,8 +39,10 @@ reqSpace is a self-hosted alternative to Postman, Insomnia, Hoppscotch and Bruno
 - **📥 Import & export:** Postman, OpenAPI/Swagger, cURL, raw HTTP and WSDL in; Postman v2.1 out.
 - **🔖 Saved responses:** save a response with its request, with secrets masked; exported as Postman examples. [More](https://reqspace-docs.aidigitalservices.org/saved-responses)
 - **🔐 Request auth:** Bearer, Basic, API key, OAuth 2.0 token, client certificates (mTLS) and a proxy (desktop app). [More](https://reqspace-docs.aidigitalservices.org/request-authentication)
-- **🗂️ Team workspaces:** viewer, editor and owner roles, invite links, forks that sync, live sync between users, a recycle bin and an audit log. [More](https://reqspace-docs.aidigitalservices.org/shared-workspaces)
+- **🗂️ Team workspaces:** viewer, editor, owner and limited roles, invite links, forks that sync, live sync between users, a recycle bin and an audit log. [More](https://reqspace-docs.aidigitalservices.org/shared-workspaces)
+- **🔒 Collection access:** choose who in the workspace can open each collection (Share, People tab): everyone in the workspace, or only the people in its list, each with Can edit or Can view. A Limited member sees only the collections shared with them, so you can invite someone for one collection. Workspace owners always have access and are the ones who change it.
 - **🔗 Sharing:** expiring public links with an access code, and offline HTML documentation for a collection.
+- **📝 Descriptions:** write a Markdown description for each collection, folder (Edit settings, Description tab) and request (Description tab); it is shown in View Documentation, the downloaded docs and on shared links (headings, bold, italic, lists, links, code, tables; raw HTML is shown as text, images as links). Up to 100,000 characters per edit; imported descriptions are kept whole.
 - **🔑 Sign-in:** local accounts, Google, GitHub, Microsoft and any OAuth2/OIDC provider, set in the admin UI; guest mode to start without an account. [More](https://reqspace-docs.aidigitalservices.org/oauth-providers)
 - **🤖 Access tokens and an agent skill** for the REST API (Swagger UI at `/api/docs/`). [More](https://reqspace-docs.aidigitalservices.org/api-and-access-tokens)
 - **👥 Admin dashboard:** users, workspaces, settings, error log and encrypted backup and restore. [More](https://reqspace-docs.aidigitalservices.org/admin-dashboard)
@@ -82,7 +84,16 @@ Download for [Windows](https://github.com/Itayp1/reqspace/releases/latest/downlo
 
 ## ⌨️ Command-line runner
 
-`reqspace run` runs a collection in CI and exits non-zero when a test fails. [Guide](https://reqspace-docs.aidigitalservices.org/command-line-runner)
+The exported collection, environment and globals are Postman files, so **Newman** (Postman's own command-line runner) runs them in CI as they are and exits non-zero when a test fails. The runner's "Run in CI" panel builds the command from its settings. [Guide](https://reqspace-docs.aidigitalservices.org/command-line-runner)
+
+```bash
+npx newman run collection.json -e environment.json -g globals.json -d data.csv -n 3 --bail \
+  --env-var apiKey="$APIKEY" -r cli,junit --reporter-junit-export results.xml
+```
+
+Pass secret variables from your CI's secrets with `--env-var` / `--global-var`. For an HTML report add `newman-reporter-htmlextra` and `-r cli,junit,htmlextra`. Requests that use reqSpace-only features (file fields and file bodies, `{{temp.x}}` files, WebSocket / Socket.IO / SSE connections, and scripts that call `use()` middleware, `axios`, `fetch`, `reqSpace.*`, `req.*`, `xpath()` or `pm.require()`) do not run under Newman; the panel lists them.
+
+Without Node.js, or for those requests, use reqSpace's own runner in Docker:
 
 ```bash
 docker run --rm -v "$PWD:/work" -w /work itayp/reqspace:<version> reqspace run collection.json -e environment.json -r junit -o results.xml

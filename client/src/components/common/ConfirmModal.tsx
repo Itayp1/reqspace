@@ -8,6 +8,9 @@ interface ConfirmModalProps {
   confirmLabel?: string;
   cancelLabel?: string;
   testId?: string;
+  /** Test ids of the confirm and cancel buttons (default confirm-btn / confirm-cancel-btn). */
+  confirmTestId?: string;
+  cancelTestId?: string;
   /** 'primary' for a confirm that destroys nothing. */
   tone?: 'danger' | 'primary';
   /** false: Enter only presses the focused button (Cancel), for actions that cannot be undone. */
@@ -27,6 +30,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   confirmLabel = 'Delete',
   cancelLabel = 'Cancel',
   testId,
+  confirmTestId = 'confirm-btn',
+  cancelTestId = 'confirm-cancel-btn',
   tone = 'danger',
   enterConfirms = true,
   children,
@@ -95,7 +100,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         <div className="flex gap-3 justify-end max-md:flex-col-reverse">
           {saveAction && (
             <button
-              data-testid="confirm-btn"
+              data-testid={confirmTestId}
               onClick={confirmOnce}
               className="md:mr-auto px-4 py-2 text-sm rounded-lg text-danger border border-danger hover:bg-danger-subtle font-medium transition-colors max-md:min-h-11"
             >
@@ -104,7 +109,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           )}
           <button
             ref={cancelBtnRef}
-            data-testid="confirm-cancel-btn"
+            data-testid={cancelTestId}
             onClick={onCancel}
             className="px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border transition-colors max-md:min-h-11"
           >
@@ -130,7 +135,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             </button>
           ) : (
             <button
-              data-testid="confirm-btn"
+              data-testid={confirmTestId}
               onClick={confirmOnce}
               className={`px-4 py-2 text-sm rounded-lg ${tone === 'danger' ? 'bg-danger hover:opacity-90' : 'bg-primary-strong hover:bg-primary-strong-hover'} text-white font-medium transition-colors max-md:min-h-11`}
             >

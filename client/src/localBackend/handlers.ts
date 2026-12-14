@@ -8,6 +8,7 @@ import { parseCurl } from '../../../server/src/utils/curlParser';
 import { parseRawHttp } from '../../../server/src/utils/rawHttp';
 import { sanitizeRequestSnapshot } from '../../../server/src/utils/historySnapshot';
 import { MAX_SNAPSHOTS_PER_REQUEST, maskSnapshot, sanitizeSnapshot, type SnapshotInput } from '../../../server/src/utils/snapshotSanitize';
+import { copyFields, planCopyUpdate, type ShareOrigin } from '../utils/shareDrafts';
 
 export type LocalTable = 'collections' | 'folders' | 'requests' | 'environments' | 'kv' | 'history' | 'snapshots';
 
@@ -120,10 +121,11 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     const now = clock();
     const row = withId({
       _id: newId(), collectionId, folderId: body.folderId ?? null, name: body.name || 'New Request', method: body.method || 'GET', url: body.url ?? '',
-      params: body.params || [], headers: body.headers || [], auth: body.auth || { type: 'none' }, body: body.body || { mode: 'none' },
+      params: body.params || [], headers: body.headers || [], auth: body.auth || { type: 'inherit' }, body: body.body || { mode: 'none' },
       settings: body.settings || {}, preRequestScript: body.preRequestScript || '', testScript: body.testScript || '', description: body.description || '',
       order: body.order ?? await countIn('requests', collectionId, body.folderId ?? null, 'folderId'), comments: [],
       createdBy: GUEST_ID, updatedBy: GUEST_ID, updatedBySession: null, version: 0, createdAt: now, updatedAt: now,
+      ...pick(body, ['shareKey', 'shareBase', 'shareName', 'shareParts']), // a copy of a shared link's request (share-copy)
     });
     await store.put('requests', row);
     return row;
@@ -171,6 +173,98 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
       await store.del('collections', id);
     });
     return ok({ message: 'Collection deleted' });
+  });
+
+  // ── a copy of a shared link that follows it (public-link-clarity §3, option B; plan phase 1) ──
+  /** The copy's folder for a shared folder `key`, made (with its parents) if the copy has none yet. */
+  const copyFolder = async (collectionId: string, view: any, key: number | null | undefined, made: Map<number, string>): Promise<string | null> => {
+    if (key == null) return null;
+    if (made.has(key)) return made.get(key)!;
+    const have = (await children('folders', 'collectionId', collectionId)).find((f) => f.shareKey === key);
+    if (have) { made.set(key, have._id); return have._id; }
+    const f = (view.folders ?? []).find((x: any) => x.key === key);
+    if (!f) return null;
+    const parentFolderId = await copyFolder(collectionId, view, f.parent, made);
+    const row = withId({ _id: newId(), collectionId, parentFolderId, name: f.name, description: f.description || '', auth: { type: 'inherit' }, scripts: {}, preRequestScript: '', testScript: '', order: f.order ?? 0, shareKey: key, createdAt: clock(), updatedAt: clock() });
+    await store.put('folders', row);
+    made.set(key, row._id);
+    return row._id;
+  };
+  const viewKeys = (view: any) => (view.requests ?? []).map((r: any) => r.key).filter(Boolean);
+  /**
+   * Servers on the link (public-link-clarity §4): each becomes an environment named after it, holding the host variable
+   * and the link's other values the page shows (secrets and files stay out). It remembers which copy and server it is.
+   */
+  const serverEnvs = async (collectionId: string, view: any) => {
+    const servers: any[] = Array.isArray(view.servers) ? view.servers : [];
+    const hostVar = String(view.hostVariable || 'baseUrl');
+    const others = (view.variables ?? []).filter((v: any) => v?.key && v.key !== hostVar && v.value && !v.secret && !v.notShared)
+      .map((v: any) => ({ key: v.key, value: String(v.value), initialValue: String(v.value), enabled: true, type: 'default' }));
+    const out: any[] = [];
+    const put = async (name: string, variables: any[], shareServer?: string) => {
+      const now = clock();
+      const row = withId({ _id: newId(), workspaceId: LOCAL_WORKSPACE_ID, name, variables,
+        shareCopyOf: collectionId, ...(shareServer ? { shareServer } : {}), createdBy: GUEST_ID, version: 0, updatedBy: null, updatedBySession: null, createdAt: now, updatedAt: now });
+      await store.put('environments', row);
+      out.push(row);
+    };
+    for (const srv of servers) await put(String(srv.name), [{ key: hostVar, value: String(srv.address), initialValue: String(srv.address), enabled: true, type: 'default' }, ...others], String(srv.name));
+    // EXPLORE-R3-NOSRVVARS: no servers, but values the link shares (baseUrl among them): one environment, named after the link.
+    if (!servers.length) {
+      const all = (view.variables ?? []).filter((v: any) => v?.key && v.value && !v.secret && !v.notShared)
+        .map((v: any) => ({ key: v.key, value: String(v.value), initialValue: String(v.value), enabled: true, type: 'default' }));
+      if (all.length) await put(String(view.note || view.collection.name), all);
+    }
+    return out;
+  };
+  on('POST', '/workspaces/:id/share-copy', async (c) => {
+    const { view, origin } = c.body ?? {};
+    if (!view?.collection?.name || !origin?.shortId) return fail(400, 'view and origin required');
+    return ok(await store.tx(async () => {
+      const now = clock();
+      const shareOrigin: ShareOrigin = { shortId: origin.shortId, v: String(view.version ?? ''), savedAt: now, updatedAt: now, sharedBy: view.sharedBy ?? null, keys: viewKeys(view) };
+      const collection = { ...(await createCollection({ name: view.collection.name, description: view.collection.description || '' })), shareOrigin };
+      await store.put('collections', collection);
+      const made = new Map<number, string>();
+      for (const f of view.folders ?? []) await copyFolder(collection._id, view, f.key, made);
+      for (const r of view.requests ?? []) await newRequest(collection._id, { ...copyFields(r), folderId: await copyFolder(collection._id, view, r.folder, made), order: r.order ?? 0 });
+      return { ...collection, environments: await serverEnvs(collection._id, view) };
+    }), 201);
+  });
+  /** `dryRun` answers what Get updates would do; without it the copy takes the link's view (never on its own). */
+  on('POST', '/collections/:id/share-update', async (c, [id]) => {
+    const col = await store.get('collections', id);
+    if (!col?.shareOrigin) return fail(404, 'Not a copy of a shared link');
+    const view = c.body?.view;
+    if (!Array.isArray(view?.requests)) return fail(400, 'view required');
+    const rows = await children('requests', 'collectionId', id);
+    const plan = planCopyUpdate(rows, col.shareOrigin.keys, view);
+    const answer = { changes: plan.changes, kept: plan.kept, conflicts: plan.conflicts };
+    if (c.body.dryRun) return ok(answer);
+    const collection = await store.tx(async () => {
+      const now = clock();
+      const made = new Map<number, string>();
+      for (const { row, fields } of plan.update) await store.put('requests', { ...row, ...fields, ...stamp(c), version: (row.version ?? 0) + 1, updatedAt: now });
+      for (const req of plan.add) await newRequest(id, { ...copyFields(req), folderId: await copyFolder(id, view, req.folder, made), order: req.order ?? 0 });
+      for (const row of plan.remove) await dropRequest(row._id);
+      // Kept as the guest has it; the next change upstream is compared with this version of the link.
+      for (const { row, req } of plan.keep) {
+        const { shareKey: _k, shareBase: _b, shareName: _n, shareParts: _p, ...detached } = row;
+        await store.put('requests', req ? { ...row, shareBase: copyFields(req).shareBase, shareName: String(req.name ?? ''), shareParts: copyFields(req).shareParts } : detached);
+      }
+      // A server whose address changed on the link updates its environment's host variable.
+      const hostVar = String(view.hostVariable || 'baseUrl');
+      for (const env of (await store.all('environments')).filter((e: any) => e.shareCopyOf === id)) {
+        const srv = (Array.isArray(view.servers) ? view.servers : []).find((x: any) => x.name === env.shareServer);
+        const v = (env.variables ?? []).find((x: any) => x.key === hostVar);
+        if (!srv || !v || (v.initialValue ?? v.value) === srv.address) continue;
+        await store.put('environments', envNow(env, c, env.variables.map((x: any) => (x === v ? { ...x, value: srv.address, initialValue: srv.address } : x))));
+      }
+      const next = { ...col, shareOrigin: { ...col.shareOrigin, v: String(view.version ?? ''), updatedAt: now, sharedBy: view.sharedBy ?? col.shareOrigin.sharedBy ?? null, keys: viewKeys(view) } };
+      await store.put('collections', next);
+      return next;
+    });
+    return ok({ ...answer, collection });
   });
 
   /**

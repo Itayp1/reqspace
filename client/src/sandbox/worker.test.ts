@@ -216,7 +216,8 @@ describe('sandbox worker', () => {
         for (const m of pending) {
           m.answered = true;
           sent.push(m.request);
-          await (globalThis as any).self.onmessage({ data: { type: 'sendRequestResult', id: m.id, response: respond(m.request) } });
+          const out = respond(m.request);
+          await (globalThis as any).self.onmessage({ data: { type: 'sendRequestResult', id: m.id, ...(out?.error ? { error: out.error } : { response: out }) } });
         }
         await new Promise((r) => setTimeout(r, 10));
       }
@@ -247,6 +248,15 @@ describe('sandbox worker', () => {
           try { await axios.get('https://api.test/missing'); } catch (e) { pm.test('axios 404', () => pm.expect(e.response.status).to.equal(404)); }
         })();`, (req) => (req.url.endsWith('missing') ? ok({}, 404) : ok({ n: 2 })));
       expect(result.testResults).toEqual([{ name: 'fetch', passed: true }, { name: 'axios 404', passed: true }]);
+    });
+
+    it('[EXPLORE-R3-ASYNCERR] an error thrown in a pm.sendRequest callback is a Console error; a refused request passes an Error first', async () => {
+      const { result } = await serve(`
+        pm.sendRequest('https://api.test/a', (err, res) => { throw new Error('boom ' + res.status); });
+        pm.sendRequest('https://blocked.test/b', (err, res) => { console.log(err instanceof Error, err.message, res); });`,
+      (req) => (String(req.url ?? req).includes('blocked') ? { error: 'Blocked: blocked.test' } : ok({})));
+      expect(result.consoleLines).toContainEqual({ level: 'error', args: ['Error: boom 200'] });
+      expect(result.consoleLines).toContainEqual({ level: 'log', args: ['true', 'Blocked: blocked.test', 'null'] });
     });
 
     it('a script cannot pick the worker network (adapter fetch/xhr, a new instance) or send relative URLs', async () => {

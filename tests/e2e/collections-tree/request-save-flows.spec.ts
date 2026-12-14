@@ -79,6 +79,25 @@ test.describe('Save As & in-modal creation', () => {
     await registerUser(page, 'saveas', 'Save User');
   });
 
+  test('[EXPLORE-R3-SAVEPICK] an unsaved request preselects no collection; Enter does not save until one is chosen', async ({ page }) => {
+    await createCollectionUi(page, 'Pick One');
+    await createCollectionUi(page, 'Pick Two');
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('request-url-input').fill('https://example.com/pick');
+    await page.getByTestId('request-save-btn').click();
+    const form = page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form');
+    await page.getByTestId('save-req-name-input').fill('Picked');
+    await expect(form.locator('[aria-pressed="true"]')).toHaveCount(0);
+    await expect(page.getByTestId('save-req-submit-btn')).toBeDisabled();
+    await expect(page.getByTestId('save-req-choose-hint')).toHaveText('Choose a collection or folder.');
+    await page.getByTestId('save-req-name-input').press('Enter');
+    await expect(page.getByTestId('save-req-name-input')).toBeVisible();
+    await form.getByRole('button', { name: 'Pick Two', exact: true }).click();
+    await page.getByTestId('save-req-name-input').press('Enter');
+    await expect(page.getByTestId('save-req-name-input')).toBeHidden();
+    await expect(page.getByTestId('node-Picked')).toBeVisible();
+  });
+
   test('a brand-new request can create its collection and folder from the Save modal', async ({ page }) => {
     await page.getByTestId('create-request-btn').click();
     await page.getByTestId('request-url-input').fill('https://example.com/from-modal');

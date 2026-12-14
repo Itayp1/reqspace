@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, buildShareSend, neededShareVariables } from './missingVariables';
+import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate } from './missingVariables';
+import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields, rememberShareAccess, shareAccessToken } from './shareDrafts';
 
 describe('findMissingVariables', () => {
   it('reports only names with no record; empty values and disabled records count as defined', () => {
@@ -17,6 +18,13 @@ describe('findMissingVariables', () => {
       [],
     );
     expect(out).toEqual([]);
+  });
+
+  it('[R4-EMPTY-SECRET] the dialog creates only the names given a value: an empty one stays missing and is asked again', () => {
+    const rows = { baseUrl: { value: 'https://api.test' }, apiKey: { value: '' } };
+    expect(valuesToCreate(rows).map(([k]) => k)).toEqual(['baseUrl']);
+    const next = findMissingVariables([{ label: 'R', fields: { url: '{{baseUrl}}/x', headers: [{ key: 'X-Api-Key', value: '{{apiKey}}' }] } }], valuesToCreate(rows).map(([k]) => k));
+    expect(next.map((m) => m.name)).toEqual(['apiKey']);
   });
 });
 
@@ -73,6 +81,31 @@ describe('public share helpers', () => {
     for (const u of ['https://api.example.com', 'http://172.32.0.1', 'http://8.8.8.8']) expect(isPrivateTarget(u), u).toBe(false);
   });
 
+  it('[SHARE-LOCAL-NOTE] splits private targets into loopback and private network', () => {
+    for (const u of ['http://localhost:3000/x', 'http://app.localhost', '127.0.0.1/a', 'http://[::1]/']) expect(privateTargetKind(u), u).toBe('loopback');
+    for (const u of ['http://10.1.2.3', 'https://192.168.1.5/x', 'http://172.20.0.1', 'http://169.254.169.254/latest', 'http://box.local/', 'http://[fd00::1]/']) expect(privateTargetKind(u), u).toBe('private');
+    expect(privateTargetKind('https://api.example.com')).toBeNull();
+    expect(hostPort('http://localhost:3000/orders/7')).toBe('localhost:3000');
+    expect(hostPort('192.168.1.5/x')).toBe('192.168.1.5');
+  });
+
+  it('[SHARE-LOCAL-NOTE] privateTargetNotice: not for the page own host, and on a private page only for loopback', () => {
+    // A public page: every private target is worth a note.
+    expect(privateTargetNotice('http://localhost:3000/x', 'reqspace.example.com')).toBe('loopback');
+    expect(privateTargetNotice('http://10.0.0.5/x', 'reqspace.example.com')).toBe('private');
+    expect(privateTargetNotice('https://api.example.com/x', 'reqspace.example.com')).toBeNull();
+    // The target is the host serving the page (an instance calling its own API).
+    expect(privateTargetNotice('http://10.0.0.5:8080/x', '10.0.0.5')).toBeNull();
+    expect(privateTargetNotice('http://localhost:3000/x', 'localhost')).toBeNull();
+    // The page is on a private network: another private host is the same network, loopback is still the visitor's computer.
+    expect(privateTargetNotice('http://10.0.0.9/x', '10.0.0.5')).toBeNull();
+    expect(privateTargetNotice('http://box.local/x', 'intranet.local')).toBeNull();
+    expect(privateTargetNotice('http://127.0.0.1:9/x', 'localhost')).toBe('loopback');
+    expect(privateTargetNotice('http://localhost:3000/x', '10.0.0.5')).toBe('loopback');
+    // No page host (desktop app): the plain rule.
+    expect(privateTargetNotice('http://10.0.0.9/x', '')).toBe('private');
+  });
+
   it('turns the safe view into a send: placeholder auth and headers resolved, body built', () => {
     const lookup = makeShareLookup({ token: 'MINE' }, link);
     const out = buildShareSend({
@@ -112,5 +145,163 @@ describe('[NESTED-VARS] findMissingVariables follows defined values', () => {
     );
     expect(out.map((m) => m.name).sort()).toEqual(['c', 'gateway']);
     expect(out.find((m) => m.name === 'gateway')!.usedIn).toEqual(['R › URL (via Urlpop)']);
+  });
+
+  it('EXPLORE-R2-RUN: a value a script stored as a number (pm.environment.set("petId", json.id)) is not a crash', () => {
+    const values: Record<string, unknown> = { petId: 7, ok: true };
+    const run = () => findMissingVariables(
+      [{ label: 'R', fields: { url: 'https://x.test/pets/{{petId}}?ok={{ok}}' } }],
+      ['petId', 'ok'],
+      (n) => values[n] as string | undefined,
+    );
+    expect(run).not.toThrow();
+    expect(run()).toEqual([]);
+  });
+});
+
+describe('[SHARE-LIVE] diffSharedViews: what the sharer changed, per request key', () => {
+  const req = (key: string, name: string, extra: Record<string, unknown> = {}) => ({ key, name, method: 'GET', url: 'https://api.test/' + key, headers: [], params: [], body: { mode: 'none' }, auth: { type: 'none' }, folder: null, order: 0, ...extra });
+  const view = (requests: any[], name = 'Orders API') => ({ collection: { name, description: '' }, requests });
+  const before = summarizeView(view([req('a', 'Get order'), req('b', 'Create order'), req('c', 'Delete order'), req('d', 'List orders')]));
+
+  it('same view: nothing changed', () => {
+    expect(diffSharedViews(before, before)).toEqual({ changes: [], collection: false });
+  });
+
+  it('lists added, renamed, changed (with the parts) and removed requests, and counts them', () => {
+    const after = summarizeView(view([
+      req('a', 'Get one order'),
+      req('b', 'Create order', { method: 'POST', headers: [{ key: 'X-Trace', value: '1', enabled: true }], body: { mode: 'raw', raw: '{}' } }),
+      req('d', 'List orders'),
+      req('e', 'Refund order'),
+    ]));
+    const { changes, collection } = diffSharedViews(before, after);
+    expect(collection).toBe(false);
+    expect(changes).toEqual([
+      { kind: 'added', key: 'e', name: 'Refund order' },
+      { kind: 'renamed', key: 'a', name: 'Get one order', from: 'Get order' },
+      { kind: 'changed', key: 'b', name: 'Create order', parts: ['URL', 'headers', 'body'] },
+      { kind: 'removed', key: 'c', name: 'Delete order' },
+    ]);
+    expect(changeCounts(changes)).toBe('1 request added, 1 renamed, 1 changed, 1 removed.');
+    expect(changeCounts(changes.filter(c => c.kind === 'added').concat({ kind: 'added', key: 'f', name: 'x' }))).toBe('2 requests added.');
+    expect(changeCounts([])).toBe('');
+  });
+
+  it('a renamed collection or a moved request is not a request change; a hidden value is not in the view at all', () => {
+    const after = summarizeView(view([req('a', 'Get order', { order: 3 }), req('b', 'Create order'), req('c', 'Delete order'), req('d', 'List orders')], 'Orders API v2'));
+    expect(diffSharedViews(before, after)).toEqual({ changes: [], collection: true });
+  });
+
+  it('the summary survives localStorage (the "seen" baseline after a reload)', () => {
+    const after = summarizeView(view([req('a', 'Get order', { auth: { type: 'bearer', bearer: { token: '{{token}}' } } })]));
+    const { changes } = diffSharedViews(JSON.parse(JSON.stringify(before)), after);
+    expect(changes.find(c => c.key === 'a')).toEqual({ kind: 'changed', key: 'a', name: 'Get order', parts: ['auth'] });
+    expect(changes.filter(c => c.kind === 'removed').map(c => c.key)).toEqual(['b', 'c', 'd']);
+  });
+});
+
+describe('[R4-GETUPDATES-WHERE] the access code entered on the share page serves the synced copy in any tab', () => {
+  it('a token the page stored is read by another tab (localStorage), this tab first', () => {
+    sessionStorage.clear(); localStorage.clear();
+    rememberShareAccess('lnk1', 'tok-A');
+    sessionStorage.clear(); // another tab of the same browser
+    expect(shareAccessToken('lnk1')).toBe('tok-A');
+    sessionStorage.setItem('reqspace.share.lnk1.token', 'tok-tab');
+    expect(shareAccessToken('lnk1')).toBe('tok-tab');
+    expect(shareAccessToken('other')).toBeNull();
+  });
+});
+
+describe('[SHARE-COPY] planCopyUpdate: what Get updates does to a copy that follows a link', () => {
+  const shared = (key: string, name: string, url: string) => ({ key, name, method: 'GET', url, headers: [], params: [], body: { mode: 'none' }, auth: { type: 'none' } });
+  const row = (r: any, mine: Partial<any> = {}) => ({ _id: 'id-' + r.key, ...copyFields(r), ...mine });
+
+  it('nothing changed upstream: nothing to do, even for requests the visitor edited', () => {
+    const a = shared('a', 'A', 'https://x/a');
+    expect(planCopyUpdate([row(a, { url: 'https://mine' })], ['a'], { requests: [a] }).changes).toEqual([]);
+  });
+
+  it('a change upstream updates an unchanged request, and an edited one keeps its own edits, and says so', () => {
+    const a = shared('a', 'A', 'https://x/a'), b = shared('b', 'B', 'https://x/b');
+    const plan = planCopyUpdate([row(a), row(b, { name: 'My B' })], ['a', 'b'], { requests: [shared('a', 'A', 'https://x/a2'), shared('b', 'B', 'https://x/b2')] });
+    expect(plan.update.map(u => u.row._id)).toEqual(['id-a', 'id-b']);
+    expect(plan.update[1].fields).toMatchObject({ name: 'My B', url: 'https://x/b2' });
+    expect(plan.kept).toEqual(['My B']);
+    expect(changeCounts(plan.changes)).toBe('2 requests changed.');
+  });
+
+  it("[R4-GETUPDATES-MERGE] an edited request is merged part by part: the source's changes come in, the visitor's other edits stay, and a clash goes to the source and is named", () => {
+    const a = { ...shared('a', 'A', 'https://x/a'), headers: [{ key: 'X-Src', value: '1', enabled: true }] };
+    const b = shared('b', 'B', 'https://x/b');
+    const myHeaders = [{ key: 'X-Mine', value: 'v', enabled: true }];
+    const rows = [row(a, { headers: myHeaders }), row(b, { url: 'https://mine/b' })];
+    const next = [{ ...a, url: 'https://x/a2' }, { ...shared('b', 'B', 'https://x/b2') }];
+    const plan = planCopyUpdate(rows, ['a', 'b'], { requests: next });
+    const ua = plan.update.find(u => u.row._id === 'id-a')!;
+    expect(ua.fields.url).toBe('https://x/a2'); // only the source changed it
+    expect(ua.fields.headers).toEqual(myHeaders); // only the visitor changed them
+    const ub = plan.update.find(u => u.row._id === 'id-b')!;
+    expect(ub.fields.url).toBe('https://x/b2'); // both changed it: the source wins
+    expect(plan.kept).toEqual(['A']);
+    expect(plan.conflicts).toEqual(['B']);
+    expect(plan.keep).toEqual([]);
+  });
+
+  it('new upstream is added unless the visitor deleted it; removed upstream is deleted when unchanged', () => {
+    const a = shared('a', 'A', 'https://x/a');
+    const plan = planCopyUpdate([row(a)], ['a', 'gone'], { requests: [shared('gone', 'G', 'u'), shared('n', 'N', 'u')] });
+    expect(plan.add.map(r => r.key)).toEqual(['n']);
+    expect(plan.remove.map(r => r._id)).toEqual(['id-a']);
+    expect(changeCounts(plan.changes)).toBe('1 request added, 1 removed.');
+  });
+});
+
+describe('[SHARE-SERVERS] servers on a link: host variable, coverage, the fix, the choice, the live check', () => {
+  const servers = [{ name: 'Local', address: 'http://localhost:3000', live: false }, { name: 'Production', address: 'https://api.acme.test', live: true, default: true }];
+
+  it('finds the host variable the requests use, else baseUrl', () => {
+    expect(leadingVariable('{{ apiUrl }}/x')).toBe('apiUrl');
+    expect(leadingVariable('https://{{host}}/x')).toBeNull();
+    expect(leadingVariable('{{$guid}}/x')).toBeNull();
+    expect(hostVariableOf(['{{apiUrl}}/a', '{{apiUrl}}/b', '{{other}}/c', 'https://x.test'])).toBe('apiUrl');
+    expect(hostVariableOf(['https://x.test'])).toBe('baseUrl');
+    expect(originOf('HTTP://LocalHost:3000/login?x=1')).toBe('http://localhost:3000');
+    expect(originOf('{{baseUrl}}/x')).toBe('');
+  });
+
+  it('lists the requests that do not use it, and the server whose address equals theirs', () => {
+    const reqs = [{ name: 'Get', url: '{{baseUrl}}/orders' }, { name: 'Login', url: 'http://localhost:3000/login' }, { name: 'Health', url: 'https://status.acme.test/health' }, { name: 'Lookalike', url: 'http://localhost:30001/x' }];
+    const c = serverCoverage(reqs, 'baseUrl', servers);
+    expect([c.uses, c.total]).toEqual([1, 4]);
+    expect(c.hard.map(h => [h.req.name, h.match?.name ?? null])).toEqual([['Login', 'Local'], ['Health', null], ['Lookalike', null]]);
+  });
+
+  it('the fix puts the variable in front, keeping the path; an address with a path matches only under it', () => {
+    expect(withHostVariable('http://localhost:3000/login?u=1', 'http://localhost:3000/', 'baseUrl')).toBe('{{baseUrl}}/login?u=1');
+    expect(onAddress('https://api.acme.test/v1/orders', 'https://api.acme.test/v1')).toBe(true);
+    expect(onAddress('https://api.acme.test/v10/orders', 'https://api.acme.test/v1')).toBe(false);
+    expect(onAddress('https://api.acme.test', 'https://api.acme.test')).toBe(true);
+    expect(withHostVariable('https://api.acme.test/v1/orders', 'https://api.acme.test/v1', 'baseUrl')).toBe('{{baseUrl}}/orders');
+  });
+
+  it('the page starts on the default, keeps a known pick, and offers Other address only with a switch', () => {
+    expect(pickedServer(servers, undefined)).toBe(servers[1]);
+    expect(pickedServer(servers, 'Local')).toBe(servers[0]);
+    expect(pickedServer(servers, 'Gone')).toBe(servers[1]);
+    expect(pickedServer(servers, 'other')).toBe('other');
+    expect(pickedServer([servers[0]], 'other')).toBe(servers[0]);
+    expect(pickedServer([], undefined)).toBeNull();
+  });
+
+  it('asks before POST, PUT, PATCH and DELETE through the host variable to a live server only', () => {
+    const prod = servers[1];
+    expect(needsLiveConfirm({ method: 'POST', url: '{{baseUrl}}/orders' }, prod, 'baseUrl')).toBe(true);
+    expect(needsLiveConfirm({ method: 'delete', url: '{{baseUrl}}/orders/1' }, prod, 'baseUrl')).toBe(true);
+    expect(needsLiveConfirm({ method: 'GET', url: '{{baseUrl}}/orders' }, prod, 'baseUrl')).toBe(false);
+    expect(needsLiveConfirm({ method: 'HEAD', url: '{{baseUrl}}/orders' }, prod, 'baseUrl')).toBe(false);
+    expect(needsLiveConfirm({ method: 'POST', url: 'https://status.acme.test/x' }, prod, 'baseUrl')).toBe(false);
+    expect(needsLiveConfirm({ method: 'POST', url: '{{baseUrl}}/orders' }, servers[0], 'baseUrl')).toBe(false);
+    expect(needsLiveConfirm({ method: 'POST', url: '{{baseUrl}}/orders' }, 'other', 'baseUrl')).toBe(false);
   });
 });

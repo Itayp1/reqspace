@@ -54,7 +54,7 @@ router.put('/workspaces/:workspaceId/files/:sha256', authenticate, requireWorksp
   return res.json({ sha256, size: req.body.length, usedBytes: await FileRepository.usedBytes(workspaceId) });
 });
 
-router.get('/workspaces/:workspaceId/files/:sha256', authenticate, requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
+router.get('/workspaces/:workspaceId/files/:sha256', authenticate, requireWorkspaceRole('limited'), async (req: AuthRequest, res: Response) => {
   const { workspaceId, sha256 } = req.params;
   const etag = `"${sha256}"`;
   const headers = { ETag: etag, 'Cache-Control': 'private, immutable, max-age=31536000', 'X-Content-Type-Options': 'nosniff' };

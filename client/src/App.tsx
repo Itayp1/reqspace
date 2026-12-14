@@ -131,6 +131,17 @@ function App() {
     installUnauthorizedSessionListener();
   }, []);
 
+  // EXPLORE-R3-EMPTY-503: a workspace load that fails later (database down, server gone) shows the same screen,
+  // never an empty workspace.
+  useEffect(() => {
+    const onDown = (e: Event) => {
+      const d = (e as CustomEvent).detail ?? {};
+      setDbError({ dbType: d.dbType || 'unknown', dbError: d.dbError || 'The server cannot reach its database — check the server logs.' });
+    };
+    window.addEventListener('server-unavailable', onDown);
+    return () => window.removeEventListener('server-unavailable', onDown);
+  }, []);
+
   useEffect(() => {
     const initApp = async () => {
       try {
@@ -195,7 +206,9 @@ function App() {
           } else {
             setActiveWorkspace(null);
           }
-        } catch {
+        } catch (err: any) {
+          // EXPLORE-R3-EMPTY-503: a database outage is not "signed out"; the outer catch shows the error screen.
+          if (err?.response?.status === 503 && err.response.data?.code !== 'SECRET_MISSING') throw err;
           // Not authenticated — fine, will redirect to login
         }
       } catch (err: any) {

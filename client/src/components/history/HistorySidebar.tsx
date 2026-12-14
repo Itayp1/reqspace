@@ -304,6 +304,7 @@ export default function HistorySidebar() {
                     : <span className="font-mono text-xs text-text truncate">{path}</span>}
                 </div>
                 {name && <div className="mt-0.5 font-mono text-2xs text-text-muted truncate">{path}</div>}
+                {item.noAccess && <div data-testid={`hist-note-${item._id}`} className="mt-0.5 text-2xs text-text-muted truncate">No access to {item.noAccess.collectionName}</div>}
                 <div className="mt-0.5 flex items-center gap-2 min-w-0 text-2xs text-text-muted">
                   <span data-testid="history-status" className={`shrink-0 px-1.5 rounded font-medium ${!status || status >= 500 ? 'bg-danger-subtle text-danger' : status >= 400 ? 'bg-warning-subtle text-warning' : 'bg-background text-get'}`}>{status ? status : 'ERR'}</span>
                   <span className="truncate font-mono">{host}</span>

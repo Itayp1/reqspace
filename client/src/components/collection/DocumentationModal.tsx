@@ -6,6 +6,9 @@ import { useCollectionStore, useLoadedTree } from '../../store/collectionStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useToastStore } from '../../store/toastStore';
 import { downloadDocsHtml } from '../../utils/docsHtml';
+import { expandVariables } from '../../utils/dynamicVars';
+import { Markdown } from '../common/Description';
+import { useCanEditCollection } from '../../utils/collectionAccess';
 
 interface DocumentationModalProps {
   collectionId: string;
@@ -17,6 +20,10 @@ interface DocumentationModalProps {
   folderId?: string;
   folderName?: string;
 }
+
+/** A description drawn with the safe Markdown subset (DESCRIPTIONS). */
+const Description: React.FC<{ text?: string | null; testId: string; className?: string }> = ({ text, testId, className = '' }) =>
+  text?.trim() ? <Markdown text={text} testId={testId} className={className} /> : null;
 
 const SENSITIVE_KEY = /authorization|cookie|token|secret|password|passwd|api[-_]?key|apikey|auth/i;
 
@@ -47,6 +54,15 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
   const [envId, setEnvId] = useState(activeEnvironmentId || '');
   const [downloading, setDownloading] = useState(false);
   const chosenEnv = environments.find(e => e._id === envId);
+  // EXPLORE-R3-DOCSENV: the URLs show the chosen environment's values; a secret (by type or name) stays masked.
+  const envValue = (name: string): string | undefined => {
+    const v = chosenEnv?.variables?.find((x: any) => x.enabled !== false && x.key === name && x.type !== 'file');
+    if (!v) return undefined;
+    const value = String(v.currentValue || v.initialValue || v.value || '');
+    if (!value) return undefined;
+    return v.type === 'secret' || v.isSecret === true || SENSITIVE_KEY.test(name) ? '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022' : value;
+  };
+  const shownUrl = (url: string) => (chosenEnv ? expandVariables(url, envValue, { keep: n => n.startsWith('$') }) : url);
   const localEnv = chosenEnv && chosenEnv.variables?.some((v: any) => /(^|\/\/)(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(String(v.currentValue || v.initialValue || v.value || ''))) ? chosenEnv.name : null;
   const download = async () => {
     setDownloading(true);
@@ -69,6 +85,51 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
     if (folderIds) folderIds.split(',').forEach(id => loadFolderChildren(collectionId, id));
   }, [collectionId, folderIds, loadFolderChildren]);
   const collection = collections.find(c => c._id === collectionId);
+  const canEdit = useCanEditCollection(collectionId);
+  // An editor sees where a collection or folder has no description, with a way to write one (Edit settings > Description).
+  const GroupDescription = ({ kind, id, name, text, testId, className = '' }: { kind: 'collection' | 'folder'; id: string; name: string; text?: string | null; testId: string; className?: string }) => {
+    if (text?.trim()) return <Description text={text} testId={testId} className={className} />;
+    if (!canEdit) return null;
+    return (
+      <div data-testid={`docs-empty-${id}`} className={`flex items-center gap-2 text-sm text-text-muted ${className}`}>
+        No description yet.
+        <button type="button" data-testid={`docs-add-${id}`}
+          onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('edit-group', { detail: { type: kind, id, name, tab: 'description' } })); }}
+          className="text-primary-strong dark:text-primary hover:underline rounded outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+          Add a description
+        </button>
+      </div>
+    );
+  };
+
+  // Key / value / description table for params and headers (enabled rows with a key only).
+  const renderKeyTable = (title: string, items: any[] | undefined, testId: string) => {
+    const rows = (items || []).filter((h: any) => h.enabled !== false && h.key);
+    if (!rows.length) return null;
+    return (
+      <div className="mb-4" data-testid={testId}>
+        <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">{title}</h4>
+        <table className="w-full text-sm text-left">
+          <thead className="text-xs text-text-muted bg-surface">
+            <tr>
+              <th className="px-3 py-2 font-medium">Key</th>
+              <th className="px-3 py-2 font-medium">Value</th>
+              <th className="px-3 py-2 font-medium">Description</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border text-text">
+            {rows.map((h: any, i: number) => (
+              <tr key={i}>
+                <td className="px-3 py-2 font-mono text-xs">{h.key}</td>
+                <td className="px-3 py-2 font-mono text-xs break-all"><MaskedValue name={h.key} value={h.value} /></td>
+                <td className="px-3 py-2 text-text-muted">{h.description || ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
 
   const renderRequestDocs = (request: any, level: number = 0) => {
     return (
@@ -82,34 +143,14 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
           }`}>{request.method || 'GET'}</span>
           {request.name}
         </h3>
-        
-        <div className="bg-surface border border-border rounded p-3 mb-4 font-mono text-xs text-text whitespace-nowrap overflow-x-auto sm:whitespace-normal sm:break-all">
-          {request.url || 'No URL specified'}
+        <Description text={request.description} testId="doc-request-description" className="mb-3" />
+
+        <div data-testid="doc-request-url" className="bg-surface border border-border rounded p-3 mb-4 font-mono text-xs text-text whitespace-nowrap overflow-x-auto sm:whitespace-normal sm:break-all">
+          {request.url ? shownUrl(request.url) : 'No URL specified'}
         </div>
 
-        {request.headers && request.headers.filter((h: any) => h.enabled && h.key).length > 0 && (
-          <div className="mb-4">
-            <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Headers</h4>
-            <table className="w-full text-sm text-left">
-              <thead className="text-xs text-text-muted bg-surface">
-                <tr>
-                  <th className="px-3 py-2 font-medium">Key</th>
-                  <th className="px-3 py-2 font-medium">Value</th>
-                  <th className="px-3 py-2 font-medium">Description</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border text-text">
-                {request.headers.filter((h: any) => h.enabled && h.key).map((h: any, i: number) => (
-                  <tr key={i}>
-                    <td className="px-3 py-2 font-mono text-xs">{h.key}</td>
-                    <td className="px-3 py-2 font-mono text-xs break-all"><MaskedValue name={h.key} value={h.value} /></td>
-                    <td className="px-3 py-2 text-text-muted">{h.description || ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        {renderKeyTable('Query params', request.params, 'doc-params')}
+        {renderKeyTable('Headers', request.headers, 'doc-headers')}
 
         {request.body && request.body.mode !== 'none' && (
           <div className="mb-4">
@@ -171,6 +212,7 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
           <FolderIcon size={18} className="text-text-muted shrink-0" aria-hidden="true" />
           {folder.name}
         </h2>
+        <GroupDescription kind="folder" id={folder._id} name={folder.name} text={(folder as { description?: string }).description} testId="doc-folder-description" className="-mt-2 mb-4" />
         {childFolders.map(f => renderFolderDocs(f._id, level + 1))}
         {childRequests.map(r => renderRequestDocs(r, level + 1))}
       </div>
@@ -236,6 +278,8 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
 
         <div className="p-4 sm:p-8 overflow-y-auto flex-1 bg-background">
           <div className="max-w-3xl mx-auto">
+            <GroupDescription kind={folderId ? 'folder' : 'collection'} id={folderId || collectionId} name={folderName || collectionName}
+              text={(folderId ? folders.find(f => f._id === folderId) as { description?: string } | undefined : collection as { description?: string })?.description} testId="doc-description" className="mb-6" />
             {rootFolders.map(f => renderFolderDocs(f._id, 0))}
             {rootRequests.map(r => renderRequestDocs(r, 0))}
             

@@ -1,16 +1,18 @@
 import { sha256Js } from './sha256';
 import { describe, it, expect, vi } from 'vitest';
-import { cleanSettings, cleanBody } from './requestPayload';
+import { cleanSettings, cleanBody, toRequestPayload } from './requestPayload';
+import { renderDescription, markdownToHtml, descriptionSummary } from './markdown';
 import { prepareRequest, type PrepareContext } from './prepareRequest';
 import api from '../api/axios';
 import { filePart, binaryBody, fileProblem } from './fileBody';
 import { useAuthStore } from '../store/authStore';
 import { attachFile, savedHash, hasFile, useFileStore, fileBytes, byteCacheKeys, BYTE_CACHE_MAX } from '../store/fileStore';
 import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from './objectToJson';
-import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes } from './wsdlBundle';
+import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
 import { decodeResponseText } from '../transport/browser';
-import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml } from '../validation/soap';
+import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem } from '../validation/soap';
+import { chipOf } from '../validation/store';
 
 describe('cleanSettings', () => {
   it('saves connection passwords and tokens with the request', () => {
@@ -284,6 +286,50 @@ describe('WSDL bundle collection (pure parts)', () => {
     expect(pasted.remote).toEqual(['http://127.0.0.1:8080/b.xsd']);
   });
 
+  // EXPLORE-R3-WSDL-3: an import on another host could be added as a file only after a failed fetch, and the added file
+  // was then also called "not referenced ... will be ignored".
+  it('an import on a host not allowed is taken from an added file of its name (one import per file), not called unused', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const W = 'xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"';
+    const main = `<wsdl:definitions ${W}><wsdl:import namespace="http://tempuri.org/" location="http://wcf.test/Service.svc?wsdl=wsdl0"/></wsdl:definitions>`;
+    const wsdl0 = `<wsdl:definitions ${W} ${X}><wsdl:types><xs:schema><xs:import schemaLocation="http://wcf.test/Service.svc?xsd=xsd0"/></xs:schema></wsdl:types></wsdl:definitions>`;
+    const extras = [{ name: 'Service.svc', content: wsdl0 }];
+    expect(remoteFileName('http://wcf.test/Service.svc?wsdl=wsdl0')).toBe('*wsdl0.wsdl'); // R4-WCF-IMPORT: told apart by the query
+    const plan = planWsdlBundle({ content: main }, extras);
+    expect(plan.unused).toEqual([]);
+    expect(plan.remote).toEqual(['http://wcf.test/Service.svc?wsdl=wsdl0', 'http://wcf.test/Service.svc?xsd=xsd0']);
+    expect(matchRemoteExtras(plan.remote, extras)).toEqual(new Map([['http://wcf.test/Service.svc?wsdl=wsdl0', 'Service.svc']]));
+    const fetchText = async (u: string): Promise<string> => { throw new Error(`fetched ${u}`); };
+    const out = await collectWsdlBundle({ text: main, extras, fetchText });
+    expect(out.files.map((f) => [f.name, f.url])).toEqual([['service.wsdl', undefined], ['Service.svc', 'http://wcf.test/Service.svc?wsdl=wsdl0']]);
+    expect(out.remote).toEqual(['http://wcf.test/Service.svc?xsd=xsd0']);
+  });
+
+  // R4-WCF-IMPORT: every WCF import ends in Service.svc, so downloaded files named after the query (…wsdl0.wsdl,
+  // …xsd2.xsd) matched none of them and were called unused.
+  it('matches a downloaded WCF file to its import by the query part (wsdl0, xsd2)', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const W = 'xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"';
+    const imp = (n: string) => `<xs:import schemaLocation="http://wcf.test/Service.svc?xsd=${n}"/>`;
+    const main = `<wsdl:definitions ${W}><wsdl:import namespace="http://tempuri.org/" location="http://wcf.test/Service.svc?wsdl=wsdl0"/></wsdl:definitions>`;
+    const wsdl0 = `<wsdl:definitions ${W} ${X}><wsdl:types><xs:schema>${imp('xsd0')}${imp('xsd1')}${imp('xsd2')}${imp('xsd3')}</xs:schema></wsdl:types></wsdl:definitions>`;
+    const xsd = (body = '') => `<xs:schema ${X}>${body}</xs:schema>`;
+    const extras = [
+      { name: 'real-wcf-wsdl0.wsdl', content: wsdl0 }, { name: 'real-wcf-xsd0.xsd', content: xsd(imp('xsd2') + imp('xsd1')) },
+      { name: 'real-wcf-xsd1.xsd', content: xsd() }, { name: 'real-wcf-xsd2.xsd', content: xsd(imp('xsd1') + imp('xsd3')) }, { name: 'real-wcf-xsd3.xsd', content: xsd() },
+    ];
+    expect(remoteFileName('http://wcf.test/Service.svc?xsd=xsd2')).toBe('*xsd2.xsd');
+    const plan = planWsdlBundle({ content: main }, extras);
+    expect(plan.unused).toEqual([]);
+    expect([...matchRemoteExtras(plan.remote, extras).values()].sort()).toEqual(extras.map((e) => e.name).sort());
+    const out = await collectWsdlBundle({ text: main, extras, fetchText: async (u) => { throw new Error(`fetched ${u}`); } });
+    expect(out.remote).toEqual([]);
+    expect(out.files.map((f) => [f.name, f.url])).toEqual([
+      ['service.wsdl', undefined], ['real-wcf-wsdl0.wsdl', 'http://wcf.test/Service.svc?wsdl=wsdl0'],
+      ...[0, 1, 2, 3].map((n) => [`real-wcf-xsd${n}.xsd`, `http://wcf.test/Service.svc?xsd=xsd${n}`]),
+    ]);
+  });
+
   // WSDL-M5: one unreachable import (often a W3C/OASIS schema from an intranet) failed the whole URL import.
   it('skips well-known schema URLs (the server has copies) and keeps going past a failed import, which an added file can replace', async () => {
     const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
@@ -315,6 +361,16 @@ describe('WSDL validate: pure helpers', () => {
   const env = (body: string, ns = S11, header = '') => `<soap:Envelope xmlns:soap="${ns}" xmlns:q="urn:quote">\n${header}  <soap:Body>\n${body}\n  </soap:Body>\n</soap:Envelope>`;
   const op = { soapVersion: '1.1' as const, use: 'literal' as const, soapAction: 'urn:quote#GetQuote', inputElement: { ns: 'urn:quote', local: 'GetQuote' } };
   const good = env('    <q:GetQuote><q:symbol>ACME</q:symbol></q:GetQuote>');
+
+  // R4-SOAP-SEND-XML: the Valid chip stayed green on a body edited into broken XML, and Send said nothing.
+  it('a body edited after the check is Not checked, and a malformed body is named before sending', () => {
+    const t = { status: 'ready' as const, result: { valid: true, issues: [] } as any, bodyAtRun: good, open: false, running: false };
+    expect(chipOf(t, good)).toEqual({ tone: 'success', text: 'Valid' });
+    expect(chipOf(t, good.replace('</q:symbol>', '</q:symbl>'))).toEqual({ tone: 'neutral', text: 'Not checked · edited' });
+    expect(xmlWellFormedProblem(good)).toBeNull();
+    expect(xmlWellFormedProblem(good.replace('</q:symbol>', '</q:symbl>'))).toMatch(/\S/);
+    expect(xmlWellFormedProblem('{{body}}')).toBeNull(); // not XML at all: nothing to say
+  });
 
   it('scans elements with line, column, resolved namespace and nesting', () => {
     const els = scanElements('<a xmlns="urn:d" xmlns:p="urn:p">\n  <p:b x="1"/><!-- <c> -->\n  <![CDATA[<z>]]><d>t</d></a>');
@@ -440,7 +496,7 @@ describe('WSDL validate: pure helpers', () => {
       "p.xml:5: element GetQuote: Schemas validity error : Element '{urn:quote}GetQuote': Missing child element(s). Expected is ( {urn:quote}symbol ).",
     ].map((rawMessage) => ({ rawMessage })), scanElements(xml), xml);
     expect(out[0]).toMatchObject({ message: "Value 'GBP' is not allowed for q:currency (allowed: USD, EUR)", found: 'GBP', expected: 'USD, EUR' });
-    expect(out[1]).toMatchObject({ message: 'Element q:qty is not expected here (expected one of: q:symbol, q:asOf)', found: 'q:qty', expected: 'q:symbol, q:asOf' });
+    expect(out[1]).toMatchObject({ message: 'A required element is missing before q:qty (expected one of: q:symbol, q:asOf)', found: 'q:qty', expected: 'q:symbol, q:asOf' });
     expect(out[2]).toMatchObject({ message: "'x' is not a valid xs:int for q:n", found: 'x', expected: 'xs:int' });
     expect(out[3]).toMatchObject({ message: 'q:GetQuote is missing a required child (expected: q:symbol)', expected: 'q:symbol' });
     for (const i of out) expect(i.message).not.toContain('{urn:quote}');
@@ -554,6 +610,34 @@ describe('WSDL validate: pure helpers', () => {
     expect(parseXmlParserError('error on line 6 at column 23: Opening and ending tag mismatch: symbol line 6 and symbl')).toMatchObject({ line: 6, column: 23 });
     expect(parseXmlParserError('Line Number 4, Column 9: mismatched tag')).toMatchObject({ line: 4, column: 9 });
     expect(parseXmlParserError('something else')).toMatchObject({ message: 'something else' });
+  });
+
+  it('EXPLORE-B5: a tag left without its ">" is reported where the tag starts, in plain words', () => {
+    // The browser notices the unfinished </ns1:a only on the next line.
+    const xml = '<Envelope>\n<Body>\n<ns1:Add>\n<ns1:x/>\n  <ns1:a>1</ns1:a\n  <ns1:b>2</ns1:b>\n</ns1:Add>\n</Body>\n</Envelope>';
+    expect(parseXmlParserError('error on line 6 at column 3: Unexpected token inside closing tag', xml))
+      .toMatchObject({ line: 5, column: 11, message: "The closing tag </ns1:a is missing its '>'" });
+    const open = '<a>\n  <b x="1"\n  <c/>\n</a>';
+    expect(parseXmlParserError('error on line 3 at column 3: attributes construct error', open))
+      .toMatchObject({ line: 2, column: 3, message: "The tag <b is missing its '>'" });
+    // A position that is not inside an unfinished tag keeps the browser's own location.
+    expect(parseXmlParserError('error on line 2 at column 9: Opening and ending tag mismatch: b line 2 and c', '<a>\n  <b>1</c>\n</a>'))
+      .toMatchObject({ line: 2, column: 9 });
+  });
+
+  it('EXPLORE-R2-SOAP: a parser message names elements as written (ns1:id), not as {namespace}ns1:id', () => {
+    const msg = 'error on line 8 at column 18: Unexpected closing tag: {http://mock.local/calc}ns1:GetUser != {http://mock.local/calc}ns1:id';
+    expect(parseXmlParserError(msg).message).toBe('Unexpected closing tag: ns1:GetUser != ns1:id');
+  });
+
+  it('EXPLORE-B5: a required element that is absent is reported as missing, not as the next element being unexpected', () => {
+    const xml = '<q:GetUser xmlns:q="urn:u">\n  <q:email>a@b.c</q:email>\n</q:GetUser>';
+    const [missing] = parseLibxmlErrors([{ rawMessage: "p.xml:2: element email: Schemas validity error : Element '{urn:u}email': This element is not expected. Expected is ( {urn:u}id )." }], scanElements(xml), xml);
+    expect(missing).toMatchObject({ message: 'Required element q:id is missing (found q:email in its place)', line: 2, expected: 'q:id', found: 'q:email' });
+    // When the expected element is there (wrong order), the element really is out of place.
+    const swapped = '<q:GetUser xmlns:q="urn:u">\n  <q:email>a@b.c</q:email>\n  <q:id>1</q:id>\n</q:GetUser>';
+    const [order] = parseLibxmlErrors([{ rawMessage: "p.xml:2: element email: Schemas validity error : Element '{urn:u}email': This element is not expected. Expected is ( {urn:u}id )." }], scanElements(swapped), swapped);
+    expect(order.message).toBe('Element q:email is not expected here (expected: q:id)');
   });
 
   it('lists unresolved variables with position', () => {
@@ -1184,5 +1268,121 @@ describe('Proxy scope', () => {
     expect(await sent('http://b.example.com/x', '*.example.com, other.org')).toBeTruthy();
     expect(await sent('http://example.org/x', 'a.example.com')).toBeUndefined();
     expect(await sent('http://example.org/x', '')).toBeUndefined();
+  });
+});
+
+describe('EXPLORE-R2-PARAMS: Params follow the URL typed', () => {
+  const row = (key: string, value: string, enabled = true, description = '') => ({ key, value, enabled, description });
+  it('a URL without a query leaves only the unchecked rows (an enabled row the URL lost is gone)', async () => {
+    const { paramsForUrl } = await import('./urlParams');
+    expect(paramsForUrl('http://h/soap', [row('ms', '8000'), row('debug', '1', false)])).toEqual([row('debug', '1', false)]);
+  });
+  it('keeps descriptions of the rows still in the URL, and the unchecked rows', async () => {
+    const { paramsForUrl } = await import('./urlParams');
+    expect(paramsForUrl('http://h/p?phone=1&x=2', [row('phone', '0', true, 'Customer phone'), row('off', 'y', false)]))
+      .toEqual([row('phone', '1', true, 'Customer phone'), row('x', '2'), row('off', 'y', false)]);
+  });
+});
+
+describe('EXPLORE-R3-BADHOST', () => {
+  it('an address the parser refuses is an invalid request, not a network error', async () => {
+    const { normalizeRequestUrl } = await import('../transport/url');
+    expect(() => normalizeRequestUrl('http://exa mple')).toThrow(expect.objectContaining({ code: 'INVALID_URL' }));
+    expect(normalizeRequestUrl('api.example.com/x')).toBe('http://api.example.com/x');
+  });
+});
+
+// DESCRIPTIONS (docs/plans/descriptions-spec.md): the one safe Markdown renderer of descriptions, saved with the request.
+describe('descriptions: the safe Markdown renderer', () => {
+  const html = (md: string) => renderDescription(md);
+  const dom = (md: string) => { const d = document.createElement('div'); d.innerHTML = html(md); return d; };
+
+  it('is saved with the request as typed', () => {
+    expect(toRequestPayload({ name: 'r', description: '# T\n{{token}}' }).description).toBe('# T\n{{token}}');
+  });
+
+  it('draws headings, bold, italic, lists, inline code, code blocks and line breaks', () => {
+    const d = dom('# Orders API\nCreate **orders** and *read* them.\nSecond line\n\n## Steps\n1. Pick `dev`\n2. Fill in\n\n- a\n- b\n\n```\n{ "id": 1 }\n```\n\n##### Small');
+    expect(d.querySelector('h1')!.textContent).toBe('Orders API');
+    expect(d.querySelector('h2')!.textContent).toBe('Steps');
+    expect(d.querySelector('h4')!.textContent).toBe('Small'); // ##### and ###### are drawn as the fourth size
+    expect(d.querySelector('strong')!.textContent).toBe('orders');
+    expect(d.querySelector('em')!.textContent).toBe('read');
+    expect(d.querySelector('p')!.innerHTML).toContain('<br>');
+    expect([...d.querySelectorAll('ol li')].map((li) => li.textContent)).toEqual(['Pick dev', 'Fill in']);
+    expect(d.querySelector('ol code')!.textContent).toBe('dev');
+    expect([...d.querySelectorAll('ul li')].map((li) => li.textContent)).toEqual(['a', 'b']);
+    expect(d.querySelector('pre code')!.textContent).toBe('{ "id": 1 }');
+  });
+
+  it('keeps snake_case words, {{variables}} and the text inside code as typed', () => {
+    const d = dom('Use user_id and {{baseUrl}}/orders with `**not bold**`');
+    expect(d.querySelector('em, strong')).toBeNull();
+    expect(d.textContent).toBe('Use user_id and {{baseUrl}}/orders with **not bold**');
+  });
+
+  it('draws GFM tables with a header row and alignment', () => {
+    const d = dom('| Code | Meaning | Count |\n|:-----|:-------:|------:|\n| 201 | **Created** | 3 |\n| 4\\|5 | Bad | 0 |');
+    expect([...d.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Code', 'Meaning', 'Count']);
+    expect([...d.querySelectorAll('thead th')].map((th) => th.className)).toEqual(['al-left', 'al-center', 'al-right']);
+    expect(d.querySelectorAll('tbody tr')).toHaveLength(2);
+    expect(d.querySelector('tbody td strong')!.textContent).toBe('Created');
+    expect(d.querySelectorAll('tbody tr')[1].querySelector('td')!.textContent).toBe('4|5');
+    // A bar in a sentence is not a table.
+    expect(dom('a | b').querySelector('table')).toBeNull();
+  });
+
+  it('links only http, https and mailto, always in a new tab without the opener or referrer', () => {
+    const d = dom('[docs](https://acme.test/a_b?x=1&y=2) [mail](mailto:team@acme.test) [plain](http://acme.test)');
+    const links = [...d.querySelectorAll('a')];
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['https://acme.test/a_b?x=1&y=2', 'mailto:team@acme.test', 'http://acme.test']);
+    for (const a of links) {
+      expect(a.getAttribute('target')).toBe('_blank');
+      expect(a.getAttribute('rel')).toBe('noopener noreferrer nofollow');
+    }
+  });
+
+  it('shows javascript:, data: and other schemes as plain text, never as a link', () => {
+    for (const url of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', ' javascript:alert(1)', 'data:text/html;base64,PHNjcmlwdD4=', 'vbscript:x', 'file:///etc/passwd', '&#106;avascript:alert(1)', '//evil.test']) {
+      const d = dom(`[click](${url})`);
+      expect(d.querySelector('a')).toBeNull();
+      expect(d.textContent).toBe('click');
+    }
+  });
+
+  it('shows raw HTML as text and never runs it', () => {
+    for (const payload of ['<script>alert(1)</script>', '<img src=x onerror=alert(1)>', '<a href="javascript:alert(1)">x</a>', '<iframe src="https://evil.test"></iframe>', '<svg onload=alert(1)>', '<style>body{display:none}</style>', '"><b onmouseover=alert(1)>x</b>']) {
+      const d = dom(payload);
+      expect(d.querySelector('script, img, iframe, svg, style, b, [onerror], [onload], [onmouseover]')).toBeNull();
+      expect(d.textContent).toBe(payload);
+    }
+    // Inside a heading, a list, a table cell, a link text and a code block too.
+    const d = dom('# <img src=x onerror=1>\n- <script>x</script>\n\n| <b>h</b> |\n|---|\n| <i>c</i> |\n\n[<img src=x onerror=1>](https://acme.test)\n\n```\n<script>alert(1)</script>\n```');
+    expect(d.querySelector('img, script, b, i')).toBeNull();
+    expect(d.querySelector('pre')!.textContent).toBe('<script>alert(1)</script>');
+  });
+
+  it('shows an image as a link to it, never as a picture that loads', () => {
+    const d = dom('![pixel](https://tracker.test/p.gif) ![x](javascript:alert(1))');
+    expect(d.querySelector('img')).toBeNull();
+    const a = d.querySelector('a')!;
+    expect(a.getAttribute('href')).toBe('https://tracker.test/p.gif');
+    expect(a.textContent).toBe('pixel');
+    expect(d.querySelectorAll('a')).toHaveLength(1);
+  });
+
+  it('quotes in a link address cannot leave the href attribute', () => {
+    const d = dom('[x](https://acme.test/"onmouseover="alert(1))');
+    const a = d.querySelector('a')!;
+    expect(a.getAttribute('onmouseover')).toBeNull();
+    expect(a.getAttribute('href')).toBe('https://acme.test/"onmouseover="alert(1)');
+  });
+
+  it('draws nothing for an empty description; the summary is the first readable line without marks', () => {
+    expect(html('')).toBe('');
+    expect(markdownToHtml(null)).toBe('');
+    expect(descriptionSummary('\n```\ncode\n```\n## **Create** an `order` for [the shop](https://acme.test)')).toBe('Create an order for the shop');
+    expect(descriptionSummary('- uses user_id')).toBe('uses user_id');
+    expect(descriptionSummary('')).toBe('');
   });
 });

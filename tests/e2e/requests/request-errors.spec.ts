@@ -69,6 +69,14 @@ test.describe('unreachable and canceled requests', () => {
     await expect(page.getByTestId('network-error')).toBeVisible();
   });
 
+  // EXPLORE-R2-BADURL: an address the browser cannot parse showed as "500 Error", like a server failure.
+  test('an address that is not a web address is the user\'s input to fix, not a 500', async ({ page }) => {
+    await scene(page, { url: 'http://[bad/x' });
+    await send(page);
+    await expect(status(page)).toContainText('Invalid request');
+    await expect(status(page)).not.toContainText('500');
+  });
+
   test('[I4.3] an unreachable response explains the problem and suggests the extension', async ({ page }) => {
     // Port 1 has no listener, so the browser's cross-origin fetch fails before any response arrives.
     await scene(page, { url: 'http://127.0.0.1:1/x' });

@@ -39,6 +39,12 @@ export default function RecycleBinModal({ workspaceId, canRestore, canPurge, onC
     return api.get(base).then((r) => setEntries(r.data)).catch(() => setFailed(true));
   }, [base]);
   useEffect(() => { void load(); }, [load]);
+  // A delete or restore by anyone (SocketSync) shows here while the bin is open.
+  useEffect(() => {
+    const onChange = () => { void load(); };
+    window.addEventListener('trash-changed', onChange);
+    return () => window.removeEventListener('trash-changed', onChange);
+  }, [load]);
 
   const run = async (action: () => Promise<unknown>, done: string, error: string) => {
     setBusy(true);

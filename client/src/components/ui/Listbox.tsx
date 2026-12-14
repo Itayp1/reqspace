@@ -39,6 +39,7 @@ interface ListboxProps {
 
 export const ROLE_OPTIONS: ListboxOption[] = [
   { value: 'viewer', label: 'Viewer', description: 'Send requests and comment' },
+  { value: 'limited', label: 'Limited', description: 'Sees only the collections shared with them' },
   { value: 'editor', label: 'Editor', description: 'Change requests, collections and environments' },
   { value: 'owner', label: 'Owner', description: 'Manage members and workspace settings' },
 ];

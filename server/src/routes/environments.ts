@@ -3,7 +3,7 @@ import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/environments.schemas';
 import { Router, Response } from 'express';
 import { authenticate, AuthRequest, originOf } from '../middleware/auth';
-import { requireWorkspaceRole, getUserWorkspaceRole } from '../middleware/rbac';
+import { requireWorkspaceRole, getUserWorkspaceRole, canSave } from '../middleware/rbac';
 import { EnvironmentRepository, EnvStaleVersionError } from '../repositories/EnvironmentRepository';
 import { FileRepository } from '../repositories/FileRepository';
 import { UserRepository } from '../repositories/UserRepository';
@@ -28,7 +28,8 @@ function checkEnvPermission(minRole: 'viewer' | 'editor') {
 // still see the variable (key, flags) but not its value.
 const SECRET_VALUE_FIELDS = ['value', 'initialValue', 'currentValue'];
 export function maskSecretVariables(variables: any, role?: string): any {
-  if (role !== 'viewer' || !Array.isArray(variables)) return variables;
+  // Limited members read environments like viewers (collection-access-spec, owner decision Q2).
+  if ((role !== 'viewer' && role !== 'limited') || !Array.isArray(variables)) return variables;
   return variables.map((v: any) => {
     if (!v || !(v.isSecret === true || v.type === 'secret')) return v;
     const masked = { ...v };
@@ -44,7 +45,7 @@ function blankSecrets<T extends { variables?: any }>(env: T): T {
 
 function maskSecretsForViewer<T extends { variables?: any }>(env: T, req: AuthRequest): T {
   const role = (req as AuthRequest & { workspaceRole?: string }).workspaceRole;
-  return role === 'viewer' ? blankSecrets(env) : env;
+  return role === 'viewer' || role === 'limited' ? blankSecrets(env) : env;
 }
 
 // "X (Copy)", then "X (Copy 2)", ... so repeated copies into one workspace stay distinguishable.
@@ -58,7 +59,7 @@ async function uniqueCopyName(workspaceId: string, baseName: string): Promise<st
 router.use(authenticate);
 
 router.get('/workspaces/:workspaceId/environments',
-  requireWorkspaceRole('viewer'),
+  requireWorkspaceRole('limited'),
   async (req: AuthRequest, res: Response) => {
     const envs = await EnvironmentRepository.findByWorkspace(req.params.workspaceId);
     return res.json(envs.map((e) => maskSecretsForViewer(e, req)));
@@ -69,7 +70,7 @@ router.get('/workspaces/:workspaceId/environments',
 // row per workspace — lazily created on first read so the client always has
 // something to show/edit rather than needing a separate "create" step.
 router.get('/workspaces/:workspaceId/global-environment',
-  requireWorkspaceRole('viewer'),
+  requireWorkspaceRole('limited'),
   async (req: AuthRequest, res: Response) => {
     const existing = await EnvironmentRepository.findGlobal(req.params.workspaceId);
     const global = existing || await EnvironmentRepository.upsertGlobal(req.params.workspaceId, []);
@@ -169,7 +170,7 @@ router.post('/environments/:id/duplicate', validate(schemas.duplicateEnvironment
     if (!isValidId(targetWorkspaceId)) return res.status(400).json({ message: 'Invalid workspace ID' });
     if (!req.user!.isSuperAdmin) {
       const role = await getUserWorkspaceRole(String(req.user!._id), targetWorkspaceId);
-      if (!role || role === 'viewer') {
+      if (!canSave(role)) {
         return res.status(403).json({ message: 'Editor role required in the target workspace' });
       }
     }

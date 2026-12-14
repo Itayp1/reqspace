@@ -6,6 +6,7 @@ import { useSaveCloseStore } from '../../hooks/useSaveAndClose';
 import { useSettingsStore, getMaxOpenTabs } from '../../store/settingsStore';
 import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '../../utils/shortcuts';
 import { Plus, X, Settings, Plug, AlertTriangle, Loader2, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
+import { canEditCollection } from '../../utils/collectionAccess';
 
 const getMethodColor = (method?: string) => {
   switch (method?.toUpperCase()) {
@@ -263,9 +264,9 @@ export const RequestTabBar: React.FC = () => {
 
   // A saved response has nothing to save. An environment's edits live in its editor, so only the shown one can save.
   const canSaveTab = (tab: ActiveRequest) => {
-    const { activeWorkspace, user } = useAuthStore.getState();
-    if (activeWorkspace && !['editor', 'owner'].includes(activeWorkspace.myRole) && !user?.isSuperAdmin) return false;
     if (tab.tabType === 'snapshot') return false;
+    if (tab.tabType === 'environment') { const { activeWorkspace, user } = useAuthStore.getState(); if (activeWorkspace && !['editor', 'owner'].includes(activeWorkspace.myRole) && !user?.isSuperAdmin) return false; }
+    else if (!canEditCollection(tab.collectionId) || tab.lostAccess) return false;
     if (tab.tabType === 'environment') return tab.tabId === activeTabId && tab.environmentId !== 'profile-variables';
     return true;
   };

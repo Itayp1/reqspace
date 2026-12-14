@@ -47,7 +47,7 @@ export const ApiSchemaRepository = {
     for (let i = 0; i < rows.length; i += 5) await SqlApiSchema.bulkCreate(rows.slice(i, i + 5), { transaction });
   },
 
-  async create(data: { collectionId: string; kind: string; name: string; sourceUrl?: string | null; sourceKind?: string | null; files: string; validation: string; sha256: string; sizeBytes: number; createdBy: string }): Promise<IApiSchemaRecord> {
+  async create(data: { collectionId: string; kind: string; name: string; sourceUrl?: string | null; sourceKind?: string | null; files: string; validation: string; sha256: string; sizeBytes: number; createdBy: string; refreshedAt?: Date | null; refreshedBy?: string | null }): Promise<IApiSchemaRecord> {
     const row = await SqlApiSchema.create({ id: uuidv4(), ...data, sourceUrl: data.sourceUrl ?? null, sourceKind: data.sourceKind ?? null });
     return { ...summary(row), files: row.files, validation: row.validation };
   },

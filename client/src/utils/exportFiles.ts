@@ -24,9 +24,26 @@ export async function exportCollection(id: string, name: string, canEdit: boolea
  * under `_reqSpace_files`; without them a file variable is exported by name only.
  */
 export function exportEnvironment(name: string | undefined, variables: any[], isGlobal = false, quiet = false, files?: Record<string, { contentType: string; data: string }>) {
-  // Postman's environment format, so the file opens there and comes back
-  // through Import > File here.
-  const exportable = {
+  const exportable = environmentFile(name, variables, isGlobal, files);
+  // A Blob and an object URL: a data: URL cannot hold megabytes of files.
+  const url = URL.createObjectURL(new Blob([JSON.stringify(exportable, null, 2)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.setAttribute("href", url);
+  a.setAttribute("download", `${name}.reqspace_environment.json`);
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  if (!quiet) useToastStore.getState().addToast('success', `Exported “${name || 'Globals'}”`);
+}
+
+/**
+ * The environment (or Globals) file in Postman's format, so it opens there, runs under Newman (`-e` / `-g`) and comes
+ * back through Import > File here.
+ */
+export function environmentFile(name: string | undefined, variables: any[], isGlobal = false, files?: Record<string, { contentType: string; data: string }>) {
+  return {
+    id: crypto.randomUUID(),
     name: name || 'Globals',
     values: variables.filter(v => v.key).map(v => (v.type === 'file' ? {
       // A file variable: what it is, never its bytes. The sha256 points into `_reqSpace_files` when files are included.
@@ -39,19 +56,10 @@ export function exportEnvironment(name: string | undefined, variables: any[], is
       type: v.isSecret ? 'secret' : 'default',
       enabled: v.enabled !== false,
     })),
-    _postman_variable_scope: 'environment',
+    // Newman reads -g as globals and Postman imports it into Globals.
+    _postman_variable_scope: isGlobal ? 'globals' : 'environment',
     // A Globals export comes back into Globals.
     _reqSpace_variable_scope: isGlobal ? 'globals' : 'environment',
     ...(files ? { _reqSpace_files: files } : {}),
   };
-  // A Blob and an object URL: a data: URL cannot hold megabytes of files.
-  const url = URL.createObjectURL(new Blob([JSON.stringify(exportable, null, 2)], { type: 'application/json' }));
-  const a = document.createElement('a');
-  a.setAttribute("href", url);
-  a.setAttribute("download", `${name}.reqspace_environment.json`);
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  if (!quiet) useToastStore.getState().addToast('success', `Exported “${name || 'Globals'}”`);
 }

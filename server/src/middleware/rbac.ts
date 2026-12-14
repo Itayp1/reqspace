@@ -1,11 +1,13 @@
 import { Response, NextFunction } from 'express';
 import { AuthRequest } from './auth';
-export type UserRole = 'viewer' | 'editor' | 'owner';
+/** `limited`: a member with no default access, who sees only the collections shared with them (collection-access-spec). */
+export type UserRole = 'limited' | 'viewer' | 'editor' | 'owner';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { isValidId } from '../utils/ids';
 import { workspaceRoleCache } from '../utils/cache';
 
-const ROLE_RANK: Record<UserRole, number> = {
+export const ROLE_RANK: Record<UserRole, number> = {
+  limited: 0,
   viewer: 1,
   editor: 2,
   owner: 3,
@@ -34,7 +36,8 @@ export async function getUserWorkspaceRole(
 }
 
 /**
- * Middleware factory: requires at least `minRole` in the workspace.
+ * Middleware factory: requires at least `minRole` in the workspace. `limited` = any member, a limited one included;
+ * such a route filters collection content by collection access itself (utils/collectionAccess.ts).
  * workspaceId is read from req.params.workspaceId or req.params.id
  */
 export function requireWorkspaceRole(minRole: UserRole) {
@@ -73,8 +76,8 @@ export function requireWorkspaceRole(minRole: UserRole) {
   };
 }
 
-export function canSave(role: UserRole): boolean {
-  return ROLE_RANK[role] >= ROLE_RANK['editor'];
+export function canSave(role: UserRole | string | null | undefined): boolean {
+  return !!role && (ROLE_RANK[role as UserRole] ?? -1) >= ROLE_RANK['editor'];
 }
 
 export function canRun(role: UserRole): boolean {

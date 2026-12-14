@@ -231,7 +231,7 @@ export function BodyEditor({ value, onChange, allowFiles = true }: {
 
             {!controlled && linked && body.rawLanguage === 'xml' && (() => {
               const running = !!vTab?.running;
-              const chip = chipOf(vTab);
+              const chip = chipOf(vTab, rawNow);
               const sc = formatShortcut(validateBinding);
               const ChipIcon = !chip ? null : chip.tone === 'success' ? CircleCheck : chip.tone === 'danger' ? CircleX : chip.tone === 'warning' ? TriangleAlert : Info;
               const tone = { success: 'bg-success-subtle text-success', danger: 'bg-danger-subtle text-danger', warning: 'bg-warning-subtle text-warning', info: 'bg-info-subtle text-info', neutral: 'bg-surface text-text-muted' } as const;

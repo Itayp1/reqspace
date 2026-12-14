@@ -66,7 +66,7 @@ test.describe('Import', () => {
     await page.getByTestId('import-file-input').setInputFiles({
       name: 'pets.postman_collection.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(POSTMAN)),
     });
-    await expect(page.getByTestId('import-detected-format')).toHaveText('reqSpace collection');
+    await expect(page.getByTestId('import-detected-format')).toHaveText('Postman / reqSpace collection');
     await page.getByTestId('import-submit').click();
     await expectToast(page, 'success', 'Imported 3 request(s) in 2 folder(s)');
 
@@ -1247,6 +1247,124 @@ ${body}
       await expectToast(page, 'success', 'Imported “Deep”');
     });
 
+    // EXPLORE-R2-WSDL: an uploaded WSDL whose import on another host could not be fetched said "Add that file below"
+    // with nothing below; and a URL typed next to a chosen file was silently ignored.
+    test('an uploaded WSDL whose import on another host fails lists it with Add files; adding it imports', async ({ page }) => {
+      await serve(page, {});
+      await openWsdl(page, 'wsdl_remote_fail');
+      await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl({ types: IMPORT_A('https://deep.example.test/x/c.xsd') })) });
+      await allowOtherHosts(page);
+      const failedBox = page.getByTestId('import-wsdl-failed');
+      await expect(failedBox).toContainText('https://deep.example.test/x/c.xsd');
+      await page.getByTestId('import-wsdl-add-files').setInputFiles([{ name: 'c.xsd', mimeType: 'text/xml', buffer: Buffer.from(C_XSD) }]);
+      await expect(page.getByTestId('import-wsdl-missing-item').filter({ hasText: 'Added' })).toHaveCount(1);
+    });
+
+    // EXPLORE-R3-WSDL-2: a WSDL whose import is on another host (a WCF ?wsdl=wsdl0), "Fetch them from this machine"
+    // unchecked: Import did nothing visible. The reason is shown next to the button, before and after the click.
+    const WCF_IMPORT = '<wsdl:import namespace="urn:a" location="http://wcf.test/Service.svc?wsdl=wsdl0"/>';
+    test('an import on another host not allowed yet: the reason is shown next to Import', async ({ page }) => {
+      const hits = await serve(page, {});
+      await openWsdl(page, 'wsdl_blocked_reason');
+      await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl({ imports: WCF_IMPORT })) });
+      const reason = page.getByTestId('import-wsdl-blocked');
+      await expect(reason).toContainText('Fetch them from this machine');
+      await page.getByTestId('import-submit').click();
+      await expect(reason).toBeInViewport();
+      await expect(reason).toContainText('Fetch them from this machine');
+      expect(hits).toEqual([]);
+      await page.getByTestId('import-wsdl-allow-remote').check();
+      await expect(reason).toHaveCount(0);
+    });
+
+    // EXPLORE-R3-WSDL-3: "Add files" appeared only after a failed fetch; the import on another host did not say which
+    // file name it is matched by; the added file was then also "not referenced ... will be ignored"; and the two
+    // "Add files" inputs shared one DOM id.
+    test('an import on another host can be added as a file from the first message, by the file name shown, and imports', async ({ page }) => {
+      const hits = await serve(page, {});
+      await openWsdl(page, 'wsdl_remote_add');
+      await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl({ imports: WCF_IMPORT, types: IMPORT_A('a.xsd') })) });
+      const remote = page.getByTestId('import-wsdl-remote');
+      const item = remote.getByTestId('import-wsdl-remote-item');
+      await expect(item).toContainText('http://wcf.test/Service.svc?wsdl=wsdl0');
+      await expect(item).toContainText('file name: *wsdl0.wsdl'); // R4-WCF-IMPORT: told apart by the query, as a browser saves it
+      await expect(item).toContainText('Missing');
+      await expect(remote.getByTestId('import-wsdl-add-files-btn')).toBeVisible();
+      await expect(page.getByTestId('import-wsdl-missing')).toBeVisible();
+      await expect(page.locator('[id="import-wsdl-add-files"]')).toHaveCount(1);
+      await page.getByTestId('import-wsdl-add-files').setInputFiles([
+        { name: 'Service.svc.wsdl0.wsdl', mimeType: 'text/xml', buffer: Buffer.from('<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" targetNamespace="urn:a"/>') },
+        { name: 'a.xsd', mimeType: 'text/xml', buffer: Buffer.from(A_XSD('b.xsd')) },
+        { name: 'b.xsd', mimeType: 'text/xml', buffer: Buffer.from(B_XSD('c.xsd')) },
+        { name: 'c.xsd', mimeType: 'text/xml', buffer: Buffer.from(C_XSD) },
+      ]);
+      await expect(item).toContainText('Added');
+      await expect(page.getByTestId('import-wsdl-extra')).toHaveCount(0);
+      await expect(page.getByTestId('import-wsdl-blocked')).toHaveCount(0);
+      await page.getByTestId('import-submit').click();
+      await expectToast(page, 'success', 'Imported “Deep”');
+      expect(hits).toEqual([]);
+    });
+
+    // EXPLORE-R3-WSDL-6: pasted text was called "service.wsdl"; a URL answering JSON was "anything is not well-formed
+    // XML"; the parser's 0-based "Line: 0" was shown as is.
+    test('import errors name the source as the user gave it: the pasted text, a URL that returned JSON, 1-based lines', async ({ page }) => {
+      await serve(page, { 'https://deep.example.test/anything': '{"args":{},"url":"https://deep.example.test/anything"}' });
+      await openWsdl(page, 'wsdl_error_names');
+      const error = page.getByTestId('import-error');
+      await page.getByTestId('import-wsdl-text').fill('<foo/>');
+      await page.getByTestId('import-submit').click();
+      await expect(error).toContainText('The pasted text is not a WSDL document (root element <foo>)');
+      await expect(error).not.toContainText('service.wsdl');
+      await page.getByTestId('import-wsdl-text').fill('<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" name="X">\n<wsdl:types>\n</wsdl:definitions>');
+      await page.getByTestId('import-submit').click();
+      await expect(error).toContainText('Unexpected close tag');
+      await expect(error).toContainText('Line: 3');
+      await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/anything');
+      await page.getByTestId('import-submit').click();
+      await expect(error).toContainText('https://deep.example.test/anything returned JSON, not XML');
+      await expect(error).not.toContainText('not well-formed');
+    });
+
+    // EXPLORE-R3-WSDL-1: a file chosen before a URL stayed shown; pasted text and a chosen file were both kept. Each of
+    // the three sources (URL, file, pasted text) clears the other two, in state and on screen.
+    test('the WSDL comes from one place: URL, file and pasted text each clear the other two', async ({ page }) => {
+      await openWsdl(page, 'wsdl_one_source');
+      const url = page.getByTestId('import-wsdl-input'), text = page.getByTestId('import-wsdl-text'), fileName = page.getByTestId('import-wsdl-file-name');
+      const pick = () => page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl()) });
+      // file -> URL
+      await pick();
+      await expect(fileName).toHaveText('main.wsdl');
+      await expect(text).toHaveValue('');
+      await url.fill('https://deep.example.test/svc/main.wsdl?wsdl');
+      await expect(fileName).toHaveText('No file chosen');
+      await expect(text).toHaveValue('');
+      // URL -> file
+      await pick();
+      await expect(url).toHaveValue('');
+      await expect(fileName).toHaveText('main.wsdl');
+      // file -> pasted text
+      await text.fill(dwsdl());
+      await expect(fileName).toHaveText('No file chosen');
+      await expect(url).toHaveValue('');
+      // pasted text -> file
+      await pick();
+      await expect(text).toHaveValue('');
+      await expect(fileName).toHaveText('main.wsdl');
+      // pasted text -> URL, URL -> pasted text
+      await text.fill(dwsdl());
+      await url.fill('https://deep.example.test/svc/main.wsdl?wsdl');
+      await expect(text).toHaveValue('');
+      await expect(fileName).toHaveText('No file chosen');
+      await text.fill(dwsdl());
+      await expect(url).toHaveValue('');
+      // the import uses the one source shown: the pasted text (nothing is fetched)
+      const hits = await serve(page, {});
+      await page.getByTestId('import-submit').click();
+      await expect(page.getByTestId('import-wsdl-result')).toContainText('Imported “Deep”');
+      expect(hits).toEqual([]);
+    });
+
     // WSDL-UTF16: files saved as UTF-16 (BOM FF FE) were decoded as UTF-8, so they were not XML at all.
     test('UTF-16 files import: by URL (deep XSD) and by upload (WSDL and an added XSD)', async ({ page }) => {
       await serve(page, { ...DEEP_SITE, 'https://deep.example.test/svc/common/c.xsd': utf16(C_XSD) as unknown as string });
@@ -1516,13 +1634,15 @@ ${body}
         const abstract = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' }).replace(/<wsdl:binding[\s\S]*<\/wsdl:service>/, '');
         expect(codes((await imported(abstract)).warnings)).toMatch(/no service/);
         const noBinding = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' }).replace('binding="tns:B"', 'binding="tns:Nope"');
-        expect(codes((await imported(noBinding)).warnings)).toMatch(/binding \{urn:main\}Nope, which is not in the WSDL/);
+        expect(codes((await imported(noBinding)).warnings)).toMatch(/binding tns:Nope, which is not in the WSDL/);
         const noPt = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' }).replace('type="tns:PT"', 'type="tns:Gone"');
-        expect(codes((await imported(noPt)).warnings)).toMatch(/portType \{urn:main\}Gone, which is not in the WSDL/);
+        expect(codes((await imported(noPt)).warnings)).toMatch(/portType tns:Gone, which is not in the WSDL/);
         const noOp = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' }).replace('<wsdl:operation name="Submit"><wsdl:input', '<wsdl:operation name="Other"><wsdl:input');
         expect(codes((await imported(noOp)).warnings)).toMatch(/operation Submit is not in portType/);
         const undeclared = dwsdl({ types: '<xs:schema targetNamespace="urn:a"/>' });
-        expect(codes((await imported(undeclared)).warnings)).toMatch(/element \{urn:a\}Order, which no schema declares/);
+        expect(codes((await imported(undeclared)).warnings)).toMatch(/element a:Order, which no schema declares/);
+        // EXPLORE-R3-WSDL-5: names as the WSDL writes them (tns:Nope), never {namespace}local
+        expect(codes((await imported(undeclared)).warnings) + codes((await imported(noBinding)).warnings) + codes((await imported(noPt)).warnings)).not.toMatch(/\{urn:/);
         const outOnly = dwsdl({ types: '<xs:schema targetNamespace="urn:a" elementFormDefault="qualified"><xs:element name="Order" type="xs:int"/></xs:schema>' })
           .replace('<wsdl:operation name="Submit"><wsdl:input message="tns:In"/></wsdl:operation>', '<wsdl:operation name="Submit"><wsdl:output message="tns:In"/></wsdl:operation>');
         expect(codes((await imported(outOnly)).warnings)).toMatch(/Submit has no input/);
@@ -1782,6 +1902,8 @@ ${body}
         await page.getByTestId('import-wsdl-text').fill(docWsdl('<xs:schema targetNamespace="urn:t" xmlns:t="urn:t" elementFormDefault="qualified"><xs:element name="Req" type="t:Nope"/></xs:schema>'));
         await page.getByTestId('import-submit').click();
         await expect(page.getByTestId('import-wsdl-warning')).toContainText(/could not be compiled/, { timeout: 30_000 });
+        // EXPLORE-R3-WSDL-5: the compiler's {urn:t}Nope is shown without the {namespace}
+        await expect(page.getByTestId('import-wsdl-warning')).not.toContainText('{urn:t}');
       });
     });
   });
@@ -1851,7 +1973,8 @@ ${body}
     test('preview diffs by operation key: changed / added / removed / same, address change, edited requests (stored hash or rebuilt sample)', async () => {
       const { u, collectionId, schemaId, ids } = await setup('wsdl_refresh_preview');
       const before = await schemaRow(u, collectionId);
-      expect(before).toMatchObject({ sourceKind: 'url', refreshedAt: null });
+      expect(before).toMatchObject({ sourceKind: 'url' });
+      expect(before.refreshedAt, 'EXPLORE-R3-WSDL-4: the import is the first refresh').toBeTruthy();
       const res = await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: { ...files(refreshWsdl(V2)), sourceUrl: SRC } });
       expect(res.status(), await res.text()).toBe(200);
       const p = await res.json();
@@ -2057,14 +2180,14 @@ ${body}
       expect(missing.status()).toBe(400);
       expect((await missing.json()).missingImports).toEqual(['quote.xsd']);
       const mid = await schemaRow(u, collectionId);
-      expect(mid).toMatchObject({ sha256: before.sha256, refreshedAt: null });
+      expect(mid).toMatchObject({ sha256: before.sha256, refreshedAt: before.refreshedAt });
 
       const same = await u.ctx.post(`/api/schemas/${schemaId}/refresh/preview`, { data: files(refreshWsdl()) });
       expect(same.status(), await same.text()).toBe(200);
       expect(await same.json()).toMatchObject({ same: true });
       const after = await schemaRow(u, collectionId);
       expect(after.sha256).toBe(before.sha256);
-      expect(after.refreshedAt).toBeTruthy();
+      expect(after.refreshedAt).not.toBe(before.refreshedAt);
 
       const patch = await u.ctx.patch(`/api/schemas/${schemaId}`, { data: { sourceUrl: 'https://user:pw@new.example.test/q.svc?wsdl&token=SECRET' } });
       expect(patch.status(), await patch.text()).toBe(200);
@@ -2249,7 +2372,8 @@ ${body}
       const card = page.getByTestId('collection-wsdl-sources').getByTestId('wsdl-source-card');
       await expect(card).toHaveCount(1);
       await expect(card.getByTestId('wsdl-source-url')).toContainText('no URL');
-      await expect(card.getByTestId('wsdl-source-refreshed')).toContainText('Never');
+      // EXPLORE-R3-WSDL-4: the import is the first refresh, so the card never says Never after an import.
+      await expect(card.getByTestId('wsdl-source-refreshed')).not.toContainText('Never');
       await card.getByTestId('wsdl-source-refresh').click();
       const dlg = page.getByTestId('wsdl-refresh-dialog');
       await dlg.getByTestId('wsdl-refresh-mode-paste').check();
@@ -2537,6 +2661,29 @@ test.describe('[FILE-VARS] environment export and import with files', () => {
     await expect(page.getByTestId('import-summary')).toHaveText('1 variable, 1 file (19 B). Variables with the same name were replaced.');
     const globals = await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json();
     expect(globals.variables.map((v: any) => [v.key, v.type === 'file' ? 'file' : 'text', v.file?.sha256 ?? null])).toEqual([['keep', 'text', null], ['logo', 'file', sha(xml)]]);
+  });
+
+  test('[EXPLORE-R3-PMGLOBALS] a Postman globals file merges into Globals, not into a new environment', async ({ page }) => {
+    const { wsId } = await scene(page);
+    expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [{ key: 'keep', initialValue: '1', currentValue: '1', enabled: true }, { key: 'org', initialValue: 'old', currentValue: 'old', enabled: true }] } })).ok()).toBeTruthy();
+    await page.reload();
+    await expect(page.getByTestId('workspace-select')).toBeVisible();
+    await openEnvs(page);
+    await importEnv(page, { name: 'My Workspace Globals', _postman_variable_scope: 'globals', values: [{ key: 'org', value: 'acme', enabled: true }, { key: 'region', value: 'eu', enabled: true }] });
+    await expect(page.getByTestId('import-dialog')).toContainText('Imported Postman globals');
+    expect(await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).toHaveLength(0);
+    const globals = await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json();
+    expect(globals.variables.map((v: any) => [v.key, v.initialValue])).toEqual([['keep', '1'], ['org', 'acme'], ['region', 'eu']]);
+  });
+
+  test('[EXPLORE-R3-PMGLOBALS] the main Import dialog names a Postman globals file and merges it into Globals', async ({ page }) => {
+    const { wsId } = await scene(page);
+    await page.getByTestId('import-btn').click();
+    await page.getByTestId('import-file-input').setInputFiles({ name: 'globals.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ name: 'G', _postman_variable_scope: 'globals', values: [{ key: 'org', value: 'acme', enabled: true }] })) });
+    await expect(page.getByTestId('import-detected-format')).toHaveText('Postman globals');
+    await page.getByTestId('import-submit').click();
+    await expect.poll(async () => ((await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables ?? []).map((v: any) => v.key)).toContain('org');
+    expect(await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).toHaveLength(0);
   });
 
   test('[FILE-VARS] a workspace export carries the files of file variables and the Globals', async ({ page }) => {

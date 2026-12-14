@@ -1,5 +1,5 @@
 import { test, expect, type APIRequestContext, type Page, API_URL, request as pwRequest, registerApi } from '../fixtures';
-import { apiAsAdmin, registerUser, createCollectionUi, openNodeMenu, startNewRequest } from '../helpers';
+import { apiAsAdmin, registerUser, createCollectionUi, openNodeMenu, startNewRequest, expandNode } from '../helpers';
 import { makeUser, newCtx, makeWorkspace } from './invite-helpers';
 test.describe('Share links and forks (API + share page)', () => {
   // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
@@ -89,6 +89,23 @@ test.describe('Share links and forks (API + share page)', () => {
     const onlyF = await (await u.ctx.get(`/api/share/collection/${colId}/docs-export?folderId=${idOf(fol)}`)).json();
     expect(onlyF.requests.map((r: any) => r.name)).toEqual(['InF']);
     expect(onlyF.requests[0].folder).toBeNull();
+  });
+
+  test('[EXPLORE-R3-DESC] the public view and the docs export carry folder descriptions (none when empty)', async () => {
+    const u = await newUser('desc');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Described');
+    const fol = await (await u.ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'Orders', description: 'Everything about orders.\nRead first.' } })).json();
+    const sub = await (await u.ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'Plain', parentFolderId: idOf(fol) } })).json();
+    await u.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'Get order', method: 'GET', url: 'http://x.test/o', folderId: idOf(sub), description: 'Returns one order.' } });
+    const view = await (await (await newCtx()).get(`/api/share/${await share(u.ctx, colId)}`)).json();
+    expect(view.folders.find((f: any) => f.name === 'Orders').description).toBe('Everything about orders.\nRead first.');
+    expect(view.folders.find((f: any) => f.name === 'Plain')).not.toHaveProperty('description');
+    expect(view.requests[0].description).toBe('Returns one order.');
+    const doc = await (await u.ctx.get(`/api/share/collection/${colId}/docs-export`)).json();
+    expect(doc.folders.find((f: any) => f.name === 'Orders').description).toBe('Everything about orders.\nRead first.');
+    // A folder's own export: its description is the top level's.
+    const onlyF = await (await u.ctx.get(`/api/share/collection/${colId}/docs-export?folderId=${idOf(fol)}`)).json();
+    expect(onlyF.collection.description).toBe('Everything about orders.\nRead first.');
   });
 
   test('[M1.3] anonymous holder of a share link cannot write', async () => {
@@ -190,7 +207,7 @@ test.describe('Share links and forks (API + share page)', () => {
     const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared', [
       {
         name: 'Login', method: 'POST', url: '{{baseUrl}}/login?phone={{phone}}&api_key=LITERALKEY',
-        params: [{ key: 'phone', value: '{{phone}}', enabled: true }, { key: 'api_key', value: 'LITERALKEY', enabled: true }],
+        params: [{ key: 'phone', value: '{{phone}}', enabled: true, description: 'Customer phone, E.164' }, { key: 'api_key', value: 'LITERALKEY', enabled: true }],
         headers: [
           { key: 'Authorization', value: 'Bearer {{token}}', enabled: true },
           { key: 'X-Api-Key', value: 'LITERALHEADER', enabled: true },
@@ -229,6 +246,8 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(login.headers.map((h: any) => h.key).sort()).toEqual(['Authorization', 'X-Trace']);
     expect(login.auth).toEqual({ type: 'bearer', bearer: { token: '{{token}}' } });
     expect(login.params.find((p: any) => p.key === 'phone').value).toBe('{{phone}}');
+    // A param's description is documentation for the reader: it is shared.
+    expect(login.params.find((p: any) => p.key === 'phone').description).toBe('Customer phone, E.164');
     expect(login.params.find((p: any) => p.key === 'api_key').value).toBe('');
     expect(JSON.parse(login.body.raw)).toEqual({ phone: '{{phone}}', password: '{{password}}', secret: '', note: 'hi' });
     expect(body.requests.find((r: any) => r.name === 'Basic').auth).toEqual({ type: 'basic' });
@@ -238,6 +257,35 @@ test.describe('Share links and forks (API + share page)', () => {
     // A link with no variables still answers, with empty lists.
     const plain = await (await anon.get(`/api/share/${await share(u.ctx, colId)}`)).json();
     expect(plain.variables).toEqual([]);
+  });
+
+  // EXPLORE-R2-SHARE-AUTH: a request that inherits the collection's Bearer showed "No Auth" on the page and never asked for the token.
+  test('[SHARE-public] a request that inherits auth shows its folder\'s or collection\'s auth (placeholders only), and a fork keeps it', async () => {
+    const u = await newUser('shpinh');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Inh', []);
+    expect((await u.ctx.put(`/api/collections/${colId}`, { data: { auth: { type: 'bearer', bearer: { token: '{{token}}' } } } })).ok()).toBeTruthy();
+    const folder = idOf(await (await u.ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'Admin' } })).json());
+    expect((await u.ctx.put(`/api/folders/${folder}`, { data: { auth: { type: 'basic', basic: { username: '{{user}}', password: 'LITERALPW' } } } })).ok()).toBeTruthy();
+    for (const r of [{ name: 'Top', url: 'https://o.test/a' }, { name: 'Inner', url: 'https://o.test/b', folderId: folder }, { name: 'Own', url: 'https://o.test/c', auth: { type: 'none' } }]) {
+      expect((await u.ctx.post(`/api/collections/${colId}/requests`, { data: { method: 'GET', ...r } })).ok()).toBeTruthy();
+    }
+    const shortId = await share(u.ctx, colId);
+    const view = await (await (await newCtx()).get(`/api/share/${shortId}`)).json();
+    const byName = (n: string) => view.requests.find((r: any) => r.name === n);
+    expect(byName('Top')).toMatchObject({ auth: { type: 'bearer', bearer: { token: '{{token}}' } }, authFrom: 'collection' });
+    expect(byName('Inner')).toMatchObject({ auth: { type: 'basic', basic: { username: '{{user}}' } }, authFrom: 'folder' });
+    expect(byName('Own').auth).toEqual({ type: 'none' });
+    expect(byName('Own').authFrom).toBeUndefined();
+    expect(view.usedVariables).toEqual(expect.arrayContaining(['token', 'user']));
+    expect(JSON.stringify(view)).not.toContain('LITERALPW');
+
+    const v = await newUser('shpinh2');
+    const fork = await v.ctx.post(`/api/share/${shortId}/fork`, { data: { workspaceId: v.wsId } });
+    expect(fork.ok(), await fork.text()).toBeTruthy();
+    const { collectionId } = await fork.json();
+    const tree = await (await v.ctx.get(`/api/workspaces/${v.wsId}/tree?full=1`)).json();
+    const reqs = tree.requests.filter((r: any) => String(r.collectionId) === String(collectionId));
+    expect(reqs.find((r: any) => r.name === 'Top').auth).toEqual({ type: 'bearer', bearer: { token: '{{token}}' } });
   });
 
   test('[SHARE-public] expired, unknown and creator-lost-access links all answer the same 404', async () => {
@@ -268,7 +316,43 @@ test.describe('Share links and forks (API + share page)', () => {
     expect((await owner.ctx.post(`/api/share/${byEditor}/fork`, { data: { workspaceId: wsId } })).status()).toBe(404);
   });
 
-  test('[SHARE-code] the access code gates the link, 3 wrong codes lock it for everyone, the creator unlocks or re-codes it', async () => {
+  test('[SHARE-version] the page polls a version: it changes with what the page shows (not with a hidden secret), answers 404 once revoked and 403 without the code, and does not count as a visit', async () => {
+    const u = await newUser('shver');
+    const { colId, reqs } = await mkCollection(u.ctx, u.wsId, 'Shared', [{ name: 'S', url: 'http://x.test/a', headers: [{ key: 'Authorization', value: 'Bearer ONE', enabled: true }] }]);
+    const id = await share(u.ctx, colId);
+    const anon = await newCtx();
+    const version = async () => {
+      const res = await anon.get(`/api/share/${id}/version`);
+      expect(res.status()).toBe(200);
+      expect(res.headers()['cache-control']).toBe('no-store');
+      return (await res.json()) as { v: string; pollAfterMs: number };
+    };
+    const first = await version();
+    expect(first.pollAfterMs).toBe(30000);
+    expect((await (await anon.get(`/api/share/${id}`)).json()).version).toBe(first.v);
+    const visits = async () => (await (await u.ctx.get(`/api/share/collection/${colId}/links`)).json()).find((l: any) => l.shortId === id).accessCount;
+    const counted = await visits();
+    for (let i = 0; i < 3; i++) expect((await version()).v).toBe(first.v);
+    expect(await visits()).toBe(counted);
+
+    // The Authorization header never reaches the page, so changing it changes nothing there.
+    expect((await u.ctx.put(`/api/requests/${idOf(reqs[0])}`, { data: { headers: [{ key: 'Authorization', value: 'Bearer TWO', enabled: true }] } })).ok()).toBeTruthy();
+    expect((await version()).v).toBe(first.v);
+    expect((await u.ctx.put(`/api/requests/${idOf(reqs[0])}`, { data: { name: 'S renamed' } })).ok()).toBeTruthy();
+    const renamed = await version();
+    expect(renamed.v).not.toBe(first.v);
+    expect((await (await anon.get(`/api/share/${id}`)).json()).version).toBe(renamed.v);
+
+    const coded = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7 } })).json();
+    expect((await anon.get(`/api/share/${coded.shortId}/version`)).status()).toBe(403);
+    const { token } = await (await anon.post(`/api/share/${coded.shortId}/unlock`, { data: { code: coded.accessCode } })).json();
+    expect((await anon.get(`/api/share/${coded.shortId}/version`, { headers: { 'x-share-token': token } })).status()).toBe(200);
+
+    expect((await u.ctx.delete(`/api/share/${id}`)).ok()).toBeTruthy();
+    expect((await anon.get(`/api/share/${id}/version`)).status()).toBe(404);
+  });
+
+  test('[SHARE-code][R4-LINK-LOCK] the access code gates the link, 3 wrong codes make only that visitor wait, the creator re-codes it', async () => {
     const u = await newUser('shcode');
     const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared', [{ name: 'S', url: 'http://x.test' }]);
     const anon = await newCtx();
@@ -276,7 +360,7 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(created.accessCode).toMatch(/^\d{6}$/);
     expect(created.url).not.toContain(created.accessCode);
     const id = created.shortId;
-    const unlock = (code: string) => anon.post(`/api/share/${id}/unlock`, { data: { code } });
+    const unlock = (code: string, client = 'visitor-browser-a') => anon.post(`/api/share/${id}/unlock`, { data: { code }, headers: { 'x-share-client': client } });
 
     // The gate shows the real attempt numbers and never the collection.
     const gate = await (await anon.get(`/api/share/${id}`)).json();
@@ -286,17 +370,18 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(w1.status()).toBe(401);
     expect(await w1.json()).toMatchObject({ attemptsUsed: 1, maxAttempts: 3, attemptsLeft: 2, locked: false });
     // A reload (new request) sees the server's count, not a client one.
-    expect(await (await anon.get(`/api/share/${id}`)).json()).toMatchObject({ attemptsUsed: 1, maxAttempts: 3 });
+    expect(await (await anon.get(`/api/share/${id}`, { headers: { 'x-share-client': 'visitor-browser-a' } })).json()).toMatchObject({ attemptsUsed: 1, maxAttempts: 3 });
     expect((await unlock(wrong)).status()).toBe(401);
     const w3 = await unlock(wrong);
-    expect(w3.status()).toBe(423);
-    expect(await w3.json()).toMatchObject({ locked: true, attemptsUsed: 3 });
-    expect((await unlock(created.accessCode)).status()).toBe(423);
-    expect(await (await anon.get(`/api/share/${id}`)).json()).toMatchObject({ requiresCode: true, locked: true });
+    expect(w3.status()).toBe(429);
+    expect(await w3.json()).toMatchObject({ locked: false, blocked: true });
+    // That visitor waits, the right code included; another visitor is not affected and the link never locks.
+    expect((await unlock(created.accessCode)).status()).toBe(429);
+    expect(await (await anon.get(`/api/share/${id}`, { headers: { 'x-share-client': 'visitor-browser-b' } })).json()).toMatchObject({ requiresCode: true, locked: false, attemptsUsed: 0 });
 
-    // The list shows it as locked; unlock lets the right code in.
+    // The owner's list shows the wrong codes tried, never the code; the reset lifts the wait.
     const row = (await (await u.ctx.get(`/api/share/collection/${colId}/links`)).json()).find((l: any) => l.shortId === id);
-    expect(row).toMatchObject({ hasCode: true, locked: true });
+    expect(row).toMatchObject({ hasCode: true, locked: false, failedAttempts: 3 });
     expect(JSON.stringify(row)).not.toContain(created.accessCode);
     expect((await u.ctx.post(`/api/share/${id}/reset`, { data: { action: 'unlock' } })).status()).toBe(200);
     const ok = await unlock(created.accessCode);
@@ -319,7 +404,7 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(text).not.toContain(created.accessCode);
     expect(text).not.toContain('fresh-code-9');
     const actions = activity.map((a: any) => a.action);
-    for (const a of ['share.create', 'share.locked', 'share.unlock', 'share.code_reset']) expect(actions, a).toContain(a);
+    for (const a of ['share.create', 'share.code-blocked', 'share.unlock', 'share.code_reset']) expect(actions, a).toContain(a);
 
     // Own code, bad own code, and "anyone with the link".
     const own = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 1, accessCode: { code: 'abc-1234' } } })).json();
@@ -425,6 +510,141 @@ test.describe('Share links and forks (API + share page)', () => {
     await expect(page.getByTestId('share-page-fork')).toBeVisible();
     await page.getByTestId('share-page-fork').click();
     await expect.poll(async () => (await (await u.ctx.get(`/api/workspaces/${u.wsId}/collections`)).json()).length).toBe(2);
+  });
+
+  // SHARE-COPY (public-link-clarity §3, option A for a fork): the page and the fork say it is a snapshot of the link.
+  test('[M1.14] [SHARE-COPY] a fork says it does not get the sharer\'s later updates, and its bar opens the link', async ({ page }) => {
+    const sharer = await newUser('m114s');
+    const { colId } = await mkCollection(sharer.ctx, sharer.wsId, 'Snapshot Src', [{ name: 'Snap Req', url: 'http://x.test' }]);
+    const id = await share(sharer.ctx, colId);
+    const u = await newUser('m114f');
+    await loginUi(page, u);
+    await page.goto(`/share/${id}`);
+    await expect(page.getByTestId('share-copy-help')).toContainText('A one-time copy: it won’t change when');
+    await expect(page.getByTestId('share-copy-help')).toContainText('This link always shows the latest version.');
+    await expect(page.getByTestId('share-page-fork')).toHaveText(/Save a snapshot to my workspace/);
+    await page.getByTestId('share-page-fork').click();
+    await expect(page.getByText('It won’t get later updates from this link.')).toBeVisible();
+    await expandNode(page, 'Snapshot Src');
+    await page.getByTestId('node-Snap Req').click();
+    const bar = page.getByTestId('copy-info');
+    await expect(bar).toContainText(/^Snapshot of .+ link, saved on .+\. It doesn’t get their later updates\./);
+    await expect(page.getByTestId('copy-follow-icon')).toHaveCount(0);
+    await page.getByTestId('copy-open-link').click();
+    await expect(page).toHaveURL(new RegExp(`/share/${id}$`));
+    await expect(page.getByTestId('shared-collection-name')).toHaveText('Snapshot Src');
+  });
+
+  // EXPLORE-FORK: "Save a snapshot to my workspace" (was "Fork to my workspace") from a link made a flat copy with no folders, params, body or auth.
+  test('[SHARE-fork] a fork from a link keeps folders, params, body and placeholder auth, and still leaves secrets out', async () => {
+    const owner = await newUser('shfk1');
+    const { colId } = await mkCollection(owner.ctx, owner.wsId, 'ForkSrc');
+    const outer = await (await owner.ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'Orders' } })).json();
+    const inner = await (await owner.ctx.post(`/api/collections/${colId}/folders`, { data: { name: 'Refunds', parentFolderId: idOf(outer) } })).json();
+    const mk = (data: Record<string, any>) => owner.ctx.post(`/api/collections/${colId}/requests`, { data: { method: 'GET', ...data } });
+    await mk({
+      name: 'Refund', method: 'POST', url: 'https://o.test/refunds?dry=1&api_key=LITERALKEY', folderId: idOf(inner),
+      params: [{ key: 'dry', value: '1', enabled: true, description: 'Validate only' }, { key: 'api_key', value: 'LITERALKEY', enabled: true }],
+      body: { mode: 'raw', rawLanguage: 'json', raw: '{"amount":5,"secret":"LITERALBODY"}' },
+      auth: { type: 'bearer', bearer: { token: '{{token}}' } },
+    });
+    await mk({ name: 'Root', url: 'https://o.test/root', auth: { type: 'basic', basic: { username: 'u', password: 'LITERALPW' } } });
+    const id = await share(owner.ctx, colId);
+
+    const visitor = await newUser('shfk2');
+    const forked = await visitor.ctx.post(`/api/share/${id}/fork`, { data: { workspaceId: visitor.wsId } });
+    expect(forked.ok(), await forked.text()).toBeTruthy();
+    const { collectionId } = await forked.json();
+    const tree = await (await visitor.ctx.get(`/api/workspaces/${visitor.wsId}/tree?full=1`)).json();
+    const folders = tree.folders.filter((f: any) => String(f.collectionId) === String(collectionId));
+    const reqs = tree.requests.filter((r: any) => String(r.collectionId) === String(collectionId));
+    const fOuter = folders.find((f: any) => f.name === 'Orders');
+    const fInner = folders.find((f: any) => f.name === 'Refunds');
+    expect(fOuter && fInner, 'folders copied').toBeTruthy();
+    expect(String(fInner.parentFolderId)).toBe(String(idOf(fOuter)));
+    const refund = reqs.find((r: any) => r.name === 'Refund');
+    expect(String(refund.folderId)).toBe(String(idOf(fInner)));
+    expect(refund.params.find((p: any) => p.key === 'dry')).toMatchObject({ value: '1', description: 'Validate only' });
+    expect(refund.params.find((p: any) => p.key === 'api_key').value).toBe('');
+    expect(JSON.parse(refund.body.raw)).toEqual({ amount: 5, secret: '' });
+    expect(refund.auth).toEqual({ type: 'bearer', bearer: { token: '{{token}}' } });
+    expect(reqs.find((r: any) => r.name === 'Root').folderId ?? null).toBeNull();
+    const text = JSON.stringify(reqs);
+    for (const leaked of ['LITERALKEY', 'LITERALBODY', 'LITERALPW']) expect(text, leaked).not.toContain(leaked);
+  });
+
+  // EXPLORE-R3-FORKVALUES: a snapshot of a link with no servers lost the values the link shares (baseUrl), so Send asked for them.
+  test('a snapshot of a link with no servers keeps the shared values in one environment, never a secret', async () => {
+    const owner = await newUser('shfv1');
+    const { colId } = await mkCollection(owner.ctx, owner.wsId, 'Values Src');
+    await owner.ctx.post(`/api/collections/${colId}/requests`, { data: { name: 'List', method: 'GET', url: '{{baseUrl}}/pets' } });
+    const made = await owner.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false }, label: 'Pets docs',
+      variables: { mode: 'custom', items: [{ key: 'baseUrl', value: 'https://pets.example.test' }, { key: 'token', value: 'SECRETVALUE', secret: true }] } } });
+    expect(made.ok(), await made.text()).toBeTruthy();
+    const b = await made.json();
+    const id = (b.shortId ?? b.url?.split('/').pop()) as string;
+    const visitor = await newUser('shfv2');
+    const forked = await visitor.ctx.post(`/api/share/${id}/fork`, { data: { workspaceId: visitor.wsId } });
+    expect(forked.ok(), await forked.text()).toBeTruthy();
+    expect((await forked.json()).environments.map((e: any) => e.name)).toEqual(['Pets docs']);
+    const envs = await (await visitor.ctx.get(`/api/workspaces/${visitor.wsId}/environments`)).json();
+    const env = envs.find((e: any) => e.name === 'Pets docs');
+    expect(env.variables.map((v: any) => [v.key, v.initialValue])).toEqual([['baseUrl', 'https://pets.example.test']]);
+    expect(JSON.stringify(envs)).not.toContain('SECRETVALUE');
+  });
+
+  // SHARE-SERVERS (public-link-clarity §4): Test and Production on one link.
+  test('[SHARE-SERVERS] a link stores 1-3 checked servers (an environment\'s baseUrl read at creation, never a secret), the view lists them, and a fork makes one environment per server', async () => {
+    const u = await newUser('shsrv');
+    const { colId } = await mkCollection(u.ctx, u.wsId, 'Orders API', [{ name: 'Get order', url: '{{baseUrl}}/orders/7' }]);
+    const mkEnv = async (name: string, variables: any[]) => idOf(await (await u.ctx.post(`/api/workspaces/${u.wsId}/environments`, { data: { name, variables } })).json());
+    const prodEnv = await mkEnv('Production', [{ key: 'baseUrl', initialValue: 'https://api.acme.test/', enabled: true, type: 'default' }]);
+    const secretEnv = await mkEnv('Vault', [{ key: 'baseUrl', initialValue: 'https://hidden.acme.test', enabled: true, type: 'secret' }]);
+    const create = (servers: any, extra: Record<string, any> = {}) => u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7, accessCode: { enabled: false }, servers, ...extra } });
+    const test1 = { name: 'Test', address: 'https://test.api.acme.test' };
+
+    // Refused: 4 servers, two defaults, the same name twice, no address, a non-web address, a secret baseUrl, another workspace's environment.
+    expect((await create({ items: [1, 2, 3, 4].map(i => ({ name: 'S' + i, address: 'https://s.test' })) })).status()).toBe(400);
+    expect((await create({ items: [{ ...test1, default: true }, { name: 'B', address: 'https://b.test', default: true }] })).status()).toBe(400);
+    expect((await create({ items: [test1, { ...test1, name: 'test' }] })).status()).toBe(400);
+    expect((await create({ items: [{ name: 'Nowhere' }] })).status()).toBe(400);
+    expect((await create({ items: [{ name: 'Bad', address: 'ftp://x.test' }] })).status()).toBe(400);
+    expect((await create({ items: [{ name: 'Long'.repeat(11), address: 'https://x.test' }] })).status()).toBe(400);
+    const secretRes = await create({ items: [test1, { name: 'Vault', environmentId: secretEnv }] });
+    expect(secretRes.status()).toBe(400);
+    expect(await secretRes.text()).not.toContain('hidden.acme.test');
+    const other = await newUser('shsrv2');
+    const foreignEnv = idOf(await (await other.ctx.post(`/api/workspaces/${other.wsId}/environments`, { data: { name: 'X', variables: [{ key: 'baseUrl', initialValue: 'https://x.test', enabled: true }] } })).json());
+    expect((await create({ items: [test1, { name: 'X', environmentId: foreignEnv }] })).status()).toBe(404);
+
+    const res = await create({ items: [{ ...test1, address: 'https://user:pw@test.api.acme.test/' }, { name: 'Production', environmentId: prodEnv, live: true }] }, { variables: { mode: 'custom', items: [{ key: 'tenant', value: 'acme' }, { key: 'token', value: 'S3CRET', secret: true }], allowSecretKeys: ['token'] } });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    const link = await res.json();
+    const anon = await newCtx();
+    const view = await (await anon.get(`/api/share/${link.shortId}`)).json();
+    expect(view.hostVariable).toBe('baseUrl');
+    // The first server is the default when none is picked; no user:pass@, no trailing slash; the environment's value as it was.
+    expect(view.servers).toEqual([
+      { name: 'Test', address: 'https://test.api.acme.test', live: false, default: true },
+      { name: 'Production', address: 'https://api.acme.test', live: true, default: false },
+    ]);
+    // Read at creation: a later edit of the environment does not change the link.
+    expect((await u.ctx.put(`/api/environments/${prodEnv}`, { data: { variables: [{ key: 'baseUrl', initialValue: 'https://moved.acme.test', enabled: true }] } })).ok()).toBeTruthy();
+    expect((await (await anon.get(`/api/share/${link.shortId}`)).json()).servers[1].address).toBe('https://api.acme.test');
+
+    // A link without servers has no servers key, so its version is what it was before servers existed.
+    const plain = await (await anon.get(`/api/share/${await share(u.ctx, colId)}`)).json();
+    expect('servers' in plain || 'hostVariable' in plain).toBe(false);
+
+    // Fork: one environment per server, holding baseUrl and the link's other values; the secret stays out.
+    const visitor = await newUser('shsrv3');
+    const forked = await visitor.ctx.post(`/api/share/${link.shortId}/fork`, { data: { workspaceId: visitor.wsId } });
+    expect(forked.ok(), await forked.text()).toBeTruthy();
+    expect((await forked.json()).environments.map((e: any) => e.name)).toEqual(['Test', 'Production']);
+    const envs = await (await visitor.ctx.get(`/api/workspaces/${visitor.wsId}/environments`)).json();
+    const prod = envs.find((e: any) => e.name === 'Production');
+    expect(prod.variables.map((v: any) => [v.key, v.initialValue])).toEqual([['baseUrl', 'https://api.acme.test'], ['tenant', 'acme']]);
+    expect(JSON.stringify(envs)).not.toContain('S3CRET');
   });
 
   test('[M2.6] a second fork of the same source collection succeeds (no 500)', async () => {
@@ -827,6 +1047,7 @@ test.describe('Share Links', () => {
     await colNode.hover();
     await colNode.getByTestId('action-menu-btn').click();
     await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
 
     // Verify modal is open
     const modal = page.getByTestId('share-link-modal');
@@ -888,6 +1109,7 @@ test('Share dialog states what is and is not shared', async ({ page }) => {
   await createCollectionUi(page, 'ShareCol');
   await openNodeMenu(page, 'ShareCol');
   await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
   await page.getByText('What’s shared?').click();
   const note = page.getByTestId('share-link-exposure');
   await expect(note).toContainText('Shared:');
@@ -953,6 +1175,7 @@ test('BUG-03: an existing share link is still visible (and revocable) after the 
   await createCollectionUi(page, 'Shared Later');
   await openNodeMenu(page, 'Shared Later');
   await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
   await page.getByTestId('share-link-generate-btn').click();
   await expect(page.getByTestId('share-link-result')).toBeVisible();
   // The code is on by default and shown once, next to the link.
@@ -961,6 +1184,7 @@ test('BUG-03: an existing share link is still visible (and revocable) after the 
 
   await openNodeMenu(page, 'Shared Later');
   await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
   await expect(page.getByTestId('share-link-modal')).toBeVisible();
   // The "Active links" tab lists links created earlier and lets the owner revoke them, after a confirmation.
   await page.getByTestId('share-tab-active').click();
@@ -975,6 +1199,7 @@ test('[SHARE-dialog] creator picks expiry and variables; a secret needs a confir
   await createCollectionUi(page, 'Vars Shared');
   await openNodeMenu(page, 'Vars Shared');
   await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
 
   await page.getByTestId('share-expiry-30').check();
   await expect(page.getByTestId('share-link-modal').getByText(/Ends on/)).toBeVisible();
@@ -1050,10 +1275,11 @@ test.describe('[SHARE-ux] creator dialog and link lists', () => {
     await createCollectionUi(page, 'UxShared');
     await openNodeMenu(page, 'UxShared');
     await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
 
     const code = page.getByTestId('share-link-require-code');
     await expect(code).toBeChecked();
-    await expect(page.getByTestId('share-code-hint')).toContainText('3 wrong codes lock the link');
+    await expect(page.getByTestId('share-code-hint')).toContainText('After 3 wrong codes, that visitor waits');
     await page.getByTestId('share-vars-environment').click();
     await page.getByTestId('share-env-select').selectOption({ label: 'QA' });
     await expect(page.getByTestId('share-var-row')).toHaveCount(6);
@@ -1077,11 +1303,12 @@ test.describe('[SHARE-ux] creator dialog and link lists', () => {
     await page.getByRole('button', { name: 'Cancel' }).last().click();
   });
 
-  test('a locked link shows a red "1 locked" badge; Unlock and New code answer in the row', async ({ page, browser }) => {
+  test('[R4-LINK-LOCK] wrong codes never lock a link: the owner sees how many were tried, and New code answers in the row', async ({ page, browser }) => {
     await registerUser(page, 'shareux2');
     await createCollectionUi(page, 'LockedCol');
     await openNodeMenu(page, 'LockedCol');
     await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
     await page.getByTestId('share-link-generate-btn').click();
     const shortId = new URL(await page.getByTestId('share-link-result').inputValue()).pathname.split('/').pop()!;
     await page.getByTestId('share-link-modal').getByRole('button', { name: 'Done' }).click();
@@ -1090,13 +1317,64 @@ test.describe('[SHARE-ux] creator dialog and link lists', () => {
 
     await openNodeMenu(page, 'LockedCol');
     await page.getByTestId('action-menu-share').click();
-    await expect(page.getByTestId('share-active-locked')).toHaveText('1 locked');
+    await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
+    await expect(page.getByTestId('share-active-locked')).toHaveCount(0);
     await page.getByTestId('share-tab-active').click();
-    await page.getByTestId('share-link-existing-unlock').click();
-    await expect(page.getByTestId('share-link-existing-unlocked-note')).toHaveText('Unlocked. The current code works again; 3 tries.');
+    await expect(page.getByTestId('share-link-wrong-codes')).toContainText('3 wrong codes tried');
+    await expect(page.getByTestId('share-link-locked')).toHaveCount(0);
     await page.getByTestId('share-link-existing-new-code').click();
     await expect(page.getByTestId('share-link-existing-new-code-value')).toContainText('The old code no longer works.');
     await anon.dispose();
+  });
+
+  test('[SHARE-SERVERS] the sharer adds a typed Test and a Production environment, makes Test the default, fixes the request written with Test\'s address, and the link carries both', async ({ page }) => {
+    await registerUser(page, 'sharesrv');
+    const origin = { origin: new URL(page.url()).origin };
+    const wsId = (await (await page.request.get('/api/workspaces')).json())[0]._id as string;
+    await page.request.post(`/api/workspaces/${wsId}/environments`, { headers: origin, data: { name: 'Production', variables: [{ key: 'baseUrl', initialValue: 'https://api.acme.test', enabled: true }] } });
+    const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { headers: origin, data: { name: 'Orders API' } })).json();
+    const colId = col._id ?? col.id;
+    for (const [name, url] of [['Get order', '{{baseUrl}}/orders/7'], ['Login', 'https://test.api.acme.test/login'], ['Health', 'https://status.acme.test/health']]) {
+      expect((await page.request.post(`/api/collections/${colId}/requests`, { headers: origin, data: { name, method: 'GET', url } })).ok()).toBeTruthy();
+    }
+    await page.reload();
+    await openNodeMenu(page, 'Orders API');
+    await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
+    await page.getByTestId('share-link-require-code').uncheck();
+    const box = page.getByTestId('dlg-servers');
+    await expect(box).toContainText('Add servers to let the visitor choose where requests go, e.g. Test and Production.');
+    await page.getByTestId('dlg-server-add').click();
+    await expect(page.getByTestId('dlg-server-name-0')).toBeVisible();
+    await page.getByTestId('dlg-server-name-0').fill('Test');
+    await page.getByTestId('dlg-server-value-0').fill('https://test.api.acme.test');
+    await page.getByTestId('dlg-server-add').click();
+    await page.getByTestId('dlg-server-src-1').selectOption({ label: 'From environment: Production' });
+    await expect(page.getByTestId('dlg-server-name-1')).toHaveValue('Production'); // named after the environment
+    await expect(page.getByTestId('dlg-server-value-1')).toHaveValue('https://api.acme.test');
+    await expect(page.getByTestId('dlg-server-value-1')).toHaveAttribute('readonly', '');
+    await expect(page.getByTestId('dlg-server-live-1')).toBeChecked(); // prod: ask visitors before sending
+    await expect(page.getByTestId('dlg-server-live-0')).not.toBeChecked();
+    await expect(page.getByTestId('dlg-server-default-0')).toBeChecked();
+    await expect(page.getByTestId('dlg-server-coverage')).toHaveText('Each server sets {{baseUrl}}. It changes 1 of 3 requests.');
+    const hard = page.getByTestId('dlg-server-hardcoded');
+    await expect(hard).toContainText('2 requests don’t use {{baseUrl}}, so the server choice won’t change them:');
+    await expect(hard).toContainText('Login · https://test.api.acme.test/login (same address as Test)');
+    await page.getByTestId('dlg-server-fix').click();
+    await expect(page.getByText('Login now uses {{baseUrl}}')).toBeVisible();
+    await expect(page.getByTestId('dlg-server-coverage')).toHaveText('Each server sets {{baseUrl}}. It changes 2 of 3 requests.');
+    await expect(hard).toContainText('1 request doesn’t use {{baseUrl}}');
+    await expect(page.getByTestId('dlg-server-fix')).toHaveCount(0); // Health is on another host: listed, not rewritten
+    const saved = await (await page.request.get(`/api/collections/${colId}/requests`)).json();
+    expect(saved.find((r: any) => r.name === 'Login').url).toBe('{{baseUrl}}/login');
+
+    const created = page.waitForResponse(r => /\/api\/share\/collection\/[^/]+$/.test(r.url()) && r.request().method() === 'POST');
+    await page.getByTestId('share-link-generate-btn').click();
+    const link = await (await created).json();
+    expect(link.servers).toEqual([
+      { name: 'Test', address: 'https://test.api.acme.test', live: false, default: true },
+      { name: 'Production', address: 'https://api.acme.test', live: true, default: false },
+    ]);
   });
 });
 
@@ -1109,6 +1387,7 @@ test('[SHARE-asked] the creator summary counts variables the requests use but th
   await page.reload();
   await openNodeMenu(page, 'Counts');
   await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
   await page.getByTestId('share-vars-custom').check();
   await page.getByTestId('share-var-new').fill('baseUrl');
   await page.getByTestId('share-var-new').press('Enter');
@@ -1122,6 +1401,7 @@ test('[SHARE-labels] the value choices say what they do, and the dialog links to
   await createCollectionUi(page, 'Labels');
   await openNodeMenu(page, 'Labels');
   await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
   const modal = page.getByTestId('share-link-modal');
   await expect(modal.getByLabel(/Don't share any values/)).toBeChecked();
   await expect(modal).toContainText('The recipient fills in every variable.');
@@ -1138,6 +1418,7 @@ test('[SHARE-mobile-link] on a phone the generated link wraps, so its start is n
   await createCollectionUi(page, 'Mobile Link');
   await openNodeMenu(page, 'Mobile Link');
   await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
   await page.setViewportSize({ width: 375, height: 800 }); // the dialog re-lays out as a phone sheet
   await page.getByTestId('share-link-generate-btn').click();
   const box = page.getByTestId('share-link-result');

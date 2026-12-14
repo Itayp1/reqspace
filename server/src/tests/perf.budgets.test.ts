@@ -179,7 +179,9 @@ describe('TEST-6 Perf Budgets', () => {
     process.env.CERT_ENCRYPTION_KEY = 'a'.repeat(64); // the auth/settings secrets are sealed at rest and must come out opened
     await SqlRequest.create({ id: uuidv4(), collectionId: col.id, name: 'With auth', method: 'POST', url: 'https://x.test', params: JSON.stringify([{ key: 'a', value: '1' }]),
       auth: JSON.stringify({ type: 'bearer', bearer: { token: 'tok-secret' } }), settings: JSON.stringify({ proxyPassword: 'pw' }), comments: JSON.stringify([{ text: 'c' }]), order: -1, createdBy: uuidv4() } as any);
-    const collections = await CollectionRepository.findByWorkspace(workspaceId);
+    // As clients get them (collection access): no people list, the caller's access (a super admin: owner).
+    const { forClient } = await import('../utils/collectionAccess');
+    const collections = (await CollectionRepository.findByWorkspace(workspaceId)).map(c => forClient(c, 'owner'));
     const ids = collections.map(c => c._id);
     const expected = JSON.stringify({ collections, folders: await FolderRepository.findByCollections(ids), requests: await RequestRepository.findByCollections(ids, { summaryOnly: false }) });
     const parse = jest.spyOn(JSON, 'parse');

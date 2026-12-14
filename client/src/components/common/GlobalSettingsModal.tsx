@@ -43,7 +43,7 @@ function MaxOpenTabsField() {
       <div className="flex items-center justify-between gap-6">
         <div>
           <label htmlFor="maxOpenTabs" className="text-sm font-medium block">Maximum open tabs</label>
-          <p className="text-xs text-text-muted">Opening one more tab asks you which tabs to close. Unsaved tabs are never closed without asking.</p>
+          <p className="text-xs text-text-muted">Opening one more tab closes the least recently used tab without unsaved changes. Unsaved tabs are never closed without asking.</p>
         </div>
         <input
           type="number" id="maxOpenTabs" data-testid="max-open-tabs-input" min={5} max={50} step={1}
@@ -61,7 +61,7 @@ function MaxOpenTabsField() {
       {!valid && <p role="alert" className="text-xs text-danger mt-1">Enter a whole number from 5 to 50.</p>}
       {valid && openTabs > limit && (
         <p data-testid="max-open-tabs-hint" className="text-xs text-warning mt-1">
-          You have {openTabs} tabs open. Nothing is closed now; the next tab you open will ask you to close {openTabs - limit + 1}.
+          You have {openTabs} tabs open. Nothing is closed now; the next tab you open closes the {openTabs - limit + 1} least recently used ones.
         </p>
       )}
     </div>

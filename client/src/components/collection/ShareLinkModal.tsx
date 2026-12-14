@@ -9,17 +9,24 @@ import { useToastStore } from '../../store/toastStore';
 import { useAuthStore } from '../../store/authStore';
 import { apiErrorMessage } from '../../utils/apiError';
 import { ShareLinksTable, type ShareLinkInfo } from '../workspace/MySharedLinksTab';
+import { useCollectionStore } from '../../store/collectionStore';
+import { CollectionPeopleTab } from './CollectionPeopleTab';
+import { useCanEditCollection } from '../../utils/collectionAccess';
+import { hostVariableOf, serverCoverage, withHostVariable } from '../../utils/missingVariables';
 
 interface Props {
   collectionId: string;
   collectionName: string;
   onClose: () => void;
-  /** Chooser: the workspace-wide alternative (invite people to the workspace). */
-  onInviteToWorkspace?: () => void;
+  /** Which tab opens first: People (who in the workspace can open it), or the public link (e.g. from Documentation). */
+  initialSection?: 'people' | 'link';
 }
 
 type Mode = 'none' | 'environment' | 'custom';
-interface Row { key: string; value: string; include: boolean; edited: boolean; secret: boolean; origin: 'env' | 'own' }
+interface Row { key: string; value: string; include: boolean; edited: boolean; secret: boolean; origin: 'env' | 'own'; /** The owner said yes to sharing this secret value. */ secretOk?: boolean }
+/** A server the visitor can choose (public-link-clarity §4): a typed address, or an environment's host variable. */
+interface ServerRow { name: string; address: string; envId: string; live: boolean }
+const ADDRESS_RE = /^https?:\/\/[^\s/?#]+\S*$/i;
 
 const EXPIRY = [{ days: 1, label: '1 day' }, { days: 7, label: '1 week' }, { days: 30, label: '1 month' }];
 const SECRET_NAME_RE = /key|token|secret|password|passwd|auth/i;
@@ -28,8 +35,10 @@ const field = 'w-full p-2 pointer-coarse:min-h-11 border border-border rounded b
 
 function endDate(days: number) { return new Date(Date.now() + days * 86_400_000).toLocaleDateString(undefined, { dateStyle: 'medium' }); }
 
-export function ShareLinkModal({ collectionId, collectionName, onClose, onInviteToWorkspace }: Props) {
+export function ShareLinkModal({ collectionId, collectionName, onClose, initialSection = 'people' }: Props) {
   useEscape(onClose);
+  // Collection access: People (default) | Public link.
+  const [section, setSection] = useState<'people' | 'link'>(initialSection);
   const workspaceId = useAuthStore(s => s.activeWorkspace?._id);
   const [tab, setTab] = useState<'create' | 'active'>('create');
   const [expiresInDays, setExpiresInDays] = useState(7);
@@ -43,6 +52,8 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
   const [rows, setRows] = useState<Row[]>([]);
   const [newKey, setNewKey] = useState('');
   const [secretAsk, setSecretAsk] = useState<number | null>(null);
+  // R4-MANUAL-SECRET: secret values typed under "Choose values myself" get the same question, on Generate.
+  const [secretsAsk, setSecretsAsk] = useState<string[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [sharedLink, setSharedLink] = useState('');
@@ -50,25 +61,38 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
   const [copied, setCopied] = useState('');
   const [links, setLinks] = useState<ShareLinkInfo[]>([]);
   const [used, setUsed] = useState<string[]>([]);
+  const [servers, setServers] = useState<ServerRow[]>([]);
+  const [defIdx, setDefIdx] = useState(0);
+  const [colRequests, setColRequests] = useState<{ _id: string; name: string; url: string }[]>([]);
+  const [fixing, setFixing] = useState(false);
+  const myRole = useAuthStore(s => s.activeWorkspace?.myRole);
+  const isSuperAdmin = useAuthStore(s => s.user?.isSuperAdmin);
+  const canEditRequests = !myRole || ['editor', 'owner'].includes(myRole) || !!isSuperAdmin;
   const resultRef = useRef<HTMLTextAreaElement>(null);
+  // R4-LIMITED-UI: without Can edit the server refuses who-has-access, the links and creating one: nothing is asked.
+  const canEdit = useCanEditCollection(collectionId);
+  const canLink = canEdit && myRole !== 'limited';
 
   const loadLinks = useCallback(async () => {
+    if (!canLink) { setLinks([]); return; }
     try {
       const res = await api.get('/share/collection/' + collectionId + '/links');
       setLinks(res.data);
     } catch {
       setLinks([]);
     }
-  }, [collectionId]);
+  }, [collectionId, canLink]);
   useEffect(() => { loadLinks(); }, [loadLinks]);
-  useEffect(() => { (async () => { try { const r = await api.get('/share/collection/' + collectionId + '/used-variables'); setUsed(Array.isArray(r.data) ? r.data : []); } catch { setUsed([]); } })(); }, [collectionId]);
+  useEffect(() => { if (canLink) (async () => { try { const r = await api.get('/share/collection/' + collectionId + '/used-variables'); setUsed(Array.isArray(r.data) ? r.data : []); } catch { setUsed([]); } })(); }, [collectionId, canLink]);
   useEffect(() => { if (sharedLink) resultRef.current?.focus(); }, [sharedLink]);
+  // The requests, for the Servers section: which use the host variable, which are written with an address.
+  useEffect(() => { (async () => { try { const r = await api.get('/collections/' + collectionId + '/requests'); setColRequests(Array.isArray(r.data) ? r.data.map((x: any) => ({ _id: x._id || x.id, name: x.name, url: x.url || '' })) : []); } catch { setColRequests([]); } })(); }, [collectionId]);
 
   // Only the environments of the workspace the collection is in can be picked.
   useEffect(() => {
-    if (mode !== 'environment' || envs.length || !workspaceId) return;
+    if ((mode !== 'environment' && !servers.length) || envs.length || !workspaceId) return;
     api.get(`/workspaces/${workspaceId}/environments`).then(r => setEnvs(r.data || [])).catch(() => setEnvs([]));
-  }, [mode, envs.length, workspaceId]);
+  }, [mode, envs.length, workspaceId, servers.length]);
 
   const env = envs.find(e => (e._id || e.id) === envId);
   useEffect(() => {
@@ -96,6 +120,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
   };
 
   const included = rows.filter(r => r.include);
+  const sharedSecrets = included.filter(r => r.secret && r.value).map(r => r.key);
   const withValue = included.filter(r => r.value).length;
   // Same rule as the server's variablesAsked: included variables with no value, plus names the requests use that are not included.
   const notShared = used.filter(n => !included.some(r => r.key === n)).length;
@@ -107,7 +132,47 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
   const seeAll = <button type="button" data-testid="share-see-all-links" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('open-settings', { detail: { tab: 'shared' } })); }} className="underline text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary/40 rounded">See all your public links</button>;
   const prod = mode === 'environment' && env && PROD_RE.test(env.name || '');
 
-  const handleShare = async () => {
+  // ── Servers ──
+  const hostVar = hostVariableOf(colRequests.map(r => r.url));
+  const envOf = (id: string) => envs.find(e => (e._id || e.id) === id);
+  /** An environment's host variable, as the server reads it when the link is created ('' for a secret or a file). */
+  const envAddress = (e: any) => {
+    const v = (e?.variables || []).find((x: any) => x.enabled !== false && x.key === hostVar);
+    return !v || v.type === 'secret' || v.type === 'file' || v.isSecret ? '' : String(v.currentValue || v.initialValue || v.value || '').trim();
+  };
+  const addressOf = (s: ServerRow) => (s.envId ? envAddress(envOf(s.envId)) : s.address.trim());
+  const editServer = (i: number, p: Partial<ServerRow>) => setServers(list => list.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const pickSource = (i: number, envId: string) => {
+    const e = envOf(envId);
+    editServer(i, e ? { envId, live: PROD_RE.test(e.name || ''), ...(servers[i].name.trim() ? {} : { name: e.name }) } : { envId: '' });
+  };
+  const removeServer = (i: number) => { setServers(list => list.filter((_, j) => j !== i)); setDefIdx(d => (d === i ? 0 : d > i ? d - 1 : d)); };
+  const serverOk = (s: ServerRow) => !!s.name.trim() && s.name.trim().length <= 40 && ADDRESS_RE.test(addressOf(s));
+  const namesDiffer = new Set(servers.map(s => s.name.trim().toLowerCase())).size === servers.length;
+  const coverage = serverCoverage(colRequests, hostVar, servers.map(s => ({ name: s.name.trim() || 'this server', address: addressOf(s) })));
+  const fixable = coverage.hard.filter(h => h.match);
+  const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+  /** "Use {{baseUrl}} in N requests": the saved requests on a server's address get the host variable instead. */
+  const fixRequests = async () => {
+    setFixing(true);
+    const names: string[] = [];
+    for (const { req, match } of fixable) {
+      try {
+        const res = await api.put('/requests/' + req._id, { url: withHostVariable(req.url, match!.address, hostVar) });
+        setColRequests(list => list.map(r => (r._id === req._id ? { ...r, url: res.data?.url ?? r.url } : r)));
+        if (res.data) useCollectionStore.getState().applyRequestUpserted(res.data);
+        names.push(req.name);
+      } catch (err) {
+        useToastStore.getState().addToast('error', apiErrorMessage(err, `${req.name} could not be changed`));
+      }
+    }
+    if (names.length) useToastStore.getState().addToast('success', 'Saved in the collection.', undefined, `${names.join(', ')} now ${plural(names.length, 'uses', 'use')} {{${hostVar}}}`);
+    setFixing(false);
+  };
+
+  const handleShare = async (confirmed: string[] = []) => {
+    const unconfirmed = rows.filter(r => r.include && r.secret && r.value && !r.secretOk && !confirmed.includes(r.key)).map(r => r.key);
+    if (unconfirmed.length) { setSecretsAsk(unconfirmed); return; }
     try {
       setLoading(true);
       setError('');
@@ -115,6 +180,12 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
       const body: any = { expiresInDays, accessCode: requireCode ? (ownCode ? { code: ownCode } : { enabled: true }) : { enabled: false } };
       if (label.trim()) body.label = label.trim();
       if (!showName) body.showName = false;
+      if (servers.length) {
+        body.servers = {
+          hostVariable: hostVar,
+          items: servers.map((s, i) => ({ name: s.name.trim(), ...(s.envId ? { environmentId: s.envId } : { address: s.address.trim() }), live: s.live, default: i === defIdx })),
+        };
+      }
       if (mode !== 'none') {
         body.variables = {
           mode,
@@ -149,15 +220,15 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
     setTimeout(() => setCopied(''), 2000);
   };
 
-  const valid = (mode !== 'environment' || !!envId) && (!ownCode || (ownCode.length >= 4 && ownCode.length <= 12));
+  const valid = (mode !== 'environment' || !!envId) && (!ownCode || (ownCode.length >= 4 && ownCode.length <= 12)) && servers.every(serverOk) && namesDiffer;
 
   const hint = requireCode
-    ? 'People need the link and a code to open it. 3 wrong codes lock the link until you unlock it.'
+    ? 'People need the link and a code to open it. After 3 wrong codes, that visitor waits before trying again; the link keeps working for everyone else.'
     : 'Anyone who has the link can open it. Use this only for collections with nothing private.';
 
   return (
     <ModalOverlay data-testid="share-link-modal" className="max-sm:!p-0 max-sm:!items-stretch">
-      <div role="dialog" aria-modal="true" aria-label={`Share ${collectionName}`} className="bg-background text-text border border-border rounded-lg shadow-2xl w-[560px] max-w-[95vw] max-h-[92dvh] flex flex-col overflow-hidden max-sm:w-full max-sm:max-w-none max-sm:h-dvh max-sm:max-h-none max-sm:rounded-none">
+      <div role="dialog" data-testid="share-dialog" aria-modal="true" aria-label={`Share ${collectionName}`} className="bg-background text-text border border-border rounded-lg shadow-2xl w-[560px] max-w-[95vw] max-h-[92dvh] flex flex-col overflow-hidden max-sm:w-full max-sm:max-w-none max-sm:h-dvh max-sm:max-h-none max-sm:rounded-none">
         <div className="flex items-center justify-between gap-3 p-4 sm:px-6 pb-2">
           <h2 className="text-base font-semibold truncate min-w-0" title={collectionName}>Share “{collectionName}”</h2>
           <button aria-label="Close" onClick={onClose} className="p-1 pointer-coarse:p-3 hover:bg-surface rounded text-text-muted hover:text-text outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
@@ -166,20 +237,27 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-4">
-        {!sharedLink && onInviteToWorkspace && (
-          <div role="group" aria-label="What do you want to share?" data-testid="share-chooser" className="grid gap-2 sm:grid-cols-2 mb-3">
-            <button type="button" data-testid="share-choice-workspace" onClick={onInviteToWorkspace} className="text-left border border-border rounded p-2 pointer-coarse:min-h-11 hover:bg-surface focus-visible:ring-2 focus-visible:ring-primary/40">
-              <span className="block text-sm font-medium">Invite people to the workspace</span>
-              <span className="block text-xs text-text-muted">They sign in and can see every collection in this workspace.</span>
-            </button>
-            <div data-testid="share-choice-link" aria-current="true" className="border border-primary bg-primary/5 rounded p-2">
-              <span className="block text-sm font-medium">Public link to this collection</span>
-              <span className="block text-xs text-text-muted">Read-only page, no sign-in, expires. You choose which values go with it.</span>
-            </div>
-          </div>
+        {!sharedLink && (
+          <Tabs ariaLabel="Share sections" value={section} onChange={(id) => setSection(id as 'people' | 'link')} className="mb-3"
+            items={[
+              { id: 'people', label: 'People', testId: 'share-tab-people', domId: 'share-tab-people', controls: 'share-section' },
+              { id: 'link', label: 'Public link', testId: 'share-tab-link', domId: 'share-tab-link', controls: 'share-section' },
+            ]} />
         )}
 
-        {!sharedLink && (
+        {!sharedLink && section === 'people' && (
+          <div role="tabpanel" id="share-section" aria-labelledby="share-tab-people">{canEdit
+            ? <CollectionPeopleTab collectionId={collectionId} />
+            : <p data-testid="share-people-viewonly" role="note" className="text-sm text-text-muted py-4">Only people who can edit “{collectionName}” see who has access.</p>}</div>
+        )}
+
+        {!sharedLink && section === 'link' && !canLink && (
+          <p data-testid="share-link-viewonly" role="note" className="text-sm text-text-muted py-4">{canEdit
+            ? 'Only full workspace members who can edit it can create public links.'
+            : `Only people who can edit “${collectionName}” can create public links.`}</p>
+        )}
+
+        {!sharedLink && section === 'link' && canLink && (
           <Tabs ariaLabel="Share link sections" value={tab} onChange={(id) => setTab(id as 'create' | 'active')} className="mb-3"
             items={[
               { id: 'create', label: 'New link', testId: 'share-tab-create', domId: 'share-tab-create', controls: 'share-panel' },
@@ -187,7 +265,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
             ]} />
         )}
 
-        {!sharedLink && tab === 'create' && (
+        {!sharedLink && section === 'link' && canLink && tab === 'create' && (
           <div role="tabpanel" id="share-panel" aria-labelledby="share-tab-create" className="space-y-3">
             <p className="text-sm text-text-muted">
               A read-only page {requireCode ? 'anyone with the link and its code' : 'anyone with the link'} can open without signing in.
@@ -266,6 +344,57 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
               <p data-testid="share-vars-summary" role="status" aria-live="polite" className="text-xs text-text-muted mt-2">{summary}</p>
             </fieldset>
 
+            <fieldset data-testid="dlg-servers">
+              <legend className="block text-sm font-medium mb-1">Servers <span className="text-text-muted font-normal">(optional)</span></legend>
+              <p className="text-xs text-text-muted mb-2">{servers.length
+                ? 'The visitor chooses one of these on the page.'
+                : `Add servers to let the visitor choose where requests go, e.g. Test and Production. Without servers, ${hostVar} is a variable like the others.`}</p>
+              <div className="space-y-1.5">
+                {servers.map((s, i) => {
+                  const e = s.envId ? envOf(s.envId) : null;
+                  const address = addressOf(s);
+                  return (
+                    <div key={i} data-testid="dlg-server-row" className="border border-border rounded p-1.5 space-y-1.5">
+                      <div className="flex flex-wrap gap-2">
+                        <input aria-label="Server name" data-testid={`dlg-server-name-${i}`} dir="auto" value={s.name} maxLength={40} placeholder="Name, e.g. Test"
+                          onChange={ev => editServer(i, { name: ev.target.value, ...(PROD_RE.test(ev.target.value) ? { live: true } : {}) })}
+                          aria-invalid={!s.name.trim() || !namesDiffer} className={field + ' flex-1 min-w-[8rem]'} />
+                        <select aria-label="Where the address comes from" data-testid={`dlg-server-src-${i}`} value={s.envId} onChange={ev => pickSource(i, ev.target.value)} className={field + ' flex-1 min-w-[10rem]'}>
+                          <option value="">Type an address</option>
+                          {envs.map(x => <option key={x._id || x.id} value={x._id || x.id}>From environment: {x.name}</option>)}
+                        </select>
+                      </div>
+                      <input aria-label="Address" data-testid={`dlg-server-value-${i}`} value={address} readOnly={!!s.envId} placeholder="https://api.example.com" autoComplete="off" spellCheck={false}
+                        onChange={ev => editServer(i, { address: ev.target.value })} aria-invalid={!!address && !ADDRESS_RE.test(address)}
+                        className={field + ' font-mono' + (s.envId ? ' bg-surface' : '')} />
+                      {e && <p className="text-xs text-text-muted">{address ? `${hostVar} of ${e.name}, as it is when you create the link.` : `${e.name} has no ${hostVar} to use as the address. Type the address instead.`}</p>}
+                      <div className="flex flex-wrap items-center gap-3 text-sm">
+                        <label className="flex items-center gap-1.5 pointer-coarse:min-h-11"><input type="radio" name="dlg-server-default" data-testid={`dlg-server-default-${i}`} checked={defIdx === i} onChange={() => setDefIdx(i)} className="accent-primary" /> Default</label>
+                        <label className="flex items-center gap-1.5 pointer-coarse:min-h-11" title="Visitors are asked before a request that can change data is sent here."><input type="checkbox" data-testid={`dlg-server-live-${i}`} checked={s.live} onChange={ev => editServer(i, { live: ev.target.checked })} className="accent-primary" /> Live: ask before changing data</label>
+                        <button type="button" data-testid={`dlg-server-remove-${i}`} onClick={() => removeServer(i)} aria-label={`Remove ${s.name.trim() || 'server'}`} title="Remove server" className="ml-auto p-1 pointer-coarse:p-3 rounded text-text-muted hover:text-text hover:bg-surface focus-visible:ring-2 focus-visible:ring-primary/40"><X size={16} aria-hidden="true" /></button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {servers.length < 3
+                ? <button type="button" data-testid="dlg-server-add" onClick={() => setServers(list => [...list, { name: '', address: '', envId: '', live: false }])} className="mt-2 inline-flex items-center gap-1 px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded text-sm hover:bg-surface focus-visible:ring-2 focus-visible:ring-primary/40"><Plus size={14} aria-hidden="true" /> Add a server</button>
+                : <p data-testid="dlg-server-max" className="text-xs text-text-muted mt-2">Up to 3 servers.</p>}
+              {servers.length === 1 && <p className="text-xs text-text-muted mt-1">With one server, the page shows its address and no choice.</p>}
+              {servers.length > 0 && <p data-testid="dlg-server-coverage" className="text-xs text-text-muted mt-2">Each server sets <span className="font-mono">{`{{${hostVar}}}`}</span>. It changes {coverage.uses} of {coverage.total} requests.</p>}
+              {servers.length > 0 && coverage.hard.length > 0 && (
+                <div role="note" data-testid="dlg-server-hardcoded" className="mt-2 rounded border border-warning bg-warning-subtle text-warning px-3 py-2 text-xs space-y-1">
+                  <p className="font-medium">{coverage.hard.length === 1 ? '1 request doesn’t' : `${coverage.hard.length} requests don’t`} use {`{{${hostVar}}}`}, so the server choice won’t change {plural(coverage.hard.length, 'it', 'them')}:</p>
+                  <ul className="space-y-0.5">
+                    {coverage.hard.map(({ req, match }) => <li key={req._id}><span dir="auto">{req.name}</span> · <span className="font-mono break-all">{req.url}</span>{match && <span className="text-text-muted"> (same address as {match.name})</span>}</li>)}
+                  </ul>
+                  {fixable.length > 0 && (canEditRequests
+                    ? <p className="flex flex-wrap items-center gap-2"><button type="button" data-testid="dlg-server-fix" disabled={fixing} onClick={fixRequests} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-surface disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40">Use {`{{${hostVar}}}`} in {fixable.length} {plural(fixable.length, 'request', 'requests')}</button><span className="text-text-muted">Changes the saved {plural(fixable.length, 'request', 'requests')} in this collection.</span></p>
+                    : <p data-testid="dlg-server-fix-viewer" className="text-text-muted">Only editors can change requests. Ask one to use {`{{${hostVar}}}`} there.</p>)}
+                </div>
+              )}
+            </fieldset>
+
             <div>
               <label htmlFor="share-label" className="block text-sm font-medium mb-1">Note for the recipient <span className="text-text-muted font-normal">(optional, visible to recipients on the page and in your list)</span></label>
               <input id="share-label" data-testid="share-label" value={label} maxLength={120} onChange={e => setLabel(e.target.value)} className={field} placeholder="e.g. Signup flow for the Acme QA team. Use your test phone number." />
@@ -279,13 +408,13 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
             <details>
               <summary className="text-xs text-text-muted cursor-pointer">What’s shared?</summary>
               <p data-testid="share-link-exposure" className="text-xs text-text-muted mt-1">
-                Shared: request names, methods, URLs, descriptions, bodies, params and headers (a header or auth value is kept only when it is a {'{{variable}}'}). Not shared: auth credentials, secret-looking values, scripts, or environment values you do not choose above. The link expires automatically and you can revoke it at any time. The collection stays live; variable values are frozen when you create the link.
+                Shared: request names, methods, URLs, descriptions, bodies, params and headers (a header or auth value is kept only when it is a {'{{variable}}'}). Not shared: auth credentials, scripts, secret-looking values and environment values you do not choose above.{sharedSecrets.length > 0 && <> Secret values you chose to share: <span className="font-mono">{sharedSecrets.join(', ')}</span>.</>} The link expires automatically and you can revoke it at any time. The collection stays live; variable values are frozen when you create the link.
               </p>
             </details>
           </div>
         )}
 
-        {!sharedLink && tab === 'active' && (
+        {!sharedLink && section === 'link' && canLink && tab === 'active' && (
           <div role="tabpanel" id="share-panel" aria-labelledby="share-tab-active" data-testid="share-link-existing">
             {links.length === 0
               ? <p className="text-sm text-text-muted text-center py-6">No active links for this collection.</p>
@@ -338,13 +467,18 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
         )}
         </div>
 
-        {!sharedLink && tab === 'create' && (
+        {!sharedLink && section === 'people' && (
+          <div className="border-t border-border p-3 sm:px-6 flex justify-end">
+            <button data-testid="share-done" onClick={onClose} className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Done</button>
+          </div>
+        )}
+        {!sharedLink && section === 'link' && canLink && tab === 'create' && (
           <div className="border-t border-border p-3 sm:px-6 flex items-center justify-end gap-2">
             {error ? <div role="alert" className="text-danger text-sm mr-auto">{error}</div> : <span className="mr-auto text-sm">{seeAll}</span>}
             <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
             <button
               data-testid="share-link-generate-btn"
-              onClick={handleShare}
+              onClick={() => handleShare()}
               disabled={loading || !valid}
               className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
@@ -352,7 +486,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
             </button>
           </div>
         )}
-        {!sharedLink && tab === 'active' && (
+        {!sharedLink && section === 'link' && canLink && tab === 'active' && (
           <div className="border-t border-border p-3 sm:px-6 flex justify-end">
             <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Close</button>
           </div>
@@ -370,8 +504,17 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
           title="Share a secret value?"
           message={<>“<bdi className="font-semibold text-text">{rows[secretAsk]?.key}</bdi>” looks like a secret. Anyone who opens this link will see its value, until the link is revoked or expires. It is stored encrypted and deleted with the link.</>}
           confirmLabel="Share this value"
-          onConfirm={() => { patch(secretAsk, { include: true }); setSecretAsk(null); }}
+          onConfirm={() => { patch(secretAsk, { include: true, secretOk: true }); setSecretAsk(null); }}
           onCancel={() => setSecretAsk(null)}
+        />
+      )}
+      {secretsAsk && (
+        <ConfirmModal
+          title={secretsAsk.length === 1 ? 'Share a secret value?' : `Share ${secretsAsk.length} secret values?`}
+          message={<><bdi className="font-semibold text-text">{secretsAsk.join(', ')}</bdi> {secretsAsk.length === 1 ? 'looks like a secret' : 'look like secrets'}. Anyone who opens this link will see {secretsAsk.length === 1 ? 'its value' : 'their values'}, until the link is revoked or expires. {secretsAsk.length === 1 ? 'It is' : 'They are'} stored encrypted and deleted with the link.</>}
+          confirmLabel={secretsAsk.length === 1 ? 'Share this value' : 'Share these values'}
+          onConfirm={() => { const keys = secretsAsk; setSecretsAsk(null); setRows(rs => rs.map(r => (keys.includes(r.key) ? { ...r, secretOk: true } : r))); void handleShare(keys); }}
+          onCancel={() => setSecretsAsk(null)}
         />
       )}
     </ModalOverlay>

@@ -120,7 +120,7 @@ export async function validateResponse(input: { body: string; status: number; co
   if (text.trim()) {
     const bad = new DOMParser().parseFromString(text, 'application/xml').querySelector('parsererror');
     if (bad) {
-      const p = parseXmlParserError(bad.textContent || '');
+      const p = parseXmlParserError(bad.textContent || '', text);
       return done([{ severity: 'error', code: 'not-well-formed', message: `The response is not well-formed XML: ${p.message}`, line: p.line, column: p.column }], { fatal: true });
     }
   }
@@ -175,7 +175,7 @@ export async function validateRequest(input: ValidateInput): Promise<ValidationR
   const doc = new DOMParser().parseFromString(text, 'application/xml');
   const bad = doc.querySelector('parsererror');
   if (bad) {
-    const p = parseXmlParserError(bad.textContent || '');
+    const p = parseXmlParserError(bad.textContent || '', text);
     return done([
       { severity: 'error', code: 'not-well-formed', message: `Body is not well-formed XML: ${p.message}`, line: p.line, column: p.column },
       { severity: 'info', code: 'not-well-formed', message: 'Envelope, operation and schema checks were skipped until the XML is well-formed' },

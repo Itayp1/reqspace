@@ -462,7 +462,7 @@ export default function AdminPage() {
                       {w.name}
                       {w.isPersonal && wsScope !== 'team' && <Badge data-testid={`admin-workspace-personal-badge-${w.name}`} className="ml-2 align-middle">Personal</Badge>}
                     </td>
-                    <td className="p-4">{w.owner ? `${w.owner.name || w.owner.email}${wsScope === 'personal' ? ' (personal)' : ''}` : '—'}</td>
+                    <td className="p-4">{w.owner ? `${(w.owners?.length ? w.owners : [w.owner]).map((o: any) => o.name || o.email).join(', ')}${wsScope === 'personal' ? ' (personal)' : ''}` : '—'}</td>
                     <td className="p-4">{plural(w.members?.length || 0, 'member')}</td>
                     <td className="p-4 whitespace-nowrap text-text-muted">{plural(w.collectionCount ?? 0, 'collection')} · {plural(w.requestCount ?? 0, 'request')} · {(w.storageBytes ?? 0) < 1024 ? `${w.storageBytes ?? 0} B` : `${((w.storageBytes ?? 0) / 1024).toFixed(1)} KB`}</td>
                     <td className="p-4 text-text-muted">{new Date(w.createdAt).toLocaleDateString()}</td>

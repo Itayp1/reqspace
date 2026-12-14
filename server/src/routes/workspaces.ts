@@ -5,7 +5,7 @@ import * as schemas from '../schemas/workspaces.schemas';
 import { Router, Response } from 'express';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { requireWorkspaceRole } from '../middleware/rbac';
-export type UserRole = 'viewer' | 'editor' | 'owner';
+export type UserRole = 'limited' | 'viewer' | 'editor' | 'owner';
 import { WorkspaceRepository, IWorkspaceMemberRecord } from '../repositories/WorkspaceRepository';
 import { UserRepository } from '../repositories/UserRepository';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
@@ -21,16 +21,18 @@ import { announceForksDetached, detachForksWithoutSourceAccess } from './forks';
 import { AuditLogRepository, logAudit } from '../repositories/AuditLogRepository';
 import { isValidId } from '../utils/ids';
 import { noteRouteError } from '../utils/errorReporter';
+import { effectiveRole, visibleCollections } from '../utils/collectionAccess';
 import { invalidateCache, emitToWorkspace, emitToUser, revokeWorkspaceAccess, dropNonMemberSockets, emitWorkspaceDeleted } from '../socketUtils';
 
 import { FileRepository, bodyHashes, withoutHashes } from '../repositories/FileRepository';
+import { TrashRepository } from '../repositories/TrashRepository';
 
 const router = Router();
 router.use(authenticate);
 
-const VALID_ROLES: UserRole[] = ['viewer', 'editor', 'owner'];
+const VALID_ROLES: UserRole[] = ['limited', 'viewer', 'editor', 'owner'];
 const ROLE_RANK: Record<UserRole, number> = {
-  viewer: 1, editor: 2, owner: 3,
+  limited: 0, viewer: 1, editor: 2, owner: 3,
 };
 
 /** Attach public profile fields to each member for the UI member list. */
@@ -78,7 +80,26 @@ router.post('/', validate(schemas.createWorkspaceSchema), async (req: AuthReques
 });
 
 // ── GET /api/workspaces/:id ─────────────────────────────────────────────────
-router.get('/:id', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
+/**
+ * Members tab (collection-access-spec): what each member sees, for owners only (the names of restricted collections are
+ * not for the people who cannot open them). Limited: `seesOnly`; a full member left out of some: `doesntSee`.
+ */
+async function memberSees(workspaceId: string, members: IWorkspaceMemberRecord[]) {
+  const collections = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id', 'workspaceId', 'name', 'access', 'roles'], order: [['order', 'ASC']], raw: true }) as any[];
+  const out = new Map<string, { seesOnly?: string[]; doesntSee?: string[]; ifLimited?: string[] }>();
+  for (const m of members) {
+    if (m.role === 'owner') continue;
+    const sees = collections.filter((c) => effectiveRole(String(m.userId), m.role, c)).map((c) => c.name);
+    const not = collections.filter((c) => !effectiveRole(String(m.userId), m.role, c)).map((c) => c.name);
+    if (m.role === 'limited') { out.set(String(m.userId), { seesOnly: sees }); continue; }
+    // What "Make limited" would take away (the confirmation lists it).
+    const ifLimited = collections.filter((c) => effectiveRole(String(m.userId), m.role, c) && !effectiveRole(String(m.userId), 'limited', c)).map((c) => c.name);
+    out.set(String(m.userId), { ...(not.length ? { doesntSee: not } : {}), ifLimited });
+  }
+  return out;
+}
+
+router.get('/:id', requireWorkspaceRole('limited'), async (req: AuthRequest, res: Response) => {
   const workspace = await WorkspaceRepository.findById(req.params.id);
   if (!workspace) return res.status(404).json({ message: 'Workspace not found' });
   // Pending invite emails were typed by an owner; only owners see them.
@@ -86,8 +107,16 @@ router.get('/:id', requireWorkspaceRole('viewer'), async (req: AuthRequest, res:
   const invites = isOwner ? await WorkspaceRepository.listInvites(req.params.id) : [];
   // Member emails are for members only: a public workspace is readable by everyone, but not its roster's contact details.
   const isMember = req.user!.isSuperAdmin || workspace.members.some(m => String(m.userId) === String(req.user!._id));
-  const members = await enrichMembers(workspace.members);
+  let members: any[] = await enrichMembers(workspace.members);
   if (!isMember) for (const m of members) if (m.userId && typeof m.userId === 'object') delete (m.userId as { email?: string }).email;
+  // A limited member has no Members tab (collection-access-spec): the roster is not theirs to read, only their own row.
+  if (!req.user!.isSuperAdmin && (req as AuthRequest & { workspaceRole?: UserRole }).workspaceRole === 'limited') {
+    members = members.filter((m) => String(typeof m.userId === 'object' ? m.userId?._id : m.userId) === String(req.user!._id));
+  }
+  if (isOwner) {
+    const sees = await memberSees(req.params.id, workspace.members);
+    members = members.map((m) => ({ ...m, ...sees.get(String(typeof m.userId === 'object' ? m.userId._id : m.userId)) }));
+  }
   return res.json({ ...workspace, members, invites });
 });
 
@@ -95,8 +124,36 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
   try {
     const limit = Math.min(Math.max(parseInt(String(req.query.limit), 10) || 50, 1), 200);
     const skip = Math.max(parseInt(String(req.query.skip), 10) || 0, 0);
-    const logs = await AuditLogRepository.list({ targetId: req.params.id }, limit, skip);
-    const userIds = [...new Set(logs.map(l => String(l.userId)))];
+    // Entries about a collection the caller cannot open are left out (collection-access-spec).
+    // A collection that is gone (in the bin, or purged) shows only when it can be proven the caller could open it:
+    // owners see everything; others by the collection's access as it was when it went to the bin.
+    const visible = await visibleCollections(req.user!, req.params.id);
+    const wsRole = (req as AuthRequest & { workspaceRole?: UserRole }).workspaceRole;
+    const all = !!req.user!.isSuperAdmin || wsRole === 'owner';
+    const raw = await AuditLogRepository.list({ targetId: req.params.id }, limit, skip);
+    const gone = new Map<string, boolean>();
+    let bin: any[] | null = null;
+    // R4-ACTIVITY-COPY: an entry's collection; an older trash.restore of a collection names it only as its item.
+    const collectionOf = (l: any): string | null => {
+      const d = l.details && typeof l.details === 'object' ? l.details : null;
+      if (d?.collectionId) return String(d.collectionId);
+      return d && d.itemType === 'collection' && d.itemId ? String(d.itemId) : null;
+    };
+    for (const l of raw as any[]) {
+      const c = collectionOf(l);
+      if (all || !c || visible.names.has(c) || gone.has(c)) continue;
+      bin ??= await TrashRepository.list(req.params.id);
+      const entry = bin.find((e) => e.itemType === 'collection' && String(e.itemId) === c);
+      const was = entry ? await TrashRepository.deletedAccess(String(entry._id)) : null;
+      gone.set(c, !!was && !!effectiveRole(String(req.user!._id), wsRole, { ...was, workspaceId: req.params.id }));
+    }
+    const logs = raw.filter((l: any) => {
+      const c = collectionOf(l);
+      return all || !c || (visible.names.has(c) ? visible.can(c) : !!gone.get(c));
+    });
+    // EXPLORE-R3-REMOVE-NAME: entries about another member (removed, role changed) name that member too.
+    const targetOf = (l: any) => (l.details && typeof l.details === 'object' && l.details.targetUserId && String(l.details.targetUserId) !== String(l.userId) ? String(l.details.targetUserId) : null);
+    const userIds = [...new Set([...logs.map(l => String(l.userId)), ...logs.map(targetOf).filter((id): id is string => !!id)])];
     const { SqlUser } = await import('../db/sql-models');
     const users = await SqlUser.findAll({ where: { id: userIds }, attributes: ['id', 'name', 'email'], raw: true });
     const userMap = new Map(users.map((u: any) => [u.id, u]));
@@ -106,6 +163,9 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
     const enriched = logs.map(l => {
       const u = userMap.get(String(l.userId));
       const entry: any = { ...l, userId: u ? { _id: u.id, name: u.name, email: seeEmails ? u.email : undefined } : l.userId };
+      const targetId = targetOf(l);
+      const target: any = targetId ? userMap.get(targetId) : undefined;
+      if (target) entry.details = { ...entry.details, memberName: target.name };
       if (!seeEmails) delete entry.ip; // viewers (and everyone on a public workspace) never see members' IP addresses
       if (!seeEmails && entry.details && typeof entry.details === 'object') {
         const { email: _email, ...details } = entry.details;
@@ -200,6 +260,8 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
           id: colId, workspaceId: copyId, name: c.name, description: c.description || '', variables: JSON.stringify(scrub(c.variables)),
           auth: JSON.stringify(c.auth || { type: 'none' }), preRequestScript: c.preRequestScript || '', testScript: c.testScript || '',
           roles: JSON.stringify(includeMembers ? (c.roles || []).filter((r: any) => memberIds.has(String(r.userId))) : []),
+          // Who can open it comes along with the people list; without members the copy is open to everyone (its owner).
+          access: includeMembers && c.access === 'listed' ? 'listed' : 'everyone',
           order: c.order ?? 0, createdBy: userId,
         });
         const folderIds = new Map<string, string>();
@@ -318,6 +380,7 @@ router.post(
     // A super admin may see who is registered, so a registered user is added at once (no pending step).
     if (req.user?.isSuperAdmin && existing) {
       await WorkspaceRepository.addMember(req.params.id, String(existing._id), role, String(req.user._id));
+      await WorkspaceRepository.claimForNewMember(req.params.id, String(existing._id), true);
       invalidateCache({ cache: 'role', op: 'delete', key: `${existing._id}:${req.params.id}` });
       logAudit(String(req.user._id), 'workspace.member.invite', {
         targetType: 'Workspace', targetId: req.params.id, ip: req.ip,
@@ -333,6 +396,9 @@ router.post(
       targetType: 'Workspace', targetId: req.params.id, ip: req.ip,
       details: { email: normalized, role },
     });
+    // EXPLORE-R2-INVITE-LIVE (owner decision 2026-12-14): an invitee who is signed in now is told at once. Their app
+    // reloads its workspace list, and that request redeems the invite (authenticate). The reply stays the same.
+    if (existing) emitToUser(String(existing._id), 'workspace:added', { workspaceId: req.params.id });
 
     return res.status(201).json({ message: 'Invitation sent', invite: { email: normalized, role } });
   }
@@ -344,6 +410,8 @@ router.delete('/:id/invites/:email', requireWorkspaceRole('owner'), async (req: 
   if (!(await WorkspaceRepository.deleteInvite(req.params.id, email))) {
     return res.status(404).json({ message: 'Invite not found' });
   }
+  // The collections shared with that email stop listing it (collection access).
+  await CollectionRepository.dropFromLists(req.params.id, { email });
   logAudit(String(req.user!._id), 'workspace.invite.cancel', {
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip, details: { email },
   });
@@ -388,7 +456,7 @@ async function scriptHostRows(workspaceId: string) {
   return rows.map((r) => ({ id: r.id, host: r.host, source: r.source, addedBy: r.addedBy ? { id: r.addedBy, name: byId.get(String(r.addedBy)) ?? null } : null, addedAt: r.createdAt }));
 }
 
-router.get('/:id/script-hosts', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
+router.get('/:id/script-hosts', requireWorkspaceRole('limited'), async (req: AuthRequest, res: Response) => {
   return res.json(await scriptHostRows(req.params.id));
 });
 
@@ -461,6 +529,8 @@ router.put(
 
     // The member's open tabs switch to the new permissions without a reload.
     emitToUser(req.params.userId, 'workspace:role_changed', { workspaceId: req.params.id, role });
+    // EXPLORE-R3-MEMBERS-LIVE: other members' open Members lists show the new role.
+    emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
 
     return res.json({ message: 'Role updated', userId: req.params.userId, role });
   }
@@ -469,9 +539,9 @@ router.put(
 // ── DELETE /api/workspaces/:id/members/:userId – Remove ─────────────────────
 router.delete(
   '/:id/members/:userId',
-  // Owners may remove anyone; any member (incl. editor/viewer) may remove
+  // Owners may remove anyone; any member (incl. editor/viewer/limited) may remove
   // themselves ("Leave workspace") — enforced in the handler.
-  requireWorkspaceRole('viewer'),
+  requireWorkspaceRole('limited'),
   async (req: AuthRequest, res: Response) => {
     const isSelf = String(req.user!._id) === req.params.userId;
     if (!isSelf && (req as AuthRequest & { workspaceRole?: UserRole }).workspaceRole !== 'owner' && !req.user?.isSuperAdmin) {
@@ -491,6 +561,8 @@ router.delete(
     }
 
     await WorkspaceRepository.removeMember(req.params.id, req.params.userId);
+    // Out of every collection's people list too: coming back later starts from the role they are given then.
+    await CollectionRepository.dropFromLists(req.params.id, { userId: req.params.userId });
     invalidateCache({ cache: 'role', op: 'delete', key: `${req.params.userId}:${req.params.id}` });
     logAudit(String(req.user!._id), isSelf ? 'workspace.member.leave' : 'workspace.member.remove', {
       targetType: 'Workspace', targetId: req.params.id, ip: req.ip,
@@ -499,8 +571,12 @@ router.delete(
     revokeWorkspaceAccess(req.params.userId, req.params.id);
     // Their forks of this workspace's collections stay, detached, unless they can still read it (public).
     await detachForksWithoutSourceAccess(req.params.id);
+    // EXPLORE-R2-RELINK: a link is not tied to one person, so a removed member could come back through any open one.
+    const linksRevoked = isSelf ? 0 : await WorkspaceRepository.revokeAllInviteLinks(req.params.id);
+    // EXPLORE-R3-MEMBERS-LIVE: every removal and leave reaches the open Members lists (also the revoked links).
+    emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
 
-    return res.json({ message: 'Member removed' });
+    return res.json({ message: 'Member removed', linksRevoked });
   }
 );
 

@@ -23,6 +23,7 @@ import historyRouter from './routes/history';
 import adminRouter from './routes/admin';
 import usersRouter from './routes/users';
 import shareRouter from './routes/share';
+import { presenceRoom } from './utils/collectionAccess';
 import importExportRouter from './routes/importExport';
 import { hasNul } from './middleware/validate';
 import userProfileVariablesRouter from './routes/userProfileVariables';
@@ -194,18 +195,20 @@ io.on('connection', (socket) => {
   });
 
   socket.on('presence:open', (payload) => {
-    if (!payload || typeof payload !== 'object') return;
+    if (!userId || !payload || typeof payload !== 'object') return;
     const { workspaceId, requestId } = payload;
     if (typeof workspaceId !== 'string' || typeof requestId !== 'string' || requestId.length > 64 || !socket.rooms.has('workspace:' + workspaceId)) return;
     // The identity comes from the authenticated socket, never from the client payload (no spoofing).
-    socket.to('workspace:' + workspaceId).emit('presence:open', { requestId, user: socket.data.presenceUser });
+    // Only to the people who can open the request's collection (collection-access-spec), never back to the sender.
+    presenceRoom(userId, workspaceId, requestId).then((room) => room.except(socket.id).emit('presence:open', { requestId, user: socket.data.presenceUser })).catch(() => {});
   });
   socket.on('presence:close', (payload) => {
-    if (!payload || typeof payload !== 'object') return;
+    if (!userId || !payload || typeof payload !== 'object') return;
     const { workspaceId, requestId } = payload;
     if (typeof workspaceId !== 'string' || typeof requestId !== 'string' || requestId.length > 64 || !socket.rooms.has('workspace:' + workspaceId)) return;
     // The identity comes from the authenticated socket, never from the client payload (no spoofing).
-    socket.to('workspace:' + workspaceId).emit('presence:close', { requestId, user: socket.data.presenceUser });
+    // Only to the people who can open the request's collection (collection-access-spec), never back to the sender.
+    presenceRoom(userId, workspaceId, requestId).then((room) => room.except(socket.id).emit('presence:close', { requestId, user: socket.data.presenceUser })).catch(() => {});
   });
 });
 
@@ -369,6 +372,10 @@ app.use((req, res, next) => {
 });
 
 // ג”€ג”€ Health check ג€” always responds, reports DB state ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€ג”€
+// EXPLORE-R3-304: API answers are live data. With only Express's ETag the browser kept them and revalidated,
+// and a 304 could reach axios as an error. Routes that cache on purpose (tree, files) set their own header.
+app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+
 app.get('/api/health', (_req, res) => {
   const status = dbStatus === 'ok' ? 200 : (dbStatus === 'starting' ? 503 : 503);
   // Never leak the raw DB error (can contain a connection string) in

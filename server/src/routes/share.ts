@@ -1,14 +1,15 @@
 import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/share.schemas';
 import { Router, Request, Response } from 'express';
-import { SqlSharedLink, SqlCollection, SqlWorkspace } from '../db/sql-models';
+import { SqlSharedLink, SqlCollection, SqlWorkspace, SqlRequest, SqlFolder, SqlRequestSnapshot } from '../db/sql-models';
 import crypto from 'crypto';
 import { z } from 'zod';
-import { Op, literal } from 'sequelize';
+import { Op, literal, fn, col } from 'sequelize';
 import { sealValue } from '../utils/fieldSecrets';
 import { EnvironmentRepository, type IEnvironmentRecord } from '../repositories/EnvironmentRepository';
 import { authenticate, AuthRequest } from '../middleware/auth';
-import { getUserWorkspaceRole } from '../middleware/rbac';
+import { getUserWorkspaceRole, canSave } from '../middleware/rbac';
+import { atLeast, effectiveRole, emitCollection, emitToCollection, forClient, roleOnCollection } from '../utils/collectionAccess';
 import { UserRepository } from '../repositories/UserRepository';
 import { RequestRepository, type IRequestRecord } from '../repositories/RequestRepository';
 import { CollectionRepository } from '../repositories/CollectionRepository';
@@ -80,15 +81,16 @@ function isCardNumber(v: unknown): boolean {
 }
 const cardSecret = (key: string, v: unknown) => !placeholderOnly(v) && ((CARD_KEY_RE.test(key) && v !== '' && v != null) || isCardNumber(v));
 
-type Item = { key?: string; value?: unknown; enabled?: boolean; type?: string };
+type Item = { key?: string; value?: unknown; enabled?: boolean; type?: string; description?: unknown };
 /** Enabled key/value rows with a literal value blanked when its key looks secret. Files are never shared. */
-function safeItems(items: unknown, sensitive: RegExp, fill: Fill = BLANK): { key: string; value: string; enabled: true }[] {
+function safeItems(items: unknown, sensitive: RegExp, fill: Fill = BLANK): { key: string; value: string; enabled: true; description?: string }[] {
   if (!Array.isArray(items)) return [];
   return (items as Item[])
     .filter(i => i && typeof i.key === 'string' && i.enabled !== false && i.type !== 'file')
     .map(i => {
       const value = i.value == null ? '' : String(i.value);
-      return { key: i.key as string, value: (sensitive.test(i.key as string) && value && !placeholderOnly(value)) || cardSecret(i.key as string, value) ? fill(i.key as string) : value, enabled: true as const };
+      const description = typeof i.description === 'string' && i.description ? { description: i.description } : {};
+      return { key: i.key as string, value: (sensitive.test(i.key as string) && value && !placeholderOnly(value)) || cardSecret(i.key as string, value) ? fill(i.key as string) : value, enabled: true as const, ...description };
     });
 }
 
@@ -143,6 +145,27 @@ function safeAuth(auth: any) {
   return out;
 }
 
+/**
+ * EXPLORE-R2-SHARE-AUTH: a request set to "Inherit auth from parent" has nothing to inherit from on the public page or
+ * in a copy (folders and the collection travel without auth). Its folder's or collection's auth is used instead
+ * (placeholders only, by safeAuth), and `authFrom` says where it came from.
+ */
+function withInheritedAuth<T extends { auth?: any; folderId?: string | null }>(r: T, folders: Array<{ id: string; parentFolderId?: string | null; auth?: any }>, collection: { auth?: any }): T & { authFrom?: 'folder' | 'collection' } {
+  if (r.auth?.type !== 'inherit') return r;
+  // A raw row holds auth as JSON text.
+  const authOf = (x: any) => { try { return typeof x === 'string' ? JSON.parse(x) : x; } catch { return null; } };
+  folders = folders.map(f => ({ ...f, auth: authOf(f.auth) }));
+  collection = { auth: authOf(collection.auth) };
+  const byId = new Map(folders.map(f => [String(f.id), f]));
+  let found: any = null; let from: 'folder' | 'collection' = 'collection';
+  for (let f = r.folderId != null ? byId.get(String(r.folderId)) : undefined, n = 0; f && n < 100; f = f.parentFolderId != null ? byId.get(String(f.parentFolderId)) : undefined, n++) {
+    if (f.auth && f.auth.type !== 'inherit') { found = f.auth; from = 'folder'; break; }
+  }
+  if (!found && collection.auth && collection.auth.type !== 'inherit') found = collection.auth;
+  if (!found || found.type === 'none') return { ...r, auth: { type: 'none' } };
+  return { ...r, auth: found, authFrom: from };
+}
+
 // What an anonymous viewer (and a fork made from the link) gets of a request.
 function toSafeRequest(r: IRequestRecord, fill: Fill = BLANK) {
   return {
@@ -154,6 +177,7 @@ function toSafeRequest(r: IRequestRecord, fill: Fill = BLANK) {
     params: safeItems(r.params, SENSITIVE_QUERY_RE, fill),
     body: safeBody(r.body, fill),
     auth: safeAuth(r.auth),
+    ...((r as any).authFrom ? { authFrom: (r as any).authFrom } : {}),
   };
 }
 
@@ -227,8 +251,9 @@ function linkRow(l: SqlSharedLink, extra: Record<string, unknown>, used: string[
     accessCount: Number(l.accessCount) || 0,
     lastAccessedAt: l.lastAccessedAt,
     hasCode: !!l.codeHash,
-    locked: !!l.lockedAt,
-    attemptsLeft: Math.max(0, MAX_CODE_ATTEMPTS - (Number(l.codeAttempts) || 0)),
+    // Wrong codes block only the visitor who sent them (R4-LINK-LOCK); a link is never locked for everyone.
+    locked: false,
+    failedAttempts: Number(l.codeAttempts) || 0,
     ...extra,
   };
 }
@@ -248,12 +273,15 @@ router.get('/mine', authenticate, async (req: AuthRequest, res: Response) => {
     if (!cols.has(l.collectionId)) cols.set(l.collectionId, await SqlCollection.findByPk(l.collectionId, { raw: true }));
     if (!wss.has(l.workspaceId)) wss.set(l.workspaceId, await SqlWorkspace.findByPk(l.workspaceId, { attributes: ['id', 'name'], raw: true }));
     const col = cols.get(l.collectionId);
+    const inactive = !col || !(await creatorStillEditor(l, String(col.workspaceId)));
+    // Restricted out of the collection (or set to Can view): the link is no longer theirs to manage, so not listed.
+    if (!inactive && !atLeast(await roleOnCollection(req.user, col), 'editor')) continue;
     out.push(linkRow(l, {
       collectionId: l.collectionId,
       collectionName: col?.name ?? null,
       workspaceId: l.workspaceId,
       workspaceName: wss.get(l.workspaceId)?.name ?? null,
-      inactive: !col || !(await creatorStillEditor(l, String(col.workspaceId))),
+      inactive,
       canRevoke: true,
     }, useds.get(l.collectionId)));
   }
@@ -263,6 +291,51 @@ router.get('/mine', authenticate, async (req: AuthRequest, res: Response) => {
 
 // ---- Access code ----------------------------------------------------------------------------
 const MAX_CODE_ATTEMPTS = 3;
+
+/**
+ * Wrong access codes count per visitor, never per link: one holder of the URL must not be able to lock every partner
+ * out (R4-LINK-LOCK). A visitor is the IP plus the browser's id (x-share-client); after MAX_CODE_ATTEMPTS misses it
+ * waits a minute, doubling on every further round (at most an hour). The IP alone has a larger budget, so changing
+ * the browser id does not buy more guesses. In memory: per server process.
+ */
+const IP_CODE_ATTEMPTS = 20;
+const BLOCK_BASE_MS = 60_000;
+const BLOCK_MAX_MS = 60 * 60_000;
+interface CodeGuard { fails: number; rounds: number; until: number }
+const codeGuards = new Map<string, CodeGuard>();
+function visitorKeys(linkId: unknown, req: Request): { visitor: string; ip: string } {
+  const browser = String(req.get('x-share-client') || '');
+  const ip = `${linkId}|ip:${req.ip ?? 'unknown'}`;
+  return { ip, visitor: /^[\w-]{8,64}$/.test(browser) ? `${ip}|b:${browser}` : ip };
+}
+function guard(key: string): CodeGuard {
+  let g = codeGuards.get(key);
+  if (!g) {
+    if (codeGuards.size > 50_000) codeGuards.delete(codeGuards.keys().next().value as string);
+    codeGuards.set(key, g = { fails: 0, rounds: 0, until: 0 });
+  }
+  return g;
+}
+/** Milliseconds this visitor must still wait before trying a code; 0 = may try. */
+function codeBlockedMs(linkId: unknown, req: Request): number {
+  const { visitor, ip } = visitorKeys(linkId, req);
+  return Math.max(0, ...[visitor, ip].map((k) => (codeGuards.get(k)?.until ?? 0) - Date.now()));
+}
+function noteWrongCode(linkId: unknown, req: Request) {
+  const { visitor, ip } = visitorKeys(linkId, req);
+  for (const [key, max] of [[visitor, MAX_CODE_ATTEMPTS], [ip, IP_CODE_ATTEMPTS]] as const) {
+    if (key === ip && visitor === ip && max === IP_CODE_ATTEMPTS) continue;
+    const g = guard(key);
+    if (++g.fails >= max) {
+      g.until = Date.now() + Math.min(BLOCK_BASE_MS * 2 ** g.rounds, BLOCK_MAX_MS);
+      g.rounds++;
+      g.fails = 0;
+    }
+  }
+}
+function visitorFails(linkId: unknown, req: Request): number {
+  return codeGuards.get(visitorKeys(linkId, req).visitor)?.fails ?? 0;
+}
 const TOKEN_MAX_MS = 12 * 60 * 60 * 1000;
 
 function hashCode(code: string): string {
@@ -302,17 +375,22 @@ function accessTokenValid(link: SqlSharedLink, token: unknown): boolean {
 /** True when the link needs no code, or the request carries a valid token and the link is not locked. */
 function codeSatisfied(link: SqlSharedLink, req: Request): boolean {
   if (!link.codeHash) return true;
-  return !link.lockedAt && accessTokenValid(link, req.get('x-share-token'));
+  return accessTokenValid(link, req.get('x-share-token'));
 }
-function codeState(link: SqlSharedLink) {
+/** The code gate as this visitor sees it: their own tries, and how long they must wait after too many wrong codes. */
+function codeState(link: SqlSharedLink, req: Request) {
+  const used = Math.min(MAX_CODE_ATTEMPTS, visitorFails(link.id, req));
+  const waitMs = codeBlockedMs(link.id, req);
   return {
     requiresCode: !!link.codeHash,
-    locked: !!link.lockedAt,
-    attemptsLeft: Math.max(0, MAX_CODE_ATTEMPTS - (Number(link.codeAttempts) || 0)),
-    attemptsUsed: Math.min(MAX_CODE_ATTEMPTS, Number(link.codeAttempts) || 0),
+    locked: false,
+    attemptsLeft: MAX_CODE_ATTEMPTS - used,
+    attemptsUsed: used,
     maxAttempts: MAX_CODE_ATTEMPTS,
+    ...(waitMs ? { blocked: true, retryAfterSec: Math.ceil(waitMs / 1000) } : {}),
   };
 }
+const waitMessage = (sec: number) => `Too many wrong codes from this browser. Try again in ${sec < 60 ? `${sec} seconds` : `${Math.ceil(sec / 60)} minutes`}.`;
 
 /** A stable per-request handle for the recipient's tab (where edits are kept): not the id, not traceable, different for every link. */
 function requestKey(linkId: unknown, requestId: unknown): string {
@@ -351,22 +429,16 @@ router.get('/:shortId/snapshots/:key', shareGetLimiter, shareLinkLimiter, async 
   res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
   const found = await findLiveLink(String(req.params.shortId));
   if (!found) return res.status(404).json({ message: GONE });
-  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link) });
+  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link, req) });
   const hit = (await SnapshotRepository.listSummariesByCollection(String(found.collection.id))).find((s) => snapshotKey(found.link.id, s.id) === req.params.key);
   const rec = hit ? await SnapshotRepository.findById(hit.id) : null;
   if (!rec) return res.status(404).json({ message: 'Saved response not found' });
   return res.json(safeSnapshot(found.link.id, rec));
 });
 
-router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, res: Response) => {
-  // The body can hold variable values: nothing may cache it, index it, or leak the id in a Referer.
-  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
-  const found = await findLiveLink(String(req.params.shortId));
-  if (!found) return res.status(404).json({ message: GONE });
-  const { link, collection } = found;
-  // Without the code, the page learns only that one is needed (and whether the link is locked), never the collection.
-  if (!codeSatisfied(link, req)) return res.json(codeState(link));
-
+/** The page's view of a collection through a link: exactly what GET /:shortId returns, minus the code state. */
+async function buildPublicView(link: SqlSharedLink, collection: any) {
+  const servers = linkServers(link);
   const rawRequests = await RequestRepository.findByCollection(String(collection.id));
   // Folders are exposed by position only (no internal ids, no auth or scripts),
   // so the page can group requests the way the sidebar does (UX-023).
@@ -377,19 +449,21 @@ router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, 
     name: f.name,
     parent: f.parentFolderId != null ? (folderIndex.get(f.parentFolderId) ?? null) : null,
     order: f.order ?? 0,
+    // Only when it has one, so the version of a link whose folders have none stays what it was.
+    ...(f.description ? { description: f.description } : {}),
   }));
   // Saved responses are listed read-only under their request; the page reads one at a time (GET /:shortId/snapshots/:key).
   const snapshots = await SnapshotRepository.listSummariesByCollection(String(collection.id));
+  // The collection's auth with its sealed values opened (a raw row holds them sealed), for requests that inherit it.
+  const authHolder = (await CollectionRepository.findById(String(collection.id))) ?? {};
   const safeRequests = rawRequests.map(r => ({
     key: requestKey(link.id, r.id),
-    ...toSafeRequest(r),
+    ...toSafeRequest(withInheritedAuth(r, rawFolders as any, authHolder)),
     folder: r.folderId != null ? (folderIndex.get(r.folderId) ?? null) : null,
     order: r.order ?? 0,
     snapshots: snapshots.filter(sn => sn.requestId === r.id).map(sn => safeSnapshotSummary(link.id, sn)),
   }));
-
-  noteAccess(link.id);
-  return res.json({
+  return {
     collection: {
       name: collection.name,
       description: collection.description
@@ -401,8 +475,65 @@ router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, 
     variables: linkVariables(link).map(v => ({ key: v.key, value: v.value ?? null, secret: !!v.secret, ...(v.notShared ? { file: v.file, notShared: true } : {}) })),
     usedVariables: usedVariableNames(safeRequests.map(({ snapshots: _s, ...r }) => r)),
     expiresAt: link.expiresAt,
-    requiresCode: false,
-  });
+    // Only on a link that has servers, so the version of every older link stays what it was.
+    ...(servers ? { servers: servers.items, hostVariable: servers.hostVariable } : {}),
+  };
+}
+
+/** The version of a view: a hash of what the visitor sees, so a hidden secret edit leaves it the same. */
+const viewVersion = (view: unknown) => crypto.createHash('sha256').update(JSON.stringify(view)).digest('base64url').slice(0, 22);
+
+/**
+ * A cheap stamp of everything the view is built from (no trash filter needed: deleting removes the rows). Same stamp,
+ * same view, so the memo skips building and hashing it. Keyed by link: the request keys differ per link.
+ */
+async function viewStamp(link: SqlSharedLink, collection: any): Promise<{ stamp: string; latest: number }> {
+  const agg = (M: any) => M.findOne({ where: { collectionId: collection.id }, attributes: [[fn('COUNT', col('id')), 'n'], [fn('MAX', col('updatedAt')), 'u']], raw: true });
+  const [r, f, s] = await Promise.all([agg(SqlRequest), agg(SqlFolder), agg(SqlRequestSnapshot)]);
+  const latest = Math.max(0, ...[collection.updatedAt, r?.u, f?.u, s?.u].map((d: any) => (d ? new Date(d).getTime() || 0 : 0)));
+  return { stamp: JSON.stringify([collection.updatedAt, link.showName, r, f, s]), latest };
+}
+const versionMemo = new Map<string, { stamp: string; v: string; at: number }>();
+async function currentVersion(link: SqlSharedLink, collection: any): Promise<string> {
+  const { stamp, latest } = await viewStamp(link, collection);
+  const hit = versionMemo.get(link.id);
+  // A database that keeps whole seconds gives an edit in the same second the same stamp: trust the memo only when it
+  // was made at least a second after the latest change.
+  if (hit && hit.stamp === stamp && hit.at - latest >= 1000) return hit.v;
+  const v = viewVersion(await buildPublicView(link, collection));
+  versionMemo.delete(link.id);
+  versionMemo.set(link.id, { stamp, v, at: Date.now() });
+  if (versionMemo.size > 1000) versionMemo.delete(versionMemo.keys().next().value as string);
+  return v;
+}
+
+// The open page polls every 30 s: its own budget, so polling never eats into share-get (page loads, unlock).
+const sharePollLimiter = rateLimit({ name: 'share-poll', windowMs: 15 * 60 * 1000, max: 240, message: 'Too many requests', keyBy: (req) => 'ip:' + (req.ip ?? 'unknown') + ':' + String(req.params.shortId) });
+const sharePollLinkLimiter = rateLimit({ name: 'share-poll-link', windowMs: 15 * 60 * 1000, max: 6000, message: 'Too many requests for this link', keyBy: (req) => 'link:' + String(req.params.shortId) });
+
+/** Has the shared view changed? Every poll checks the link is still live and the code still satisfied. */
+router.get('/:shortId/version', sharePollLimiter, sharePollLinkLimiter, async (req: Request, res: Response) => {
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
+  const found = await findLiveLink(String(req.params.shortId));
+  if (!found) return res.status(404).json({ message: GONE });
+  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link, req) });
+  return res.json({ v: await currentVersion(found.link, found.collection), pollAfterMs: 30_000 });
+});
+
+router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, res: Response) => {
+  // The body can hold variable values: nothing may cache it, index it, or leak the id in a Referer.
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
+  const found = await findLiveLink(String(req.params.shortId));
+  if (!found) return res.status(404).json({ message: GONE });
+  const { link, collection } = found;
+  // Without the code, the page learns only that one is needed (and whether the link is locked), never the collection.
+  if (!codeSatisfied(link, req)) return res.json(codeState(link, req));
+
+  const view = await buildPublicView(link, collection);
+  noteAccess(link.id);
+  // "Updated <when>": the collection's last visible change time is not sent (it would date hidden edits); the page shows
+  // when it last saw the version change.
+  return res.json({ ...view, version: viewVersion(view), requiresCode: false });
 });
 
 router.post('/:shortId/unlock', shareGetLimiter, shareLinkLimiter, validate(schemas.unlockShareSchema), async (req: Request, res: Response) => {
@@ -411,31 +542,23 @@ router.post('/:shortId/unlock', shareGetLimiter, shareLinkLimiter, validate(sche
   if (!found) return res.status(404).json({ message: GONE });
   const { link } = found;
   if (!link.codeHash) return res.json({ requiresCode: false });
-  if (link.lockedAt) return res.status(423).json({ message: 'This link is locked after too many wrong codes. Ask the person who shared it.', ...codeState(link) });
-  // Take one of the attempts before looking at the code, in one atomic write: a burst (or several pods) gets
-  // 3 codes checked, not as many as arrive before the lock lands.
-  const column = SqlSharedLink.sequelize!.getQueryInterface().quoteIdentifier('codeAttempts');
-  const [taken] = await SqlSharedLink.update(
-    { codeAttempts: literal(`${column} + 1`) as unknown as number },
-    { where: { id: link.id, lockedAt: null, codeAttempts: { [Op.lt]: MAX_CODE_ATTEMPTS } } },
-  );
-  if (!taken) {
-    await link.reload();
-    return res.status(link.lockedAt ? 423 : 429).json({ message: link.lockedAt ? 'This link is locked after too many wrong codes. Ask the person who shared it.' : 'Too many attempts at once. Try again.', ...codeState(link) });
-  }
+  // Checked and counted with no await in between: a burst from one visitor gets MAX_CODE_ATTEMPTS codes checked.
+  const waitMs = codeBlockedMs(link.id, req);
+  if (waitMs) return res.status(429).json({ message: waitMessage(Math.ceil(waitMs / 1000)), ...codeState(link, req) });
   if (codeMatches(String(req.body.code), link.codeHash)) {
-    // A correct code proves the earlier misses were typos: reset the count with one atomic write (safe across pods).
-    await SqlSharedLink.update({ codeAttempts: 0 }, { where: { id: link.id, lockedAt: null } });
+    codeGuards.delete(visitorKeys(link.id, req).visitor);
     return res.json({ token: signAccessToken(link), expiresAt: link.expiresAt });
   }
-  // The attempt is already counted; the 3rd miss locks the whole link.
-  await link.reload();
-  if (link.codeAttempts >= MAX_CODE_ATTEMPTS && !link.lockedAt) {
-    const [n] = await SqlSharedLink.update({ lockedAt: new Date() }, { where: { id: link.id, lockedAt: null } });
-    if (n) logAudit(String(link.createdBy), 'share.locked', { targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip, details: { linkId: link.id, collectionId: String(link.collectionId) } }).catch(() => {});
-    await link.reload();
+  noteWrongCode(link.id, req);
+  const state = codeState(link, req);
+  // The owner's count of wrong codes (all visitors); it never locks the link.
+  const column = SqlSharedLink.sequelize!.getQueryInterface().quoteIdentifier('codeAttempts');
+  await SqlSharedLink.update({ codeAttempts: literal(`${column} + 1`) as unknown as number }, { where: { id: link.id } }).catch(() => {});
+  if (state.blocked) {
+    logAudit(String(link.createdBy), 'share.code-blocked', { targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip, details: { linkId: link.id, collectionId: String(link.collectionId) } }).catch(() => {});
+    return res.status(429).json({ message: waitMessage(state.retryAfterSec!), ...state });
   }
-  return res.status(link.lockedAt ? 423 : 401).json({ message: link.lockedAt ? 'This link is locked after too many wrong codes. Ask the person who shared it.' : 'Wrong code', ...codeState(link) });
+  return res.status(401).json({ message: 'Wrong code', ...state });
 });
 
 const MAX_LINKS_PER_COLLECTION = 20;
@@ -458,6 +581,18 @@ function linkVariables(link: SqlSharedLink): IShareVar[] {
   } catch { return []; }
 }
 
+interface IShareServer { name: string; address: string; live: boolean; default: boolean }
+interface IShareServers { hostVariable: string; items: IShareServer[] }
+
+/** The servers the visitor chooses between (public-link-clarity §4), or null on a link without them. */
+function linkServers(link: SqlSharedLink): IShareServers | null {
+  if (!link.servers) return null;
+  try {
+    const v = JSON.parse(link.servers);
+    return v && typeof v.hostVariable === 'string' && Array.isArray(v.items) && v.items.length ? v : null;
+  } catch { return null; }
+}
+
 /** What the list endpoints say about a link's variables: names and counts, never values. */
 function variableSummary(vars: IShareVar[], used: string[] = []) {
   const set = vars.filter(v => v.value).length;
@@ -471,6 +606,22 @@ async function usedNamesOf(collectionId: string): Promise<string[]> {
   return usedVariableNames((await RequestRepository.findByCollection(collectionId)).map(r => toSafeRequest(r)));
 }
 
+/**
+ * Public links of a collection are made and managed by people with Can edit on it who are full members (not limited);
+ * a collection the caller cannot open is "not found" (collection-access-spec). Returns the workspace role, or sends.
+ */
+async function shareManager(req: AuthRequest, res: Response, collection: SqlCollection): Promise<{ ok: boolean; workspaceRole?: string | null }> {
+  if (req.user!.isSuperAdmin) return { ok: true };
+  const workspaceRole = await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId));
+  const role = effectiveRole(String(req.user!._id), workspaceRole, collection as any);
+  if (!role) { res.status(404).json({ message: 'Collection not found' }); return { ok: false }; }
+  if (!atLeast(role, 'editor') || workspaceRole === 'limited') {
+    res.status(403).json({ message: 'Editor role required in this workspace to share a collection' });
+    return { ok: false };
+  }
+  return { ok: true, workspaceRole };
+}
+
 router.post('/collection/:id', authenticate, validate(schemas.createShareSchema), async (req: AuthRequest, res: Response) => {
   const { expiresInDays, label, showName, variables, accessCode: codeOpt } = req.body as z.infer<typeof schemas.createShareSchema>;
 
@@ -479,12 +630,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     return res.status(404).json({ message: 'Collection not found' });
   }
 
-  if (!req.user!.isSuperAdmin) {
-    const role = await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId));
-    if (!role || role === 'viewer') {
-      return res.status(403).json({ message: 'Editor role required in this workspace to share a collection' });
-    }
-  }
+  if (!(await shareManager(req, res, collection)).ok) return;
 
   const userId = String(req.user!._id);
   const now = new Date();
@@ -532,6 +678,29 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     if (value && secret) secretKeysWithValue.push(item.key);
     stored.push({ key: item.key, value, secret: secret || (!!value && SECRET_NAME_RE.test(item.key)), origin: fromEnv ? 'environment' : 'custom' });
   }
+  // Servers: a typed address as given (no user:pass@, no trailing slash); an environment's host variable read now, under
+  // the same rules as a shared value (a secret or a file never becomes an address).
+  let servers: IShareServers | null = null;
+  if (req.body.servers) {
+    const { hostVariable, items } = req.body.servers as NonNullable<z.infer<typeof schemas.createShareSchema>['servers']>;
+    const out: IShareServer[] = [];
+    for (const item of items) {
+      let address = item.address ?? '';
+      if (item.environmentId) {
+        const e = await EnvironmentRepository.findById(item.environmentId);
+        if (!e || String(e.workspaceId) !== String(collection.workspaceId)) return res.status(404).json({ message: 'Environment not found' });
+        const v = (e.variables ?? []).find(x => x.enabled !== false && x.key === hostVariable);
+        if (!v || v.type === 'file' || v.type === 'secret' || (v as any).isSecret === true) return res.status(400).json({ message: `${e.name} has no ${hostVariable} to use as the server's address. Type the address instead.` });
+        address = envEffective(v).trim();
+      }
+      address = sanitizeSharedUrl(address.split(/[?#]/)[0]).replace(/\/+$/, '');
+      if (!/^https?:\/\/[^\s/?#]+/i.test(address)) return res.status(400).json({ message: `“${item.name}” needs an address that starts with http:// or https://` });
+      out.push({ name: item.name, address, live: !!item.live, default: !!item.default });
+    }
+    if (!out.some(x => x.default)) out[0].default = true;
+    servers = { hostVariable, items: out };
+  }
+
   if (stored.some(v => v.value) && process.env.NODE_ENV === 'production') {
     try { sealValue('probe'); } catch {
       return res.status(409).json({ code: 'NO_ENCRYPTION_KEY', message: 'Values cannot be stored in a link until an encryption key (CERT_ENCRYPTION_KEY) is configured on the server.' });
@@ -555,6 +724,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     sourceEnvironmentId: env?.id ?? null,
     sourceEnvironmentName: env?.name ?? null,
     variables: stored.length ? JSON.stringify(stored) : null,
+    servers: servers ? JSON.stringify(servers) : null,
     codeHash: accessCode ? hashCode(accessCode) : null,
   });
 
@@ -565,6 +735,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
       linkId: link.id, collectionId: String(collection.id), expiresAt, label: label || null, envMode: mode,
       environmentName: env?.name ?? null, keys: stored.map(v => v.key),
       keysWithValue: stored.filter(v => v.value).map(v => v.key), secretKeysWithValue, accessCode: !!accessCode,
+      servers: servers?.items.map(x => x.name) ?? [],
     },
   }).catch(() => {});
 
@@ -577,6 +748,7 @@ router.post('/collection/:id', authenticate, validate(schemas.createShareSchema)
     envMode: mode,
     // Shown once, here only: the server keeps just a salted hash.
     accessCode: accessCode ?? null,
+    servers: servers?.items ?? [],
     ...variableSummary(stored, await usedNamesOf(String(collection.id)).catch(() => [])),
   });
 });
@@ -588,13 +760,9 @@ router.get('/collection/:id/links', authenticate, async (req: AuthRequest, res: 
   if (!collection) {
     return res.status(404).json({ message: 'Collection not found' });
   }
-  let workspaceRole: string | null | undefined;
-  if (!req.user!.isSuperAdmin) {
-    workspaceRole = await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId));
-    if (!workspaceRole || workspaceRole === 'viewer') {
-      return res.status(403).json({ message: 'Editor role required in this workspace to manage share links' });
-    }
-  }
+  const manager = await shareManager(req, res, collection);
+  if (!manager.ok) return;
+  const workspaceRole = manager.workspaceRole;
   const links = await SqlSharedLink.findAll({ where: { collectionId: collection.id }, order: [['createdAt', 'DESC']] });
   const now = new Date();
   const creators = new Map<string, { name: string | null; active: boolean }>();
@@ -621,10 +789,7 @@ router.get('/collection/:id/links', authenticate, async (req: AuthRequest, res: 
 router.get('/collection/:id/used-variables', authenticate, async (req: AuthRequest, res: Response) => {
   const collection = await SqlCollection.findByPk(req.params.id);
   if (!collection) return res.status(404).json({ message: 'Collection not found' });
-  if (!req.user!.isSuperAdmin) {
-    const role = await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId));
-    if (!role || role === 'viewer') return res.status(403).json({ message: 'Editor role required in this workspace to share a collection' });
-  }
+  if (!(await shareManager(req, res, collection)).ok) return;
   return res.json(await usedNamesOf(String(collection.id)).catch(() => []));
 });
 
@@ -635,7 +800,7 @@ router.get('/collection/:id/docs-export', authenticate, async (req: AuthRequest,
   res.set({ 'Cache-Control': 'no-store' });
   const collection = await SqlCollection.findByPk(req.params.id);
   if (!collection) return res.status(404).json({ message: 'Collection not found' });
-  if (!req.user!.isSuperAdmin && !(await getUserWorkspaceRole(String(req.user!._id), String(collection.workspaceId)))) {
+  if (!(await roleOnCollection(req.user, collection as any))) {
     return res.status(404).json({ message: 'Collection not found' });
   }
   let env: IEnvironmentRecord | null = null;
@@ -648,10 +813,12 @@ router.get('/collection/:id/docs-export', authenticate, async (req: AuthRequest,
   // One folder: it and everything under it, with that folder as the top level.
   const rootId = typeof req.query.folderId === 'string' && req.query.folderId ? req.query.folderId : null;
   let rootName: string | null = null;
+  let rootDescription: string | null = null;
   if (rootId) {
     const root = rawFolders.find(f => String(f.id) === rootId);
     if (!root) return res.status(404).json({ message: 'Folder not found' });
     rootName = root.name;
+    rootDescription = root.description || null;
     const inside = new Set([String(root.id)]);
     for (let grew = true; grew;) {
       grew = false;
@@ -662,8 +829,9 @@ router.get('/collection/:id/docs-export', authenticate, async (req: AuthRequest,
   }
   const folderIndex = new Map(rawFolders.map((f, i) => [f.id, i]));
   const snapshots = await SnapshotRepository.listByCollections([String(collection.id)]);
+  const authHolder = (await CollectionRepository.findById(String(collection.id))) ?? {};
   const requests = rawRequests.map(r => ({
-    ...toSafeRequest(r, PLACEHOLDER),
+    ...toSafeRequest(withInheritedAuth(r, rawFolders as any, authHolder), PLACEHOLDER),
     folder: r.folderId != null ? (folderIndex.get(r.folderId) ?? null) : null,
     order: r.order ?? 0,
     examples: snapshots.filter(s => s.requestId === r.id).map(s => { const { key: _k, ...rest } = safeSnapshot('docs', s); return rest; }),
@@ -677,8 +845,8 @@ router.get('/collection/:id/docs-export', authenticate, async (req: AuthRequest,
     return { key, value: v && !secret ? envEffective(v) : '', secret };
   });
   return res.json({
-    collection: rootName ? { name: `${collection.name} / ${rootName}`, description: null } : { name: collection.name, description: collection.description },
-    folders: rawFolders.map((f, i) => ({ key: i, name: f.name, parent: f.parentFolderId != null ? (folderIndex.get(f.parentFolderId) ?? null) : null, order: f.order ?? 0 })),
+    collection: rootName ? { name: `${collection.name} / ${rootName}`, description: rootDescription } : { name: collection.name, description: collection.description },
+    folders: rawFolders.map((f, i) => ({ key: i, name: f.name, parent: f.parentFolderId != null ? (folderIndex.get(f.parentFolderId) ?? null) : null, order: f.order ?? 0, ...(f.description ? { description: f.description } : {}) })),
     requests,
     variables,
     environmentName: env?.name ?? null,
@@ -692,12 +860,12 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
   const found = await findLiveLink(String(req.params.shortId));
   if (!found) return res.status(404).json({ message: GONE });
   const source = found.collection;
-  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link) });
+  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link, req) });
 
   const { workspaceId } = req.body;
   if (!req.user!.isSuperAdmin) {
     const role = await getUserWorkspaceRole(String(req.user!._id), String(workspaceId));
-    if (!role || role === 'viewer') {
+    if (!canSave(role)) {
       return res.status(403).json({ message: 'Editor role required in the target workspace' });
     }
   }
@@ -710,43 +878,94 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
     createdBy: userId,
     order: await CollectionRepository.countByWorkspace(workspaceId),
   });
+  // EXPLORE-FORK: the copy keeps what the public page shows: folders (names and nesting only, no auth or scripts),
+  // params, body and placeholder-only auth. Secrets stay out (toSafeRequest).
+  const rawFolders = await FolderRepository.findByCollection(String(source.id));
+  const newId = new Map(rawFolders.map(f => [String(f.id), crypto.randomUUID()]));
+  const parentOf = new Map(rawFolders.map(f => [String(f.id), f.parentFolderId != null ? String(f.parentFolderId) : null]));
+  const depth = (id: string) => { let d = 0; for (let p = parentOf.get(id); p && d < rawFolders.length; p = parentOf.get(p) ?? null) d++; return d; };
+  for (const f of [...rawFolders].sort((a, b) => depth(String(a.id)) - depth(String(b.id)))) {
+    const parent = f.parentFolderId != null ? newId.get(String(f.parentFolderId)) ?? null : null;
+    await FolderRepository.create({ id: newId.get(String(f.id)), collectionId: String(collection._id), name: f.name, parentFolderId: parent, order: f.order ?? 0 });
+  }
   const requests = await RequestRepository.findByCollection(String(source.id));
-  let order = 0;
-  for (const r of requests.map(r => toSafeRequest(r))) {
+  const authHolder = (await CollectionRepository.findById(String(source.id))) ?? {};
+  for (const raw of requests) {
+    const r = toSafeRequest(withInheritedAuth(raw, rawFolders as any, authHolder));
     await RequestRepository.create({
       collectionId: collection._id,
-      folderId: null,
+      folderId: raw.folderId != null ? newId.get(String(raw.folderId)) ?? null : null,
       name: r.name, method: r.method, url: r.url, description: r.description,
-      headers: r.headers || [], params: [], auth: { type: 'none' },
-      body: { mode: 'none' }, preRequestScript: '', testScript: '',
-      comments: [], createdBy: userId, order: order++,
+      headers: r.headers || [], params: r.params, auth: r.auth,
+      body: r.body, preRequestScript: '', testScript: '',
+      comments: [], createdBy: userId, order: raw.order ?? 0,
     });
   }
-  logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: collection._id, name: collection.name, requests: requests.length, via: 'share-link' } }).catch(() => {});
-  emitToWorkspace(workspaceId, 'collection:created', collection);
-  return res.json({ collectionId: collection._id, requests: requests.length });
+  // Each server becomes an environment named after it: its address in the host variable, plus the link's other
+  // values the page shows (a secret or a file stays out). The page picks the active one.
+  const environments: { id: string; name: string }[] = [];
+  const servers = linkServers(found.link);
+  if (servers) {
+    const others = linkVariables(found.link).filter(v => v.key !== servers.hostVariable && v.value && !v.secret && !v.notShared)
+      .map(v => ({ key: v.key, value: String(v.value), initialValue: String(v.value), enabled: true, type: 'default' }));
+    for (const srv of servers.items) {
+      const env = await EnvironmentRepository.create({
+        workspaceId, name: srv.name, createdBy: userId,
+        variables: [{ key: servers.hostVariable, value: srv.address, initialValue: srv.address, enabled: true, type: 'default' }, ...others] as any,
+      });
+      environments.push({ id: env._id, name: env.name });
+      emitToWorkspace(workspaceId, 'environment:created', env);
+    }
+  } else {
+    // EXPLORE-R3-FORKVALUES: no servers: the values the link shares (baseUrl...) still come along, in one environment
+    // named after the link's note, like a guest's synced copy.
+    const values = linkVariables(found.link).filter(v => v.value && !v.secret && !v.notShared)
+      .map(v => ({ key: v.key, value: String(v.value), initialValue: String(v.value), enabled: true, type: 'default' }));
+    if (values.length) {
+      const env = await EnvironmentRepository.create({ workspaceId, name: String(found.link.label || collection.name), createdBy: userId, variables: values as any });
+      environments.push({ id: env._id, name: env.name });
+      emitToWorkspace(workspaceId, 'environment:created', env);
+    }
+  }
+  logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: collection._id, name: collection.name, requests: requests.length, via: 'share-link', environments: environments.map(e => e.name) } }).catch(() => {});
+  await emitCollection(workspaceId, collection, 'collection:created');
+  return res.json({ collectionId: collection._id, requests: requests.length, environments });
 });
+
+/**
+ * The creator (while they still have Can edit on the collection), a workspace owner or a super admin manages a link.
+ * A creator restricted out of the collection does not (the link itself keeps working; owners still manage it).
+ */
+async function mayManageLink(user: AuthRequest['user'], link: SqlSharedLink): Promise<boolean> {
+  if (user!.isSuperAdmin) return true;
+  const col = await SqlCollection.findByPk(link.collectionId, { raw: true }) as any;
+  if (!col) return String(link.createdBy) === String(user!._id);
+  if ((await getUserWorkspaceRole(String(user!._id), String(col.workspaceId))) === 'owner') return true;
+  return String(link.createdBy) === String(user!._id) && atLeast(await roleOnCollection(user, col), 'editor');
+}
+/** Why a link cannot be managed: its creator lost edit access (R4-REMOVED-CREATOR-TEXT), or it is someone else's. */
+const manageRefusal = (user: AuthRequest['user'], link: SqlSharedLink, verb: 'manage' | 'revoke') => (String(link.createdBy) === String(user!._id)
+  ? `You no longer have edit access to this collection, so only a workspace owner can ${verb} this link.`
+  : `Only the creator or a workspace owner can ${verb} this link`);
 
 // The creator, a workspace owner or a super admin clears a lock, or replaces the code (which also clears it).
 router.post('/:shortId/reset', authenticate, validate(schemas.resetShareSchema), async (req: AuthRequest, res: Response) => {
   if (!SHORT_ID_RE.test(String(req.params.shortId))) return res.status(404).json({ message: 'Link not found' });
   const link = await SqlSharedLink.findOne({ where: { shortId: req.params.shortId } });
   if (!link) return res.status(404).json({ message: 'Link not found' });
-  if (!req.user!.isSuperAdmin && String(link.createdBy) !== String(req.user!._id)) {
-    const col = await SqlCollection.findByPk(link.collectionId);
-    const role = col ? await getUserWorkspaceRole(String(req.user!._id), String(col.workspaceId)) : null;
-    if (role !== 'owner') return res.status(403).json({ message: 'Only the creator or a workspace owner can manage this link' });
-  }
+  if (!(await mayManageLink(req.user, link))) return res.status(403).json({ message: manageRefusal(req.user, link, 'manage') });
   const base = { targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip, details: { linkId: link.id, collectionId: String(link.collectionId) } };
+  // Both lift every visitor's wait on this link.
+  for (const k of codeGuards.keys()) if (k.startsWith(link.id + '|')) codeGuards.delete(k);
   if (req.body.action === 'unlock') {
     await link.update({ codeAttempts: 0, lockedAt: null });
     logAudit(String(req.user!._id), 'share.unlock', base).catch(() => {});
-    return res.json({ ...codeState(link) });
+    return res.json({ ...codeState(link, req) });
   }
   const code = req.body.code ?? randomCode();
   await link.update({ codeHash: hashCode(code), codeAttempts: 0, lockedAt: null });
   logAudit(String(req.user!._id), 'share.code_reset', base).catch(() => {});
-  return res.json({ accessCode: code, ...codeState(link) });
+  return res.json({ accessCode: code, ...codeState(link, req) });
 });
 
 router.delete('/:shortId', authenticate, async (req: AuthRequest, res: Response) => {
@@ -757,11 +976,7 @@ router.delete('/:shortId', authenticate, async (req: AuthRequest, res: Response)
   if (!link) {
     return res.status(404).json({ message: 'Link not found' });
   }
-  if (!req.user!.isSuperAdmin && String(link.createdBy) !== String(req.user!._id)) {
-    const col = await SqlCollection.findByPk(link.collectionId);
-    const role = col ? await getUserWorkspaceRole(String(req.user!._id), String(col.workspaceId)) : null;
-    if (role !== 'owner') return res.status(403).json({ message: 'Only the creator or a workspace owner can revoke this link' });
-  }
+  if (!(await mayManageLink(req.user, link))) return res.status(403).json({ message: manageRefusal(req.user, link, 'revoke') });
   await link.destroy();
   logAudit(String(req.user!._id), 'share.revoke', {
     targetType: 'Workspace', targetId: String(link.workspaceId), ip: req.ip,

@@ -393,6 +393,7 @@ test.describe('O — connections (real servers)', () => {
     await expect(page.getByTestId('connection-url-input')).toHaveValue('ws://127.0.0.1:1/keep');
     await page.getByTestId('request-save-btn').click();
     await page.getByTestId('save-req-name-input').fill(name);
+    await page.getByTestId('save-req-submit-btn').locator('xpath=ancestor::form').getByRole('button', { name: 'ConnCol', exact: true }).click(); // nothing is preselected (EXPLORE-R3-SAVEPICK)
     await page.getByTestId('save-req-submit-btn').click();
     await expect(treeNode(page, name)).toBeVisible();
     await page.getByTestId('new-connection-btn').click(); // move focus to another tab

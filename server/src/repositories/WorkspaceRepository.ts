@@ -150,9 +150,29 @@ export const WorkspaceRepository = {
       if (!ws || ws.members.some(m => String(m.userId) === userId)) continue;
       if (!(await this.inviterCanGrant(ws, inv.invitedBy))) continue;
       await this.addMember(ws.id, userId, inv.role, inv.invitedBy);
+      // Collection access: collections shared with this email (Share > People > Invite) now list the user.
+      const { CollectionRepository } = await import('./CollectionRepository');
+      await CollectionRepository.claimEmailEntries(ws.id, email, userId);
       joined.push(ws.id);
     }
     return joined;
+  },
+
+  /**
+   * A person who joined another way (invite link, added by a super admin) takes the collection entries shared with their
+   * email (Share > People > Invite), and their pending invite there is used up. SEC15: a self-registered account has not
+   * proven its email, so it claims only when an invite for it was sent after the account existed. `trusted`: an admin
+   * chose this account by its email.
+   */
+  async claimForNewMember(workspaceId: string, userId: string, trusted = false): Promise<void> {
+    const user = await UserRepository.findById(userId);
+    if (!user?.email) return;
+    const email = user.email.toLowerCase();
+    const invite = await SqlWorkspaceInvite.findOne({ where: { workspaceId, email } });
+    if (!trusted && user.selfRegistered && !(invite && invite.createdAt > user.createdAt)) return;
+    if (invite) await SqlWorkspaceInvite.destroy({ where: { id: invite.id } });
+    const { CollectionRepository } = await import('./CollectionRepository');
+    await CollectionRepository.claimEmailEntries(workspaceId, email, userId);
   },
 
   // Invite links: the token is never stored, only its sha256.
@@ -176,6 +196,12 @@ export const WorkspaceRepository = {
   async revokeInviteLink(workspaceId: string, linkId: string): Promise<boolean> {
     const [n] = await SqlWorkspaceInviteLink.update({ revokedAt: new Date() }, { where: { id: linkId, workspaceId, revokedAt: null } });
     return n > 0;
+  },
+
+  /** Turns off every link of the workspace that can still be used; returns how many. */
+  async revokeAllInviteLinks(workspaceId: string): Promise<number> {
+    const [n] = await SqlWorkspaceInviteLink.update({ revokedAt: new Date() }, { where: { workspaceId, revokedAt: null, expiresAt: { [Op.gt]: new Date() } } });
+    return n;
   },
 
   findInviteLinkByToken(token: string) {

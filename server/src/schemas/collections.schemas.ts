@@ -11,12 +11,22 @@ export const requestAuthSchema = z.object({
   oauth2: z.record(z.string(), z.any()).optional()
 }).strict();
 
+// Descriptions (docs/plans/descriptions-spec.md): an edit from the app or the API may set at most this many characters.
+// Imported descriptions are kept whole, and a save that resends an unchanged longer one is not an edit of it.
+export const DESCRIPTION_LIMIT = 100_000;
+export const DESCRIPTION_TOO_LONG = 'The description is longer than 100,000 characters.';
+/** True when `next` would store a description over the limit that differs from the stored one. */
+export const descriptionTooLong = (next: unknown, stored?: string | null) =>
+  typeof next === 'string' && next.length > DESCRIPTION_LIMIT && next !== (stored ?? '');
+
 export const createCollectionSchema = z.object({
   name: z.string().trim().min(1),
   description: z.string().optional(),
   variables: z.any().optional(),
   preRequestScript: z.string().optional(),
-  testScript: z.string().optional()
+  testScript: z.string().optional(),
+  // A duplicate: the collection whose "Who can open it" and people list the copy keeps (same workspace only).
+  copyAccessFrom: z.string().optional()
 }).strict();
 
 export const updateCollectionSchema = z.object({
@@ -239,3 +249,18 @@ export const findReplaceApplySchema = z.object({
   include: z.record(z.string().max(36), z.union([z.literal('all'), z.array(z.string().max(100)).max(20_000)])).optional(),
   exclude: z.array(z.string().max(36)).max(5000).optional(),
 }).strict();
+
+// Collection access (docs/plans/collection-access-spec.md): "Who can open it", and one person's access in the list.
+const listedRole = z.enum(['viewer', 'editor']);
+export const updateCollectionAccessSchema = z.object({
+  access: z.enum(['everyone', 'listed']),
+  // Restricting: the members ticked in the confirmation keep their access (added to the list).
+  keep: z.array(z.object({ userId: z.string().min(1).max(36), role: listedRole }).strict()).max(1000).optional(),
+}).strict();
+
+export const updateCollectionPersonSchema = z.object({
+  userId: z.string().min(1).max(36).optional(),
+  email: z.string().trim().toLowerCase().email().max(255).optional(),
+  // null: out of the list (Remove access / Back to workspace role).
+  role: listedRole.nullable(),
+}).strict().refine((b) => !!b.userId !== !!b.email, { message: 'userId or email required' });

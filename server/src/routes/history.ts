@@ -5,6 +5,7 @@ import { Router, Response } from 'express';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { requireWorkspaceRole } from '../middleware/rbac';
 import { requireRoleOnCollection } from '../middleware/resolveWorkspace';
+import { visibleCollections } from '../utils/collectionAccess';
 import { Op } from 'sequelize';
 import { SqlHistory, SqlUser } from '../db/sql-models';
 import { sanitizeRequestSnapshot } from '../utils/historySnapshot';
@@ -16,7 +17,7 @@ const router = Router();
 router.use(authenticate);
 
 // ── POST /api/workspaces/:workspaceId/history ───────────────────────────────
-router.post('/workspaces/:workspaceId/history', validate(schemas.createHistoryEntrySchema), requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
+router.post('/workspaces/:workspaceId/history', validate(schemas.createHistoryEntrySchema), requireWorkspaceRole('limited'), async (req: AuthRequest, res: Response) => {
   const { workspaceId } = req.params;
   const userId = req.user!._id || req.user!.id;
   const {
@@ -65,7 +66,27 @@ function historyRow(i: SqlHistory) {
   return { ...rest, requestSnapshot: { method, url, rawUrl, name, requestId }, responseSnapshot: { status: i.statusCode }, _id: i.id };
 }
 
-router.get('/workspaces/:workspaceId/history', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
+/**
+ * History is personal and stays (collection-access-spec), but an entry sent from a collection the user can no longer
+ * open is not linked to it any more: no request id (it opens as a new unsaved request) and `noAccess` names the
+ * collection for "No access to <collection>".
+ */
+async function unlinkLost(user: AuthRequest['user'], workspaceId: string, rows: any[]) {
+  const ids = [...new Set(rows.map((r) => r.requestSnapshot?.requestId).filter((x) => typeof x === 'string' && x))] as string[];
+  if (!ids.length || user!.isSuperAdmin) return rows;
+  const { SqlRequest } = await import('../db/sql-models');
+  const found = await SqlRequest.findAll({ where: { id: ids }, attributes: ['id', 'collectionId'], raw: true }) as any[];
+  const collectionOf = new Map(found.map((r) => [String(r.id), String(r.collectionId)]));
+  const visible = await visibleCollections(user!, workspaceId);
+  return rows.map((r) => {
+    const c = collectionOf.get(String(r.requestSnapshot?.requestId));
+    if (!c || visible.can(c)) return r;
+    const { requestId: _gone, ...snapshot } = r.requestSnapshot;
+    return { ...r, requestSnapshot: snapshot, noAccess: { collectionName: visible.names.get(c) ?? 'this collection' } };
+  });
+}
+
+router.get('/workspaces/:workspaceId/history', requireWorkspaceRole('limited'), async (req: AuthRequest, res: Response) => {
   const { method, status, page = '1', limit = '50' } = req.query as Record<string, string>;
   const where: any = {
     userId: req.user!._id || req.user!.id,
@@ -86,7 +107,7 @@ router.get('/workspaces/:workspaceId/history', requireWorkspaceRole('viewer'), a
     limit: limitNum,
   });
   const total = await SqlHistory.count({ where });
-  return res.json({ items: items.map(historyRow), total });
+  return res.json({ items: await unlinkLost(req.user, req.params.workspaceId, items.map(historyRow)), total });
 });
 
 // ── GET /api/history/:id ────────────────────────────────────────────────────
@@ -98,7 +119,7 @@ router.get('/history/:id', async (req: AuthRequest, res: Response) => {
     }
   });
   if (!item) return res.status(404).json({ message: 'Not found' });
-  return res.json(historyJson(item));
+  return res.json((await unlinkLost(req.user, String(item.workspaceId), [historyJson(item)]))[0]);
 });
 
 // ── DELETE /api/history/:id ─────────────────────────────────────────────────
@@ -140,7 +161,7 @@ router.delete('/history', async (req: AuthRequest, res: Response) => {
 });
 
 // ── DELETE /api/workspaces/:workspaceId/history – Clear all ─────────────────
-router.delete('/workspaces/:workspaceId/history', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
+router.delete('/workspaces/:workspaceId/history', requireWorkspaceRole('limited'), async (req: AuthRequest, res: Response) => {
   const freed = (await SqlHistory.sum('responseSizeBytes', { where: { userId: req.user!._id || req.user!.id, workspaceId: req.params.workspaceId } })) || 0;
   await SqlHistory.destroy({ where: { userId: req.user!._id || req.user!.id, workspaceId: req.params.workspaceId } });
   const user = await UserRepository.findById(req.user!._id || req.user!.id);

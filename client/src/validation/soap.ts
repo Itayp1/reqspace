@@ -480,6 +480,16 @@ export function parseLibxmlErrors(errors: { rawMessage: string }[], els?: El[], 
       if (idx >= 0) {
         issue.line = els[idx].line; issue.column = els[idx].col; issue.path = pathOf(els, idx); issue.token = els[idx].name;
         // MTOM/XOP: <xop:Include href="cid:..."/> stands for base64 content sent as an attachment.
+        // EXPLORE-B5: "x is not expected (expected: y)" where no y is among x's siblings means y is missing, not x misplaced.
+        if (say && /This element is not expected\./.test(m[2]) && issue.expected) {
+          const wanted = issue.expected.split(', ').map((n) => n.replace(/^[^:]*:/, ''));
+          const parent = els[idx].parent;
+          if (!els.some((c) => c.parent === parent && wanted.includes(c.local))) {
+            const list = issue.expected;
+            const many = wanted.length > 1;
+            say = (n) => (many ? `A required element is missing before ${n} (expected one of: ${list})` : `Required element ${list} is missing (found ${n} in its place)`);
+          }
+        }
         if (/Element content is not allowed, because the type definition is simple/.test(issue.message) && els.some((c) => c.parent === idx && c.local === 'Include' && c.ns === XOP_NS)) {
           issue.severity = 'info';
           issue.message = 'xop:Include (MTOM) stands for binary content sent as an attachment; that content was not checked';
@@ -542,7 +552,49 @@ export function remapToRaw(issues: ValidationIssue[], raw: string, resolved: str
 }
 
 /** Line and column out of a browser XML parser error (Chrome: "error on line 6 at column 23: ...", Firefox: "Line Number 4, Column 9"). */
-export function parseXmlParserError(text: string): { message: string; line?: number; column?: number } {
+/**
+ * Why a body that looks like XML is not well-formed (the parser's first line), or null when it is fine or is not XML
+ * at all. Cheap: a DOMParser pass, for the warning on Send (R4-SOAP-SEND-XML).
+ */
+export function xmlWellFormedProblem(text: string): string | null {
+  if (!text.trimStart().startsWith('<') || typeof DOMParser === 'undefined') return null;
+  const err = new DOMParser().parseFromString(text, 'application/xml').querySelector('parsererror');
+  if (!err) return null;
+  const { message, line } = parseXmlParserError(err.textContent || '', text);
+  return (message || 'not well-formed').split('\n')[0].trim() + (line ? ` (line ${line})` : '');
+}
+
+export function parseXmlParserError(text: string, xml?: string): { message: string; line?: number; column?: number } {
+  const p = parseXmlParserPosition(text);
+  // The parser may write {namespace}ns1:id: the prefix already says it, as the document does.
+  p.message = p.message.replace(/\{[^}\s]*\}(?=[A-Za-z_][\w.-]*:)/g, '');
+  return xml && p.line ? unfinishedTagAt(xml, p) ?? p : p;
+}
+
+/**
+ * EXPLORE-B5: a tag without its '>' is noticed only where the next one starts (often the next line). When the reported
+ * position is inside a tag that was never closed, point at where that tag starts and say what is missing.
+ */
+function unfinishedTagAt(xml: string, p: { line?: number; column?: number }): { message: string; line: number; column: number } | null {
+  const lines = xml.split('\n');
+  if (!p.line || p.line > lines.length) return null;
+  let offset = lines.slice(0, p.line - 1).reduce((n, l) => n + l.length + 1, 0) + Math.max(0, (p.column ?? 1) - 1);
+  offset = Math.min(offset, xml.length);
+  const lt = xml.lastIndexOf('<', offset - 1);
+  if (lt < 0) return null;
+  // Unfinished: another tag (or the end) comes before this one's '>'.
+  const gt = xml.indexOf('>', lt + 1), nextLt = xml.indexOf('<', lt + 1);
+  if (gt !== -1 && (nextLt === -1 || gt < nextLt)) return null;
+  const tag = /^<(\/?[A-Za-z_][\w:.-]*)/.exec(xml.slice(lt));
+  if (!tag) return null;
+  const before = xml.slice(0, lt);
+  const line = before.split('\n').length;
+  const column = lt - before.lastIndexOf('\n');
+  const what = tag[1].startsWith('/') ? 'closing tag' : 'tag';
+  return { message: `The ${what} <${tag[1]} is missing its '>'`, line, column };
+}
+
+function parseXmlParserPosition(text: string): { message: string; line?: number; column?: number } {
   const t = (text || '').replace(/^This page contains the following errors:/, '').trim();
   let m = /error on line (\d+) at column (\d+):\s*([^\n]*)/i.exec(t);
   if (m) return { message: m[3].trim(), line: Number(m[1]), column: Number(m[2]) };

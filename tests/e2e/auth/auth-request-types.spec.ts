@@ -196,6 +196,24 @@ test.describe('Auth types', () => {
     await page.keyboard.press('Escape');
   });
 
+  // EXPLORE-R2-AUTH: a request added in the tree was "No Auth", so the collection's Bearer was silently not sent.
+  test('a new request starts as Inherit auth from parent, like in Postman', async ({ page }) => {
+    await registerUser(page, 'inhdef');
+    const ws = await (await page.request.get('/api/workspaces')).json();
+    const list = Array.isArray(ws) ? ws : ws.workspaces;
+    const wsId = (list.find((w: any) => w.isPersonal) ?? list[0])._id;
+    const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Inh Default' } })).json();
+    const created = await page.request.post(`/api/collections/${col._id}/requests`, { data: { name: 'Fresh', method: 'GET', url: '' } });
+    expect((await created.json()).auth).toEqual({ type: 'inherit' });
+    // An explicit choice is kept.
+    const none = await page.request.post(`/api/collections/${col._id}/requests`, { data: { name: 'Bare', method: 'GET', url: '', auth: { type: 'none' } } });
+    expect((await none.json()).auth).toEqual({ type: 'none' });
+    await page.goto('/');
+    await page.getByTestId('new-tab-btn').click();
+    await page.getByTestId('req-tab-authorization').click();
+    await expect(page.getByTestId('auth-type-select')).toHaveValue('inherit');
+  });
+
   test('a request set to inherit sends the collection auth', async ({ page }) => {
     await login(page);
     await reloadAndOpen(page, 'Inherit Req');

@@ -7,7 +7,7 @@ import api from '../../api/axios';
 import { useAuthStore } from '../../store/authStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useEnvironmentStore } from '../../store/environmentStore';
-import type { MissingVariable } from '../../utils/missingVariables';
+import { valuesToCreate, type MissingVariable } from '../../utils/missingVariables';
 
 type Scope = 'profile' | 'environment' | 'global' | 'collection';
 interface Row { scope: Scope; envId: string; value: string; secret: boolean }
@@ -18,6 +18,8 @@ const SCOPES: Scope[] = ['profile', 'environment', 'collection', 'global'];
 interface WorkspaceProps {
   mode?: 'workspace';
   missing: MissingVariable[];
+  /** Every variable the send/run uses: an environment that lacks one the active environment supplies is not offered as a switch. */
+  used?: string[];
   collectionId: string;
   onCreated: () => void;
   onRunAnyway: () => void;
@@ -96,7 +98,7 @@ function PublicMissingVariables({ missing, requestName, onSave, onRunAnyway, onC
   );
 }
 
-function WorkspaceMissingVariables({ missing, collectionId, onCreated, onRunAnyway, onCancel }: WorkspaceProps) {
+function WorkspaceMissingVariables({ missing, used = [], collectionId, onCreated, onRunAnyway, onCancel }: WorkspaceProps) {
   const canWrite = ['editor', 'owner'].includes(useAuthStore(s => s.activeWorkspace?.myRole) || '');
   const activeEnvironmentId = useEnvironmentStore(s => s.activeEnvironmentId);
   const environments = useEnvironmentStore(s => s.environments);
@@ -116,9 +118,30 @@ function WorkspaceMissingVariables({ missing, collectionId, onCreated, onRunAnyw
     .map(e => ({ env: e, names: missing.map(m => m.name).filter(n => e.variables?.some((v: any) => v.key === n && v.enabled !== false)) }))
     .filter(x => x.names.length > 0)
     .sort((x, y) => y.names.length - x.names.length);
+  // Names the active environment supplies that nothing else would after a switch (globals, the collection and
+  // Personal stay in effect). An environment that lacks one is not switched to: its values are copied instead.
+  const has = (vars: any[] | undefined, n: string) => !!vars?.some((v: any) => v.key === n && v.enabled !== false);
+  const st = useEnvironmentStore.getState();
+  const colVars = useCollectionStore.getState().collections.find(c => c._id === collectionId)?.variables;
+  const activeVars = environments.find(e => e._id === activeEnvironmentId)?.variables;
+  const lostBy = (e: any) => used.filter(n => has(activeVars, n) && !has(e.variables, n)
+    && !has(st.globalEnvironment?.variables, n) && !has(colVars, n) && !has(st.userProfileVariables, n));
   const best = ranked[0];
   const others = ranked.slice(1);
-  const activate = (envId: string) => { useEnvironmentStore.getState().setActiveEnvironmentId(envId); onCreated(); };
+  const bestLost = best ? lostBy(best.env) : [];
+  const activate = async (envId: string) => {
+    const e = environments.find(x => x._id === envId)!;
+    if (!lostBy(e).length) { useEnvironmentStore.getState().setActiveEnvironmentId(envId); onCreated(); return; }
+    // Copy the values it defines into the active environment (Personal for a viewer), keeping the active one.
+    const scope: Scope = canWrite && activeEnvironmentId ? 'environment' : 'profile';
+    const items: [string, Row][] = missing.filter(m => has(e.variables, m.name)).map(m => {
+      const v: any = e.variables.find((x: any) => x.key === m.name && x.enabled !== false);
+      return [m.name, { scope, envId: activeEnvironmentId || '', value: String(v.currentValue ?? v.initialValue ?? v.value ?? ''), secret: v.type === 'secret' }];
+    });
+    setBusy(true);
+    try { await saveScope(scope, items); setBusy(false); onCreated(); }
+    catch { setBusy(false); setFormOpen(true); setError(`Couldn't copy the values from ${e.name}. Try again or create them yourself.`); }
+  };
   const activeEnvName = environments.find(e => e._id === activeEnvironmentId)?.name;
   const [formOpen, setFormOpen] = useState(!best);
   // Without a recommendation the form is the only thing to do, so it is never collapsible.
@@ -167,7 +190,7 @@ function WorkspaceMissingVariables({ missing, collectionId, onCreated, onRunAnyw
     setError('');
     const bad = new Set<string>();
     for (const scope of SCOPES) {
-      const items = Object.entries(rows).filter(([k, r]) => r.scope === scope && !done.current.has(k));
+      const items = valuesToCreate(rows).filter(([k, r]) => r.scope === scope && !done.current.has(k));
       if (!items.length) continue;
       try { await saveScope(scope, items); items.forEach(([k]) => done.current.add(k)); }
       catch { items.forEach(([k]) => bad.add(k)); }
@@ -201,9 +224,12 @@ function WorkspaceMissingVariables({ missing, collectionId, onCreated, onRunAnyw
                     <span className="font-mono" translate="no">{best.names[0]}</span></> : (missing.length === 2 ? 'both variables' : `all ${missing.length} variables`)) : <>{best.names.length} of {missing.length} variables: {best.names.map((n, i) => <span key={n}>{i > 0 && ', '}<span className="font-mono" translate="no">{n}</span></span>)}</>}
                 </div>
                 <div className="text-xs text-text-muted">{activeEnvName ? `Active environment: ${activeEnvName}.` : 'You have no active environment.'}</div>
+                {bestLost.length > 0 && <div className="text-xs text-text-muted" data-testid="missing-var-copy-note">
+                  {best.env.name} has no {bestLost.map((n, i) => <span key={n}>{i > 0 && ', '}<span className="font-mono" translate="no">{n}</span></span>)}, so {activeEnvName} stays active and the {best.names.length > 1 ? 'values are' : 'value is'} copied into {canWrite ? activeEnvName : 'your Personal variables'}.
+                </div>}
               </div>
-              <Button variant="primary" data-testid="missing-var-activate-env" autoFocus disabled={busy} onClick={() => activate(best.env._id)}
-                className="max-sm:h-11 max-sm:w-full whitespace-normal">Use {best.env.name} and send <ArrowRight size={14} aria-hidden="true" /></Button>
+              <Button variant="primary" data-testid={bestLost.length ? 'missing-var-copy-env' : 'missing-var-activate-env'} autoFocus disabled={busy} onClick={() => activate(best.env._id)}
+                className="max-sm:h-11 max-sm:w-full whitespace-normal">{bestLost.length ? `Copy from ${best.env.name} and send` : `Use ${best.env.name} and send`} <ArrowRight size={14} aria-hidden="true" /></Button>
             </div>
           )}
           {others.length > 0 && (
@@ -254,7 +280,7 @@ function WorkspaceMissingVariables({ missing, collectionId, onCreated, onRunAnyw
               })}
             </tbody>
           </table>
-          <p className="text-xs text-text-muted">Leaving a value empty creates the variable with an empty string.</p>
+          <p className="text-xs text-text-muted">A variable left empty is not created: it is sent as written and asked for again next time.</p>
           <div aria-live="polite">{error && <div role="alert" className="bg-danger-subtle border border-danger/30 text-danger p-2 rounded text-sm">{error}</div>}</div>
           </Wrap>
         </div>
@@ -262,7 +288,7 @@ function WorkspaceMissingVariables({ missing, collectionId, onCreated, onRunAnyw
           <Button variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>
           <Button variant="secondary" onClick={onRunAnyway} disabled={busy} title="Requests that use these variables will send the text as written, for example {{apiKey}}.">Run Anyway</Button>
           {formOpen && <Button variant="primary" data-testid="missing-variables-create" onClick={create} disabled={busy}>
-            {busy ? 'Creating…' : `Create & Run (${missing.length})`}
+            {busy ? 'Creating…' : `Create & Run (${valuesToCreate(rows).length})`}
           </Button>}
         </div>
       </div>

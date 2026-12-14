@@ -13,6 +13,7 @@ export interface ICollectionRecord {
   preRequestScript: string;
   testScript: string;
   roles: any[];
+  access: 'everyone' | 'listed';
   order: number;
   createdBy: string;
   createdAt: Date;
@@ -30,6 +31,7 @@ function sqlToRecord(c: SqlCollection): ICollectionRecord {
     preRequestScript: c.preRequestScript,
     testScript: c.testScript,
     roles: typeof c.roles === 'string' ? JSON.parse(c.roles) : (c.roles || []),
+    access: c.access === 'listed' ? 'listed' : 'everyone',
     order: c.order,
     createdBy: c.createdBy,
     createdAt: c.createdAt,
@@ -60,6 +62,8 @@ export const CollectionRepository = {
     preRequestScript?: string;
     testScript?: string;
     order?: number;
+    access?: 'everyone' | 'listed';
+    roles?: unknown[];
   }, transaction?: Transaction): Promise<ICollectionRecord> {
     return sqlToRecord(await SqlCollection.create({
       id: data.id ?? uuidv4(),
@@ -70,7 +74,8 @@ export const CollectionRepository = {
       auth: JSON.stringify(data.auth || { type: 'none' }),
       preRequestScript: data.preRequestScript || '',
       testScript: data.testScript || '',
-      roles: '[]',
+      roles: JSON.stringify(data.roles ?? []),
+      ...(data.access ? { access: data.access } : {}),
       order: data.order ?? 0,
       createdBy: data.createdBy,
     }, { transaction }));
@@ -86,8 +91,45 @@ export const CollectionRepository = {
     // `undefined` means "not supplied"; an explicit auth of any shape, {}
     // included, is a real change and has to be stored.
     if (data.auth !== undefined) patch.auth = JSON.stringify(data.auth);
+    if (data.roles !== undefined) patch.roles = JSON.stringify(data.roles);
     await SqlCollection.update(patch, { where: { id } });
     return this.findById(id);
+  },
+
+  /**
+   * Rewrites the people lists of a workspace's collections (collection access): `fn` gets each list and returns the new
+   * one, or null for no change. Returns the ids of the collections changed.
+   */
+  async rewriteLists(workspaceId: string, fn: (list: any[]) => any[] | null): Promise<string[]> {
+    const rows = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id', 'roles'], raw: true }) as any[];
+    const changed: string[] = [];
+    for (const r of rows) {
+      let list: any[] = [];
+      try { list = JSON.parse(r.roles || '[]'); } catch { /* unreadable: treated as empty */ }
+      if (!Array.isArray(list) || !list.length) continue;
+      const next = fn(list);
+      if (!next) continue;
+      await SqlCollection.update({ roles: JSON.stringify(next) }, { where: { id: r.id } });
+      changed.push(String(r.id));
+    }
+    return changed;
+  },
+
+  /** An invited email signed in as `userId`: the collections that listed the email now list the user. */
+  async claimEmailEntries(workspaceId: string, email: string, userId: string): Promise<string[]> {
+    const e = email.toLowerCase();
+    return this.rewriteLists(workspaceId, (list) => {
+      if (!list.some((x) => typeof x?.email === 'string' && x.email.toLowerCase() === e)) return null;
+      const out = list.filter((x) => String(x?.userId ?? '') !== userId);
+      return out.map((x) => (typeof x?.email === 'string' && x.email.toLowerCase() === e ? { userId, role: x.role } : x));
+    });
+  },
+
+  /** A person leaves every list of a workspace (removed from it, or their invite was cancelled). */
+  async dropFromLists(workspaceId: string, who: { userId?: string; email?: string }): Promise<string[]> {
+    const e = who.email?.toLowerCase();
+    const match = (x: any) => (who.userId && String(x?.userId ?? '') === who.userId) || (!!e && typeof x?.email === 'string' && x.email.toLowerCase() === e);
+    return this.rewriteLists(workspaceId, (list) => (list.some(match) ? list.filter((x) => !match(x)) : null));
   },
 
   async delete(id: string): Promise<void> {

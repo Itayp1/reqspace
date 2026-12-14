@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>reqSpace prototype template</title>
+<!--
+  reqSpace PROTOTYPE TEMPLATE. The app look lives in proto/base.css + proto/base.js (rebuilt 2026-12-11 from the running
+  app with Playwright; tokens from client/src/index.css). This file holds ONLY the feature: keep it small.
+
+  How to use (see .claude/agents/uiux.md):
+    cp docs/plans/prototype-template.html docs/plans/<feature>-prototype.html
+    then Edit the FEATURE block below. Never rewrite the whole file, never copy base.css/base.js into it.
+  Extension points (all optional): SEED, STATES, VARIANTS + V(), protoExtra, afterRenderHooks, Object.assign(A, {...}),
+  and any render* function redefined here (renderBody, renderFileCell, renderEnvFooter, renderResponse, ...).
+  Public share page (/share/<token>): S.screen = 'share', data in S.share, hooks renderShare* (see proto/base.js).
+  Feature CSS goes in the <style> below. Single file for sharing: node scripts/proto-inline.mjs <prototype>.
+-->
+<link rel="stylesheet" href="proto/base.css">
+<style>
+/* feature CSS: descriptions (docs/plans/descriptions-spec.md) */
+.dsc{display:flex;flex-direction:column;gap:8px;flex:1;min-height:0}
+.dsc-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.seg2{display:inline-flex;border:1px solid var(--color-border);border-radius:6px;overflow:hidden}
+.seg2 button{height:28px;padding:0 12px;border:0;background:var(--color-background);font-size:13px;color:var(--color-text-muted)}
+.seg2 button.on{background:var(--color-hover);color:var(--color-text);font-weight:600}
+.dsc textarea{flex:1;min-height:200px;width:100%;resize:vertical;border:1px solid var(--color-border);border-radius:6px;padding:10px 12px;font:13px/1.55 var(--font-mono);background:var(--color-background);color:var(--color-text)}
+.dsc textarea:focus{outline:2px solid color-mix(in srgb,var(--color-primary) 40%,transparent);outline-offset:0}
+.dsc-prev{flex:1;min-height:200px;border:1px solid var(--color-border);border-radius:6px;padding:10px 14px;overflow:auto}
+.dsc-foot{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--color-text-muted)}
+.dsc-foot .hint code{font-size:11px}
+.dsc-foot .cnt{margin-left:auto}.dsc-foot .cnt.over{color:var(--color-danger);font-weight:600}
+.dsc-ro{max-width:760px}
+/* the safe Markdown subset, same look everywhere (editor preview, docs preview, share page, docs HTML) */
+.md{font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+.md>*:first-child{margin-top:0}.md>*:last-child{margin-bottom:0}
+.md h1,.md h2,.md h3,.md h4{margin:14px 0 6px;line-height:1.3}.md h1{font-size:20px}.md h2{font-size:17px}.md h3{font-size:15px}.md h4{font-size:14px}
+.md p{margin:0 0 8px}.md ul,.md ol{margin:0 0 8px;padding-left:22px}
+.md code{font:12px var(--font-mono);background:var(--color-hover);padding:1px 4px;border-radius:4px}
+.md pre{font:12px/1.5 var(--font-mono);background:var(--color-surface);border:1px solid var(--color-border);border-radius:6px;padding:8px 10px;overflow:auto;margin:0 0 8px}
+.md pre code{background:none;padding:0}
+.md a{color:var(--color-primary-strong);text-decoration:underline}
+.crumb .dline{display:flex;align-items:center;gap:6px;min-width:0;max-width:46%;font-size:13px;color:var(--color-text-muted);border:0;background:none;padding:2px 6px;border-radius:4px;margin-left:8px}
+.crumb .dline:hover{background:var(--color-hover);color:var(--color-text)}
+.crumb .dline span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crumb .dline.add{color:var(--color-primary-strong)}
+.app.phone .crumb{height:auto;min-height:40px;flex-wrap:wrap;padding:6px 12px}
+.app.phone .crumb .dline{max-width:100%;margin-left:0;flex-basis:100%;padding-left:0;order:3}
+.tree .dots{margin-left:auto;min-width:22px;height:22px;opacity:.7}.tree .dots:hover{opacity:1}
+.dialog.grp{width:760px;height:min(640px,calc(100vh - 32px));display:flex;flex-direction:column}
+.dialog.grp .db{flex:1;min-height:0;overflow:auto}
+.dialog.grp .rtabs{padding:0;margin:0 -4px}
+.dialog.docs{width:820px}
+.docs .dsec{border-top:1px solid var(--color-border);padding-top:12px}
+.docs .dreq{display:flex;gap:8px;align-items:baseline;font-weight:600;margin-bottom:4px}
+.docs .durl{font:12px var(--font-mono);color:var(--color-text-muted);font-weight:400;overflow-wrap:anywhere}
+.docs .empty{font-size:13px;color:var(--color-text-muted);display:flex;gap:8px;align-items:center}
+.conflict{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 16px;background:var(--color-warning-subtle);border-bottom:1px solid var(--color-border);font-size:13px}
+.sp-md{margin:8px 0 14px}.sp-card .sp-rdesc{padding:10px 16px;font-size:13px;border-bottom:1px solid var(--color-border)}
+.sp-folder{margin:18px 0 6px}.sp-folder h2{font-size:16px;margin:0 0 4px}
+.protostrip{background:var(--color-info-subtle);color:var(--color-info);font-size:12px;padding:6px 10px;border-radius:6px;margin-bottom:12px;display:flex;gap:8px;align-items:center}
+</style>
+</head>
+<body>
+<script src="proto/base.js"></script>
+<script>
+'use strict';
+/* ============================== FEATURE ============================== */
+/* Descriptions for collections, folders and requests (docs/plans/descriptions-spec.md).
+   Request: a "Description" tab in the request editor + a one-line summary next to the breadcrumb; saved with the request (Save / Cmd+S).
+   Collection / folder: a "Description" tab, first in the "Edit settings" dialog; saved with that dialog's Save (Cmd+S).
+   One safe Markdown subset, drawn the same in the editor's Preview, View Documentation, the share page and the docs HTML. */
+
+const LIMIT = 20000, WARN_AT = 18000;
+const n0 = (n) => n.toLocaleString('en-US');
+
+/* ---------- seed ---------- */
+const baseSeed = SEED;
+SEED = () => {
+  const s = baseSeed();
+  const c = s.collections[0];
+  c.desc = '# Orders API\nCreate, read and cancel **orders** for the Acme shop.\n\n## Before you start\n1. Pick the `dev` environment.\n2. Fill in `token` (ask the team for one).\n\nQuestions? See [the team page](https://acme.test/team).';
+  c.folders = [{ id: 'f1', name: 'Payments', open: true, desc: '' }];
+  c.items[0].desc = 'Creates a new order for a customer.\n\n- `customer` is the customer id\n- `items` needs at least one line\n\nReturns **201** with the new order:\n```\n{ "id": "O-7", "status": "new" }\n```';
+  c.items.push({ id: 'r4', name: 'Refund payment', method: 'POST', url: '{{baseUrl}}/payments/42/refund', bodyMode: 'none', raw: '', lang: 'JSON', form: [], binary: null, folder: 'f1', desc: '' });
+  c.items.forEach((r) => { r.desc = r.desc || ""; r.savedDesc = r.desc; });
+  s.reqTab = 'Description'; s.dscMode = {}; s.grp = null; s.conflict = null;
+  return s;
+};
+const colOf = (r) => S.collections.find((c) => c.items.includes(r)) || r._col;
+const folderById = (id) => S.collections.flatMap((c) => c.folders || []).find((f) => f.id === id);
+const groupObj = (kind, id) => kind === 'collection' ? S.collections.find((c) => c.id === id) : folderById(id);
+
+/* ---------- safe Markdown subset: headings, bold, italic, lists, links (http/https/mailto), inline code, code blocks.
+   Everything is escaped first; raw HTML shows as text; images show as their link. ---------- */
+function mdInline(s) {
+  const codes = [];
+  s = esc(s).replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  s = s.replace(/!?\[([^\]]+)\]\(([^)\s]+)\)/g, (all, t, u) => /^(https?:|mailto:)/i.test(u.replace(/&amp;/g, '&')) ? `<a href="${u}" target="_blank" rel="noopener noreferrer nofollow">${t}</a>` : t);
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>').replace(/(^|\W)_([^_]+)_(?=\W|$)/g, '$1<em>$2</em>');
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
+}
+function md(src) {
+  const out = []; const lines = String(src || '').replace(/\r/g, '').split('\n'); let i = 0;
+  while (i < lines.length) {
+    const l = lines[i];
+    if (/^```/.test(l)) { const buf = []; i++; while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++; out.push(`<pre><code>${esc(buf.join('\n'))}</code></pre>`); continue; }
+    const h = l.match(/^(#{1,6})\s+(.*)$/); if (h) { const lv = Math.min(h[1].length, 4); out.push(`<h${lv}>${mdInline(h[2])}</h${lv}>`); i++; continue; }
+    if (/^\s*([-*]|\d+\.)\s+/.test(l)) { const ol = /^\s*\d+\./.test(l); const items = [];
+      while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) items.push(`<li>${mdInline(lines[i++].replace(/^\s*([-*]|\d+\.)\s+/, ''))}</li>`);
+      out.push(`<${ol ? 'ol' : 'ul'}>${items.join('')}</${ol ? 'ol' : 'ul'}>`); continue; }
+    if (!l.trim()) { i++; continue; }
+    const p = []; while (i < lines.length && lines[i].trim() && !/^(```|#{1,6}\s|\s*([-*]|\d+\.)\s+)/.test(lines[i])) p.push(mdInline(lines[i++]));
+    out.push(`<p>${p.join('<br>')}</p>`);
+  }
+  return out.join('');
+}
+const mdBlock = (text, testid, cls = '') => `<div class="md ${cls}" dir="auto" data-testid="${testid}">${md(text)}</div>`;
+/** First readable line of a description, Markdown marks removed (the breadcrumb summary). */
+const firstLine = (t) => (String(t || '').split('\n').find((x) => x.trim() && !/^```/.test(x)) || '').replace(/^#+\s*|^\s*([-*]|\d+\.)\s+/g, '').replace(/[*_`]|\[([^\]]+)\]\([^)]*\)/g, (a, t) => t || '');
+
+/* ---------- the one editor, used by the request tab and the Edit settings dialog ---------- */
+// key: 'req:r1' | 'collection:c1' | 'folder:f1'
+function descEditor(key, text, what, editable) {
+  const testBase = key.startsWith('req:') ? 'desc' : 'group-desc';
+  if (!editable) return text.trim()
+    ? `<div class="dsc dsc-ro">${mdBlock(text, testBase + '-readonly')}</div>`
+    : `<div class="muted" style="font-size:13px" data-testid="${testBase}-empty">No description yet.</div>`;
+  const mode = S.dscMode[key] || (text.trim() ? 'preview' : 'write');
+  const len = text.length, over = len > LIMIT;
+  return `<div class="dsc" data-testid="${testBase}-editor">
+    <div class="dsc-bar"><div class="seg2" role="tablist" aria-label="Description mode">
+      <button role="tab" aria-selected="${mode === 'write'}" class="${mode === 'write' ? 'on' : ''}" data-act="dscMode" data-key="${key}" data-id="write" data-testid="${testBase}-write">Write</button>
+      <button role="tab" aria-selected="${mode === 'preview'}" class="${mode === 'preview' ? 'on' : ''}" data-act="dscMode" data-key="${key}" data-id="preview" data-testid="${testBase}-preview-tab">Preview</button></div>
+      <span class="muted" style="font-size:12px">Shown in the docs and on shared links.</span></div>
+    ${mode === 'write'
+      ? `<textarea dir="auto" spellcheck="true" aria-label="Description" data-key="${key}" data-testid="${testBase}-input" placeholder="Add a description so people know what this ${what}.">${esc(text)}</textarea>`
+      : `<div class="dsc-prev" data-testid="${testBase}-preview">${text.trim() ? mdBlock(text, testBase + '-rendered') : '<span class="muted">Nothing to preview yet.</span>'}</div>`}
+    <div class="dsc-foot">${mode === 'write' ? `<span class="hint">Formatting: <code># Heading</code> <code>**bold**</code> <code>*italic*</code> <code>- list</code> <code>\`code\`</code> <code>[link](https://…)</code></span>` : ''}
+      <span class="cnt ${over ? 'over' : ''}" data-testid="${testBase}-count" role="${over ? 'alert' : ''}">${counterText(len)}</span></div>
+  </div>`;
+}
+const counterText = (len) => len > LIMIT ? `Too long: ${n0(len)} / ${n0(LIMIT)}. Shorten it to save.` : len >= WARN_AT ? `${n0(len)} / ${n0(LIMIT)}` : '';
+
+/* ---------- request editor: Description tab + breadcrumb summary ---------- */
+function renderRequest(r) {
+  const tabs = ['Params', 'Authorization', 'Headers', 'Body', 'Pre-request Script', 'Tests', 'Description', 'Comments', 'Settings'];
+  const col = colOf(r), fol = r.folder ? folderById(r.folder) : null;
+  const has = !!(r.desc || '').trim();
+  const dline = has ? `<button class="dline" data-act="goDesc" data-testid="desc-summary" title="Open the description">${ic('file', 'sm')}<span dir="auto">${esc(firstLine(r.desc))}</span></button>`
+    : canEdit() ? `<button class="dline add" data-act="goDesc" data-testid="desc-add">${ic('plus', 'sm')}<span>Add a description</span></button>` : '';
+  const dot = (t) => (t === 'Body' && r.bodyMode !== 'none') || (t === 'Description' && has) ? ' <span style="color:var(--color-text-muted)">•</span>' : '';
+  return `<div class="pr-switch"><button class="${!S.showResp ? 'on' : ''}" data-act="showResp" data-id="0" data-testid="phone-request">Request</button><button class="${S.showResp ? 'on' : ''}" data-act="showResp" data-id="1" data-testid="phone-response">Response</button></div>
+  <div class="reqpart" style="display:flex;flex-direction:column;flex:1;min-height:0">
+    ${S.conflict === r.id ? `<div class="conflict" role="alert" data-testid="conflict-banner">Noa Cohen saved a newer version of this request. <button class="btn sm" data-act="conflictLoad" data-testid="conflict-load">Load their version</button><button class="btn sm" data-act="conflictKeep" data-testid="conflict-keep">Keep mine</button></div>` : ''}
+    <div class="crumb"><span class="c">${esc(col.name)}</span>${fol ? `<span class="c">/</span><span class="c">${esc(fol.name)}</span>` : ''}<span class="c">/</span><span dir="auto">${esc(r.name)}</span>${S.dirty[r.id] ? '<span class="unsaved"><i></i>Unsaved changes</span>' : ''}${dline}<span class="fav">${ic('star', 'sm')}<span class="desk">Favorite</span></span></div>
+    <div class="urlrow">
+      <div class="url"><select aria-label="Method" data-testid="method"><option>${r.method}</option></select><div class="u" data-testid="url">${hlVars(r.url)}</div></div>
+      <span class="tools"><button class="iconbtn desk" title="Generate code">&lt;/&gt;</button></span>
+      ${canEdit() ? `<div class="split"><button class="btn" data-act="saveReq" data-testid="save">${ic('save')} Save</button><button class="btn">${ic('chev', 'sm')}</button></div>` : ''}
+      <button class="btn pri send" data-act="send" data-testid="send">${ic('play', 'sm')} Send</button>
+    </div>
+    <div class="rtabs" role="tablist">${tabs.map((t) => `<button class="${S.reqTab === t ? 'on' : ''}" data-act="reqTab" data-id="${t}" data-testid="rtab-${t.replace(/\W/g, '')}">${t}${dot(t)}</button>`).join('')}</div>
+    <div class="rbody" data-testid="rbody">${S.reqTab === 'Body' ? renderBody(r) : S.reqTab === 'Description' ? descEditor('req:' + r.id, r.desc || '', 'request does', canEdit()) : `<div class="muted" style="font-size:13px">${esc(S.reqTab)}: not part of this prototype.</div>`}</div>
+  </div>
+  ${renderResponse(r)}`;
+}
+
+/* ---------- sidebar tree with a folder and a "..." menu on collection and folder ---------- */
+afterRenderHooks.push(() => {
+  const tree = $('[data-testid=tree]'); if (!tree || S.screen === 'share') return;
+  const dots = (kind, id) => `<button class="iconbtn dots" data-act="grpMenu" data-kind="${kind}" data-id="${id}" title="More actions" aria-label="More actions" data-testid="${kind}-menu-${id}">${ic('dots', 'sm')}</button>`;
+  const reqNode = (r, pad) => `<div class="node req ${curReq()?.id === r.id ? 'on' : ''}" style="padding-left:${pad}px" data-act="openReq" data-id="${r.id}" data-testid="tree-req-${r.id}"><span class="m ${r.method}">${r.method}</span><span class="t" dir="auto">${esc(r.name)}</span></div>`;
+  tree.innerHTML = S.collections.map((c) => `
+    <div class="node" data-act="toggleCol" data-id="${c.id}" data-testid="col-${c.id}">${ic(c.open ? 'chev' : 'chevr', 'sm')}${ic('folder', 'sm')}<span class="t" style="font-weight:500" dir="auto">${esc(c.name)}</span>${dots('collection', c.id)}</div>
+    ${c.open ? (c.folders || []).map((f) => `<div class="node" style="padding-left:24px" data-act="toggleFolder" data-id="${f.id}" data-testid="folder-${f.id}">${ic(f.open ? 'chev' : 'chevr', 'sm')}${ic('folder', 'sm')}<span class="t" dir="auto">${esc(f.name)}</span>${dots('folder', f.id)}</div>
+      ${f.open ? c.items.filter((r) => r.folder === f.id).map((r) => reqNode(r, 52)).join('') : ''}`).join('') + c.items.filter((r) => !r.folder).map((r) => reqNode(r, 28)).join('') : ''}`).join('');
+});
+
+/* ---------- Edit settings dialog (collection / folder) with Description first ---------- */
+function grpTabs(kind) { return ['Description', ...(kind === 'collection' ? ['Variables'] : []), 'Authorization', 'Pre-request Script', 'Tests']; }
+function openGroup() {
+  const g = S.grp, o = groupObj(g.kind, g.id);
+  const body = `<div class="rtabs" role="tablist">${grpTabs(g.kind).map((t) => `<button class="${g.tab === t ? 'on' : ''}" data-act="grpTab" data-id="${t}" data-testid="group-tab-${t.replace(/\W/g, '')}">${t}${t === 'Description' && g.draft.trim() ? ' <span style="color:var(--color-text-muted)">•</span>' : ''}</button>`).join('')}</div>
+    ${g.tab === 'Description' ? descEditor(g.kind + ':' + g.id, g.draft, `${g.kind} is for`, true) : `<div class="muted" style="font-size:13px">${esc(g.tab)}: not part of this prototype.</div>`}`;
+  dialog(`Edit ${g.kind}: ${o.name}`, body, `${g.dirty ? '<span class="unsaved muted" style="margin-right:auto;font-size:12px;align-self:center" data-testid="group-unsaved">Unsaved changes</span>' : ''}<button class="btn" data-act="grpCancel" data-testid="group-edit-cancel">Cancel</button><button class="btn pri" data-act="grpSave" data-testid="group-edit-save-btn">Save</button>`, 'group-edit');
+  $('#layer .dialog').classList.add('grp');
+  $('#layer [data-testid=dialog-close]').dataset.act = 'grpCancel';
+  $('#layer .overlay').dataset.act = 'grpOverlay';
+}
+function askDiscard() {
+  const o = groupObj(S.grp.kind, S.grp.id);
+  dialog('Discard changes?', `<p style="margin:0">Your changes to ${esc(o.name)} are not saved.</p>`, '<button class="btn" data-act="grpKeep" data-testid="discard-keep">Keep editing</button><button class="btn danger" data-act="grpDiscard" data-testid="discard-confirm">Discard</button>', 'discard-dialog');
+}
+
+/* ---------- View Documentation (the existing docs preview, now with rendered Markdown) ---------- */
+function openDocs(kind, id) {
+  const c = kind === 'collection' ? groupObj(kind, id) : S.collections.find((x) => (x.folders || []).some((f) => f.id === id));
+  const folders = kind === 'collection' ? (c.folders || []) : [folderById(id)];
+  const top = kind === 'collection' ? c : folderById(id);
+  const emptyNote = (k, oid) => canEdit() ? `<div class="empty" data-testid="docs-empty-${oid}">No description yet. <button class="btn link" data-act="docsAdd" data-kind="${k}" data-id="${oid}" data-testid="docs-add-${oid}">Add a description</button></div>` : '';
+  const reqHtml = (r) => `<div class="dsec" data-testid="doc-request-${r.id}"><div class="dreq"><span class="m ${r.method}">${r.method}</span><span dir="auto">${esc(r.name)}</span></div><div class="durl">${esc(r.url)}</div>${(r.savedDesc || '').trim() ? mdBlock(r.savedDesc, 'doc-request-description', '') : ''}</div>`;
+  const body = `${(top.desc || '').trim() ? mdBlock(top.desc, 'doc-description') : emptyNote(kind, id)}
+    ${kind === 'collection' ? c.items.filter((r) => !r.folder).map(reqHtml).join('') : ''}
+    ${folders.map((f) => `<div class="dsec"><h3 style="margin:0 0 4px" dir="auto">${ic('folder', 'sm')} ${esc(f.name)}</h3>${kind === 'collection' ? ((f.desc || '').trim() ? mdBlock(f.desc, 'doc-folder-description') : emptyNote('folder', f.id)) : ''}</div>${c.items.filter((r) => r.folder === f.id).map(reqHtml).join('')}`).join('')}`;
+  dialog(`Documentation: ${top.name}`, `<div class="docs">${body}</div>`, `<button class="btn" data-act="docsDownload" data-testid="docs-download">${ic('down', 'sm')} Download HTML</button><button class="btn" data-act="close">Close</button>`, 'docs-dialog');
+  $('#layer .dialog').classList.add('docs');
+}
+
+/* ---------- public share page: built from the live data, so a saved description shows up there ---------- */
+function shareFromData() {
+  const c = S.collections[0];
+  const reqs = [];
+  c.items.filter((r) => !r.folder).forEach((r) => reqs.push(r));
+  (c.folders || []).forEach((f) => c.items.filter((r) => r.folder === f.id).forEach((r, i) => reqs.push(i === 0 ? Object.assign(r, { _fhead: f }) : r)));
+  return { ...shareSeed(), name: c.name, description: '', colDesc: c.desc || '',
+    requests: reqs.map((r) => ({ id: r.id, name: r.name, method: r.method, url: r.url, body: r.bodyMode === 'raw' ? r.raw : '', desc: r.savedDesc || '', fhead: r._fhead })) };
+}
+renderShareBanner = () => `<div class="protostrip" data-testid="proto-share-strip">${ic('info', 'sm')} Prototype: this is what an outsider sees on the shared link. <button class="btn link" data-act="backToApp" data-testid="back-to-app">Back to the app</button></div>`;
+const baseShareActions = renderShareActions;
+renderShareActions = () => (SH().colDesc?.trim() ? mdBlock(SH().colDesc, 'share-description', 'sp-md') : '') + baseShareActions();
+const baseShareReq = renderShareRequest;
+renderShareRequest = (r) => (r.fhead ? `<div class="sp-folder" data-testid="shared-folder"><h2 dir="auto">${esc(r.fhead.name)}</h2>${(r.fhead.desc || '').trim() ? mdBlock(r.fhead.desc, 'shared-folder-description') : ''}</div>` : '') +
+  baseShareReq(r).replace(/(data-testid="shared-request-run-btn"[^>]*>[\s\S]*?<\/button><\/div>)/, (m) => m + (r.desc?.trim() ? mdBlock(r.desc, 'shared-request-description', 'sp-rdesc') : ''));
+const baseUrlNotes = renderShareUrlNotes;
+renderShareUrlNotes = baseUrlNotes;
+
+/* ---------- actions ---------- */
+function saveRequest(r) {
+  if ((r.desc || '').length > LIMIT) { toast('Not saved', `The description is longer than ${n0(LIMIT)} characters.`, 'err'); S.reqTab = 'Description'; render(); return; }
+  r.savedDesc = r.desc; delete S.dirty[r.id]; toast('Saved', esc(r.name), 'ok'); render();
+}
+function saveGroup() {
+  const g = S.grp, o = groupObj(g.kind, g.id);
+  if (g.draft.length > LIMIT) { toast('Not saved', `The description is longer than ${n0(LIMIT)} characters.`, 'err'); g.tab = 'Description'; openGroup(); return; }
+  o.desc = g.draft; S.grp = null; closeLayer(); toast('Saved', `${esc(o.name)} settings`, 'ok'); render();
+}
+Object.assign(A, {
+  goDesc() { S.reqTab = 'Description'; render(); },
+  dscMode(el) { S.dscMode[el.dataset.key] = el.dataset.id; if (S.grp) openGroup(); else render(); },
+  saveReq() { saveRequest(curReq()); },
+  toggleFolder(el, ev) { if (ev.target.closest('[data-act=grpMenu]')) return; const f = folderById(el.dataset.id); f.open = !f.open; render(); },
+  grpMenu(el) {
+    const k = el.dataset.kind, id = el.dataset.id;
+    menu(el, `${canEdit() ? `<button data-act="grpEdit" data-kind="${k}" data-id="${id}" data-testid="menu-edit-settings">Edit settings</button>` : ''}<button data-act="grpDocs" data-kind="${k}" data-id="${id}" data-testid="menu-view-docs">View Documentation</button>`, 'group-menu');
+  },
+  grpEdit(el) { const o = groupObj(el.dataset.kind, el.dataset.id); S.grp = { kind: el.dataset.kind, id: el.dataset.id, tab: 'Description', draft: o.desc || '', dirty: false }; openGroup(); },
+  grpDocs(el) { openDocs(el.dataset.kind, el.dataset.id); },
+  grpTab(el) { S.grp.tab = el.dataset.id; openGroup(); },
+  grpSave: saveGroup,
+  grpCancel() { if (S.grp?.dirty) askDiscard(); else { S.grp = null; closeLayer(); } },
+  grpOverlay(el, ev) { if (ev.target === el) A.grpCancel(); },
+  grpKeep() { openGroup(); },
+  grpDiscard() { S.grp = null; closeLayer(); },
+  docsAdd(el) { closeLayer(); A.grpEdit(el); },
+  docsDownload() { toast('Downloaded', 'Orders API docs.html', 'ok'); },
+  backToApp() { S.screen = null; render(); },
+  conflictLoad() { const r = curReq(); r.desc = r.savedDesc = S.conflictText; delete S.dirty[r.id]; S.conflict = null; render(); },
+  conflictKeep() { S.conflict = null; render(); },
+  pShare() { S.share = shareFromData(); S.screen = 'share'; closeLayer(); render(); },
+  pTeammate() {
+    const r = reqById('r1'); const text = 'Creates a new order.\n\n**Changed by Noa:** `items` can now hold up to 50 lines.';
+    if (S.dirty.r1) { S.conflict = 'r1'; S.conflictText = text; } else r.desc = r.savedDesc = text;
+    if (S.screen === 'share') S.share = shareFromData();
+    render(); toast('Simulated', 'Noa Cohen saved a new description of Create order.', 'info');
+  },
+});
+document.addEventListener('input', (ev) => {
+  const t = ev.target; if (!t.matches('[data-testid=desc-input], [data-testid=group-desc-input]')) return;
+  const key = t.dataset.key, [kind, id] = key.split(':');
+  const cnt = $(`[data-testid=${kind === 'req' ? 'desc' : 'group-desc'}-count]`);
+  if (cnt) { cnt.textContent = counterText(t.value.length); cnt.classList.toggle('over', t.value.length > LIMIT); }
+  const pos = t.selectionStart;
+  if (kind === 'req') { const r = reqById(id); r.desc = t.value; if (!S.dirty[id]) { S.dirty[id] = true; render(); refocus(key, pos); } }
+  else { S.grp.draft = t.value; if (!S.grp.dirty) { S.grp.dirty = true; openGroup(); refocus(key, pos); } }
+});
+function refocus(key, pos) { const t = $(`textarea[data-key="${key}"]`); if (t) { t.focus(); t.setSelectionRange(pos, pos); } }
+// Esc closes Edit settings through the same unsaved-changes check; Cmd/Ctrl+S saves the open dialog, else the request.
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && S.grp && $('#layer [data-testid=group-edit]')) { ev.stopImmediatePropagation(); A.grpCancel(); }
+  else if (ev.key === 'Escape' && S.grp && $('#layer [data-testid=discard-dialog]')) { ev.stopImmediatePropagation(); A.grpKeep(); }
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); if (S.grp && $('#layer [data-testid=group-edit]')) saveGroup(); else if (curReq() && canEdit() && S.screen !== 'share') saveRequest(curReq()); }
+}, true);
+
+protoExtra = () => `<h4>Simulate</h4><div class="seg"><button data-act="pTeammate" data-testid="proto-teammate">Teammate saves Create order's description</button><button data-act="pShare" data-testid="proto-open-share">Open the shared link</button></div>`;
+
+/* ---------- states ---------- */
+const longText = () => ('Long description line. '.repeat(900)).slice(0, 20412);
+STATES = [
+  ['Request: description (preview)', () => { openTabQuiet({ kind: 'req', id: 'r1' }); S.reqTab = 'Description'; }],
+  ['Request: description (write)', () => { openTabQuiet({ kind: 'req', id: 'r1' }); S.reqTab = 'Description'; S.dscMode['req:r1'] = 'write'; }],
+  ['Request: no description (empty)', () => { S.tabs = [{ kind: 'req', id: 'r3' }]; S.active = 0; S.reqTab = 'Description'; }],
+  ['Request: unsaved description', () => { openTabQuiet({ kind: 'req', id: 'r3' }); S.reqTab = 'Description'; reqById('r3').desc = 'Returns one order by id.'; S.dirty.r3 = true; S.dscMode['req:r3'] = 'write'; }],
+  ['Request: too long (20,412 chars)', () => { openTabQuiet({ kind: 'req', id: 'r3' }); S.reqTab = 'Description'; reqById('r3').desc = longText(); S.dirty.r3 = true; S.dscMode['req:r3'] = 'write'; }],
+  ['Request: teammate saved while I edit', () => { openTabQuiet({ kind: 'req', id: 'r1' }); S.reqTab = 'Description'; S.dirty.r1 = true; S.conflict = 'r1'; S.conflictText = 'Creates a new order (updated by Noa).'; }],
+  ['Request: Body tab (summary in breadcrumb)', () => { openTabQuiet({ kind: 'req', id: 'r1' }); S.reqTab = 'Body'; }],
+  ['Viewer: request with description', () => { S.role = 'viewer'; openTabQuiet({ kind: 'req', id: 'r1' }); S.reqTab = 'Description'; }],
+  ['Viewer: request without description', () => { S.role = 'viewer'; S.tabs = [{ kind: 'req', id: 'r3' }]; S.active = 0; S.reqTab = 'Description'; }],
+  ['Collection: Edit settings, Description', () => { setTimeout(() => A.grpEdit({ dataset: { kind: 'collection', id: 'c1' } })); }],
+  ['Folder: Edit settings, empty', () => { setTimeout(() => A.grpEdit({ dataset: { kind: 'folder', id: 'f1' } })); }],
+  ['Folder: Discard changes?', () => { setTimeout(() => { A.grpEdit({ dataset: { kind: 'folder', id: 'f1' } }); S.grp.draft = 'All payment calls.'; S.grp.dirty = true; askDiscard(); }); }],
+  ['View Documentation (collection)', () => { setTimeout(() => openDocs('collection', 'c1')); }],
+  ['View Documentation (viewer)', () => { S.role = 'viewer'; setTimeout(() => openDocs('collection', 'c1')); }],
+  ['Share page (outsider)', () => { S.share = shareFromData(); S.screen = 'share'; }],
+  ['Share page with no descriptions', () => { const c = S.collections[0]; c.desc = ''; c.items.forEach((r) => { r.desc = r.savedDesc = ''; }); S.share = shareFromData(); S.screen = 'share'; }],
+];
+
+boot();
+</script>
+</body>
+</html>
