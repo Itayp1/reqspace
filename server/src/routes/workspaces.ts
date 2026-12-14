@@ -25,6 +25,7 @@ import { effectiveRole, visibleCollections } from '../utils/collectionAccess';
 import { invalidateCache, emitToWorkspace, emitToUser, revokeWorkspaceAccess, dropNonMemberSockets, emitWorkspaceDeleted } from '../socketUtils';
 
 import { FileRepository, bodyHashes, withoutHashes } from '../repositories/FileRepository';
+import { TrashRepository } from '../repositories/TrashRepository';
 
 const router = Router();
 router.use(authenticate);
@@ -124,10 +125,25 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
     const limit = Math.min(Math.max(parseInt(String(req.query.limit), 10) || 50, 1), 200);
     const skip = Math.max(parseInt(String(req.query.skip), 10) || 0, 0);
     // Entries about a collection the caller cannot open are left out (collection-access-spec).
+    // A collection that is gone (in the bin, or purged) shows only when it can be proven the caller could open it:
+    // owners see everything; others by the collection's access as it was when it went to the bin.
     const visible = await visibleCollections(req.user!, req.params.id);
-    const logs = (await AuditLogRepository.list({ targetId: req.params.id }, limit, skip)).filter((l: any) => {
-      const c = l.details && typeof l.details === 'object' ? (l.details.collectionId ?? null) : null;
-      return !c || !visible.names.has(String(c)) || visible.can(String(c));
+    const wsRole = (req as AuthRequest & { workspaceRole?: UserRole }).workspaceRole;
+    const all = !!req.user!.isSuperAdmin || wsRole === 'owner';
+    const raw = await AuditLogRepository.list({ targetId: req.params.id }, limit, skip);
+    const gone = new Map<string, boolean>();
+    let bin: any[] | null = null;
+    for (const l of raw as any[]) {
+      const c = l.details && typeof l.details === 'object' && l.details.collectionId ? String(l.details.collectionId) : null;
+      if (all || !c || visible.names.has(c) || gone.has(c)) continue;
+      bin ??= await TrashRepository.list(req.params.id);
+      const entry = bin.find((e) => e.itemType === 'collection' && String(e.itemId) === c);
+      const was = entry ? await TrashRepository.deletedAccess(String(entry._id)) : null;
+      gone.set(c, !!was && !!effectiveRole(String(req.user!._id), wsRole, { ...was, workspaceId: req.params.id }));
+    }
+    const logs = raw.filter((l: any) => {
+      const c = l.details && typeof l.details === 'object' && l.details.collectionId ? String(l.details.collectionId) : null;
+      return all || !c || (visible.names.has(c) ? visible.can(c) : !!gone.get(c));
     });
     // EXPLORE-R3-REMOVE-NAME: entries about another member (removed, role changed) name that member too.
     const targetOf = (l: any) => (l.details && typeof l.details === 'object' && l.details.targetUserId && String(l.details.targetUserId) !== String(l.userId) ? String(l.details.targetUserId) : null);

@@ -1101,5 +1101,21 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect((await request(server).get(`/api/share/${made.shortId}`)).status).toBe(200);
       expect((await as('owner').del(`/api/share/${made.shortId}`)).status).toBe(200);
     });
+
+    it('ACTIVITY: entries of a restricted collection stay hidden once it is in the bin or purged; an open one stays visible while in the bin', async () => {
+      const hidden = await restricted('Hidden');
+      const shown = await SqlCollection.create({ workspaceId: ws.id, name: `Shown ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]' });
+      await as('owner').del(`/api/collections/${hidden.id}`).expect(200);
+      await as('owner').del(`/api/collections/${shown.id}`).expect(200);
+      await new Promise((r) => setTimeout(r, 50));
+      const seen = async (who: string, id: string) => (await as(who).get(`/api/workspaces/${ws.id}/activity?limit=200`).expect(200)).body.some((a: any) => a.details?.collectionId === id);
+      expect(await seen('viewer', hidden.id)).toBe(false);
+      expect(await seen('viewer', shown.id)).toBe(true);
+      expect(await seen('owner', hidden.id)).toBe(true);
+      const entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === hidden.id)!;
+      await TrashRepository.purge(ws.id, entry._id);
+      expect(await seen('viewer', hidden.id)).toBe(false);
+      expect(await seen('owner', hidden.id)).toBe(true);
+    });
   });
 });
