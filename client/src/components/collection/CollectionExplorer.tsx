@@ -1349,7 +1349,9 @@ export const CollectionExplorer: React.FC = () => {
       setConfirmConfig({
         isOpen: true,
         title: 'Delete folder',
-        message: <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
+        message: useAuthStore.getState().user?.isGuest
+          ? <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>" with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
+          : <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); deleteFolder(ev.detail.id); },
       });
     };
@@ -1358,7 +1360,10 @@ export const CollectionExplorer: React.FC = () => {
       setConfirmConfig({
         isOpen: true,
         title: 'Delete request',
-        message: <>Are you sure you want to delete request "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"?</>,
+        // EXPLORE-R3-DEL-COPY: say where it goes, like the folder and collection dialogs.
+        message: useAuthStore.getState().user?.isGuest
+          ? <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? In this browser there is no recycle bin, so this can't be undone.</>
+          : <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? It moves to the recycle bin.</>,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); deleteRequest(ev.detail.id); },
       });
     };

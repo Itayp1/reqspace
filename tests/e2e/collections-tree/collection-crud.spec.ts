@@ -1,5 +1,5 @@
 import { test, expect, registerApi } from '../fixtures';
-import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, registerUser, createCollectionUi, openNodeMenu, treeNode, apiAs, loginUi, expandNode } from '../helpers';
+import { startNewRequest, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, registerUser, createCollectionUi, openNodeMenu, treeNode, apiAs, loginUi, expandNode, addViaMenu } from '../helpers';
 import { seedRequest } from '../requests/seed';
 import { type Page } from '@playwright/test';
 const uuidv4 = () => require('crypto').randomUUID();
@@ -1409,6 +1409,13 @@ test('UI-BDI-DIALOG: the delete dialog isolates the collection name', async ({ p
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.locator('bdi')).toHaveText(name);
   await expect(dialog).toContainText(`Delete "${name}"? It moves to the recycle bin with all its folders and requests.`);
+  await page.getByTestId('confirm-cancel-btn').click();
+
+  // EXPLORE-R3-DEL-COPY: the request dialog says where it goes, like the folder and collection ones.
+  await addViaMenu(page, name, 'new-request', 'BdiReq');
+  await openNodeMenu(page, 'BdiReq');
+  await page.getByTestId('action-menu-delete').click();
+  await expect(page.getByRole('alertdialog')).toContainText('Delete "BdiReq"? It moves to the recycle bin.');
 });
 
 test('a deleted collection comes back from the recycle bin, and the owner can empty it', async ({ page }) => {
