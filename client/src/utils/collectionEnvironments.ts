@@ -54,6 +54,11 @@ export function canAttachEnvironments(collectionId: string | null | undefined): 
   return role === 'editor' || role === 'owner';
 }
 
+/** The collections an environment is not attached to and this user may not attach it to (Can view on them). */
+export function collectionsWithoutAttachRight(envId: string, collections: Collection[]): Collection[] {
+  return collections.filter((c) => !c.environmentIds?.includes(envId) && !canAttachEnvironments(c._id));
+}
+
 export const isLimitedMember = () => useAuthStore.getState().activeWorkspace?.myRole === 'limited';
 
 // ── Who chose an environment this session (the default is picked only for someone who has not) ──

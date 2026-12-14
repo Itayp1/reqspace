@@ -23,7 +23,7 @@ import { TEMP_SCOPE } from '../request/FileField';
 import { useFileStore, fileBytes, uploadVariableFile } from '../../store/fileStore';
 import { formatFileSize } from '../request/FileField';
 import { useCollectionStore } from '../../store/collectionStore';
-import { attachEnvironment, canAttachEnvironments, collectionsOfEnvironment, openCollectionEnvironments } from '../../utils/collectionEnvironments';
+import { attachEnvironment, canAttachEnvironments, collectionsWithoutAttachRight, collectionsOfEnvironment, openCollectionEnvironments } from '../../utils/collectionEnvironments';
 import { FileVariableRow, PasteBase64Dialog, fileFromBase64, camelName, isFileRow, isPlaceholder, limitLabel, nameError, stemMatch, type FileRowUi, type ScopeFile } from './FileVariableRow';
 
 type FileVar = EnvironmentVariable & { _new?: string };
@@ -730,6 +730,7 @@ function EnvironmentAttachedTo({ envId, envName, canWrite }: { envId: string; en
   const collections = useCollectionStore((s) => s.collections);
   const attached = collectionsOfEnvironment(envId, collections);
   const choices = canWrite ? collections.filter((c) => !c.environmentIds?.includes(envId) && canAttachEnvironments(c._id)) : [];
+  const noRight = canWrite && choices.length === 0 ? collectionsWithoutAttachRight(envId, collections) : [];
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -750,6 +751,7 @@ function EnvironmentAttachedTo({ envId, envName, canWrite }: { envId: string; en
           </button>
         ))}
       </> : <span>Not attached to any collection. Limited members can't see it.</span>}
+      {noRight.length > 0 && <span data-testid="env-attach-hint" className="basis-full">You can only view {noRight.length === 1 ? <bdi>{noRight[0].name}</bdi> : 'the other collections'}, so you can't attach this environment to {noRight.length === 1 ? 'it' : 'them'}.</span>}
       {choices.length > 0 && (
         <div ref={menuRef} className="relative">
           <button type="button" data-testid="env-attach-to-collection" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}

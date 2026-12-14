@@ -1,9 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
 import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate } from './missingVariables';
 import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields, rememberShareAccess, shareAccessToken } from './shareDrafts';
+import { useCollectionStore } from '../store/collectionStore';
+const useCollectionStoreCols = (collections: any[]) => useCollectionStore.setState({ collections });
 import { useEnvironmentStore } from '../store/environmentStore';
 import { useRequestStore } from '../store/requestStore';
-import { closeTabsOfGoneEnvironments, attachedEnvironments, collectionsOfEnvironment, missingIn, namesOr, scriptSetNames } from './collectionEnvironments';
+import { useAuthStore } from '../store/authStore';
+import { closeTabsOfGoneEnvironments, collectionsWithoutAttachRight, attachedEnvironments, collectionsOfEnvironment, missingIn, namesOr, scriptSetNames } from './collectionEnvironments';
 
 describe('findMissingVariables', () => {
   it('reports only names with no record; empty values and disabled records count as defined', () => {
@@ -333,5 +336,11 @@ describe('COLLECTION-ENV: environments attached to a collection', () => {
     expect(closed).toHaveBeenCalledTimes(1);
     expect(closed).toHaveBeenCalledWith('dev');
     useRequestStore.setState({ closeEnvironmentTab: orig });
+  });
+  it('R5-ENV-ATTACH-HINT: names the collections an editor may only view', () => {
+    useAuthStore.setState({ user: { id: 'u' } as any, activeWorkspace: { _id: 'w', myRole: 'editor' } as any });
+    const cols = [{ _id: 'a', name: 'A', myRole: 'viewer' }, { _id: 'b', name: 'B', myRole: 'editor' }, { _id: 'c', name: 'C', myRole: 'viewer', environmentIds: ['e1'] }] as any;
+    useCollectionStoreCols(cols);
+    expect(collectionsWithoutAttachRight('e1', cols).map((c) => c._id)).toEqual(['a']);
   });
 });
