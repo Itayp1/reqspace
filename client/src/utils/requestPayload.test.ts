@@ -8,7 +8,7 @@ import { filePart, binaryBody, fileProblem } from './fileBody';
 import { useAuthStore } from '../store/authStore';
 import { attachFile, savedHash, hasFile, useFileStore, fileBytes, byteCacheKeys, BYTE_CACHE_MAX } from '../store/fileStore';
 import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from './objectToJson';
-import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName } from './wsdlBundle';
+import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName, nameForImport } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
 import { decodeResponseText } from '../transport/browser';
 import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem, soapFaultSummary } from '../validation/soap';
@@ -330,6 +330,25 @@ describe('WSDL bundle collection (pure parts)', () => {
       ['service.wsdl', undefined], ['real-wcf-wsdl0.wsdl', 'http://wcf.test/Service.svc?wsdl=wsdl0'],
       ...[0, 1, 2, 3].map((n) => [`real-wcf-xsd${n}.xsd`, `http://wcf.test/Service.svc?xsd=xsd${n}`]),
     ]);
+  });
+
+  // WCF-PICK-FILE: a file the user picks for one missing import (any name) is added under the name that import matches.
+  it('a file chosen by hand for a missing import is matched to that import, whatever its own name', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const W = 'xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"';
+    const main = `<wsdl:definitions ${W} ${X}><wsdl:import location="http://wcf.test/Service.svc?wsdl=wsdl0"/><wsdl:types><xs:schema><xs:include schemaLocation="sub/types.xsd"/><xs:import schemaLocation="http://other.test/a/common.xsd"/></xs:schema></wsdl:types></wsdl:definitions>`;
+    const picked = (loc: string, content: string) => ({ name: nameForImport(loc), content });
+    expect(nameForImport('http://wcf.test/Service.svc?wsdl=wsdl0')).toBe('wsdl0.wsdl');
+    expect(nameForImport('http://other.test/a/common.xsd?x=1')).toBe('common.xsd');
+    expect(nameForImport('sub/types.xsd')).toBe('types.xsd');
+    const extras = [picked('http://wcf.test/Service.svc?wsdl=wsdl0', `<wsdl:definitions ${W}/>`), picked('sub/types.xsd', `<xs:schema ${X}/>`), picked('http://other.test/a/common.xsd', `<xs:schema ${X}/>`)];
+    const plan = planWsdlBundle({ content: main }, extras);
+    expect(plan.rows).toEqual([{ location: 'sub/types.xsd', extra: 'types.xsd' }]);
+    expect(plan.unused).toEqual([]);
+    expect(matchRemoteExtras(plan.remote, extras)).toEqual(new Map([['http://wcf.test/Service.svc?wsdl=wsdl0', 'wsdl0.wsdl'], ['http://other.test/a/common.xsd', 'common.xsd']]));
+    const out = await collectWsdlBundle({ text: main, extras, fetchText: async (u) => { throw new Error(`fetched ${u}`); } });
+    expect(out.missing).toEqual([]);
+    expect(out.remote).toEqual([]);
   });
 
   // WSDL-M5: one unreachable import (often a W3C/OASIS schema from an intranet) failed the whole URL import.
