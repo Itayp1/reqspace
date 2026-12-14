@@ -239,3 +239,18 @@ export const findReplaceApplySchema = z.object({
   include: z.record(z.string().max(36), z.union([z.literal('all'), z.array(z.string().max(100)).max(20_000)])).optional(),
   exclude: z.array(z.string().max(36)).max(5000).optional(),
 }).strict();
+
+// Collection access (docs/plans/collection-access-spec.md): "Who can open it", and one person's access in the list.
+const listedRole = z.enum(['viewer', 'editor']);
+export const updateCollectionAccessSchema = z.object({
+  access: z.enum(['everyone', 'listed']),
+  // Restricting: the members ticked in the confirmation keep their access (added to the list).
+  keep: z.array(z.object({ userId: z.string().min(1).max(36), role: listedRole }).strict()).max(1000).optional(),
+}).strict();
+
+export const updateCollectionPersonSchema = z.object({
+  userId: z.string().min(1).max(36).optional(),
+  email: z.string().trim().toLowerCase().email().max(255).optional(),
+  // null: out of the list (Remove access / Back to workspace role).
+  role: listedRole.nullable(),
+}).strict().refine((b) => !!b.userId !== !!b.email, { message: 'userId or email required' });

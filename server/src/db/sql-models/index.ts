@@ -57,7 +57,8 @@ export class SqlCollection extends Model {
   declare auth: string; // JSON
   declare preRequestScript: string;
   declare testScript: string;
-  declare roles: string; // JSON
+  declare roles: string; // JSON: the people list [{ userId | email, role: 'viewer' | 'editor' }]
+  declare access: string; // 'everyone' | 'listed' (docs/plans/collection-access-spec.md)
   declare order: number;
   declare createdBy: string;
   declare createdAt: Date;
@@ -488,6 +489,8 @@ export function initSqlModels() {
     preRequestScript: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
     testScript: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
     roles: { type: DataTypes.TEXT, defaultValue: '[]' },
+    // Who can open it: everyone in the workspace (by workspace role) or only the people in `roles`. See migration 041.
+    access: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'everyone' },
     order: { type: DataTypes.INTEGER, defaultValue: 0 },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
   }, {

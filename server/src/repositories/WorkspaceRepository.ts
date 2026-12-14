@@ -150,6 +150,9 @@ export const WorkspaceRepository = {
       if (!ws || ws.members.some(m => String(m.userId) === userId)) continue;
       if (!(await this.inviterCanGrant(ws, inv.invitedBy))) continue;
       await this.addMember(ws.id, userId, inv.role, inv.invitedBy);
+      // Collection access: collections shared with this email (Share > People > Invite) now list the user.
+      const { CollectionRepository } = await import('./CollectionRepository');
+      await CollectionRepository.claimEmailEntries(ws.id, email, userId);
       joined.push(ws.id);
     }
     return joined;

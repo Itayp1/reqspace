@@ -22,17 +22,17 @@ export const updateWorkspaceSchema = z.object({
 
 export const addWorkspaceMemberSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(255),
-  role: z.enum(['viewer', 'editor', 'owner'])
+  role: z.enum(['limited', 'viewer', 'editor', 'owner'])
 }).strict();
 
 export const createInviteLinkSchema = z.object({
-  role: z.enum(['viewer', 'editor', 'owner']),
+  role: z.enum(['limited', 'viewer', 'editor', 'owner']),
   singleUse: z.boolean(),
   expiresIn: z.enum(['1h', '1d']),
 }).strict();
 
 export const updateWorkspaceMemberSchema = z.object({
-  role: z.enum(['viewer', 'editor', 'owner'])
+  role: z.enum(['limited', 'viewer', 'editor', 'owner'])
 }).strict();
 
 export const addScriptHostSchema = z.object({
