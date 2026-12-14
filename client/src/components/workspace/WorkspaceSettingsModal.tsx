@@ -428,6 +428,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
                     isOpen: true,
                     title: 'Leave Workspace',
                     message: 'Are you sure you want to leave this workspace?',
+                    confirmLabel: 'Leave',
                     onConfirm: () => {
                       setConfirmConfig(prev => ({ ...prev, isOpen: false }));
                       executeRemoveMember(user.id);
