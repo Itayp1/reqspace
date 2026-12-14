@@ -500,4 +500,17 @@ describe('share link access code', () => {
     expect(view.body.variables.find((v: any) => v.key === 'usedSecret')).toMatchObject({ value: 'USED-SECRET-VALUE', secret: true });
     expect(view.body.variables.find((v: any) => v.key === 'baseUrl').value).toBe('http://x.test');
   });
+
+  it('[R5-SHARE-COPY-ENVNAME] the public view carries the name of the environment the values came from', async () => {
+    const owner = await SqlUser.create({ name: 'Sharer4', email: 'sharer4@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'Shared WS4', ownerId: owner.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'Shared4', createdBy: owner.id });
+    const env = await EnvironmentRepository.create({ workspaceId: ws.id, name: 'Staging', createdBy: owner.id, variables: [{ key: 'baseUrl', value: 'http://x.test', initialValue: 'http://x.test', enabled: true, type: 'default' }] as any });
+    const cookie = `token=${sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { enabled: false }, variables: { mode: 'environment', environmentId: env._id, items: [{ key: 'baseUrl', include: true }] } });
+    expect(created.status).toBe(200);
+    const view = await request(server).get(`/api/share/${created.body.shortId}`);
+    expect(view.body.environmentName).toBe('Staging');
+  });
 });
