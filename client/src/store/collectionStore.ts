@@ -294,7 +294,7 @@ async function syncOpenTabsLocation() {
 // A request renamed or deleted in the tree must be reflected in its open tab:
 // the tab title follows the new name (unsaved edits are untouched) and a tab of
 // a deleted request is closed so it cannot be "saved" back as a 404.
-async function syncOpenTabsRequest(id: string, change: { name: string; collectionId?: string; folderId?: string | null } | 'deleted' | 'deleted-remotely') {
+async function syncOpenTabsRequest(id: string, change: { name: string; collectionId?: string; folderId?: string | null } | 'deleted' | 'deleted-remotely', toastClean = false) {
   const { useRequestStore } = await import('./requestStore');
   const state = useRequestStore.getState();
   const isTarget = (t: { _id?: string; tabType?: string }) => t._id === id && t.tabType !== 'environment';
@@ -303,6 +303,7 @@ async function syncOpenTabsRequest(id: string, change: { name: string; collectio
     for (const t of state.tabs.filter(isTarget)) {
       // DELETE-DRAFT: someone else's delete never throws unsaved edits away; Save then offers "Save as new".
       if (change === 'deleted-remotely' && t.isDirty) {
+        if (t.deletedRemotely) continue; // already marked (own delete, then its echo)
         // The "newer version" banner no longer applies: the deleted banner replaces it.
         if (t.tabId) { const { useConflictBanner } = await import('./conflictStore'); useConflictBanner.getState().drop(t.tabId); }
         const mark = <T extends { _id?: string; tabType?: string } | null>(x: T): T => (x && isTarget(x) ? { ...x, deletedRemotely: true } : x);
@@ -311,7 +312,11 @@ async function syncOpenTabsRequest(id: string, change: { name: string; collectio
         useToastStore.getState().addToast('info', canEditCollection(t.collectionId) && !t.lostAccess
           ? `"${t.name}" was deleted. Your unsaved changes are still in its tab; Save keeps them as a new request.`
           : `"${t.name}" was deleted. Your unsaved changes stay in its tab until you close it.`);
-      } else if (t.tabId) state.closeTab(t.tabId);
+      } else if (t.tabId) {
+        // R6-CLEAN-TAB-REMOTE-DELETE: a clean tab no longer vanishes without a word. The event does not say who.
+        if (toastClean && !t.lostAccess) useToastStore.getState().addToast('info', `“${t.name}” was deleted by someone else.`);
+        state.closeTab(t.tabId);
+      }
     }
     return;
   }
@@ -329,6 +334,13 @@ async function syncOpenTabsRequest(id: string, change: { name: string; collectio
     tabs: s.tabs.map(rename),
     activeRequest: s.activeRequest ? rename(s.activeRequest) : s.activeRequest,
   }));
+}
+
+/** R6-OWN-DELETE-UNSAVED: the delete confirm says how many open tabs with unsaved changes survive it ('' for none). */
+export function unsavedTabsNote(rootId: string, tabs: { _id?: string; isDirty?: boolean; tabType?: string }[]): string {
+  const ids = new Set(requestIdsUnder(rootId, useCollectionStore.getState()));
+  const n = tabs.filter((t) => t.isDirty && t._id && t.tabType !== 'environment' && ids.has(t._id)).length;
+  return n ? ` ${n} open tab${n === 1 ? '' : 's'} with unsaved changes stay${n === 1 ? 's' : ''} open, so you can save ${n === 1 ? 'it' : 'them'} as ${n === 1 ? 'a new request' : 'new requests'}.` : '';
 }
 
 /** Ids of the loaded requests under a collection or folder, at any depth (read before the store drops them). */
@@ -518,7 +530,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     });
   },
   applyRequestDeleted: (id) => {
-    void syncOpenTabsRequest(id, 'deleted-remotely');
+    void syncOpenTabsRequest(id, 'deleted-remotely', true);
     set((state) => {
     const nextR = { ...state.requestsByFolder };
     for (const key of Object.keys(nextR)) {
@@ -818,8 +830,8 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   deleteCollection: async (id) => {
     ownTreeDeletes.add(id);
     dropCopyInside(id);
-    // The deleter's own tabs of requests inside it close, as they do for every other member.
-    for (const rid of requestIdsUnder(id, get())) void syncOpenTabsRequest(rid, 'deleted');
+    // The deleter's own clean tabs of requests inside it close, as they do for every other member; unsaved ones stay (R6-OWN-DELETE-UNSAVED).
+    for (const rid of requestIdsUnder(id, get())) void syncOpenTabsRequest(rid, 'deleted-remotely');
     set((state) => {
       const nextF = { ...state.foldersByCollection };
       delete nextF[id];
@@ -919,8 +931,8 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   deleteFolder: async (id) => {
     ownTreeDeletes.add(id);
     dropCopyInside(id);
-    // The deleter's own tabs of requests inside it close, as they do for every other member.
-    for (const rid of requestIdsUnder(id, get())) void syncOpenTabsRequest(rid, 'deleted');
+    // The deleter's own clean tabs of requests inside it close, as they do for every other member; unsaved ones stay (R6-OWN-DELETE-UNSAVED).
+    for (const rid of requestIdsUnder(id, get())) void syncOpenTabsRequest(rid, 'deleted-remotely');
     set((state) => {
       const nextF = { ...state.foldersByCollection };
       for (const key of Object.keys(nextF)) {

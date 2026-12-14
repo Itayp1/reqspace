@@ -1,13 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { apiGet, apiPost, toArray, bulkPut } = vi.hoisted(() => ({
+const { apiGet, apiPost, apiDelete, toArray, bulkPut } = vi.hoisted(() => ({
   apiGet: vi.fn(),
+  apiDelete: vi.fn(() => Promise.resolve({})),
   apiPost: vi.fn(),
   toArray: vi.fn(),
   bulkPut: vi.fn(),
 }));
 
-vi.mock('../api/axios', () => ({ default: { get: apiGet, post: apiPost } }));
+vi.mock('../api/axios', () => ({ default: { get: apiGet, post: apiPost, delete: apiDelete } }));
 
 const table = (rows: () => unknown) => ({
   where: () => ({
@@ -15,6 +16,8 @@ const table = (rows: () => unknown) => ({
     anyOf: () => ({ toArray: async () => [], delete: async () => 0 }),
   }),
   bulkPut,
+  delete: async () => 0,
+  update: async () => 0,
 });
 
 vi.mock('../db', () => ({
@@ -347,5 +350,46 @@ describe('R5-STALE-BANNER-DELETED / R5-TOAST-NO-NAME', () => {
     const { saveDeniedText } = await import('../utils/collectionAccess');
     const { NAMELESS_COLLECTION } = await import('./collectionStore');
     expect(saveDeniedText('editor', 'x', NAMELESS_COLLECTION)).toBe('You no longer have access to a collection. Copy this request to a collection you can edit?');
+  });
+});
+
+describe('R6-OWN-DELETE-UNSAVED / R6-CLEAN-TAB-REMOTE-DELETE', () => {
+  const t = (id: string, isDirty = false) => ({ tabId: id, _id: id, name: `Req ${id}`, collectionId: 'c1', folderId: 'f1', isDirty } as any);
+  it('deleting your own folder keeps a tab with unsaved changes (marked deleted) and closes the clean one', async () => {
+    const { useRequestStore } = await import('./requestStore');
+    const { useToastStore } = await import('./toastStore');
+    useToastStore.setState({ toasts: [] });
+    useRequestStore.setState({ tabs: [t('a'), t('d', true)], activeTabId: 'd', activeRequest: t('d', true) });
+    useCollectionStore.setState({
+      foldersByCollection: { c1: [{ _id: 'f1', collectionId: 'c1' } as any], f1: [] },
+      requestsByFolder: { f1: [{ _id: 'a' } as any, { _id: 'd' } as any] },
+    });
+    await useCollectionStore.getState().deleteFolder('f1');
+    await vi.waitFor(() => {
+      expect(useRequestStore.getState().tabs.map((x) => x._id)).toEqual(['d']);
+      expect(useRequestStore.getState().tabs[0].deletedRemotely).toBe(true);
+    });
+    expect(useToastStore.getState().toasts.some((x) => /unsaved changes are still in its tab/.test(x.message))).toBe(true);
+  });
+
+  it('a clean tab closed by a colleague deleting its request says so in one toast', async () => {
+    const { useRequestStore } = await import('./requestStore');
+    const { useToastStore } = await import('./toastStore');
+    useToastStore.setState({ toasts: [] });
+    useRequestStore.setState({ tabs: [t('a')], activeTabId: 'a', activeRequest: t('a') });
+    useCollectionStore.getState().applyRequestDeleted('a');
+    await vi.waitFor(() => expect(useRequestStore.getState().tabs).toEqual([]));
+    expect(useToastStore.getState().toasts.map((x) => x.message)).toEqual(['“Req a” was deleted by someone else.']);
+  });
+});
+
+describe('R6-OWN-DELETE-UNSAVED: the delete confirm counts the unsaved tabs that stay', () => {
+  it('says nothing for none and counts them for a folder with unsaved tabs', async () => {
+    const { unsavedTabsNote } = await import('./collectionStore');
+    useCollectionStore.setState({ foldersByCollection: { c1: [{ _id: 'f1' } as any], f1: [] }, requestsByFolder: { f1: [{ _id: 'a' } as any, { _id: 'b' } as any] } });
+    expect(unsavedTabsNote('f1', [{ _id: 'a', isDirty: false }])).toBe('');
+    expect(unsavedTabsNote('f1', [{ _id: 'a', isDirty: true }, { _id: 'b', isDirty: true }, { _id: 'z', isDirty: true }]))
+      .toBe(' 2 open tabs with unsaved changes stay open, so you can save them as new requests.');
+    expect(unsavedTabsNote('f1', [{ _id: 'a', isDirty: true }])).toBe(' 1 open tab with unsaved changes stays open, so you can save it as a new request.');
   });
 });

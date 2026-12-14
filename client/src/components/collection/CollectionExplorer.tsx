@@ -2,7 +2,7 @@ import React, { Fragment, startTransition, useState, useRef, useEffect, useMemo,
 import { CopyFollowIcon } from '../share/ShareCopyBar';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { useCollectionStore, findFolder, placePath, treeOpenSaving } from '../../store/collectionStore';
+import { useCollectionStore, findFolder, placePath, treeOpenSaving, unsavedTabsNote } from '../../store/collectionStore';
 import type { Collection, Folder, ApiRequest } from '../../store/collectionStore';
 import { useRequestStore } from '../../store/requestStore';
 import type { ActiveRequest } from '../../store/requestStore';
@@ -1371,7 +1371,7 @@ export const CollectionExplorer: React.FC = () => {
         title: 'Delete folder',
         message: useAuthStore.getState().user?.isGuest
           ? <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>" with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
-          : <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
+          : <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? It moves to the recycle bin with all its folders and requests.{unsavedTabsNote(ev.detail.id, useRequestStore.getState().tabs)}</>,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); deleteFolder(ev.detail.id); },
       });
     };
@@ -1466,7 +1466,7 @@ export const CollectionExplorer: React.FC = () => {
       title: 'Delete Collection',
       message: useAuthStore.getState().user?.isGuest
         ? <>Delete "<bdi className="font-semibold text-text">{name}</bdi>" with all its folders and requests? In this browser there is no recycle bin, so this can't be undone.</>
-        : <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
+        : <>Delete "<bdi className="font-semibold text-text">{name}</bdi>"? It moves to the recycle bin with all its folders and requests.{unsavedTabsNote(id, useRequestStore.getState().tabs)}</>,
       onConfirm: () => {
         setConfirmConfig(c => ({ ...c, isOpen: false }));
         deleteCollection(id);
