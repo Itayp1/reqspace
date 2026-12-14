@@ -1348,8 +1348,8 @@ export const CollectionExplorer: React.FC = () => {
       const ev = e as CustomEvent;
       setConfirmConfig({
         isOpen: true,
-        title: 'Delete Folder',
-        message: <>Are you sure you want to delete folder "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"?</>,
+        title: 'Delete folder',
+        message: <>Delete "<bdi className="font-semibold text-text">{ev.detail.name}</bdi>"? It moves to the recycle bin with all its folders and requests.</>,
         onConfirm: () => { setConfirmConfig(c => ({ ...c, isOpen: false })); deleteFolder(ev.detail.id); },
       });
     };

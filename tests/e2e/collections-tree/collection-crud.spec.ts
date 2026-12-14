@@ -113,6 +113,8 @@ test.describe('Collection Operations', () => {
     await folderNode.getByTestId('action-menu-btn').click();
 
     await page.getByTestId('action-menu-delete').click();
+    // EXPLORE-R2-FOLDER-DEL: the dialog says what goes with the folder and where, like the collection one.
+    await expect(page.getByRole('alertdialog')).toContainText('Delete "Test Folder"? It moves to the recycle bin with all its folders and requests.');
     await page.getByTestId('confirm-btn').click();
 
     await expect(page.getByTestId('node-Test Folder')).not.toBeVisible();
