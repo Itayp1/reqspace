@@ -1579,6 +1579,20 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       }
     });
 
+    it('R6-SETTINGS-SAME-SESSION a stale settings save from another tab of the same browser is refused too', async () => {
+      const { SqlFolder } = await import('../db/sql-models');
+      const col = await SqlCollection.create({ workspaceId: ws.id, name: `Tabs ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]' });
+      const folder = await SqlFolder.create({ collectionId: col.id, name: 'Tabs folder' });
+      const session = 'tabsSessionAAAAAAAAAAAAAA';
+      for (const url of [`/api/collections/${col.id}`, `/api/folders/${folder.id}`]) {
+        // Tab B saves; tab A of the same browser session still holds version 0.
+        await as('owner').put(url, { description: 'Tab B text', baseVersion: 0 }).set('X-Client-Session', session).expect(200);
+        const stale = await as('owner').put(url, { description: 'Tab A stale', baseVersion: 0 }).set('X-Client-Session', session);
+        expect(stale.status).toBe(409);
+        expect(stale.body.current).toEqual(expect.objectContaining({ description: 'Tab B text' }));
+      }
+    });
+
     it('R5-ACTIVITY-DETACHED-LEAK an environment.delete entry does not list the collections the viewer cannot open', async () => {
       const { SqlEnvironment } = await import('../db/sql-models');
       const temp = await SqlEnvironment.create({ workspaceId: ws.id, name: 'ce-leak', createdBy: U.owner.id, variables: '[]' } as any);

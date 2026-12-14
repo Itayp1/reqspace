@@ -113,13 +113,14 @@ export const CollectionRepository = {
     const where: any = { id };
     if (opts) {
       // A settings write: stamp who wrote it and bump the version in the same UPDATE; with a base version it is compare-and-set
-      // (the version the client edited, or a newer one written by this same user + session).
+      // (only the version the client edited).
       patch.updatedBy = opts.origin.userId;
       patch.updatedBySession = opts.origin.session;
       patch.version = getSequelize().literal('version + 1');
       if (opts.baseVersion !== undefined) {
-        const { Op } = await import('sequelize');
-        where[Op.or] = [{ version: opts.baseVersion }, ...(opts.origin.session ? [{ updatedBy: opts.origin.userId, updatedBySession: opts.origin.session }] : [])];
+        // Only the settings dialog sends a version, and it reopens on the newest one: another tab of the same browser is a
+        // conflict too (R6-SETTINGS-SAME-SESSION), unlike request saves.
+        where.version = opts.baseVersion;
       }
     }
     if (data.variables) patch.variables = JSON.stringify(data.variables);
