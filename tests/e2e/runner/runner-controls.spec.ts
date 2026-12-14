@@ -286,6 +286,22 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await expect(page.getByTestId('collection-runner-row').nth(1)).toContainText('Not run (stopped)');
       await expect(page.getByTestId('collection-runner-modal').getByText('Pending')).toHaveCount(0);
     });
+
+    test('[EXPLORE-R3-DELAY] the delay field refuses negative and non-whole values, like Iterations', async ({ page }) => {
+      const u = await newUser('r3d');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [{ name: 'A', url: 'http://runner-test.local/a' }]);
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      const delay = page.getByTestId('collection-runner-delay');
+      const run = page.getByTestId('collection-runner-run-btn');
+      for (const bad of ['-5', '1.5', '']) {
+        await delay.fill(bad);
+        await expect(run, bad).toBeDisabled();
+        await expect(page.getByTestId('collection-runner-delay-error'), bad).toBeVisible();
+      }
+      await delay.fill('0');
+      await expect(run).toBeEnabled();
+      await expect(page.getByTestId('collection-runner-delay-error')).toHaveCount(0);
+    });
   });
 
 });

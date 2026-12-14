@@ -74,7 +74,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // iteration check rather than waiting for a re-render to read fresh state.
   const stopRequestedRef = useRef(false);
   const [results, setResults] = useState<RunResult[]>([]);
-  const [delayMs, setDelayMs] = useState(0);
+  const [delayText, setDelayText] = useState('0');
   const [iterationsText, setIterationsText] = useState('1');
   const [dataArray, setDataArray] = useState<Record<string, any>[]>([]);
   const [dataFileName, setDataFileName] = useState('');
@@ -87,6 +87,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
 
   const iterations = Number(iterationsText);
   const iterationsValid = /^\d+$/.test(iterationsText.trim()) && iterations >= 1 && iterations <= MAX_ITERATIONS;
+  const delayMs = Number(delayText);
+  const delayValid = /^\d+$/.test(delayText.trim());
   const runnable = collectionRequests.filter(r => !excludedIds.has(r._id));
 
   const toggleExcluded = (id: string) => setExcludedIds(prev => {
@@ -134,7 +136,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
 
   // Before running: names used by the run that no scope has a record for open the Missing Variables dialog.
   const runAll = async () => {
-    if (runnable.length === 0 || !iterationsValid) return;
+    if (runnable.length === 0 || !iterationsValid || !delayValid) return;
     applyRunEnv();
     let folders: Folder[] = [];
     try {
@@ -382,11 +384,18 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               min="0"
               step="100"
               aria-label="Delay between requests in milliseconds"
-              value={delayMs}
-              onChange={e => setDelayMs(Number(e.target.value))}
-              className="h-7 bg-background border border-border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right"
+              value={delayText}
+              data-testid="collection-runner-delay"
+              aria-invalid={!delayValid}
+              onChange={e => setDelayText(e.target.value)}
+              className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right ${delayValid ? 'border-border' : 'border-danger'}`}
             />
             <span className="text-text-muted">ms</span>
+            {!delayValid && (
+              <span data-testid="collection-runner-delay-error" className="text-danger">
+                0 or more, whole number
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -479,7 +488,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             <button
               data-testid="collection-runner-run-btn"
               onClick={runAll}
-              disabled={runnable.length === 0 || !iterationsValid}
+              disabled={runnable.length === 0 || !iterationsValid || !delayValid}
               className="h-7 flex items-center gap-1.5 px-4 rounded bg-primary-strong hover:bg-primary-strong-hover text-white font-medium disabled:opacity-50 transition-colors"
             >
               <Play size={13} />
