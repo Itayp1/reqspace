@@ -2,9 +2,10 @@
 import { describe, it, expect } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
-import { parseCsv } from '../../utils/dataFile';
+import { parseCsv, iterationsNote, noDataRowsNote } from '../../utils/dataFile';
+import { askScriptHost, takeBlockedHosts, useScriptHostStore } from '../../store/scriptHostStore';
 import { environmentFileName } from '../../utils/collectionEnvironments';
-import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, type RunReport } from '../../utils/runReport';
+import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, newmanUntested, connectionError, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
 import { environmentFile } from '../../utils/exportFiles';
 import { toPostmanCollection } from '../../../../server/src/utils/postmanCollection';
@@ -122,6 +123,40 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
     expect(environmentFileName('a/b: c')).toBe('a_b_ c.postman_environment.json');
     expect(newmanCommand({ environment: true, environmentFile: 'dev.postman_environment.json' })).toBe('npx newman run collection.json -e dev.postman_environment.json -r cli,junit --reporter-junit-export results.xml');
     expect(runnerCommand('1.2.3', { environment: true, environmentFile: 'my env.postman_environment.json' })).toContain(` -e 'my env.postman_environment.json' --reporter junit`);
+  });
+
+  it('R5-RUN-NEWMAN-404: names the requests without tests (Newman exits 0 for their 4xx/5xx)', () => {
+    expect(newmanUntested([
+      { name: 'checked', testScript: 'pm.test("ok", () => {})' },
+      { name: 'bare' },
+      { name: 'blank', testScript: '  ' },
+    ])).toEqual(['bare', 'blank']);
+    expect(newmanUntested([{ name: 'bare' }], 'pm.test("all", () => {})')).toEqual([]);
+  });
+
+  it('R5-RUN-DATA-ITERATIONS: says when a data file changed the typed iterations, and which have no data row', () => {
+    expect(iterationsNote(2, 4, 'pets.csv')).toBe('Iterations set to 4, the rows of pets.csv');
+    expect(iterationsNote(4, 4, 'pets.csv')).toBe('');
+    expect(noDataRowsNote(5, 2)).toBe('Iterations 3-5 have no data row');
+    expect(noDataRowsNote(3, 2)).toBe('Iteration 3 has no data row');
+    expect(noDataRowsNote(2, 2)).toBe('');
+  });
+
+  it('R5-RUN-FAILED-FETCH: a dead host says which host could not be reached', () => {
+    expect(connectionError(new TypeError('Failed to fetch'), 'http://localhost:3999/pets?x=1')).toBe('Could not connect to localhost:3999');
+    expect(connectionError(new Error('Network Error'), 'https://api.example.com/a')).toBe('Could not connect to api.example.com');
+    expect(connectionError(new Error('Request timed out'), 'http://localhost:3999/')).toBe('Request timed out');
+    expect(connectionError(new TypeError('Failed to fetch'), '')).toBe('Failed to fetch');
+  });
+
+  it('R5-RUN-SENDREQUEST-BLOCKED: a script call the runner blocks is remembered and the log says how to allow it', async () => {
+    useScriptHostStore.setState({ hosts: [], prompts: false });
+    takeBlockedHosts();
+    expect(await askScriptHost('http://192.168.1.5:8080/x')).toBe(false);
+    expect(await askScriptHost('http://192.168.1.5:8080/y')).toBe(false);
+    expect(takeBlockedHosts()).toEqual(['192.168.1.5:8080']);
+    expect(takeBlockedHosts()).toEqual([]);
+    useScriptHostStore.setState({ prompts: true });
   });
 
   it('lists the requests that use what only reqSpace has', () => {

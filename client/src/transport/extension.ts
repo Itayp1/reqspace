@@ -184,9 +184,9 @@ export function isExtensionInstalled(): boolean {
 }
 
 /** What this request asks for that the extension cannot do; the Console and a toast say so. */
-export function getExtensionTransportWarnings(req: Pick<TransportRequest, 'verifySsl' | 'followRedirects' | 'timeout'>, version = extensionVersion): string[] {
+export function getExtensionTransportWarnings(req: Pick<TransportRequest, 'verifySsl' | 'followRedirects' | 'timeout'> & { url?: string }, version = extensionVersion): string[] {
   const warnings: string[] = [];
-  if (req.verifySsl === false) {
+  if (req.verifySsl === false && !/^http:/i.test(req.url ?? '')) { // only https has a certificate to check
     warnings.push('"Verify SSL" is off, but a browser extension cannot skip certificate checks, so self-signed/invalid certificates will still fail. Use the Desktop App.');
   }
   if (version && olderThan(version, EXTENSION_SETTINGS_VERSION) && (req.followRedirects === false || (req.timeout ?? 0) > 0)) {

@@ -18,6 +18,8 @@ export interface RunResult {
   /** Network or preparation error: no response. */
   error?: string;
   tests?: RunTest[];
+  /** Hosts a script of this request tried to call and the workspace's Script hosts list blocked. */
+  blockedHosts?: string[];
   /** What was sent and received (runner row details). Kept in the window only: reports leave it out. */
   details?: RunDetails;
 }
@@ -79,6 +81,13 @@ export const SCRIPT_ERROR_TEST = 'Script Execution';
 export function requestPassed(status: number, tests: RunTest[], preRequestTests: RunTest[] = []): boolean {
   if (!preRequestTests.every((t) => t.passed)) return false;
   return tests.length ? tests.every((t) => t.passed) : status >= 200 && status < 400;
+}
+
+/** Why a request got no answer: the browser's bare "Failed to fetch" becomes "Could not connect to <host>". */
+export function connectionError(err: { message?: string }, url: string): string {
+  const message = err?.message || 'The request got no answer';
+  if (!/^(failed to fetch|network ?error|fetch failed|load failed)$/i.test(message.trim())) return message;
+  try { return `Could not connect to ${new URL(url).host}`; } catch { return message; }
 }
 
 /** The loop index after setNextRequest: one before the named (or id'd) request, or `i` when there is none. */
@@ -163,6 +172,15 @@ export function newmanGaps(requests: CliRequest[], fileVariables: string[] = [])
     reasons.push(...reqSpaceOnlyScript(`${r.preRequestScript ?? ''}\n${r.testScript ?? ''}`));
     return reasons.length ? [{ name: r.name || r.url || 'Request', reasons: [...new Set(reasons)] }] : [];
   });
+}
+
+/**
+ * Requests without a pm.test: the runner fails them on a 4xx/5xx status, but Newman only fails a failed test
+ * and exits 0 for them. `inherited` is script text (collection) whose tests count for every request.
+ */
+export function newmanUntested(requests: CliRequest[], inherited = ''): string[] {
+  if (/pm\.test\s*\(/.test(inherited)) return [];
+  return requests.filter((r) => !/pm\.test\s*\(/.test(r.testScript ?? '')).map((r) => r.name || r.url || 'Request');
 }
 
 /** The runner's "Run in CI" command for its current settings: the Docker image of `version` runs the exported files. */
