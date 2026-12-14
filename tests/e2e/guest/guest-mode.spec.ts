@@ -573,7 +573,7 @@ test.describe('guest mode', () => {
     await expect(bar).toBeVisible();
 
     await page.getByTestId('copy-get-updates').click();
-    await expect(page.getByText('Follow Copy got the shared link's updates. Kept Req: you and the sharer changed the same part, so the shared version was taken.')).toBeVisible();
+    await expect(page.getByText("Follow Copy got the shared link's updates. Kept Req: you and the sharer changed the same part, so the shared version was taken.")).toBeVisible();
     await expect(page.getByTestId('node-New Req')).toBeVisible();
     await expect(page.getByTestId('copy-info')).toContainText('Synced copy of');
     await expect(page.getByTestId('request-url-input')).toHaveValue('https://guest.example.test/plain-v2');
