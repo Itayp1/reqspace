@@ -220,6 +220,21 @@ describe('environment duplicate (route was missing)', () => {
     expect(listB.data.map((e: Json) => e.name)).toContain('Staging (Copy)');
   });
 
+  it('R5-ENV-SAME-NAME: a same-named create gets a unique name; a rename to a taken name is refused', async () => {
+    const u = await register('Env Name User', `env_name_${ts}@example.com`);
+    const ws = await newWorkspace(u.cookie, `Env Name ${ts}`);
+    const a = await call('POST', `/workspaces/${ws}/environments`, u.cookie, { name: 'Mock local', variables: [] });
+    const b = await call('POST', `/workspaces/${ws}/environments`, u.cookie, { name: 'Mock local', variables: [] });
+    expect(a.data.name).toBe('Mock local');
+    expect(b.status).toBe(201);
+    expect(b.data.name).toBe('Mock local (2)');
+    const clash = await call('PUT', `/environments/${b.data._id}`, u.cookie, { name: 'Mock local' });
+    expect(clash.status).toBe(409);
+    expect(clash.data.message).toMatch(/already/i);
+    const same = await call('PUT', `/environments/${b.data._id}`, u.cookie, { name: 'Mock local (2)' });
+    expect(same.status).toBe(200);
+  });
+
   it('needs editor rights on the target workspace', async () => {
     const owner = await register('Env Owner', `env_owner_${ts}@example.com`);
     const outsider = await register('Env Outsider', `env_out_${ts}@example.com`);

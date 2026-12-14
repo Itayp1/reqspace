@@ -58,6 +58,14 @@ async function uniqueCopyName(workspaceId: string, baseName: string): Promise<st
   return name;
 }
 
+// "X", then "X (2)", "X (3)", ... : two environments of a workspace never share a name.
+async function uniqueName(workspaceId: string, name: string): Promise<string> {
+  const taken = new Set((await EnvironmentRepository.findByWorkspace(workspaceId)).map((e) => e.name));
+  let out = name;
+  for (let n = 2; taken.has(out); n++) out = `${name} (${n})`;
+  return out;
+}
+
 router.use(authenticate);
 
 router.get('/workspaces/:workspaceId/environments',
@@ -137,6 +145,7 @@ router.post('/workspaces/:workspaceId/environments', validate(schemas.createEnvi
   async (req: AuthRequest, res: Response) => {
     const env = await EnvironmentRepository.create({
       ...req.body,
+      name: await uniqueName(req.params.workspaceId, req.body.name.trim() || req.body.name),
       workspaceId: req.params.workspaceId,
       createdBy: req.user!._id
     });
@@ -150,6 +159,11 @@ router.put('/environments/:id', validate(schemas.updateEnvironmentSchema),
   checkEnvPermission('editor'),
   async (req: AuthRequest, res: Response) => {
     const { baseVersion, ...data } = req.body;
+    if (typeof data.name === 'string') {
+      data.name = data.name.trim() || data.name;
+      const taken = (await EnvironmentRepository.findByWorkspace(req.params.workspaceId)).some((e) => e.name === data.name && String(e._id) !== req.params.id);
+      if (taken) return res.status(409).json({ message: `An environment named "${data.name}" already exists. Pick another name.` });
+    }
     let env;
     try {
       env = await EnvironmentRepository.update(req.params.id, data, { origin: originOf(req), baseVersion });
