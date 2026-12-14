@@ -48,7 +48,7 @@ router.post('/workspaces/:workspaceId/trash/:id/restore', validate(emptyBodySche
       if (!atLeast(role, 'editor')) return res.status(403).json({ message: 'Requires editor role on this collection' });
     }
     const restored = await TrashRepository.restore(workspaceId, id);
-    logAudit(userId, 'trash.restore', { targetType: 'Workspace', targetId: workspaceId, details: { itemType: restored.itemType, itemId: entry?.itemId, name: entry?.name } });
+    logAudit(userId, 'trash.restore', { targetType: 'Workspace', targetId: workspaceId, details: { itemType: restored.itemType, itemId: entry?.itemId, name: entry?.name, collectionId: restored.collectionId } });
     // Clients reload the collection list and this collection's tree.
     await emitToCollection(workspaceId, restored.collectionId, 'collection:fork-synced', { collectionId: restored.collectionId });
     void import('./forks').then((m) => m.syncForksOfCollection(restored.collectionId)).catch(() => {});

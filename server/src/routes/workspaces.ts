@@ -133,8 +133,14 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
     const raw = await AuditLogRepository.list({ targetId: req.params.id }, limit, skip);
     const gone = new Map<string, boolean>();
     let bin: any[] | null = null;
+    // R4-ACTIVITY-COPY: an entry's collection; an older trash.restore of a collection names it only as its item.
+    const collectionOf = (l: any): string | null => {
+      const d = l.details && typeof l.details === 'object' ? l.details : null;
+      if (d?.collectionId) return String(d.collectionId);
+      return d && d.itemType === 'collection' && d.itemId ? String(d.itemId) : null;
+    };
     for (const l of raw as any[]) {
-      const c = l.details && typeof l.details === 'object' && l.details.collectionId ? String(l.details.collectionId) : null;
+      const c = collectionOf(l);
       if (all || !c || visible.names.has(c) || gone.has(c)) continue;
       bin ??= await TrashRepository.list(req.params.id);
       const entry = bin.find((e) => e.itemType === 'collection' && String(e.itemId) === c);
@@ -142,7 +148,7 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
       gone.set(c, !!was && !!effectiveRole(String(req.user!._id), wsRole, { ...was, workspaceId: req.params.id }));
     }
     const logs = raw.filter((l: any) => {
-      const c = l.details && typeof l.details === 'object' && l.details.collectionId ? String(l.details.collectionId) : null;
+      const c = collectionOf(l);
       return all || !c || (visible.names.has(c) ? visible.can(c) : !!gone.get(c));
     });
     // EXPLORE-R3-REMOVE-NAME: entries about another member (removed, role changed) name that member too.

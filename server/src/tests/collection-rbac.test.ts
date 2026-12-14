@@ -1305,6 +1305,22 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect((await as('viewer').post(`/api/collections/${col.id}/requests`, { name: 'x', method: 'GET', url: 'http://x.test' })).status).toBe(201);
     });
 
+    it('R4-ACTIVITY-COPY a restore from the bin of a collection (or an item in it) the caller cannot open is not in their activity', async () => {
+      const pay = await SqlCollection.create({ workspaceId: ws.id, name: `Payroll ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, access: 'listed', roles: '[]' } as any);
+      const r = await SqlRequest.create({ collectionId: pay.id, name: 'Salaries', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
+      await as('owner').del(`/api/requests/${r.id}`).expect(200);
+      let entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === r.id)!;
+      await as('owner').post(`/api/workspaces/${ws.id}/trash/${entry._id}/restore`, {}).expect(200);
+      await as('owner').del(`/api/collections/${pay.id}`).expect(200);
+      entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === pay.id)!;
+      await as('owner').post(`/api/workspaces/${ws.id}/trash/${entry._id}/restore`, {}).expect(200);
+      await new Promise((res) => setTimeout(res, 50));
+      const restores = async (who: string) => (await as(who).get(`/api/workspaces/${ws.id}/activity?limit=200`).expect(200)).body
+        .filter((a: any) => a.action === 'trash.restore' && (a.details?.itemId === pay.id || a.details?.itemId === r.id));
+      expect(await restores('editor2')).toHaveLength(0);
+      expect(await restores('owner')).toHaveLength(2);
+    });
+
     it('R4-TREE-SECRETS live collection events reach Can view people with secret variables blank', async () => {
       const { col } = await secretCol('Live');
       const sockets = ['owner', 'editor', 'viewer'].map((k) => ({ id: `s-${k}`, data: { userId: U[k].id } }));
