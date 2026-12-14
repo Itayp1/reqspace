@@ -4,7 +4,7 @@ import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsN
 import { looksImportable } from '../../utils/importable';
 import { parseCsv } from '../../utils/dataFile';
 import { environmentFileName } from '../../utils/collectionEnvironments';
-import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, type RunReport } from '../../utils/runReport';
+import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, newmanUntested, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
 import { environmentFile } from '../../utils/exportFiles';
 import { toPostmanCollection } from '../../../../server/src/utils/postmanCollection';
@@ -122,6 +122,15 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
     expect(environmentFileName('a/b: c')).toBe('a_b_ c.postman_environment.json');
     expect(newmanCommand({ environment: true, environmentFile: 'dev.postman_environment.json' })).toBe('npx newman run collection.json -e dev.postman_environment.json -r cli,junit --reporter-junit-export results.xml');
     expect(runnerCommand('1.2.3', { environment: true, environmentFile: 'my env.postman_environment.json' })).toContain(` -e 'my env.postman_environment.json' --reporter junit`);
+  });
+
+  it('R5-RUN-NEWMAN-404: names the requests without tests (Newman exits 0 for their 4xx/5xx)', () => {
+    expect(newmanUntested([
+      { name: 'checked', testScript: 'pm.test("ok", () => {})' },
+      { name: 'bare' },
+      { name: 'blank', testScript: '  ' },
+    ])).toEqual(['bare', 'blank']);
+    expect(newmanUntested([{ name: 'bare' }], 'pm.test("all", () => {})')).toEqual([]);
   });
 
   it('lists the requests that use what only reqSpace has', () => {

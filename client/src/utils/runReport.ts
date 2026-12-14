@@ -165,6 +165,15 @@ export function newmanGaps(requests: CliRequest[], fileVariables: string[] = [])
   });
 }
 
+/**
+ * Requests without a pm.test: the runner fails them on a 4xx/5xx status, but Newman only fails a failed test
+ * and exits 0 for them. `inherited` is script text (collection) whose tests count for every request.
+ */
+export function newmanUntested(requests: CliRequest[], inherited = ''): string[] {
+  if (/pm\.test\s*\(/.test(inherited)) return [];
+  return requests.filter((r) => !/pm\.test\s*\(/.test(r.testScript ?? '')).map((r) => r.name || r.url || 'Request');
+}
+
 /** The runner's "Run in CI" command for its current settings: the Docker image of `version` runs the exported files. */
 export function runnerCommand(version: string, o: { environment?: boolean; environmentFile?: string; globals?: boolean; dataFile?: string; iterations?: number; bail?: boolean }): string {
   return [
