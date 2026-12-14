@@ -1046,6 +1046,7 @@ test.describe('Share Links', () => {
     await colNode.hover();
     await colNode.getByTestId('action-menu-btn').click();
     await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
 
     // Verify modal is open
     const modal = page.getByTestId('share-link-modal');
@@ -1107,6 +1108,7 @@ test('Share dialog states what is and is not shared', async ({ page }) => {
   await createCollectionUi(page, 'ShareCol');
   await openNodeMenu(page, 'ShareCol');
   await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
   await page.getByText('What’s shared?').click();
   const note = page.getByTestId('share-link-exposure');
   await expect(note).toContainText('Shared:');
@@ -1172,6 +1174,7 @@ test('BUG-03: an existing share link is still visible (and revocable) after the 
   await createCollectionUi(page, 'Shared Later');
   await openNodeMenu(page, 'Shared Later');
   await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
   await page.getByTestId('share-link-generate-btn').click();
   await expect(page.getByTestId('share-link-result')).toBeVisible();
   // The code is on by default and shown once, next to the link.
@@ -1180,6 +1183,7 @@ test('BUG-03: an existing share link is still visible (and revocable) after the 
 
   await openNodeMenu(page, 'Shared Later');
   await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
   await expect(page.getByTestId('share-link-modal')).toBeVisible();
   // The "Active links" tab lists links created earlier and lets the owner revoke them, after a confirmation.
   await page.getByTestId('share-tab-active').click();
@@ -1194,6 +1198,7 @@ test('[SHARE-dialog] creator picks expiry and variables; a secret needs a confir
   await createCollectionUi(page, 'Vars Shared');
   await openNodeMenu(page, 'Vars Shared');
   await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
 
   await page.getByTestId('share-expiry-30').check();
   await expect(page.getByTestId('share-link-modal').getByText(/Ends on/)).toBeVisible();
@@ -1269,6 +1274,7 @@ test.describe('[SHARE-ux] creator dialog and link lists', () => {
     await createCollectionUi(page, 'UxShared');
     await openNodeMenu(page, 'UxShared');
     await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
 
     const code = page.getByTestId('share-link-require-code');
     await expect(code).toBeChecked();
@@ -1301,6 +1307,7 @@ test.describe('[SHARE-ux] creator dialog and link lists', () => {
     await createCollectionUi(page, 'LockedCol');
     await openNodeMenu(page, 'LockedCol');
     await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
     await page.getByTestId('share-link-generate-btn').click();
     const shortId = new URL(await page.getByTestId('share-link-result').inputValue()).pathname.split('/').pop()!;
     await page.getByTestId('share-link-modal').getByRole('button', { name: 'Done' }).click();
@@ -1309,6 +1316,7 @@ test.describe('[SHARE-ux] creator dialog and link lists', () => {
 
     await openNodeMenu(page, 'LockedCol');
     await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
     await expect(page.getByTestId('share-active-locked')).toHaveText('1 locked');
     await page.getByTestId('share-tab-active').click();
     await page.getByTestId('share-link-existing-unlock').click();
@@ -1331,6 +1339,7 @@ test.describe('[SHARE-ux] creator dialog and link lists', () => {
     await page.reload();
     await openNodeMenu(page, 'Orders API');
     await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
     await page.getByTestId('share-link-require-code').uncheck();
     const box = page.getByTestId('dlg-servers');
     await expect(box).toContainText('Add servers to let the visitor choose where requests go, e.g. Test and Production.');
@@ -1377,6 +1386,7 @@ test('[SHARE-asked] the creator summary counts variables the requests use but th
   await page.reload();
   await openNodeMenu(page, 'Counts');
   await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
   await page.getByTestId('share-vars-custom').check();
   await page.getByTestId('share-var-new').fill('baseUrl');
   await page.getByTestId('share-var-new').press('Enter');
@@ -1390,6 +1400,7 @@ test('[SHARE-labels] the value choices say what they do, and the dialog links to
   await createCollectionUi(page, 'Labels');
   await openNodeMenu(page, 'Labels');
   await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
   const modal = page.getByTestId('share-link-modal');
   await expect(modal.getByLabel(/Don't share any values/)).toBeChecked();
   await expect(modal).toContainText('The recipient fills in every variable.');
@@ -1406,6 +1417,7 @@ test('[SHARE-mobile-link] on a phone the generated link wraps, so its start is n
   await createCollectionUi(page, 'Mobile Link');
   await openNodeMenu(page, 'Mobile Link');
   await page.getByTestId('action-menu-share').click();
+  await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
   await page.setViewportSize({ width: 375, height: 800 }); // the dialog re-lays out as a phone sheet
   await page.getByTestId('share-link-generate-btn').click();
   const box = page.getByTestId('share-link-result');

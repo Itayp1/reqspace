@@ -29,12 +29,12 @@ test.describe('email validation, owner role, revoke', () => {
     await expect(page.getByTestId('invite-row')).toContainText(/Invited as Viewer.*Pending/);
   });
 
-  test('[UI-Q3] sharing lands on Members: the Invite button, and one Share… item in the collection menu whose chooser opens Members', async ({ page }) => {
+  test('[UI-Q3] the Invite button opens Members; the collection Share… opens on People and never sends you to Workspace settings', async ({ page }) => {
     await registerUser(page, 'q3share');
     await expect(page.getByTestId('workspace-share-btn')).toHaveText('Invite');
     await page.getByTestId('workspace-share-btn').click();
     await expect(page.getByTestId('workspace-members-tab')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('members-access-note')).toContainText('everything in this workspace');
+    await expect(page.getByTestId('members-access-note')).toContainText('every collection open to everyone in this workspace');
     await page.getByTestId('close-workspace-modal').click();
 
     await createCollectionUi(page, 'Shared Col');
@@ -42,9 +42,72 @@ test.describe('email validation, owner role, revoke', () => {
     await expect(page.getByTestId('action-menu-share')).toBeVisible();
     await expect(page.getByTestId('action-menu-share-with-people')).toHaveCount(0);
     await page.getByTestId('action-menu-share').click();
-    await expect(page.getByTestId('share-choice-link')).toContainText('Public link to this collection');
-    await page.getByTestId('share-choice-workspace').click();
-    await expect(page.getByTestId('workspace-members-tab')).toHaveAttribute('aria-selected', 'true');
+    // COLLECTION-ACCESS: no chooser; People is the first tab.
+    await expect(page.getByTestId('share-chooser')).toHaveCount(0);
+    await expect(page.getByTestId('share-tab-people')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('share-general-everyone')).toBeChecked();
+    await expect(page.getByTestId('share-else-line')).toHaveText(/^Everyone else in .+ gets their workspace role\. Limited members see it only if they are in the list\.$/);
+    await page.getByTestId('share-tab-link').click();
+    await expect(page.getByTestId('share-link-generate-btn')).toBeVisible();
+    await expect(page.getByTestId('workspace-members-tab')).toHaveCount(0);
+  });
+
+  // COLLECTION-ACCESS (docs/plans/collection-access-spec.md): the Limited role in Members.
+  test('[COLLECTION-ACCESS] Members: Limited role, what each member sees, the invite hint and the Make limited confirmation', async ({ page }) => {
+    const ownerEmail = await registerUser(page, 'ca_mem_owner');
+    const owner = await apiAs(ownerEmail);
+    const wsId = await activeWorkspaceId(page);
+    const avi = await makeUser('ca_avi');
+    const maya = await makeUser('ca_maya');
+    expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: avi.email, role: 'editor' } })).ok()).toBeTruthy();
+    expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: maya.email, role: 'limited' } })).ok()).toBeTruthy();
+    await avi.ctx.get('/api/workspaces'); await maya.ctx.get('/api/workspaces'); // signed in: the invites are redeemed
+    const orders = (await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Orders API' } })).json())._id;
+    const payments = (await (await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Payments API' } })).json())._id;
+    expect((await owner.put(`/api/collections/${payments}/access`, { data: { access: 'listed' } })).ok()).toBeTruthy();
+    expect((await owner.put(`/api/collections/${payments}/access/people`, { data: { userId: maya.id, role: 'viewer' } })).ok()).toBeTruthy();
+    expect(orders).toBeTruthy();
+
+    await page.reload();
+    await openSettingsTab(page, 'workspace-members-tab');
+    await expect(page.getByTestId(`member-sees-${maya.id}`)).toHaveText('Sees only: Payments API');
+    await expect(page.getByTestId(`member-sees-${avi.id}`)).toHaveText("Doesn't see: Payments API");
+    await pickOption(page, 'workspace-invite-role', { value: 'limited' });
+    await expect(page.getByTestId('invite-limited-hint')).toHaveText('Limited members see nothing until you share a collection with them (Share on the collection).');
+
+    const aviRow = page.locator('[data-testid="member-row"]', { has: page.getByTestId('member-email').filter({ hasText: avi.email }) });
+    await pickOption(page, aviRow.getByTestId('member-role-select'), 'Limited');
+    const ask = page.getByTestId('limited-dialog');
+    await expect(ask).toContainText(/Make .+ a limited member\?/);
+    await expect(ask).toContainText('Orders API');
+    await expect(ask).toContainText('They keep the collections where they are in the list.');
+    await ask.getByTestId('confirm-cancel-btn').click();
+    expect((await members(owner, wsId)).find((m) => m.userId._id === avi.id)!.role).toBe('editor');
+    await pickOption(page, aviRow.getByTestId('member-role-select'), 'Limited');
+    const changed = page.waitForResponse((r) => r.url().includes(`/members/${avi.id}`) && r.request().method() === 'PUT' && r.ok());
+    await page.getByTestId('limited-dialog').getByTestId('confirm-btn').click();
+    await changed;
+    await expect(page.getByTestId(`member-sees-${avi.id}`)).toHaveText('Sees no collections yet');
+
+    // Limited -> Viewer: at once, with a toast.
+    const mayaRow = page.locator('[data-testid="member-row"]', { has: page.getByTestId('member-email').filter({ hasText: maya.email }) });
+    await pickOption(page, mayaRow.getByTestId('member-role-select'), 'Viewer');
+    await expect(page.getByTestId('toast-success').filter({ hasText: 'They see every collection open to everyone.' }).first()).toBeVisible();
+  });
+
+  test('[COLLECTION-ACCESS] a limited member has no Invite button and no Members tab, and the footer says Limited member', async ({ page }) => {
+    const owner = await makeUser('ca_lim_owner');
+    const wsId = await makeWorkspace(owner.ctx, `Limited WS ${Date.now()}`);
+    const email = await registerUser(page, 'ca_lim');
+    expect((await owner.ctx.post(`/api/workspaces/${wsId}/members`, { data: { email, role: 'limited' } })).ok()).toBeTruthy();
+    await page.reload();
+    await selectWorkspace(page, wsId);
+    await expect(page.getByTestId('me-role')).toHaveText('Limited member');
+    await expect(page.getByTestId('workspace-share-btn')).toHaveCount(0);
+    await expect(page.getByTestId('tree-empty')).toContainText('No collections yet');
+    await expect(page.getByTestId('new-collection-empty-btn')).toHaveCount(0);
+    await page.getByTestId('workspace-settings-btn').click();
+    await expect(page.getByTestId('workspace-members-tab')).toHaveCount(0);
   });
 
   test('[UI-Q4] Members: separate "Invite people" block, inline role select, owner badge, pending badge, mobile cards', async ({ page }) => {

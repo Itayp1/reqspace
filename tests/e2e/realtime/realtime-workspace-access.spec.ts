@@ -1,7 +1,7 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
 import { request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
 import { io, type Socket } from 'socket.io-client';
-import { registerUser, apiAs, apiAsAdmin, treeNode, selectWorkspace } from '../helpers';
+import { registerUser, apiAs, apiAsAdmin, treeNode, selectWorkspace, expandNode } from '../helpers';
 test.describe('workspace access over the socket', () => {
   let seq = 0;
   const uniq = (p: string) => `${p}_${Date.now()}_${seq++}_${Math.floor(Math.random() * 1e5)}`;
@@ -298,7 +298,7 @@ test.describe('workspace access over the socket', () => {
 
 test.describe('realtime access changes', () => {
   // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
-  test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });
+  test.use({ allowFpErrors: [/server-auth|status code 40[0134]/] }); // 404: a collection access was taken away
 
   async function setup(browser: any, page: Page, role: 'viewer' | 'editor') {
     const ownerEmail = await registerUser(page, 'n112own');
@@ -335,6 +335,67 @@ test.describe('realtime access changes', () => {
     const res = await owner.put(`/api/workspaces/${wsId}/members/${memberId}`, { data: { role: 'editor' } });
     expect(res.ok()).toBeTruthy();
     await expect(mpage.getByTestId('toast-info').filter({ hasText: /role .* is now editor/i }).first()).toBeVisible({ timeout: 8000 });
+    await mctx.close();
+  });
+
+  // COLLECTION-ACCESS (docs/plans/collection-access-spec.md): access changes on one collection reach the person live.
+  const colId = async (owner: APIRequestContext, wsId: string, name: string) =>
+    ((await (await owner.get(`/api/workspaces/${wsId}/collections`)).json()) as any[]).find((c) => c.name === name)._id as string;
+
+  test('[COLLECTION-ACCESS] restricting a collection takes it away live; a tab with unsaved changes stays, marked, without Save', async ({ page, browser }) => {
+    const { owner, wsId, mpage, mctx } = await setup(browser, page, 'editor');
+    const col = await colId(owner, wsId, 'Live Col');
+    expect((await owner.post(`/api/collections/${col}/requests`, { data: { name: 'Charge', method: 'GET', url: 'https://x.test/a' } })).ok()).toBeTruthy();
+    await expandNode(mpage, 'Live Col');
+    await mpage.getByTestId('node-Charge').click();
+    await mpage.getByTestId('request-url-input').fill('https://x.test/edited');
+    expect((await owner.put(`/api/collections/${col}/access`, { data: { access: 'listed' } })).ok()).toBeTruthy();
+    await expect(treeNode(mpage, 'Live Col')).toHaveCount(0, { timeout: 8000 });
+    await expect(mpage.getByTestId('toast-info').filter({ hasText: 'You no longer have access to “Live Col”' }).first()).toBeVisible();
+    await expect(mpage.getByTestId('lost-banner')).toHaveText('You no longer have access to “Live Col”. Your unsaved changes stay in this tab until you close it.');
+    await expect(mpage.getByTestId('request-save-btn')).toHaveCount(0);
+    await mctx.close();
+  });
+
+  test('[COLLECTION-ACCESS] a limited member sees a collection appear when it is shared, and loses Save when set to Can view', async ({ page, browser }) => {
+    const { owner, wsId, mpage, mctx, memberId } = await setup(browser, page, 'editor');
+    expect((await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Partner Col' } })).ok()).toBeTruthy();
+    expect((await owner.put(`/api/workspaces/${wsId}/members/${memberId}`, { data: { role: 'limited' } })).ok()).toBeTruthy();
+    // To Limited: the tree reloads with nothing shared yet.
+    await expect(treeNode(mpage, 'Live Col')).toHaveCount(0, { timeout: 8000 });
+    await expect(mpage.getByTestId('tree-empty')).toContainText('Collections shared with you show up here. Ask a workspace owner to share one.');
+    await expect(mpage.getByTestId('me-role')).toHaveText('Limited member');
+    await expect(mpage.getByTestId('workspace-share-btn')).toHaveCount(0);
+    const col = await colId(owner, wsId, 'Partner Col');
+    expect((await owner.post(`/api/collections/${col}/requests`, { data: { name: 'Ping', method: 'GET', url: 'https://x.test/p' } })).ok()).toBeTruthy();
+    expect((await owner.put(`/api/collections/${col}/access/people`, { data: { userId: memberId, role: 'editor' } })).ok()).toBeTruthy();
+    await expect(treeNode(mpage, 'Partner Col')).toBeVisible({ timeout: 8000 });
+    await expect(mpage.getByTestId('toast-success').filter({ hasText: '“Partner Col” was shared with you' }).first()).toBeVisible();
+    await expect(treeNode(mpage, 'Live Col')).toHaveCount(0);
+    await expandNode(mpage, 'Partner Col');
+    await mpage.getByTestId('node-Ping').click();
+    await expect(mpage.getByTestId('request-save-btn')).toBeVisible();
+    expect((await owner.put(`/api/collections/${col}/access/people`, { data: { userId: memberId, role: 'viewer' } })).ok()).toBeTruthy();
+    await expect(mpage.getByTestId('toast-info').filter({ hasText: 'You can now only view “Partner Col”' }).first()).toBeVisible({ timeout: 8000 });
+    await expect(mpage.getByTestId('request-save-btn')).toHaveCount(0);
+    await expect(mpage.getByTestId('crumb-view-only')).toBeVisible();
+    await expect(mpage.getByTestId(`col-viewonly-${col}`)).toBeVisible();
+    await mctx.close();
+  });
+
+  test('[COLLECTION-ACCESS] events of a restricted collection do not reach a member who is not in its list', async ({ page, browser }) => {
+    const { owner, wsId, mpage, mctx } = await setup(browser, page, 'editor');
+    expect((await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Secret Col' } })).ok()).toBeTruthy();
+    await expect(treeNode(mpage, 'Secret Col')).toBeVisible({ timeout: 8000 });
+    const col = await colId(owner, wsId, 'Secret Col');
+    expect((await owner.put(`/api/collections/${col}/access`, { data: { access: 'listed' } })).ok()).toBeTruthy();
+    await expect(treeNode(mpage, 'Secret Col')).toHaveCount(0, { timeout: 8000 });
+    // Changes inside it, and a new collection open only to the list, never show up for them.
+    expect((await owner.put(`/api/collections/${col}`, { data: { name: 'Secret Renamed' } })).ok()).toBeTruthy();
+    expect((await owner.post(`/api/collections/${col}/requests`, { data: { name: 'Hidden req', method: 'GET', url: 'https://x.test/h' } })).ok()).toBeTruthy();
+    await expect(mpage.getByTestId('node-Hidden req')).toHaveCount(0);
+    await expect(treeNode(mpage, 'Secret Renamed')).toHaveCount(0);
+    await expect(treeNode(mpage, 'Live Col')).toBeVisible();
     await mctx.close();
   });
 });
