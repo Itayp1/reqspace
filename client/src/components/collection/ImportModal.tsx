@@ -753,7 +753,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                     <TriangleAlert className="w-3.5 h-3.5 text-warning" aria-hidden="true" />
                     This WSDL imports {wsdlRemote.length === 1 ? 'a file' : `${wsdlRemote.length} files`} from other hosts
                   </h4>
-                  <p className="text-text-muted mt-1">Fetch them from this machine, or add each one as a file (matched by the file name shown).</p>
+                  <p className="text-text-muted mt-1">Fetch them from this machine, or add each one as a file (matched by the file name shown; * stands for any start, e.g. Service.svc.xsd2.xsd).</p>
                   <ul className="mt-2 space-y-1">
                     {wsdlRemote.map((u) => (
                       <li key={u} data-testid="import-wsdl-remote-item" className="flex items-center justify-between gap-2">
