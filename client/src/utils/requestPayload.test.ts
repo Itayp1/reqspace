@@ -1392,6 +1392,15 @@ describe('descriptions: the safe Markdown renderer', () => {
     expect(d.querySelectorAll('a')).toHaveLength(1);
   });
 
+  it('[R6-MD-STRIKE-IMG] ~~strike~~ is struck through; an image with no alt text is labelled with its address', () => {
+    const d = dom('~~gone~~ and ![](https://tracker.test/p.gif)');
+    expect(d.querySelector('del')?.textContent).toBe('gone');
+    expect(d.textContent).not.toContain('~~');
+    const a = d.querySelector('a');
+    expect(a?.getAttribute('href')).toBe('https://tracker.test/p.gif');
+    expect(a?.textContent).toBe('Image: https://tracker.test/p.gif');
+  });
+
   it('quotes in a link address cannot leave the href attribute', () => {
     const d = dom('[x](https://acme.test/"onmouseover="alert(1))');
     const a = d.querySelector('a')!;
