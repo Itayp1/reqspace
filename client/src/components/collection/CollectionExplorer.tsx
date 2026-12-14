@@ -545,10 +545,11 @@ const RequestNodeImpl = ({
         <span data-testid={`node-${request.name}`} dir="auto" title={request.name} className="flex-1 min-w-8 truncate text-left text-sm leading-5">{request.name}</span>
       )}
       {!isRenaming && gone && (
-        // UX P2-10: a text badge (the name truncates first); P2-9: the operation as "Port · Operation".
+        // UX P2-10: a badge (R5: icon only); P2-9: the operation as "Port · Operation".
         <span data-testid="request-not-in-wsdl" title={`Not in WSDL: the WSDL no longer has ${operationLabel(schemaLink!.operation, withService)}`}
-          className="self-center min-w-0 inline-flex items-center gap-1 mr-1 px-1.5 rounded text-2xs font-medium leading-4 whitespace-nowrap bg-warning-subtle text-warning">
-          <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" /><span className="truncate">Not in WSDL</span>
+          className="self-center shrink-0 inline-flex items-center mr-1 p-0.5 rounded bg-warning-subtle text-warning">
+          {/* R5-NOT-IN-WSDL-BADGE: icon only, so the request name keeps its width; the words stay for screen readers and the tooltip */}
+          <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" /><span className="sr-only">Not in WSDL</span>
         </span>
       )}
       {!isRenaming && isFavorite && <FavoriteMark name={request.name} onRemove={() => toggleFavorite('request', activeWsId, request._id)} />}

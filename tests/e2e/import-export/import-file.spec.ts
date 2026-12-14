@@ -2313,6 +2313,9 @@ ${body}
       const badge = treeNode(page, 'GetLegacy').getByTestId('request-not-in-wsdl');
       await expect(badge).toHaveText('Not in WSDL');
       await expect(badge).toHaveAttribute('title', 'Not in WSDL: the WSDL no longer has P · GetLegacy');
+      // R5-NOT-IN-WSDL-BADGE: an icon-only marker (the name keeps its width)
+      expect((await badge.boundingBox())!.width, 'the badge is icon-only').toBeLessThan(28);
+      expect(await page.getByTestId('node-GetLegacy').evaluate((el) => el.scrollWidth <= el.clientWidth), 'the request name is not cut').toBe(true);
       await page.getByTestId('node-GetLegacy').click();
       await expect(page.getByTestId('response-sample-btn'), 'no output to build a sample from').toHaveCount(0);
       await page.getByTestId('req-tab-body').click();
