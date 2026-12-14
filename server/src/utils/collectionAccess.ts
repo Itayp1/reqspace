@@ -146,14 +146,32 @@ async function roomWhere(workspaceId: string, test: (userId: string, wsRole: str
     const hidden = members.filter((m) => !test(String(m.userId), m.role)).map((m) => 'user:' + m.userId);
     return hidden.length ? io.to(room).except(hidden) : io.to(room);
   }
+  const ids = await socketIdsWhere(workspaceId, test, admins, members);
+  return ids.length ? io.to(ids) : nowhere;
+}
+
+/** The ids of the sockets in a workspace room whose member passes `test` (and of super admins who are not members, if `admins`). */
+async function socketIdsWhere(workspaceId: string, test: (userId: string, wsRole: string) => boolean, admins: boolean, known?: Array<{ userId: unknown; role: string }>): Promise<string[]> {
+  const members = known ?? (await readWorkspaceMembers([workspaceId])).get(workspaceId) ?? [];
   const memberIds = new Set(members.map((m) => String(m.userId)));
   const allowed = new Set(members.filter((m) => test(String(m.userId), m.role)).map((m) => String(m.userId)));
   const ids: string[] = [];
-  for (const s of await io.in(room).fetchSockets()) {
+  for (const s of await io.in('workspace:' + workspaceId).fetchSockets()) {
     const uid = s.data?.userId as string | undefined;
     if (uid && (allowed.has(uid) || (admins && !memberIds.has(uid) && await isSuperAdmin(uid)))) ids.push(s.id);
   }
-  return ids.length ? io.to(ids) : nowhere;
+  return ids;
+}
+
+/**
+ * collection:created / collection:updated, which carry the collection's variables: the people who can edit it get them
+ * as stored, everyone else who can open it gets the secret values blank (R4-TREE-SECRETS, like the tree).
+ */
+export async function emitCollection(workspaceId: string, c: AccessCollection & { variables?: unknown }, event: string, extra: Record<string, unknown> = {}): Promise<void> {
+  const room = await collectionRoom(workspaceId, c);
+  const editors = await socketIdsWhere(workspaceId, (uid, wsRole) => atLeast(effectiveRole(uid, wsRole, c), 'editor'), true);
+  if (editors.length) io.to(editors).emit(event, { ...forClient(c), ...extra });
+  (editors.length ? room.except(editors) : room).emit(event, { ...forClient(viewOfCollection(c, 'viewer')), ...extra });
 }
 
 /** Emits one event about collection `c` to the people who can open it. */

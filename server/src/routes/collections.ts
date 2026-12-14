@@ -22,7 +22,7 @@ import { logAudit, withDbLock, FOLDER_MOVE_LOCK_ID } from '../repositories/Audit
 export type UserRole = 'viewer' | 'editor' | 'owner';
 import { emitToWorkspace, emitToUser } from '../socketUtils';
 import { SqlFolder } from '../db/sql-models';
-import { accessRow, atLeast, collectionRoom, movedAwayRoom, visibleCollections, effectiveRole, emitToCollection, forClient, isListed, memberAccess, peopleOf, roleOnCollection, type AccessCollection, type AccessEntry, type CollectionRole } from '../utils/collectionAccess';
+import { accessRow, atLeast, collectionRoom, emitCollection, viewOfCollection, movedAwayRoom, visibleCollections, effectiveRole, emitToCollection, forClient, isListed, memberAccess, peopleOf, roleOnCollection, type AccessCollection, type AccessEntry, type CollectionRole } from '../utils/collectionAccess';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { workspaceIdCache } from '../utils/cache';
 import { TrashRepository } from '../repositories/TrashRepository';
@@ -172,7 +172,7 @@ function openable(req: AuthRequest, list: Awaited<ReturnType<typeof CollectionRe
   const out: Array<ReturnType<typeof forClient<(typeof list)[number]>>> = [];
   for (const c of list) {
     const role = effectiveRole(String(req.user!._id), wsRole, c, !!req.user!.isSuperAdmin);
-    if (role) out.push(forClient(c, role));
+    if (role) out.push(forClient(viewOfCollection(c, role), role));
   }
   return out;
 }
@@ -219,7 +219,7 @@ router.post('/workspaces/:workspaceId/collections', validate(schemas.createColle
   const order = await CollectionRepository.countByWorkspace(req.params.workspaceId);
   const collection = await CollectionRepository.create({ workspaceId: req.params.workspaceId, name, description, variables, preRequestScript, testScript, order, createdBy: String(req.user!._id) });
   logAudit(String(req.user!._id), 'collection.create', { targetType: 'Workspace', targetId: String(req.params.workspaceId), details: { collectionId: collection._id, name: collection.name } });
-  await emitToCollection(req.params.workspaceId, collection, 'collection:created', forClient(collection));
+  await emitCollection(req.params.workspaceId, collection, 'collection:created');
   return res.status(201).json(forClient(collection, req.user!.isSuperAdmin ? 'owner' : (req as any).workspaceRole));
 });
 
@@ -290,7 +290,7 @@ router.put('/collections/:id', validate(schemas.updateCollectionSchema), checkPe
   if (before && collection && before.name !== collection.name) auditChange(req, wsId, 'collection.rename', { collectionId: req.params.id, name: collection.name, from: before.name, to: collection.name });
   const fields = Object.keys(patch).filter(k => k !== 'order' && !(k === 'name' && before && collection && before.name !== collection.name));
   if (fields.length) auditChange(req, wsId, 'collection.update', { collectionId: req.params.id, name: collection?.name, fields });
-  if (collection) (await roomOf(req)).emit('collection:updated', forClient(collection));
+  if (collection) await emitCollection(wsId, collection, 'collection:updated');
   syncForksAsync(req.params.id);
   return res.json(collection && forClient(collection, (req as any).collectionRole));
 });
@@ -1332,7 +1332,7 @@ async function saveAccess(req: AuthRequest, before: AccessCollection, patch: { a
     emitToUser(userId, 'collection:access_changed', { workspaceId: wsId, collectionId: id, name: after.name, role: a.role, before: b.role, by });
   }
   const full = await CollectionRepository.findById(id);
-  if (full) await emitToCollection(wsId, after, 'collection:updated', forClient(full));
+  if (full) await emitCollection(wsId, full, 'collection:updated');
   logAudit(String(req.user!._id), 'collection.access_change', {
     targetType: 'Workspace', targetId: String(wsId),
     details: { collectionId: id, name: after.name, ...(patch.access && patch.access !== (isListed(before) ? 'listed' : 'everyone') ? { access: { from: isListed(before) ? 'listed' : 'everyone', to: patch.access } } : {}), ...details },

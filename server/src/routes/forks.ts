@@ -31,7 +31,7 @@ import { z } from 'zod';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { requireWorkspaceRole, getUserWorkspaceRole, canSave } from '../middleware/rbac';
-import { accessRow, atLeast, emitToCollection, forClient, roleOnCollection, viewOfCollection, viewOfRequest, type CollectionRole } from '../utils/collectionAccess';
+import { accessRow, atLeast, emitCollection, emitToCollection, forClient, roleOnCollection, viewOfCollection, viewOfRequest, type CollectionRole } from '../utils/collectionAccess';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository, StaleVersionError } from '../repositories/RequestRepository';
@@ -315,7 +315,7 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
     }
 
     logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(targetWorkspaceId), details: { collectionId: forkedCol._id, name: forkedCol.name, sourceCollectionId: sourceId } }).catch(() => {});
-    await emitToCollection(targetWorkspaceId, forkedCol, 'collection:created', { ...forClient(forkedCol), isFork: true });
+    await emitCollection(targetWorkspaceId, forkedCol, 'collection:created', { isFork: true });
     return res.status(201).json({ fork: { id: forkId, collection: forClient(forkedCol) } });
   } catch (err) {
     console.error('[fork] error:', err);

@@ -1265,5 +1265,42 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(synced).toContain('http://x.test/new');
       expect(await forkContent(ef)).toMatch(/HDR-SECRET-2/);
     });
+
+    it('R4-TREE-SECRETS tree and collection list blank secret collection variables for Can view, not for editors', async () => {
+      const { col } = await secretCol('Tree');
+      const varsOf = (list: any[]) => list.find((c: any) => c._id === col.id).variables;
+      for (const url of [`/api/workspaces/${ws.id}/tree`, `/api/workspaces/${ws.id}/tree?full=1`]) {
+        const v = varsOf((await as('viewer').get(url).expect(200)).body.collections);
+        expect(JSON.stringify(v)).not.toMatch(SECRET);
+        expect(v.find((x: any) => x.key === 'sdSecret')).toEqual(expect.objectContaining({ type: 'secret', value: '' }));
+        expect(v.find((x: any) => x.key === 'plain').value).toBe('plain-value');
+        expect(JSON.stringify(varsOf((await as('editor').get(url).expect(200)).body.collections))).toMatch(/COLVAR-SECRET-888/);
+      }
+      expect(JSON.stringify(varsOf((await as('viewer').get(`/api/workspaces/${ws.id}/collections`).expect(200)).body))).not.toMatch(SECRET);
+      // An editor lowered to Can view on this collection gets it blank too.
+      await SqlCollection.update({ roles: JSON.stringify([{ userId: U.editor.id, role: 'viewer' }]) } as any, { where: { id: col.id } });
+      expect(JSON.stringify(varsOf((await as('editor').get(`/api/workspaces/${ws.id}/collections`).expect(200)).body))).not.toMatch(SECRET);
+    });
+
+    it('R4-TREE-SECRETS live collection events reach Can view people with secret variables blank', async () => {
+      const { col } = await secretCol('Live');
+      const sockets = ['owner', 'editor', 'viewer'].map((k) => ({ id: `s-${k}`, data: { userId: U[k].id } }));
+      const inSpy = jest.spyOn(io, 'in').mockReturnValue({ fetchSockets: async () => sockets } as any);
+      const got: Record<string, any> = {};
+      const target = (ids: any, except: string[] = []) => ({
+        except: (more: any) => target(ids, except.concat(more)),
+        emit: (e: string, data: any) => {
+          const to = Array.isArray(ids) ? ids : sockets.map((s) => s.id).filter((id) => !except.includes(id) && !except.includes(`user:${sockets.find((x) => x.id === id)!.data.userId}`));
+          for (const id of to) got[id] = data;
+          return true;
+        },
+      });
+      const toSpy = jest.spyOn(io, 'to').mockImplementation(((ids: any) => target(ids)) as any);
+      try { await as('owner').put(`/api/collections/${col.id}`, { description: 'changed' }).expect(200); await new Promise((r) => setTimeout(r, 50)); }
+      finally { inSpy.mockRestore(); toSpy.mockRestore(); }
+      expect(JSON.stringify(got['s-viewer'].variables)).not.toMatch(SECRET);
+      expect(got['s-viewer'].description).toBe('changed');
+      expect(JSON.stringify(got['s-editor'].variables)).toMatch(/COLVAR-SECRET-888/);
+    });
   });
 });
