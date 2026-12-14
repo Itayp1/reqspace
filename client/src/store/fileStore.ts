@@ -45,7 +45,8 @@ export const useFileStore = create<FileState>((set) => ({
   quotaRefused: false,
   loadLimits: async () => {
     const ws = workspaceId();
-    if (!ws) return;
+    // A limited member may not read it (403 and a red toast): the defaults stay.
+    if (!ws || useAuthStore.getState().activeWorkspace?.myRole === 'limited') return;
     try { set({ limits: { ...DEFAULT_LIMITS, ...(await api.get(`/workspaces/${ws}/files`)).data } }); } catch { /* the defaults stay */ }
   },
 }));

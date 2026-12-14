@@ -59,6 +59,11 @@ export function rememberActiveEnvironment(workspaceId: string, envId: string) {
   if (selectionWorkspaceId === workspaceId) useEnvironmentStore.getState().setActiveEnvironmentId(envId);
 }
 
+/** The selected environment is gone: it no longer counts as a choice, so a collection's default may be picked. */
+function forgetChosen() {
+  try { Object.keys(sessionStorage).filter((k) => k.startsWith('reqspace-env-chosen:')).forEach((k) => sessionStorage.removeItem(k)); } catch { /* not remembered anyway */ }
+}
+
 export const useEnvironmentStore = create<EnvironmentStore>((set, get) => ({
   environments: [],
   activeEnvironmentId: null,
@@ -113,7 +118,7 @@ export const useEnvironmentStore = create<EnvironmentStore>((set, get) => ({
       environments: state.environments.filter(e => e._id !== id),
       globalEnvironment: state.globalEnvironment?._id === id ? null : state.globalEnvironment
     }));
-    if (get().activeEnvironmentId === id) get().setActiveEnvironmentId(null);
+    if (get().activeEnvironmentId === id) { forgetChosen(); get().setActiveEnvironmentId(null); }
   },
 
   fetchEnvironments: async (workspaceId: string) => {
@@ -127,7 +132,7 @@ export const useEnvironmentStore = create<EnvironmentStore>((set, get) => ({
       set({ globalEnvironment: { ...global.data, isGlobal: true }, environments: res.data });
       // The selected one may be gone (deleted, or no longer shared with a limited member).
       const active = get().activeEnvironmentId;
-      if (active && Array.isArray(res.data) && !res.data.some((e: Environment) => e._id === active)) get().setActiveEnvironmentId(null);
+      if (active && Array.isArray(res.data) && !res.data.some((e: Environment) => e._id === active)) { forgetChosen(); get().setActiveEnvironmentId(null); }
     } catch(err) {}
   },
   fetchUserProfileVariables: async () => {

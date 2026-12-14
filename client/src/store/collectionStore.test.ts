@@ -327,3 +327,25 @@ describe('R4-DENY-TEXT: why Save is refused names the real reason', () => {
     expect(saveDeniedText('viewer', 'Payroll')).toMatch(/^You do not have permission to edit this workspace/);
   });
 });
+
+describe('R5-STALE-BANNER-DELETED / R5-TOAST-NO-NAME', () => {
+  it('a remote delete of a conflicted dirty tab drops the newer-version banner and marks the tab deleted', async () => {
+    const { useRequestStore } = await import('./requestStore');
+    const { useConflictBanner } = await import('./conflictStore');
+    const tab = { tabId: 't1', _id: 'r1', name: 'R1', collectionId: 'c1', folderId: null, isDirty: true, isConflicted: true } as any;
+    useRequestStore.setState({ tabs: [tab], activeTabId: 't1', activeRequest: tab });
+    useConflictBanner.getState().put('t1', { by: 'Ann', server: { _id: 'r1' } as any });
+    useCollectionStore.setState({ requestsByFolder: { c1: [{ _id: 'r1', collectionId: 'c1' } as any] } });
+    useCollectionStore.getState().applyRequestDeleted('r1');
+    for (let i = 0; i < 5; i++) await flush();
+    expect(useConflictBanner.getState().byTab['t1']).toBeUndefined();
+    expect(useRequestStore.getState().tabs[0].deletedRemotely).toBe(true);
+    expect(useRequestStore.getState().activeRequest?.deletedRemotely).toBe(true);
+  });
+
+  it('an unknown collection name is not quoted as "its collection"', async () => {
+    const { saveDeniedText } = await import('../utils/collectionAccess');
+    const { NAMELESS_COLLECTION } = await import('./collectionStore');
+    expect(saveDeniedText('editor', 'x', NAMELESS_COLLECTION)).toBe('You no longer have access to a collection. Copy this request to a collection you can edit?');
+  });
+});

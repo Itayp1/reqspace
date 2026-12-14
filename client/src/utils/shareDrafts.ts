@@ -302,3 +302,13 @@ export function planCopyUpdate(rows: any[], keys: string[] | undefined, view: an
   plan.changes.sort((a, b) => rank[a.kind] - rank[b.kind]);
   return plan;
 }
+
+/** Where a visitor's snapshot goes: their personal workspace, not whichever workspace happens to be open (R5-SHARE-SNAPSHOT-WS). */
+export function snapshotTarget<W extends object>(workspaces: W[], active: W | null): W | null {
+  return workspaces.find(w => (w as { isPersonal?: boolean }).isPersonal) ?? active;
+}
+
+/** The copy of this link already in the Local workspace, if any (R5-SHARE-DUP-COPY). */
+export function findSyncedCopy<C extends { shareOrigin?: { shortId?: string } }>(collections: C[], shortId: string): C | undefined {
+  return collections.find(c => c.shareOrigin?.shortId === shortId);
+}

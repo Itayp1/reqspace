@@ -367,6 +367,10 @@ describe('extension: request settings (EXT-SETTINGS)', () => {
     expect(getExtensionTransportWarnings({ followRedirects: false }, '1.4.0')).toEqual([expect.stringContaining('1.5.0')]);
     expect(getExtensionTransportWarnings({ followRedirects: false, timeout: 5 }, '1.5.0')).toEqual([]);
     expect(getBrowserTransportWarnings({ headers: {}, verifySsl: false })[0]).not.toContain('Extension');
+    // R5-SSL-WARNING: Verify SSL only matters for https; a plain http request gets no warning.
+    expect(getBrowserTransportWarnings({ headers: {}, verifySsl: false, url: 'http://localhost:3000/a' })).toEqual([]);
+    expect(getBrowserTransportWarnings({ headers: {}, verifySsl: false, url: 'https://localhost:3000/a' })).toHaveLength(1);
+    expect(getExtensionTransportWarnings({ verifySsl: false, url: 'http://localhost:3000/a' }, '1.5.0')).toEqual([]);
     vi.unstubAllGlobals();
   });
 });

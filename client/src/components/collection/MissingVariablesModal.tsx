@@ -89,7 +89,7 @@ function PublicMissingVariables({ missing, requestName, onSave, onRunAnyway, onC
           )}
           <div className="flex justify-end gap-2 pt-2 max-sm:flex-wrap">
             <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
-            <Button type="button" variant="secondary" data-testid="missing-variables-skip" onClick={onRunAnyway} title="Requests that use these values will send the text as written, for example {{apiKey}}.">Send with blanks</Button>
+            <Button type="button" variant="secondary" data-testid="missing-variables-skip" onClick={onRunAnyway} title="Requests that use these values will send them empty.">Send with blanks</Button>
             <Button type="submit" variant="primary" data-testid="missing-variables-save">Send</Button>
           </div>
         </form>

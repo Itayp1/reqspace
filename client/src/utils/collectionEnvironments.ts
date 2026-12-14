@@ -3,6 +3,7 @@ import { useAuthStore } from '../store/authStore';
 import { useCollectionStore, type Collection } from '../store/collectionStore';
 import { useEnvironmentStore, type Environment } from '../store/environmentStore';
 import { useToastStore } from '../store/toastStore';
+import { useRequestStore } from '../store/requestStore';
 import { usedVariableNames } from './missingVariables';
 
 // Environments attached to a collection (docs/plans/collection-environment-spec.md). A collection carries
@@ -51,6 +52,11 @@ export function canAttachEnvironments(collectionId: string | null | undefined): 
   if (ws.myRole !== 'editor' && ws.myRole !== 'owner') return false;
   const role = collectionById(collectionId)?.myRole ?? ws.myRole;
   return role === 'editor' || role === 'owner';
+}
+
+/** The collections an environment is not attached to and this user may not attach it to (Can view on them). */
+export function collectionsWithoutAttachRight(envId: string, collections: Collection[]): Collection[] {
+  return collections.filter((c) => !c.environmentIds?.includes(envId) && !canAttachEnvironments(c._id));
 }
 
 export const isLimitedMember = () => useAuthStore.getState().activeWorkspace?.myRole === 'limited';
@@ -130,17 +136,31 @@ export async function usedNamesOfCollection(collectionId: string): Promise<strin
   try {
     const { data } = await api.get(`/collections/${collectionId}/requests`);
     const names = new Set<string>();
+    const scripts = [collectionById(collectionId)?.preRequestScript, collectionById(collectionId)?.testScript];
     for (const r of Array.isArray(data) ? data : []) {
+      scripts.push(r?.preRequestScript, r?.testScript);
       for (const n of usedVariableNames(r)) names.add(n);
       for (const m of JSON.stringify(r?.auth ?? '').matchAll(/\{\{([^{}]+)\}\}/g)) { const n = m[1].trim(); if (n && !n.startsWith('$')) names.add(n); }
     }
+    // Names a script sets are made at run time: no environment has to define them (same as the runner's Missing variables).
+    for (const n of scriptSetNames(scripts)) names.delete(n);
     return [...names].sort();
   } catch { return []; }
 }
 
-/** The used names an environment does not define (Globals count as defined). */
-export function missingIn(env: Pick<Environment, 'variables'>, used: string[], globals: Environment | null): string[] {
-  const has = new Set([...(env.variables ?? []), ...(globals?.variables ?? [])].filter((v) => v.enabled !== false).map((v) => v.key));
+/** The names scripts set: pm.environment.set('x', ...), pm.variables.set('x', ...). */
+export function scriptSetNames(scripts: Array<string | null | undefined>): string[] {
+  return scripts.flatMap((t) => (typeof t === 'string' ? [...t.matchAll(/\.set\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1].trim()) : []));
+}
+
+/** Names the collection and the user's profile define for every environment (the runner counts them too). */
+export function definedOutsideEnvironments(collection: Pick<Collection, 'variables'> | undefined | null): string[] {
+  return [...(collection?.variables ?? []), ...useEnvironmentStore.getState().userProfileVariables].filter((v) => v.enabled !== false).map((v) => v.key);
+}
+
+/** The used names an environment does not define (Globals, and `alsoDefined` such as collection and profile variables, count as defined). */
+export function missingIn(env: Pick<Environment, 'variables'>, used: string[], globals: Environment | null, alsoDefined: string[] = []): string[] {
+  const has = new Set([...(env.variables ?? []), ...(globals?.variables ?? [])].filter((v) => v.enabled !== false).map((v) => v.key).concat(alsoDefined));
   return used.filter((n) => !has.has(n));
 }
 
@@ -150,5 +170,24 @@ export async function exportEnvironmentFiles(envs: Environment[]) {
   for (const env of envs) {
     const variables = env.variables.map((v) => (v.isSecret ? { ...v, value: '', initialValue: '', currentValue: '' } : v));
     exportEnvironment(env.name, variables, false, true, undefined, environmentFileName(env.name));
+  }
+}
+
+/**
+ * A collection file names its attached environments. Environments imported in the same go may have been renamed
+ * (a name taken in this workspace): the collection points at those, not at an older one with the original name.
+ */
+export function renameAttached(doc: any, renames: Map<string, string>): any {
+  const names = doc?._reqspace?.environments;
+  if (!renames.size || !Array.isArray(names)) return doc;
+  return { ...doc, _reqspace: { ...doc._reqspace, environments: names.map((n: unknown) => (typeof n === 'string' && renames.get(n)) || n) } };
+}
+
+/** Closes the open tabs of environments that left the list (a role change to Limited), with the detach toast. */
+export function closeTabsOfGoneEnvironments(before: Environment[]) {
+  const now = useEnvironmentStore.getState().environments;
+  for (const e of before.filter((b) => !now.some((n) => n._id === b._id))) {
+    useRequestStore.getState().closeEnvironmentTab(e._id);
+    useToastStore.getState().addToast('info', 'It is not attached to a collection shared with you.', undefined, `${e.name} is no longer available to you`);
   }
 }

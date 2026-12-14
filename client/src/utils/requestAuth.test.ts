@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyRequestAuth, folderChainClosestFirst, resolveInheritedAuth } from './requestAuth';
+import { applyRequestAuth, folderChainClosestFirst, inheritedAuthSource, resolveInheritedAuth } from './requestAuth';
 import type { RequestAuth } from '../store/requestStore';
 
 const bearer: RequestAuth = { type: 'bearer', bearer: { token: 'my-super-secret-token' } };
@@ -63,5 +63,14 @@ describe('resolveInheritedAuth', () => {
 
   it('keeps an explicit request auth instead of walking parents', () => {
     expect(resolveInheritedAuth(basic, [{ auth: bearer }], { auth: bearer })).toEqual(basic);
+  });
+});
+
+describe('inheritedAuthSource (R5-INHERIT-AUTH-SOURCE)', () => {
+  it('names the folder or collection the auth comes from and what it is, without showing a literal secret', () => {
+    const folders = [{ name: 'Pets', auth: { type: 'inherit' as const } }, { name: 'API', auth: { type: 'bearer' as const, bearer: { token: '{{token}}' } } }];
+    expect(inheritedAuthSource(folders, { name: 'Col', auth: { type: 'basic' as const } })).toBe('Inherited from folder API · Bearer {{token}}');
+    expect(inheritedAuthSource([], { name: 'Col', auth: { type: 'bearer' as const, bearer: { token: 'abc123' } } })).toBe('Inherited from collection Col · Bearer token');
+    expect(inheritedAuthSource([], { name: 'Col', auth: { type: 'inherit' as const } })).toBe('Nothing to inherit: no folder or collection sets auth');
   });
 });

@@ -135,8 +135,12 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await loginAndOpenRunner(page, u.email, 'CliCol');
       const link = page.getByTestId('collection-runner-cli-btn');
       await expect(link).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.getByTestId('collection-runner-cli-chevron-closed')).toBeVisible(); // R5-RUN-CLI-TOGGLE
       await link.click();
+      await expect(page.getByTestId('collection-runner-cli-chevron-open')).toBeVisible();
       const panel = page.getByTestId('collection-runner-cli-panel');
+      // R5-RUN-NEWMAN-404: request A has no tests, so Newman would exit 0 for its 4xx/5xx.
+      await expect(page.getByTestId('collection-runner-cli-untested')).toContainText('A');
       await expect(panel).toContainText('Run this collection without the browser');
       // R4-CI-FLAGS: the command follows the runner's settings (no environment selected here).
       const command = page.getByTestId('collection-runner-cli-command');
@@ -244,8 +248,13 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       const u = await newUser('j26');
       await mkCollection(u.ctx, u.wsId, 'RunCol', [{ name: 'A', url: 'http://runner-test.local/a' }]);
       await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-iterations').fill('1');
       await page.getByTestId('collection-runner-data-file').setInputFiles({ name: 'd.json', mimeType: 'application/json', buffer: Buffer.from('[{"a":1},{"a":2}]') });
       await expect(page.getByTestId('collection-runner-iterations')).toHaveValue('2');
+      // R5-RUN-DATA-ITERATIONS: the change is said, and iterations beyond the rows are warned about.
+      await expect(page.getByTestId('collection-runner-iterations-note')).toHaveText('Iterations set to 2, the rows of d.json');
+      await page.getByTestId('collection-runner-iterations').fill('4');
+      await expect(page.getByTestId('collection-runner-iterations-nodata')).toHaveText('Iterations 3-4 have no data row');
       await page.getByTestId('collection-runner-clear-data-file').click();
       await expect(page.getByTestId('collection-runner-clear-data-file')).toHaveCount(0);
       await expect(page.getByTestId('collection-runner-iterations')).toHaveValue('1');
@@ -368,6 +377,20 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       for (const i of [0, 1, 2]) await expect(rows.nth(i)).toContainText('200');
       await expect(page.getByTestId('collection-runner-rerun-failed-btn')).toHaveCount(0);
       await expect(page.getByTestId('collection-runner-summary')).toHaveText('Reran 1 failed: 1 passed, 0 failed');
+    });
+
+    test('[R5-RUN-RESULTS-CLOSE] closing and reopening the runner keeps the last results and Rerun failed', async ({ page }) => {
+      const u = await newUser('r5close');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [{ name: 'Gone', url: 'http://runner-test.local/gone' }]);
+      await page.route('http://runner-test.local/*', (r) => r.fulfill({ status: 500, body: 'no' }));
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-run-btn').click();
+      await expect(page.getByTestId('collection-runner-rerun-failed-btn')).toBeVisible();
+      await page.getByTestId('collection-runner-modal').getByLabel('Close').click();
+      await expect(page.getByTestId('collection-runner-modal')).toHaveCount(0);
+      await openRunner(page, 'RunCol');
+      await expect(page.getByTestId('collection-runner-rerun-failed-btn')).toBeVisible();
+      await expect(page.getByTestId('collection-runner-modal').getByText('Gone').first()).toBeVisible();
     });
 
     test('[R4-RERUN-PENDING] after a stop, Rerun failed keeps "Not run (stopped)" on the rows that never ran and says what happened', async ({ page }) => {
@@ -714,6 +737,8 @@ test.describe('Runner, empty URL, code snippets', () => {
     await expect(modal).not.toContainText('500');
     // EXPLORE-R2-RUN-WHY: the row says why without opening the request.
     await expect(modal.getByTestId('runner-fail-reason')).toHaveText(/.+/);
+    // R5-RUN-FAILED-FETCH: a dead host is named, not just "Failed to fetch".
+    await expect(modal.getByTestId('runner-fail-reason')).toHaveText('Could not connect to rcu.example.test');
   });
 });
 });

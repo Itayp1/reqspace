@@ -460,7 +460,7 @@ describe('share link access code', () => {
     expect(JSON.stringify(view.body)).toContain('dana');
   });
 
-  it('[R4-LINK-LOCK] wrong codes block only the visitor who sent them, never the link for others', async () => {
+  it('[R4-LINK-LOCK][R5-SHARE-CODE-BYPASS][R5-SHARE-MINUTES] wrong codes block the sender (by IP, not by a client-chosen header), never the link for the owner, and the wait is worded in the singular', async () => {
     const owner = await SqlUser.create({ name: 'Sharer2', email: 'sharer2@example.com', passwordHash: 'hash' });
     const ws = await SqlWorkspace.create({ name: 'Shared WS2', ownerId: owner.id });
     await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
@@ -469,23 +469,52 @@ describe('share link access code', () => {
     const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { code: 'right-code-2' } });
     const unlock = (code: string, client: string) => request(server).post(`/api/share/${created.body.shortId}/unlock`).set('x-share-client', client).send({ code });
 
-    // A burst of wrong codes from one browser: 3 are checked, the rest wait; that browser is blocked for a while.
-    const burst = await Promise.all(Array.from({ length: 20 }, () => unlock('wrong-code-1', 'attacker-browser-1')));
-    expect(burst.filter(r => r.status === 401)).toHaveLength(2); // the 3rd miss answers with the wait
-    expect(burst.filter(r => r.status === 429)).toHaveLength(18);
-    expect(burst[19].body).toMatchObject({ locked: false, blocked: true });
-    expect((await unlock('right-code-2', 'attacker-browser-1')).status).toBe(429);
-    // Another visitor (same network) still gets in, and the link is never locked.
-    const ok = await unlock('right-code-2', 'partner-browser-1');
-    expect(ok.status).toBe(200);
+    // R5-SHARE-GATE: the code gate names the collection and who shared it, and nothing else of it.
+    const gate = await request(server).get(`/api/share/${created.body.shortId}`);
+    expect(gate.body).toMatchObject({ requiresCode: true, collectionName: 'Shared2', sharedBy: 'Sharer2' });
+    expect(Object.keys(gate.body).sort()).toEqual(['attemptsLeft', 'attemptsUsed', 'collectionName', 'locked', 'maxAttempts', 'requiresCode', 'sharedBy']);
+    // Changing the browser id on every try buys no more guesses: 3 are checked, the rest wait.
+    const tries = [];
+    for (let i = 0; i < 6; i++) tries.push(await unlock('wrong-code-1', `attacker-browser-${i}-xx`));
+    expect(tries.filter(r => r.status === 401)).toHaveLength(2); // the 3rd miss answers with the wait
+    expect(tries.filter(r => r.status === 429)).toHaveLength(4);
+    expect(tries[5].body).toMatchObject({ locked: false, blocked: true });
+    expect(tries[5].body.message).toContain('Try again in 1 minute.');
+    expect((await unlock('right-code-2', 'attacker-browser-new-xx')).status).toBe(429);
     const link = await SqlSharedLink.findOne({ where: { shortId: created.body.shortId } });
     expect(link!.lockedAt).toBeFalsy();
-    // The owner still sees how many wrong codes were tried.
+    // The owner still sees how many wrong codes were tried, and the link is never locked.
     const mine = await request(server).get('/api/share/mine').set('Cookie', cookie);
     expect(mine.body.find((l: any) => l.shortId === created.body.shortId)).toMatchObject({ failedAttempts: 3, locked: false });
-    // Wrong-code wording is per visitor.
-    const w = await unlock('nope', 'partner-browser-2');
-    expect(w.status).toBe(401);
-    expect(w.body).toMatchObject({ attemptsLeft: 2, locked: false });
+  });
+
+  it('[R5-SHARE-SECRET-PAYLOAD] a shared secret no request uses is not sent to the page; a used one still is', async () => {
+    const owner = await SqlUser.create({ name: 'Sharer3', email: 'sharer3@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'Shared WS3', ownerId: owner.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'Shared3', createdBy: owner.id });
+    await RequestRepository.create({ collectionId: col._id, name: 'Get', method: 'GET', url: '{{baseUrl}}/x', headers: [{ key: 'X-Trace', value: '{{usedSecret}}', enabled: true }], createdBy: owner.id } as any);
+    const cookie = `token=${sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { enabled: false },
+      variables: { mode: 'custom', allowSecretKeys: ['unusedSecret', 'usedSecret'], items: [
+        { key: 'unusedSecret', value: 'UNUSED-SECRET-VALUE', secret: true }, { key: 'usedSecret', value: 'USED-SECRET-VALUE', secret: true }, { key: 'baseUrl', value: 'http://x.test' }] } });
+    expect(created.status).toBe(200);
+    const view = await request(server).get(`/api/share/${created.body.shortId}`);
+    expect(JSON.stringify(view.body)).not.toContain('UNUSED-SECRET-VALUE');
+    expect(view.body.variables.find((v: any) => v.key === 'usedSecret')).toMatchObject({ value: 'USED-SECRET-VALUE', secret: true });
+    expect(view.body.variables.find((v: any) => v.key === 'baseUrl').value).toBe('http://x.test');
+  });
+
+  it('[R5-SHARE-COPY-ENVNAME] the public view carries the name of the environment the values came from', async () => {
+    const owner = await SqlUser.create({ name: 'Sharer4', email: 'sharer4@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'Shared WS4', ownerId: owner.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'Shared4', createdBy: owner.id });
+    const env = await EnvironmentRepository.create({ workspaceId: ws.id, name: 'Staging', createdBy: owner.id, variables: [{ key: 'baseUrl', value: 'http://x.test', initialValue: 'http://x.test', enabled: true, type: 'default' }] as any });
+    const cookie = `token=${sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { enabled: false }, variables: { mode: 'environment', environmentId: env._id, items: [{ key: 'baseUrl', include: true }] } });
+    expect(created.status).toBe(200);
+    const view = await request(server).get(`/api/share/${created.body.shortId}`);
+    expect(view.body.environmentName).toBe('Staging');
   });
 });

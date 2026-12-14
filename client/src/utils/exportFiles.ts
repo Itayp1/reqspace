@@ -2,9 +2,14 @@
 import api from '../api/axios';
 import { useToastStore } from '../store/toastStore';
 
-export async function exportCollection(id: string, name: string, canEdit: boolean) {
+/** `withEnvs` false: the file does not name the collection's environments (the dialog's box is unticked). */
+export async function exportCollection(id: string, name: string, canEdit: boolean, withEnvs = true) {
   try {
     const res = await api.get(`/collections/${id}/export`, { params: { includeSecrets: 'true' } });
+    if (!withEnvs && res.data?._reqspace) {
+      const { environments: _gone, ...rest } = res.data._reqspace;
+      if (Object.keys(rest).length) res.data._reqspace = rest; else delete res.data._reqspace;
+    }
     const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -52,7 +57,8 @@ export function environmentFile(name: string | undefined, variables: any[], isGl
     } : {
       key: v.key,
       // Same precedence as resolution: an empty current value falls back to the initial one.
-      value: v.currentValue || v.initialValue || v.value || '',
+      // A secret never leaves in a file: its value is left empty (the runner passes it with --env-var).
+      value: v.isSecret ? '' : v.currentValue || v.initialValue || v.value || '',
       type: v.isSecret ? 'secret' : 'default',
       enabled: v.enabled !== false,
     })),

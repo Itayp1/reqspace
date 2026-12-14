@@ -352,7 +352,7 @@ test.describe('Share links and forks (API + share page)', () => {
     expect((await anon.get(`/api/share/${id}/version`)).status()).toBe(404);
   });
 
-  test('[SHARE-code][R4-LINK-LOCK] the access code gates the link, 3 wrong codes make only that visitor wait, the creator re-codes it', async () => {
+  test('[SHARE-code][R4-LINK-LOCK] the access code gates the link, 3 wrong codes make that network wait, the creator re-codes it', async () => {
     const u = await newUser('shcode');
     const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared', [{ name: 'S', url: 'http://x.test' }]);
     const anon = await newCtx();
@@ -364,7 +364,8 @@ test.describe('Share links and forks (API + share page)', () => {
 
     // The gate shows the real attempt numbers and never the collection.
     const gate = await (await anon.get(`/api/share/${id}`)).json();
-    expect(gate).toEqual({ requiresCode: true, locked: false, attemptsLeft: 3, attemptsUsed: 0, maxAttempts: 3 });
+    expect(gate).toMatchObject({ requiresCode: true, locked: false, attemptsLeft: 3, attemptsUsed: 0, maxAttempts: 3, collectionName: 'Shared' });
+    expect(gate.requests).toBeUndefined();
     const wrong = created.accessCode === '000000' ? '111111' : '000000';
     const w1 = await unlock(wrong);
     expect(w1.status()).toBe(401);
@@ -377,7 +378,9 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(await w3.json()).toMatchObject({ locked: false, blocked: true });
     // That visitor waits, the right code included; another visitor is not affected and the link never locks.
     expect((await unlock(created.accessCode)).status()).toBe(429);
-    expect(await (await anon.get(`/api/share/${id}`, { headers: { 'x-share-client': 'visitor-browser-b' } })).json()).toMatchObject({ requiresCode: true, locked: false, attemptsUsed: 0 });
+    // R5-SHARE-CODE-BYPASS: another browser id from the same network waits too; the link itself is never locked.
+    expect((await unlock(wrong, 'visitor-browser-b')).status()).toBe(429);
+    expect(await (await anon.get(`/api/share/${id}`, { headers: { 'x-share-client': 'visitor-browser-b' } })).json()).toMatchObject({ requiresCode: true, locked: false, blocked: true });
 
     // The owner's list shows the wrong codes tried, never the code; the reset lifts the wait.
     const row = (await (await u.ctx.get(`/api/share/collection/${colId}/links`)).json()).find((l: any) => l.shortId === id);

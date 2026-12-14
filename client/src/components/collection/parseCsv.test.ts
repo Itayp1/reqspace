@@ -1,12 +1,14 @@
 /// <reference types="node" />
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
-import { parseCsv } from '../../utils/dataFile';
-import { environmentFileName } from '../../utils/collectionEnvironments';
-import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, type RunReport } from '../../utils/runReport';
+import { parseCsv, iterationsNote, noDataRowsNote } from '../../utils/dataFile';
+import { askScriptHost, takeBlockedHosts, useScriptHostStore } from '../../store/scriptHostStore';
+import { environmentFileName, renameAttached } from '../../utils/collectionEnvironments';
+import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, newmanUntested, connectionError, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
-import { environmentFile } from '../../utils/exportFiles';
+import { environmentFile, exportCollection } from '../../utils/exportFiles';
+import api from '../../api/axios';
 import { toPostmanCollection } from '../../../../server/src/utils/postmanCollection';
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
@@ -124,6 +126,40 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
     expect(runnerCommand('1.2.3', { environment: true, environmentFile: 'my env.postman_environment.json' })).toContain(` -e 'my env.postman_environment.json' --reporter junit`);
   });
 
+  it('R5-RUN-NEWMAN-404: names the requests without tests (Newman exits 0 for their 4xx/5xx)', () => {
+    expect(newmanUntested([
+      { name: 'checked', testScript: 'pm.test("ok", () => {})' },
+      { name: 'bare' },
+      { name: 'blank', testScript: '  ' },
+    ])).toEqual(['bare', 'blank']);
+    expect(newmanUntested([{ name: 'bare' }], 'pm.test("all", () => {})')).toEqual([]);
+  });
+
+  it('R5-RUN-DATA-ITERATIONS: says when a data file changed the typed iterations, and which have no data row', () => {
+    expect(iterationsNote(2, 4, 'pets.csv')).toBe('Iterations set to 4, the rows of pets.csv');
+    expect(iterationsNote(4, 4, 'pets.csv')).toBe('');
+    expect(noDataRowsNote(5, 2)).toBe('Iterations 3-5 have no data row');
+    expect(noDataRowsNote(3, 2)).toBe('Iteration 3 has no data row');
+    expect(noDataRowsNote(2, 2)).toBe('');
+  });
+
+  it('R5-RUN-FAILED-FETCH: a dead host says which host could not be reached', () => {
+    expect(connectionError(new TypeError('Failed to fetch'), 'http://localhost:3999/pets?x=1')).toBe('Could not connect to localhost:3999');
+    expect(connectionError(new Error('Network Error'), 'https://api.example.com/a')).toBe('Could not connect to api.example.com');
+    expect(connectionError(new Error('Request timed out'), 'http://localhost:3999/')).toBe('Request timed out');
+    expect(connectionError(new TypeError('Failed to fetch'), '')).toBe('Failed to fetch');
+  });
+
+  it('R5-RUN-SENDREQUEST-BLOCKED: a script call the runner blocks is remembered and the log says how to allow it', async () => {
+    useScriptHostStore.setState({ hosts: [], prompts: false });
+    takeBlockedHosts();
+    expect(await askScriptHost('http://192.168.1.5:8080/x')).toBe(false);
+    expect(await askScriptHost('http://192.168.1.5:8080/y')).toBe(false);
+    expect(takeBlockedHosts()).toEqual(['192.168.1.5:8080']);
+    expect(takeBlockedHosts()).toEqual([]);
+    useScriptHostStore.setState({ prompts: true });
+  });
+
   it('lists the requests that use what only reqSpace has', () => {
     expect(newmanGaps([
       { name: 'plain', url: '{{baseUrl}}/a', testScript: 'pm.test("ok", () => pm.response.to.have.status(200)); const x = require("lodash");' },
@@ -143,11 +179,32 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
     ]);
   });
 
+  it('R5-ENV-SAME-NAME-IMPORT: a collection imported with its environments points at the renamed ones', () => {
+    const doc = { info: {}, _reqspace: { environments: ['Mock local', 'Prod'] } };
+    expect(renameAttached(doc, new Map([['Mock local', 'Mock local (2)']]))._reqspace.environments).toEqual(['Mock local (2)', 'Prod']);
+    expect(renameAttached(doc, new Map())).toBe(doc);
+  });
+
+  it('R5-ENV-EXPORT-UNTICKED: the collection file names its environments only when asked', async () => {
+    const file = async (withEnvs: boolean) => {
+      const spy = vi.spyOn(api, 'get').mockResolvedValue({ data: { info: {}, _reqspace: { environments: ['dev'], other: 1 } } } as any);
+      let text = '';
+      const create = vi.fn((b: Blob) => { void b.text().then((t) => { text = t; }); return 'blob:x'; });
+      Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() });
+      await exportCollection('c1', 'C', true, withEnvs);
+      await new Promise((r) => setTimeout(r, 10));
+      spy.mockRestore();
+      return JSON.parse(text);
+    };
+    expect((await file(true))._reqspace.environments).toEqual(['dev']);
+    expect((await file(false))._reqspace).toEqual({ other: 1 });
+  });
+
   it('the files are Postman\'s formats', () => {
     const c = toPostmanCollection({ _id: 'c1', name: 'C', variables: [] }, [], [], { includeSecrets: true });
     expect(c.info).toMatchObject({ _postman_id: 'c1', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' });
     const env = environmentFile('Staging', [{ key: 'a', currentValue: '1' }, { key: 'k', currentValue: 's', isSecret: true }]);
-    expect(env).toMatchObject({ name: 'Staging', _postman_variable_scope: 'environment', values: [{ key: 'a', value: '1', type: 'default', enabled: true }, { key: 'k', value: 's', type: 'secret', enabled: true }] });
+    expect(env).toMatchObject({ name: 'Staging', _postman_variable_scope: 'environment', values: [{ key: 'a', value: '1', type: 'default', enabled: true }, { key: 'k', value: '', type: 'secret', enabled: true }] });
     expect(env.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(environmentFile(undefined, [], true)).toMatchObject({ name: 'Globals', _postman_variable_scope: 'globals', _reqSpace_variable_scope: 'globals' });
   });

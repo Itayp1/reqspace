@@ -138,11 +138,11 @@ export async function startEnvironmentImport(doc: any, noFiles = false): Promise
       const res = await api.put(`/workspaces/${ws}/global-environment`, { variables });
       store.setGlobalEnvironment({ ...res.data, isGlobal: true });
     } else {
-      for (let n = 2; store.environments.some((e) => e.name === made); n++) made = `${name} ${n}`;
       const res = await api.post(`/workspaces/${ws}/environments`, { name: made, variables: rows });
       // The socket may have added it already.
       useEnvironmentStore.getState().setEnvironments([...useEnvironmentStore.getState().environments.filter((e) => e._id !== res.data._id), res.data]);
       scopeId = res.data._id;
+      made = res.data.name; // the server gives a taken name a suffix: "Mock local (2)"
     }
     useTransfer.setState((s) => ({ notImported: new Set([...s.notImported, ...[...lost].map((k) => `${scopeId}:${k}`)]) }));
     const kept = rows.filter((r) => r.type === 'file' && r.file?.sha256);

@@ -62,6 +62,9 @@ export class SqlCollection extends Model {
   declare environmentIds: string | null; // JSON: attached environment ids, default first (collection-environment-spec)
   declare order: number;
   declare createdBy: string;
+  declare updatedBy: string | null;
+  declare updatedBySession: string | null;
+  declare version: number;
   declare createdAt: Date;
   declare updatedAt: Date;
 }
@@ -80,6 +83,9 @@ export class SqlFolder extends Model {
   declare testScript: string;
   declare roles: string; // JSON
   declare order: number;
+  declare updatedBy: string | null;
+  declare updatedBySession: string | null;
+  declare version: number;
   declare createdAt: Date;
   declare updatedAt: Date;
 }
@@ -496,6 +502,9 @@ export function initSqlModels() {
     environmentIds: { type: DataTypes.TEXT, allowNull: true, defaultValue: '[]' },
     order: { type: DataTypes.INTEGER, defaultValue: 0 },
     createdBy: { type: DataTypes.STRING(36), allowNull: false },
+    updatedBy: { type: DataTypes.STRING(36), allowNull: true },
+    updatedBySession: { type: DataTypes.STRING(64), allowNull: true },
+    version: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   }, {
     sequelize: sq, tableName: 'collections', timestamps: true,
     // Index the FK + the field used for ordered listing (Sequelize emits the
@@ -516,6 +525,9 @@ export function initSqlModels() {
     testScript: { type: DataTypes.TEXT('long'), defaultValue: () => '' },
     roles: { type: DataTypes.TEXT, defaultValue: '[]' },
     order: { type: DataTypes.INTEGER, defaultValue: 0 },
+    updatedBy: { type: DataTypes.STRING(36), allowNull: true },
+    updatedBySession: { type: DataTypes.STRING(64), allowNull: true },
+    version: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   }, {
     sequelize: sq, tableName: 'folders', timestamps: true,
     indexes: [{ fields: ['collectionId'] }, { fields: ['collectionId', 'parentFolderId'] }],

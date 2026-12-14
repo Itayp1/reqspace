@@ -4,9 +4,9 @@ import { useCookieStore } from '../../store/cookieStore';
 import { bodyWithoutFiles } from '../../utils/historySnapshot';
 import React, { useState, useEffect, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
-import { useScriptHostStore } from '../../store/scriptHostStore';
+import { takeBlockedHosts, useScriptHostStore } from '../../store/scriptHostStore';
 import { useEscape } from '../../hooks/useEscape';
-import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw } from 'lucide-react';
+import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw, ChevronDown, ChevronRight } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { attachedEnvironments } from '../../utils/collectionEnvironments';
 import { variableLookup } from '../../utils/variables';
@@ -23,9 +23,9 @@ import { findMissingVariables, type MissingVariable } from '../../utils/missingV
 import { MissingVariablesModal } from './MissingVariablesModal';
 import { RunExportMenu } from './RunExportMenu';
 import { RunnerCliPanel } from './RunnerCliPanel';
-import { MAX_ITERATIONS, parseDataFile } from '../../utils/dataFile';
+import { MAX_ITERATIONS, parseDataFile, iterationsNote, noDataRowsNote } from '../../utils/dataFile';
 import { formatXml } from '../../validation/soap';
-import { capBody, failedRows, truncatedNote, formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunDetails, type RunResult, type RunTest } from '../../utils/runReport';
+import { capBody, connectionError, failedRows, truncatedNote, formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunDetails, type RunResult, type RunTest } from '../../utils/runReport';
 
 /** A response body as the response pane shows it in Pretty: indented JSON or XML; anything else (or a cut body) as is. */
 function prettyBody(body: string, headers: Record<string, string | string[]> = {}): string {
@@ -109,6 +109,10 @@ function RunRowDetails({ result }: { result: RunResult }) {
   );
 }
 
+/** The last finished run per collection, kept until the page reloads so closing and reopening the runner shows it again. */
+interface SavedRun { results: RunResult[]; stopped: boolean; rerunRows: number[] | null; last: { runList: ApiRequest[]; data: Record<string, any>[]; envId: string } | null }
+const savedRuns = new Map<string, SavedRun>();
+
 interface CollectionRunnerModalProps {
   collectionId: string;
   collectionName: string;
@@ -160,7 +164,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // several ticks, and it needs to see a Stop click immediately on its next
   // iteration check rather than waiting for a re-render to read fresh state.
   const stopRequestedRef = useRef(false);
-  const [results, setResults] = useState<RunResult[]>([]);
+  const [results, setResults] = useState<RunResult[]>(() => savedRuns.get(collectionId)?.results ?? []);
   const [delayText, setDelayText] = useState('0');
   const [iterationsText, setIterationsText] = useState('1');
   const [bail, setBail] = useState(false); // Stop on first failure
@@ -168,11 +172,14 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   const [dataFileName, setDataFileName] = useState('');
   const [dataFileError, setDataFileError] = useState('');
   const [dataInputKey, setDataInputKey] = useState(0);
+  const [iterationsSetNote, setIterationsSetNote] = useState(''); // a data file replaced the typed iterations
   // Requests the user un-ticked; everything else (including later additions) runs.
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
   const abortRef = useRef<AbortController | null>(null);
   const [showCli, setShowCli] = useState(false);
 
+  const iterationsTextRef = useRef(iterationsText);
+  iterationsTextRef.current = iterationsText;
   const iterations = Number(iterationsText);
   const iterationsValid = /^\d+$/.test(iterationsText.trim()) && iterations >= 1 && iterations <= MAX_ITERATIONS;
   const delayMs = Number(delayText);
@@ -190,6 +197,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     setDataFileName('');
     setDataFileError('');
     setIterationsText('1');
+    setIterationsSetNote('');
     setDataInputKey(k => k + 1);
   };
 
@@ -262,12 +270,18 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   };
 
   // What the last run used, so Rerun failed runs those rows the same way (requests, data rows, environment).
-  const lastRunRef = useRef<{ runList: ApiRequest[]; data: Record<string, any>[]; envId: string } | null>(null);
+  const lastRunRef = useRef<{ runList: ApiRequest[]; data: Record<string, any>[]; envId: string } | null>(savedRuns.get(collectionId)?.last ?? null);
   const [currentRow, setCurrentRow] = useState(-1);
   // The last full run ended early (Stop, Stop on first failure): rows without a result never ran, also during a rerun.
-  const [stopped, setStopped] = useState(false);
+  const [stopped, setStopped] = useState(() => savedRuns.get(collectionId)?.stopped ?? false);
   // The rows the last Rerun failed took, for its summary line.
-  const [rerunRows, setRerunRows] = useState<number[] | null>(null);
+  const [rerunRows, setRerunRows] = useState<number[] | null>(() => savedRuns.get(collectionId)?.rerunRows ?? null);
+  // Keep the finished run for when the runner is opened again.
+  useEffect(() => {
+    if (isRunning) return;
+    if (results.length) savedRuns.set(collectionId, { results, stopped, rerunRows, last: lastRunRef.current });
+    else savedRuns.delete(collectionId);
+  }, [isRunning, results, stopped, rerunRows, collectionId]);
   const [openRow, setOpenRow] = useState<number | null>(null); // the result row whose details are open
 
   interface RunCtx { collection: any; folders: Folder[]; localVariables: Map<string, string>; abortController: AbortController }
@@ -302,6 +316,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     const { collection, folders, localVariables, abortController } = ctx;
     const startTime = Date.now();
     setCurrentRow(rowIdx);
+    takeBlockedHosts();
     let sent: RunDetails | undefined; // the resolved request, once prepared
     try {
       let nextReqName: string | null | undefined = undefined;
@@ -366,6 +381,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         time: duration,
         passed: testPassed,
         tests: [...preTests, ...testResults],
+        blockedHosts: takeBlockedHosts(),
         details,
       }));
       if (bail && !testPassed) {
@@ -393,7 +409,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         statusText: err.response ? 'Error' : (err?.code === 'EMPTY_URL' || err?.code === 'INVALID_URL') ? 'Invalid request' : 'No response',
         time: Date.now() - startTime,
         passed: false,
-        error: err.message,
+        error: connectionError(err, sent?.url || req.url),
         details: sent,
       }));
       if (bail) {
@@ -555,13 +571,17 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               value={iterationsText}
               data-testid="collection-runner-iterations"
               aria-invalid={!iterationsValid}
-              onChange={e => setIterationsText(e.target.value)}
+              onChange={e => { setIterationsText(e.target.value); setIterationsSetNote(''); }}
               className={`h-7 bg-background border rounded px-2 text-text w-20 focus-visible:outline-none focus-visible:border-primary text-right ${iterationsValid ? 'border-border' : 'border-danger'}`}
             />
             {!iterationsValid && (
               <span data-testid="collection-runner-iterations-error" className="text-danger">
                 1-{MAX_ITERATIONS} whole number
               </span>
+            )}
+            {iterationsSetNote && <span data-testid="collection-runner-iterations-note" className="text-text-muted">{iterationsSetNote}</span>}
+            {dataFileName && iterationsValid && noDataRowsNote(iterations, dataArray.length) && (
+              <span data-testid="collection-runner-iterations-nodata" className="text-warning">{noDataRowsNote(iterations, dataArray.length)}</span>
             )}
           </div>
 
@@ -599,6 +619,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                     const rows = parseDataFile(file.name, reader.result as string);
                     setDataArray(rows);
                     setDataFileName(file.name);
+                    setIterationsSetNote(iterationsNote(Number(iterationsTextRef.current), rows.length, file.name));
                     setIterationsText(String(rows.length));
                   } catch (err: any) {
                     console.error('Error parsing data file', err);
@@ -765,6 +786,11 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                       <span className="text-text-muted">{stopped ? 'Not run (stopped)' : 'Pending'}</span>
                     ) : null}
                   </div>
+                  {res?.blockedHosts && res.blockedHosts.length > 0 && (
+                    <div data-testid="runner-blocked-host" className="basis-full mt-1 pl-6 text-warning" title="Workspace settings > Script hosts">
+                      A script call was blocked: {res.blockedHosts.join(', ')} is not an allowed script host. Add it in Workspace settings &gt; Script hosts, or Send the request once and choose Always allow.
+                    </div>
+                  )}
                   {/* EXPLORE-R2-RUN-WHY: a failed row says why (the first failed test, or the error), without opening the request. */}
                   {res?.status !== undefined && !res.passed && (() => {
                     const t = res.tests?.find(x => !x.passed);
@@ -789,8 +815,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             aria-expanded={showCli}
             aria-controls={showCli ? 'collection-runner-cli' : undefined}
             onClick={() => setShowCli(v => !v)}
-            className="mr-auto py-1.5 text-xs underline text-primary-strong dark:text-primary"
+            className="mr-auto py-1.5 text-xs underline text-primary-strong dark:text-primary flex items-center gap-1"
           >
+            {showCli ? <ChevronDown size={13} aria-hidden="true" data-testid="collection-runner-cli-chevron-open" /> : <ChevronRight size={13} aria-hidden="true" data-testid="collection-runner-cli-chevron-closed" />}
             Run in CI from the command line
           </button>
           {failedCount > 0 && !isRunning && lastRunRef.current && (

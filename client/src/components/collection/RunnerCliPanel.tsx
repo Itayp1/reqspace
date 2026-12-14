@@ -7,7 +7,7 @@ import { startEnvironmentExport } from '../environment/EnvTransfer';
 import { useCanEditCollection } from '../../utils/collectionAccess';
 import { useAuthStore } from '../../store/authStore';
 import { environmentFileName } from '../../utils/collectionEnvironments';
-import { ciVariable, newmanCommand, newmanGaps, reqSpaceOnlyScript, runnerCommand } from '../../utils/runReport';
+import { ciVariable, newmanCommand, newmanGaps, newmanUntested, reqSpaceOnlyScript, runnerCommand } from '../../utils/runReport';
 
 const DOCS_URL = 'https://reqspace-docs.aidigitalservices.org/command-line-runner';
 
@@ -55,6 +55,7 @@ export const RunnerCliPanel: React.FC<{ id: string; collectionId: string; collec
     ...(collection ? reqSpaceOnlyScript(`${collection.preRequestScript ?? ''}\n${collection.testScript ?? ''}`).map((r) => ({ name: `${collectionName} (collection scripts)`, reasons: [r] })) : []),
     ...newmanGaps(requests, fileVariables),
   ];
+  const untested = newmanUntested(requests, collection?.testScript ?? '');
   const ciNames = [...secrets.environment, ...secrets.globals].map((k) => `$${ciVariable(k)}`);
   return (
     <div id={id} data-testid="collection-runner-cli-panel" className="shrink-0 max-h-72 overflow-y-auto border-t border-border bg-surface p-3 text-xs space-y-2">
@@ -87,9 +88,14 @@ export const RunnerCliPanel: React.FC<{ id: string; collectionId: string; collec
           </ul>
         </div>
       )}
+      {untested.length > 0 && (
+        <p data-testid="collection-runner-cli-untested" className="rounded border border-warning/40 bg-warning-subtle p-2 text-text">
+          Newman does not fail a request without tests on a 4xx or 5xx status (the runner here does), so its exit code stays 0 for: <bdi>{untested.slice(0, 5).join(', ')}</bdi>{untested.length > 5 ? ` and ${untested.length - 5} more` : ''}. Add a <code dir="ltr" className="font-mono">pm.test</code> to make them fail there too.
+        </p>
+      )}
       <h4 className="font-semibold text-text">Without Node.js: Docker</h4>
       <Command testId="collection-runner-cli-command" command={DOCKER} />
-      <p className="text-text-muted">Either way, the exit code is 0 when every request passes and 1 when any fails. <code dir="ltr" className="font-mono">--bail</code> stops at the first failed request.</p>
+      <p className="text-text-muted">The exit code is 0 when every request passes and 1 when any fails (with Newman, a failed test). <code dir="ltr" className="font-mono">--bail</code> stops at the first failed request.</p>
       <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" className="inline-block underline text-primary-strong dark:text-primary">Command-line runner docs</a>
     </div>
   );

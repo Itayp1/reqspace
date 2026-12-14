@@ -10,7 +10,7 @@ import { sign } from 'jsonwebtoken';
 import { SystemConfigRepository } from '../repositories/SystemConfigRepository';
 import { randomUUID, createHash } from 'crypto';
 import { FileRepository } from '../repositories/FileRepository';
-import { workspaceRoleCache, superAdminCache } from '../utils/cache';
+import { workspaceRoleCache, superAdminCache, systemConfigCache } from '../utils/cache';
 import { redisState } from '../utils/redisAdapter';
 import { generatedHash } from '../utils/wsdlRefresh';
 
@@ -796,6 +796,10 @@ describe('COLLECTION-ACCESS per-collection access', () => {
     initSqlModels();
     await getSequelize().sync();
     await SystemConfigRepository.ensure();
+    // This suite makes more than the 300 writes a minute one address may send.
+    systemConfigCache.delete('global'); // the config cached by an earlier suite belongs to another database
+    await SystemConfigRepository.ensure();
+    await SystemConfigRepository.updateConfig({ server: { rateLimit: { mutationMax: 100000 } } });
     const tag = randomUUID().slice(0, 8);
     for (const k of ['owner', 'editor', 'editor2', 'viewer', 'limited', 'outsider']) {
       U[k] = await SqlUser.create({ name: `CA ${k}`, email: `ca-${k}-${tag}@example.com`, passwordHash: 'hash' });
@@ -1367,6 +1371,22 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(await restores('owner')).toHaveLength(2);
     });
 
+    it('R5-RESTORE-DUP-NAME restoring next to a same-named request or collection adds "(restored)"', async () => {
+      const col = await SqlCollection.create({ workspaceId: ws.id, name: `Dup ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id } as any);
+      const r = await SqlRequest.create({ collectionId: col.id, name: 'Same', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
+      await as('owner').del(`/api/requests/${r.id}`).expect(200);
+      await SqlRequest.create({ collectionId: col.id, name: 'Same', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
+      const entry = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === r.id)!;
+      await as('owner').post(`/api/workspaces/${ws.id}/trash/${entry._id}/restore`, {}).expect(200);
+      expect((await SqlRequest.findByPk(r.id))!.name).toBe('Same (restored)');
+      // A name with no twin is kept.
+      const solo = await SqlRequest.create({ collectionId: col.id, name: 'Solo', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
+      await as('owner').del(`/api/requests/${solo.id}`).expect(200);
+      const e2 = (await TrashRepository.list(ws.id)).find((e: any) => e.itemId === solo.id)!;
+      await as('owner').post(`/api/workspaces/${ws.id}/trash/${e2._id}/restore`, {}).expect(200);
+      expect((await SqlRequest.findByPk(solo.id))!.name).toBe('Solo');
+    });
+
     it('ACTIVITY-OLD-RESTORE an old restore of a request or folder (no collectionId logged) is shown only to people who can open its collection', async () => {
       const { SqlFolder } = await import('../db/sql-models');
       const { logAudit } = await import('../repositories/AuditLogRepository');
@@ -1539,6 +1559,69 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect((await SqlCollection.findByPk(open.id, { raw: true }) as any).environmentIds).toBe('[]');
       expect(calls.find((c) => c.event === 'environments:changed')!.data).toEqual(expect.objectContaining({ lost: [temp.id], reason: 'deleted' }));
       expect(calls.filter((c) => c.event === 'collection:updated').length).toBeGreaterThan(0);
+    });
+
+    it('R5-SETTINGS-LOST-UPDATE a collection or folder settings save from an older version is refused with 409 STALE', async () => {
+      const { SqlFolder } = await import('../db/sql-models');
+      const col = await SqlCollection.create({ workspaceId: ws.id, name: `Ver ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, roles: '[]' });
+      const folder = await SqlFolder.create({ collectionId: col.id, name: 'Ver folder' });
+      for (const [url, field] of [[`/api/collections/${col.id}`, 'description'], [`/api/folders/${folder.id}`, 'description']]) {
+        const first = (await as('owner').put(url, { [field]: 'Alice text', baseVersion: 0 }).expect(200)).body;
+        expect(first.version).toBe(1);
+        const stale = await as('editor').put(url, { [field]: 'Bob text', baseVersion: 0 });
+        expect(stale.status).toBe(409);
+        expect(stale.body.code).toBe('STALE');
+        expect(stale.body.current).toEqual(expect.objectContaining({ [field]: 'Alice text', version: 1, updatedByName: 'CA owner' }));
+        expect(JSON.stringify(stale.body)).not.toContain('updatedBySession');
+        expect((await as('editor').put(url, { [field]: 'Bob text', baseVersion: 1 }).expect(200)).body.version).toBe(2);
+        // An old client that sends no version still saves.
+        expect((await as('editor').put(url, { [field]: 'Bob again' }).expect(200)).body[field]).toBe('Bob again');
+      }
+    });
+
+    it('R5-ACTIVITY-DETACHED-LEAK an environment.delete entry does not list the collections the viewer cannot open', async () => {
+      const { SqlEnvironment } = await import('../db/sql-models');
+      const temp = await SqlEnvironment.create({ workspaceId: ws.id, name: 'ce-leak', createdBy: U.owner.id, variables: '[]' } as any);
+      await attach('owner', shut, [temp.id]).expect(200);
+      await attach('owner', open, [temp.id]).expect(200);
+      await as('owner').del(`/api/environments/${temp.id}`).expect(204);
+      await new Promise((r) => setTimeout(r, 50));
+      const entry = async (who: string) => (await as(who).get(`/api/workspaces/${ws.id}/activity?limit=200`).expect(200)).body
+        .find((a: any) => a.action === 'environment.delete' && a.details?.environmentId === temp.id);
+      expect([...(await entry('owner')).details.detachedFrom].sort()).toEqual([open.id, shut.id].sort());
+      const seen = await entry('editor2');
+      expect(seen).toBeTruthy();
+      expect(seen.details.detachedFrom ?? []).toEqual([open.id]);
+      expect(JSON.stringify(seen)).not.toContain(shut.id);
+    });
+
+    it('R5-ACTIVITY-DETAIL environment changes name the environments, and a created request names its collection', async () => {
+      const { SqlEnvironment } = await import('../db/sql-models');
+      const env = await SqlEnvironment.create({ workspaceId: ws.id, name: 'ce-detail', createdBy: U.owner.id, variables: '[]' } as any);
+      await attach('owner', open, [env.id]).expect(200);
+      await attach('owner', open, []).expect(200);
+      await as('owner').post(`/api/collections/${open.id}/requests`, { name: 'detail req', method: 'GET', url: 'http://x.test/d' }).expect(201);
+      await new Promise((r) => setTimeout(r, 50));
+      const log = (await as('owner').get(`/api/workspaces/${ws.id}/activity?limit=200`).expect(200)).body;
+      const envs = log.filter((a: any) => a.action === 'collection.environments' && a.details?.collectionId === open.id);
+      expect(envs.some((a: any) => (a.details.attached ?? []).includes('ce-detail'))).toBe(true);
+      expect(envs.some((a: any) => (a.details.detached ?? []).includes('ce-detail'))).toBe(true);
+      const created = log.find((a: any) => a.action === 'request.create' && a.details?.requestName === 'detail req');
+      expect(created.details.collectionName).toBeTruthy();
+    });
+
+    it('R5-ACTIVITY-PAGING a page is filled with entries the viewer can see, and the next page continues after it', async () => {
+      const { logAudit } = await import('../repositories/AuditLogRepository');
+      for (let i = 0; i < 4; i++) await logAudit(U.owner.id, 'request.create', { targetType: 'Workspace', targetId: ws.id, details: { requestId: randomUUID(), requestName: `visible ${i}`, collectionId: open.id } });
+      for (let i = 0; i < 8; i++) await logAudit(U.owner.id, 'request.create', { targetType: 'Workspace', targetId: ws.id, details: { requestId: randomUUID(), requestName: `hidden ${i}`, collectionId: shut.id } });
+      const page = async (skip: number) => (await as('editor2').get(`/api/workspaces/${ws.id}/activity?limit=3&skip=${skip}`).expect(200)).body;
+      const first = await page(0);
+      expect(first).toHaveLength(3);
+      const second = await page(3);
+      expect(second.length).toBeGreaterThan(0);
+      const ids = [...first, ...second].map((a: any) => a._id);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(JSON.stringify([...first, ...second])).not.toContain('hidden ');
     });
 
     it('a duplicate keeps the links, the export names them and an import re-attaches by name', async () => {

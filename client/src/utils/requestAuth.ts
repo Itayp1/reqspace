@@ -37,6 +37,21 @@ export function resolveInheritedAuth(
   return auth;
 }
 
+/** Where an inheriting request's auth comes from and what it is, for the Auth tab. */
+export function inheritedAuthSource(
+  foldersClosestFirst: Array<AuthCarrier & { name?: string }>,
+  collection?: (AuthCarrier & { name?: string }) | null,
+): string {
+  const folder = foldersClosestFirst.find(f => f.auth && f.auth.type !== 'inherit');
+  const owner = folder ? { label: `folder ${folder.name ?? ''}`.trim(), auth: folder.auth! } : collection?.auth && collection.auth.type !== 'inherit' ? { label: `collection ${collection.name ?? ''}`.trim(), auth: collection.auth } : null;
+  if (!owner) return 'Nothing to inherit: no folder or collection sets auth';
+  const a = owner.auth;
+  const variable = (v?: string) => (v && /^\{\{[^}]+\}\}$/.test(v.trim()) ? ` ${v.trim()}` : '');
+  const what = a.type === 'bearer' ? (variable(a.bearer?.token) ? `Bearer${variable(a.bearer?.token)}` : 'Bearer token')
+    : a.type === 'basic' ? 'Basic auth' : a.type === 'apikey' ? 'API key' : a.type === 'oauth2' ? 'OAuth 2.0' : a.type === 'ntlm' ? 'NTLM' : 'No auth';
+  return `Inherited from ${owner.label} · ${what}`;
+}
+
 function encodeBasic(username: string, password: string): string {
   const bytes = new TextEncoder().encode(`${username}:${password}`);
   let binary = '';

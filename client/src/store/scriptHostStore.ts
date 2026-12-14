@@ -54,6 +54,14 @@ export const useScriptHostStore = create<State>((set, get) => ({
 /** Waits for the user's answer this long, then blocks. */
 export const SCRIPT_HOST_ASK_MS = 60_000;
 
+/** Hosts a script call was blocked for since the last take: the runner shows them on the row it just ran. */
+let blockedHosts: string[] = [];
+export function takeBlockedHosts(): string[] {
+  const out = [...new Set(blockedHosts)];
+  blockedHosts = [];
+  return out;
+}
+
 /** May a script call this URL? On the workspace list: yes. Otherwise asks the user (blocks at once when prompts are off). */
 export function askScriptHost(url: string): Promise<boolean> {
   const host = hostOfUrl(url);
@@ -61,7 +69,8 @@ export function askScriptHost(url: string): Promise<boolean> {
   const { hosts, prompts } = useScriptHostStore.getState();
   if (hostAllowed(hosts.map((h) => h.host), host)) return Promise.resolve(true);
   if (!prompts) {
-    useConsoleStore.getState().addLog({ type: 'error', message: `Blocked: ${host} is not in this workspace's Script allowed hosts` });
+    blockedHosts.push(host);
+    useConsoleStore.getState().addLog({ type: 'error', message: `Blocked: ${host} is not in this workspace's Script allowed hosts. The runner does not ask: add it in Workspace settings > Script hosts, or Send the request once and choose Always allow.` });
     return Promise.resolve(false);
   }
   return new Promise<boolean>((resolve) => {

@@ -32,6 +32,10 @@ export const useCopyStore = create<{ byId: Record<string, CopyState> }>(() => ({
 const put = (id: string, s: CopyState) => useCopyStore.setState(st => ({ byId: { ...st.byId, [id]: s } }));
 
 const lastCheck = new Map<string, number>();
+// A link that answered 404 is gone for good: remember it, so a copy stops asking on every load (R5-SHARE-REVOKED-POLL).
+const goneKey = (shortId: string) => `reqspace.shareGone.${shortId}`;
+export const linkIsGone = (shortId: string) => { try { return localStorage.getItem(goneKey(shortId)) === '1'; } catch { return false; } };
+const markGone = (shortId: string) => { try { localStorage.setItem(goneKey(shortId), '1'); } catch { /* private mode */ } };
 // The access code's token from the share page: this tab's, else the one this browser remembers.
 const shareToken = shareAccessToken;
 
@@ -39,10 +43,11 @@ const shareToken = shareAccessToken;
 export async function checkCopy(col: CopyCollection) {
   const o = col.shareOrigin;
   if (!o?.shortId || Date.now() - (lastCheck.get(col._id) ?? 0) < 5_000) return;
+  if (linkIsGone(o.shortId)) return put(col._id, { status: 'off' });
   lastCheck.set(col._id, Date.now());
   const token = shareToken(o.shortId);
   const opts: RequestInit = { headers: token ? { 'x-share-token': token } : {}, cache: 'no-store', credentials: 'omit' };
-  const gone = (status: number) => (status === 404 ? put(col._id, { status: 'off' }) : status === 403 ? put(col._id, { status: 'code' }) : undefined);
+  const gone = (status: number) => (status === 404 ? (markGone(o.shortId), put(col._id, { status: 'off' })) : status === 403 ? put(col._id, { status: 'code' }) : undefined);
   try {
     const r = await fetch(`/api/share/${encodeURIComponent(o.shortId)}/version`, opts);
     if (r.status === 404 || r.status === 403) return gone(r.status);

@@ -175,6 +175,24 @@ export const TrashRepository = {
         if (Array.isArray(list)) row.roles = JSON.stringify(list.filter((e: any) => !e?.userId || members.has(String(e.userId))));
       }
 
+      // R5-RESTORE-DUP-NAME: the restored item next to a same-named one gets "(restored)" (then "(restored 2)").
+      const top = saved[entry.itemType as Kind]?.find(({ row }) => row.id === entry.itemId)?.row;
+      if (top) {
+        const siblings = entry.itemType === 'collection'
+          ? await rows(SqlCollection, { workspaceId }, t)
+          : entry.itemType === 'folder'
+            ? await rows(SqlFolder, { collectionId: entry.collectionId, parentFolderId: top.parentFolderId ?? null }, t)
+            : await rows(SqlRequest, { collectionId: entry.collectionId, folderId: top.folderId ?? null }, t);
+        const taken = new Set(siblings.map((r) => String(r.name).trim().toLowerCase()));
+        if (taken.has(String(top.name).trim().toLowerCase())) {
+          const base = top.name;
+          let n = 1;
+          let next = `${base} (restored)`;
+          while (taken.has(next.toLowerCase())) next = `${base} (restored ${++n})`;
+          top.name = next;
+        }
+      }
+
       for (const [kind, model] of MODELS) {
         const columns = Object.keys(model.getAttributes());
         const list = (saved[kind] ?? []).map(({ row }) => Object.fromEntries(

@@ -77,6 +77,8 @@ export interface ActiveRequest {
   isDirty?: boolean;
   /** Collection access: the collection this tab came from was taken away (its name); kept only for unsaved changes, no Save. */
   lostAccess?: string;
+  /** R5-STALE-BANNER-DELETED: someone else deleted this request while the tab had unsaved changes. */
+  deletedRemotely?: boolean;
   // Connection tabs only (WS / Socket.IO / SSE): settings that must survive a refresh.
   connection?: ConnectionSettings;
   /** Per-request settings: WSDL link, response validation, path variables, connection. */
@@ -366,6 +368,9 @@ function autoCloseForLimit(): boolean {
   return true;
 }
 
+/** The tabs the last auto-closes closed, for one merged toast. */
+let autoClosed: { at: number; tabs: any[] } | null = null;
+
 export const useRequestStore = create<RequestStore>()(
   persist(
     (set, get) => ({
@@ -442,11 +447,15 @@ export const useRequestStore = create<RequestStore>()(
         }
         const n = close.size;
         if (auto) {
-          const what = n === 1 ? closedTabs[0]?.name ?? '1 tab' : `${n} tabs`;
+          // Several auto-closes in a short time (e.g. a run of opens) make one toast, not a pile.
+          const now = Date.now();
+          const all = autoClosed && now - autoClosed.at < 5000 ? [...autoClosed.tabs, ...closedTabs] : closedTabs;
+          autoClosed = { at: now, tabs: all };
+          const what = all.length === 1 ? all[0]?.name ?? '1 tab' : `${all.length} tabs`;
           toast('info', `Closed ${what} to stay under ${getMaxOpenTabs()} tabs.`, {
             label: 'Reopen', testId: 'tab-autoclose-reopen',
-            run: () => closedTabs.forEach(t => get().setActiveRequest(t)),
-          });
+            run: () => all.forEach(t => get().setActiveRequest(t)),
+          }, undefined, 'tab-autoclose');
           return;
         }
         toast('success', `Closed ${n} tab${n === 1 ? '' : 's'} and opened "${name}"`);

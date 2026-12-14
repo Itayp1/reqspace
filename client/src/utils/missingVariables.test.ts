@@ -1,7 +1,12 @@
-import { describe, it, expect } from 'vitest';
-import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate } from './missingVariables';
+import { describe, it, expect, vi } from 'vitest';
+import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate, withBlanks } from './missingVariables';
 import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields, rememberShareAccess, shareAccessToken } from './shareDrafts';
-import { attachedEnvironments, collectionsOfEnvironment, missingIn, namesOr } from './collectionEnvironments';
+import { useCollectionStore } from '../store/collectionStore';
+const useCollectionStoreCols = (collections: any[]) => useCollectionStore.setState({ collections });
+import { useEnvironmentStore } from '../store/environmentStore';
+import { useRequestStore } from '../store/requestStore';
+import { useAuthStore } from '../store/authStore';
+import { closeTabsOfGoneEnvironments, collectionsWithoutAttachRight, attachedEnvironments, collectionsOfEnvironment, missingIn, namesOr, scriptSetNames } from './collectionEnvironments';
 
 describe('findMissingVariables', () => {
   it('reports only names with no record; empty values and disabled records count as defined', () => {
@@ -317,6 +322,72 @@ describe('COLLECTION-ENV: environments attached to a collection', () => {
   });
   it('names what an environment misses (Globals count) and joins names with or', () => {
     expect(missingIn(env('dev', ['a']), ['a', 'b', 'g'], env('globals', ['g']))).toEqual(['b']);
+    // R5-ENV-MISSING-HINT: collection / profile variables count as defined, names scripts set are not asked for.
+    expect(missingIn(env('dev', ['a']), ['a', 'b', 'c'], null, ['b'])).toEqual(['c']);
+    expect(scriptSetNames(["pm.environment.set('token', 1); pm.variables.set(\"id\", 2)", undefined, 'x.get("y")'])).toEqual(['token', 'id']);
     expect([namesOr([]), namesOr(['dev']), namesOr(['dev', 'stg']), namesOr(['dev', 'stg', 'qa'])]).toEqual(['', 'dev', 'dev or stg', 'dev, stg or qa']);
+  });
+  it('R5-ENV-LIMITED-TABS: the tab of an environment that left the list closes', () => {
+    const closed = vi.fn();
+    const orig = useRequestStore.getState().closeEnvironmentTab;
+    useRequestStore.setState({ closeEnvironmentTab: closed });
+    useEnvironmentStore.setState({ environments: [env('stg', [])] });
+    closeTabsOfGoneEnvironments([env('dev', []), env('stg', [])]);
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(closed).toHaveBeenCalledWith('dev');
+    useRequestStore.setState({ closeEnvironmentTab: orig });
+  });
+  it('R5-ENV-ATTACH-HINT: names the collections an editor may only view', () => {
+    useAuthStore.setState({ user: { id: 'u' } as any, activeWorkspace: { _id: 'w', myRole: 'editor' } as any });
+    const cols = [{ _id: 'a', name: 'A', myRole: 'viewer' }, { _id: 'b', name: 'B', myRole: 'editor' }, { _id: 'c', name: 'C', myRole: 'viewer', environmentIds: ['e1'] }] as any;
+    useCollectionStoreCols(cols);
+    expect(collectionsWithoutAttachRight('e1', cols).map((c) => c._id)).toEqual(['a']);
+  });
+});
+
+describe('[R5-SHARE-BLANKS] withBlanks', () => {
+  it('sends an empty value, not the literal {{name}}, for a variable sent with blanks', () => {
+    const look = withBlanks(makeShareLookup({}, [{ key: 'base', value: 'https://x.test' }]), ['apiKey']);
+    const out = buildShareSend({ method: 'GET', url: '{{base}}/a?k={{apiKey}}', headers: [{ key: 'X-Key', value: '{{apiKey}}', enabled: true }], auth: { type: 'none' }, body: { mode: 'none' } }, look);
+    expect(out.url).toBe('https://x.test/a?k=');
+    expect(JSON.stringify(out)).not.toContain('{{apiKey}}');
+  });
+});
+
+describe('[R5-SHARE-SNAPSHOT-WS][R5-SHARE-DUP-COPY] share copy targets', () => {
+  it('snapshots go to the personal workspace, else the open one', async () => {
+    const { snapshotTarget } = await import('./shareDrafts');
+    const alice = { _id: 'a', name: 'Alice team' }; const mine = { _id: 'p', name: 'Bob', isPersonal: true };
+    expect(snapshotTarget([alice, mine], alice)).toBe(mine);
+    expect(snapshotTarget([alice], alice)).toBe(alice);
+  });
+  it('finds a synced copy of the same link only', async () => {
+    const { findSyncedCopy } = await import('./shareDrafts');
+    const cols = [{ _id: '1', shareOrigin: { shortId: 'A' } }, { _id: '2' }];
+    expect(findSyncedCopy(cols, 'A')?._id).toBe('1');
+    expect(findSyncedCopy(cols, 'B')).toBeUndefined();
+  });
+});
+
+describe('[R5-SHARE-SAVE-ACCOUNT] registrationOpen', () => {
+  it('is closed with no email link and no provider, open with an email link', async () => {
+    const { registrationOpen } = await import('./guestMode');
+    expect(registrationOpen({ emailRegistration: false })).toBe(false);
+    expect(registrationOpen({ emailRegistration: true })).toBe(true);
+  });
+});
+
+describe('[R5-SHARE-REVOKED-POLL] a revoked link is asked about once', () => {
+  it('stops polling /version after a 404, even for another copy or a later load', async () => {
+    const { checkCopy, useCopyStore } = await import('../components/share/ShareCopyBar');
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.clear();
+    const col = (id: string) => ({ _id: id, shareOrigin: { shortId: 'GONE1', v: '1' } }) as any;
+    await checkCopy(col('c1'));
+    await checkCopy(col('c2'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(useCopyStore.getState().byId.c2?.status).toBe('off');
+    vi.unstubAllGlobals();
   });
 });

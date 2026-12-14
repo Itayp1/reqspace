@@ -83,6 +83,24 @@ export const nameForImport = (loc: string): string => {
   return q ? `${q.key}.${q.ext}` : isHttp(loc) ? remoteFileName(loc) : basenameOf(loc);
 };
 
+/** R5-WSDL-REIMPORT-DUP: the note for a collection that has the name of one already there (a re-import), else null. */
+export function sameNameNote(name: string, existing: string[]): string | null {
+  return existing.includes(name) ? `A collection named “${name}” already exists in this workspace. To update that one from this WSDL, use Refresh WSDL on it instead of importing again.` : null;
+}
+
+/**
+ * R5-WSDL-XSD-SLOT: a file for a *.xsd slot must be a schema (root xs:schema), one for a *.wsdl slot a WSDL (root
+ * definitions). A message when it is the other kind, else null (other extensions are not checked).
+ */
+export function slotProblem(slot: string, content: string): string | null {
+  const root = /<(?![?!])(?:[\w.-]+:)?([\w.-]+)/.exec(content.replace(/<!--[\s\S]*?-->/g, ''))?.[1];
+  if (!root) return null;
+  const want = /\.xsd$/i.test(slot) ? 'schema' : /\.wsdl$/i.test(slot) ? 'definitions' : null;
+  if (!want || root === want || (want === 'definitions' && root === 'description')) return null;
+  const kind = root === 'schema' ? 'a schema (xsd)' : root === 'definitions' ? 'a WSDL' : `an XML document with root <${root}>`;
+  return `This file is ${kind}, not ${want === 'schema' ? 'a schema' : 'a WSDL'}, so it cannot be used for ${slot}.`;
+}
+
 /** The added file (not in `taken`) that stands for an absolute import: by the query (WCF), else by the file name. */
 function remoteExtraFor<E extends { name: string }>(u: string, extras: E[], taken: Set<string>): E | undefined {
   const free = extras.filter((e) => !taken.has(e.name));
@@ -136,6 +154,17 @@ export function planWsdlBundle(main: { content: string; url?: string }, extras: 
   return { rows, unused: extras.filter((e) => !used.has(e.name)).map((e) => e.name), remote };
 }
 
+/** R5-WSDL-IMPORT-ERRORS: a browser's bare "Failed to fetch" becomes a reason the user can act on. */
+export function fetchFailure(url: string, message: string): string {
+  if (/timed out/i.test(message)) return `Could not load ${url} (timed out after ${FETCH_TIMEOUT_MS / 1000} s)`;
+  if (/failed to fetch|network ?error|load failed|^network error$/i.test(message)) {
+    let host = url;
+    try { host = new URL(url).host; } catch { /* keep the url */ }
+    return `Could not load ${url} (could not reach ${host} from this browser)`;
+  }
+  return `Could not load ${url} (${message})`;
+}
+
 async function defaultFetchText(url: string): Promise<string> {
   // From the user's own machine (not the server) so internal hosts work and the server is not a request relay.
   const { getTransport, normalizeRequestUrl } = await import('../transport');
@@ -144,8 +173,7 @@ async function defaultFetchText(url: string): Promise<string> {
   try {
     r = await getTransport().send({ method: 'GET', url: normalizeRequestUrl(url), timeout: FETCH_TIMEOUT_MS });
   } catch (e) {
-    const m = (e as Error)?.message || 'network error';
-    throw new Error(`Could not load ${url} (${/timed out/i.test(m) ? `timed out after ${FETCH_TIMEOUT_MS / 1000} s` : m})`);
+    throw new Error(fetchFailure(url, (e as Error)?.message || 'network error'));
   }
   if (r.status < 200 || r.status >= 300 || !r.body || r.isBase64) throw new Error(`Could not load ${url} (HTTP ${r.status})`);
   return r.body;

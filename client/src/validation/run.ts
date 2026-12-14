@@ -6,7 +6,7 @@ import { validateRequest, validateResponse, type ValidationResult, type Response
 import { applyMarkers, clearMarkers, editorTab, responseEditor } from './editorBridge';
 import { useValidationStore } from './store';
 import { ValidatorUnavailable } from './xsdWorker';
-import { remapToRaw, substituteWithMap, formatXml, prettyKeepsText } from './soap';
+import { dropUnmappedLines, remapToRaw, substituteWithMap, formatXml, prettyKeepsText } from './soap';
 
 export const isLinked = (req: { settings?: { schema?: unknown } } | null | undefined) => !!req?.settings?.schema;
 
@@ -31,7 +31,7 @@ export async function runValidation(source: 'button' | 'menu' | 'shortcut' = 'bu
   let result: ValidationResult;
   try {
     result = await validateRequest({ body, headers, schema: link, envName });
-    result = { ...result, issues: remapToRaw(result.issues, raw, body, spans) };
+    result = { ...result, issues: dropUnmappedLines(remapToRaw(result.issues, raw, body, spans), raw) };
   } catch (e) {
     const kind = e instanceof ValidatorUnavailable ? e.kind : 'load';
     const message = e instanceof Error ? e.message : String(e);

@@ -284,6 +284,13 @@ const pasteItems = (collectionId: string, folderId: string | null, here = '') =>
 
 // What is being dragged in the tree (dragover events cannot read the drag data).
 let dragged: { type: 'request' | 'folder'; id: string; name: string } | null = null;
+// R5-DRAG-OPENS-TAB: the mouse-up that ends a drag can still reach a row as a click (the moved row re-renders under
+// the pointer). A click this soon after a drag ends is not a request to open anything.
+let lastDragEnd = 0;
+if (typeof window !== 'undefined') {
+  for (const ev of ['dragend', 'drop']) window.addEventListener(ev, () => { lastDragEnd = Date.now(); }, true);
+}
+const justDragged = () => Date.now() - lastDragEnd < 500;
 // A cancelled drag (Escape, drop outside) sends no dragleave to the hovered row: clear its highlight when any drag ends.
 const useClearOnDragEnd = (active: boolean, clear: () => void) => {
   useEffect(() => {
@@ -438,6 +445,7 @@ const RequestNodeImpl = ({
   const handleClick = async (e?: React.MouseEvent) => {
     if (isRenaming) return;
     e?.stopPropagation();
+    if (justDragged()) return;
     await openTreeRequest(request, navigate);
   };
 
@@ -545,10 +553,11 @@ const RequestNodeImpl = ({
         <span data-testid={`node-${request.name}`} dir="auto" title={request.name} className="flex-1 min-w-8 truncate text-left text-sm leading-5">{request.name}</span>
       )}
       {!isRenaming && gone && (
-        // UX P2-10: a text badge (the name truncates first); P2-9: the operation as "Port · Operation".
+        // UX P2-10: a badge (R5: icon only); P2-9: the operation as "Port · Operation".
         <span data-testid="request-not-in-wsdl" title={`Not in WSDL: the WSDL no longer has ${operationLabel(schemaLink!.operation, withService)}`}
-          className="self-center min-w-0 inline-flex items-center gap-1 mr-1 px-1.5 rounded text-2xs font-medium leading-4 whitespace-nowrap bg-warning-subtle text-warning">
-          <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" /><span className="truncate">Not in WSDL</span>
+          className="self-center shrink-0 inline-flex items-center mr-1 p-0.5 rounded bg-warning-subtle text-warning">
+          {/* R5-NOT-IN-WSDL-BADGE: icon only, so the request name keeps its width; the words stay for screen readers and the tooltip */}
+          <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" /><span className="sr-only">Not in WSDL</span>
         </span>
       )}
       {!isRenaming && isFavorite && <FavoriteMark name={request.name} onRemove={() => toggleFavorite('request', activeWsId, request._id)} />}
@@ -1316,7 +1325,7 @@ export const CollectionExplorer: React.FC = () => {
     collectionId: '',
     collectionName: '',
   });
-  const [variablesConfig, setVariablesConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; type: 'collection' | 'folder'; tab?: 'wsdl' | 'description' | 'environments' }>({
+  const [variablesConfig, setVariablesConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; type: 'collection' | 'folder'; tab?: 'wsdl' | 'description' | 'environments'; seq?: number }>({
     isOpen: false,
     collectionId: '',
     collectionName: '',
@@ -1396,7 +1405,7 @@ export const CollectionExplorer: React.FC = () => {
     const handleEditVariables = (e: Event) => {
       const ev = e as CustomEvent;
       takePendingGroupEdit(); // handled here: not again when the panel mounts next
-      setVariablesConfig({ isOpen: true, collectionId: ev.detail.id, collectionName: ev.detail.name, type: ev.detail.type, tab: ev.detail.tab });
+      setVariablesConfig((prev) => ({ isOpen: true, collectionId: ev.detail.id, collectionName: ev.detail.name, type: ev.detail.type, tab: ev.detail.tab, seq: (prev.seq ?? 0) + 1 }));
     };
     const handleCopyToWorkspace = (e: Event) => {
       const ev = e as CustomEvent;
@@ -1696,6 +1705,7 @@ export const CollectionExplorer: React.FC = () => {
 
       {variablesConfig.isOpen && (
         <GroupEditModal
+          key={variablesConfig.seq ?? 0}
           type={variablesConfig.type}
           id={variablesConfig.collectionId}
           name={variablesConfig.collectionName}
@@ -1744,7 +1754,7 @@ export const CollectionExplorer: React.FC = () => {
           onCancel={() => setExportAsk(null)}
           onConfirm={() => {
             const a = exportAsk; setExportAsk(null);
-            void exportCollection(a.id, a.name, canEditCollection(a.id));
+            void exportCollection(a.id, a.name, canEditCollection(a.id), !!(a.withEnvs && exportEnvs.length));
             if (a.withEnvs && exportEnvs.length) void exportEnvironmentFiles(exportEnvs);
           }}
         />

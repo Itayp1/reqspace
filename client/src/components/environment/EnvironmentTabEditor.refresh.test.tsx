@@ -189,4 +189,33 @@ describe('EnvironmentTabEditor refresh', () => {
     expect((container.querySelector('[data-testid="env-var-initial-0"]') as HTMLInputElement).value).toBe('my draft');
     mocks.activeRequest.isDirty = false;
   });
+
+  it('[R5-ENV-SCRIPT-VALUES] says script values are session-only, and warns before unloading unsaved edits', async () => {
+    useEnvironmentStore.setState({ environments: [{ _id: 'env-1', name: 'Dev', isGlobal: false, variables: [{ ...variable('tok'), scriptOriginal: null, scriptValue: 'current' } as any] }] });
+    await renderEditor();
+    expect(container.querySelector('[data-testid="env-script-values-note"]')!.textContent).toContain('Persist all');
+
+    const unload = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+    expect(unload()).toBe(false);
+    mocks.activeRequest.isDirty = true;
+    await act(async () => { root.render(<EnvironmentTabEditor />); });
+    expect(unload()).toBe(true);
+    // The desktop app shows no dialog for it: a cancelled unload would silently block closing or reloading the window.
+    await act(async () => { root.unmount(); });
+    (window as any).electron = {};
+    try {
+      root = createRoot(container);
+      await act(async () => { root.render(<EnvironmentTabEditor />); });
+      expect(unload()).toBe(false);
+    } finally { delete (window as any).electron; }
+    // The desktop app without its bridge (automated UI runs) is still Electron: its user agent says so.
+    await act(async () => { root.unmount(); });
+    const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 reqSpace/1.14 Chrome/130 Electron/33.0.0 Safari/537.36');
+    try {
+      root = createRoot(container);
+      await act(async () => { root.render(<EnvironmentTabEditor />); });
+      expect(unload()).toBe(false);
+    } finally { ua.mockRestore(); }
+    mocks.activeRequest.isDirty = false;
+  });
 });

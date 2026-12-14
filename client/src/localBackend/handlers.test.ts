@@ -472,6 +472,9 @@ describe('a copy of a shared link that follows it (SHARE-COPY)', () => {
     expect(env.variables.map((x: any) => [x.key, x.initialValue])).toEqual([['baseUrl', 'https://api.acme.test']]);
     expect(env.shareCopyOf).toBe(col._id);
     expect(JSON.stringify(env)).not.toContain('S3CRET');
+    // R5-SHARE-COPY-ENVNAME: a link made from an environment names the copy's environment after it.
+    const fromEnv = (await call('POST', `${WS}/share-copy`, { view: { ...v, environmentName: 'Staging' }, origin: { shortId: 'S5' } })).data;
+    expect(fromEnv.environments.map((e: any) => e.name)).toEqual(['Staging']);
     // No note: the environment is named after the collection.
     const named = (await call('POST', `${WS}/share-copy`, { view: { ...v, note: null }, origin: { shortId: 'S4' } })).data;
     expect(named.environments.map((e: any) => e.name)).toEqual(['Orders API']);

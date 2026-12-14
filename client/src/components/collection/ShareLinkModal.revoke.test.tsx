@@ -215,6 +215,42 @@ describe('ShareLinkModal revoke', () => {
     expect(rows.map((r) => !!r.querySelector('[data-testid="share-link-code-badge"]'))).toEqual([true, false]);
   });
 
+  it('[R5-SHARE-CAPTION] the environment caption lists only what starts ticked and says secrets are left out unless ticked', async () => {
+    const { useCollectionStore } = await import('../../store/collectionStore');
+    const { useAuthStore } = await import('../../store/authStore');
+    const beforeCols = useCollectionStore.getState().collections;
+    const beforeWs = useAuthStore.getState().activeWorkspace;
+    useCollectionStore.setState({ collections: [{ _id: 'col-1', name: 'Shared', environmentIds: ['e1'] } as any] });
+    useAuthStore.setState({ activeWorkspace: { _id: 'w1', name: 'W', myRole: 'owner' } as any });
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/environments') ? [{ _id: 'e1', name: 'Dev', variables: [
+      { key: 'baseUrl', initialValue: 'http://x.test', enabled: true }, { key: 'token', initialValue: 'abc', enabled: true }, { key: 'apiKey', initialValue: 'k', enabled: true },
+    ] }] : [] }));
+    try {
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />); });
+      const caption = document.body.querySelector('[data-testid="share-values-caption"]')!.textContent!;
+      expect(caption).toContain('Shares baseUrl.');
+      expect(caption).not.toContain('token');
+      expect(caption).not.toContain('apiKey');
+      expect(caption).toContain('Secret values are left out unless you tick them.');
+      expect(caption).not.toContain('never shared');
+    } finally { useCollectionStore.setState({ collections: beforeCols }); useAuthStore.setState({ activeWorkspace: beforeWs }); }
+  });
+
+  it('[R5-SHARE-DATES] Active links rows show when the link was created and its environment', async () => {
+    const link = { shortId: 'cccccccccccc333333', url: '/share/cccccccccccc333333', createdAt: '2026-12-01T10:00:00Z', expiresAt: '2026-12-20T10:00:00Z', label: null, envMode: 'environment', environmentName: 'Staging', variableKeys: [], variablesSet: 0, variablesAsked: 0, accessCount: 0, lastAccessedAt: null, hasCode: false, locked: false, canRevoke: true };
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/links') ? [link] : [] }));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />); });
+    await act(async () => { (document.body.querySelector('[data-testid="share-tab-active"]') as HTMLButtonElement).click(); });
+    expect(document.body.querySelector('[data-testid="share-link-created"]')?.textContent).toMatch(/^Created .*2026/);
+    expect(document.body.querySelector('[data-testid="share-link-env"]')?.textContent).toContain('Staging');
+  });
+
   describe('People tab', () => {
     const view = (over: Record<string, unknown> = {}) => ({
       collectionId: 'col-1', name: 'Payments API', workspaceId: 'w1', workspaceName: 'Acme team', access: 'everyone', canManage: true, activeLinks: 1,
