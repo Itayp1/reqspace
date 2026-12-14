@@ -20,7 +20,7 @@ import { generatedMark, plannedAsRequest } from '../utils/wsdlRefresh';
 import { noteRouteError } from '../utils/errorReporter';
 import { parseCurl } from '../utils/curlParser';
 import { parseRawHttp } from '../utils/rawHttp';
-import { emitToWorkspace } from '../socketUtils';
+import { emitToCollection, forClient } from '../utils/collectionAccess';
 import { getSequelize } from '../db/sequelize';
 import { logAudit } from '../repositories/AuditLogRepository';
 import { parsePostmanCollection, toPostmanCollection, ImportError, type ParsedCollection, type ParsedRequest } from '../utils/postmanCollection';
@@ -40,7 +40,8 @@ router.get('/collections/:id/export',
       FolderRepository.findByCollection(req.params.id),
       RequestRepository.findByCollection(req.params.id),
     ]);
-    const role = req.user!.isSuperAdmin ? null : await getUserWorkspaceRole(String(req.user!._id), collection.workspaceId);
+    // The caller's access on this collection (collection-access-spec), set by requireRoleOnCollection.
+    const role = req.user!.isSuperAdmin ? null : (req as any).collectionRole as string;
     const includeSecrets = req.query.includeSecrets === 'true' && role !== 'viewer';
     // Saved responses go out as Postman examples; without secrets they are masked like a snapshot saved without them.
     const snapshots = (await SnapshotRepository.listByCollections([req.params.id])).map(sn => {
@@ -221,8 +222,9 @@ router.post('/collections/import',
 
     // One summary event for the whole import, not one per folder/request.
     logAudit(userId, 'collection.import', { targetType: 'Workspace', targetId: String(workspaceId), details: { collectionId: newCol._id, name: newCol.name, folders: folderCount, requests: requestCount, snapshots: snapshotCount } }).catch(() => {});
-    emitToWorkspace(workspaceId, 'collection:created', newCol);
-    res.json({ collectionId: newCol._id, collection: newCol, folders: folderCount, requests: requestCount, warnings });
+    // New collections are open to everyone in the workspace: not to its limited members (collection-access-spec).
+    await emitToCollection(workspaceId, newCol, 'collection:created', forClient(newCol));
+    res.json({ collectionId: newCol._id, collection: forClient(newCol), folders: folderCount, requests: requestCount, warnings });
   });
 
 router.post('/requests/import/curl', validate(schemas.importCurlSchema), async (req: AuthRequest, res: Response) => {

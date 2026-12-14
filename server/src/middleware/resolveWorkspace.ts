@@ -38,8 +38,13 @@ export function requireRoleOnCollection(
       req.params.workspaceId = collection.workspaceId;
       (req as any).resolvedWorkspaceId = collection.workspaceId;
 
-      if (req.user?.isSuperAdmin) return next();
-      return requireWorkspaceRole(minRole)(req, res, next);
+      // The collection's own access (collection-access-spec): a collection the caller cannot open is "not found".
+      const { roleOnCollection, atLeast } = await import('../utils/collectionAccess');
+      const role = await roleOnCollection(req.user, collection);
+      if (!role) return res.status(404).json({ message: 'Collection not found' });
+      (req as any).collectionRole = role;
+      if (minRole !== 'limited' && !atLeast(role, minRole)) return res.status(403).json({ message: `Requires ${minRole} role (your role: ${role})` });
+      return next();
     } catch (e) {
       next(e);
     }

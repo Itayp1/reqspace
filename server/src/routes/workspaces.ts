@@ -5,7 +5,7 @@ import * as schemas from '../schemas/workspaces.schemas';
 import { Router, Response } from 'express';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { requireWorkspaceRole } from '../middleware/rbac';
-export type UserRole = 'viewer' | 'editor' | 'owner';
+export type UserRole = 'limited' | 'viewer' | 'editor' | 'owner';
 import { WorkspaceRepository, IWorkspaceMemberRecord } from '../repositories/WorkspaceRepository';
 import { UserRepository } from '../repositories/UserRepository';
 import { EnvironmentRepository } from '../repositories/EnvironmentRepository';
@@ -21,6 +21,7 @@ import { announceForksDetached, detachForksWithoutSourceAccess } from './forks';
 import { AuditLogRepository, logAudit } from '../repositories/AuditLogRepository';
 import { isValidId } from '../utils/ids';
 import { noteRouteError } from '../utils/errorReporter';
+import { effectiveRole, visibleCollections } from '../utils/collectionAccess';
 import { invalidateCache, emitToWorkspace, emitToUser, revokeWorkspaceAccess, dropNonMemberSockets, emitWorkspaceDeleted } from '../socketUtils';
 
 import { FileRepository, bodyHashes, withoutHashes } from '../repositories/FileRepository';
@@ -28,9 +29,9 @@ import { FileRepository, bodyHashes, withoutHashes } from '../repositories/FileR
 const router = Router();
 router.use(authenticate);
 
-const VALID_ROLES: UserRole[] = ['viewer', 'editor', 'owner'];
+const VALID_ROLES: UserRole[] = ['limited', 'viewer', 'editor', 'owner'];
 const ROLE_RANK: Record<UserRole, number> = {
-  viewer: 1, editor: 2, owner: 3,
+  limited: 0, viewer: 1, editor: 2, owner: 3,
 };
 
 /** Attach public profile fields to each member for the UI member list. */
@@ -78,7 +79,24 @@ router.post('/', validate(schemas.createWorkspaceSchema), async (req: AuthReques
 });
 
 // ── GET /api/workspaces/:id ─────────────────────────────────────────────────
-router.get('/:id', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
+/**
+ * Members tab (collection-access-spec): what each member sees, for owners only (the names of restricted collections are
+ * not for the people who cannot open them). Limited: `seesOnly`; a full member left out of some: `doesntSee`.
+ */
+async function memberSees(workspaceId: string, members: IWorkspaceMemberRecord[]) {
+  const collections = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id', 'workspaceId', 'name', 'access', 'roles'], order: [['order', 'ASC']], raw: true }) as any[];
+  const out = new Map<string, { seesOnly?: string[]; doesntSee?: string[] }>();
+  for (const m of members) {
+    if (m.role === 'owner') continue;
+    const sees = collections.filter((c) => effectiveRole(String(m.userId), m.role, c)).map((c) => c.name);
+    const not = collections.filter((c) => !effectiveRole(String(m.userId), m.role, c)).map((c) => c.name);
+    if (m.role === 'limited') out.set(String(m.userId), { seesOnly: sees });
+    else if (not.length) out.set(String(m.userId), { doesntSee: not });
+  }
+  return out;
+}
+
+router.get('/:id', requireWorkspaceRole('limited'), async (req: AuthRequest, res: Response) => {
   const workspace = await WorkspaceRepository.findById(req.params.id);
   if (!workspace) return res.status(404).json({ message: 'Workspace not found' });
   // Pending invite emails were typed by an owner; only owners see them.
@@ -86,8 +104,12 @@ router.get('/:id', requireWorkspaceRole('viewer'), async (req: AuthRequest, res:
   const invites = isOwner ? await WorkspaceRepository.listInvites(req.params.id) : [];
   // Member emails are for members only: a public workspace is readable by everyone, but not its roster's contact details.
   const isMember = req.user!.isSuperAdmin || workspace.members.some(m => String(m.userId) === String(req.user!._id));
-  const members = await enrichMembers(workspace.members);
+  let members: any[] = await enrichMembers(workspace.members);
   if (!isMember) for (const m of members) if (m.userId && typeof m.userId === 'object') delete (m.userId as { email?: string }).email;
+  if (isOwner) {
+    const sees = await memberSees(req.params.id, workspace.members);
+    members = members.map((m) => ({ ...m, ...sees.get(String(typeof m.userId === 'object' ? m.userId._id : m.userId)) }));
+  }
   return res.json({ ...workspace, members, invites });
 });
 
@@ -95,7 +117,12 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
   try {
     const limit = Math.min(Math.max(parseInt(String(req.query.limit), 10) || 50, 1), 200);
     const skip = Math.max(parseInt(String(req.query.skip), 10) || 0, 0);
-    const logs = await AuditLogRepository.list({ targetId: req.params.id }, limit, skip);
+    // Entries about a collection the caller cannot open are left out (collection-access-spec).
+    const visible = await visibleCollections(req.user!, req.params.id);
+    const logs = (await AuditLogRepository.list({ targetId: req.params.id }, limit, skip)).filter((l: any) => {
+      const c = l.details && typeof l.details === 'object' ? (l.details.collectionId ?? null) : null;
+      return !c || !visible.names.has(String(c)) || visible.can(String(c));
+    });
     // EXPLORE-R3-REMOVE-NAME: entries about another member (removed, role changed) name that member too.
     const targetOf = (l: any) => (l.details && typeof l.details === 'object' && l.details.targetUserId && String(l.details.targetUserId) !== String(l.userId) ? String(l.details.targetUserId) : null);
     const userIds = [...new Set([...logs.map(l => String(l.userId)), ...logs.map(targetOf).filter((id): id is string => !!id)])];
@@ -205,6 +232,8 @@ router.post('/:id/duplicate', validate(schemas.duplicateWorkspaceSchema), requir
           id: colId, workspaceId: copyId, name: c.name, description: c.description || '', variables: JSON.stringify(scrub(c.variables)),
           auth: JSON.stringify(c.auth || { type: 'none' }), preRequestScript: c.preRequestScript || '', testScript: c.testScript || '',
           roles: JSON.stringify(includeMembers ? (c.roles || []).filter((r: any) => memberIds.has(String(r.userId))) : []),
+          // Who can open it comes along with the people list; without members the copy is open to everyone (its owner).
+          access: includeMembers && c.access === 'listed' ? 'listed' : 'everyone',
           order: c.order ?? 0, createdBy: userId,
         });
         const folderIds = new Map<string, string>();
@@ -352,6 +381,8 @@ router.delete('/:id/invites/:email', requireWorkspaceRole('owner'), async (req: 
   if (!(await WorkspaceRepository.deleteInvite(req.params.id, email))) {
     return res.status(404).json({ message: 'Invite not found' });
   }
+  // The collections shared with that email stop listing it (collection access).
+  await CollectionRepository.dropFromLists(req.params.id, { email });
   logAudit(String(req.user!._id), 'workspace.invite.cancel', {
     targetType: 'Workspace', targetId: req.params.id, ip: req.ip, details: { email },
   });
@@ -396,7 +427,7 @@ async function scriptHostRows(workspaceId: string) {
   return rows.map((r) => ({ id: r.id, host: r.host, source: r.source, addedBy: r.addedBy ? { id: r.addedBy, name: byId.get(String(r.addedBy)) ?? null } : null, addedAt: r.createdAt }));
 }
 
-router.get('/:id/script-hosts', requireWorkspaceRole('viewer'), async (req: AuthRequest, res: Response) => {
+router.get('/:id/script-hosts', requireWorkspaceRole('limited'), async (req: AuthRequest, res: Response) => {
   return res.json(await scriptHostRows(req.params.id));
 });
 
@@ -479,9 +510,9 @@ router.put(
 // ── DELETE /api/workspaces/:id/members/:userId – Remove ─────────────────────
 router.delete(
   '/:id/members/:userId',
-  // Owners may remove anyone; any member (incl. editor/viewer) may remove
+  // Owners may remove anyone; any member (incl. editor/viewer/limited) may remove
   // themselves ("Leave workspace") — enforced in the handler.
-  requireWorkspaceRole('viewer'),
+  requireWorkspaceRole('limited'),
   async (req: AuthRequest, res: Response) => {
     const isSelf = String(req.user!._id) === req.params.userId;
     if (!isSelf && (req as AuthRequest & { workspaceRole?: UserRole }).workspaceRole !== 'owner' && !req.user?.isSuperAdmin) {
@@ -501,6 +532,8 @@ router.delete(
     }
 
     await WorkspaceRepository.removeMember(req.params.id, req.params.userId);
+    // Out of every collection's people list too: coming back later starts from the role they are given then.
+    await CollectionRepository.dropFromLists(req.params.id, { userId: req.params.userId });
     invalidateCache({ cache: 'role', op: 'delete', key: `${req.params.userId}:${req.params.id}` });
     logAudit(String(req.user!._id), isSelf ? 'workspace.member.leave' : 'workspace.member.remove', {
       targetType: 'Workspace', targetId: req.params.id, ip: req.ip,

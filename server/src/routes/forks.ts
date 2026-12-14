@@ -30,7 +30,8 @@ import { Router, Response } from 'express';
 import { z } from 'zod';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { validate } from '../middleware/validate';
-import { requireWorkspaceRole, getUserWorkspaceRole } from '../middleware/rbac';
+import { requireWorkspaceRole, getUserWorkspaceRole, canSave } from '../middleware/rbac';
+import { accessRow, atLeast, emitToCollection, forClient, roleOnCollection } from '../utils/collectionAccess';
 import { CollectionRepository } from '../repositories/CollectionRepository';
 import { FolderRepository } from '../repositories/FolderRepository';
 import { RequestRepository, StaleVersionError } from '../repositories/RequestRepository';
@@ -152,10 +153,9 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
     const sourceCol = await CollectionRepository.findById(sourceId);
     if (!sourceCol) return res.status(404).json({ message: 'Source collection not found' });
 
-    const sourceRole = await getUserWorkspaceRole(userId, sourceCol.workspaceId);
-    if (!sourceRole && !req.user!.isSuperAdmin) {
-      return res.status(403).json({ message: 'No access to source collection' });
-    }
+    // The caller's access on the source collection (collection-access-spec): one they cannot open is "not found".
+    const sourceRole = req.user!.isSuperAdmin ? 'owner' : await roleOnCollection(req.user, sourceCol);
+    if (!sourceRole) return res.status(404).json({ message: 'Source collection not found' });
 
     // Forking is restricted to "shared workspace → the fork owner's own
     // personal workspace". Anywhere else quickly becomes untrackable — there'd
@@ -177,7 +177,7 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
     if (!targetRole && !req.user!.isSuperAdmin) {
       return res.status(403).json({ message: 'No access to target workspace' });
     }
-    if (targetRole === 'viewer' && !req.user!.isSuperAdmin) {
+    if (!canSave(targetRole) && !req.user!.isSuperAdmin) {
       return res.status(403).json({ message: 'Editor role required in target workspace' });
     }
 
@@ -304,15 +304,16 @@ router.post('/collections/:id/fork', validate(forkSchema), async (req: AuthReque
           workspaceId: targetWorkspaceId,
           name: `${sourceEnv.name} (Fork)`,
           // Same masking as GET /environments: a viewer of the source workspace gets secret values blanked.
-          variables: maskSecretVariables(sourceEnv.variables, sourceRole ?? undefined),
+          // Environments follow the workspace role (a limited member reads them masked too), not the collection access.
+          variables: maskSecretVariables(sourceEnv.variables, req.user!.isSuperAdmin ? 'owner' : (await getUserWorkspaceRole(userId, sourceCol.workspaceId)) ?? undefined),
           createdBy: userId,
         }, { from: sourceCol.workspaceId });
       }
     }
 
     logAudit(userId, 'collection.fork', { targetType: 'Workspace', targetId: String(targetWorkspaceId), details: { collectionId: forkedCol._id, name: forkedCol.name, sourceCollectionId: sourceId } }).catch(() => {});
-    emitToWorkspace(targetWorkspaceId, 'collection:created', { ...forkedCol, isFork: true });
-    return res.status(201).json({ fork: { id: forkId, collection: forkedCol } });
+    await emitToCollection(targetWorkspaceId, forkedCol, 'collection:created', { ...forClient(forkedCol), isFork: true });
+    return res.status(201).json({ fork: { id: forkId, collection: forClient(forkedCol) } });
   } catch (err) {
     console.error('[fork] error:', err);
     noteRouteError(res, err);
@@ -354,15 +355,15 @@ export function syncForksOfCollection(sourceCollectionId: string): Promise<void>
   return run;
 }
 
-// Whether the owner of the fork's workspace can still read the source
-// workspace (or is a superadmin). Checked on every sync, not only at fork time.
-async function forkOwnerCanReadSource(forkedWorkspaceId: string, sourceWorkspaceId: string): Promise<boolean> {
+// Whether the owner of the fork's workspace can still open the source
+// collection (or is a superadmin). Checked on every sync, not only at fork time.
+async function forkOwnerCanReadSource(forkedWorkspaceId: string, sourceCollectionId: string): Promise<boolean> {
   const forkWs = await WorkspaceRepository.findById(forkedWorkspaceId);
   if (!forkWs) return false;
   const owner = await UserRepository.findById(String(forkWs.ownerId));
   if (!owner) return false;
   if (owner.isSuperAdmin) return true;
-  return (await getUserWorkspaceRole(String(owner._id), sourceWorkspaceId)) !== null;
+  return !!(await roleOnCollection(owner, await accessRow(sourceCollectionId)));
 }
 
 // ── Detach (FORK-DETACH) ────────────────────────────────────────────────────
@@ -417,7 +418,7 @@ export async function detachForksWithoutSourceAccess(sourceWorkspaceId: string):
     const lost: ForkRef[] = [];
     for (const f of forks) {
       const forkedCol = await CollectionRepository.findById(f.forkedCollectionId);
-      if (forkedCol && !(await forkOwnerCanReadSource(forkedCol.workspaceId, sourceWorkspaceId))) lost.push(f);
+      if (forkedCol && !(await forkOwnerCanReadSource(forkedCol.workspaceId, f.sourceCollectionId))) lost.push(f);
     }
     await detachForks(lost, 'access-lost');
   } catch (err) {
@@ -465,7 +466,7 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
       if (!forkedCol) continue;
       // The fork owner lost access to the source (e.g. was removed from it):
       // detach, so new source content, secrets included, never reaches them.
-      if (!(await forkOwnerCanReadSource(forkedCol.workspaceId, sourceCol.workspaceId))) {
+      if (!(await forkOwnerCanReadSource(forkedCol.workspaceId, sourceCollectionId))) {
         await detachForks([forkRow], 'access-lost');
         continue;
       }
@@ -653,7 +654,7 @@ async function doSyncForksOfCollection(sourceCollectionId: string): Promise<void
       await SqlCollectionFork.update({ lastSyncAt: new Date(), lastSyncError: null }, { where: { id: forkId } });
 
       // Notify fork workspace
-      emitToWorkspace(forkedCol.workspaceId, 'collection:fork-synced', { collectionId: forkedColId });
+      await emitToCollection(forkedCol.workspaceId, forkedCol, 'collection:fork-synced', { collectionId: forkedColId });
     } catch (err) {
       // Caught per-fork (not around the whole loop) so one broken fork
       // doesn't stop the rest of this source's forks from syncing, and so the
@@ -676,8 +677,9 @@ router.post('/collections/:id/sync-upstream', validate(syncSchema), async (req: 
   if (!sourceCol) return res.status(404).json({ message: 'Collection not found' });
   // Only source workspace editor or superadmin can trigger manually
   if (!req.user!.isSuperAdmin) {
-    const role = await getUserWorkspaceRole(String(req.user!._id), sourceCol.workspaceId);
-    if (!role || role === 'viewer') return res.status(403).json({ message: 'Editor role required' });
+    const role = await roleOnCollection(req.user, sourceCol);
+    if (!role) return res.status(404).json({ message: 'Collection not found' });
+    if (!atLeast(role, 'editor')) return res.status(403).json({ message: 'Editor role required' });
   }
   // Fire async — do not block response
   syncForksOfCollection(sourceId).catch(() => {});
@@ -699,8 +701,8 @@ export async function forkStateForTree(workspaceId: string, collectionIds: strin
   const readable = new Map<string, boolean>();
   for (const f of forks) {
     const ws = sourceWorkspace.get(f.sourceCollectionId);
-    if (ws && !readable.has(ws)) readable.set(ws, await forkOwnerCanReadSource(workspaceId, ws));
-    if (!ws || !readable.get(ws)) await detachForks([f], ws ? 'access-lost' : 'source-deleted');
+    if (ws && !readable.has(f.sourceCollectionId)) readable.set(f.sourceCollectionId, await forkOwnerCanReadSource(workspaceId, f.sourceCollectionId));
+    if (!ws || !readable.get(f.sourceCollectionId)) await detachForks([f], ws ? 'access-lost' : 'source-deleted');
     else state.set(f.forkedCollectionId, { isFork: true, ...(f.lastSyncError ? { forkSyncError: f.lastSyncError } : {}) });
   }
   return state;
@@ -714,8 +716,7 @@ router.get('/collections/:id/fork-status', async (req: AuthRequest, res: Respons
   const col = await CollectionRepository.findById(collectionId);
   if (!col) return res.status(404).json({ message: 'Collection not found' });
   if (!req.user!.isSuperAdmin) {
-    const role = await getUserWorkspaceRole(String(req.user!._id), col.workspaceId);
-    if (!role) return res.status(403).json({ message: 'No access to this collection' });
+    if (!(await roleOnCollection(req.user, col))) return res.status(404).json({ message: 'Collection not found' });
   }
   let [asFork, asSource] = await Promise.all([
     SqlCollectionFork.findOne({ where: { forkedCollectionId: collectionId } }),
@@ -724,7 +725,7 @@ router.get('/collections/:id/fork-status', async (req: AuthRequest, res: Respons
   // Safety net: a source that is gone, or no longer readable by the fork's owner, detaches the fork here.
   if (asFork) {
     const src = await CollectionRepository.findById(asFork.sourceCollectionId);
-    if (!src || !(await forkOwnerCanReadSource(col.workspaceId, src.workspaceId))) {
+    if (!src || !(await forkOwnerCanReadSource(col.workspaceId, src._id))) {
       await detachForks([asFork], src ? 'access-lost' : 'source-deleted');
       asFork = null;
     }
@@ -753,8 +754,9 @@ router.delete('/collections/:id/fork', async (req: AuthRequest, res: Response) =
     if (!col) return res.status(404).json({ message: 'Collection not found' });
     const isForkOwner = forkRow.forkedByUserId === String(req.user!._id);
     if (!isForkOwner) {
-      const role = await getUserWorkspaceRole(String(req.user!._id), col.workspaceId);
-      if (!role || role === 'viewer') return res.status(403).json({ message: 'Editor role required' });
+      const role = await roleOnCollection(req.user, col);
+      if (!role) return res.status(404).json({ message: 'Collection not found' });
+      if (!atLeast(role, 'editor')) return res.status(403).json({ message: 'Editor role required' });
     }
   }
 

@@ -126,6 +126,14 @@ export const TrashRepository = {
     return await SqlTrashEntry.findOne({ where: { id: entryId, workspaceId }, raw: true }) as unknown as Row | null;
   },
 
+  /** The access columns (collection-access-spec) of a deleted collection, as they were when it was removed. */
+  async deletedAccess(entryId: string): Promise<{ workspaceId: string; access: string; roles: unknown } | null> {
+    const item = await SqlTrashItem.findOne({ where: { entryId, kind: 'collection' }, raw: true }) as unknown as Row | null;
+    if (!item) return null;
+    const row = JSON.parse(item.payload).row;
+    return { workspaceId: row.workspaceId, access: row.access ?? 'everyone', roles: row.roles ?? '[]' };
+  },
+
   /** The collection roles that applied when a deleted collection was removed. */
   async deletedRoles(entryId: string): Promise<Array<{ userId: string; role: string }>> {
     const item = await SqlTrashItem.findOne({ where: { entryId, kind: 'collection' }, raw: true }) as unknown as Row | null;
