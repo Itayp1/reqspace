@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate, withBlanks } from './missingVariables';
 import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields, rememberShareAccess, shareAccessToken } from './shareDrafts';
 import { attachedEnvironments, collectionsOfEnvironment, missingIn, namesOr } from './collectionEnvironments';
@@ -350,5 +350,20 @@ describe('[R5-SHARE-SAVE-ACCOUNT] registrationOpen', () => {
     const { registrationOpen } = await import('./guestMode');
     expect(registrationOpen({ emailRegistration: false })).toBe(false);
     expect(registrationOpen({ emailRegistration: true })).toBe(true);
+  });
+});
+
+describe('[R5-SHARE-REVOKED-POLL] a revoked link is asked about once', () => {
+  it('stops polling /version after a 404, even for another copy or a later load', async () => {
+    const { checkCopy, useCopyStore } = await import('../components/share/ShareCopyBar');
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.clear();
+    const col = (id: string) => ({ _id: id, shareOrigin: { shortId: 'GONE1', v: '1' } }) as any;
+    await checkCopy(col('c1'));
+    await checkCopy(col('c2'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(useCopyStore.getState().byId.c2?.status).toBe('off');
+    vi.unstubAllGlobals();
   });
 });
