@@ -130,17 +130,31 @@ export async function usedNamesOfCollection(collectionId: string): Promise<strin
   try {
     const { data } = await api.get(`/collections/${collectionId}/requests`);
     const names = new Set<string>();
+    const scripts = [collectionById(collectionId)?.preRequestScript, collectionById(collectionId)?.testScript];
     for (const r of Array.isArray(data) ? data : []) {
+      scripts.push(r?.preRequestScript, r?.testScript);
       for (const n of usedVariableNames(r)) names.add(n);
       for (const m of JSON.stringify(r?.auth ?? '').matchAll(/\{\{([^{}]+)\}\}/g)) { const n = m[1].trim(); if (n && !n.startsWith('$')) names.add(n); }
     }
+    // Names a script sets are made at run time: no environment has to define them (same as the runner's Missing variables).
+    for (const n of scriptSetNames(scripts)) names.delete(n);
     return [...names].sort();
   } catch { return []; }
 }
 
-/** The used names an environment does not define (Globals count as defined). */
-export function missingIn(env: Pick<Environment, 'variables'>, used: string[], globals: Environment | null): string[] {
-  const has = new Set([...(env.variables ?? []), ...(globals?.variables ?? [])].filter((v) => v.enabled !== false).map((v) => v.key));
+/** The names scripts set: pm.environment.set('x', ...), pm.variables.set('x', ...). */
+export function scriptSetNames(scripts: Array<string | null | undefined>): string[] {
+  return scripts.flatMap((t) => (typeof t === 'string' ? [...t.matchAll(/\.set\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1].trim()) : []));
+}
+
+/** Names the collection and the user's profile define for every environment (the runner counts them too). */
+export function definedOutsideEnvironments(collection: Pick<Collection, 'variables'> | undefined | null): string[] {
+  return [...(collection?.variables ?? []), ...useEnvironmentStore.getState().userProfileVariables].filter((v) => v.enabled !== false).map((v) => v.key);
+}
+
+/** The used names an environment does not define (Globals, and `alsoDefined` such as collection and profile variables, count as defined). */
+export function missingIn(env: Pick<Environment, 'variables'>, used: string[], globals: Environment | null, alsoDefined: string[] = []): string[] {
+  const has = new Set([...(env.variables ?? []), ...(globals?.variables ?? [])].filter((v) => v.enabled !== false).map((v) => v.key).concat(alsoDefined));
   return used.filter((n) => !has.has(n));
 }
 

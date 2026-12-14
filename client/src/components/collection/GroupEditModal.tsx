@@ -17,7 +17,7 @@ import { DESCRIPTION_LIMIT } from '../../utils/markdown';
 import ConfirmModal from '../common/ConfirmModal';
 import { useEnvironmentStore } from '../../store/environmentStore';
 import { useRequestStore } from '../../store/requestStore';
-import { MAX_COLLECTION_ENVIRONMENTS, attachEnvironment, attachedEnvironments, canAttachEnvironments, detachEnvironment, makeDefaultEnvironment, missingIn, usedNamesOfCollection } from '../../utils/collectionEnvironments';
+import { MAX_COLLECTION_ENVIRONMENTS, attachEnvironment, attachedEnvironments, canAttachEnvironments, detachEnvironment, makeDefaultEnvironment, definedOutsideEnvironments, missingIn, usedNamesOfCollection } from '../../utils/collectionEnvironments';
 
 interface GroupEditModalProps {
   type: 'collection' | 'folder';
@@ -339,9 +339,10 @@ function CollectionEnvironmentsTab({ collectionId, onOpenEnvironment }: { collec
   useEffect(() => { void usedNamesOfCollection(collectionId).then(setUsed); }, [collectionId]);
   if (!collection) return null;
   const attached = attachedEnvironments(collection, environments);
+  const outside = definedOutsideEnvironments(collection);
   const editable = canAttachEnvironments(collectionId);
   const others = environments.filter((e) => !attached.includes(e));
-  const usedHere = used.filter((n) => !(globals?.variables ?? []).some((v) => v.key === n && v.enabled !== false));
+  const usedHere = used.filter((n) => !outside.includes(n) && !(globals?.variables ?? []).some((v) => v.key === n && v.enabled !== false));
   const full = attached.length >= MAX_COLLECTION_ENVIRONMENTS;
   const run = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); } finally { setBusy(false); } };
   const attach = () => {
@@ -363,7 +364,7 @@ function CollectionEnvironmentsTab({ collectionId, onOpenEnvironment }: { collec
       ) : (
         <ul data-testid="col-env-list" className="flex flex-col gap-1.5">
           {attached.map((env, i) => {
-            const miss = missingIn(env, used, globals);
+            const miss = missingIn(env, used, globals, outside);
             return (
               <li key={env._id} data-testid={`col-env-row-${env.name}`} className="rounded border border-border bg-background px-3 py-2 flex flex-wrap items-center gap-2">
                 <b className="truncate"><bdi>{env.name}</bdi></b>
@@ -385,7 +386,7 @@ function CollectionEnvironmentsTab({ collectionId, onOpenEnvironment }: { collec
           <select ref={pickRef} data-testid="col-env-attach-select" aria-label="Environment to attach" value={pick} onChange={(e) => setPick(e.target.value)}
             className="h-8 min-w-0 flex-1 px-2 rounded border border-border bg-background text-sm">
             <option value="">Choose an environment…</option>
-            {others.map((e) => { const m = missingIn(e, used, globals); return <option key={e._id} value={e._id}>{e.name}{m.length ? ` (missing ${m.join(', ')})` : ''}</option>; })}
+            {others.map((e) => { const m = missingIn(e, used, globals, outside); return <option key={e._id} value={e._id}>{e.name}{m.length ? ` (missing ${m.join(', ')})` : ''}</option>; })}
           </select>
           <button type="button" data-testid="col-env-attach" disabled={busy || full} title={full ? `Up to ${MAX_COLLECTION_ENVIRONMENTS} environments per collection` : undefined} onClick={attach}
             className="h-8 px-3 rounded bg-primary-strong hover:bg-primary-strong-hover text-white text-sm inline-flex items-center gap-1 disabled:opacity-50">
