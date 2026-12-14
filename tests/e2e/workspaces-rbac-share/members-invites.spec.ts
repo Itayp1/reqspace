@@ -1191,6 +1191,20 @@ test('the Activity tab lists audit entries for what the workspace did', async ({
   await expect(page.getByTestId('workspace-name-input')).toBeVisible();
 });
 
+test('R6-ACTIVITY-LIVE: an open Activity tab shows a new entry without reopening', async ({ page }) => {
+  const email = await registerUser(page, 'activitylive', 'Live User');
+  const wsId = await activeWorkspaceId(page);
+  const api = await apiAs(email);
+  const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Live Collection' } })).json();
+  await page.getByTestId('workspace-settings-btn').click();
+  await page.getByTestId('workspace-activity-tab').click();
+  // The Activity tab stays open while the same workspace changes elsewhere (here, through the API).
+  const made = await api.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'Live Request', method: 'GET', url: 'https://live.example.com/thing' } });
+  expect(made.ok()).toBeTruthy();
+  await expect(page.getByTestId('activity-log-entry').filter({ hasText: 'Live Request' }).first()).toBeVisible({ timeout: 10_000 });
+  await api.dispose();
+});
+
 test.describe('Workspace activity API', () => {
   // these tests provoke 4xx/handled failures on purpose; the app records them in fperrors
   test.use({ allowFpErrors: [/server-auth|status code 40[013]/] });

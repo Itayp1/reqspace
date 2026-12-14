@@ -123,6 +123,19 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
     return () => window.removeEventListener('workspace-members-changed', onChanged);
   }, [activeWorkspace?._id]);
 
+  // R6-ACTIVITY-LIVE: while Activity is open, a workspace change reads the log again (debounced, the first page only).
+  const activityWsId = activeWorkspace?._id;
+  useEffect(() => {
+    if (activeTab !== 'activity' || isLimited || !activityWsId) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const reload = () => {
+      api.get(`/workspaces/${activityWsId}/activity`).then((r) => setActivityLogs(r.data || [])).catch(() => {});
+    };
+    const onChanged = () => { clearTimeout(timer); timer = setTimeout(reload, 1000); };
+    window.addEventListener('workspace-activity-changed', onChanged);
+    return () => { clearTimeout(timer); window.removeEventListener('workspace-activity-changed', onChanged); };
+  }, [activeTab, isLimited, activityWsId]);
+
   const handleUpdate = async () => {
     try {
       const res = await api.put(`/workspaces/${activeWorkspace?._id}`, { name, description, isPublic });
