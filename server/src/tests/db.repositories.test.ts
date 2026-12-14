@@ -570,6 +570,14 @@ describe('WSDL output, faults and sample responses', () => {
     expect(Object.entries(set.operations).find(([k]) => k.endsWith('#Ping'))![1].oneWay).toBe(true);
   });
 
+  it('R5-WSDL-COLLECTION-NAME a service named with one or two letters takes the file name (or the URL end) as the collection name', async () => {
+    const short = wsdl().replace('name="QuoteSvc"', 'name="S"').replace('<wsdl:service name="QuoteService">', '<wsdl:service name="S">');
+    expect((await buildWsdlImport([{ id: 'f0', name: 'orders-v2.wsdl', content: short }], 'f0')).name).toBe('orders-v2');
+    expect((await buildWsdlImport([{ id: 'f0', name: 'service.wsdl', content: short }], 'f0', { sourceUrl: 'https://h.test/svc/Orders.svc?wsdl' })).name).toBe('Orders.svc');
+    expect((await buildWsdlImport([{ id: 'f0', name: 'q.wsdl', content: short }], 'f0', { name: 'Mine' })).name).toBe('Mine');
+    expect((await buildWsdlImport([{ id: 'f0', name: 'orders-v2.wsdl', content: wsdl() }], 'f0')).name).toBe('QuoteSvc');
+  });
+
   it('R5-SOAP-RECURSIVE-SAMPLE a required recursive element ref stops after one level and says so in a comment', async () => {
     const own = '<xs:element name="GetQuote"><xs:complexType><xs:sequence><xs:element name="symbol" type="xs:string"/></xs:sequence></xs:complexType></xs:element>';
     expect(wsdl()).toContain(own);
