@@ -5,18 +5,26 @@ on:
     branches: [master]
 
 jobs:
-  build-and-deploy:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60  # the arm64 build runs under QEMU; without a warm cache it can pass 30 min
+  # Each platform builds on its own native runner (the repo is public, so GitHub's arm64 runners are free). The arm64
+  # build under QEMU on an amd64 runner hung past an hour in `pnpm install` (2026-12-14).
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            arch: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      # Needed to cross-build the arm64 variant (Oracle/Coolify host is Ampere)
-      # on the amd64 GitHub runner.
-      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
@@ -31,18 +39,66 @@ jobs:
         id: ver
         run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+      # Pushed by digest only; the merge job below puts the tags on the two-platform image.
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           build-args: APP_VERSION=${{ steps.ver.outputs.v }}
           context: .
-          push: true
-          platforms: linux/amd64,linux/arm64
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          tags: |
-            ghcr.io/itayp1/reqspace:latest
-            ghcr.io/itayp1/reqspace:${{ github.sha }}
-            ghcr.io/itayp1/reqspace:${{ steps.ver.outputs.v }}
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=ghcr.io/itayp1/reqspace,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.arch }},mode=max
+
+      - name: Keep the digest
+        run: |
+          mkdir -p /tmp/digests
+          d="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${d#sha256:}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: /tmp/digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute version
+        id: ver
+        run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      # One image for both platforms, with the same three tags as before.
+      - name: Tag the two-platform image
+        working-directory: /tmp/digests
+        run: |
+          img=ghcr.io/itayp1/reqspace
+          docker buildx imagetools create \
+            -t "$img:latest" -t "$img:${{ github.sha }}" -t "$img:${{ steps.ver.outputs.v }}" \
+            $(printf "$img@sha256:%s " *)
+          docker buildx imagetools inspect "$img:${{ steps.ver.outputs.v }}"
 
       # Coolify's API is only reachable over Tailscale, so join the tailnet
       # as tag:ci (needs TS_OAUTH_CLIENT_ID / TS_OAUTH_CLIENT_SECRET).
