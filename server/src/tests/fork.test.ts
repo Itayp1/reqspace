@@ -442,6 +442,24 @@ describe('share link access code', () => {
     expect(res.body.message).toBe('You no longer have edit access to this collection, so only a workspace owner can manage this link.');
   });
 
+  it('[R4-DOCS-MASK] Download HTML (docs export) masks a body password field like the public link does', async () => {
+    const owner = await SqlUser.create({ name: 'Doc4', email: 'doc4@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'WS4', ownerId: owner.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'C4', createdBy: owner.id });
+    await RequestRepository.create({ collectionId: col._id, name: 'Login', method: 'POST', url: 'http://x.test/login', createdBy: owner.id,
+      body: { mode: 'raw', rawLanguage: 'json', raw: '{"user":"dana","password":"Hunter2-Secret"}' } } as any);
+    const cookie = `token=${sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+    const doc = await request(server).get(`/api/share/collection/${col._id}/docs-export`).set('Cookie', cookie);
+    expect(doc.status).toBe(200);
+    expect(JSON.stringify(doc.body)).not.toContain('Hunter2-Secret');
+    expect(doc.body.requests[0].body.raw).toContain('"password": "{{password}}"');
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { enabled: false } });
+    const view = await request(server).get(`/api/share/${created.body.shortId}`);
+    expect(JSON.stringify(view.body)).not.toContain('Hunter2-Secret');
+    expect(JSON.stringify(view.body)).toContain('dana');
+  });
+
   it('[R4-LINK-LOCK] wrong codes block only the visitor who sent them, never the link for others', async () => {
     const owner = await SqlUser.create({ name: 'Sharer2', email: 'sharer2@example.com', passwordHash: 'hash' });
     const ws = await SqlWorkspace.create({ name: 'Shared WS2', ownerId: owner.id });
