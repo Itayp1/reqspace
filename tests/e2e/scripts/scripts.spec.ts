@@ -814,6 +814,9 @@ test.describe('[SCRIPT-HOSTS] workspace allowed hosts for script requests', () =
     const dlg = page.getByTestId('script-host-prompt');
     await expect(dlg).toBeVisible();
     await expect(page.getByTestId('script-host-name')).toContainText('new-host.test');
+    // R6-CONSENT-WAITING: the request panel behind the prompt says it waits for the user, not for the server.
+    await expect(page.getByTestId('response-sending')).toContainText('Waiting for your approval');
+    await expect(page.getByTestId('response-sending')).not.toContainText('Still waiting for the server');
     await page.getByTestId('script-host-block').click();
     await expect(dlg).toBeHidden();
     await expect(page.getByTestId('response-status')).toContainText('200', { timeout: 20000 });
