@@ -1515,3 +1515,19 @@ test('a request inside a restored folder opens right away, also when it was aske
   expect((await back.json()).url).toBe('https://example.test/admins');
 });
 
+
+// EXPLORE-R3-EMPTY-503: with the database down, the tree load failed and the app showed an empty workspace
+// ("No collections yet") while a teammate saw the Database Connection Error screen.
+test.describe('database down while loading the tree', () => {
+  test.use({ allowFpErrors: [/503/] });
+  test('[EXPLORE-R3-EMPTY-503] a 503 on the tree shows the connection error screen, not an empty workspace', async ({ page }) => {
+    await registerUser(page, 'tree503');
+    await page.route('**/api/workspaces/*/tree**', (route) => route.fulfill({
+      status: 503, contentType: 'application/json',
+      body: JSON.stringify({ message: 'Database not available', dbError: 'Database is not connected', dbStatus: 'error' }),
+    }));
+    await page.reload();
+    await expect(page.getByText('Database Connection Error')).toBeVisible();
+    await expect(page.getByText('No collections yet')).toHaveCount(0);
+  });
+});

@@ -607,9 +607,21 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
         await db.requests.bulkPut(requests);
       });
       })().catch(console.error));
-    } catch (e) {
+    } catch (e: any) {
       if (seq !== workspaceLoadSeq) return;
       console.error(e);
+      // EXPLORE-R3-EMPTY-503: a failed load must not look like an empty workspace ("No collections yet").
+      // The database is down (503), or the server is unreachable with nothing on screen: the app shows the
+      // same connection error screen as at startup.
+      const status: number | undefined = e?.response?.status;
+      const aborted = e?.code === 'ERR_CANCELED' || e?.code === 'ECONNABORTED';
+      if (!serverApplied && e?.isAxiosError && !aborted && e.response?.data?.code !== 'SECRET_MISSING'
+        && (status === 503 || ((!status || status >= 500) && !get().collections.length))) {
+        window.dispatchEvent(new CustomEvent('server-unavailable', { detail: {
+          dbType: e.response?.data?.dbType,
+          dbError: e.response?.data?.dbError || (status ? undefined : 'The server could not be reached. Check that it is running.'),
+        } }));
+      }
     }
   },
 

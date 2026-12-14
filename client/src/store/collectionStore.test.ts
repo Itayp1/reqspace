@@ -212,3 +212,38 @@ describe('EXPLORE-R3-CLOSED-TOAST: a teammate deletes a folder with open tabs in
     expect(closed.map((x) => x.message)).toEqual(['2 tabs were closed because their requests were deleted: “Req a”, “Req b”']);
   });
 });
+
+describe('EXPLORE-R3-EMPTY-503: a failed tree load never shows as an empty workspace', () => {
+  const fail = (status?: number) => Object.assign(new Error('fail'), { isAxiosError: true, response: status ? { status, data: { dbType: 'sqlite', dbError: 'down' } } : undefined });
+  const listen = () => {
+    const seen: any[] = [];
+    const on = (e: Event) => seen.push((e as CustomEvent).detail);
+    window.addEventListener('server-unavailable', on);
+    return { seen, off: () => window.removeEventListener('server-unavailable', on) };
+  };
+  beforeEach(() => {
+    apiGet.mockReset();
+    toArray.mockReset();
+    toArray.mockResolvedValue([]);
+    useCollectionStore.setState({ collections: [], foldersByCollection: {}, requestsByFolder: {}, openCollectionIds: new Set() });
+  });
+
+  it('a 503 asks for the connection error screen', async () => {
+    const l = listen();
+    apiGet.mockRejectedValue(fail(503));
+    await useCollectionStore.getState().loadWorkspace('ws-503');
+    l.off();
+    expect(l.seen).toEqual([expect.objectContaining({ dbType: 'sqlite', dbError: 'down' })]);
+  });
+
+  it('an unreachable server with nothing loaded asks for it too; with a tree on screen it does not', async () => {
+    const l = listen();
+    apiGet.mockRejectedValue(fail());
+    await useCollectionStore.getState().loadWorkspace('ws-down');
+    expect(l.seen).toHaveLength(1);
+    useCollectionStore.setState({ collections: [{ _id: 'c1', name: 'C' } as any] });
+    await useCollectionStore.getState().loadWorkspace('ws-down');
+    l.off();
+    expect(l.seen).toHaveLength(1);
+  });
+});
