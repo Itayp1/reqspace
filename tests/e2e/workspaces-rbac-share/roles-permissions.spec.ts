@@ -507,50 +507,44 @@ test.describe('[COLLECTION-ACCESS] per-collection access', () => {
   // A request to a collection someone cannot open answers 404 on purpose.
   test.use({ allowFpErrors: [/status code 40[34]|responded 40[34]/] });
 
-  test('the owner restricts a collection from Share > People, keeping one member; the others stop seeing it', async ({ page, browser }) => {
+  test('[ACCESS-ONLY-RAISE] Share > People has no "Who can open it"; a viewer is raised to Can edit, an editor is not listed, the API refuses hiding and lowering', async ({ page }) => {
     const ownerEmail = await registerUser(page, 'ca_own', 'Dana');
     const owner = await apiAs(ownerEmail);
     const wsId = await activeWorkspaceId(page);
     const avi = await makeUser('ca_avi');
     const noa = await makeUser('ca_noa');
-    for (const [u, role] of [[avi, 'editor'], [noa, 'editor']] as const) {
+    for (const [u, role] of [[avi, 'editor'], [noa, 'viewer']] as const) {
       expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: u.email, role } })).ok()).toBeTruthy();
       await u.ctx.get('/api/workspaces'); // signed in: a pending invite is redeemed
     }
-    expect((await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Other API' } })).ok()).toBeTruthy();
     await createCollectionUi(page, 'Orders API');
+    const col = ((await (await owner.get(`/api/workspaces/${wsId}/collections`)).json()) as any[]).find((c) => c.name === 'Orders API')._id;
+    expect((await noa.ctx.put(`/api/collections/${col}`, { data: { name: 'Noa renamed' } })).status()).toBe(403);
     await openNodeMenu(page, 'Orders API');
     await page.getByTestId('action-menu-share').click();
     await expect(page.getByTestId('share-tab-people')).toHaveAttribute('aria-selected', 'true');
-    await page.getByTestId('share-general-listed').click();
-    const dialog = page.getByTestId('restrict-dialog');
-    await expect(dialog).toContainText('Restrict “Orders API”?');
-    await expect(dialog).toContainText(/2 people in .+ can open it now\. Tick who should keep access; everyone else loses it right away:/);
-    await expect(dialog.getByTestId(`restrict-keep-${avi.id}`).locator('xpath=..')).toContainText('· keeps Can edit');
-    await expect(dialog).toContainText('Workspace owners always keep access. You can add more people after this.');
-    await expect(dialog).toContainText('Their open tabs of this collection close. Unsaved changes stay in the tab until they close it.');
-    await page.getByTestId(`restrict-keep-${avi.id}`).check();
-    await dialog.getByTestId('confirm-btn').click();
-    await expect(page.getByTestId('toast-success').filter({ hasText: 'Only people in the list can open “Orders API” now.' }).first()).toBeVisible();
-    await expect(page.getByTestId('share-else-line')).toHaveText('No one else can open it.');
-    await expect(page.getByTestId(`share-person-role-${avi.id}`)).toHaveValue('editor');
+    await expect(page.getByTestId('share-general')).toHaveCount(0);
+    await expect(page.getByTestId('share-general-listed')).toHaveCount(0);
+    // An editor already edits everything: typing their name says so and adds nothing.
+    await page.getByTestId('share-add-input').fill(avi.email);
+    await page.getByTestId('share-add-btn').click();
+    await expect(page.getByTestId('share-add-error')).toContainText('can already edit every collection');
+    // A viewer is raised to Can edit.
+    await page.getByTestId('share-add-input').fill(noa.email);
+    await page.getByTestId('share-add-role').selectOption('editor');
+    await page.getByTestId('share-add-btn').click();
+    await expect(page.getByTestId(`share-person-role-${noa.id}`)).toHaveValue('editor');
     await page.getByTestId('share-done').click();
-    const col = ((await (await owner.get(`/api/workspaces/${wsId}/collections`)).json()) as any[]).find((c) => c.name === 'Orders API')._id;
-    await expect(page.getByTestId(`col-lock-${col}`)).toBeVisible();
-
-    // Noa (not kept) no longer sees it; Avi does.
-    const nctx = await browser.newContext();
-    const npage = await nctx.newPage();
-    await loginUi(npage, noa.email);
-    await selectWorkspace(npage, wsId);
-    await expect(npage.getByTestId('node-Other API')).toBeVisible();
-    await expect(npage.getByTestId('node-Orders API')).toHaveCount(0);
-    expect((await noa.ctx.get(`/api/collections/${col}/requests`)).status()).toBe(404);
+    expect((await noa.ctx.put(`/api/collections/${col}`, { data: { name: 'Orders API' } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('col-lock-' + col)).toHaveCount(0);
+    // The API refuses to hide a collection and to lower an editor.
+    const hide = await owner.put(`/api/collections/${col}/access`, { data: { access: 'listed' } });
+    expect(hide.status()).toBe(400);
+    expect((await owner.put(`/api/collections/${col}/access/people`, { data: { userId: avi.id, role: 'viewer' } })).status()).toBe(400);
     expect((await avi.ctx.get(`/api/collections/${col}/requests`)).status()).toBe(200);
-    await nctx.close();
   });
 
-  test('Can view lowers an editor on one collection; Can edit raises a viewer on another', async ({ page }) => {
+  test('a Can view grant never lowers an editor; Can edit raises a viewer on one collection', async ({ page }) => {
     const owner = await makeUser('ca_own2');
     const wsId = await makeWorkspace(owner.ctx, `Access WS ${Date.now()}`);
     const email = await registerUser(page, 'ca_member', 'Avi');
@@ -559,16 +553,15 @@ test.describe('[COLLECTION-ACCESS] per-collection access', () => {
     const myId = me.user?.id ?? me.user?._id ?? me.id;
     const pay = (await (await owner.ctx.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Payments API' } })).json())._id;
     expect((await owner.ctx.post(`/api/collections/${pay}/requests`, { data: { name: 'Charge', method: 'POST', url: 'https://x.test/c' } })).ok()).toBeTruthy();
-    expect((await owner.ctx.put(`/api/collections/${pay}/access/people`, { data: { userId: myId, role: 'viewer' } })).ok()).toBeTruthy();
+    // Lowering an editor is refused; the editor edits as before.
+    expect((await owner.ctx.put(`/api/collections/${pay}/access/people`, { data: { userId: myId, role: 'viewer' } })).status()).toBe(400);
 
     await page.reload();
     await selectWorkspace(page, wsId);
-    await expect(page.getByTestId(`col-viewonly-${pay}`)).toBeVisible();
+    await expect(page.getByTestId(`col-viewonly-${pay}`)).toHaveCount(0);
     await expandNode(page, 'Payments API');
     await page.getByTestId('node-Charge').click();
-    await expect(page.getByTestId('crumb-view-only')).toHaveText('View only');
-    await expect(page.getByTestId('request-save-btn')).toHaveCount(0);
-    await expect(page.getByTestId('request-url-input')).toHaveAttribute('readonly', /.*/);
+    await expect(page.getByTestId('request-save-btn')).toBeVisible();
 
     // Workspace viewer + Can edit on one collection: that one is editable.
     expect((await owner.ctx.put(`/api/workspaces/${wsId}/members/${myId}`, { data: { role: 'viewer' } })).ok()).toBeTruthy();
@@ -594,10 +587,10 @@ test.describe('[COLLECTION-ACCESS] per-collection access', () => {
     await page.getByTestId('action-menu-share').click();
     await expect(page.getByTestId('share-readonly-note')).toHaveText('Only workspace owners can change who has access.');
     await expect(page.getByTestId('share-add-input')).toHaveCount(0);
-    await expect(page.getByTestId('share-general-listed')).toBeDisabled();
+    await expect(page.getByTestId('share-general')).toHaveCount(0);
   });
 
-  test('[COLLECTION-ENV] the owner attaches environments in Edit settings; Share > People says what limited members get; a Can view editor sees it read-only', async ({ page, browser }) => {
+  test('[COLLECTION-ENV] the owner attaches environments in Edit settings; Share > People says what limited members get; a workspace viewer sees it read-only', async ({ page, browser }) => {
     const ownerEmail = await registerUser(page, 'ce_own', 'Dana');
     const owner = await apiAs(ownerEmail);
     const wsId = await activeWorkspaceId(page);
@@ -631,11 +624,10 @@ test.describe('[COLLECTION-ACCESS] per-collection access', () => {
     await expect(page.getByTestId('share-env-note')).toContainText('Limited members see only the environments attached to this collection: dev, staging.');
     await page.getByTestId('share-done').click();
 
-    // A workspace editor with Can view on it reads the tab but cannot change it; the server refuses too.
+    // A workspace viewer reads the tab but cannot change it; the server refuses too.
     const ed = await makeUser('ce_ed');
-    expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: ed.email, role: 'editor' } })).ok()).toBeTruthy();
+    expect((await owner.post(`/api/workspaces/${wsId}/members`, { data: { email: ed.email, role: 'viewer' } })).ok()).toBeTruthy();
     await ed.ctx.get('/api/workspaces');
-    expect((await owner.put(`/api/collections/${col._id}/access/people`, { data: { userId: ed.id, role: 'viewer' } })).ok()).toBeTruthy();
     expect((await ed.ctx.put(`/api/collections/${col._id}/environments`, { data: { environmentIds: [] } })).status()).toBe(403);
     const ectx = await browser.newContext();
     const epage = await ectx.newPage();

@@ -14,7 +14,7 @@ export interface ICollectionRecord {
   preRequestScript: string;
   testScript: string;
   roles: any[];
-  access: 'everyone' | 'listed';
+  access: 'everyone';
   /** Attached environments, default first (collection-environment-spec). */
   environmentIds: string[];
   order: number;
@@ -49,7 +49,7 @@ function sqlToRecord(c: SqlCollection): ICollectionRecord {
     preRequestScript: c.preRequestScript,
     testScript: c.testScript,
     roles: typeof c.roles === 'string' ? JSON.parse(c.roles) : (c.roles || []),
-    access: c.access === 'listed' ? 'listed' : 'everyone',
+    access: 'everyone',
     environmentIds: parseEnvironmentIds(c.environmentIds),
     order: c.order,
     createdBy: c.createdBy,
@@ -82,7 +82,7 @@ export const CollectionRepository = {
     preRequestScript?: string;
     testScript?: string;
     order?: number;
-    access?: 'everyone' | 'listed';
+    access?: 'everyone';
     roles?: unknown[];
     environmentIds?: string[];
   }, transaction?: Transaction): Promise<ICollectionRecord> {

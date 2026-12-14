@@ -23,10 +23,10 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** Under a member's email (owners only get these from the server): what collection access leaves them. */
-const memberSeesLine = (m: { role?: string; seesOnly?: string[]; doesntSee?: string[] }) =>
+const memberSeesLine = (m: { role?: string; seesOnly?: string[] }) =>
   m.role === 'limited' && m.seesOnly
     ? (m.seesOnly.length ? `Sees only: ${m.seesOnly.join(', ')}` : 'Sees no collections yet')
-    : m.doesntSee?.length ? `Doesn't see: ${m.doesntSee.join(', ')}` : '';
+    : '';
 
 function activityText(log: { action: string; details?: any }) {
   const d = log.details || {};
@@ -41,6 +41,8 @@ function activityText(log: { action: string; details?: any }) {
   const extra = envParts ? ` (${envParts})` : place ? place : log.action === 'workspace.member.role_change' && d.oldRole && d.newRole ? ` (${d.oldRole} → ${d.newRole})`
     : /\.rename$/.test(log.action) && d.from ? ` (was “${d.from}”)`
     : fields ? ` (${fields})` : '';
+  // ACCESS-ONLY-RAISE: written by the migration that opened every hidden collection; reads as a sentence about the collection.
+  if (log.action === 'collection.access.opened') return { verb: '', name: typeof name === 'string' ? name : '', extra: ' is now open to the whole workspace (collections can no longer be hidden)' };
   return { verb, name: typeof name === 'string' ? name : '', extra };
 }
 

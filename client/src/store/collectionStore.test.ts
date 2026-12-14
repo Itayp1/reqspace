@@ -283,7 +283,7 @@ describe('R4-DUP-ACCESS: a duplicate keeps who can open the original', () => {
     apiGet.mockReset();
     toArray.mockReset();
     toArray.mockResolvedValue([]);
-    apiGet.mockResolvedValue(tree([{ _id: 'pay', name: 'Payroll', order: 0, access: 'listed' }]));
+    apiGet.mockResolvedValue(tree([{ _id: 'pay', name: 'Payroll', order: 0, access: 'everyone' }]));
     await useCollectionStore.getState().loadWorkspace('ws-dup');
     apiPost.mockReset();
     apiPost.mockResolvedValue({ data: { _id: 'copy', name: 'Copy of Payroll' } });

@@ -1216,8 +1216,8 @@ test('[FILE-VARS] the share page shows file variables and file fields as Not sha
   } finally { await ctx.close(); }
 });
 
-// COLLECTION-ACCESS: public links are separate from People; restricting a collection leaves its link working.
-test('[COLLECTION-ACCESS] a public link keeps working after the collection is restricted, and the restrict dialog says so', async ({ page }) => {
+// COLLECTION-ACCESS: public links are separate from People; a collection cannot be restricted any more (ACCESS-ONLY-RAISE), and its link works.
+test('[COLLECTION-ACCESS] a public link works, and Share > People offers no restriction', async ({ page }) => {
   const email = await registerUser(page, 'ca_link');
   const api = await apiAs(email);
   const ws = ((await (await api.get('/api/workspaces')).json()) as any[])[0];
@@ -1232,10 +1232,9 @@ test('[COLLECTION-ACCESS] a public link keeps working after the collection is re
   await selectWorkspace(page, wsId);
   await openNodeMenu(page, 'Linked API');
   await page.getByTestId('action-menu-share').click();
-  await page.getByTestId('share-general-listed').click();
-  await expect(page.getByTestId('restrict-link-note')).toHaveText('Its public link keeps working. You can turn it off under Public link.');
-  await page.getByTestId('restrict-dialog').getByTestId('confirm-btn').click();
-  await expect(page.getByTestId('share-else-line')).toHaveText('No one else can open it.');
+  await expect(page.getByTestId('share-general')).toHaveCount(0);
+  await expect(page.getByTestId('share-else-line')).toContainText('has their workspace role, or more');
+  expect((await api.put(`/api/collections/${col}/access`, { data: { access: 'listed' } })).status()).toBe(400);
   const shortId = String(link.url).split('/').pop();
   expect((await page.request.get(`/api/share/${shortId}`)).ok()).toBeTruthy();
 });
