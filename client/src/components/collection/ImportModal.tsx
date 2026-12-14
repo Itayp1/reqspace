@@ -559,7 +559,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                   <>
                     <div className="font-medium text-success text-sm mb-1 break-all">✓ {fileName}</div>
                     <div className="text-xs text-text-muted">
-                      Format: <span data-testid="import-detected-format" className="text-primary-strong dark:text-primary font-semibold">{importFormat === 'openapi' ? 'OpenAPI / Swagger' : importFormat === 'environment' ? 'reqSpace environment' : 'reqSpace collection'}</span>
+                      Format: <span data-testid="import-detected-format" className="text-primary-strong dark:text-primary font-semibold">{importFormat === 'openapi' ? 'OpenAPI / Swagger' : importFormat === 'environment' ? 'reqSpace environment' : 'Postman / reqSpace collection'}</span>
                       {fileQueue.length > 1 ? ` (+${fileQueue.length - 1} more)` : ''}
                     </div>
                     <div className="text-xs text-text-muted mt-1">Click to choose different files</div>
@@ -567,7 +567,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 ) : (
                   <>
                     <div className="text-sm font-medium mb-1">
-                      Drag & drop or click to choose a reqSpace collection, environment or OpenAPI / Swagger file
+                      Drag & drop or click to choose a Postman or reqSpace collection, an environment or an OpenAPI / Swagger file
                     </div>
                     <div className="text-xs text-text-muted">Supports .json, .yaml, .yml</div>
                   </>

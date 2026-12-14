@@ -66,7 +66,7 @@ test.describe('Import', () => {
     await page.getByTestId('import-file-input').setInputFiles({
       name: 'pets.postman_collection.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(POSTMAN)),
     });
-    await expect(page.getByTestId('import-detected-format')).toHaveText('reqSpace collection');
+    await expect(page.getByTestId('import-detected-format')).toHaveText('Postman / reqSpace collection');
     await page.getByTestId('import-submit').click();
     await expectToast(page, 'success', 'Imported 3 request(s) in 2 folder(s)');
 

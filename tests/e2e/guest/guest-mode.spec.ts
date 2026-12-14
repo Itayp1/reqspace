@@ -212,7 +212,7 @@ test.describe('guest mode', () => {
     });
     await page.getByTestId('import-btn').click();
     await page.getByTestId('import-file-input').setInputFiles(file);
-    await expect(page.getByTestId('import-detected-format')).toHaveText('reqSpace collection');
+    await expect(page.getByTestId('import-detected-format')).toHaveText('Postman / reqSpace collection');
     await page.getByTestId('import-submit').click();
     await expect(page.getByTestId(/^node-Exp( \(\d+\))?$/)).toHaveCount(2);
   });
