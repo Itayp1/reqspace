@@ -9,6 +9,8 @@ import { useToastStore } from '../../store/toastStore';
 import { useAuthStore } from '../../store/authStore';
 import { apiErrorMessage } from '../../utils/apiError';
 import { ShareLinksTable, type ShareLinkInfo } from '../workspace/MySharedLinksTab';
+import { useCollectionStore } from '../../store/collectionStore';
+import { hostVariableOf, serverCoverage, withHostVariable } from '../../utils/missingVariables';
 
 interface Props {
   collectionId: string;
@@ -20,6 +22,9 @@ interface Props {
 
 type Mode = 'none' | 'environment' | 'custom';
 interface Row { key: string; value: string; include: boolean; edited: boolean; secret: boolean; origin: 'env' | 'own' }
+/** A server the visitor can choose (public-link-clarity §4): a typed address, or an environment's host variable. */
+interface ServerRow { name: string; address: string; envId: string; live: boolean }
+const ADDRESS_RE = /^https?:\/\/[^\s/?#]+\S*$/i;
 
 const EXPIRY = [{ days: 1, label: '1 day' }, { days: 7, label: '1 week' }, { days: 30, label: '1 month' }];
 const SECRET_NAME_RE = /key|token|secret|password|passwd|auth/i;
@@ -50,6 +55,13 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
   const [copied, setCopied] = useState('');
   const [links, setLinks] = useState<ShareLinkInfo[]>([]);
   const [used, setUsed] = useState<string[]>([]);
+  const [servers, setServers] = useState<ServerRow[]>([]);
+  const [defIdx, setDefIdx] = useState(0);
+  const [colRequests, setColRequests] = useState<{ _id: string; name: string; url: string }[]>([]);
+  const [fixing, setFixing] = useState(false);
+  const myRole = useAuthStore(s => s.activeWorkspace?.myRole);
+  const isSuperAdmin = useAuthStore(s => s.user?.isSuperAdmin);
+  const canEditRequests = !myRole || ['editor', 'owner'].includes(myRole) || !!isSuperAdmin;
   const resultRef = useRef<HTMLTextAreaElement>(null);
 
   const loadLinks = useCallback(async () => {
@@ -63,12 +75,14 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
   useEffect(() => { loadLinks(); }, [loadLinks]);
   useEffect(() => { (async () => { try { const r = await api.get('/share/collection/' + collectionId + '/used-variables'); setUsed(Array.isArray(r.data) ? r.data : []); } catch { setUsed([]); } })(); }, [collectionId]);
   useEffect(() => { if (sharedLink) resultRef.current?.focus(); }, [sharedLink]);
+  // The requests, for the Servers section: which use the host variable, which are written with an address.
+  useEffect(() => { (async () => { try { const r = await api.get('/collections/' + collectionId + '/requests'); setColRequests(Array.isArray(r.data) ? r.data.map((x: any) => ({ _id: x._id || x.id, name: x.name, url: x.url || '' })) : []); } catch { setColRequests([]); } })(); }, [collectionId]);
 
   // Only the environments of the workspace the collection is in can be picked.
   useEffect(() => {
-    if (mode !== 'environment' || envs.length || !workspaceId) return;
+    if ((mode !== 'environment' && !servers.length) || envs.length || !workspaceId) return;
     api.get(`/workspaces/${workspaceId}/environments`).then(r => setEnvs(r.data || [])).catch(() => setEnvs([]));
-  }, [mode, envs.length, workspaceId]);
+  }, [mode, envs.length, workspaceId, servers.length]);
 
   const env = envs.find(e => (e._id || e.id) === envId);
   useEffect(() => {
@@ -107,6 +121,44 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
   const seeAll = <button type="button" data-testid="share-see-all-links" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('open-settings', { detail: { tab: 'shared' } })); }} className="underline text-text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-primary/40 rounded">See all your public links</button>;
   const prod = mode === 'environment' && env && PROD_RE.test(env.name || '');
 
+  // ── Servers ──
+  const hostVar = hostVariableOf(colRequests.map(r => r.url));
+  const envOf = (id: string) => envs.find(e => (e._id || e.id) === id);
+  /** An environment's host variable, as the server reads it when the link is created ('' for a secret or a file). */
+  const envAddress = (e: any) => {
+    const v = (e?.variables || []).find((x: any) => x.enabled !== false && x.key === hostVar);
+    return !v || v.type === 'secret' || v.type === 'file' || v.isSecret ? '' : String(v.currentValue || v.initialValue || v.value || '').trim();
+  };
+  const addressOf = (s: ServerRow) => (s.envId ? envAddress(envOf(s.envId)) : s.address.trim());
+  const editServer = (i: number, p: Partial<ServerRow>) => setServers(list => list.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const pickSource = (i: number, envId: string) => {
+    const e = envOf(envId);
+    editServer(i, e ? { envId, live: PROD_RE.test(e.name || ''), ...(servers[i].name.trim() ? {} : { name: e.name }) } : { envId: '' });
+  };
+  const removeServer = (i: number) => { setServers(list => list.filter((_, j) => j !== i)); setDefIdx(d => (d === i ? 0 : d > i ? d - 1 : d)); };
+  const serverOk = (s: ServerRow) => !!s.name.trim() && s.name.trim().length <= 40 && ADDRESS_RE.test(addressOf(s));
+  const namesDiffer = new Set(servers.map(s => s.name.trim().toLowerCase())).size === servers.length;
+  const coverage = serverCoverage(colRequests, hostVar, servers.map(s => ({ name: s.name.trim() || 'this server', address: addressOf(s) })));
+  const fixable = coverage.hard.filter(h => h.match);
+  const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+  /** "Use {{baseUrl}} in N requests": the saved requests on a server's address get the host variable instead. */
+  const fixRequests = async () => {
+    setFixing(true);
+    const names: string[] = [];
+    for (const { req, match } of fixable) {
+      try {
+        const res = await api.put('/requests/' + req._id, { url: withHostVariable(req.url, match!.address, hostVar) });
+        setColRequests(list => list.map(r => (r._id === req._id ? { ...r, url: res.data?.url ?? r.url } : r)));
+        if (res.data) useCollectionStore.getState().applyRequestUpserted(res.data);
+        names.push(req.name);
+      } catch (err) {
+        useToastStore.getState().addToast('error', apiErrorMessage(err, `${req.name} could not be changed`));
+      }
+    }
+    if (names.length) useToastStore.getState().addToast('success', 'Saved in the collection.', undefined, `${names.join(', ')} now ${plural(names.length, 'uses', 'use')} {{${hostVar}}}`);
+    setFixing(false);
+  };
+
   const handleShare = async () => {
     try {
       setLoading(true);
@@ -115,6 +167,12 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
       const body: any = { expiresInDays, accessCode: requireCode ? (ownCode ? { code: ownCode } : { enabled: true }) : { enabled: false } };
       if (label.trim()) body.label = label.trim();
       if (!showName) body.showName = false;
+      if (servers.length) {
+        body.servers = {
+          hostVariable: hostVar,
+          items: servers.map((s, i) => ({ name: s.name.trim(), ...(s.envId ? { environmentId: s.envId } : { address: s.address.trim() }), live: s.live, default: i === defIdx })),
+        };
+      }
       if (mode !== 'none') {
         body.variables = {
           mode,
@@ -149,7 +207,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
     setTimeout(() => setCopied(''), 2000);
   };
 
-  const valid = (mode !== 'environment' || !!envId) && (!ownCode || (ownCode.length >= 4 && ownCode.length <= 12));
+  const valid = (mode !== 'environment' || !!envId) && (!ownCode || (ownCode.length >= 4 && ownCode.length <= 12)) && servers.every(serverOk) && namesDiffer;
 
   const hint = requireCode
     ? 'People need the link and a code to open it. 3 wrong codes lock the link until you unlock it.'
@@ -264,6 +322,57 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, onInvite
                 </div>
               )}
               <p data-testid="share-vars-summary" role="status" aria-live="polite" className="text-xs text-text-muted mt-2">{summary}</p>
+            </fieldset>
+
+            <fieldset data-testid="dlg-servers">
+              <legend className="block text-sm font-medium mb-1">Servers <span className="text-text-muted font-normal">(optional)</span></legend>
+              <p className="text-xs text-text-muted mb-2">{servers.length
+                ? 'The visitor chooses one of these on the page.'
+                : `Add servers to let the visitor choose where requests go, e.g. Test and Production. Without servers, ${hostVar} is a variable like the others.`}</p>
+              <div className="space-y-1.5">
+                {servers.map((s, i) => {
+                  const e = s.envId ? envOf(s.envId) : null;
+                  const address = addressOf(s);
+                  return (
+                    <div key={i} data-testid="dlg-server-row" className="border border-border rounded p-1.5 space-y-1.5">
+                      <div className="flex flex-wrap gap-2">
+                        <input aria-label="Server name" data-testid={`dlg-server-name-${i}`} dir="auto" value={s.name} maxLength={40} placeholder="Name, e.g. Test"
+                          onChange={ev => editServer(i, { name: ev.target.value, ...(PROD_RE.test(ev.target.value) ? { live: true } : {}) })}
+                          aria-invalid={!s.name.trim() || !namesDiffer} className={field + ' flex-1 min-w-[8rem]'} />
+                        <select aria-label="Where the address comes from" data-testid={`dlg-server-src-${i}`} value={s.envId} onChange={ev => pickSource(i, ev.target.value)} className={field + ' flex-1 min-w-[10rem]'}>
+                          <option value="">Type an address</option>
+                          {envs.map(x => <option key={x._id || x.id} value={x._id || x.id}>From environment: {x.name}</option>)}
+                        </select>
+                      </div>
+                      <input aria-label="Address" data-testid={`dlg-server-value-${i}`} value={address} readOnly={!!s.envId} placeholder="https://api.example.com" autoComplete="off" spellCheck={false}
+                        onChange={ev => editServer(i, { address: ev.target.value })} aria-invalid={!!address && !ADDRESS_RE.test(address)}
+                        className={field + ' font-mono' + (s.envId ? ' bg-surface' : '')} />
+                      {e && <p className="text-xs text-text-muted">{address ? `${hostVar} of ${e.name}, as it is when you create the link.` : `${e.name} has no ${hostVar} to use as the address. Type the address instead.`}</p>}
+                      <div className="flex flex-wrap items-center gap-3 text-sm">
+                        <label className="flex items-center gap-1.5 pointer-coarse:min-h-11"><input type="radio" name="dlg-server-default" data-testid={`dlg-server-default-${i}`} checked={defIdx === i} onChange={() => setDefIdx(i)} className="accent-primary" /> Default</label>
+                        <label className="flex items-center gap-1.5 pointer-coarse:min-h-11" title="Visitors are asked before a request that can change data is sent here."><input type="checkbox" data-testid={`dlg-server-live-${i}`} checked={s.live} onChange={ev => editServer(i, { live: ev.target.checked })} className="accent-primary" /> Live: ask before sending</label>
+                        <button type="button" data-testid={`dlg-server-remove-${i}`} onClick={() => removeServer(i)} aria-label={`Remove ${s.name.trim() || 'server'}`} title="Remove server" className="ml-auto p-1 pointer-coarse:p-3 rounded text-text-muted hover:text-text hover:bg-surface focus-visible:ring-2 focus-visible:ring-primary/40"><X size={16} aria-hidden="true" /></button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {servers.length < 3
+                ? <button type="button" data-testid="dlg-server-add" onClick={() => setServers(list => [...list, { name: '', address: '', envId: '', live: false }])} className="mt-2 inline-flex items-center gap-1 px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded text-sm hover:bg-surface focus-visible:ring-2 focus-visible:ring-primary/40"><Plus size={14} aria-hidden="true" /> Add a server</button>
+                : <p data-testid="dlg-server-max" className="text-xs text-text-muted mt-2">Up to 3 servers.</p>}
+              {servers.length === 1 && <p className="text-xs text-text-muted mt-1">With one server, the page shows its address and no choice.</p>}
+              {servers.length > 0 && <p data-testid="dlg-server-coverage" className="text-xs text-text-muted mt-2">Each server sets <span className="font-mono">{`{{${hostVar}}}`}</span>. It changes {coverage.uses} of {coverage.total} requests.</p>}
+              {servers.length > 0 && coverage.hard.length > 0 && (
+                <div role="note" data-testid="dlg-server-hardcoded" className="mt-2 rounded border border-warning bg-warning-subtle text-warning px-3 py-2 text-xs space-y-1">
+                  <p className="font-medium">{coverage.hard.length === 1 ? '1 request doesn’t' : `${coverage.hard.length} requests don’t`} use {`{{${hostVar}}}`}, so the server choice won’t change {plural(coverage.hard.length, 'it', 'them')}:</p>
+                  <ul className="space-y-0.5">
+                    {coverage.hard.map(({ req, match }) => <li key={req._id}><span dir="auto">{req.name}</span> · <span className="font-mono break-all">{req.url}</span>{match && <span className="text-text-muted"> (same address as {match.name})</span>}</li>)}
+                  </ul>
+                  {fixable.length > 0 && (canEditRequests
+                    ? <p className="flex flex-wrap items-center gap-2"><button type="button" data-testid="dlg-server-fix" disabled={fixing} onClick={fixRequests} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-surface disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40">Use {`{{${hostVar}}}`} in {fixable.length} {plural(fixable.length, 'request', 'requests')}</button><span className="text-text-muted">Changes the saved {plural(fixable.length, 'request', 'requests')} in this collection.</span></p>
+                    : <p data-testid="dlg-server-fix-viewer" className="text-text-muted">Only editors can change requests. Ask one to use {`{{${hostVar}}}`} there.</p>)}
+                </div>
+              )}
             </fieldset>
 
             <div>

@@ -229,3 +229,66 @@ export function buildShareSend(req: any, lookup: VarLookup) {
 export function neededShareVariables(used: string[], lookup: VarLookup): string[] {
   return used.filter(n => !n.startsWith('$') && !lookup(n));
 }
+
+// ── Servers: Test and Production on one link (public-link-clarity §4) ──
+export interface ShareServer { name: string; address: string; live: boolean; default?: boolean }
+
+/** Where the visitor's server choice lives: per tab, keyed by link (like typed values). */
+export const shareServerKey = (shortId: string) => `reqspace.share.${shortId}.server`;
+
+/** `scheme://host[:port]` of a URL as written, lowercase, or '' when it does not start with one. */
+export function originOf(url: string): string {
+  const m = /^\s*([a-z][a-z0-9+.-]*:\/\/[^/?#\s]+)/i.exec(url || '');
+  return m ? m[1].toLowerCase() : '';
+}
+
+/** The `{{name}}` a URL starts with (its host variable), or null. */
+export function leadingVariable(url: string): string | null {
+  const m = /^\s*\{\{\s*([^{}]+?)\s*\}\}/.exec(url || '');
+  return m && !m[1].startsWith('$') ? m[1] : null;
+}
+
+/** The variable the requests put in front of their path: the most used one, else `baseUrl`. */
+export function hostVariableOf(urls: string[]): string {
+  const n = new Map<string, number>();
+  for (const u of urls) { const v = leadingVariable(u); if (v) n.set(v, (n.get(v) ?? 0) + 1); }
+  return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'baseUrl';
+}
+
+/** Whether a written URL is on a server's address: same scheme + host, and under the address's own path if it has one. */
+export function onAddress(url: string, address: string): boolean {
+  const base = address.trim().replace(/\/+$/, '').toLowerCase();
+  if (!originOf(base)) return false;
+  const u = (url || '').trim().toLowerCase();
+  return u.startsWith(base) && /^($|[/?#])/.test(u.slice(base.length));
+}
+
+/**
+ * What the servers change: requests that start with `{{hostVar}}` follow the choice; the others are listed, with the
+ * server whose address equals theirs when there is one.
+ */
+export function serverCoverage<R extends { url: string }>(requests: R[], hostVar: string, servers: { name: string; address: string }[]) {
+  const hard = requests.filter(r => leadingVariable(r.url) !== hostVar).map(r => {
+    const s = servers.find(x => x.address && onAddress(r.url, x.address));
+    return { req: r, match: s ? { name: s.name, address: s.address } : null };
+  });
+  return { total: requests.length, uses: requests.length - hard.length, hard };
+}
+
+/** The URL with the server's address in front replaced by `{{hostVar}}` (call it only when `onAddress`). */
+export function withHostVariable(url: string, address: string, hostVar: string): string {
+  const u = url.trim();
+  return `{{${hostVar}}}` + u.slice(address.trim().replace(/\/+$/, '').length);
+}
+
+/** The server the page starts on or the visitor picked: 'other', or a server's name (the default when unknown). */
+export function pickedServer(servers: ShareServer[], pick: string | undefined): ShareServer | 'other' | null {
+  if (!servers.length) return null;
+  if (pick === 'other' && servers.length > 1) return 'other';
+  return servers.find(s => s.name === pick) ?? servers.find(s => s.default) ?? servers[0];
+}
+
+/** POST, PUT, PATCH and DELETE to a live server through the host variable are asked about first. */
+export function needsLiveConfirm(req: { method?: string; url: string }, server: ShareServer | 'other' | null, hostVar: string): boolean {
+  return !!server && server !== 'other' && server.live && /^(POST|PUT|PATCH|DELETE)$/i.test(req.method || 'GET') && leadingVariable(req.url) === hostVar;
+}

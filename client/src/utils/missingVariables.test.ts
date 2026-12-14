@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables } from './missingVariables';
+import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm } from './missingVariables';
 import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields } from './shareDrafts';
 
 describe('findMissingVariables', () => {
@@ -206,5 +206,54 @@ describe('[SHARE-COPY] planCopyUpdate: what Get updates does to a copy that foll
     expect(plan.add.map(r => r.key)).toEqual(['n']);
     expect(plan.remove.map(r => r._id)).toEqual(['id-a']);
     expect(changeCounts(plan.changes)).toBe('1 request added, 1 removed.');
+  });
+});
+
+describe('[SHARE-SERVERS] servers on a link: host variable, coverage, the fix, the choice, the live check', () => {
+  const servers = [{ name: 'Local', address: 'http://localhost:3000', live: false }, { name: 'Production', address: 'https://api.acme.test', live: true, default: true }];
+
+  it('finds the host variable the requests use, else baseUrl', () => {
+    expect(leadingVariable('{{ apiUrl }}/x')).toBe('apiUrl');
+    expect(leadingVariable('https://{{host}}/x')).toBeNull();
+    expect(leadingVariable('{{$guid}}/x')).toBeNull();
+    expect(hostVariableOf(['{{apiUrl}}/a', '{{apiUrl}}/b', '{{other}}/c', 'https://x.test'])).toBe('apiUrl');
+    expect(hostVariableOf(['https://x.test'])).toBe('baseUrl');
+    expect(originOf('HTTP://LocalHost:3000/login?x=1')).toBe('http://localhost:3000');
+    expect(originOf('{{baseUrl}}/x')).toBe('');
+  });
+
+  it('lists the requests that do not use it, and the server whose address equals theirs', () => {
+    const reqs = [{ name: 'Get', url: '{{baseUrl}}/orders' }, { name: 'Login', url: 'http://localhost:3000/login' }, { name: 'Health', url: 'https://status.acme.test/health' }, { name: 'Lookalike', url: 'http://localhost:30001/x' }];
+    const c = serverCoverage(reqs, 'baseUrl', servers);
+    expect([c.uses, c.total]).toEqual([1, 4]);
+    expect(c.hard.map(h => [h.req.name, h.match?.name ?? null])).toEqual([['Login', 'Local'], ['Health', null], ['Lookalike', null]]);
+  });
+
+  it('the fix puts the variable in front, keeping the path; an address with a path matches only under it', () => {
+    expect(withHostVariable('http://localhost:3000/login?u=1', 'http://localhost:3000/', 'baseUrl')).toBe('{{baseUrl}}/login?u=1');
+    expect(onAddress('https://api.acme.test/v1/orders', 'https://api.acme.test/v1')).toBe(true);
+    expect(onAddress('https://api.acme.test/v10/orders', 'https://api.acme.test/v1')).toBe(false);
+    expect(onAddress('https://api.acme.test', 'https://api.acme.test')).toBe(true);
+    expect(withHostVariable('https://api.acme.test/v1/orders', 'https://api.acme.test/v1', 'baseUrl')).toBe('{{baseUrl}}/orders');
+  });
+
+  it('the page starts on the default, keeps a known pick, and offers Other address only with a switch', () => {
+    expect(pickedServer(servers, undefined)).toBe(servers[1]);
+    expect(pickedServer(servers, 'Local')).toBe(servers[0]);
+    expect(pickedServer(servers, 'Gone')).toBe(servers[1]);
+    expect(pickedServer(servers, 'other')).toBe('other');
+    expect(pickedServer([servers[0]], 'other')).toBe(servers[0]);
+    expect(pickedServer([], undefined)).toBeNull();
+  });
+
+  it('asks before POST, PUT, PATCH and DELETE through the host variable to a live server only', () => {
+    const prod = servers[1];
+    expect(needsLiveConfirm({ method: 'POST', url: '{{baseUrl}}/orders' }, prod, 'baseUrl')).toBe(true);
+    expect(needsLiveConfirm({ method: 'delete', url: '{{baseUrl}}/orders/1' }, prod, 'baseUrl')).toBe(true);
+    expect(needsLiveConfirm({ method: 'GET', url: '{{baseUrl}}/orders' }, prod, 'baseUrl')).toBe(false);
+    expect(needsLiveConfirm({ method: 'HEAD', url: '{{baseUrl}}/orders' }, prod, 'baseUrl')).toBe(false);
+    expect(needsLiveConfirm({ method: 'POST', url: 'https://status.acme.test/x' }, prod, 'baseUrl')).toBe(false);
+    expect(needsLiveConfirm({ method: 'POST', url: '{{baseUrl}}/orders' }, servers[0], 'baseUrl')).toBe(false);
+    expect(needsLiveConfirm({ method: 'POST', url: '{{baseUrl}}/orders' }, 'other', 'baseUrl')).toBe(false);
   });
 });
