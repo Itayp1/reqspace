@@ -23,7 +23,89 @@ import { MissingVariablesModal } from './MissingVariablesModal';
 import { RunExportMenu } from './RunExportMenu';
 import { RunnerCliPanel } from './RunnerCliPanel';
 import { MAX_ITERATIONS, parseDataFile } from '../../utils/dataFile';
-import { failedRows, formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunResult, type RunTest } from '../../utils/runReport';
+import { formatXml } from '../../validation/soap';
+import { capBody, failedRows, RUN_BODY_CAP, formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunDetails, type RunResult, type RunTest } from '../../utils/runReport';
+
+/** A response body as the response pane shows it in Pretty: indented JSON or XML; anything else (or a cut body) as is. */
+function prettyBody(body: string, headers: Record<string, string | string[]> = {}): string {
+  const typeKey = Object.keys(headers).find(k => k.toLowerCase() === 'content-type');
+  const type = String(typeKey ? headers[typeKey] : '').toLowerCase();
+  const start = body.trimStart()[0];
+  if (type.includes('json') || start === '{' || start === '[') {
+    try { return JSON.stringify(JSON.parse(body), null, 2); } catch { return body; }
+  }
+  if (type.includes('xml') || type.includes('html') || start === '<') {
+    try { return formatXml(body); } catch { return body; }
+  }
+  return body;
+}
+
+const detailHeading = 'font-semibold text-text mb-1';
+const detailPre = 'max-h-72 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-background p-2 font-mono text-text';
+
+function HeaderList({ title, headers, testId }: { title: string; headers: Record<string, string | string[]>; testId: string }) {
+  const entries = Object.entries(headers);
+  return (
+    <section data-testid={testId}>
+      <h4 className={detailHeading}>{title}</h4>
+      {entries.length === 0 ? <p className="text-text-muted">None</p> : (
+        <dl dir="ltr" className="grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-3 gap-y-0.5 font-mono">
+          {entries.map(([k, v]) => (
+            <React.Fragment key={k}>
+              <dt className="text-text-muted break-all">{k}</dt>
+              <dd className="text-text break-all">{Array.isArray(v) ? v.join(', ') : String(v)}</dd>
+            </React.Fragment>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+}
+
+/** A result row opened: what was actually sent (variables resolved) and received, and the tests. */
+function RunRowDetails({ result }: { result: RunResult }) {
+  const d = result.details;
+  const body = React.useMemo(() => (d?.responseBody ? prettyBody(d.responseBody, d.responseHeaders) : ''), [d]);
+  return (
+    <div data-testid="collection-runner-row-details" className="p-3 pl-6 bg-surface text-xs space-y-3">
+      {d
+        ? <div data-testid="runner-details-url" dir="ltr" className="font-mono break-all text-text"><b>{d.method}</b> {d.url}</div>
+        : <p className="text-text-muted">The request was not sent.</p>}
+      <p className="text-text-muted">
+        {result.status === 0 ? result.statusText : `Status ${result.status}${result.statusText ? ` ${result.statusText}` : ''}`} · {result.time} ms
+        {d?.size !== undefined && ` · ${d.size < 1024 ? `${d.size} B` : `${(d.size / 1024).toFixed(1)} KB`}`}
+      </p>
+      {(!!result.tests?.length || result.error) && (
+        <section data-testid="runner-details-tests">
+          <h4 className={detailHeading}>Tests</h4>
+          <ul className="space-y-0.5">
+            {result.tests?.map((t, i) => (
+              <li key={i} className={t.passed ? 'text-success' : 'text-danger'}>
+                {t.passed ? 'Passed' : 'Failed'}: <bdi>{t.name}</bdi>{t.error && <span className="text-text-muted"> {t.error}</span>}
+              </li>
+            ))}
+            {result.error && <li className="text-danger">Error: <span className="text-text-muted">{result.error}</span></li>}
+          </ul>
+        </section>
+      )}
+      {d && <HeaderList title="Request headers" headers={d.requestHeaders} testId="runner-details-request-headers" />}
+      {d?.requestBody && (
+        <section>
+          <h4 className={detailHeading}>Request body</h4>
+          <pre dir="ltr" className={detailPre}>{d.requestBody}</pre>
+        </section>
+      )}
+      {d?.responseHeaders && <HeaderList title="Response headers" headers={d.responseHeaders} testId="runner-details-response-headers" />}
+      {d?.responseBody !== undefined && (
+        <section>
+          <h4 className={detailHeading}>Response body</h4>
+          {d.responseBody ? <pre dir="ltr" data-testid="runner-details-body" className={detailPre}>{body}</pre> : <p className="text-text-muted">Empty</p>}
+        </section>
+      )}
+      {d?.truncated && <p data-testid="runner-details-truncated" className="text-warning">Truncated: only the first {RUN_BODY_CAP / 1024} KB of a body is kept here.</p>}
+    </div>
+  );
+}
 
 interface CollectionRunnerModalProps {
   collectionId: string;
@@ -177,6 +259,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // What the last run used, so Rerun failed runs those rows the same way (requests, data rows, environment).
   const lastRunRef = useRef<{ runList: ApiRequest[]; data: Record<string, any>[]; envId: string } | null>(null);
   const [currentRow, setCurrentRow] = useState(-1);
+  const [openRow, setOpenRow] = useState<number | null>(null); // the result row whose details are open
 
   interface RunCtx { collection: any; folders: Folder[]; localVariables: Map<string, string>; abortController: AbortController }
 
@@ -210,6 +293,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     const { collection, folders, localVariables, abortController } = ctx;
     const startTime = Date.now();
     setCurrentRow(rowIdx);
+    let sent: RunDetails | undefined; // the resolved request, once prepared
     try {
       let nextReqName: string | null | undefined = undefined;
 
@@ -225,6 +309,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       }
       const { payload, wire } = await prepareRequest(req, appRequestContext(collectionId, { collection, folders, mods, scriptHeaders: preRes }, { iterationData, localVariables }));
       const { method: reqMethod, url: sentUrl, headers: sentHeaders = {}, body: requestBody } = payload;
+      const reqBody = capBody(bodyWithoutFiles(requestBody));
+      sent = { method: reqMethod, url: sentUrl, requestHeaders: { ...sentHeaders }, requestBody: reqBody.text || undefined, truncated: reqBody.truncated };
 
       // The transport gets the file variables filled in; history and the scripts keep `payload` ({{name}} as written).
       const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
@@ -261,6 +347,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         testResults = scriptReturn?.testResults || [];
       }
       const testPassed = requestPassed(statusCode, testResults, preTests);
+      const resBody = res.isBase64 ? { text: `[binary, ${res.size || 0} bytes]`, truncated: false } : capBody(responseBody);
+      const details: RunDetails = { ...sent, responseHeaders: res.headers || {}, responseBody: resBody.text, size: res.size, truncated: sent.truncated || resBody.truncated };
 
       setResults(prev => prev.map((item, idx) => idx !== rowIdx ? item : {
         ...item,
@@ -269,6 +357,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         time: duration,
         passed: testPassed,
         tests: [...preTests, ...testResults],
+        details,
       }));
       if (bail && !testPassed) {
         // The rest show "Not run (stopped)", as after Stop.
@@ -296,6 +385,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         time: Date.now() - startTime,
         passed: false,
         error: err.message,
+        details: sent,
       }));
       if (bail) {
         stopRequestedRef.current = true;
@@ -323,6 +413,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       }
     }
     setResults(allRuns);
+    setOpenRow(null);
     const ctx = await beginRun(); // localVariables persist across the entire runner session
 
     for (let iter = 0; iter < iterations; iter++) {
@@ -361,6 +452,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         if (!req) continue;
         // Cleared when its turn comes, so a Stop keeps the old result of the rows not rerun.
         setResults(prev => prev.map((item, idx) => idx !== rowIdx ? item : { requestId: item.requestId, name: item.name, method: item.method, url: item.url, iteration: item.iteration }));
+        setOpenRow(o => (o === rowIdx ? null : o));
         const outcome = await runOne(req, last.data[(row.iteration || 1) - 1] || {}, rowIdx, ctx);
         if (outcome.halt) break;
         if (delayMs > 0 && n + 1 < rows.length) await pause(ctx.abortController.signal);
@@ -581,8 +673,20 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               : collectionRequests.map(r => ({ name: r.name, method: r.method || 'GET', url: r.url, id: r._id }))
             ).map((row, idx) => {
               const res = results[idx];
+              const canOpen = res?.status !== undefined;
+              const isOpen = canOpen && openRow === idx;
+              const toggle = () => setOpenRow(isOpen ? null : idx);
               return (
-                <div key={`${row.id}-${idx}`} data-testid="collection-runner-row" className="p-3 flex flex-wrap items-center justify-between text-xs hover:bg-surface">
+                <React.Fragment key={`${row.id}-${idx}`}>
+                <div
+                  data-testid="collection-runner-row"
+                  className={`p-3 flex flex-wrap items-center justify-between text-xs hover:bg-surface ${canOpen ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary' : ''}`}
+                  {...(canOpen ? {
+                    role: 'button', tabIndex: 0, 'aria-expanded': isOpen, title: isOpen ? 'Hide details' : 'Show what was sent and received',
+                    onClick: toggle,
+                    onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } },
+                  } : {})}
+                >
                   <div className="flex items-center gap-2 min-w-0 flex-1">
                     {results.length === 0 && (
                       <input
@@ -635,6 +739,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                     return why ? <div data-testid="runner-fail-reason" className="basis-full mt-1 pl-6 text-delete truncate" title={why}>{why}</div> : null;
                   })()}
                 </div>
+                {isOpen && <RunRowDetails result={res} />}
+                </React.Fragment>
               );
             })
           )}
@@ -667,7 +773,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           {results.length > 0 && !isRunning && (
             <button
               data-testid="collection-runner-reset-btn"
-              onClick={() => setResults([])}
+              onClick={() => { setResults([]); setOpenRow(null); }}
               className="px-4 py-1.5 text-xs rounded border border-border text-text-muted hover:bg-surface"
             >
               Clear results

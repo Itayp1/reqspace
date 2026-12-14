@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
 import { parseCsv } from '../../utils/dataFile';
-import { failedRows, jumpIndex, reportFileName, requestPassed, toHtml, toJUnit, inTreeOrder, type RunReport } from '../../utils/runReport';
+import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
 
 describe('parseCsv', () => {
@@ -62,6 +62,17 @@ describe('run reports', () => {
   it('RUNNER-RERUN: Rerun failed picks the rows that ran and failed', () => {
     expect(failedRows(report.results)).toEqual([1, 2, 3, 4]);
     expect(failedRows([])).toEqual([]);
+  });
+
+  it('RUNNER-DETAILS: row details keep bodies up to a cap, and reports leave them out', () => {
+    expect(capBody('abcdef', 4)).toEqual({ text: 'abcd', truncated: true });
+    expect(capBody('abc', 4)).toEqual({ text: 'abc', truncated: false });
+    expect(capBody(undefined)).toEqual({ text: '', truncated: false });
+    expect(capBody({ _isFormData: true, items: [{ type: 'text', key: 'a', value: '1' }, { type: 'file', key: 'f', filename: 'x.png' }] }).text).toBe('a: 1\nf: [file x.png]');
+    const withDetails: RunReport = { ...report, results: [{ ...report.results[0], details: { method: 'GET', url: 'http://h/a', requestHeaders: { Authorization: 'Bearer s3cret' }, responseBody: 'body' } }] };
+    const json = toJson(withDetails);
+    expect(json).not.toMatch(/s3cret|details/);
+    expect(JSON.parse(json).results[0].url).toBe('{{base}}/a');
   });
 
   it('names the files, keeping Unicode letters', () => {

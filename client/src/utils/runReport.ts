@@ -1,7 +1,7 @@
 /**
  * Results of a collection run: the pass rules and the JSON, JUnit XML and HTML reports. Pure, shared by the
- * collection runner and the command-line runner. Reports only carry what is passed in: the saved URL
- * (with {{variables}}), never resolved headers, bodies or auth.
+ * collection runner and the command-line runner. Reports carry the saved URL (with {{variables}}), never
+ * resolved headers, bodies or auth: a row's `details` stay in the window.
  */
 export interface RunTest { name: string; passed: boolean; error?: string }
 
@@ -18,6 +18,38 @@ export interface RunResult {
   /** Network or preparation error: no response. */
   error?: string;
   tests?: RunTest[];
+  /** What was sent and received (runner row details). Kept in the window only: reports leave it out. */
+  details?: RunDetails;
+}
+
+/** A runner row's details: the resolved request as sent and the response, bodies capped at RUN_BODY_CAP. */
+export interface RunDetails {
+  method: string;
+  url: string;
+  requestHeaders: Record<string, string>;
+  requestBody?: string;
+  responseHeaders?: Record<string, string | string[]>;
+  responseBody?: string;
+  /** Bytes of the whole response. */
+  size?: number;
+  /** A body was cut at RUN_BODY_CAP. */
+  truncated?: boolean;
+}
+
+/** Per row, so a long run keeps memory sane. */
+export const RUN_BODY_CAP = 256 * 1024;
+
+const fileLabel = (name?: string) => (name ? `[file ${name}]` : '[file]');
+
+/** A body as the details keep it: text up to `cap` characters. Form data and files are named, not read. */
+export function capBody(body: unknown, cap = RUN_BODY_CAP): { text: string; truncated: boolean } {
+  let text: string;
+  if (body === undefined || body === null) text = '';
+  else if (typeof body === 'string') text = body;
+  else if ((body as any)._isFormData) text = ((body as any).items || []).map((i: any) => `${i.key}: ${i.type === 'file' ? fileLabel(i.filename || i.name) : i.value ?? ''}`).join('\n');
+  else if ((body as any)._isBinary) text = fileLabel((body as any).filename);
+  else text = JSON.stringify(body);
+  return text.length > cap ? { text: text.slice(0, cap), truncated: true } : { text, truncated: false };
 }
 
 export interface RunReport {
@@ -71,7 +103,7 @@ const notRun = (r: RunResult) => r.status === undefined;
 const seconds = (ms = 0) => (ms / 1000).toFixed(3);
 
 export function toJson(report: RunReport): string {
-  return JSON.stringify(report, null, 2);
+  return JSON.stringify(report, (key, value) => (key === 'details' ? undefined : value), 2);
 }
 
 export function toJUnit(report: RunReport): string {

@@ -360,6 +360,45 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       for (const i of [0, 1, 2]) await expect(rows.nth(i)).toContainText('200');
       await expect(page.getByTestId('collection-runner-rerun-failed-btn')).toHaveCount(0);
     });
+
+    test('[RUNNER-DETAILS] a result row opens what was sent and received: resolved URL, headers, pretty body, tests', async ({ page }) => {
+      const u = await newUser('details');
+      await mkCollection(u.ctx, u.wsId, 'RunCol', [
+        { name: 'Pet', url: 'http://runner-test.local/pets/{{id}}', headers: [{ key: 'X-Req', value: 'id-{{id}}', enabled: true }],
+          testScript: "pm.test('is 201', () => pm.response.to.have.status(201));" },
+        { name: 'Big', url: 'http://runner-test.local/big' }]);
+      await page.route('http://runner-test.local/**', (r) => r.request().url().endsWith('/big')
+        ? r.fulfill({ status: 200, body: 'x'.repeat(300 * 1024), headers: { 'content-type': 'text/plain' } })
+        : r.fulfill({ status: 200, body: '{"name":"Rex","tags":["a"]}', headers: { 'content-type': 'application/json', 'x-resp': 'yes' } }));
+      await loginAndOpenRunner(page, u.email, 'RunCol');
+      await page.getByTestId('collection-runner-data-file').setInputFiles({ name: 'd.json', mimeType: 'application/json', buffer: Buffer.from('[{"id":7}]') });
+      await page.getByTestId('collection-runner-run-btn').click();
+      const rows = page.getByTestId('collection-runner-row');
+      await expect(rows.nth(1)).toContainText('200');
+      await expect(page.getByTestId('collection-runner-row-details')).toHaveCount(0);
+      await rows.nth(0).click();
+      const details = page.getByTestId('collection-runner-row-details');
+      await expect(details).toHaveCount(1);
+      await expect(details.getByTestId('runner-details-url')).toHaveText('GET http://runner-test.local/pets/7');
+      await expect(details.getByTestId('runner-details-request-headers')).toContainText('X-Req');
+      await expect(details.getByTestId('runner-details-request-headers')).toContainText('id-7');
+      await expect(details.getByTestId('runner-details-response-headers')).toContainText('x-resp');
+      await expect(details.getByTestId('runner-details-body')).toContainText('"name": "Rex"');
+      await expect(details.getByTestId('runner-details-tests')).toContainText('is 201');
+      await expect(details.getByTestId('runner-details-tests')).toContainText(/expected|201/);
+      // Closes again; the large body is kept only up to a cap.
+      await rows.nth(0).click();
+      await expect(details).toHaveCount(0);
+      await rows.nth(1).click();
+      await expect(details.getByTestId('runner-details-truncated')).toBeVisible();
+      // Reports keep only the saved URL: what was sent is not exported.
+      const dl = page.waitForEvent('download');
+      await page.getByTestId('collection-runner-export-btn').click();
+      await page.getByRole('menuitem', { name: 'JSON' }).click();
+      const text = fs.readFileSync((await (await dl).path())!, 'utf8');
+      expect(text).toContain('{{id}}');
+      expect(text).not.toContain('id-7');
+    });
   });
 
 });
