@@ -384,7 +384,8 @@ describe('R6-OWN-DELETE-UNSAVED / R6-CLEAN-TAB-REMOTE-DELETE', () => {
       expect(useRequestStore.getState().tabs.map((x) => x._id)).toEqual(['d']);
       expect(useRequestStore.getState().tabs[0].deletedRemotely).toBe(true);
     });
-    expect(useToastStore.getState().toasts.some((x) => /unsaved changes are still in its tab/.test(x.message))).toBe(true);
+    // R6-DUP-DELETED-NOTICE: the active tab shows the deleted banner, so no toast repeats it.
+    expect(useToastStore.getState().toasts.some((x) => /unsaved changes are still in its tab/.test(x.message))).toBe(false);
   });
 
   it('a clean tab closed by a colleague deleting its request says so in one toast', async () => {
