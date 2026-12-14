@@ -9,6 +9,7 @@ export const ACTION_TEXT: Record<string, string> = {
   'request.move': 'moved request',
   'request.delete': 'deleted request',
   'collection.create': 'created collection',
+  'collection.access.opened': 'opened to the whole workspace (collections can no longer be hidden)',
   'collection.environments': 'changed the environments of',
   'collection.update': 'updated collection',
   'collection.delete': 'deleted a collection',

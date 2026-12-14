@@ -23,7 +23,7 @@ import { logAudit, withDbLock, FOLDER_MOVE_LOCK_ID } from '../repositories/Audit
 export type UserRole = 'viewer' | 'editor' | 'owner';
 import { emitToWorkspace, emitToUser } from '../socketUtils';
 import { SqlFolder } from '../db/sql-models';
-import { accessRow, atLeast, collectionRoom, emitCollection, viewOfCollection, movedAwayRoom, visibleCollections, effectiveRole, emitToCollection, forClient, isListed, memberAccess, peopleOf, roleOnCollection, trackLimitedEnvironments, readableEnvironmentIds, type AccessCollection, type AccessEntry, type CollectionRole } from '../utils/collectionAccess';
+import { accessRow, atLeast, collectionRoom, emitCollection, viewOfCollection, movedAwayRoom, visibleCollections, effectiveRole, emitToCollection, forClient, memberAccess, peopleOf, roleOnCollection, trackLimitedEnvironments, readableEnvironmentIds, type AccessCollection, type AccessEntry, type CollectionRole } from '../utils/collectionAccess';
 import { WorkspaceRepository } from '../repositories/WorkspaceRepository';
 import { workspaceIdCache } from '../utils/cache';
 import { TrashRepository } from '../repositories/TrashRepository';
@@ -218,7 +218,7 @@ router.post('/workspaces/:workspaceId/collections', validate(schemas.createColle
   const { name, description, variables, preRequestScript, testScript, copyAccessFrom } = req.body;
   if (!name) return res.status(400).json({ message: 'name required' });
   // R4-DUP-ACCESS: a duplicate keeps who can open the original, so its content reaches no one new.
-  let copied: { access?: 'everyone' | 'listed'; roles?: AccessEntry[]; environmentIds?: string[] } = {};
+  let copied: { roles?: AccessEntry[]; environmentIds?: string[] } = {};
   if (copyAccessFrom) {
     const from = await accessRow(String(copyAccessFrom));
     if (!from || String(from.workspaceId) !== String(req.params.workspaceId) || !(await roleOnCollection(req.user, from))) {
@@ -226,7 +226,7 @@ router.post('/workspaces/:workspaceId/collections', validate(schemas.createColle
     }
     const me = String(req.user!._id);
     // The person duplicating it fills the copy, so they edit it.
-    copied = { access: isListed(from) ? 'listed' : 'everyone', roles: peopleOf(from).map((e) => (e.userId === me ? { ...e, role: 'editor' as const } : e)) };
+    copied = { roles: peopleOf(from).map((e) => (e.userId === me ? { ...e, role: 'editor' as const } : e)) };
     // The same people open it, so it keeps the same environments (collection-environment-spec: Duplicate keeps the links).
     copied.environmentIds = (await CollectionRepository.findById(String(copyAccessFrom)))?.environmentIds ?? [];
   }
@@ -1373,7 +1373,7 @@ async function accessView(req: AuthRequest, collectionId: string) {
   const links = await SqlSharedLink.findAll({ where: { collectionId }, attributes: ['expiresAt'], raw: true }) as any[];
   return {
     collectionId, name: c.name, workspaceId: c.workspaceId, workspaceName: ws?.name ?? '',
-    access: isListed(c) ? 'listed' : 'everyone',
+    access: 'everyone',
     canManage,
     owners: members.filter((m) => m.role === 'owner').map((m) => person(String(m.userId))),
     people,
@@ -1398,12 +1398,12 @@ const requireCollectionOwner = async (req: AuthRequest, res: Response, next: Nex
  * Saves the new access of a collection, then tells each member whose access changed (removed / view / edit / shared),
  * refreshes the collection for the people who can still open it, and writes `collection.access_change` to the log.
  */
-async function saveAccess(req: AuthRequest, before: AccessCollection, patch: { access?: 'everyone' | 'listed'; roles?: AccessEntry[] }, details: Record<string, unknown>) {
+async function saveAccess(req: AuthRequest, before: AccessCollection, patch: { roles?: AccessEntry[] }, details: Record<string, unknown>) {
   const id = String(before._id ?? before.id);
   const wsId = before.workspaceId;
   const { SqlCollection } = await import('../db/sql-models');
   const envsAfter = await trackLimitedEnvironments(String(wsId));
-  await SqlCollection.update({ ...(patch.access ? { access: patch.access } : {}), ...(patch.roles ? { roles: JSON.stringify(patch.roles) } : {}) }, { where: { id } });
+  await SqlCollection.update({ ...(patch.roles ? { roles: JSON.stringify(patch.roles) } : {}) }, { where: { id } });
   const after = (await accessRow(id))!;
   const [was, now] = await Promise.all([memberAccess(wsId, before), memberAccess(wsId, after)]);
   const by = req.user!.name || req.user!.email || 'A workspace owner';
@@ -1418,25 +1418,14 @@ async function saveAccess(req: AuthRequest, before: AccessCollection, patch: { a
   await envsAfter({ reason: 'access', collectionId: id });
   logAudit(String(req.user!._id), 'collection.access_change', {
     targetType: 'Workspace', targetId: String(wsId),
-    details: { collectionId: id, name: after.name, ...(patch.access && patch.access !== (isListed(before) ? 'listed' : 'everyone') ? { access: { from: isListed(before) ? 'listed' : 'everyone', to: patch.access } } : {}), ...details },
+    details: { collectionId: id, name: after.name, ...details },
   }).catch(() => {});  // A fork owned by someone who can no longer open this collection stops syncing from it (like leaving the workspace).
   await (await import('./forks')).detachForksWithoutSourceAccess(String(wsId)).catch(() => {});
 }
 
 router.put('/collections/:id/access', validate(schemas.updateCollectionAccessSchema), checkPermission('collection', 'viewer'), requireCollectionOwner, async (req: AuthRequest, res: Response) => {
-  const before = (req as any).accessCollection as AccessCollection;
-  const access = req.body.access as 'everyone' | 'listed';
-  const list = peopleOf(before);
-  const members = new Map(((await WorkspaceRepository.findById(before.workspaceId))?.members ?? []).map((m) => [String(m.userId), m.role]));
-  // The members ticked in the restrict confirmation keep their access: they join the list with it.
-  const kept: string[] = [];
-  for (const k of (req.body.keep ?? []) as Array<{ userId: string; role: 'viewer' | 'editor' }>) {
-    const wsRole = members.get(k.userId);
-    if (!wsRole || wsRole === 'owner' || list.some((e) => e.userId === k.userId)) continue;
-    list.push({ userId: k.userId, role: k.role });
-    kept.push(k.userId);
-  }
-  await saveAccess(req, before, { access, ...(kept.length ? { roles: list } : {}) }, kept.length ? { kept } : {});
+  // Owner decision 2026-12-14: a collection cannot be hidden; a grant only raises a person's access.
+  if (req.body.access !== 'everyone') return res.status(400).json({ message: 'A collection cannot be limited to a list any more. Everyone in the workspace can open it; give people more access instead.' });
   return res.json(await accessView(req, req.params.id));
 });
 
@@ -1457,6 +1446,10 @@ router.put('/collections/:id/access/people', validate(schemas.updateCollectionPe
     const member = ws.members.find((m) => String(m.userId) === userId);
     if (!member) return res.status(404).json({ message: 'Not a member of this workspace' });
     if (member.role === 'owner') return res.status(400).json({ code: 'OWNER', message: 'A workspace owner always has access.' });
+    // A grant only raises (owner decision 2026-12-14): an editor already edits, a viewer already views.
+    if (role !== null && (member.role === 'editor' || (member.role === 'viewer' && role === 'viewer'))) {
+      return res.status(400).json({ code: 'NO_RAISE', message: member.role === 'editor' ? 'Editors can already edit every collection.' : 'Viewers can already view every collection. Give them Can edit to raise their access.' });
+    }
     const at = list.findIndex((e) => e.userId === userId);
     const from = at >= 0 ? list[at].role : null;
     if (role === null) { if (at >= 0) list.splice(at, 1); } else if (at >= 0) list[at] = { userId, role }; else list.push({ userId, role });

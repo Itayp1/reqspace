@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Lock, Users } from 'lucide-react';
 import api from '../../api/axios';
 import { useToastStore } from '../../store/toastStore';
 import { useAuthStore } from '../../store/authStore';
@@ -9,12 +8,15 @@ import { useEnvironmentStore } from '../../store/environmentStore';
 import { attachedEnvironments, openCollectionEnvironments, usedNamesOfCollection } from '../../utils/collectionEnvironments';
 
 // Share > People (docs/plans/collection-access-spec.md): who in the workspace can open this collection.
+// ACCESS-ONLY-RAISE (owner decision 2026-12-14): a person's access is the highest of their workspace role and what is
+// given here. A grant only raises: viewers can be given Can edit, limited members Can view or Can edit; editors and
+// owners already edit every collection. Collections cannot be hidden, so there is no "Who can open it" choice.
 
 type Access = 'viewer' | 'editor';
 interface Person { userId?: string; name?: string; email: string; workspaceRole?: string; role: Access; invited?: boolean }
 interface Member { userId: string; name: string; email: string; workspaceRole: string }
 interface View {
-  name: string; workspaceName: string; access: 'everyone' | 'listed'; canManage: boolean; activeLinks: number;
+  name: string; workspaceName: string; access: 'everyone'; canManage: boolean; activeLinks: number;
   owners: Array<{ userId: string; name: string; email: string }>; people: Person[]; members?: Member[];
 }
 
@@ -37,8 +39,7 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
   const [addRole, setAddRole] = useState<Access>('viewer');
   const [addError, setAddError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [restrict, setRestrict] = useState<{ losing: Array<Member & { role: Access }>; keep: Set<string> } | null>(null);
-  // R4-REMOVE-ROW: "Remove access" for someone who then cannot open it asks first, like Restrict.
+  // R4-REMOVE-ROW: "Remove access" for someone who then cannot open it asks first.
   const [removing, setRemoving] = useState<Person | null>(null);
 
   const load = useCallback(async () => {
@@ -54,8 +55,9 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
   const q = text.trim().toLowerCase();
   // R4-ADD-VIEWER-EDIT: a picked suggestion fills the box (with their email), so the access chosen beside Add applies.
   const picked = (view?.members ?? []).some((m) => m.email && m.email.toLowerCase() === q);
+  // Editors already edit every collection: nothing to give them.
   const suggestions = useMemo(() => (view?.members ?? [])
-    .filter((m) => !picked && !listed.has(m.userId) && q && (m.name.toLowerCase().includes(q) || m.email.toLowerCase().includes(q))), [view, listed, q, picked]);
+    .filter((m) => m.workspaceRole !== 'editor' && !picked && !listed.has(m.userId) && q && (m.name.toLowerCase().includes(q) || m.email.toLowerCase().includes(q))), [view, listed, q, picked]);
   const isNewEmail = EMAIL_RE.test(text.trim()) && !(view?.members ?? []).some((m) => m.email.toLowerCase() === q)
     && !(view?.owners ?? []).some((o) => o.email.toLowerCase() === q) && !listed.has(text.trim());
 
@@ -79,6 +81,8 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
       if (owner) return setAddError(`${owner.name} is a workspace owner and always has access.`);
       const already = view.people.find((p) => p.email.toLowerCase() === t.toLowerCase() || p.name?.toLowerCase() === t.toLowerCase());
       if (already) return setAddError(`${already.name ?? already.email} is already in the list. Change their access there.`);
+      const editor = (view.members ?? []).find((m) => m.workspaceRole === 'editor' && (m.email.toLowerCase() === t.toLowerCase() || m.name.toLowerCase() === t.toLowerCase()));
+      if (editor) return setAddError(`${editor.name} is an editor and can already edit every collection.`);
       const exact = (view.members ?? []).find((m) => m.email.toLowerCase() === t.toLowerCase());
       if (exact) pick = exact;
       else if (suggestions.length === 1) pick = suggestions[0];
@@ -87,6 +91,8 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
     }
     if (pick) {
       if (listed.has(pick.userId)) return setAddError(`${pick.name} is already in the list. Change their access there.`);
+      if (pick.workspaceRole === 'editor') return setAddError(`${pick.name} is an editor and can already edit every collection.`);
+      if (pick.workspaceRole === 'viewer' && addRole === 'viewer') return setAddError(`${pick.name} is a viewer and can already view every collection. Choose Can edit to give more.`);
       if (await put({ userId: pick.userId, role: addRole })) {
         toast('success', `${pick.name} can now ${verb(addRole)} “${col}”.`, undefined, 'Access updated');
         setText('');
@@ -103,8 +109,8 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
 
   const change = async (p: Person, value: string, confirmed = false) => {
     const who = p.name ?? p.email;
-    // Out of the list they lose it unless everyone opens it and they are a full member (then "Back to workspace role").
-    if (value === 'remove' && !confirmed && !p.invited && (view.access === 'listed' || p.workspaceRole === 'limited')) { setRemoving(p); return; }
+    // A limited member loses the collection when removed (a full member just goes back to their workspace role).
+    if (value === 'remove' && !confirmed && !p.invited && p.workspaceRole === 'limited') { setRemoving(p); return; }
     if (value === 'remove' || value === 'back') {
       if (!(await put({ ...(p.userId ? { userId: p.userId } : { email: p.email }), role: null }))) return;
       if (value === 'back') toast('success', `${who} now has their workspace role on “${col}”.`, undefined, 'Access updated');
@@ -114,23 +120,6 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
     if (await put({ ...(p.userId ? { userId: p.userId } : { email: p.email }), role: value as Access })) {
       toast('success', `${who} can now ${verb(value as Access)} “${col}”.`, undefined, 'Access updated');
     }
-  };
-
-  const setGeneral = async (access: 'everyone' | 'listed', keep: Array<{ userId: string; role: Access }> = []) => {
-    setBusy(true);
-    try {
-      setView((await api.put(`/collections/${collectionId}/access`, { access, ...(keep.length ? { keep } : {}) })).data);
-      toast('success', access === 'listed' ? `Only people in the list can open “${col}” now.` : `Everyone in ${ws} can open “${col}” now.`, undefined, 'Access updated');
-    } catch { failed(); }
-    finally { setBusy(false); }
-  };
-
-  const askRestrict = () => {
-    // Full members not in the list lose access; limited members never had it.
-    const losing = (view.members ?? []).filter((m) => m.workspaceRole !== 'limited' && !listed.has(m.userId))
-      .map((m) => ({ ...m, role: (m.workspaceRole === 'editor' ? 'editor' : 'viewer') as Access }));
-    if (!losing.length) { void setGeneral('listed'); return; }
-    setRestrict({ losing, keep: new Set() });
   };
 
   const manage = view.canManage;
@@ -179,20 +168,6 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
         </div>
       )}
 
-      <fieldset data-testid="share-general" disabled={!manage || busy}>
-        <legend className="block text-sm font-medium mb-1">Who can open it</legend>
-        <div className="grid gap-2 sm:grid-cols-2" role="radiogroup">
-          {([['everyone', `Everyone in ${ws}`, 'Each member gets their workspace role: editors can edit, viewers can view.', Users],
-            ['listed', 'Only people in the list', "Other members don't see it. Workspace owners always can.", Lock]] as const).map(([v, title, hint, Icon]) => (
-            <label key={v} className="flex items-start gap-2 text-sm border border-border rounded p-2 pointer-coarse:min-h-11 cursor-pointer has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:disabled]:cursor-default">
-              <input type="radio" name="share-general" data-testid={`share-general-${v}`} checked={view.access === v} className="accent-primary mt-1"
-                onChange={() => (v === 'listed' ? askRestrict() : void setGeneral('everyone'))} />
-              <span><span className="flex items-center gap-1.5"><Icon size={13} aria-hidden="true" />{title}</span><span className="block text-xs text-text-muted">{hint}</span></span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-
       <section aria-labelledby="share-list-title">
         <h3 id="share-list-title" className="text-sm font-medium mb-1">People in the list <span data-testid="share-count" className="text-text-muted font-normal">({count})</span></h3>
         <ul data-testid="share-list" className="border border-border rounded divide-y divide-border">
@@ -206,17 +181,20 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
           {view.people.map((p) => {
             const k = keyOf(p);
             const label = p.invited ? `${p.email} · Invited, joins when they sign in` : `${p.email ? `${p.email} · ` : ''}${WS_LABEL[p.workspaceRole ?? ''] ?? p.workspaceRole}`;
-            const back = view.access === 'everyone' && !p.invited && p.workspaceRole && p.workspaceRole !== 'limited';
+            const back = !p.invited && p.workspaceRole === 'viewer';
+            // A stored grant that cannot raise (an editor's) has no effect: shown, not editable.
+            const noEffect = p.workspaceRole === 'editor';
             return (
               <li key={k} data-testid={`share-person-${k}`} className="flex items-center gap-2 p-2">
                 <span className="w-7 h-7 rounded-full bg-surface border border-border text-xs font-bold flex items-center justify-center shrink-0" aria-hidden="true">{(p.name || p.email || '?')[0].toUpperCase()}</span>
                 <span className="min-w-0 flex-1"><span className="block text-sm truncate" dir="auto">{p.name ?? p.email}{p.userId === me ? ' (you)' : ''}</span><span className="block text-xs text-text-muted truncate">{label}</span></span>
-                {manage ? (
-                  <select data-testid={`share-person-role-${k}`} aria-label={`Access for ${p.name ?? p.email}`} value={p.role} disabled={busy} onChange={(e) => void change(p, e.target.value)} className={field + ' shrink-0'}>
+                {noEffect ? <span data-testid={`share-person-role-${k}`} className="text-xs text-text-muted shrink-0">Edits through their workspace role</span>
+                : manage ? (
+                  <select data-testid={`share-person-role-${k}`} aria-label={`Access for ${p.name ?? p.email}`} value={back && p.role === 'viewer' ? 'back' : p.role} disabled={busy} onChange={(e) => void change(p, e.target.value)} className={field + ' shrink-0'}>
                     <option value="editor">Can edit</option>
-                    <option value="viewer">Can view</option>
+                    {!back && <option value="viewer">Can view</option>}
                     {back
-                      ? <option value="back">Back to workspace role ({p.workspaceRole === 'editor' ? 'Editor' : 'Viewer'})</option>
+                      ? <option value="back">Back to workspace role (Viewer)</option>
                       : <option value="remove">Remove access</option>}
                   </select>
                 ) : <span data-testid={`share-person-role-${k}`} className="text-xs text-text-muted shrink-0">{p.role === 'editor' ? 'Can edit' : 'Can view'}</span>}
@@ -224,9 +202,7 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
             );
           })}
         </ul>
-        <p data-testid="share-else-line" className="text-xs text-text-muted mt-2">{view.access === 'listed'
-          ? 'No one else can open it.'
-          : `Everyone else in ${ws} gets their workspace role. Limited members see it only if they are in the list.`}</p>
+        <p data-testid="share-else-line" className="text-xs text-text-muted mt-2">Everyone else in {ws} has their workspace role, or more. Limited members see it only if they are in the list.</p>
         {attachedEnvs.length ? (
           <p data-testid="share-env-note" className="text-xs text-text-muted mt-2">
             Limited members see only the environments attached to this collection: <bdi>{attachedEnvs.map((e) => e.name).join(', ')}</bdi>.{' '}
@@ -250,42 +226,6 @@ export function CollectionPeopleTab({ collectionId, onLeave }: { collectionId: s
           onConfirm={() => { const p = removing; setRemoving(null); void change(p, 'remove', true); }}
         >
           <p className="text-xs text-text-muted mb-3">Their open tabs of this collection close. Unsaved changes stay in the tab until they close it.</p>
-        </ConfirmModal>
-      )}
-
-      {restrict && (
-        <ConfirmModal
-          testId="restrict-dialog"
-          tone="primary"
-          title={`Restrict “${col}”?`}
-          confirmLabel="Restrict access"
-          message={`${restrict.losing.length} ${restrict.losing.length === 1 ? 'person' : 'people'} in ${ws} can open it now. Tick who should keep access; everyone else loses it right away:`}
-          onCancel={() => setRestrict(null)}
-          onConfirm={() => {
-            const keep = restrict.losing.filter((m) => restrict.keep.has(m.userId)).map((m) => ({ userId: m.userId, role: m.role }));
-            setRestrict(null);
-            void setGeneral('listed', keep);
-          }}
-        >
-          <ul data-testid="restrict-keep-list" className="space-y-1 mb-3 max-h-48 overflow-y-auto">
-            {restrict.losing.map((m) => (
-              <li key={m.userId}>
-                <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
-                  <input type="checkbox" data-testid={`restrict-keep-${m.userId}`} className="accent-primary" checked={restrict.keep.has(m.userId)}
-                    onChange={(e) => setRestrict((r) => {
-                      if (!r) return r;
-                      const keep = new Set(r.keep);
-                      if (e.target.checked) keep.add(m.userId); else keep.delete(m.userId);
-                      return { ...r, keep };
-                    })} />
-                  <span dir="auto">{m.name} · keeps {m.role === 'editor' ? 'Can edit' : 'Can view'}</span>
-                </label>
-              </li>
-            ))}
-          </ul>
-          <p data-testid="restrict-owners-note" className="text-xs text-text-muted mb-1">Workspace owners always keep access. You can add more people after this.</p>
-          <p className="text-xs text-text-muted mb-1">Their open tabs of this collection close. Unsaved changes stay in the tab until they close it.</p>
-          {view.activeLinks > 0 && <p data-testid="restrict-link-note" className="text-xs text-text-muted mb-3">Its public link keeps working. You can turn it off under Public link.</p>}
         </ConfirmModal>
       )}
     </div>

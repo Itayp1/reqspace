@@ -27,7 +27,7 @@ import { ForkModal } from './ForkModal';
 import { useContextMenu } from '../common/ContextMenuProvider';
 import { runValidation } from '../../validation/run';
 import {
-  ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Star, Settings, GitFork, Lock, Eye
+  ChevronDown, ChevronRight, Folder as FolderIcon, MoreVertical, Plus, FilePlus, Search, X, AlertTriangle, Star, Settings, GitFork, Eye
 } from 'lucide-react';
 import { useSampleStore } from '../../store/sampleStore';
 import { SoapOperationPicker, useCollectionSchemas, notInWsdl } from './SoapOperationPicker';
@@ -1029,11 +1029,6 @@ const CollectionNodeImpl = ({
           />
         ) : (
           <span data-testid={`node-${collection.name}`} dir="auto" title={collection.name} className="flex-1 min-w-0 truncate text-left text-sm font-medium text-text">{collection.name}</span>
-        )}
-        {!isRenaming && collection.access === 'listed' && (
-          <span title="Only people in the list can open it" aria-label="Only people in the list can open it" data-testid={`col-lock-${collection._id}`} className="shrink-0 mx-1 inline-flex">
-            <Lock size={12} className="text-text-muted" aria-hidden="true" />
-          </span>
         )}
         {!isRenaming && !canEdit && !!activeWorkspace && (
           <span title="View only: you can open and send, not change" aria-label="View only" data-testid={`col-viewonly-${collection._id}`} className="shrink-0 mx-1 inline-flex">

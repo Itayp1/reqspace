@@ -9,10 +9,11 @@ import { parseEnvironmentIds } from '../repositories/CollectionRepository';
 /**
  * Collection access (docs/plans/collection-access-spec.md).
  *
- * Each collection has "Who can open it" (`access`: everyone in the workspace, or only the people in its list) and a
- * list of people (`roles`: [{ userId | email, role: 'viewer' | 'editor' }]). One rule:
- *   workspace owner (or super admin) -> full access; a person in the list -> the access shown there (up or down);
- *   a limited member -> none; a collection open only to the list -> none; else the workspace role.
+ * Each collection has a list of people (`roles`: [{ userId | email, role: 'viewer' | 'editor' }]). One rule (owner
+ * decision 2026-12-14): access on a collection is the HIGHEST of the person's workspace role and their grant. A grant
+ * only raises: a viewer can be given Can edit, a grant at or below the workspace role has no effect. A limited member
+ * has no workspace access: the grant is all they have. Collections cannot be hidden from full members (`access`
+ * is always 'everyone'; 'listed' is gone).
  * Every route that reads or writes a collection's content goes through `effectiveRole`; every live event about a
  * collection's content goes through `emitToCollection`, so a person who cannot open it never receives it.
  */
@@ -38,17 +39,15 @@ export function peopleOf(c: { roles?: unknown } | null | undefined): AccessEntry
   return out;
 }
 
-export const isListed = (c: { access?: string | null } | null | undefined) => c?.access === 'listed';
-
 /** The access a user with workspace role `wsRole` has on collection `c`, or null when they cannot open it. */
 export function effectiveRole(userId: string, wsRole: string | null | undefined, c: AccessCollection, isSuperAdmin = false): CollectionRole | null {
   if (isSuperAdmin) return 'owner';
   if (!wsRole) return null;
   if (wsRole === 'owner') return 'owner';
   const entry = peopleOf(c).find((e) => e.userId === String(userId));
-  if (entry) return entry.role;
-  if (wsRole === 'limited' || isListed(c)) return null;
-  return wsRole === 'editor' ? 'editor' : 'viewer';
+  if (wsRole === 'limited') return entry?.role ?? null;
+  const own: CollectionRole = wsRole === 'editor' ? 'editor' : 'viewer';
+  return entry && RANK[entry.role] > RANK[own] ? entry.role : own;
 }
 
 /** The caller's access on a collection (workspace role read through the 30 s role cache). */
@@ -116,15 +115,14 @@ type Room = { emit: (event: string, data: unknown) => void; except: (rooms: stri
 const nowhere: Room = { emit: () => {}, except: () => nowhere };
 
 /**
- * The sockets of a workspace room that may receive events about collection `c`. A collection open to everyone goes to
- * the room minus the limited members not in its list; a collection open only to the list goes to the sockets of the
- * people who can open it (and super admins), so a public workspace's visitors never receive it either.
+ * The sockets of a workspace room that may receive events about collection `c`. The room minus the limited members
+ * not in its list.
  */
 export async function collectionRoom(workspaceId: string, collection: AccessCollection | string | null | undefined): Promise<Room> {
   if (!workspaceId) return nowhere;
   const c = typeof collection === 'string' ? await accessRow(collection) : collection;
   if (!c) return nowhere; // fail closed: who may receive it cannot be worked out
-  return roomWhere(workspaceId, (uid, wsRole) => !!effectiveRole(uid, wsRole, c), !isListed(c), true);
+  return roomWhere(workspaceId, (uid, wsRole) => !!effectiveRole(uid, wsRole, c), true, true);
 }
 
 /**

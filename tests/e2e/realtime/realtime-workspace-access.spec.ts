@@ -342,14 +342,18 @@ test.describe('realtime access changes', () => {
   const colId = async (owner: APIRequestContext, wsId: string, name: string) =>
     ((await (await owner.get(`/api/workspaces/${wsId}/collections`)).json()) as any[]).find((c) => c.name === name)._id as string;
 
-  test('[COLLECTION-ACCESS] restricting a collection takes it away live; a tab with unsaved changes stays, marked, without Save', async ({ page, browser }) => {
-    const { owner, wsId, mpage, mctx } = await setup(browser, page, 'editor');
+  test('[COLLECTION-ACCESS] taking a limited member\'s grant away removes the collection live; a tab with unsaved changes stays, marked, without Save', async ({ page, browser }) => {
+    const { owner, wsId, mpage, mctx, memberId } = await setup(browser, page, 'editor');
     const col = await colId(owner, wsId, 'Live Col');
     expect((await owner.post(`/api/collections/${col}/requests`, { data: { name: 'Charge', method: 'GET', url: 'https://x.test/a' } })).ok()).toBeTruthy();
+    // ACCESS-ONLY-RAISE: collections cannot be hidden from full members, so the member is limited and has one grant.
+    expect((await owner.put(`/api/workspaces/${wsId}/members/${memberId}`, { data: { role: 'limited' } })).ok()).toBeTruthy();
+    expect((await owner.put(`/api/collections/${col}/access/people`, { data: { userId: memberId, role: 'editor' } })).ok()).toBeTruthy();
+    await expect(treeNode(mpage, 'Live Col')).toBeVisible({ timeout: 8000 });
     await expandNode(mpage, 'Live Col');
     await mpage.getByTestId('node-Charge').click();
     await mpage.getByTestId('request-url-input').fill('https://x.test/edited');
-    expect((await owner.put(`/api/collections/${col}/access`, { data: { access: 'listed' } })).ok()).toBeTruthy();
+    expect((await owner.put(`/api/collections/${col}/access/people`, { data: { userId: memberId, role: null } })).ok()).toBeTruthy();
     await expect(treeNode(mpage, 'Live Col')).toHaveCount(0, { timeout: 8000 });
     await expect(mpage.getByTestId('toast-info').filter({ hasText: 'You no longer have access to “Live Col”' }).first()).toBeVisible();
     await expect(mpage.getByTestId('lost-banner')).toHaveText('You no longer have access to “Live Col”. Your unsaved changes stay in this tab until you close it.');
@@ -417,19 +421,22 @@ test.describe('realtime access changes', () => {
     await mctx.close();
   });
 
-  test('[COLLECTION-ACCESS] events of a restricted collection do not reach a member who is not in its list', async ({ page, browser }) => {
-    const { owner, wsId, mpage, mctx } = await setup(browser, page, 'editor');
+  test('[COLLECTION-ACCESS] events of a collection do not reach a limited member who is not in its list', async ({ page, browser }) => {
+    const { owner, wsId, mpage, mctx, memberId } = await setup(browser, page, 'editor');
     expect((await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Secret Col' } })).ok()).toBeTruthy();
     await expect(treeNode(mpage, 'Secret Col')).toBeVisible({ timeout: 8000 });
     const col = await colId(owner, wsId, 'Secret Col');
-    expect((await owner.put(`/api/collections/${col}/access`, { data: { access: 'listed' } })).ok()).toBeTruthy();
+    // ACCESS-ONLY-RAISE: nothing is hidden from full members; a limited member without a grant sees none of it.
+    expect((await owner.put(`/api/workspaces/${wsId}/members/${memberId}`, { data: { role: 'limited' } })).ok()).toBeTruthy();
     await expect(treeNode(mpage, 'Secret Col')).toHaveCount(0, { timeout: 8000 });
-    // Changes inside it, and a new collection open only to the list, never show up for them.
+    // Changes inside it, and a new collection, never show up for them.
     expect((await owner.put(`/api/collections/${col}`, { data: { name: 'Secret Renamed' } })).ok()).toBeTruthy();
     expect((await owner.post(`/api/collections/${col}/requests`, { data: { name: 'Hidden req', method: 'GET', url: 'https://x.test/h' } })).ok()).toBeTruthy();
+    expect((await owner.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Another Col' } })).ok()).toBeTruthy();
     await expect(mpage.getByTestId('node-Hidden req')).toHaveCount(0);
     await expect(treeNode(mpage, 'Secret Renamed')).toHaveCount(0);
-    await expect(treeNode(mpage, 'Live Col')).toBeVisible();
+    await expect(treeNode(mpage, 'Another Col')).toHaveCount(0);
+    await expect(treeNode(mpage, 'Live Col')).toHaveCount(0);
     await mctx.close();
   });
 

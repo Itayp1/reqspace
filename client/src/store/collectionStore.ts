@@ -38,8 +38,8 @@ export interface Collection extends CollectionItem {
   /** Sent by the tree: this collection is synced from a source, and why that last failed. */
   isFork?: boolean;
   forkSyncError?: string | null;
-  /** Collection access: who can open it, and the caller's access on it (absent: the workspace role). */
-  access?: 'everyone' | 'listed';
+  /** Collection access: the caller's access on it (absent: the workspace role). */
+  access?: 'everyone';
   myRole?: 'viewer' | 'editor' | 'owner';
   /** The environments attached to it, default first (docs/plans/collection-environment-spec.md). */
   environmentIds?: string[];

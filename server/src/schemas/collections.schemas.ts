@@ -254,12 +254,11 @@ export const findReplaceApplySchema = z.object({
   exclude: z.array(z.string().max(36)).max(5000).optional(),
 }).strict();
 
-// Collection access (docs/plans/collection-access-spec.md): "Who can open it", and one person's access in the list.
+// Collection access (docs/plans/collection-access-spec.md): one person's grant in the list. "Who can open it" is gone
+// (owner decision 2026-12-14): the route still takes `access` so it can refuse 'listed' with a plain message.
 const listedRole = z.enum(['viewer', 'editor']);
 export const updateCollectionAccessSchema = z.object({
-  access: z.enum(['everyone', 'listed']),
-  // Restricting: the members ticked in the confirmation keep their access (added to the list).
-  keep: z.array(z.object({ userId: z.string().min(1).max(36), role: listedRole }).strict()).max(1000).optional(),
+  access: z.string().max(16),
 }).strict();
 
 export const updateCollectionPersonSchema = z.object({
