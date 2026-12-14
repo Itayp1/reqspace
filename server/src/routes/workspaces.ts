@@ -96,7 +96,9 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
     const limit = Math.min(Math.max(parseInt(String(req.query.limit), 10) || 50, 1), 200);
     const skip = Math.max(parseInt(String(req.query.skip), 10) || 0, 0);
     const logs = await AuditLogRepository.list({ targetId: req.params.id }, limit, skip);
-    const userIds = [...new Set(logs.map(l => String(l.userId)))];
+    // EXPLORE-R3-REMOVE-NAME: entries about another member (removed, role changed) name that member too.
+    const targetOf = (l: any) => (l.details && typeof l.details === 'object' && l.details.targetUserId && String(l.details.targetUserId) !== String(l.userId) ? String(l.details.targetUserId) : null);
+    const userIds = [...new Set([...logs.map(l => String(l.userId)), ...logs.map(targetOf).filter((id): id is string => !!id)])];
     const { SqlUser } = await import('../db/sql-models');
     const users = await SqlUser.findAll({ where: { id: userIds }, attributes: ['id', 'name', 'email'], raw: true });
     const userMap = new Map(users.map((u: any) => [u.id, u]));
@@ -106,6 +108,9 @@ router.get('/:id/activity', requireWorkspaceRole('viewer'), async (req: AuthRequ
     const enriched = logs.map(l => {
       const u = userMap.get(String(l.userId));
       const entry: any = { ...l, userId: u ? { _id: u.id, name: u.name, email: seeEmails ? u.email : undefined } : l.userId };
+      const targetId = targetOf(l);
+      const target: any = targetId ? userMap.get(targetId) : undefined;
+      if (target) entry.details = { ...entry.details, memberName: target.name };
       if (!seeEmails) delete entry.ip; // viewers (and everyone on a public workspace) never see members' IP addresses
       if (!seeEmails && entry.details && typeof entry.details === 'object') {
         const { email: _email, ...details } = entry.details;

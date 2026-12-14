@@ -25,7 +25,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 function activityText(log: { action: string; details?: any }) {
   const d = log.details || {};
   const verb = ACTION_TEXT[log.action] ?? log.action.replace(/[._]/g, ' ');
-  const name = d.requestName || d.name || d.email;
+  const name = d.requestName || d.name || d.email || d.memberName;
   const fields = Array.isArray(d.fields) && /\.update$/.test(log.action) ? changedFieldsText(d.fields) : '';
   const extra = log.action === 'workspace.member.role_change' && d.oldRole && d.newRole ? ` (${d.oldRole} → ${d.newRole})`
     : /\.rename$/.test(log.action) && d.from ? ` (was “${d.from}”)`
