@@ -54,7 +54,7 @@ describe('ShareLinkModal revoke', () => {
 
     await act(async () => {
       root.render(
-        <ShareLinkModal collectionId="col-1" collectionName="Shared" onClose={() => {}} />,
+        <ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />,
       );
     });
 
@@ -81,7 +81,7 @@ describe('ShareLinkModal revoke', () => {
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => {
-      root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" onClose={() => {}} />);
+      root.render(<ShareLinkModal collectionId="col-1" collectionName="Shared" initialSection="link" onClose={() => {}} />);
     });
 
     (document.body.querySelector('[data-testid="share-expiry-30"]') as HTMLInputElement).click();
@@ -106,7 +106,7 @@ describe('ShareLinkModal revoke', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
-    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Orders API" onClose={() => {}} />); });
+    await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Orders API" initialSection="link" onClose={() => {}} />); });
 
     const $ = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLInputElement;
     const type = async (id: string, value: string) => {
@@ -151,6 +151,86 @@ describe('ShareLinkModal revoke', () => {
     expect(mocks.post.mock.calls[0][1].servers).toEqual({
       hostVariable: 'baseUrl',
       items: [{ name: 'Local', address: 'http://localhost:3000', live: false, default: false }, { name: 'Production', address: 'https://api.acme.test', live: true, default: true }],
+    });
+  });
+
+  // COLLECTION-ACCESS: Share opens on People; owners change who can open it, editors read it.
+  describe('People tab', () => {
+    const view = (over: Record<string, unknown> = {}) => ({
+      collectionId: 'col-1', name: 'Payments API', workspaceId: 'w1', workspaceName: 'Acme team', access: 'everyone', canManage: true, activeLinks: 1,
+      owners: [{ userId: 'o1', name: 'Dana', email: 'dana@acme.test' }],
+      people: [{ userId: 'u3', name: 'Maya', email: 'maya@acme.test', workspaceRole: 'limited', role: 'viewer' }],
+      members: [
+        { userId: 'u1', name: 'Avi', email: 'avi@acme.test', workspaceRole: 'editor' },
+        { userId: 'u2', name: 'Noa', email: 'noa@acme.test', workspaceRole: 'viewer' },
+        { userId: 'u3', name: 'Maya', email: 'maya@acme.test', workspaceRole: 'limited' },
+      ],
+      ...over,
+    });
+    const $ = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLInputElement;
+    const open = async (v: unknown) => {
+      mocks.get.mockImplementation(async (url: string) => (url.endsWith('/access') ? { data: v } : { data: [] }));
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => { root.render(<ShareLinkModal collectionId="col-1" collectionName="Payments API" onClose={() => {}} />); });
+    };
+    const type = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call($('share-add-input'), value);
+        $('share-add-input').dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+
+    it('opens on People; restricting asks who keeps access and sends the ticked people', async () => {
+      await open(view());
+      expect($('share-tab-people').getAttribute('aria-selected')).toBe('true');
+      expect(document.body.querySelector('[data-testid="share-chooser"]')).toBeNull();
+      expect($('share-else-line').textContent).toBe('Everyone else in Acme team gets their workspace role. Limited members see it only if they are in the list.');
+      expect($('share-person-o1').textContent).toContain('Owner · always has access');
+      expect($('share-person-u3').textContent).toContain('maya@acme.test · Limited member');
+      mocks.put.mockResolvedValue({ data: view({ access: 'listed', people: [] }) });
+      await act(async () => { $('share-general-listed').click(); });
+      const dialog = $('restrict-dialog');
+      expect(dialog.textContent).toContain('Restrict “Payments API”?');
+      expect(dialog.textContent).toContain('2 people in Acme team will lose access right away. Tick anyone who should keep it:');
+      expect($('restrict-keep-u1').parentElement!.textContent).toBe('Avi · keep with Can edit');
+      expect($('restrict-link-note').textContent).toBe('Its public link keeps working. You can turn it off under Public link.');
+      expect(mocks.put).not.toHaveBeenCalled();
+      await act(async () => { $('restrict-keep-u1').click(); });
+      await act(async () => { (dialog.querySelector('[data-testid="confirm-btn"]') as HTMLButtonElement).click(); });
+      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access', { access: 'listed', keep: [{ userId: 'u1', role: 'editor' }] });
+      expect($('share-else-line').textContent).toBe('No one else can open it.');
+    });
+
+    it('the add box: suggestions, an email invite, and the errors', async () => {
+      await open(view());
+      await act(async () => { $('share-add-btn').click(); });
+      expect($('share-add-error').textContent).toBe('Type a name or an email address.');
+      await type('zed');
+      await act(async () => { $('share-add-btn').click(); });
+      expect($('share-add-error').textContent).toBe('No one in Acme team matches “zed”. To invite someone new, type their full email, like name@company.com.');
+      await type('a');
+      expect($('share-sugg-u1')).not.toBeNull();
+      expect($('share-sugg-u3')).toBeNull(); // already in the list
+      await act(async () => { $('share-add-btn').click(); });
+      expect($('share-add-error').textContent).toBe('Several people match “a”. Pick one from the list.');
+      await type('Dana');
+      await act(async () => { $('share-add-btn').click(); });
+      expect($('share-add-error').textContent).toBe('Dana is a workspace owner and always has access.');
+      await type('lee@vendor.test');
+      expect($('share-sugg-invite').textContent).toContain('They join Acme team as a limited member and see only this collection.');
+      mocks.put.mockResolvedValue({ data: view() });
+      await act(async () => { $('share-sugg-invite').click(); });
+      expect(mocks.put).toHaveBeenCalledWith('/collections/col-1/access/people', { email: 'lee@vendor.test', role: 'viewer' });
+    });
+
+    it('a workspace editor sees it read-only', async () => {
+      await open(view({ canManage: false, members: undefined }));
+      expect($('share-readonly-note').textContent).toBe('Only workspace owners can change who has access.');
+      expect($('share-add-input')).toBeNull();
+      expect($('share-general-listed').disabled || ($('share-general') as unknown as HTMLFieldSetElement).disabled).toBe(true);
+      expect($('share-person-role-u3').textContent).toBe('Can view');
     });
   });
 });
