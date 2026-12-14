@@ -652,7 +652,7 @@ export default function SharedCollectionPage() {
             <div className="flex flex-1 flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3 min-w-0">
               <span data-testid="shared-request-name" dir="auto" title={req.name} onClick={toggle} className="font-medium truncate sm:shrink-0 sm:max-w-[65%] cursor-pointer">{req.name}</span>
               {edited && <Badge tone="info" data-testid="shared-request-edited-badge" title="Your changes stay in this browser tab. The shared original is not changed." className="shrink-0 self-start sm:self-auto">Edited</Badge>}
-              {multi && leadingVariable(req.url) !== hostVar && <Badge data-testid="shared-fixed-tag" title="This request doesn’t change with the server you choose." className="shrink-0 self-start sm:self-auto">Same on every server</Badge>}
+              {multi && !!req.url?.trim() && leadingVariable(req.url) !== hostVar && <Badge data-testid="shared-fixed-tag" title="This request doesn’t change with the server you choose." className="shrink-0 self-start sm:self-auto">Same on every server</Badge>}
               {kind && <Badge data-testid="shared-target-tag" data-kind={kind} title={TARGET_TAG[kind].title} className="shrink-0 self-start sm:self-auto gap-1"><Info size={12} aria-hidden="true" />{TARGET_TAG[kind].label}</Badge>}
               {(badges.get(key) ?? []).map(c => <Badge key={c.kind} tone="info" data-testid="shared-change-badge" data-kind={c.kind} className="shrink-0 self-start sm:self-auto">{changeBadge(c)}</Badge>)}
               <span data-testid="shared-request-url" title={shownUrl} className="text-text-muted text-sm font-mono truncate sm:flex-1 sm:min-w-0">

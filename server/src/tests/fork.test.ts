@@ -488,6 +488,30 @@ describe('share link access code', () => {
     expect(mine.body.find((l: any) => l.shortId === created.body.shortId)).toMatchObject({ failedAttempts: 3, locked: false });
   });
 
+  it('[R6-CODE-LIMITER] one visitor who uses up the link request budget does not lock out another visitor (the budget is per link and IP)', async () => {
+    const owner = await SqlUser.create({ name: 'Sharer6', email: 'sharer6@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'Shared WS6', ownerId: owner.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'Shared6', createdBy: owner.id });
+    const cookie = `token=${sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { code: 'right-code-6' } });
+    // Give each client address its own IP (behind a proxy, as in production) so the per-IP limit is not the one hit.
+    const previousTrust = app.get('trust proxy');
+    app.set('trust proxy', true);
+    try {
+      // 600 requests, 100 from each of six addresses: the per-IP limit (100) is never reached, the per-link budget (600) is used up.
+      for (let i = 0; i < 600; i++) {
+        const r = await request(server).get(`/api/share/${created.body.shortId}`).set('X-Forwarded-For', `10.66.${Math.floor(i / 100)}.1`);
+        expect(r.status).toBe(200);
+      }
+      // A new visitor with a correct code still gets in.
+      const other = await request(server).post(`/api/share/${created.body.shortId}/unlock`).set('X-Forwarded-For', '10.66.99.1').send({ code: 'right-code-6' });
+      expect(other.status).toBe(200);
+    } finally {
+      app.set('trust proxy', previousTrust);
+    }
+  }, 120_000);
+
   it('[R5-SHARE-SECRET-PAYLOAD] a shared secret no request uses is not sent to the page; a used one still is', async () => {
     const owner = await SqlUser.create({ name: 'Sharer3', email: 'sharer3@example.com', passwordHash: 'hash' });
     const ws = await SqlWorkspace.create({ name: 'Shared WS3', ownerId: owner.id });

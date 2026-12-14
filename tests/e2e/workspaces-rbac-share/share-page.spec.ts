@@ -822,6 +822,24 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await ctx.close();
   });
 
+  // R6-SAME-EVERY-SERVER: a request with an empty address does not change with the server, so it gets no "Same on every server" tag.
+  test('[R6-SAME-EVERY-SERVER] a request whose address is empty shows no "Same on every server" tag; a fixed address still does', async ({ browser }) => {
+    const { link } = await seed('shpempty', [
+      { name: 'Blank request', url: '' },
+      { name: 'Health', url: 'https://status.example.test/health' },
+    ], {
+      accessCode: { enabled: false },
+      servers: { items: [{ name: 'Test', address: 'http://127.0.0.1:9' }, { name: 'Production', address: 'https://api.example.test', live: true }] },
+    });
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    await page.goto(`/share/${link.shortId}`);
+    const row = (n: string) => page.getByTestId('shared-request-row').filter({ hasText: n });
+    await expect(row('Health').getByTestId('shared-fixed-tag')).toHaveText('Same on every server');
+    await expect(row('Blank request').getByTestId('shared-fixed-tag')).toHaveCount(0);
+    await ctx.close();
+  });
+
   // SHARE-SERVERS (public-link-clarity §4). The page runs on localhost, so Test is 127.0.0.1 (the page's own host gets no note).
   test('[SHARE-SERVERS] the visitor picks a server: the address and every "Will send to" follow, the local note offers the other server, a live server asks before POST, Other address, kept after a reload', async ({ browser }) => {
     const { link } = await seed('shpsrv', [
