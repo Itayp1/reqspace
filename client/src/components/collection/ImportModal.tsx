@@ -3,7 +3,7 @@ import { Button } from '../ui/Button';
 import { Tabs } from '../ui/Tabs';
 import { FilePicker } from '../common/FilePicker';
 import { useEscape } from '../../hooks/useEscape';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { X, UploadCloud, FileUp, Braces, Terminal, FileText, FileCode, TriangleAlert, Info, CircleCheck, FilePlus } from 'lucide-react';
 import * as yaml from 'js-yaml';
@@ -14,7 +14,7 @@ import { LockPanel } from '../common/GuestLock';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useToastStore } from '../../store/toastStore';
-import { collectWsdlBundle, planWsdlBundle, decodeXmlBytes, isLocalAddress, matchRemoteExtras, remoteFileName } from '../../utils/wsdlBundle';
+import { collectWsdlBundle, planWsdlBundle, decodeXmlBytes, isLocalAddress, matchRemoteExtras, remoteFileName, nameForImport } from '../../utils/wsdlBundle';
 
 // Follows an internal `#/a/b` reference. External refs are never fetched (no
 // SSRF, no hanging): they resolve to undefined and the caller falls back.
@@ -239,6 +239,24 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     setWsdlExtras((prev) => [...prev.filter((p) => !read.some((r) => r.name === p.name)), ...read]);
   };
 
+  // WCF-PICK-FILE: "Choose file…" on a missing import adds the chosen file under the name that import matches.
+  const pickFor = useRef('');
+  const handleWsdlPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f || !pickFor.current) return;
+    const read = { name: nameForImport(pickFor.current), content: decodeXmlBytes(await f.arrayBuffer()) };
+    setWsdlExtras((prev) => [...prev.filter((p) => p.name !== read.name), read]);
+  };
+  const missingBadge = (loc: string) => (
+    <span className="shrink-0 inline-flex items-center gap-1.5">
+      <span className="px-1.5 py-0.5 rounded bg-warning-subtle border border-warning/40 text-warning">Missing</span>
+      <button type="button" data-testid="import-wsdl-pick-file" aria-label={`Choose the file for ${loc}`}
+        onClick={() => { pickFor.current = loc; document.getElementById('import-wsdl-pick-file')?.click(); }}
+        className="px-1.5 py-0.5 rounded border border-border bg-surface text-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Choose file…</button>
+    </span>
+  );
+
   // Relative imports of an uploaded / pasted WSDL cannot be fetched; the user adds those files. A URL import fetches them itself.
   const wsdlPlan = useMemo(
     () => (wsdlText.trim() ? planWsdlBundle({ content: wsdlText }, wsdlExtras) : null),
@@ -257,6 +275,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
   const wsdlOtherHosts = (n: number) => `This WSDL imports ${n === 1 ? 'a file' : `${n} files`} from other hosts. Check "Fetch them from this machine" to load ${n === 1 ? 'it' : 'them'} from your machine, or add ${n === 1 ? 'it as a file' : 'them as files'}.`;
   // An added file of the same name stands for an import on another host (EXPLORE-R3-WSDL-3): that one needs no fetch.
   const wsdlRemoteAdded = useMemo(() => matchRemoteExtras(wsdlRemote, wsdlExtras), [wsdlRemote, wsdlExtras]);
+  const wsdlFailedAdded = useMemo(() => matchRemoteExtras(wsdlFailedShown.map((f) => f.location), wsdlExtras), [wsdlFailedShown, wsdlExtras]);
   const wsdlRemotePending = wsdlRemote.filter((u) => !wsdlRemoteAdded.has(u)).length;
   const wsdlBlocked = activeTab === 'wsdl' && !wsdlResult && wsdlRemotePending > 0 && !wsdlAllowRemote ? wsdlOtherHosts(wsdlRemotePending) : '';
   const addFilesButton = (
@@ -718,13 +737,13 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                   <p className="text-text-muted mt-1">Add each one as a file (matched by file name), then import again.</p>
                   <ul className="mt-2 space-y-1">
                     {wsdlFailedShown.map((f) => {
-                      const added = wsdlExtras.some((e) => e.name.toLowerCase() === (f.location.split(/[?#]/)[0].split('/').pop() || '').toLowerCase());
+                      const added = wsdlFailedAdded.has(f.location);
                       return (
                         <li key={f.location} data-testid="import-wsdl-missing-item" className="flex items-center justify-between gap-2">
                           <span className="font-mono truncate" title={f.reason}>{f.location}</span>
                           {added
                             ? <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-success-subtle text-success"><CircleCheck className="w-3 h-3" aria-hidden="true" />Added</span>
-                            : <span className="shrink-0 px-1.5 py-0.5 rounded bg-warning-subtle border border-warning/40 text-warning">Missing</span>}
+                            : missingBadge(f.location)}
                         </li>
                       );
                     })}
@@ -763,7 +782,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                         </span>
                         {wsdlRemoteAdded.has(u)
                           ? <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-success-subtle text-success"><CircleCheck className="w-3 h-3" aria-hidden="true" />Added</span>
-                          : <span className="shrink-0 px-1.5 py-0.5 rounded bg-warning-subtle border border-warning/40 text-warning">Missing</span>}
+                          : missingBadge(u)}
                       </li>
                     ))}
                   </ul>
@@ -802,7 +821,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                                 <span className="font-mono truncate" title={r.location}>{r.location}</span>
                                 {r.extra
                                   ? <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-success-subtle text-success"><CircleCheck className="w-3 h-3" aria-hidden="true" />Added</span>
-                                  : <span className="shrink-0 px-1.5 py-0.5 rounded bg-warning-subtle border border-warning/40 text-warning">Missing</span>}
+                                  : missingBadge(r.location)}
                               </li>
                             ))}
                           </ul>
@@ -819,6 +838,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                 </div>
               )}
               {/* One input for every "Add files…" button above (EXPLORE-R3-WSDL-3: two inputs shared this id). */}
+              <input id="import-wsdl-pick-file" data-testid="import-wsdl-pick-file-input" type="file" accept=".wsdl,.xsd,.xml,.svc,.asmx" tabIndex={-1} className="sr-only" aria-label="The file for this import" onChange={handleWsdlPick} />
               <input id="import-wsdl-add-files" data-testid="import-wsdl-add-files" type="file" multiple accept=".wsdl,.xsd,.xml,.svc,.asmx" tabIndex={-1} className="sr-only" aria-label="Add the imported files" onChange={handleWsdlExtras} />
               <p className="text-xs text-text-muted mt-3">
                 Creates a collection named after the WSDL, with a folder per port and a request per operation. Imported xsd/wsdl files are fetched and kept for validation.

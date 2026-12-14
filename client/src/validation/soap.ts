@@ -564,6 +564,32 @@ export function xmlWellFormedProblem(text: string): string | null {
   return (message || 'not well-formed').split('\n')[0].trim() + (line ? ` (line ${line})` : '');
 }
 
+const SOAP11_ENV = 'http://schemas.xmlsoap.org/soap/envelope/';
+const SOAP12_ENV = 'http://www.w3.org/2003/05/soap-envelope';
+/**
+ * SOAP-FAULT-SUMMARY: "SOAP Fault · <faultcode | Code/Value>: <faultstring | Reason/Text>" (and the first line of its
+ * detail) when `text` is a SOAP 1.1 / 1.2 envelope whose Body holds a Fault; else null.
+ */
+export function soapFaultSummary(text: string): string | null {
+  if (!text || !text.trimStart().startsWith('<') || typeof DOMParser === 'undefined' || !/Fault/.test(text)) return null;
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  const env = doc.documentElement;
+  if (!env || doc.querySelector('parsererror') || env.localName !== 'Envelope' || ![SOAP11_ENV, SOAP12_ENV].includes(env.namespaceURI ?? '')) return null;
+  const ns = env.namespaceURI!;
+  const kids = (el: Element | null | undefined) => (el ? Array.from(el.children) : []);
+  const kid = (el: Element | null | undefined, local: string, n: string | null = ns) => kids(el).find((c) => c.localName === local && (c.namespaceURI ?? null) === n);
+  const fault = kid(kid(env, 'Body'), 'Fault');
+  if (!fault) return null;
+  const txt = (el: Element | null | undefined) => (el?.textContent ?? '').trim();
+  const v11 = ns === SOAP11_ENV;
+  // SOAP 1.1 children are unqualified (some services qualify them anyway).
+  const f11 = (local: string) => kid(fault, local, null) ?? kid(fault, local);
+  const code = v11 ? txt(f11('faultcode')) : txt(kid(kid(fault, 'Code'), 'Value'));
+  const reason = v11 ? txt(f11('faultstring')) : txt(kid(kid(fault, 'Reason'), 'Text'));
+  const detail = txt(v11 ? f11('detail') : kid(fault, 'Detail')).split('\n').map((l) => l.trim()).find(Boolean);
+  return `SOAP Fault · ${[code, reason].filter(Boolean).join(': ') || 'no code or reason'}${detail ? ` · ${detail}` : ''}`;
+}
+
 export function parseXmlParserError(text: string, xml?: string): { message: string; line?: number; column?: number } {
   const p = parseXmlParserPosition(text);
   // The parser may write {namespace}ns1:id: the prefix already says it, as the document does.

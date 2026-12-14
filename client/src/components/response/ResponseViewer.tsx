@@ -16,7 +16,7 @@ import type { CookieItem } from '../../store/cookieStore';
 import Editor from '../common/LazyEditor';
 import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info, FileCheck2, Bookmark, X, FlaskConical, TriangleAlert } from 'lucide-react';
 import { CookieManagerModal } from '../common/CookieManagerModal';
-import { formatXml } from '../../validation/soap';
+import { formatXml, soapFaultSummary } from '../../validation/soap';
 import { useValidationStore, responseChipOf } from '../../validation/store';
 import { responseEditor } from '../../validation/editorBridge';
 import { runResponseValidation, autoValidates } from '../../validation/run';
@@ -280,6 +280,8 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
   const xmlQuery = canFilterXml && bodyMode === 'pretty' ? xmlFilter.trim() : '';
   const xmlDocument = useMemo(() => (xmlQuery && body ? parseXmlDocument(body) : null), [!!xmlQuery, body]);
   const xmlResult = useMemo(() => (xmlDocument && xmlQuery ? filterXml(xmlDocument, xmlQuery) : null), [xmlDocument, xmlQuery]);
+  // SOAP-FAULT-SUMMARY: a SOAP Fault gets a one-line summary above the body.
+  const soapFault = useMemo(() => (isXml && !isLargeResponse && body ? soapFaultSummary(body) : null), [isXml, isLargeResponse, body]);
   const xmlNotWellFormed = !!xmlQuery && !!body && !xmlDocument;
   const xmlNoMatchHint = xmlResult?.kind === 'ok' && xmlResult.matches === 0 && Object.keys(xmlDocument!.namespaces).length > 0;
 
@@ -636,6 +638,12 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
                 : "This response uses namespaces. Use a prefix from the ? list, or //*[local-name()='Name']."}
             </p>
           )}
+        </div>
+      )}
+
+      {activeTab === 'body' && soapFault && !networkError && (
+        <div role="note" data-testid="response-soap-fault" className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-danger-subtle text-danger text-xs">
+          <TriangleAlert size={14} className="shrink-0" aria-hidden="true" /><span className="min-w-0 break-words font-medium">{soapFault}</span>
         </div>
       )}
 
