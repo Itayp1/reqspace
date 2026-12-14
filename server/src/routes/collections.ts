@@ -829,8 +829,8 @@ router.post('/schemas/:id/refresh/apply', validate(schemas.refreshApplySchema), 
   const { previewId, baseSha256 } = req.body;
   const decisions: Record<string, 'overwrite' | 'keep' | 'new' | 'delete'> = req.body.decisions ?? {};
   const skipCreate: string[] = req.body.skipCreate ?? [];
-  // Owner decisions: removed operations are deleted by default; Overwrite keeps the user's values.
-  const opts = { keepValues: true, keepHeaders: true, createNew: true, endpoints: true, removed: 'delete' as 'delete' | 'mark' | 'obsolete', backup: true, ...(req.body.options ?? {}) };
+  // Owner decisions: removed operations are kept and marked unless the caller picks Delete (2026-12-14, like the dialog); Overwrite keeps the user's values.
+  const opts = { keepValues: true, keepHeaders: true, createNew: true, endpoints: true, removed: 'mark' as 'delete' | 'mark' | 'obsolete', backup: true, ...(req.body.options ?? {}) };
   const preview = takePreview(previewId, req.params.id, String(req.user!._id));
   if (!preview) return res.status(409).json({ code: 'PREVIEW_EXPIRED', message: 'This review expired or was already applied. Check for changes again.' });
   const stored = await ApiSchemaRepository.findById(req.params.id);
