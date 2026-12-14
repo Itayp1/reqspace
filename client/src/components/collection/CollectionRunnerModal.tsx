@@ -502,7 +502,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             ).map((row, idx) => {
               const res = results[idx];
               return (
-                <div key={`${row.id}-${idx}`} data-testid="collection-runner-row" className="p-3 flex items-center justify-between text-xs hover:bg-surface">
+                <div key={`${row.id}-${idx}`} data-testid="collection-runner-row" className="p-3 flex flex-wrap items-center justify-between text-xs hover:bg-surface">
                   <div className="flex items-center gap-2 min-w-0 flex-1">
                     {results.length === 0 && (
                       <input
@@ -548,6 +548,12 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                       <span className="text-text-muted">Pending</span>
                     ) : null}
                   </div>
+                  {/* EXPLORE-R2-RUN-WHY: a failed row says why (the first failed test, or the error), without opening the request. */}
+                  {res?.status !== undefined && !res.passed && (() => {
+                    const t = res.tests?.find(x => !x.passed);
+                    const why = t ? `${t.name}${t.error ? `: ${t.error}` : ''}` : res.error || (res.status >= 400 ? `Status ${res.status}` : '');
+                    return why ? <div data-testid="runner-fail-reason" className="basis-full mt-1 pl-6 text-delete truncate" title={why}>{why}</div> : null;
+                  })()}
                 </div>
               );
             })

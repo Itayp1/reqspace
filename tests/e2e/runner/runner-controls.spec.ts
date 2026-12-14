@@ -541,6 +541,8 @@ test.describe('Runner, empty URL, code snippets', () => {
     await expect(row).toHaveText('No response');
     await expect(row).toHaveAttribute('title', /.+/);
     await expect(modal).not.toContainText('500');
+    // EXPLORE-R2-RUN-WHY: the row says why without opening the request.
+    await expect(modal.getByTestId('runner-fail-reason')).toHaveText(/.+/);
   });
 });
 });
