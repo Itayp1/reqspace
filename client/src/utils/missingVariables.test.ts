@@ -329,3 +329,18 @@ describe('[R5-SHARE-BLANKS] withBlanks', () => {
     expect(JSON.stringify(out)).not.toContain('{{apiKey}}');
   });
 });
+
+describe('[R5-SHARE-SNAPSHOT-WS][R5-SHARE-DUP-COPY] share copy targets', () => {
+  it('snapshots go to the personal workspace, else the open one', async () => {
+    const { snapshotTarget } = await import('./shareDrafts');
+    const alice = { _id: 'a', name: 'Alice team' }; const mine = { _id: 'p', name: 'Bob', isPersonal: true };
+    expect(snapshotTarget([alice, mine], alice)).toBe(mine);
+    expect(snapshotTarget([alice], alice)).toBe(alice);
+  });
+  it('finds a synced copy of the same link only', async () => {
+    const { findSyncedCopy } = await import('./shareDrafts');
+    const cols = [{ _id: '1', shareOrigin: { shortId: 'A' } }, { _id: '2' }];
+    expect(findSyncedCopy(cols, 'A')?._id).toBe('1');
+    expect(findSyncedCopy(cols, 'B')).toBeUndefined();
+  });
+});

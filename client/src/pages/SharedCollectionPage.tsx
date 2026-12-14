@@ -14,6 +14,7 @@ import { useShareDrafts, summarizeView, diffSharedViews, changeCounts, readSeen,
 import { customConfirm } from '../utils/dialog';
 import { MissingVariablesModal } from '../components/collection/MissingVariablesModal';
 import { ModalOverlay, CONFIRM_Z } from '../components/common/ModalOverlay';
+import { snapshotTarget, findSyncedCopy } from '../utils/shareDrafts';
 import { rememberFork } from '../components/share/ShareCopyBar';
 import {
   shareVarsKey, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, privateTargetNotice, hostPort, buildShareSend,
@@ -195,7 +196,9 @@ export default function SharedCollectionPage() {
   const [openCards, setOpenCards] = useState<Record<string, boolean>>({});
   const { setShowDownloadModal } = useExtensionStore();
   const navigate = useNavigate();
-  const { isAuthenticated: signedIn, activeWorkspace, user } = useAuthStore();
+  const { isAuthenticated: signedIn, activeWorkspace: openWorkspace, workspaces, user } = useAuthStore();
+  // A snapshot goes to the visitor's own personal workspace, never into a team workspace that happens to be open.
+  const activeWorkspace = snapshotTarget(workspaces, openWorkspace);
   // A guest has no account to fork into: the page treats them as a visitor, who can copy into the Local workspace instead.
   const isAuthenticated = signedIn && !user?.isGuest;
   const isGuest = signedIn && !!user?.isGuest;
@@ -416,7 +419,7 @@ export default function SharedCollectionPage() {
       // A fork is a snapshot (option A): only the user who forked it is reminded where it came from (this browser).
       if (res.data?.collectionId) rememberFork(String(res.data.collectionId), { shortId, sharedBy: data?.sharedBy ?? null, at: new Date().toISOString() });
       const envs = activateServerEnv(activeWorkspace._id, res.data?.environments);
-      useToastStore.getState().addToast('success', `${envs ? `${data.collection.name} is in your workspace, with ${envs}. ` : ''}It won’t get later updates from this link.`, undefined, 'Snapshot saved to your workspace');
+      useToastStore.getState().addToast('success', `${envs ? `${data.collection.name} is in ${activeWorkspace.name}, with ${envs}. ` : ''}It won’t get later updates from this link.`, undefined, `Snapshot saved to ${activeWorkspace.name}`);
       navigate('/');
     } catch (err: any) {
       useToastStore.getState().addToast('error', err.response?.data?.message || 'The snapshot could not be saved.');
@@ -429,6 +432,14 @@ export default function SharedCollectionPage() {
   const saveToLocal = async () => {
     setForking(true);
     try {
+      const have = findSyncedCopy((await api.get('/workspaces/local/collections')).data ?? [], shortId);
+      if (have) {
+        setHasCopy(true);
+        useToastStore.getState().addToast('info', `You already have a synced copy of ${data.collection.name} in your Local workspace.`, undefined, 'Already saved');
+        navigate('/');
+        setForking(false);
+        return;
+      }
       const res = await api.post('/workspaces/local/share-copy', { view: { ...data, requests }, origin: { shortId } });
       setHasCopy(true);
       const envs = activateServerEnv(res.data?.workspaceId || 'local', res.data?.environments);
