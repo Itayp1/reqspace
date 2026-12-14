@@ -27,6 +27,8 @@ export function ModalOverlay({ top, z = MODAL_Z, className = '', children, ...re
     window.dispatchEvent(new Event('reqspace:modal-open')); // MainLayout closes the mobile drawer
     const el = self.current;
     return () => {
+      // Still in the page: not an unmount but StrictMode's effect re-run, which would pull focus off the autoFocus field.
+      if (el?.isConnected) return;
       const a = document.activeElement;
       if (opener && opener !== document.body && opener.isConnected && (!a || a === document.body || a === document.documentElement || !!el?.contains(a))) opener.focus();
     };

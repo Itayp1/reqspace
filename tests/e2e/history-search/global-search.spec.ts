@@ -236,3 +236,15 @@ test('Ctrl+K offers "Find and replace in <collection>…" and opens the dialog',
   await expect(search).toBeHidden();
   await expect(page.getByTestId('find-replace-dialog')).toContainText('Find and replace in ReplaceCol');
 });
+
+test('[EXPLORE-R3-SEARCHFOCUS] Ctrl+K from a focused field puts the caret in the search box; typing goes there', async ({ page }) => {
+  await registerUser(page, 'srchfocus');
+  await page.getByTestId('new-tab-btn').click();
+  await page.getByTestId('request-url-input').click();
+  await page.keyboard.press('Control+k');
+  const box = page.getByRole('dialog', { name: 'Global search' }).getByRole('combobox');
+  await expect(box).toBeFocused();
+  await page.keyboard.type('abc');
+  await expect(box).toHaveValue('abc');
+  await expect(page.getByTestId('request-url-input')).not.toHaveValue(/abc/);
+});
