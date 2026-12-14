@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate } from './missingVariables';
+import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate, withBlanks } from './missingVariables';
 import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields, rememberShareAccess, shareAccessToken } from './shareDrafts';
 import { useCollectionStore } from '../store/collectionStore';
 const useCollectionStoreCols = (collections: any[]) => useCollectionStore.setState({ collections });
@@ -342,5 +342,52 @@ describe('COLLECTION-ENV: environments attached to a collection', () => {
     const cols = [{ _id: 'a', name: 'A', myRole: 'viewer' }, { _id: 'b', name: 'B', myRole: 'editor' }, { _id: 'c', name: 'C', myRole: 'viewer', environmentIds: ['e1'] }] as any;
     useCollectionStoreCols(cols);
     expect(collectionsWithoutAttachRight('e1', cols).map((c) => c._id)).toEqual(['a']);
+  });
+});
+
+describe('[R5-SHARE-BLANKS] withBlanks', () => {
+  it('sends an empty value, not the literal {{name}}, for a variable sent with blanks', () => {
+    const look = withBlanks(makeShareLookup({}, [{ key: 'base', value: 'https://x.test' }]), ['apiKey']);
+    const out = buildShareSend({ method: 'GET', url: '{{base}}/a?k={{apiKey}}', headers: [{ key: 'X-Key', value: '{{apiKey}}', enabled: true }], auth: { type: 'none' }, body: { mode: 'none' } }, look);
+    expect(out.url).toBe('https://x.test/a?k=');
+    expect(JSON.stringify(out)).not.toContain('{{apiKey}}');
+  });
+});
+
+describe('[R5-SHARE-SNAPSHOT-WS][R5-SHARE-DUP-COPY] share copy targets', () => {
+  it('snapshots go to the personal workspace, else the open one', async () => {
+    const { snapshotTarget } = await import('./shareDrafts');
+    const alice = { _id: 'a', name: 'Alice team' }; const mine = { _id: 'p', name: 'Bob', isPersonal: true };
+    expect(snapshotTarget([alice, mine], alice)).toBe(mine);
+    expect(snapshotTarget([alice], alice)).toBe(alice);
+  });
+  it('finds a synced copy of the same link only', async () => {
+    const { findSyncedCopy } = await import('./shareDrafts');
+    const cols = [{ _id: '1', shareOrigin: { shortId: 'A' } }, { _id: '2' }];
+    expect(findSyncedCopy(cols, 'A')?._id).toBe('1');
+    expect(findSyncedCopy(cols, 'B')).toBeUndefined();
+  });
+});
+
+describe('[R5-SHARE-SAVE-ACCOUNT] registrationOpen', () => {
+  it('is closed with no email link and no provider, open with an email link', async () => {
+    const { registrationOpen } = await import('./guestMode');
+    expect(registrationOpen({ emailRegistration: false })).toBe(false);
+    expect(registrationOpen({ emailRegistration: true })).toBe(true);
+  });
+});
+
+describe('[R5-SHARE-REVOKED-POLL] a revoked link is asked about once', () => {
+  it('stops polling /version after a 404, even for another copy or a later load', async () => {
+    const { checkCopy, useCopyStore } = await import('../components/share/ShareCopyBar');
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.clear();
+    const col = (id: string) => ({ _id: id, shareOrigin: { shortId: 'GONE1', v: '1' } }) as any;
+    await checkCopy(col('c1'));
+    await checkCopy(col('c2'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(useCopyStore.getState().byId.c2?.status).toBe('off');
+    vi.unstubAllGlobals();
   });
 });

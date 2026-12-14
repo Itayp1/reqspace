@@ -123,6 +123,11 @@ export function makeShareLookup(session: Record<string, string>, linkVars: { key
   };
 }
 
+/** "Send with blanks": the named variables with no value count as empty text, not as the literal `{{name}}`. */
+export function withBlanks(lookup: VarLookup, blanks: string[]): VarLookup {
+  return (name) => lookup(name) ?? (blanks.includes(name) ? '' : undefined);
+}
+
 /** Replaces `{{name}}` from the lookup, then dynamic `{{$x}}` names; anything still unknown stays as written. */
 export function substituteVars(text: string, lookup: VarLookup): string {
   return expandVariables(text, lookup);

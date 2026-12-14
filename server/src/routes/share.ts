@@ -294,20 +294,15 @@ const MAX_CODE_ATTEMPTS = 3;
 
 /**
  * Wrong access codes count per visitor, never per link: one holder of the URL must not be able to lock every partner
- * out (R4-LINK-LOCK). A visitor is the IP plus the browser's id (x-share-client); after MAX_CODE_ATTEMPTS misses it
- * waits a minute, doubling on every further round (at most an hour). The IP alone has a larger budget, so changing
- * the browser id does not buy more guesses. In memory: per server process.
+ * out (R4-LINK-LOCK). A visitor is the IP (per link): the browser's x-share-client header is chosen by the client, so it
+ * is not trusted (R5-SHARE-CODE-BYPASS). After MAX_CODE_ATTEMPTS misses the IP waits a minute, doubling on every
+ * further round (at most an hour). In memory: per server process.
  */
-const IP_CODE_ATTEMPTS = 20;
 const BLOCK_BASE_MS = 60_000;
 const BLOCK_MAX_MS = 60 * 60_000;
 interface CodeGuard { fails: number; rounds: number; until: number }
 const codeGuards = new Map<string, CodeGuard>();
-function visitorKeys(linkId: unknown, req: Request): { visitor: string; ip: string } {
-  const browser = String(req.get('x-share-client') || '');
-  const ip = `${linkId}|ip:${req.ip ?? 'unknown'}`;
-  return { ip, visitor: /^[\w-]{8,64}$/.test(browser) ? `${ip}|b:${browser}` : ip };
-}
+const visitorKey = (linkId: unknown, req: Request) => `${linkId}|ip:${req.ip ?? 'unknown'}`;
 function guard(key: string): CodeGuard {
   let g = codeGuards.get(key);
   if (!g) {
@@ -318,23 +313,18 @@ function guard(key: string): CodeGuard {
 }
 /** Milliseconds this visitor must still wait before trying a code; 0 = may try. */
 function codeBlockedMs(linkId: unknown, req: Request): number {
-  const { visitor, ip } = visitorKeys(linkId, req);
-  return Math.max(0, ...[visitor, ip].map((k) => (codeGuards.get(k)?.until ?? 0) - Date.now()));
+  return Math.max(0, (codeGuards.get(visitorKey(linkId, req))?.until ?? 0) - Date.now());
 }
 function noteWrongCode(linkId: unknown, req: Request) {
-  const { visitor, ip } = visitorKeys(linkId, req);
-  for (const [key, max] of [[visitor, MAX_CODE_ATTEMPTS], [ip, IP_CODE_ATTEMPTS]] as const) {
-    if (key === ip && visitor === ip && max === IP_CODE_ATTEMPTS) continue;
-    const g = guard(key);
-    if (++g.fails >= max) {
-      g.until = Date.now() + Math.min(BLOCK_BASE_MS * 2 ** g.rounds, BLOCK_MAX_MS);
-      g.rounds++;
-      g.fails = 0;
-    }
+  const g = guard(visitorKey(linkId, req));
+  if (++g.fails >= MAX_CODE_ATTEMPTS) {
+    g.until = Date.now() + Math.min(BLOCK_BASE_MS * 2 ** g.rounds, BLOCK_MAX_MS);
+    g.rounds++;
+    g.fails = 0;
   }
 }
 function visitorFails(linkId: unknown, req: Request): number {
-  return codeGuards.get(visitorKeys(linkId, req).visitor)?.fails ?? 0;
+  return codeGuards.get(visitorKey(linkId, req))?.fails ?? 0;
 }
 const TOKEN_MAX_MS = 12 * 60 * 60 * 1000;
 
@@ -390,7 +380,7 @@ function codeState(link: SqlSharedLink, req: Request) {
     ...(waitMs ? { blocked: true, retryAfterSec: Math.ceil(waitMs / 1000) } : {}),
   };
 }
-const waitMessage = (sec: number) => `Too many wrong codes from this browser. Try again in ${sec < 60 ? `${sec} seconds` : `${Math.ceil(sec / 60)} minutes`}.`;
+const waitMessage = (sec: number) => `Too many wrong codes from this network. Try again in ${sec < 60 ? `${sec} second${sec === 1 ? '' : 's'}` : `${Math.ceil(sec / 60)} minute${Math.ceil(sec / 60) === 1 ? '' : 's'}`}.`;
 
 /** A stable per-request handle for the recipient's tab (where edits are kept): not the id, not traceable, different for every link. */
 function requestKey(linkId: unknown, requestId: unknown): string {
@@ -463,6 +453,7 @@ async function buildPublicView(link: SqlSharedLink, collection: any) {
     order: r.order ?? 0,
     snapshots: snapshots.filter(sn => sn.requestId === r.id).map(sn => safeSnapshotSummary(link.id, sn)),
   }));
+  const usedNames = usedVariableNames(safeRequests.map(({ snapshots: _s, ...r }) => r));
   return {
     collection: {
       name: collection.name,
@@ -472,8 +463,11 @@ async function buildPublicView(link: SqlSharedLink, collection: any) {
     requests: safeRequests,
     note: link.label || null,
     sharedBy: link.showName === false ? null : await creatorName(link),
-    variables: linkVariables(link).map(v => ({ key: v.key, value: v.value ?? null, secret: !!v.secret, ...(v.notShared ? { file: v.file, notShared: true } : {}) })),
-    usedVariables: usedVariableNames(safeRequests.map(({ snapshots: _s, ...r }) => r)),
+    // A secret no request of the link uses is not sent at all (R5-SHARE-SECRET-PAYLOAD): the page only shows it as hidden.
+    variables: linkVariables(link).map(v => ({ key: v.key, value: v.secret && !usedNames.includes(v.key) ? null : v.value ?? null, secret: !!v.secret, ...(v.notShared ? { file: v.file, notShared: true } : {}) })),
+    usedVariables: usedNames,
+    // The environment the values were copied from: a copy of the link names its environment after it (R5-SHARE-COPY-ENVNAME).
+    ...(link.sourceEnvironmentName ? { environmentName: link.sourceEnvironmentName } : {}),
     expiresAt: link.expiresAt,
     // Only on a link that has servers, so the version of every older link stays what it was.
     ...(servers ? { servers: servers.items, hostVariable: servers.hostVariable } : {}),
@@ -527,7 +521,8 @@ router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, 
   if (!found) return res.status(404).json({ message: GONE });
   const { link, collection } = found;
   // Without the code, the page learns only that one is needed (and whether the link is locked), never the collection.
-  if (!codeSatisfied(link, req)) return res.json(codeState(link, req));
+  // R5-SHARE-GATE: the gate says whose collection it is (its name and, when the creator shows theirs, who shared it), nothing more.
+  if (!codeSatisfied(link, req)) return res.json({ ...codeState(link, req), collectionName: collection.name, sharedBy: link.showName === false ? null : await creatorName(link) });
 
   const view = await buildPublicView(link, collection);
   noteAccess(link.id);
@@ -546,7 +541,7 @@ router.post('/:shortId/unlock', shareGetLimiter, shareLinkLimiter, validate(sche
   const waitMs = codeBlockedMs(link.id, req);
   if (waitMs) return res.status(429).json({ message: waitMessage(Math.ceil(waitMs / 1000)), ...codeState(link, req) });
   if (codeMatches(String(req.body.code), link.codeHash)) {
-    codeGuards.delete(visitorKeys(link.id, req).visitor);
+    codeGuards.delete(visitorKey(link.id, req));
     return res.json({ token: signAccessToken(link), expiresAt: link.expiresAt });
   }
   noteWrongCode(link.id, req);
@@ -923,7 +918,7 @@ router.post('/:shortId/fork', validate(schemas.forkShareSchema), authenticate, a
     const values = linkVariables(found.link).filter(v => v.value && !v.secret && !v.notShared)
       .map(v => ({ key: v.key, value: String(v.value), initialValue: String(v.value), enabled: true, type: 'default' }));
     if (values.length) {
-      const env = await EnvironmentRepository.create({ workspaceId, name: String(found.link.label || collection.name), createdBy: userId, variables: values as any });
+      const env = await EnvironmentRepository.create({ workspaceId, name: String(found.link.sourceEnvironmentName || found.link.label || collection.name), createdBy: userId, variables: values as any });
       environments.push({ id: env._id, name: env.name });
       await emitEnvironment(workspaceId, env._id, 'environment:created', env);
     }

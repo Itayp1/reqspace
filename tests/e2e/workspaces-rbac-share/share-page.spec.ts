@@ -205,6 +205,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     expect(page.url()).not.toContain(link.accessCode);
     await expect(page.getByTestId('share-code-gate')).toBeVisible();
     await expect(page.getByTestId('share-code-status')).toHaveText(''); // no counter before a wrong code
+    await expect(page.getByTestId('share-code-owner')).toContainText('“Coded”'); // R5-SHARE-GATE: whose link it is, nothing more
     await expect(page.getByTestId('shared-collection-name')).toHaveCount(0);
 
     await page.getByTestId('share-code-input').fill(wrong);
@@ -215,21 +216,19 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await page.getByTestId('share-code-input').fill(wrong);
     await page.getByTestId('share-code-submit').click();
     await expect(page.getByTestId('share-code-status')).toHaveText('Wrong code. 1 try left.');
-    await expect(page.getByTestId('share-code-warning')).toHaveText('Last try. Another wrong code makes this browser wait before it can try again.');
+    await expect(page.getByTestId('share-code-warning')).toHaveText('Last try. Another wrong code makes this network wait before it can try again.');
     await expect(page.getByTestId('share-code-status')).toHaveAttribute('aria-live', 'polite');
 
     await page.getByTestId('share-code-input').fill(wrong);
     await page.getByTestId('share-code-submit').click();
-    await expect(page.getByTestId('share-code-status')).toContainText('Too many wrong codes from this browser. Try again in');
-    // Another browser is not affected: no "locked for everyone".
+    await expect(page.getByTestId('share-code-status')).toContainText('Too many wrong codes from this network. Try again in');
+    // The wait follows the network, not a browser-chosen id: a second browser here waits too, and the link is not "locked for everyone".
     const other = await (await browser.newContext()).newPage();
     await other.goto(`/share/${link.shortId}`);
-    await expect(other.getByTestId('share-code-status')).toHaveText('');
-    await other.getByTestId('share-code-input').fill(link.accessCode);
-    await other.getByTestId('share-code-submit').click();
-    await expect(other.getByTestId('shared-collection-name')).toHaveText('Coded');
+    await expect(other.getByTestId('share-code-gate')).toBeVisible();
+    await expect(other.getByTestId('shared-collection-name')).toHaveCount(0);
 
-    // The creator's reset lifts this browser's wait.
+    // The creator's reset lifts the wait.
     expect((await u.ctx.post(`/api/share/${link.shortId}/reset`, { data: { action: 'unlock' } })).ok()).toBeTruthy();
     await page.reload();
     await page.getByTestId('share-code-input').fill(link.accessCode);
@@ -844,6 +843,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await expect(page.getByTestId('share-server-Test')).toHaveAttribute('aria-checked', 'true'); // the default: the first one
     await expect(page.getByTestId('share-server-address')).toHaveText('Requests go to http://127.0.0.1:9');
     await expect(page.getByTestId('share-server-live-note')).toHaveCount(0);
+    await expect(page.getByTestId('share-server-live-legend')).toHaveText('Live marks a server with real data. Sending to it asks you to confirm first.'); // R5-SHARE-LIVE-LEGEND
     await expect(page.getByTestId('share-var-input-baseUrl')).toHaveCount(0); // chosen above, not under Variables
     await expect(row('Get order').getByTestId('shared-resolved-url')).toHaveText('Will send to: http://127.0.0.1:9/orders/7');
     await expect(row('Health').getByTestId('shared-fixed-tag')).toHaveText('Same on every server');

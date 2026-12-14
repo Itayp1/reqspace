@@ -14,16 +14,17 @@ import { useShareDrafts, summarizeView, diffSharedViews, changeCounts, readSeen,
 import { customConfirm } from '../utils/dialog';
 import { MissingVariablesModal } from '../components/collection/MissingVariablesModal';
 import { ModalOverlay, CONFIRM_Z } from '../components/common/ModalOverlay';
+import { snapshotTarget, findSyncedCopy } from '../utils/shareDrafts';
 import { rememberFork } from '../components/share/ShareCopyBar';
 import {
   shareVarsKey, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, privateTargetNotice, hostPort, buildShareSend,
-  shareServerKey, pickedServer, needsLiveConfirm, leadingVariable,
+  shareServerKey, pickedServer, needsLiveConfirm, leadingVariable, withBlanks,
   type MissingVariable, type ShareServer,
 } from '../utils/missingVariables';
 import { rememberActiveEnvironment } from '../store/environmentStore';
 import { Markdown } from '../components/common/Description';
 
-interface CodeGate { locked: boolean; attemptsUsed: number; maxAttempts: number; wrong?: boolean; /** Too many wrong codes from this browser: the server's message about the wait. */ wait?: string }
+interface CodeGate { locked: boolean; attemptsUsed: number; maxAttempts: number; wrong?: boolean; /** Too many wrong codes from this network: the server's message about the wait. */ wait?: string; /** Whose link it is (the gate shows no more than this). */ collectionName?: string; sharedBy?: string | null }
 interface LinkVar { key: string; value: string | null; secret: boolean; /** A file variable of the shared environment: listed, never sent. */ file?: { name: string; size: number }; notShared?: boolean }
 
 const tokenKey = (id: string) => `reqspace.share.${id}.token`;
@@ -195,7 +196,9 @@ export default function SharedCollectionPage() {
   const [openCards, setOpenCards] = useState<Record<string, boolean>>({});
   const { setShowDownloadModal } = useExtensionStore();
   const navigate = useNavigate();
-  const { isAuthenticated: signedIn, activeWorkspace, user } = useAuthStore();
+  const { isAuthenticated: signedIn, activeWorkspace: openWorkspace, workspaces, user } = useAuthStore();
+  // A snapshot goes to the visitor's own personal workspace, never into a team workspace that happens to be open.
+  const activeWorkspace = snapshotTarget(workspaces, openWorkspace);
   // A guest has no account to fork into: the page treats them as a visitor, who can copy into the Local workspace instead.
   const isAuthenticated = signedIn && !user?.isGuest;
   const isGuest = signedIn && !!user?.isGuest;
@@ -246,7 +249,7 @@ export default function SharedCollectionPage() {
   };
   const lookup = useMemo(() => lookFor(session), [session, data, srvChoice]); // eslint-disable-line react-hooks/exhaustive-deps
   const liveOkKey = `reqspace.share.${shortId}.liveOk`;
-  const [liveAsk, setLiveAsk] = useState<{ req: any; values: Record<string, string>; dontAsk: boolean } | null>(null);
+  const [liveAsk, setLiveAsk] = useState<{ req: any; values: Record<string, string>; dontAsk: boolean; blanks?: string[] } | null>(null);
   // A secret the link supplies is never shown, not even on request; a name that looks secret is masked until revealed.
   const linkSecret = (name: string) => !!linkVars.find(v => v.key === name)?.secret;
   const isSecret = (name: string) => linkSecret(name) || SECRET_NAME.test(name);
@@ -270,7 +273,7 @@ export default function SharedCollectionPage() {
     .then(res => {
       if (res.data?.requiresCode) {
         write(tokenKey(shortId), null);
-        setGate({ locked: !!res.data.locked, attemptsUsed: res.data.attemptsUsed ?? 0, maxAttempts: res.data.maxAttempts ?? 3 });
+        setGate({ locked: !!res.data.locked, attemptsUsed: res.data.attemptsUsed ?? 0, maxAttempts: res.data.maxAttempts ?? 3, collectionName: res.data.collectionName, sharedBy: res.data.sharedBy });
         setData(null);
       } else { setGate(null); setData(res.data); arrive(res.data, null); }
     })
@@ -388,7 +391,7 @@ export default function SharedCollectionPage() {
     } catch (err: any) {
       const d = err.response?.data;
       // The numbers come from the server, so a reload shows the same count.
-      if (d && typeof d.attemptsUsed === 'number') setGate({ locked: !!d.locked, attemptsUsed: d.attemptsUsed, maxAttempts: d.maxAttempts ?? 3, wrong: !d.locked, wait: d.blocked ? d.message : undefined });
+      if (d && typeof d.attemptsUsed === 'number') setGate(g => ({ locked: !!d.locked, attemptsUsed: d.attemptsUsed, maxAttempts: d.maxAttempts ?? 3, wrong: !d.locked, wait: d.blocked ? d.message : undefined, collectionName: g?.collectionName, sharedBy: g?.sharedBy }));
       else setError(d?.message || 'Could not check the code');
       setCode('');
     }
@@ -416,7 +419,7 @@ export default function SharedCollectionPage() {
       // A fork is a snapshot (option A): only the user who forked it is reminded where it came from (this browser).
       if (res.data?.collectionId) rememberFork(String(res.data.collectionId), { shortId, sharedBy: data?.sharedBy ?? null, at: new Date().toISOString() });
       const envs = activateServerEnv(activeWorkspace._id, res.data?.environments);
-      useToastStore.getState().addToast('success', `${envs ? `${data.collection.name} is in your workspace, with ${envs}. ` : ''}It won’t get later updates from this link.`, undefined, 'Snapshot saved to your workspace');
+      useToastStore.getState().addToast('success', `${envs ? `${data.collection.name} is in ${activeWorkspace.name}, with ${envs}. ` : ''}It won’t get later updates from this link.`, undefined, `Snapshot saved to ${activeWorkspace.name}`);
       navigate('/');
     } catch (err: any) {
       useToastStore.getState().addToast('error', err.response?.data?.message || 'The snapshot could not be saved.');
@@ -429,6 +432,14 @@ export default function SharedCollectionPage() {
   const saveToLocal = async () => {
     setForking(true);
     try {
+      const have = findSyncedCopy((await api.get('/workspaces/local/collections')).data ?? [], shortId);
+      if (have) {
+        setHasCopy(true);
+        useToastStore.getState().addToast('info', `You already have a synced copy of ${data.collection.name} in your Local workspace.`, undefined, 'Already saved');
+        navigate('/');
+        setForking(false);
+        return;
+      }
       const res = await api.post('/workspaces/local/share-copy', { view: { ...data, requests }, origin: { shortId } });
       setHasCopy(true);
       const envs = activateServerEnv(res.data?.workspaceId || 'local', res.data?.environments);
@@ -440,9 +451,9 @@ export default function SharedCollectionPage() {
     setForking(false);
   };
 
-  const send = async (req: any, values: Record<string, string>) => {
+  const send = async (req: any, values: Record<string, string>, blanks: string[] = []) => {
     const index = req.key as string;
-    const look = lookFor(values);
+    const look = withBlanks(lookFor(values), blanks);
     const shown = (name: string) => { const v = look(name); return v && isSecret(name) ? MASK : v; };
     setRowNotes(n => { const { [index]: _gone, ...rest } = n; return rest; });
     const host = emptyHostVariable(req.url, look);
@@ -503,9 +514,9 @@ export default function SharedCollectionPage() {
     go(req, session);
   };
   /** Sends, but asks first before a request that can change data goes to a live server (unless told not to in this tab). */
-  const go = (req: any, values: Record<string, string>) => {
-    if (multi && needsLiveConfirm(req, chosen, hostVar) && !read(liveOkKey)) { setLiveAsk({ req, values, dontAsk: false }); return; }
-    send(req, values);
+  const go = (req: any, values: Record<string, string>, blanks: string[] = []) => {
+    if (multi && needsLiveConfirm(req, chosen, hostVar) && !read(liveOkKey)) { setLiveAsk({ req, values, dontAsk: false, blanks }); return; }
+    send(req, values, blanks);
   };
 
   const resetOne = (req: any) => {
@@ -561,9 +572,10 @@ export default function SharedCollectionPage() {
           <div className="flex flex-col items-center mb-4 text-center">
             <Lock size={28} className="text-text-muted mb-2" aria-hidden="true" />
             <h1 className="text-xl font-bold text-balance">{gate.locked ? 'This link is locked' : 'Enter the access code'}</h1>
+            {gate.collectionName && <p data-testid="share-code-owner" dir="auto" className="mt-1 text-sm text-text-muted break-words">{gate.sharedBy ? `${gate.sharedBy} shared “${gate.collectionName}” with you.` : `“${gate.collectionName}” was shared with you.`}</p>}
           </div>
           <p data-testid="share-code-status" role="status" aria-live="polite" className={'text-sm ' + (status ? 'mb-3 ' : '') + (gate.wrong || gate.locked ? 'text-delete' : 'text-text-muted')}>{status}</p>
-          {last && <p data-testid="share-code-warning" role="alert" className="text-sm font-medium text-delete mb-3 flex gap-2"><TriangleAlert size={16} className="shrink-0 mt-0.5" aria-hidden="true" />Last try. Another wrong code makes this browser wait before it can try again.</p>}
+          {last && <p data-testid="share-code-warning" role="alert" className="text-sm font-medium text-delete mb-3 flex gap-2"><TriangleAlert size={16} className="shrink-0 mt-0.5" aria-hidden="true" />Last try. Another wrong code makes this network wait before it can try again.</p>}
           {!gate.locked && (
             <>
               <label htmlFor="share-code" className="block text-sm font-medium mb-1">Access code</label>
@@ -912,6 +924,9 @@ export default function SharedCollectionPage() {
             ) : (
               <p data-testid="share-server-address" className="text-text-muted">Requests go to <span className="font-mono text-text">{chosen?.address}</span></p>
             )}
+            {servers.some(x => x.live) && !(chosen && chosen !== 'other' && chosen.live) && (
+              <p data-testid="share-server-live-legend" className="text-xs text-text-muted">Live marks a server with real data. Sending to it asks you to confirm first.</p>
+            )}
             {chosen && chosen !== 'other' && chosen.live && (
               <p data-testid="share-server-live-note" role="note" className="text-warning flex gap-1.5"><TriangleAlert size={16} className="shrink-0 mt-0.5" aria-hidden="true" />{chosen.name} is a live server. Requests here use real data.</p>
             )}
@@ -955,7 +970,7 @@ export default function SharedCollectionPage() {
             const p = pending; setPending(null);
             go(p.req, next);
           }}
-          onRunAnyway={() => { const p = pending; setPending(null); go(p.req, session); }}
+          onRunAnyway={() => { const p = pending; setPending(null); go(p.req, session, p.missing.filter(m => !m.value).map(m => m.name)); }}
           onCancel={() => setPending(null)}
         />
       )}
@@ -969,7 +984,7 @@ export default function SharedCollectionPage() {
             <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11"><input type="checkbox" data-testid="live-dont-ask" checked={liveAsk.dontAsk} onChange={e => setLiveAsk(a => (a ? { ...a, dontAsk: e.target.checked } : a))} className="accent-primary" /> Don’t ask again in this tab</label>
             <div className="flex gap-3 justify-end max-md:flex-col-reverse">
               <button type="button" autoFocus data-testid="live-cancel" onClick={() => setLiveAsk(null)} className="px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
-              <button type="button" data-testid="live-send" onClick={() => { const a = liveAsk; setLiveAsk(null); if (a.dontAsk) write(liveOkKey, '1'); send(a.req, a.values); }} className="px-4 py-2 text-sm rounded-lg bg-danger text-white font-medium hover:opacity-90 max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">Send to {chosen.name}</button>
+              <button type="button" data-testid="live-send" onClick={() => { const a = liveAsk; setLiveAsk(null); if (a.dontAsk) write(liveOkKey, '1'); send(a.req, a.values, a.blanks); }} className="px-4 py-2 text-sm rounded-lg bg-danger text-white font-medium hover:opacity-90 max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">Send to {chosen.name}</button>
             </div>
           </div>
         </ModalOverlay>
