@@ -1,6 +1,19 @@
 import { test, expect, type Page } from '../fixtures';
 import { loginUi, pickOption, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNodeMenu, registerUser, createCollectionUi, addViaMenu, startNewRequest, openNewWorkspace, apiAs, apiAsAdmin, expandNode } from '../helpers';
 import { makeUser, makeWorkspace } from './invite-helpers';
+/** Serve the tree as if the caller had `role` on every collection (each collection's own role wins over the workspace's). */
+async function fakeCollectionRole(page: Page, role: string) {
+  await page.route(/\/api\/workspaces\/[^/]+\/(tree|collections)(\?.*)?$/, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const headers = { ...route.request().headers() };
+    delete headers['if-none-match'];
+    const res = await route.fetch({ headers });
+    const body = await res.json();
+    const mark = (list: any) => (Array.isArray(list) ? list.map((c: any) => ({ ...c, myRole: role })) : list);
+    await route.fulfill({ response: res, json: Array.isArray(body) ? mark(body) : { ...body, collections: mark(body.collections) } });
+  });
+}
+
 test.describe('RBAC Roles', () => {
   test('Viewer cannot edit, Editor can edit', async ({ browser }) => {
     const timestamp = Date.now();
@@ -104,6 +117,7 @@ test.describe('viewer UI after reload', () => {
       const list = await res.json();
       await route.fulfill({ response: res, json: list.map((w: any) => ({ ...w, myRole: 'viewer' })) });
     });
+    await fakeCollectionRole(page, 'viewer');
     await page.reload();
     await expandNode(page, 'QA47 Col');
     await page.getByTestId('node-QA47 Req').click();
@@ -217,6 +231,7 @@ test.describe('Permission toast', () => {
       const list = await resp.json();
       await route.fulfill({ response: resp, json: Array.isArray(list) ? list.map((w: any) => ({ ...w, myRole: 'editor' })) : list });
     });
+    await fakeCollectionRole(pageViewer, 'editor');
     // Viewer switches into the workspace.
     await pageViewer.reload();
     await expectWorkspaceListed(pageViewer, wsName);
@@ -509,7 +524,7 @@ test.describe('[COLLECTION-ACCESS] per-collection access', () => {
     await openNodeMenu(page, 'Orders API');
     await page.getByTestId('action-menu-share').click();
     await expect(page.getByTestId('share-tab-people')).toHaveAttribute('aria-selected', 'true');
-    await page.getByTestId('share-general-listed').check();
+    await page.getByTestId('share-general-listed').click();
     const dialog = page.getByTestId('restrict-dialog');
     await expect(dialog).toContainText('Restrict “Orders API”?');
     await expect(dialog).toContainText(/2 people in .+ will lose access right away\. Tick anyone who should keep it:/);

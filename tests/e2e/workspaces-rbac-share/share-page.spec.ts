@@ -1191,7 +1191,7 @@ test('[COLLECTION-ACCESS] a public link keeps working after the collection is re
   await selectWorkspace(page, wsId);
   await openNodeMenu(page, 'Linked API');
   await page.getByTestId('action-menu-share').click();
-  await page.getByTestId('share-general-listed').check();
+  await page.getByTestId('share-general-listed').click();
   await expect(page.getByTestId('restrict-link-note')).toHaveText('Its public link keeps working. You can turn it off under Public link.');
   await page.getByTestId('restrict-dialog').getByTestId('confirm-btn').click();
   await expect(page.getByTestId('share-else-line')).toHaveText('No one else can open it.');

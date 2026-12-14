@@ -193,7 +193,7 @@ test.describe('email validation, owner role, revoke', () => {
     await expect(page.getByTestId('member-row')).toHaveCount(2);
     await expect(page.getByTestId('member-role-select')).toHaveCount(2);
     await page.getByTestId('member-role-select').first().click();
-    await expect(page.getByTestId('member-role-select-list').getByRole('option')).toHaveText([/^Viewer/, /^Editor/, /^Owner/]);
+    await expect(page.getByTestId('member-role-select-list').getByRole('option')).toHaveText([/^Viewer/, /^Limited/, /^Editor/, /^Owner/]);
     await page.keyboard.press('Escape');
   });
 

@@ -216,8 +216,9 @@ test.describe('TEST-4: API Authorization Layer', () => {
       url: () => `/api/history/${historyIdA}/save`,
       body: () => ({ collectionId: collectionIdA, name: 'Saved Req' }),
       // The setup row belongs to the owner. Save looks up history by that user id,
-      // so the owner gets 201 and an editor or superadmin gets 404.
-      expected: { anonymous: 401, nonMember: 403, viewer: 403, editor: 404, owner: 201, superadmin: 404 },
+      // so the owner gets 201 and an editor or superadmin gets 404. A non-member cannot open the target collection: 404
+      // (collection access: a collection you cannot open is not found).
+      expected: { anonymous: 401, nonMember: 404, viewer: 403, editor: 404, owner: 201, superadmin: 404 },
 
       massAssignment: {
         url: () => `/api/history/${historyIdA}/save`,
