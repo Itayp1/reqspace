@@ -220,8 +220,9 @@ async function findLiveLink(shortId: string) {
   return { link, collection };
 }
 
-// A leaked link scraped from many addresses is throttled per link on top of the per-IP limit.
-const shareLinkLimiter = rateLimit({ name: 'share-link', windowMs: 15 * 60 * 1000, max: 600, message: 'Too many requests for this link', keyBy: (req) => 'link:' + String(req.params.shortId) });
+// Throttled per link and per client IP on top of the per-IP limit: one visitor's wrong codes or refreshes must not use up
+// the budget of everyone else who opens the same link (R6-CODE-LIMITER).
+const shareLinkLimiter = rateLimit({ name: 'share-link', windowMs: 15 * 60 * 1000, max: 600, message: 'Too many requests for this link', keyBy: (req) => 'link:' + String(req.params.shortId) + ':ip:' + (req.ip ?? 'unknown') });
 
 // accessCount / lastAccessedAt: at most one write per link per minute per process, so a popular link
 // does not turn every GET into a database write.
