@@ -337,6 +337,22 @@ test.describe('WSDL validate', () => {
     await expect(issues(page).first()).toHaveAttribute('aria-current', 'true');
   });
 
+  test('[R4-SOAP-SEND-XML] an edit after Valid makes the chip Not checked, and Send of broken XML warns but still sends', async ({ page }) => {
+    await open(page, VALID);
+    const sent: string[] = [];
+    await page.route('http://example.test/**', (route) => { sent.push(route.request().postData() ?? ''); return route.fulfill({ status: 200, contentType: 'text/xml', body: '<ok/>' }); });
+    await page.getByTestId('body-validate-btn').click();
+    await expect(page.getByTestId('body-validation-chip')).toHaveText('Valid', { timeout: 30000 });
+    await page.locator('.monaco-editor').first().click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('<');
+    await expect(page.getByTestId('body-validation-chip')).toHaveText('Not checked · edited');
+    await page.getByTestId('request-send-btn').click();
+    await expect(page.getByTestId('response-send-warning')).toContainText('The body is not well-formed XML:');
+    await expect(page.getByTestId('response-send-warning')).toContainText('Sent anyway.');
+    expect(sent).toHaveLength(1);
+  });
+
   test('an unresolved {{variable}} is a warning, validated as literal text', async ({ page }) => {
     await open(page, body(`      <q:symbol>{{ticker}}</q:symbol>\n${QTY}`));
     await page.getByTestId('body-validate-btn').click();

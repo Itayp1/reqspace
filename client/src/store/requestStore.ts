@@ -145,6 +145,8 @@ export interface ResponseData {
   oversized?: OversizedResponse;
   /** A big body, kept as bytes for the download (`body` is then empty). */
   blob?: Blob;
+  /** Sent, but something about the request is worth saying (a SOAP body that is not well-formed XML). */
+  sendWarning?: string;
 }
 
 /** TABS-LIMIT: what a full tab bar holds back until the limit dialog closes tabs (or is cancelled). */

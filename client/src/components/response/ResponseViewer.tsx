@@ -14,7 +14,7 @@ import { useSettingsStore } from '../../store/settingsStore';
 import { useToastStore } from '../../store/toastStore';
 import type { CookieItem } from '../../store/cookieStore';
 import Editor from '../common/LazyEditor';
-import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info, FileCheck2, Bookmark, X, FlaskConical } from 'lucide-react';
+import { Download, Loader2, Search, Cookie, Copy, Check, WrapText, ChevronDown, Info, FileCheck2, Bookmark, X, FlaskConical, TriangleAlert } from 'lucide-react';
 import { CookieManagerModal } from '../common/CookieManagerModal';
 import { formatXml } from '../../validation/soap';
 import { useValidationStore, responseChipOf } from '../../validation/store';
@@ -512,6 +512,12 @@ export const ResponseViewer: React.FC<{ snapshot?: { id: string; response: Respo
           </button>}
         </div>}
       </div>
+
+      {activeResponse?.sendWarning && (
+        <div role="note" data-testid="response-send-warning" className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-warning-subtle text-warning text-xs">
+          <TriangleAlert size={14} className="shrink-0" aria-hidden="true" /><span className="min-w-0 break-words">{activeResponse.sendWarning}</span>
+        </div>
+      )}
 
       {sample && activeTab !== 'saved' && (
         <div role="note" data-testid="response-sample-banner" className="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-border bg-surface text-xs">

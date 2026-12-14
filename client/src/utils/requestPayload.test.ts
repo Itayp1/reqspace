@@ -10,7 +10,8 @@ import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from '
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
 import { decodeResponseText } from '../transport/browser';
-import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml } from '../validation/soap';
+import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem } from '../validation/soap';
+import { chipOf } from '../validation/store';
 
 describe('cleanSettings', () => {
   it('saves connection passwords and tokens with the request', () => {
@@ -359,6 +360,16 @@ describe('WSDL validate: pure helpers', () => {
   const env = (body: string, ns = S11, header = '') => `<soap:Envelope xmlns:soap="${ns}" xmlns:q="urn:quote">\n${header}  <soap:Body>\n${body}\n  </soap:Body>\n</soap:Envelope>`;
   const op = { soapVersion: '1.1' as const, use: 'literal' as const, soapAction: 'urn:quote#GetQuote', inputElement: { ns: 'urn:quote', local: 'GetQuote' } };
   const good = env('    <q:GetQuote><q:symbol>ACME</q:symbol></q:GetQuote>');
+
+  // R4-SOAP-SEND-XML: the Valid chip stayed green on a body edited into broken XML, and Send said nothing.
+  it('a body edited after the check is Not checked, and a malformed body is named before sending', () => {
+    const t = { status: 'ready' as const, result: { valid: true, issues: [] } as any, bodyAtRun: good, open: false, running: false };
+    expect(chipOf(t, good)).toEqual({ tone: 'success', text: 'Valid' });
+    expect(chipOf(t, good.replace('</q:symbol>', '</q:symbl>'))).toEqual({ tone: 'neutral', text: 'Not checked · edited' });
+    expect(xmlWellFormedProblem(good)).toBeNull();
+    expect(xmlWellFormedProblem(good.replace('</q:symbol>', '</q:symbl>'))).toMatch(/\S/);
+    expect(xmlWellFormedProblem('{{body}}')).toBeNull(); // not XML at all: nothing to say
+  });
 
   it('scans elements with line, column, resolved namespace and nesting', () => {
     const els = scanElements('<a xmlns="urn:d" xmlns:p="urn:p">\n  <p:b x="1"/><!-- <c> -->\n  <![CDATA[<z>]]><d>t</d></a>');
