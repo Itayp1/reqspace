@@ -36,8 +36,13 @@ const SECRET_FIELD = /^(api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?to
 /** Credentials written out in a body: the text of <wsse:Password>, <token> ... and JSON "password" / "access_token" ... values. */
 export function maskSecretText(text: string, mask = SNAPSHOT_MASK): string {
   return String(text ?? '').replace(XML_SECRET, (m, open, v, close) => (isVar(v) ? m : `${open}${mask}${close}`))
-    .replace(JSON_SECRET, (m, open, v, close) => (isVar(v) ? m : `${open}${mask}${close}`));
+    .replace(JSON_SECRET, (m, open, v, close) => (isVar(v) ? m : `${open}${mask}${close}`))
+    // EXPLORE-R3-ECHOLEAK: an echo service writes the request's credential headers into its body.
+    .replace(JSON_CREDENTIAL_HEADER, (m, open, v, close) => (isVar(v) ? m : `${open}${mask}${close}`))
+    .replace(SCHEME_CREDENTIAL, (m, scheme, v) => (/^\{\{/.test(v) ? m : `${scheme} ${mask}`));
 }
+const JSON_CREDENTIAL_HEADER = /("(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token)"\s*:\s*")((?:[^"\\]|\\.)+)(")/gi;
+const SCHEME_CREDENTIAL = /(?<=[:"'=]\s*)(Bearer|Basic|Digest)\s+([A-Za-z0-9\-._~+/{}]+=*)/g;
 
 /** user:password@ in a URL is a credential. */
 export const stripUserinfo = (url: string): string => String(url ?? '').replace(/^([a-z][\w+.-]*:\/\/)[^/?#@]*@/i, '$1');
