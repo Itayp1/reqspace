@@ -100,8 +100,11 @@ export function SocketSync() {
     });
     socket.on('collection:created', (data) => useCollectionStore.getState().applyCollectionUpserted(data));
     socket.on('collection:updated', (data) => useCollectionStore.getState().applyCollectionUpserted(data));
-    socket.on('collection:deleted', (id) => useCollectionStore.getState().applyCollectionDeleted(id));
+    // EXPLORE-R3-TRASH-LIVE: an open Recycle bin reloads on a delete or a restore (a restore arrives as fork-synced).
+    const trashChanged = () => window.dispatchEvent(new Event('trash-changed'));
+    socket.on('collection:deleted', (id) => { useCollectionStore.getState().applyCollectionDeleted(id); trashChanged(); });
     socket.on('collection:fork-synced', (data: any) => {
+      trashChanged();
       useCollectionStore.getState().loadWorkspace(workspaceId);
       // loadWorkspace only refreshes the top-level collection list — an
       // already-open fork's cached folder/request children wouldn't otherwise
@@ -118,9 +121,9 @@ export function SocketSync() {
     });
     socket.on('folder:created', (data) => useCollectionStore.getState().applyFolderUpserted(data));
     socket.on('folder:updated', (data) => useCollectionStore.getState().applyFolderUpserted(data));
-    socket.on('folder:deleted', (id) => useCollectionStore.getState().applyFolderDeleted(id));
+    socket.on('folder:deleted', (id) => { useCollectionStore.getState().applyFolderDeleted(id); trashChanged(); });
     socket.on('request:created', (data) => useCollectionStore.getState().applyRequestUpserted(data));
-    socket.on('request:deleted', (id) => { useCollectionStore.getState().applyRequestDeleted(id); useSnapshotStore.getState().removeForRequest(id); });
+    socket.on('request:deleted', (id) => { useCollectionStore.getState().applyRequestDeleted(id); useSnapshotStore.getState().removeForRequest(id); trashChanged(); });
     socket.on('snapshot:created', (s) => useSnapshotStore.getState().upsert(s));
     // A WSDL was refreshed (or its source URL set): new operation keys ("Not in WSDL"), and a toast for the other members.
     socket.on('schema:updated', (p: any) => {

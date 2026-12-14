@@ -233,6 +233,23 @@ test('[EXPLORE-R3-MOVE-TAB] a request or folder moved by a teammate updates the 
   await bob.dispose();
 });
 
+// EXPLORE-R3-TRASH-LIVE: an open Recycle bin did not show a teammate's delete or restore until it was reopened.
+test('[EXPLORE-R3-TRASH-LIVE] the open Recycle bin shows a teammate delete and restore live', async ({ page }) => {
+  const { id, bob } = await openTeamRequest(page, 'trashlive');
+  const wsId = await activeWorkspaceId(page);
+  await page.getByTestId('recycle-bin-btn').click();
+  const bin = page.getByRole('dialog', { name: 'Recycle bin' });
+  await expect(bin.getByText('The recycle bin is empty')).toBeVisible();
+
+  expect((await bob.delete(`/api/requests/${id}`)).ok()).toBeTruthy();
+  await expect(bin.getByTestId('trash-entry').filter({ hasText: 'Req26' })).toBeVisible();
+
+  const [entry] = await (await bob.get(`/api/workspaces/${wsId}/trash`)).json();
+  expect((await bob.post(`/api/workspaces/${wsId}/trash/${entry._id}/restore`, { data: {} })).ok()).toBeTruthy();
+  await expect(bin.getByText('The recycle bin is empty')).toBeVisible();
+  await bob.dispose();
+});
+
 /** FILE-VARS: a file variable saved by a teammate shows up live, and the event carries its description only. */
 test('[FILE-VARS] a teammate adds a file variable: the open editor shows it, and the socket event has no file content', async ({ page, browser }) => {
   const ts = Date.now();
