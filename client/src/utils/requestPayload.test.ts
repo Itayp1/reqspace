@@ -440,7 +440,7 @@ describe('WSDL validate: pure helpers', () => {
       "p.xml:5: element GetQuote: Schemas validity error : Element '{urn:quote}GetQuote': Missing child element(s). Expected is ( {urn:quote}symbol ).",
     ].map((rawMessage) => ({ rawMessage })), scanElements(xml), xml);
     expect(out[0]).toMatchObject({ message: "Value 'GBP' is not allowed for q:currency (allowed: USD, EUR)", found: 'GBP', expected: 'USD, EUR' });
-    expect(out[1]).toMatchObject({ message: 'Element q:qty is not expected here (expected one of: q:symbol, q:asOf)', found: 'q:qty', expected: 'q:symbol, q:asOf' });
+    expect(out[1]).toMatchObject({ message: 'A required element is missing before q:qty (expected one of: q:symbol, q:asOf)', found: 'q:qty', expected: 'q:symbol, q:asOf' });
     expect(out[2]).toMatchObject({ message: "'x' is not a valid xs:int for q:n", found: 'x', expected: 'xs:int' });
     expect(out[3]).toMatchObject({ message: 'q:GetQuote is missing a required child (expected: q:symbol)', expected: 'q:symbol' });
     for (const i of out) expect(i.message).not.toContain('{urn:quote}');
@@ -554,6 +554,29 @@ describe('WSDL validate: pure helpers', () => {
     expect(parseXmlParserError('error on line 6 at column 23: Opening and ending tag mismatch: symbol line 6 and symbl')).toMatchObject({ line: 6, column: 23 });
     expect(parseXmlParserError('Line Number 4, Column 9: mismatched tag')).toMatchObject({ line: 4, column: 9 });
     expect(parseXmlParserError('something else')).toMatchObject({ message: 'something else' });
+  });
+
+  it('EXPLORE-B5: a tag left without its ">" is reported where the tag starts, in plain words', () => {
+    // The browser notices the unfinished </ns1:a only on the next line.
+    const xml = '<Envelope>\n<Body>\n<ns1:Add>\n<ns1:x/>\n  <ns1:a>1</ns1:a\n  <ns1:b>2</ns1:b>\n</ns1:Add>\n</Body>\n</Envelope>';
+    expect(parseXmlParserError('error on line 6 at column 3: Unexpected token inside closing tag', xml))
+      .toMatchObject({ line: 5, column: 11, message: "The closing tag </ns1:a is missing its '>'" });
+    const open = '<a>\n  <b x="1"\n  <c/>\n</a>';
+    expect(parseXmlParserError('error on line 3 at column 3: attributes construct error', open))
+      .toMatchObject({ line: 2, column: 3, message: "The tag <b is missing its '>'" });
+    // A position that is not inside an unfinished tag keeps the browser's own location.
+    expect(parseXmlParserError('error on line 2 at column 9: Opening and ending tag mismatch: b line 2 and c', '<a>\n  <b>1</c>\n</a>'))
+      .toMatchObject({ line: 2, column: 9 });
+  });
+
+  it('EXPLORE-B5: a required element that is absent is reported as missing, not as the next element being unexpected', () => {
+    const xml = '<q:GetUser xmlns:q="urn:u">\n  <q:email>a@b.c</q:email>\n</q:GetUser>';
+    const [missing] = parseLibxmlErrors([{ rawMessage: "p.xml:2: element email: Schemas validity error : Element '{urn:u}email': This element is not expected. Expected is ( {urn:u}id )." }], scanElements(xml), xml);
+    expect(missing).toMatchObject({ message: 'Required element q:id is missing (found q:email in its place)', line: 2, expected: 'q:id', found: 'q:email' });
+    // When the expected element is there (wrong order), the element really is out of place.
+    const swapped = '<q:GetUser xmlns:q="urn:u">\n  <q:email>a@b.c</q:email>\n  <q:id>1</q:id>\n</q:GetUser>';
+    const [order] = parseLibxmlErrors([{ rawMessage: "p.xml:2: element email: Schemas validity error : Element '{urn:u}email': This element is not expected. Expected is ( {urn:u}id )." }], scanElements(swapped), swapped);
+    expect(order.message).toBe('Element q:email is not expected here (expected: q:id)');
   });
 
   it('lists unresolved variables with position', () => {
