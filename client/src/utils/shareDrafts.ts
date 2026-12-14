@@ -218,7 +218,7 @@ export function useShareDrafts(shortId: string, requests: { key: string }[]) {
  * Where a guest's Local-workspace copy of a shared link came from (option B of public-link-clarity §3: the copy
  * follows the link). `keys` are the request keys the copy last took, so a request the guest deleted is not added back.
  */
-export interface ShareOrigin { shortId: string; v: string; savedAt: string; sharedBy: string | null; updatedAt?: string; keys?: string[] }
+export interface ShareOrigin { shortId: string; v: string; savedAt: string; sharedBy: string | null; updatedAt?: string; keys?: string[]; description?: string }
 
 /** The parts of a copied request that Get updates merges one by one (the URL goes with its params). */
 const COPY_PARTS = {
