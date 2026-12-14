@@ -535,7 +535,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
               disabled={isRunning}
               onChange={e => setRunEnvId(e.target.value)}
             >
-              <option value="">No Environment</option>
+              <option value="">No environment</option>
               {attachedEnvs.length ? <>
                 <optgroup label={`Attached to ${collectionName}`}>
                   {attachedEnvs.map((e, i) => <option key={e._id} value={e._id}>{e.name}{i === 0 ? ' (default)' : ''}</option>)}

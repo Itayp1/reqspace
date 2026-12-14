@@ -14,6 +14,24 @@ test.describe('App shell', () => {
     await expect(page.getByTestId('workspace-select')).toBeVisible();
   });
 
+  test('[UX6-5] at 900 px the sidebar is an overlay opened by Show sidebar; at 1280 px it stays inline', async ({ page }) => {
+    await registerUser(page, 'shell_narrow');
+    await page.getByTestId('new-collection-btn').click();
+    await page.getByTestId('prompt-input').fill('Narrow Col');
+    await page.getByTestId('prompt-input').press('Enter');
+    await page.setViewportSize({ width: 900, height: 800 });
+    await expect(page.getByTestId('app')).toHaveClass(/narrow/);
+    await expect(page.getByTestId('sidebar-open')).toBeVisible();
+    await expect(page.getByTestId('sidebar')).not.toBeInViewport();
+    await page.getByTestId('sidebar-open').click();
+    await expect(page.getByTestId('app')).toHaveClass(/drawer/);
+    await expect(page.getByTestId('sidebar')).toBeInViewport();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(page.getByTestId('app')).not.toHaveClass(/narrow/);
+    await expect(page.getByTestId('sidebar-open')).toBeHidden();
+    await expect(page.getByTestId('sidebar')).toBeInViewport();
+  });
+
   test('[UI-P1-4] sidebar tab strip never overflows and the tree starts high (1280 and 1440)', async ({ page }) => {
     await registerUser(page, 'shell_tabs');
     await page.getByTestId('new-collection-btn').click();
@@ -43,7 +61,7 @@ test.describe('App shell', () => {
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('response-pane')).toBeHidden();
-    await expect(page.getByTestId('response-splitter')).toBeHidden();
+    await expect(page.getByTestId('splitter')).toBeHidden();
   });
 
   test('[V4.2] browser Back / Forward never lands on a blank screen', async ({ page }) => {
@@ -166,7 +184,7 @@ test('UI-SEND-WRAP: mobile more menu works from the keyboard', async ({ page }) 
 test('UI-P1-3: URL bar action buttons are uniform ghost icon buttons', async ({ page }) => {
   await registerUser(page, 'uip13');
   await page.getByTestId('create-request-btn').click();
-  for (const loc of [page.getByTestId('load-test-open-btn'), page.getByTestId('codegen-btn'), page.locator('button[title="Manage Cookies"]')]) {
+  for (const loc of [page.getByTestId('load-test-open-btn'), page.getByTestId('gen-code'), page.locator('button[title="Manage Cookies"]')]) {
     await expect(loc).toBeVisible();
     const st = await loc.evaluate((el) => { const c = getComputedStyle(el); return { bg: c.backgroundColor, bw: c.borderTopWidth, h: c.height }; });
     expect(st.bg).toBe('rgba(0, 0, 0, 0)');
@@ -420,13 +438,13 @@ test.describe('Tab Operations', () => {
     await expect(page.getByTestId('method-select')).toHaveValue('POST');
     
     // The tab should also have an unsaved indicator (isDirty)
-    await expect(tabs.nth(0).locator('[title="Unsaved changes"]')).toBeVisible();
+    await expect(tabs.nth(0).locator('[title="Unsaved"]')).toBeVisible();
 
     // Switch to second tab
     await tabs.nth(1).click();
     await expect(page.getByTestId('request-url-input')).toHaveValue('https://example.com/2');
     await expect(page.getByTestId('method-select')).toHaveValue('PUT');
-    await expect(tabs.nth(1).locator('[title="Unsaved changes"]')).toBeVisible();
+    await expect(tabs.nth(1).locator('[title="Unsaved"]')).toBeVisible();
 
     // Drag second tab before first tab
     await dragTabOnto(page, tabs.nth(1), tabs.nth(0));
@@ -803,7 +821,7 @@ test.describe('Tab reorder and limit', () => {
     await openFromTree(page, ['Get user']);
     await barTabs(page).first().click();
     const btn = page.getByTestId('open-tabs-btn');
-    await expect(btn.getByTestId('open-tabs-count')).toHaveText('19/20');
+    await expect(btn.getByTestId('open-tabs-count')).toHaveText('19 of 20');
     await expect(btn.getByTestId('open-tabs-count')).toHaveClass(/text-warning/);
     await btn.click();
     await expect(page.getByTestId('open-tabs-row')).toHaveCount(19);
@@ -817,13 +835,13 @@ test.describe('Tab reorder and limit', () => {
     await btn.click();
     await page.getByTestId('open-tabs-row').first().getByTestId('open-tabs-close').click();
     await expect(barTabs(page)).toHaveCount(18);
-    await expect(btn.getByTestId('open-tabs-count')).toHaveText('18/20');
+    await expect(btn.getByTestId('open-tabs-count')).toHaveText('18 of 20');
   });
 
   test('T8 TABS-AUTOCLOSE the 21st tab quietly closes the least recently used clean tab, with Reopen', async ({ page }) => {
     await registerUser(page, 'tabs_t8');
     await newTabs(page, 20);
-    await expect(page.getByTestId('open-tabs-count')).toHaveText('20/20');
+    await expect(page.getByTestId('open-tabs-count')).toHaveText('20 of 20');
     await expect(page.getByTestId('open-tabs-count')).toHaveClass(/text-danger/);
     // Tab 0 is the oldest unused clean tab; tabs 1 and 2 have unsaved changes.
     await dirty(page, 1);
@@ -1011,14 +1029,14 @@ test.describe('Tab reorder and limit', () => {
     await expect(page.getByTestId('max-open-tabs-hint')).toHaveText('You have 12 tabs open. Nothing is closed now; the next tab you open closes the 3 least recently used ones.');
     await closeSettings(page);
     await expect(barTabs(page)).toHaveCount(12);
-    await expect(page.getByTestId('open-tabs-count')).toHaveText('12/10');
+    await expect(page.getByTestId('open-tabs-count')).toHaveText('12 of 10');
     await page.getByTestId('new-tab-btn').click();
     await expect(dialog(page)).toBeHidden();
     await expect(page.getByText('Closed 3 tabs to stay under 10 tabs.')).toBeVisible();
     await expect(barTabs(page)).toHaveCount(10);
     // The limit is stored for the user.
     await page.reload();
-    await expect(page.getByTestId('open-tabs-count')).toHaveText('10/10');
+    await expect(page.getByTestId('open-tabs-count')).toHaveText('10 of 10');
   });
 });
 
@@ -1148,7 +1166,7 @@ test.describe('Tabs, history and theme', () => {
   test('the theme toggle switches dark/light and the choice survives a reload', async ({ page }) => {
     const html = page.locator('html');
     const startsDark = await html.evaluate(el => el.classList.contains('dark'));
-    await page.getByRole('button', { name: startsDark ? 'Switch to light mode' : 'Switch to dark mode' }).click();
+    await page.getByRole('button', { name: 'Switch between light and dark mode' }).click();
     await expect.poll(() => html.evaluate(el => el.classList.contains('dark'))).toBe(!startsDark);
     await page.reload();
     await expect(page.getByTestId('workspace-select')).toBeVisible();
@@ -1209,7 +1227,7 @@ test.describe('Theme follows the system and the editor', () => {
     const startsDark = await html.evaluate((el) => el.classList.contains('dark'));
     const isDarkEditor = () => monaco.evaluate((el) => el.classList.contains('vs-dark'));
     expect(await isDarkEditor()).toBe(startsDark);
-    await page.getByRole('button', { name: startsDark ? 'Switch to light mode' : 'Switch to dark mode' }).click();
+    await page.getByRole('button', { name: 'Switch between light and dark mode' }).click();
     await expect.poll(isDarkEditor).toBe(!startsDark);
   });
 });

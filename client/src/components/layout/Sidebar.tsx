@@ -164,25 +164,31 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           {canInvite ? <><UserPlus className="w-4 h-4" aria-hidden="true" /> Invite</> : <><Users className="w-4 h-4" aria-hidden="true" /> Members</>}
         </Button>}
         <div className="ml-auto flex items-center gap-1">
-        {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <IconButton
+        {(!activeWorkspace || ['editor', 'owner'].includes(activeWorkspace.myRole) || user?.isSuperAdmin) && <Button
+          variant="ghost"
+          size="sm"
           data-testid="import-btn"
           className="text-text-muted hover:text-text"
           title="Import"
-          aria-label="Import collection"
+          aria-label="Import"
           onClick={() => setShowImportModal(true)}
         >
           <DownloadCloud className="w-4 h-4" aria-hidden="true" />
-        </IconButton>}
+          <span className="max-sm:hidden">Import</span>
+        </Button>}
         {/* R4-LIMITED-UI: the bin is refused to limited members (it lists the workspace's deletions). */}
-        {activeWorkspace && (activeWorkspace.myRole !== 'limited' || user?.isSuperAdmin) && <IconButton
+        {activeWorkspace && (activeWorkspace.myRole !== 'limited' || user?.isSuperAdmin) && <Button
+          variant="ghost"
+          size="sm"
           data-testid="recycle-bin-btn"
           className="text-text-muted hover:text-text"
-          title="Recycle bin"
-          aria-label="Recycle bin"
+          title="Recycle bin: deleted requests and folders"
+          aria-label="Recycle bin: deleted requests and folders"
           onClick={unlessGuest('recycle', () => setShowRecycleBin(true))}
         >
           <Trash2 className="w-4 h-4" aria-hidden="true" />
-        </IconButton>}
+          <span className="max-sm:hidden">Recycle bin</span>
+        </Button>}
         <IconButton
           data-testid="workspace-settings-btn"
           onClick={() => openWsModal('general')}

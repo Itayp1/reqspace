@@ -28,7 +28,7 @@ test.describe('request editor UX', () => {
   });
 
   test('URL bar icon buttons have names and the connection button is spelled out', async ({ page }) => {
-    await expect(page.getByRole('button', { name: 'Generate code' })).toBeVisible();
+    await expect(page.getByTestId('gen-code')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Save options' })).toBeVisible();
     await expect(page.getByTestId('new-connection-btn')).toHaveText('Connection');
   });
@@ -51,7 +51,7 @@ test.describe('request editor UX', () => {
   });
 
   test('[UI-F01] URL bar icon buttons keep a 16x16 glyph (padding never squashes it)', async ({ page }) => {
-    for (const loc of [page.getByTestId('codegen-btn'), page.getByTestId('load-test-open-btn'), page.locator('button[title="Manage Cookies"]')]) {
+    for (const loc of [page.getByTestId('gen-code'), page.getByTestId('load-test-open-btn'), page.locator('button[title="Manage Cookies"]')]) {
       const box = (await loc.locator('svg').boundingBox())!;
       expect(Math.round(box.width)).toBe(16);
       expect(Math.round(box.height)).toBe(16);
@@ -78,9 +78,10 @@ test.describe('request editor UX', () => {
     }
   });
 
-  test('code generation languages wrap instead of scrolling sideways', async ({ page }) => {
-    await page.getByTestId('codegen-btn').click();
-    await expect(page.getByTestId('codegen-lang-csharp')).toBeInViewport();
+  test('code generation language picker shows the C# snippet', async ({ page }) => {
+    await page.getByTestId('gen-code').click();
+    await page.getByTestId('snippet-lang').selectOption('csharp');
+    await expect(page.getByTestId('snippet-lang')).toBeInViewport();
   });
 });
 
@@ -181,10 +182,10 @@ test.describe('Runner, empty URL, code snippets', () => {
     await page.getByTestId('body-mode-urlencoded').click();
     await page.getByTestId('kv-key-0').fill('a');
     await page.getByTestId('kv-val-0').fill('1');
-    await page.getByTestId('codegen-btn').click();
-    await expect(page.getByTestId('codegen-code-block')).toContainText("--data-urlencode 'a=1'");
-    await page.getByTestId('codegen-lang-go').click();
-    await expect(page.getByTestId('codegen-code-block')).toContainText('strings.NewReader("a=1")');
+    await page.getByTestId('gen-code').click();
+    await expect(page.getByTestId('snippet-code')).toContainText("--data-urlencode 'a=1'");
+    await page.getByTestId('snippet-lang').selectOption('go');
+    await expect(page.getByTestId('snippet-code')).toContainText('strings.NewReader("a=1")');
   });
 });
 

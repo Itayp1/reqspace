@@ -142,8 +142,8 @@ test.describe('Global Settings', () => {
     await searchShortcut.fill('ctrl+j');
     await page.getByTestId('global-settings-close-btn').click();
     // [UI-F02] the search button tooltip follows the rebind; the help text has no raw syntax
-    await expect(page.locator('button[title^="Global search"]').first()).toHaveAttribute('aria-keyshortcuts', /J$/);
-    await expect(page.locator('button[title^="Global search"]').first()).toHaveAttribute('title', /J\)$/);
+    await expect(page.getByTestId('search-btn')).toHaveAttribute('aria-keyshortcuts', /J$/);
+    await expect(page.getByTestId('search-btn')).toHaveAttribute('title', 'Search requests');
 
     const dialog = page.getByRole('dialog', { name: 'Global search' });
     await page.keyboard.press('Control+j');

@@ -59,7 +59,7 @@ describe('EnvironmentSidebar globals', () => {
 
     const globals = document.querySelector('[data-testid="env-globals-btn"]');
     expect(globals).toBeTruthy();
-    expect(globals!.textContent).toContain('Globals');
+    expect(globals!.textContent).toContain('Global');
   });
 
   it('COLLECTION-ENV: a limited member with no environment is told why, with no Create button', async () => {

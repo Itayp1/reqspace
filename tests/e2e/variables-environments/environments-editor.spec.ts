@@ -88,7 +88,7 @@ test.describe('Environments Operations', () => {
     await page.getByTestId('tab-environments').click();
 
     // 1. Setup Globals
-    await page.getByText('Globals (Common)').click();
+    await page.getByText('Global', { exact: true }).click();
     await page.getByTestId('add-env-var-btn').click();
     await page.getByTestId('add-var-text').click();
     await page.getByTestId('env-var-key-0').fill('api_key');
@@ -793,7 +793,7 @@ test.describe('ENV-PERSIST-ALL: Persist all current values', () => {
     expect((await page.request.put(`/api/workspaces/${wsId}/global-environment`, { data: { variables: [ev('g', 'gi', 'gc')] } })).ok()).toBeTruthy();
     await page.reload();
     await page.getByTestId('tab-environments').click();
-    await page.getByText('Globals (Common)').click();
+    await page.getByText('Global', { exact: true }).click();
     await page.getByTestId('env-persist-all-btn').click();
     await page.getByTestId('confirm-btn').click();
     await page.getByTestId('env-save-btn').click();
@@ -987,7 +987,7 @@ test.describe('environment conflicts across client sessions', () => {
 
   test('Globals: another session\'s save under my edits asks before overwriting', async ({ page }) => {
     const { wsId } = await openEnv(page, 'globsess');
-    await page.getByText('Globals (Common)').click();
+    await page.getByText('Global', { exact: true }).click();
     await page.getByTestId('add-env-var-btn').click();
     await page.getByTestId('add-var-text').click();
     await page.getByTestId('env-var-key-0').fill('g');
@@ -1234,7 +1234,7 @@ test.describe('[FILE-VARS] file variables in the editor', () => {
 
     // Globals says which environments have their own.
     await fileVar(page, wsId, 'contract', Buffer.from('<contract env="all"/>'), { name: 'contract-all.xml', contentType: 'application/xml' });
-    await page.getByText('Globals (Common)').click();
+    await page.getByText('Global', { exact: true }).click();
     await expect(page.getByTestId('env-file-row-contract').getByTestId('env-var-same-name')).toHaveText('prod, dev have their own {{contract}}; there it wins over Global.');
   });
 
