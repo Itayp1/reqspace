@@ -190,7 +190,7 @@ test.describe('Share links and forks (API + share page)', () => {
     const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared', [
       {
         name: 'Login', method: 'POST', url: '{{baseUrl}}/login?phone={{phone}}&api_key=LITERALKEY',
-        params: [{ key: 'phone', value: '{{phone}}', enabled: true }, { key: 'api_key', value: 'LITERALKEY', enabled: true }],
+        params: [{ key: 'phone', value: '{{phone}}', enabled: true, description: 'Customer phone, E.164' }, { key: 'api_key', value: 'LITERALKEY', enabled: true }],
         headers: [
           { key: 'Authorization', value: 'Bearer {{token}}', enabled: true },
           { key: 'X-Api-Key', value: 'LITERALHEADER', enabled: true },
@@ -229,6 +229,8 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(login.headers.map((h: any) => h.key).sort()).toEqual(['Authorization', 'X-Trace']);
     expect(login.auth).toEqual({ type: 'bearer', bearer: { token: '{{token}}' } });
     expect(login.params.find((p: any) => p.key === 'phone').value).toBe('{{phone}}');
+    // A param's description is documentation for the reader: it is shared.
+    expect(login.params.find((p: any) => p.key === 'phone').description).toBe('Customer phone, E.164');
     expect(login.params.find((p: any) => p.key === 'api_key').value).toBe('');
     expect(JSON.parse(login.body.raw)).toEqual({ phone: '{{phone}}', password: '{{password}}', secret: '', note: 'hi' });
     expect(body.requests.find((r: any) => r.name === 'Basic').auth).toEqual({ type: 'basic' });

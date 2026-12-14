@@ -80,15 +80,16 @@ function isCardNumber(v: unknown): boolean {
 }
 const cardSecret = (key: string, v: unknown) => !placeholderOnly(v) && ((CARD_KEY_RE.test(key) && v !== '' && v != null) || isCardNumber(v));
 
-type Item = { key?: string; value?: unknown; enabled?: boolean; type?: string };
+type Item = { key?: string; value?: unknown; enabled?: boolean; type?: string; description?: unknown };
 /** Enabled key/value rows with a literal value blanked when its key looks secret. Files are never shared. */
-function safeItems(items: unknown, sensitive: RegExp, fill: Fill = BLANK): { key: string; value: string; enabled: true }[] {
+function safeItems(items: unknown, sensitive: RegExp, fill: Fill = BLANK): { key: string; value: string; enabled: true; description?: string }[] {
   if (!Array.isArray(items)) return [];
   return (items as Item[])
     .filter(i => i && typeof i.key === 'string' && i.enabled !== false && i.type !== 'file')
     .map(i => {
       const value = i.value == null ? '' : String(i.value);
-      return { key: i.key as string, value: (sensitive.test(i.key as string) && value && !placeholderOnly(value)) || cardSecret(i.key as string, value) ? fill(i.key as string) : value, enabled: true as const };
+      const description = typeof i.description === 'string' && i.description ? { description: i.description } : {};
+      return { key: i.key as string, value: (sensitive.test(i.key as string) && value && !placeholderOnly(value)) || cardSecret(i.key as string, value) ? fill(i.key as string) : value, enabled: true as const, ...description };
     });
 }
 

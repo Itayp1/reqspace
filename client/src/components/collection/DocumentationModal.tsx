@@ -70,6 +70,35 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
   }, [collectionId, folderIds, loadFolderChildren]);
   const collection = collections.find(c => c._id === collectionId);
 
+  // Key / value / description table for params and headers (enabled rows with a key only).
+  const renderKeyTable = (title: string, items: any[] | undefined, testId: string) => {
+    const rows = (items || []).filter((h: any) => h.enabled !== false && h.key);
+    if (!rows.length) return null;
+    return (
+      <div className="mb-4" data-testid={testId}>
+        <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">{title}</h4>
+        <table className="w-full text-sm text-left">
+          <thead className="text-xs text-text-muted bg-surface">
+            <tr>
+              <th className="px-3 py-2 font-medium">Key</th>
+              <th className="px-3 py-2 font-medium">Value</th>
+              <th className="px-3 py-2 font-medium">Description</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border text-text">
+            {rows.map((h: any, i: number) => (
+              <tr key={i}>
+                <td className="px-3 py-2 font-mono text-xs">{h.key}</td>
+                <td className="px-3 py-2 font-mono text-xs break-all"><MaskedValue name={h.key} value={h.value} /></td>
+                <td className="px-3 py-2 text-text-muted">{h.description || ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
   const renderRequestDocs = (request: any, level: number = 0) => {
     return (
       <div key={request._id} data-testid={`doc-request-${request.name}`} className={`mb-8 ${level > 0 ? 'ml-3 sm:ml-6 border-l border-border pl-3 sm:pl-4' : ''}`}>
@@ -87,29 +116,8 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({ collecti
           {request.url || 'No URL specified'}
         </div>
 
-        {request.headers && request.headers.filter((h: any) => h.enabled && h.key).length > 0 && (
-          <div className="mb-4">
-            <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Headers</h4>
-            <table className="w-full text-sm text-left">
-              <thead className="text-xs text-text-muted bg-surface">
-                <tr>
-                  <th className="px-3 py-2 font-medium">Key</th>
-                  <th className="px-3 py-2 font-medium">Value</th>
-                  <th className="px-3 py-2 font-medium">Description</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border text-text">
-                {request.headers.filter((h: any) => h.enabled && h.key).map((h: any, i: number) => (
-                  <tr key={i}>
-                    <td className="px-3 py-2 font-mono text-xs">{h.key}</td>
-                    <td className="px-3 py-2 font-mono text-xs break-all"><MaskedValue name={h.key} value={h.value} /></td>
-                    <td className="px-3 py-2 text-text-muted">{h.description || ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        {renderKeyTable('Query params', request.params, 'doc-params')}
+        {renderKeyTable('Headers', request.headers, 'doc-headers')}
 
         {request.body && request.body.mode !== 'none' && (
           <div className="mb-4">

@@ -1291,7 +1291,7 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     const col = await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'DocsFol' } })).json();
     const folder = await (await api.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Orders' } })).json();
     const sub = await (await api.post(`/api/collections/${idOf(col)}/folders`, { data: { name: 'Refunds', parentFolderId: idOf(folder) } })).json();
-    await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Create order', method: 'POST', url: 'https://o.test/orders', folderId: idOf(folder) } });
+    await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Create order', method: 'POST', url: 'https://o.test/orders?dryRun=true', params: [{ key: 'dryRun', value: 'true', enabled: true, description: 'Validate only, do not store' }], folderId: idOf(folder) } });
     await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Refund order', method: 'POST', url: 'https://o.test/refunds', folderId: idOf(sub) } });
     await api.post(`/api/collections/${idOf(col)}/requests`, { data: { name: 'Outside', method: 'GET', url: 'https://o.test/outside' } });
     const localEnv = await (await api.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'Laptop', variables: [{ key: 'baseUrl', currentValue: 'http://localhost:8080', type: 'default', enabled: true }] } })).json();
@@ -1303,6 +1303,8 @@ test.describe('Collection documentation and Copy to Workspace (UI)', () => {
     await expect(modal).toContainText('DocsFol / Orders Documentation');
     await expect(modal.getByTestId('doc-request-Refund order')).toBeVisible();
     await expect(modal.getByTestId('doc-request-Outside')).toHaveCount(0);
+    // Query params are documented with their descriptions.
+    await expect(modal.getByTestId('doc-request-Create order').getByTestId('doc-params')).toContainText('Validate only, do not store');
     await expect(modal.getByTestId('docs-share-link-btn')).toHaveCount(0);
     // An environment that points at localhost would not work on the reader's computer: say so.
     await expect(modal.getByTestId('docs-local-warning')).toHaveCount(0);
