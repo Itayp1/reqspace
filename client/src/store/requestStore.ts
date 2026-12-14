@@ -65,6 +65,8 @@ export interface ActiveRequest {
   body: RequestBody;
   preRequestScript?: string;
   testScript?: string;
+  /** Markdown shown in the docs and on shared links (DESCRIPTIONS). */
+  description?: string;
   comments?: any[];
   isConflicted?: boolean;
   updatedAt?: number;
