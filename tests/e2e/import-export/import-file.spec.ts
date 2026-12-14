@@ -859,6 +859,8 @@ paths:
       await expect(warnings).toContainText('CalcHttp');
       await page.getByTestId('import-open-collection').click();
       await expect(page.getByTestId('node-RpcSvc')).toBeVisible();
+      // R6-IMPORT-REVEAL: the new collection is expanded (its requests show) and scrolled into the tree.
+      await expect(page.locator('[data-testid="node-container"][data-node-id]').filter({ has: page.getByTestId('node-RpcSvc') })).toHaveAttribute('data-open', 'true');
     });
   });
 

@@ -308,8 +308,10 @@ async function syncOpenTabsRequest(id: string, change: { name: string; collectio
         if (t.tabId) { const { useConflictBanner } = await import('./conflictStore'); useConflictBanner.getState().drop(t.tabId); }
         const mark = <T extends { _id?: string; tabType?: string } | null>(x: T): T => (x && isTarget(x) ? { ...x, deletedRemotely: true } : x);
         useRequestStore.setState((s) => ({ tabs: s.tabs.map(mark), activeRequest: mark(s.activeRequest) }));
+        // R6-DUP-DELETED-NOTICE: the open tab already shows this in its deleted banner, so no toast then.
+        const bannerShown = state.activeRequest?.tabId === t.tabId && !t.lostAccess;
         // R4-FALSE-DELETED: a view-only tab has no Save, so the toast does not offer it.
-        useToastStore.getState().addToast('info', canEditCollection(t.collectionId) && !t.lostAccess
+        if (!bannerShown) useToastStore.getState().addToast('info', canEditCollection(t.collectionId) && !t.lostAccess
           ? `"${t.name}" was deleted. Your unsaved changes are still in its tab; Save keeps them as a new request.`
           : `"${t.name}" was deleted. Your unsaved changes stay in its tab until you close it.`);
       } else if (t.tabId) {

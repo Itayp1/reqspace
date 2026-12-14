@@ -315,7 +315,9 @@ describe('R4-FALSE-DELETED: deleting a folder touches only the tabs of requests 
     useCollectionStore.getState().applyFolderDeleted('f1');
     for (let i = 0; i < 5; i++) await flush();
     const said = useToastStore.getState().toasts.map((x) => x.message).join('|');
-    expect(said).toContain('"Req in" was deleted');
+    // R6-DUP-DELETED-NOTICE: "in" is the open tab, so its deleted banner says it (no toast).
+    expect(useRequestStore.getState().tabs.find((x) => x.tabId === 'in')?.deletedRemotely).toBe(true);
+    expect(said).not.toContain('"Req in" was deleted');
     expect(said).not.toContain('Salaries');
     expect(said).not.toContain('Req gone');
   });
@@ -344,6 +346,19 @@ describe('R5-STALE-BANNER-DELETED / R5-TOAST-NO-NAME', () => {
     expect(useConflictBanner.getState().byTab['t1']).toBeUndefined();
     expect(useRequestStore.getState().tabs[0].deletedRemotely).toBe(true);
     expect(useRequestStore.getState().activeRequest?.deletedRemotely).toBe(true);
+  });
+
+  it('R6-DUP-DELETED-NOTICE: a remote delete of the open dirty tab shows the banner only, no toast with the same text', async () => {
+    const { useRequestStore } = await import('./requestStore');
+    const { useToastStore } = await import('./toastStore');
+    useToastStore.setState({ toasts: [] });
+    const tab = { tabId: 't9', _id: 'r9', name: 'R9', collectionId: 'c1', folderId: null, isDirty: true } as any;
+    useRequestStore.setState({ tabs: [tab], activeTabId: 't9', activeRequest: tab });
+    useCollectionStore.setState({ requestsByFolder: { c1: [{ _id: 'r9', collectionId: 'c1' } as any] } });
+    useCollectionStore.getState().applyRequestDeleted('r9');
+    for (let i = 0; i < 5; i++) await flush();
+    expect(useRequestStore.getState().activeRequest?.deletedRemotely).toBe(true);
+    expect(useToastStore.getState().toasts.filter((x) => /was deleted/.test(x.message))).toHaveLength(0);
   });
 
   it('an unknown collection name is not quoted as "its collection"', async () => {

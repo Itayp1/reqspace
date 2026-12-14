@@ -1186,7 +1186,7 @@ const TreeFilterInput = ({ onChange }: { onChange: (debounced: string) => void }
 const FAV_OPEN_KEY = 'reqspace-favorites-open';
 
 /** Opens the collection in the tree and scrolls to it. */
-const revealCollection = (id: string) => {
+export const revealCollection = (id: string) => {
   revealState.open = new Set();
   useCollectionStore.getState().openCollection(id);
   window.dispatchEvent(new Event('reveal-in-tree'));
