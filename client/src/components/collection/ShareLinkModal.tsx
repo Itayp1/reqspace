@@ -29,7 +29,7 @@ interface ServerRow { name: string; address: string; envId: string; live: boolea
 const ADDRESS_RE = /^https?:\/\/[^\s/?#]+\S*$/i;
 
 const EXPIRY = [{ days: 1, label: '1 day' }, { days: 7, label: '1 week' }, { days: 30, label: '1 month' }];
-const SECRET_NAME_RE = /key|token|secret|password|passwd|auth/i;
+export const SECRET_NAME_RE = /key|token|secret|pass|pwd|auth|bearer|cookie|credential/i;
 const PROD_RE = /prod|live/i;
 const field = 'w-full p-2 pointer-coarse:min-h-11 border border-border rounded bg-background text-text text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/40';
 

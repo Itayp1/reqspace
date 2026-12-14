@@ -502,3 +502,11 @@ describe('GroupEditModal newer version', () => {
     expect(mocks.put).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('[R6-SECRET-NAMES] SECRET_NAME_RE', () => {
+  it('treats pass, pwd, bearer, cookie and credential names as secrets', async () => {
+    const { SECRET_NAME_RE } = await import('./ShareLinkModal');
+    for (const k of ['dbPass', 'pwd', 'bearer', 'sessionCookie', 'clientCredentials', 'apiKey', 'password']) expect(SECRET_NAME_RE.test(k), k).toBe(true);
+    for (const k of ['baseUrl', 'host', 'region']) expect(SECRET_NAME_RE.test(k), k).toBe(false);
+  });
+});
