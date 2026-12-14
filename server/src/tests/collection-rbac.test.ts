@@ -1067,6 +1067,12 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(of('owner').seesOnly).toBeUndefined();
       const asViewer = (await as('viewer').get(`/api/workspaces/${ws.id}`).expect(200)).body.members;
       expect(asViewer.some((m: any) => m.doesntSee || m.seesOnly)).toBe(false);
+      // What "Make limited" would take away from a full member (the confirmation lists it).
+      expect(of('editor').ifLimited).toEqual(expect.arrayContaining(['Orders API', 'Partners API']));
+      expect(of('editor').ifLimited).not.toContain('Payments API'); // listed there: kept
+      // A limited member has no Members tab: the roster sent to them is their own row only.
+      const asLimited = (await as('limited').get(`/api/workspaces/${ws.id}`).expect(200)).body.members;
+      expect(asLimited.map((m: any) => m.userId?._id ?? m.userId)).toEqual([U.limited.id]);
     });
     it('a removed member leaves every list (coming back starts from the role given then)', async () => {
       const temp = await SqlUser.create({ name: 'Temp', email: `ca-temp-${randomUUID().slice(0, 6)}@example.com`, passwordHash: 'hash' });

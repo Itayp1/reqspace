@@ -85,13 +85,15 @@ router.post('/', validate(schemas.createWorkspaceSchema), async (req: AuthReques
  */
 async function memberSees(workspaceId: string, members: IWorkspaceMemberRecord[]) {
   const collections = await SqlCollection.findAll({ where: { workspaceId }, attributes: ['id', 'workspaceId', 'name', 'access', 'roles'], order: [['order', 'ASC']], raw: true }) as any[];
-  const out = new Map<string, { seesOnly?: string[]; doesntSee?: string[] }>();
+  const out = new Map<string, { seesOnly?: string[]; doesntSee?: string[]; ifLimited?: string[] }>();
   for (const m of members) {
     if (m.role === 'owner') continue;
     const sees = collections.filter((c) => effectiveRole(String(m.userId), m.role, c)).map((c) => c.name);
     const not = collections.filter((c) => !effectiveRole(String(m.userId), m.role, c)).map((c) => c.name);
-    if (m.role === 'limited') out.set(String(m.userId), { seesOnly: sees });
-    else if (not.length) out.set(String(m.userId), { doesntSee: not });
+    if (m.role === 'limited') { out.set(String(m.userId), { seesOnly: sees }); continue; }
+    // What "Make limited" would take away (the confirmation lists it).
+    const ifLimited = collections.filter((c) => effectiveRole(String(m.userId), m.role, c) && !effectiveRole(String(m.userId), 'limited', c)).map((c) => c.name);
+    out.set(String(m.userId), { ...(not.length ? { doesntSee: not } : {}), ifLimited });
   }
   return out;
 }
@@ -106,6 +108,10 @@ router.get('/:id', requireWorkspaceRole('limited'), async (req: AuthRequest, res
   const isMember = req.user!.isSuperAdmin || workspace.members.some(m => String(m.userId) === String(req.user!._id));
   let members: any[] = await enrichMembers(workspace.members);
   if (!isMember) for (const m of members) if (m.userId && typeof m.userId === 'object') delete (m.userId as { email?: string }).email;
+  // A limited member has no Members tab (collection-access-spec): the roster is not theirs to read, only their own row.
+  if (!req.user!.isSuperAdmin && (req as AuthRequest & { workspaceRole?: UserRole }).workspaceRole === 'limited') {
+    members = members.filter((m) => String(typeof m.userId === 'object' ? m.userId?._id : m.userId) === String(req.user!._id));
+  }
   if (isOwner) {
     const sees = await memberSees(req.params.id, workspace.members);
     members = members.map((m) => ({ ...m, ...sees.get(String(typeof m.userId === 'object' ? m.userId._id : m.userId)) }));
