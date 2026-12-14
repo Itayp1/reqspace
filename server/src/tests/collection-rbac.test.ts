@@ -1282,12 +1282,17 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       const vf = (await as('viewer').post(`/api/collections/${col.id}/fork`, { targetWorkspaceId: vp.id }).expect(201)).body.fork.collection._id;
       const seen = await forkContent(vf);
       expect(seen).not.toMatch(SECRET);
+      // With an encryption key set a leaked secret would be stored encrypted: a masked copy holds no encrypted value.
+      expect(seen).not.toMatch(/v1\.gcm\./);
       expect(seen).toContain('plain-value');
       expect(seen).toContain('Accept');
       // An editor's fork is a full copy.
       const ep = await personalOf('editor2');
       const ef = (await as('editor2').post(`/api/collections/${col.id}/fork`, { targetWorkspaceId: ep.id }).expect(201)).body.fork.collection._id;
-      expect(await forkContent(ef)).toMatch(/AUTH-SECRET-1/);
+      // The editor's copy keeps the token: stored encrypted when a key is set, so check it is not blank, not its text.
+      const editorFork = await forkContent(ef);
+      expect(editorFork).toMatch(/HDR-SECRET-1/);
+      expect(editorFork).toMatch(/\\"token\\":\\"(AUTH-SECRET-1|v1\.gcm\.[^\\]+)\\"/);
       // Source changes reach the viewer's fork (sync still works), without the new secrets.
       const { syncForksOfCollection } = await import('../routes/forks');
       await SqlRequest.update({ url: 'http://x.test/pay2', headers: JSON.stringify([{ key: 'Authorization', value: 'Bearer HDR-SECRET-2' }]) } as any, { where: { id: reqId } });
