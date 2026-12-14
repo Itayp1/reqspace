@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, buildShareSend, neededShareVariables } from './missingVariables';
+import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables } from './missingVariables';
+import { summarizeView, diffSharedViews, changeCounts } from './shareDrafts';
 
 describe('findMissingVariables', () => {
   it('reports only names with no record; empty values and disabled records count as defined', () => {
@@ -73,6 +74,31 @@ describe('public share helpers', () => {
     for (const u of ['https://api.example.com', 'http://172.32.0.1', 'http://8.8.8.8']) expect(isPrivateTarget(u), u).toBe(false);
   });
 
+  it('[SHARE-LOCAL-NOTE] splits private targets into loopback and private network', () => {
+    for (const u of ['http://localhost:3000/x', 'http://app.localhost', '127.0.0.1/a', 'http://[::1]/']) expect(privateTargetKind(u), u).toBe('loopback');
+    for (const u of ['http://10.1.2.3', 'https://192.168.1.5/x', 'http://172.20.0.1', 'http://169.254.169.254/latest', 'http://box.local/', 'http://[fd00::1]/']) expect(privateTargetKind(u), u).toBe('private');
+    expect(privateTargetKind('https://api.example.com')).toBeNull();
+    expect(hostPort('http://localhost:3000/orders/7')).toBe('localhost:3000');
+    expect(hostPort('192.168.1.5/x')).toBe('192.168.1.5');
+  });
+
+  it('[SHARE-LOCAL-NOTE] privateTargetNotice: not for the page own host, and on a private page only for loopback', () => {
+    // A public page: every private target is worth a note.
+    expect(privateTargetNotice('http://localhost:3000/x', 'reqspace.example.com')).toBe('loopback');
+    expect(privateTargetNotice('http://10.0.0.5/x', 'reqspace.example.com')).toBe('private');
+    expect(privateTargetNotice('https://api.example.com/x', 'reqspace.example.com')).toBeNull();
+    // The target is the host serving the page (an instance calling its own API).
+    expect(privateTargetNotice('http://10.0.0.5:8080/x', '10.0.0.5')).toBeNull();
+    expect(privateTargetNotice('http://localhost:3000/x', 'localhost')).toBeNull();
+    // The page is on a private network: another private host is the same network, loopback is still the visitor's computer.
+    expect(privateTargetNotice('http://10.0.0.9/x', '10.0.0.5')).toBeNull();
+    expect(privateTargetNotice('http://box.local/x', 'intranet.local')).toBeNull();
+    expect(privateTargetNotice('http://127.0.0.1:9/x', 'localhost')).toBe('loopback');
+    expect(privateTargetNotice('http://localhost:3000/x', '10.0.0.5')).toBe('loopback');
+    // No page host (desktop app): the plain rule.
+    expect(privateTargetNotice('http://10.0.0.9/x', '')).toBe('private');
+  });
+
   it('turns the safe view into a send: placeholder auth and headers resolved, body built', () => {
     const lookup = makeShareLookup({ token: 'MINE' }, link);
     const out = buildShareSend({
@@ -112,5 +138,47 @@ describe('[NESTED-VARS] findMissingVariables follows defined values', () => {
     );
     expect(out.map((m) => m.name).sort()).toEqual(['c', 'gateway']);
     expect(out.find((m) => m.name === 'gateway')!.usedIn).toEqual(['R › URL (via Urlpop)']);
+  });
+});
+
+describe('[SHARE-LIVE] diffSharedViews: what the sharer changed, per request key', () => {
+  const req = (key: string, name: string, extra: Record<string, unknown> = {}) => ({ key, name, method: 'GET', url: 'https://api.test/' + key, headers: [], params: [], body: { mode: 'none' }, auth: { type: 'none' }, folder: null, order: 0, ...extra });
+  const view = (requests: any[], name = 'Orders API') => ({ collection: { name, description: '' }, requests });
+  const before = summarizeView(view([req('a', 'Get order'), req('b', 'Create order'), req('c', 'Delete order'), req('d', 'List orders')]));
+
+  it('same view: nothing changed', () => {
+    expect(diffSharedViews(before, before)).toEqual({ changes: [], collection: false });
+  });
+
+  it('lists added, renamed, changed (with the parts) and removed requests, and counts them', () => {
+    const after = summarizeView(view([
+      req('a', 'Get one order'),
+      req('b', 'Create order', { method: 'POST', headers: [{ key: 'X-Trace', value: '1', enabled: true }], body: { mode: 'raw', raw: '{}' } }),
+      req('d', 'List orders'),
+      req('e', 'Refund order'),
+    ]));
+    const { changes, collection } = diffSharedViews(before, after);
+    expect(collection).toBe(false);
+    expect(changes).toEqual([
+      { kind: 'added', key: 'e', name: 'Refund order' },
+      { kind: 'renamed', key: 'a', name: 'Get one order', from: 'Get order' },
+      { kind: 'changed', key: 'b', name: 'Create order', parts: ['URL', 'headers', 'body'] },
+      { kind: 'removed', key: 'c', name: 'Delete order' },
+    ]);
+    expect(changeCounts(changes)).toBe('1 request added, 1 renamed, 1 changed, 1 removed.');
+    expect(changeCounts(changes.filter(c => c.kind === 'added').concat({ kind: 'added', key: 'f', name: 'x' }))).toBe('2 requests added.');
+    expect(changeCounts([])).toBe('');
+  });
+
+  it('a renamed collection or a moved request is not a request change; a hidden value is not in the view at all', () => {
+    const after = summarizeView(view([req('a', 'Get order', { order: 3 }), req('b', 'Create order'), req('c', 'Delete order'), req('d', 'List orders')], 'Orders API v2'));
+    expect(diffSharedViews(before, after)).toEqual({ changes: [], collection: true });
+  });
+
+  it('the summary survives localStorage (the "seen" baseline after a reload)', () => {
+    const after = summarizeView(view([req('a', 'Get order', { auth: { type: 'bearer', bearer: { token: '{{token}}' } } })]));
+    const { changes } = diffSharedViews(JSON.parse(JSON.stringify(before)), after);
+    expect(changes.find(c => c.key === 'a')).toEqual({ kind: 'changed', key: 'a', name: 'Get order', parts: ['auth'] });
+    expect(changes.filter(c => c.kind === 'removed').map(c => c.key)).toEqual(['b', 'c', 'd']);
   });
 });

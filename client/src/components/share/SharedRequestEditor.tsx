@@ -22,7 +22,7 @@ export interface UsedVar { name: string; state: 'link' | 'you' | 'fill' }
  * The open part of a shared request's card: URL line, tabs and the "reset" / "changed upstream" notes.
  * Everything is controlled: the page keeps the draft in this tab's sessionStorage, nothing goes to the server.
  */
-export function SharedRequestEditor({ draft, originalAuthType, changed, edited, stale, used, linkSecret, sending, resolvedLookup, onChange, onSend, onReset, onKeepMine, onUseNew, onFocusVar }: {
+export function SharedRequestEditor({ draft, originalAuthType, changed, edited, stale, used, linkSecret, sending, resolvedLookup, onChange, onSend, onReset, onKeepMine, onUseNew, onFocusVar, sharedBy }: {
   draft: ShareDraft;
   originalAuthType: string;
   changed: ShareSection[];
@@ -38,6 +38,8 @@ export function SharedRequestEditor({ draft, originalAuthType, changed, edited, 
   onKeepMine: () => void;
   onUseNew: () => void;
   onFocusVar: (name: string) => void;
+  /** The sharer's name, for "<name> changed this request after you edited it." */
+  sharedBy?: string | null;
 }) {
   const [tab, setTab] = useState<string>('params');
   const chips = splitVarChips(draft.url);
@@ -52,7 +54,7 @@ export function SharedRequestEditor({ draft, originalAuthType, changed, edited, 
     <div data-testid="shared-request-editor" onKeyDown={onKey} className="p-3 sm:p-4 space-y-3 border-t border-border bg-surface">
       {stale && (
         <div data-testid="shared-request-stale" role="alert" className="flex flex-wrap items-center gap-2 text-sm border border-warning bg-warning-subtle text-warning rounded px-3 py-2">
-          <span className="flex-1 min-w-48">The person who shared this changed the request after you edited it.</span>
+          <span className="flex-1 min-w-48">{sharedBy || 'The person who shared this'} changed this request after you edited it.</span>
           <button type="button" data-testid="shared-request-stale-keep" onClick={onKeepMine} className="px-2 py-1 border border-border rounded bg-background text-text hover:bg-hover">Keep my version</button>
           <button type="button" data-testid="shared-request-stale-new" onClick={onUseNew} className="px-2 py-1 border border-border rounded bg-background text-text hover:bg-hover">Use the new version</button>
         </div>

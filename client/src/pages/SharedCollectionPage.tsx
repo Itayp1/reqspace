@@ -2,7 +2,7 @@ import { formatFileSize } from '../components/request/FileField';
 import { useState, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import api from '../api/axios';
-import { Play, Info, GitFork, Folder as FolderIcon, Lock, TriangleAlert, Eye, EyeOff, ChevronRight, ChevronDown } from 'lucide-react';
+import { Play, Info, GitFork, Folder as FolderIcon, Lock, TriangleAlert, Eye, EyeOff, ChevronRight, ChevronDown, WifiOff } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useToastStore } from '../store/toastStore';
 import { sendRequest, normalizeRequestUrl, EXTENSION_NOT_INSTALLED_ERROR } from '../transport';
@@ -10,11 +10,11 @@ import { useExtensionStore } from '../store/extensionStore';
 import { Badge } from '../components/ui/Badge';
 import { SharedRequestEditor, METHOD_STYLE } from '../components/share/SharedRequestEditor';
 import { SharedSnapshots } from '../components/share/SharedSnapshots';
-import { useShareDrafts } from '../utils/shareDrafts';
+import { useShareDrafts, summarizeView, diffSharedViews, changeCounts, readSeen, writeSeen, type SharedSummary, type ShareChange } from '../utils/shareDrafts';
 import { customConfirm } from '../utils/dialog';
 import { MissingVariablesModal } from '../components/collection/MissingVariablesModal';
 import {
-  shareVarsKey, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, buildShareSend,
+  shareVarsKey, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, privateTargetNotice, hostPort, buildShareSend,
   type MissingVariable,
 } from '../utils/missingVariables';
 
@@ -89,6 +89,37 @@ function whenText(iso: string): string {
   return `${d.toLocaleDateString(undefined, { dateStyle: 'medium' })} (${rel})`;
 }
 
+/** "just now", "5 minutes ago", "2 days ago". */
+function agoText(t: number): string {
+  const s = Math.round((t - Date.now()) / 1000);
+  if (s > -60) return 'just now';
+  const fmt = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  if (s > -3600) return fmt.format(Math.round(s / 60), 'minute');
+  if (s > -86_400) return fmt.format(Math.round(s / 3600), 'hour');
+  return fmt.format(Math.round(s / 86_400), 'day');
+}
+
+/** The note and tag for a request that goes to the visitor's own computer or network (spec: public-link-clarity §1). */
+const pageHost = () => (typeof window === 'undefined' ? '' : window.location.hostname);
+const TARGET_TAG = {
+  loopback: { label: 'Your computer', title: 'localhost is your own computer. Send works only if this API is running on it.' },
+  private: { label: 'Private network', title: 'This address is inside a private network. Send works only if your computer is on that network.' },
+} as const;
+
+/** The badge a request carries until the visitor clicks OK on the update banner. */
+function changeBadge(c: ShareChange): string {
+  if (c.kind === 'added') return 'New';
+  if (c.kind === 'renamed') return `Renamed · was “${c.from}”`;
+  if (c.kind === 'removed') return 'Removed';
+  return `Changed: ${(c.parts ?? []).join(', ')}`;
+}
+function changeLine(c: ShareChange): string {
+  if (c.kind === 'added') return `Added: ${c.name}`;
+  if (c.kind === 'renamed') return `Renamed: ${c.from} → ${c.name}`;
+  if (c.kind === 'removed') return `Removed: ${c.name}`;
+  return `Changed: ${c.name} (${(c.parts ?? []).join(', ')})`;
+}
+
 const SECRET_NAME = /key|token|secret|password|auth/i;
 const MASK = '••••';
 
@@ -137,7 +168,7 @@ export default function SharedCollectionPage() {
   // Now keyed by the request's per-link `key` from the server (a position would move when the list changes).
   const [executing, setExecuting] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, any>>({});
-  const [rowNotes, setRowNotes] = useState<Record<string, { kind: 'block' | 'cors'; text: string }>>({});
+  const [rowNotes, setRowNotes] = useState<Record<string, { kind: 'block' | 'cors'; text: string; changeVar?: string }>>({});
   const [openCards, setOpenCards] = useState<Record<string, boolean>>({});
   const { setShowDownloadModal } = useExtensionStore();
   const navigate = useNavigate();
@@ -150,6 +181,22 @@ export default function SharedCollectionPage() {
   const [pending, setPending] = useState<{ req: any; missing: MissingVariable[] } | null>(null);
   const [reveal, setReveal] = useState<Record<string, boolean>>({});
   const codeRef = useRef<HTMLInputElement>(null);
+  // Live updates (plan: public-link-live-updates §1-2). `changeBase` is the view the banner compares against: the last
+  // view this browser acknowledged (after a reload) or the view before the first live change; OK clears it.
+  const [changeBase, setChangeBase] = useState<{ view: SharedSummary; at?: number; live: boolean } | null>(null);
+  const [showChanges, setShowChanges] = useState(false);
+  const [changedAt, setChangedAt] = useState<number | null>(null);
+  const [offline, setOffline] = useState(false);
+  const [linkOff, setLinkOff] = useState(false);
+  const [flash, setFlash] = useState<string | null>(null);
+  const [, setTick] = useState(0);
+  const dataRef = useRef<any>(null);
+  dataRef.current = data;
+  const baseRef = useRef(changeBase);
+  baseRef.current = changeBase;
+  const changedAtRef = useRef(changedAt);
+  changedAtRef.current = changedAt;
+  const poll = useRef({ timer: undefined as ReturnType<typeof setTimeout> | undefined, fails: 0, stopped: false, busy: false, last: 0, offline: false });
 
   const linkVars: LinkVar[] = data?.variables ?? [];
   const lookup = useMemo(() => makeShareLookup(session, linkVars), [session, data]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -178,11 +225,107 @@ export default function SharedCollectionPage() {
         write(tokenKey(shortId), null);
         setGate({ locked: !!res.data.locked, attemptsUsed: res.data.attemptsUsed ?? 0, maxAttempts: res.data.maxAttempts ?? 3 });
         setData(null);
-      } else { setGate(null); setData(res.data); }
+      } else { setGate(null); setData(res.data); arrive(res.data, null); }
     })
-    .catch(err => setError(err.response?.data?.message || 'Failed to load shared collection'));
+    .catch(err => {
+      if (err.response?.status === 404) writeSeen(shortId, null); // the link is gone: so is what this browser saw of it
+      setError(err.response?.data?.message || 'Failed to load shared collection');
+    });
+
+  /**
+   * A view arrived: on page load, compare with what this browser saw last time (state B); live, compare with the view
+   * before it (state A). Changes start or grow the banner; nothing to show just refreshes the "seen" baseline.
+   */
+  const arrive = (view: any, prev: any) => {
+    if (!view?.version) return;
+    const next = summarizeView(view);
+    const keep = (changed?: number) => writeSeen(shortId, { v: view.version, at: Date.now(), view: next, changedAt: changed });
+    if (prev) {
+      const base = baseRef.current?.view ?? summarizeView(prev);
+      const d = diffSharedViews(base, next);
+      const now = Date.now();
+      setChangedAt(now);
+      if (d.changes.length || d.collection) setChangeBase(b => (b ? { ...b, live: true } : { view: base, live: true }));
+      else if (!baseRef.current) keep(now);
+      return;
+    }
+    const seen = readSeen(shortId);
+    if (seen && seen.v !== view.version) {
+      const d = diffSharedViews(seen.view, next);
+      if (d.changes.length || d.collection) { setChangeBase({ view: seen.view, at: seen.at, live: false }); return; }
+    }
+    const changed = seen?.v === view.version ? seen.changedAt : undefined;
+    setChangedAt(changed ?? null);
+    keep(changed);
+  };
+
+  /** OK on the banner: the badges and removed requests go, and this view becomes the one "seen". */
+  const acknowledge = () => {
+    const d = dataRef.current;
+    if (d?.version) writeSeen(shortId, { v: d.version, at: Date.now(), view: summarizeView(d), changedAt: changedAtRef.current ?? undefined });
+    setChangeBase(null);
+    setShowChanges(false);
+  };
+
+  const refresh = async () => {
+    const res = await api.get('/share/' + shortId, { headers: authHeaders() });
+    if (res.data?.requiresCode) { poll.current.stopped = true; await load(); return; }
+    const prev = dataRef.current;
+    setData(res.data);
+    arrive(res.data, prev);
+  };
+
+  /** Has the sharer changed the collection? Every 30 s while the page is visible, on focus, and on "Check now". */
+  const check = async () => {
+    const p = poll.current;
+    if (p.stopped || p.busy) return;
+    p.busy = true;
+    p.last = Date.now();
+    clearTimeout(p.timer);
+    let delay = 30_000;
+    const failed = (dropped: boolean) => {
+      p.fails++;
+      // One missed poll is a blip; the second one in a row (30 s later or more) is a dropped connection.
+      if (dropped && p.fails >= 2) { p.offline = true; setOffline(true); }
+      delay = Math.min(30_000 * 2 ** (p.fails - 1), 300_000);
+    };
+    try {
+      // fetch, not the api client: a dropped connection while polling is not an app fault to report.
+      const r = await fetch(`/api/share/${encodeURIComponent(shortId)}/version`, { headers: authHeaders(), cache: 'no-store', credentials: 'omit' });
+      if (r.status === 404) { p.stopped = true; setOffline(false); setLinkOff(true); writeSeen(shortId, null); return; }
+      if (r.status === 403) { p.stopped = true; await load(); return; }
+      if (!r.ok) { failed(false); return; }
+      const { v, pollAfterMs } = await r.json();
+      if (p.offline) {
+        p.offline = false;
+        setOffline(false);
+        useToastStore.getState().addToast('info', 'This page gets updates again.', undefined, 'Back online');
+      }
+      p.fails = 0;
+      delay = Number(pollAfterMs) || 30_000;
+      if (v !== dataRef.current?.version) await refresh();
+    } catch {
+      failed(true);
+    } finally {
+      p.busy = false;
+      if (!p.stopped) p.timer = setTimeout(() => { if (document.visibilityState !== 'hidden') check(); }, delay);
+    }
+  };
 
   useEffect(() => { load(); }, [shortId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const live = !!data?.version;
+  useEffect(() => {
+    if (!live) return;
+    const p = poll.current;
+    p.stopped = false;
+    p.timer = setTimeout(() => { if (document.visibilityState !== 'hidden') check(); }, 30_000);
+    // Back to the tab: check at once (a hidden tab does not poll), but not more than every 5 s.
+    const wake = () => { if (document.visibilityState === 'visible' && Date.now() - p.last > 5_000) check(); };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('focus', wake);
+    const minute = setInterval(() => setTick(t => t + 1), 60_000); // "Updated 5 minutes ago" moves on
+    return () => { p.stopped = true; clearTimeout(p.timer); clearInterval(minute); document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); };
+  }, [live, shortId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (gate && !gate.locked) codeRef.current?.focus(); }, [gate?.locked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const unlock = async (e: React.FormEvent) => {
@@ -271,6 +414,12 @@ export default function SharedCollectionPage() {
     } catch (err: any) {
       if ((err as any).code === EXTENSION_NOT_INSTALLED_ERROR) {
         setShowDownloadModal(true);
+      } else if (!err?.response && privateTargetNotice(target, pageHost())) {
+        // No answer from the visitor's own computer or network (refused, unreachable, blocked): say whose machine it is.
+        const where = privateTargetNotice(target, pageHost()) === 'loopback' ? 'on your computer' : 'on your network';
+        const v = varsInHost(req.url)[0];
+        const who = data?.sharedBy || 'the person who shared this link';
+        setRowNotes(n => ({ ...n, [index]: { kind: 'block', changeVar: v, text: `Nothing answered at ${hostPort(shownTarget)} ${where}. Is this API running there? ${v ? `If it runs somewhere else, put its address in ${v} under Variables.` : `If you don’t run it yourself, ask ${who} for the API’s address.`}` } }));
       } else if (looksLikeCors(err)) {
         setRowNotes(n => ({ ...n, [index]: { kind: 'cors', text: `Couldn't get a response from ${hostName ? new URL(normalizeRequestUrl(shownTarget)).origin : shownTarget}. Either the server can't be reached from your browser, or it doesn't accept requests from other sites (CORS). The browser extension or the desktop app avoids the second problem.` } }));
       } else {
@@ -302,10 +451,17 @@ export default function SharedCollectionPage() {
     if (!await customConfirm('Reset all requests?', `Your edits to ${n} request${n === 1 ? '' : 's'} in this tab will be lost. Variable values you typed are kept.`, 'Reset all')) return;
     drafts.resetAll();
   };
-  const focusVar = (name: string) => {
+  const focusVar = (name: string, select = false) => {
     const card = Array.from(document.querySelectorAll<HTMLElement>('[data-var-name]')).find(el => el.dataset.varName === name);
     card?.scrollIntoView?.({ block: 'center' });
-    card?.querySelector<HTMLElement>('input')?.focus();
+    const input = card?.querySelector<HTMLInputElement>('input');
+    input?.focus();
+    if (select) input?.select();
+  };
+  const goToRequest = (key: string) => {
+    document.querySelector<HTMLElement>(`[data-share-key="${CSS.escape(key)}"]`)?.scrollIntoView?.({ block: 'center' });
+    setFlash(key);
+    setTimeout(() => setFlash(f => (f === key ? null : f)), 1500);
   };
 
   if (error) {
@@ -368,19 +524,36 @@ export default function SharedCollectionPage() {
   const panelNames = [...linkVars.map(v => v.key), ...neededNames.filter(u => !linkVars.some(v => v.key === u))];
   const toFill = panelNames.filter(n => !lookup(n) && !linkVars.find(v => v.key === n)?.notShared).length;
 
+  const who = data.sharedBy as string | null;
+  // What the sharer changed since the banner's base view; badges stay on the requests until OK.
+  const diff = changeBase ? diffSharedViews(changeBase.view, summarizeView(data)) : null;
+  const badges = new Map<string, ShareChange[]>();
+  for (const c of diff?.changes ?? []) badges.set(c.key, [...(badges.get(c.key) ?? []), c]);
+  const removed = (diff?.changes ?? []).filter(c => c.kind === 'removed').map(c => ({ key: c.key, ...changeBase!.view.items[c.key] }));
+  const keptEdits = (diff?.changes ?? []).filter(c => c.kind !== 'added' && drafts.hasEdit(c.key)).map(c => c.name).filter((n, i, a) => a.indexOf(n) === i);
+
+  // One note for every request that goes to the visitor's own computer or network (after variables, as edited here).
+  const targets = requests.map(r => { const e = drafts.effective(r); const url = substituteVars(e.url, lookup); return { key: r.key as string, raw: e.url as string, url, kind: privateTargetNotice(url, pageHost()) }; });
+  const localRows = targets.filter(t => t.kind);
+  const localKind = localRows.some(t => t.kind === 'loopback') ? 'loopback' : 'private';
+  // The address the note quotes: a request whose host is a variable first, since the visitor can change that one.
+  const localFirst = localRows.find(t => t.kind === localKind && varsInHost(t.raw).length) ?? localRows.find(t => t.kind === localKind);
+  const localVar = localFirst ? varsInHost(localFirst.raw)[0] : undefined;
+  const kindOf = new Map(targets.map(t => [t.key, t.kind]));
+
   const renderRequest = (orig: any) => {
     const key: string = orig.key;
     const req = drafts.effective(orig);
     const edited = drafts.isEdited(orig);
     const open = !!openCards[key];
     const toggle = () => setOpenCards(o => ({ ...o, [key]: !o[key] }));
-    const resolved = substituteVars(req.url, lookup);
     const shownUrl = substituteVars(req.url, maskedLookup);
     const chips = splitVarChips(req.url);
     const note = rowNotes[key];
     const used = usedIn(req).map(({ name }) => ({ name, state: session[name] ? 'you' as const : lookup(name) ? 'link' as const : 'fill' as const }));
+    const kind = kindOf.get(key);
     return (
-      <div key={key} data-testid="shared-request-row" className="border border-border rounded-lg bg-surface overflow-hidden">
+      <div key={key} data-testid="shared-request-row" data-share-key={key} className={'border border-border rounded-lg bg-surface overflow-hidden transition-shadow' + (flash === key ? ' ring-2 ring-primary' : '')}>
         {/* Only a row with a result needs the divider: otherwise it doubled the card's own bottom edge (UX-026). */}
         <div className={'p-4 flex items-center justify-between bg-background' + (results[key] || note || open ? ' border-b border-border' : '')}>
           <div className="flex flex-1 items-center gap-3 min-w-0">
@@ -393,8 +566,10 @@ export default function SharedCollectionPage() {
             </span>
             {/* Below sm the URL goes under the name, so neither is squeezed to a single letter (UX-024). */}
             <div className="flex flex-1 flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3 min-w-0">
-              <span data-testid="shared-request-name" title={req.name} onClick={toggle} className="font-medium truncate sm:shrink-0 sm:max-w-[65%] cursor-pointer">{req.name}</span>
+              <span data-testid="shared-request-name" dir="auto" title={req.name} onClick={toggle} className="font-medium truncate sm:shrink-0 sm:max-w-[65%] cursor-pointer">{req.name}</span>
               {edited && <Badge tone="info" data-testid="shared-request-edited-badge" title="Your changes stay in this browser tab. The shared original is not changed." className="shrink-0 self-start sm:self-auto">Edited</Badge>}
+              {kind && <Badge data-testid="shared-target-tag" data-kind={kind} title={TARGET_TAG[kind].title} className="shrink-0 self-start sm:self-auto gap-1"><Info size={12} aria-hidden="true" />{TARGET_TAG[kind].label}</Badge>}
+              {(badges.get(key) ?? []).map(c => <Badge key={c.kind} tone="info" data-testid="shared-change-badge" data-kind={c.kind} className="shrink-0 self-start sm:self-auto">{changeBadge(c)}</Badge>)}
               <span data-testid="shared-request-url" title={shownUrl} className="text-text-muted text-sm font-mono truncate sm:flex-1 sm:min-w-0">
                 {chips.map((c, i) => c.type === 'text' ? <span key={i}>{c.value}</span> : (
                   <span key={i} data-testid="shared-var-chip" data-resolved={lookup(c.value) ? 'yes' : 'no'}
@@ -433,19 +608,20 @@ export default function SharedCollectionPage() {
             onKeepMine={() => drafts.keepMine(orig)}
             onUseNew={() => drafts.reset(orig)}
             onFocusVar={focusVar}
+            sharedBy={who}
           />
         )}
 
-        {(chips.some(c => c.type === 'var') || isPrivateTarget(resolved)) && (
+        {chips.some(c => c.type === 'var') && (
           <div className="px-4 py-2 text-xs space-y-1 border-b border-border">
-            {chips.some(c => c.type === 'var') && <div data-testid="shared-resolved-url" className="font-mono break-all text-text-muted"><span className="font-sans font-medium text-text">Will send to: </span>{shownUrl}</div>}
-            {isPrivateTarget(resolved) && <div data-testid="shared-private-warning" role="note" className="flex gap-2 text-text-muted"><Info size={14} className="shrink-0 mt-0.5" aria-hidden="true" />This sends from your computer to a local address.</div>}
+            <div data-testid="shared-resolved-url" className="font-mono break-all text-text-muted"><span className="font-sans font-medium text-text">Will send to: </span>{shownUrl}</div>
           </div>
         )}
 
         {note && (
           <div data-testid={note.kind === 'cors' ? 'shared-cors-note' : 'shared-block-note'} role="alert" className="px-4 py-3 text-sm text-delete bg-delete/5 space-y-2">
             <p>{note.text}</p>
+            {note.changeVar && <button type="button" data-testid="shared-note-change-var" onClick={() => focusVar(note.changeVar!, true)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Change {note.changeVar}</button>}
             {note.kind === 'cors' && (
               <div className="flex flex-wrap gap-2 text-text">
                 <button type="button" onClick={() => setShowDownloadModal(true)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Use the browser extension or desktop app</button>
@@ -487,6 +663,20 @@ export default function SharedCollectionPage() {
           </section>
         ))}
         {reqs.map((req: any) => renderRequest(req))}
+        {removed.filter(g => (folders.some(f => f.key === g.folder) ? g.folder : null) === parent).map(g => (
+          <div key={'gone' + g.key} data-testid="shared-request-row" data-removed="true" data-share-key={g.key} className={'border border-border rounded-lg bg-surface overflow-hidden opacity-60' + (flash === g.key ? ' ring-2 ring-primary' : '')}>
+            <div className="p-4 flex items-center justify-between bg-background gap-3">
+              <div className="flex flex-1 items-center gap-3 min-w-0">
+                <span className={'text-xs font-bold px-2 py-1 rounded shrink-0 ' + (METHOD_STYLE[g.method] ?? 'bg-text-muted/20 text-text-muted')}>{g.method}</span>
+                <span data-testid="shared-request-name" dir="auto" className="font-medium truncate line-through">{g.name}</span>
+                <Badge tone="info" data-testid="shared-change-badge" data-kind="removed" className="shrink-0">Removed</Badge>
+                <span className="text-text-muted text-sm font-mono truncate min-w-0">{g.url}</span>
+              </div>
+              <button data-testid="shared-request-run-btn" disabled aria-label={`Run ${g.name}`} className="inline-flex items-center gap-1.5 bg-primary-strong text-white p-2 rounded opacity-50 shrink-0"><Play size={16} aria-hidden="true" /><span className="text-sm font-medium">Send</span></button>
+            </div>
+            <p data-testid="shared-removed-note" className="px-4 py-2 text-xs text-text-muted border-t border-border">{who || 'The person who shared this link'} removed this request. It goes away when you click OK above.</p>
+          </div>
+        ))}
       </>
     );
   };
@@ -494,10 +684,53 @@ export default function SharedCollectionPage() {
   return (
     <div className="min-h-screen bg-background text-text p-4 sm:p-8">
       <div className="max-w-4xl mx-auto">
+        {(diff || offline || linkOff) && (
+          <div className={'mb-4 space-y-2 z-10 ' + (showChanges ? '' : 'sticky top-0')}>
+            {linkOff && (
+              <div data-testid="share-link-off" role="alert" className="rounded border border-warning bg-warning-subtle text-warning px-3 py-2 text-sm">
+                <p className="font-medium">{who ? `${who} turned off this link` : 'This link was turned off'}</p>
+                <p>This page stays open until you close it, but it won’t get updates and the link won’t open again.</p>
+              </div>
+            )}
+            {offline && !linkOff && (
+              <div data-testid="share-offline" role="status" className="rounded border border-warning bg-warning-subtle text-warning px-3 py-2 text-sm flex flex-wrap items-center gap-2">
+                <WifiOff size={16} className="shrink-0" aria-hidden="true" />
+                <div className="flex-1 min-w-48">
+                  <p className="font-medium">Not getting updates right now</p>
+                  <p>The connection dropped. Changes {who || 'the person who shared this link'} makes will show here when it’s back.</p>
+                </div>
+                <button type="button" data-testid="share-check-now" onClick={() => { poll.current.last = 0; check(); }} className="ml-auto px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Check now</button>
+              </div>
+            )}
+            {diff && (
+              <div data-testid="share-update-banner" role="status" aria-live="polite" className="rounded border border-info/40 bg-info-subtle px-3 py-2 text-sm text-text">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex-1 min-w-48">
+                    <p data-testid="share-update-title" className="font-medium">{changeBase!.live
+                      ? `${who || 'The person who shared this link'} updated this collection just now`
+                      : `Changed since you last opened this page (${new Date(changeBase!.at ?? Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})`}</p>
+                    <p data-testid="share-update-summary">{[changeCounts(diff.changes), diff.collection ? 'The collection’s name or description changed.' : '', keptEdits.length ? `Your edits to ${keptEdits.join(', ')} are kept.` : ''].filter(Boolean).join(' ')}</p>
+                  </div>
+                  <div className="ml-auto flex gap-2">
+                    {diff.changes.length > 0 && <button type="button" data-testid="share-show-changes" aria-expanded={showChanges} onClick={() => setShowChanges(v => !v)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">{showChanges ? 'Hide changes' : 'Show what changed'}</button>}
+                    <button type="button" data-testid="share-changes-ok" onClick={acknowledge} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">OK</button>
+                  </div>
+                </div>
+                {showChanges && (
+                  <ul data-testid="share-change-list" className="mt-2 space-y-1">
+                    {diff.changes.map(c => (
+                      <li key={c.kind + c.key}><button type="button" data-testid="share-change-item" dir="auto" onClick={() => goToRequest(c.key)} className="underline text-left hover:text-primary-strong">{changeLine(c)}</button></li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         <div className="mb-6">
-          <h1 data-testid="shared-collection-name" className="text-2xl font-bold mb-1 break-words">{data.collection.name}</h1>
+          <h1 data-testid="shared-collection-name" dir="auto" className="text-2xl font-bold mb-1 break-words">{data.collection.name}</h1>
           <p data-testid="share-meta" className="text-sm text-text-muted">
-            {data.sharedBy ? <>Shared by {data.sharedBy} · </> : 'Shared · '}Changes you make stay in this tab · link expires {whenText(data.expiresAt)}
+            {who ? <>Shared by {who} · </> : 'Shared · '}{changedAt && <><span data-testid="share-updated">Updated {agoText(changedAt)}</span> · </>}Your edits stay in this tab · link expires {whenText(data.expiresAt)}
           </p>
           {drafts.editedCount > 0 && (
             <p data-testid="share-edits-summary" role="status" className="mt-2 text-sm text-text-muted">
@@ -569,6 +802,22 @@ export default function SharedCollectionPage() {
 
         {(linkVars.some(v => v.notShared) || data.requests.some((r: any) => (r.body?.formData ?? []).some((i: any) => i.type === 'file'))) && (
           <p data-testid="share-bar" className="mb-4 rounded border border-border bg-surface px-3 py-2 text-sm text-text-muted">Shared link · read-only. Files are not included: they show as Not shared.</p>
+        )}
+
+        {localFirst && (
+          <div data-testid="share-local-note" data-kind={localKind} role="note" className="mb-4 rounded border border-info/40 bg-info-subtle px-3 py-2 text-sm text-text flex gap-2">
+            <Info size={16} className="shrink-0 mt-0.5 text-info" aria-hidden="true" />
+            <div className="space-y-2">
+              <p className="font-medium">{localRows.length === requests.length
+                ? (localKind === 'loopback' ? 'These requests go to your own computer' : 'These requests go to a private network')
+                : (localKind === 'loopback' ? 'Requests marked “Your computer” go to your own computer' : 'Requests marked “Private network” go to a private network')}</p>
+              <p>{localKind === 'loopback'
+                ? `Their address is ${hostPort(localFirst.url)}. localhost means the computer you are using now, not ${who ? `${who}’s` : 'the sharer’s'}. They work only if this API is running on your computer.`
+                : `Their address is ${hostPort(localFirst.url)}, inside a private network. They work only if your computer is on that network.`}
+                {localVar ? ` If the API runs somewhere else, put its address in ${localVar} under Variables.` : ` If you can’t reach it, ask ${who || 'the person who shared this link'} for the API’s address.`}</p>
+              {localVar && <button type="button" data-testid="share-local-change-var" onClick={() => focusVar(localVar, true)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Change {localVar}</button>}
+            </div>
+          </div>
         )}
 
         <div className="space-y-4">

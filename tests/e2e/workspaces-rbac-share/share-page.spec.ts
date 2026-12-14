@@ -55,7 +55,7 @@ test.describe('Shared page, viewer fork, fork options', () => {
     await expect(anonPage.getByTestId('shared-collection-name')).toHaveText('Public Collection');
     await expect(anonPage.getByTestId('shared-request-name')).toHaveText('Public Request');
     await expect(anonPage.getByTestId('shared-request-url')).toHaveText('https://public.example.com/data');
-    await expect(anonPage.getByTestId('share-meta')).toContainText(/Shared.*Changes you make stay in this tab.*link expires/);
+    await expect(anonPage.getByTestId('share-meta')).toContainText(/Shared.*Your edits stay in this tab.*link expires/);
 
     // The Play button runs the request from the recipient's own browser.
     await anonPage.getByTestId('shared-request-run-btn').click();
@@ -236,11 +236,12 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await ctx.close();
   });
 
-  test('[SHARE-vars] link values fill the URL, a missing value is asked for and kept in this tab only, an empty host blocks the send, private targets warn', async ({ browser }) => {
+  test('[SHARE-vars] link values fill the URL, a missing value is asked for and kept in this tab only, an empty host blocks the send, a request to your own computer gets one note, a tag and a clear "nothing answered"', async ({ browser }) => {
+    // The page itself runs on localhost here, so "localhost" would be the page's own host (no note): 127.0.0.1 is not.
     const { link } = await seed('shpv', [
       { name: 'Login', url: '{{baseUrl}}/login?u={{phone}}' },
       { name: 'Hosty', url: 'https://{{host}}.example.com/x' },
-      { name: 'Local', url: 'http://localhost:9/x' },
+      { name: 'Local', url: 'http://127.0.0.1:9/x' },
     ], {
       accessCode: { enabled: false },
       variables: { mode: 'custom', items: [{ key: 'baseUrl', value: 'https://api.example.test' }, { key: 'phone', prompt: true }, { key: 'host', prompt: true }] },
@@ -257,9 +258,19 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await expect(page.getByTestId('share-var-input-phone')).toHaveValue('');
     const row = (n: string) => page.getByTestId('shared-request-row').filter({ hasText: n });
     await expect(row('Login').getByTestId('shared-var-chip').first()).toHaveText('{{baseUrl}}');
-    await expect(row('Local').getByTestId('shared-private-warning')).toBeVisible();
-    await expect(row('Local').getByTestId('shared-private-warning')).toHaveText('This sends from your computer to a local address.');
-    await expect(row('Local').getByTestId('shared-private-warning')).not.toHaveClass(/text-delete/); // neutral info, not an error
+    // One note above the list (not a line under every request), and a tag on the request it is about.
+    const localNote = page.getByTestId('share-local-note');
+    await expect(localNote).toHaveCount(1);
+    await expect(localNote).toHaveAttribute('role', 'note');
+    await expect(localNote).toContainText('Requests marked “Your computer” go to your own computer');
+    await expect(localNote).toContainText('Their address is 127.0.0.1:9. localhost means the computer you are using now, not ');
+    await expect(localNote).toContainText('They work only if this API is running on your computer. If you can’t reach it, ask ');
+    await expect(localNote.getByTestId('share-local-change-var')).toHaveCount(0); // the host is written in the URL
+    await expect(localNote).not.toHaveClass(/text-delete/); // neutral info, not an error
+    await expect(row('Local').getByTestId('shared-target-tag')).toHaveText('Your computer');
+    await expect(row('Local').getByTestId('shared-target-tag')).toHaveAttribute('title', 'localhost is your own computer. Send works only if this API is running on it.');
+    await expect(row('Login').getByTestId('shared-target-tag')).toHaveCount(0);
+    await expect(page.getByText('This sends from your computer to a local address.')).toHaveCount(0);
     await expect(row('Login').getByTestId('shared-request-run-btn')).toHaveText('Send'); // a visible label, not an icon only
 
     // Missing value: the public modal asks, saves to sessionStorage only, then sends.
@@ -291,6 +302,27 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await page.getByTestId('shared-request-row').filter({ hasText: 'Hosty' }).getByTestId('shared-request-run-btn').click();
     await page.getByTestId('missing-variables-modal').getByRole('button', { name: 'Send with blanks' }).click();
     await expect(page.getByTestId('shared-block-note')).toContainText('Nothing was sent');
+
+    // Nothing runs on the visitor's port 9: the note says where it looked and what to do, not "CORS".
+    await row('Local').getByTestId('shared-request-run-btn').click();
+    await expect(row('Local').getByTestId('shared-block-note')).toContainText(/^Nothing answered at 127\.0\.0\.1:9 on your computer\. Is this API running there\? If you don’t run it yourself, ask .+ for the API’s address\./, { timeout: 15000 });
+    await expect(row('Local').getByTestId('shared-note-change-var')).toHaveCount(0);
+
+    // baseUrl pointed at this computer: Login gets the tag too, the note offers "Change baseUrl", and it follows the value.
+    await page.getByTestId('share-var-input-baseUrl').fill('http://127.0.0.1:1');
+    await expect(row('Login').getByTestId('shared-target-tag')).toHaveText('Your computer');
+    await expect(localNote).toContainText('Their address is 127.0.0.1:1.');
+    await expect(localNote).toContainText('If the API runs somewhere else, put its address in baseUrl under Variables.');
+    await row('Login').getByTestId('shared-request-run-btn').click();
+    await expect(row('Login').getByTestId('shared-block-note')).toContainText('Nothing answered at 127.0.0.1:1 on your computer. Is this API running there? If it runs somewhere else, put its address in baseUrl under Variables.', { timeout: 15000 });
+    await row('Login').getByTestId('shared-note-change-var').click();
+    await expect(page.getByTestId('share-var-input-baseUrl')).toBeFocused();
+    await localNote.getByTestId('share-local-change-var').click();
+    await expect(page.getByTestId('share-var-input-baseUrl')).toBeFocused();
+    expect(await page.getByTestId('share-var-input-baseUrl').evaluate((el: HTMLInputElement) => el.value.slice(el.selectionStart!, el.selectionEnd!))).toBe('http://127.0.0.1:1');
+    await page.getByTestId('share-var-input-baseUrl').fill('https://api.example.test');
+    await expect(row('Login').getByTestId('shared-target-tag')).toHaveCount(0);
+    await expect(localNote).toContainText('Their address is 127.0.0.1:9.');
     await ctx.close();
   });
 
@@ -339,7 +371,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await page.goto(`/share/${link.shortId}`);
     const meta = page.getByTestId('share-meta');
     await expect(meta).toContainText('Shared by');
-    await expect(meta).toContainText('Changes you make stay in this tab');
+    await expect(meta).toContainText('Your edits stay in this tab');
     await expect(meta).toContainText('link expires');
     await expect(meta).not.toContainText(/\d:\d\d:\d\d/); // no seconds
     await expect(page.getByTestId('share-note')).toHaveText('Signup flow for the Acme QA team');
@@ -594,7 +626,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     expect((await u.ctx.put(`/api/requests/${id}`, { data: { url: 'https://api.example.test/v2/login?k={{apiKey}}' } })).ok()).toBeTruthy();
     await page.reload();
     await row.getByTestId('shared-request-edit-toggle').click();
-    await expect(row.getByTestId('shared-request-stale')).toContainText('The person who shared this changed the request after you edited it.');
+    await expect(row.getByTestId('shared-request-stale')).toContainText(/changed this request after you edited it\./);
     await row.getByRole('button', { name: 'Keep my version' }).click();
     await expect(row.getByTestId('shared-request-stale')).toHaveCount(0);
     await expect(row.getByTestId('shared-request-url-input')).toHaveValue('https://api.example.test/login?k={{apiKey}}&u={{userId}}');
@@ -604,6 +636,106 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await row.getByRole('button', { name: 'Use the new version' }).click();
     await expect(row.getByTestId('shared-request-url-input')).toHaveValue('https://api.example.test/v3/login?k={{apiKey}}');
     await expect(row.getByTestId('shared-request-edited-badge')).toHaveCount(0);
+    await ctx.close();
+  });
+
+  test('[SHARE-live] the open page shows the sharer\'s changes in place (counts, list, badges, a removed request kept until OK), a reload lists what changed since the last visit, a link turned off says so', async ({ browser }) => {
+    const { u, link, col } = await seed('shplive', [
+      { name: 'Get order', url: 'https://api.example.test/orders/1' },
+      { name: 'Create order', method: 'POST', url: 'https://api.example.test/orders' },
+      { name: 'Delete order', method: 'DELETE', url: 'https://api.example.test/orders/1' },
+    ], { accessCode: { enabled: false } });
+    const reqs = await (await u.ctx.get(`/api/collections/${idOf(col)}/requests`)).json();
+    const idByName = (n: string) => idOf(reqs.find((r: any) => r.name === n));
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    await page.clock.install(); // the page checks for changes every 30 s
+    await page.goto(`/share/${link.shortId}`);
+    const rows = page.getByTestId('shared-request-row');
+    const row = (n: string) => rows.filter({ has: page.getByTestId('shared-request-name').filter({ hasText: new RegExp(`^${n}$`) }) });
+    await expect(rows).toHaveCount(3);
+    await expect(page.getByTestId('share-update-banner')).toHaveCount(0); // first visit: nothing to compare with
+    await expect(page.getByTestId('share-updated')).toHaveCount(0);
+
+    // The sharer adds, renames, changes and removes a request while the page is open.
+    expect((await u.ctx.post(`/api/collections/${idOf(col)}/requests`, { data: { method: 'GET', name: 'Refund order', url: 'https://api.example.test/refunds' } })).ok()).toBeTruthy();
+    expect((await u.ctx.put(`/api/requests/${idByName('Get order')}`, { data: { name: 'Get one order' } })).ok()).toBeTruthy();
+    expect((await u.ctx.put(`/api/requests/${idByName('Create order')}`, { data: { url: 'https://api.example.test/v2/orders' } })).ok()).toBeTruthy();
+    expect((await u.ctx.delete(`/api/requests/${idByName('Delete order')}`)).ok()).toBeTruthy();
+    await page.clock.fastForward(31_000);
+
+    const banner = page.getByTestId('share-update-banner');
+    await expect(banner).toHaveAttribute('role', 'status');
+    await expect(page.getByTestId('share-update-title')).toHaveText(/updated this collection just now$/);
+    await expect(page.getByTestId('share-update-summary')).toHaveText('1 request added, 1 renamed, 1 changed, 1 removed.');
+    await expect(page.getByTestId('share-updated')).toHaveText('Updated just now');
+    // Applied in place, with a badge on each request; the removed one stays, faded, until OK.
+    await expect(rows).toHaveCount(4);
+    await expect(row('Refund order').getByTestId('shared-change-badge')).toHaveText('New');
+    await expect(row('Get one order').getByTestId('shared-change-badge')).toHaveText('Renamed · was “Get order”');
+    await expect(row('Create order').getByTestId('shared-change-badge')).toHaveText('Changed: URL');
+    await expect(row('Create order').getByTestId('shared-request-url')).toContainText('/v2/orders');
+    const gone = row('Delete order');
+    await expect(gone).toHaveAttribute('data-removed', 'true');
+    await expect(gone.getByTestId('shared-change-badge')).toHaveText('Removed');
+    await expect(gone.getByTestId('shared-request-run-btn')).toBeDisabled();
+    await expect(gone.getByTestId('shared-removed-note')).toContainText('removed this request. It goes away when you click OK above.');
+
+    await page.getByTestId('share-show-changes').click();
+    await expect(page.getByTestId('share-show-changes')).toHaveText('Hide changes');
+    await expect(page.getByTestId('share-change-item')).toHaveText(['Added: Refund order', 'Renamed: Get order → Get one order', 'Changed: Create order (URL)', 'Removed: Delete order']);
+    await page.getByTestId('share-change-item').filter({ hasText: 'Added: Refund order' }).click();
+    await expect(row('Refund order')).toHaveClass(/ring-2/); // the request it points at flashes
+
+    await page.getByTestId('share-changes-ok').click();
+    await expect(banner).toHaveCount(0);
+    await expect(rows).toHaveCount(3);
+    await expect(page.getByTestId('shared-change-badge')).toHaveCount(0);
+
+    // Nothing changed: the next check shows nothing.
+    await page.clock.fastForward(31_000);
+    await expect(banner).toHaveCount(0);
+
+    // A later visit lists what changed since the last one (this browser keeps what it saw).
+    expect((await u.ctx.put(`/api/requests/${idByName('Get order')}`, { data: { name: 'Get an order' } })).ok()).toBeTruthy();
+    await page.reload();
+    await expect(page.getByTestId('share-update-title')).toContainText('Changed since you last opened this page (');
+    await expect(page.getByTestId('share-update-summary')).toHaveText('1 request renamed.');
+    await expect(row('Get an order').getByTestId('shared-change-badge')).toHaveText('Renamed · was “Get one order”');
+    await page.getByTestId('share-changes-ok').click();
+    await page.reload();
+    await expect(rows).toHaveCount(3);
+    await expect(banner).toHaveCount(0);
+
+    // The sharer turns the link off: the page stays, and says it gets no more updates.
+    expect((await u.ctx.delete(`/api/share/${link.shortId}`)).ok()).toBeTruthy();
+    await page.clock.fastForward(31_000);
+    await expect(page.getByTestId('share-link-off')).toContainText('turned off this link');
+    await expect(page.getByTestId('share-link-off')).toContainText('This page stays open until you close it, but it won’t get updates and the link won’t open again.');
+    await expect(rows).toHaveCount(3);
+    await ctx.close();
+  });
+
+  test('[SHARE-live-edit] a request the visitor edited and the sharer changed keeps the visitor\'s edit and asks, naming the sharer', async ({ browser }) => {
+    const { u, link, col } = await seed('shplived', [{ name: 'Create order', method: 'POST', url: 'https://api.example.test/orders' }], { accessCode: { enabled: false } });
+    const id = idOf((await (await u.ctx.get(`/api/collections/${idOf(col)}/requests`)).json())[0]);
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    await page.clock.install();
+    await page.goto(`/share/${link.shortId}`);
+    const row = page.getByTestId('shared-request-row');
+    await row.getByTestId('shared-request-edit-toggle').click();
+    await row.getByTestId('shared-request-url-input').fill('https://api.example.test/orders?mine=1');
+    await expect(row.getByTestId('shared-request-edited-badge')).toBeVisible();
+
+    expect((await u.ctx.put(`/api/requests/${id}`, { data: { url: 'https://api.example.test/v2/orders' } })).ok()).toBeTruthy();
+    await page.clock.fastForward(31_000);
+    await expect(page.getByTestId('share-update-summary')).toHaveText('1 request changed. Your edits to Create order are kept.');
+    await expect(row.getByTestId('shared-request-url-input')).toHaveValue('https://api.example.test/orders?mine=1'); // never overwritten
+    await expect(row.getByTestId('shared-request-stale')).toContainText(/^.+ changed this request after you edited it\./);
+    await row.getByRole('button', { name: 'Keep my version' }).click();
+    await expect(row.getByTestId('shared-request-stale')).toHaveCount(0);
+    await expect(row.getByTestId('shared-request-url-input')).toHaveValue('https://api.example.test/orders?mine=1');
     await ctx.close();
   });
 });

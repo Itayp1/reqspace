@@ -142,17 +142,47 @@ export function emptyHostVariable(url: string, lookup: VarLookup): string | null
   return null;
 }
 
-/** localhost, loopback, private ranges and link-local: a shared link that points at the recipient's own network. */
-export function isPrivateTarget(url: string): boolean {
-  let host = '';
-  try { host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : 'http://' + url).hostname.toLowerCase(); } catch { return false; }
-  host = host.replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host === '::1') return true;
+/** The host of a URL as the browser reads it (lowercase, IPv6 without brackets), or '' when it does not parse. */
+function hostOf(url: string): string {
+  try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : 'http://' + url).hostname.toLowerCase().replace(/^\[|\]$/g, ''); } catch { return ''; }
+}
+
+/** `loopback` (the visitor's own computer), `private` (a private network, link-local) or null (a public address). */
+export function privateTargetKind(url: string): 'loopback' | 'private' | null {
+  const host = hostOf(url);
+  if (!host) return null;
+  if (host === 'localhost' || host.endsWith('.localhost') || host === '::1') return 'loopback';
+  if (host.endsWith('.local')) return 'private';
   const p = host.split('.').map(Number);
   if (p.length === 4 && p.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) {
-    return p[0] === 127 || p[0] === 10 || p[0] === 0 || (p[0] === 192 && p[1] === 168) || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) || (p[0] === 169 && p[1] === 254);
+    if (p[0] === 127) return 'loopback';
+    return p[0] === 10 || p[0] === 0 || (p[0] === 192 && p[1] === 168) || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) || (p[0] === 169 && p[1] === 254) ? 'private' : null;
   }
-  return /^f[cd][0-9a-f]{2}:/.test(host) || host.startsWith('fe80:');
+  return /^f[cd][0-9a-f]{2}:/.test(host) || host.startsWith('fe80:') ? 'private' : null;
+}
+
+/** localhost, loopback, private ranges and link-local: a shared link that points at the recipient's own network. */
+export function isPrivateTarget(url: string): boolean {
+  return privateTargetKind(url) !== null;
+}
+
+/**
+ * Whether the page should tell the visitor a request goes to their own computer or network. Not when the target is the
+ * host serving this page (a reqSpace on localhost or an intranet calling its own API), and not when the page itself is
+ * on a private network and the target is too (only loopback is still worth saying there).
+ */
+export function privateTargetNotice(url: string, pageHost: string): 'loopback' | 'private' | null {
+  const kind = privateTargetKind(url);
+  if (!kind) return null;
+  const page = hostOf(pageHost);
+  if (page && hostOf(url) === page) return null;
+  if (page && privateTargetKind(page) && kind !== 'loopback') return null;
+  return kind;
+}
+
+/** `host:port` of a URL as written (the port only when there is one), for the "Their address is ..." line. */
+export function hostPort(url: string): string {
+  try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : 'http://' + url).host; } catch { return url; }
 }
 
 /**
