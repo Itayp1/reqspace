@@ -1,4 +1,5 @@
 import { hasFileRows, startEnvironmentImport } from '../environment/EnvTransfer';
+import { renameAttached } from '../../utils/collectionEnvironments';
 import { Button } from '../ui/Button';
 import { Tabs } from '../ui/Tabs';
 import { FilePicker } from '../common/FilePicker';
@@ -285,10 +286,13 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     </button>
   );
 
+  // Environments imported in this run whose name was already taken here: original name -> the name they got.
+  const envRenames = useRef(new Map<string, string>());
+
   const importReqSpaceCollection = async (json: any) => {
     if (!activeWorkspace) return;
     const { loadWorkspace, openCollection } = useCollectionStore.getState();
-    const res = await api.post('/collections/import', { workspaceId: activeWorkspace._id, collection: json });
+    const res = await api.post('/collections/import', { workspaceId: activeWorkspace._id, collection: renameAttached(json, envRenames.current) });
     await loadWorkspace(activeWorkspace._id);
     if (res.data?.collectionId) openCollection(res.data.collectionId);
     useToastStore.getState().addToast('success', `Imported ${res.data?.requests ?? 0} request(s) in ${res.data?.folders ?? 0} folder(s)`);
@@ -321,6 +325,11 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
         variables
       });
       setEnvironments([...environments, res.data]);
+      const asked = json.name || 'Imported Environment';
+      if (res.data.name !== asked) {
+        envRenames.current.set(asked, res.data.name);
+        useToastStore.getState().addToast('info', `An environment named "${asked}" already exists, so this one is "${res.data.name}".`);
+      }
       useRequestStore.getState().openEnvironmentTab(res.data._id, res.data.name);
     } catch (e) {
       console.error(e);
@@ -447,7 +456,9 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     try {
       if (activeTab === 'file') {
         if (fileQueue.length === 0) { setError('Please select a file first.'); setLoading(false); return; }
-        for (const f of fileQueue) {
+        envRenames.current.clear();
+        // Environments first, so a collection in the same run attaches the ones just imported.
+        for (const f of [...fileQueue].sort((a, b) => Number(b.format === 'environment') - Number(a.format === 'environment'))) {
           try {
             // Untouched names are left out so an invalid file still gets the server's own error.
             const doc = f.title.trim() === defaultTitle(f.parsed, f.format) ? f.parsed : withTitle(f.parsed, f.format, f.title.trim());

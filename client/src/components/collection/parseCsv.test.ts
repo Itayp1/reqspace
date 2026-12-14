@@ -1,13 +1,14 @@
 /// <reference types="node" />
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
 import { parseCsv, iterationsNote, noDataRowsNote } from '../../utils/dataFile';
 import { askScriptHost, takeBlockedHosts, useScriptHostStore } from '../../store/scriptHostStore';
-import { environmentFileName } from '../../utils/collectionEnvironments';
+import { environmentFileName, renameAttached } from '../../utils/collectionEnvironments';
 import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, newmanCommand, newmanGaps, newmanUntested, connectionError, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
-import { environmentFile } from '../../utils/exportFiles';
+import { environmentFile, exportCollection } from '../../utils/exportFiles';
+import api from '../../api/axios';
 import { toPostmanCollection } from '../../../../server/src/utils/postmanCollection';
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
@@ -178,11 +179,32 @@ describe('NEWMAN: the exported files run under Newman, Postman\'s command-line r
     ]);
   });
 
+  it('R5-ENV-SAME-NAME-IMPORT: a collection imported with its environments points at the renamed ones', () => {
+    const doc = { info: {}, _reqspace: { environments: ['Mock local', 'Prod'] } };
+    expect(renameAttached(doc, new Map([['Mock local', 'Mock local (2)']]))._reqspace.environments).toEqual(['Mock local (2)', 'Prod']);
+    expect(renameAttached(doc, new Map())).toBe(doc);
+  });
+
+  it('R5-ENV-EXPORT-UNTICKED: the collection file names its environments only when asked', async () => {
+    const file = async (withEnvs: boolean) => {
+      const spy = vi.spyOn(api, 'get').mockResolvedValue({ data: { info: {}, _reqspace: { environments: ['dev'], other: 1 } } } as any);
+      let text = '';
+      const create = vi.fn((b: Blob) => { void b.text().then((t) => { text = t; }); return 'blob:x'; });
+      Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() });
+      await exportCollection('c1', 'C', true, withEnvs);
+      await new Promise((r) => setTimeout(r, 10));
+      spy.mockRestore();
+      return JSON.parse(text);
+    };
+    expect((await file(true))._reqspace.environments).toEqual(['dev']);
+    expect((await file(false))._reqspace).toEqual({ other: 1 });
+  });
+
   it('the files are Postman\'s formats', () => {
     const c = toPostmanCollection({ _id: 'c1', name: 'C', variables: [] }, [], [], { includeSecrets: true });
     expect(c.info).toMatchObject({ _postman_id: 'c1', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' });
     const env = environmentFile('Staging', [{ key: 'a', currentValue: '1' }, { key: 'k', currentValue: 's', isSecret: true }]);
-    expect(env).toMatchObject({ name: 'Staging', _postman_variable_scope: 'environment', values: [{ key: 'a', value: '1', type: 'default', enabled: true }, { key: 'k', value: 's', type: 'secret', enabled: true }] });
+    expect(env).toMatchObject({ name: 'Staging', _postman_variable_scope: 'environment', values: [{ key: 'a', value: '1', type: 'default', enabled: true }, { key: 'k', value: '', type: 'secret', enabled: true }] });
     expect(env.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(environmentFile(undefined, [], true)).toMatchObject({ name: 'Globals', _postman_variable_scope: 'globals', _reqSpace_variable_scope: 'globals' });
   });

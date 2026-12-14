@@ -1,7 +1,12 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate } from './missingVariables';
 import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields, rememberShareAccess, shareAccessToken } from './shareDrafts';
-import { attachedEnvironments, collectionsOfEnvironment, missingIn, namesOr } from './collectionEnvironments';
+import { useCollectionStore } from '../store/collectionStore';
+const useCollectionStoreCols = (collections: any[]) => useCollectionStore.setState({ collections });
+import { useEnvironmentStore } from '../store/environmentStore';
+import { useRequestStore } from '../store/requestStore';
+import { useAuthStore } from '../store/authStore';
+import { closeTabsOfGoneEnvironments, collectionsWithoutAttachRight, attachedEnvironments, collectionsOfEnvironment, missingIn, namesOr, scriptSetNames } from './collectionEnvironments';
 
 describe('findMissingVariables', () => {
   it('reports only names with no record; empty values and disabled records count as defined', () => {
@@ -317,6 +322,25 @@ describe('COLLECTION-ENV: environments attached to a collection', () => {
   });
   it('names what an environment misses (Globals count) and joins names with or', () => {
     expect(missingIn(env('dev', ['a']), ['a', 'b', 'g'], env('globals', ['g']))).toEqual(['b']);
+    // R5-ENV-MISSING-HINT: collection / profile variables count as defined, names scripts set are not asked for.
+    expect(missingIn(env('dev', ['a']), ['a', 'b', 'c'], null, ['b'])).toEqual(['c']);
+    expect(scriptSetNames(["pm.environment.set('token', 1); pm.variables.set(\"id\", 2)", undefined, 'x.get("y")'])).toEqual(['token', 'id']);
     expect([namesOr([]), namesOr(['dev']), namesOr(['dev', 'stg']), namesOr(['dev', 'stg', 'qa'])]).toEqual(['', 'dev', 'dev or stg', 'dev, stg or qa']);
+  });
+  it('R5-ENV-LIMITED-TABS: the tab of an environment that left the list closes', () => {
+    const closed = vi.fn();
+    const orig = useRequestStore.getState().closeEnvironmentTab;
+    useRequestStore.setState({ closeEnvironmentTab: closed });
+    useEnvironmentStore.setState({ environments: [env('stg', [])] });
+    closeTabsOfGoneEnvironments([env('dev', []), env('stg', [])]);
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(closed).toHaveBeenCalledWith('dev');
+    useRequestStore.setState({ closeEnvironmentTab: orig });
+  });
+  it('R5-ENV-ATTACH-HINT: names the collections an editor may only view', () => {
+    useAuthStore.setState({ user: { id: 'u' } as any, activeWorkspace: { _id: 'w', myRole: 'editor' } as any });
+    const cols = [{ _id: 'a', name: 'A', myRole: 'viewer' }, { _id: 'b', name: 'B', myRole: 'editor' }, { _id: 'c', name: 'C', myRole: 'viewer', environmentIds: ['e1'] }] as any;
+    useCollectionStoreCols(cols);
+    expect(collectionsWithoutAttachRight('e1', cols).map((c) => c._id)).toEqual(['a']);
   });
 });

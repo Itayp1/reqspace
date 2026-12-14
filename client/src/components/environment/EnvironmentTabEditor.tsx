@@ -23,7 +23,7 @@ import { TEMP_SCOPE } from '../request/FileField';
 import { useFileStore, fileBytes, uploadVariableFile } from '../../store/fileStore';
 import { formatFileSize } from '../request/FileField';
 import { useCollectionStore } from '../../store/collectionStore';
-import { attachEnvironment, canAttachEnvironments, collectionsOfEnvironment, openCollectionEnvironments } from '../../utils/collectionEnvironments';
+import { attachEnvironment, canAttachEnvironments, collectionsWithoutAttachRight, collectionsOfEnvironment, openCollectionEnvironments } from '../../utils/collectionEnvironments';
 import { FileVariableRow, PasteBase64Dialog, fileFromBase64, camelName, isFileRow, isPlaceholder, limitLabel, nameError, stemMatch, type FileRowUi, type ScopeFile } from './FileVariableRow';
 
 type FileVar = EnvironmentVariable & { _new?: string };
@@ -110,6 +110,15 @@ export function EnvironmentTabEditor() {
     // env.variables / env.name by reference: a store replacement (socket or
     // reload) refreshes the buffer; keystrokes only touch localVars.
   }, [envId, env?.variables, env?.name]);
+
+  // Closing or reloading the page with unsaved edits asks first (the browser shows its own text).
+  const isDirtyNow = !!activeRequest?.isDirty;
+  useEffect(() => {
+    if (!isDirtyNow) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isDirtyNow]);
 
   // Dirty = differs from the saved env; a blank row or a reverted edit is not a change.
   const markDirty = (vars: EnvironmentVariable[], nm: string) => {
@@ -539,7 +548,10 @@ export function EnvironmentTabEditor() {
       ) : activeRequest?.isDirty ? (
         <div data-testid="env-unsaved" className="flex flex-wrap items-center gap-2 -mt-1 mb-2.5 text-xs text-warning"><AlertTriangle size={14} aria-hidden="true" className="shrink-0" /><span>Not saved yet{unsavedNames.length ? `: ${unsavedNames.join(', ')}` : ''}. Requests do not use these changes until you Save.</span></div>
       ) : (
-        <div data-testid="env-save-help" className="-mt-1 mb-2.5 text-xs text-text-muted">File variables are saved as soon as you change them. Text variables are saved with Save.</div>
+        <div data-testid="env-save-help" className="-mt-1 mb-2.5 text-xs text-text-muted">Press Save to keep your changes. File variables are saved as soon as you add them.</div>
+      )}
+      {canWrite && localVars.some((v: any) => v.scriptOriginal !== undefined) && (
+        <div data-testid="env-script-values-note" className="flex items-center gap-1.5 -mt-1 mb-2.5 text-xs text-text-muted"><Info size={14} aria-hidden="true" className="shrink-0" />Values set by scripts last until you reload the page. Use Persist all to keep them.</div>
       )}
       <div className="flex-1 overflow-auto border border-border rounded">
         {/* Below lg (the editor pane is narrow) each variable is a small card: name, type and actions on the first line,
@@ -718,6 +730,7 @@ function EnvironmentAttachedTo({ envId, envName, canWrite }: { envId: string; en
   const collections = useCollectionStore((s) => s.collections);
   const attached = collectionsOfEnvironment(envId, collections);
   const choices = canWrite ? collections.filter((c) => !c.environmentIds?.includes(envId) && canAttachEnvironments(c._id)) : [];
+  const noRight = canWrite && choices.length === 0 ? collectionsWithoutAttachRight(envId, collections) : [];
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -738,6 +751,7 @@ function EnvironmentAttachedTo({ envId, envName, canWrite }: { envId: string; en
           </button>
         ))}
       </> : <span>Not attached to any collection. Limited members can't see it.</span>}
+      {noRight.length > 0 && <span data-testid="env-attach-hint" className="basis-full">You can only view {noRight.length === 1 ? <bdi>{noRight[0].name}</bdi> : 'the other collections'}, so you can't attach this environment to {noRight.length === 1 ? 'it' : 'them'}.</span>}
       {choices.length > 0 && (
         <div ref={menuRef} className="relative">
           <button type="button" data-testid="env-attach-to-collection" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}

@@ -1125,7 +1125,7 @@ test.describe('[FILE-VARS] file variables in the editor', () => {
 
   test('Add variable > File variable: chosen, saved at once, then mode, rename, disable, replace, download and delete', async ({ page }) => {
     const { wsId } = await open(page, 'fvedit');
-    await expect(page.getByTestId('env-save-help')).toHaveText('File variables are saved as soon as you change them. Text variables are saved with Save.');
+    await expect(page.getByTestId('env-save-help')).toHaveText('Press Save to keep your changes. File variables are saved as soon as you add them.');
 
     // A new File row is empty until a file is chosen; it is never an unsaved change.
     await page.getByTestId('add-env-var-btn').click();
