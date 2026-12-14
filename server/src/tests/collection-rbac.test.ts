@@ -1363,6 +1363,27 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       expect(await restores('owner')).toHaveLength(2);
     });
 
+    it('ACTIVITY-OLD-RESTORE an old restore of a request or folder (no collectionId logged) is shown only to people who can open its collection', async () => {
+      const { SqlFolder } = await import('../db/sql-models');
+      const { logAudit } = await import('../repositories/AuditLogRepository');
+      const pay = await SqlCollection.create({ workspaceId: ws.id, name: `Old Payroll ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id, access: 'listed', roles: '[]' } as any);
+      const open = await SqlCollection.create({ workspaceId: ws.id, name: `Old Open ${randomUUID().slice(0, 4)}`, createdBy: U.owner.id } as any);
+      const r = await SqlRequest.create({ collectionId: pay.id, name: 'Old salaries', method: 'GET', url: 'http://x.test/s', createdBy: U.owner.id });
+      const binned = await SqlFolder.create({ collectionId: pay.id, name: 'Old binned', createdBy: U.owner.id } as any);
+      await as('owner').del(`/api/folders/${binned.id}`).expect(200);
+      const seen = await SqlRequest.create({ collectionId: open.id, name: 'Old open', method: 'GET', url: 'http://x.test/o', createdBy: U.owner.id });
+      const purged = randomUUID();
+      const old = (itemType: string, itemId: string, name: string) => logAudit(U.owner.id, 'trash.restore', { targetType: 'Workspace', targetId: ws.id, details: { itemType, itemId, name } });
+      await old('request', r.id, 'Old salaries');
+      await old('folder', binned.id, 'Old binned');
+      await old('request', purged, 'Old purged');
+      await old('request', seen.id, 'Old open');
+      const restores = async (who: string) => (await as(who).get(`/api/workspaces/${ws.id}/activity?limit=200`).expect(200)).body
+        .filter((a: any) => a.action === 'trash.restore' && [r.id, binned.id, purged, seen.id].includes(a.details?.itemId)).map((a: any) => a.details.name).sort();
+      expect(await restores('editor2')).toEqual(['Old open']);
+      expect(await restores('owner')).toEqual(['Old binned', 'Old open', 'Old purged', 'Old salaries']);
+    });
+
     it('R4-TREE-SECRETS live collection events reach Can view people with secret variables blank', async () => {
       const { col } = await secretCol('Live');
       const sockets = ['owner', 'editor', 'viewer'].map((k) => ({ id: `s-${k}`, data: { userId: U[k].id } }));
