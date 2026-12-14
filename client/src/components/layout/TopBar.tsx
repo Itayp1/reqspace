@@ -13,6 +13,9 @@ import { useIsGuest } from '../../utils/guestMode';
 import { useSettingsStore } from '../../store/settingsStore';
 import api from '../../api/axios';
 import { useRequestStore } from '../../store/requestStore';
+import { useCollectionStore } from '../../store/collectionStore';
+import { attachedEnvironments, chooseEnvironment } from '../../utils/collectionEnvironments';
+import type { ListboxOption } from '../ui/Listbox';
 import { CookieManagerModal } from '../common/CookieManagerModal';
 
 import GlobalSettingsModal from '../common/GlobalSettingsModal';
@@ -64,8 +67,23 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
   const isGuest = useIsGuest();
   // Viewers can't create environments in a shared workspace (the server answers 403).
   const canWriteEnvs = useAuthStore(s => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
-  const { environments, activeEnvironmentId, setActiveEnvironmentId, setEnvironments, setGlobalEnvironment, fetchUserProfileVariables, restoreActiveEnvironment } = useEnvironmentStore();
+  const { environments, activeEnvironmentId, setEnvironments, setGlobalEnvironment, fetchUserProfileVariables, restoreActiveEnvironment } = useEnvironmentStore();
   const openEnvironmentTab = useRequestStore(s => s.openEnvironmentTab);
+  // The collection of the request in front: its attached environments are listed first (collection-environment-spec).
+  const frontCollectionId = useRequestStore(s => (s.activeRequest?.tabType === 'environment' ? undefined : s.activeRequest?.collectionId));
+  const frontCollection = useCollectionStore(s => (frontCollectionId ? s.collections.find(c => c._id === frontCollectionId) : undefined));
+  const isLimited = activeWorkspace?.myRole === 'limited';
+  const envOptions = (): ListboxOption[] => {
+    const describe = (env: Environment) => { const n = env.variables.filter(v => v.enabled).length; return `${n} variable${n === 1 ? '' : 's'}`; };
+    const att = attachedEnvironments(frontCollection, environments);
+    const rest = environments.filter(e => !att.includes(e));
+    const restGroup = isLimited ? 'From your other collections' : att.length ? 'Other environments' : undefined;
+    return [
+      { value: '', label: 'No environment', ...(isLimited && !environments.length ? { noteTestId: 'env-menu-empty', note: <><b className="text-text">No environments shared with you.</b><br />Ask the owner of the collection to attach one. You can still type the values when you send.</> } : {}) },
+      ...att.map((env, i) => ({ value: env._id, label: env.name, description: describe(env), group: `For ${frontCollection!.name}`, groupTestId: 'env-menu-for', ...(i === 0 ? { tag: 'default' } : {}) })),
+      ...rest.map((env) => ({ value: env._id, label: env.name, description: describe(env), ...(restGroup ? { group: restGroup } : {}) })),
+    ];
+  };
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'general' | 'shared' | 'local' | 'tokens'>('general');
@@ -168,6 +186,9 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
           setEnvironments(res.data);
           restoreActiveEnvironment(activeWorkspace._id, res.data);
           db.environments.bulkPut(res.data.map((e: any) => ({ ...e, workspaceId: activeWorkspace._id })));
+          // What the server no longer gives this user (deleted, or not shared with a limited member) leaves this device too.
+          const keep = new Set(res.data.map((e: any) => e._id));
+          void db.environments.where('workspaceId').equals(activeWorkspace._id).filter((e: any) => !e.isGlobal && !keep.has(e._id)).delete().catch(() => {});
         }).catch((err) => console.error('Failed to load environments', err));
         api.get(`/workspaces/${activeWorkspace._id}/global-environment`).then((res) => {
           globalAnswered = true;
@@ -269,8 +290,8 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
             sheetOnMobile
             className="text-sm min-w-0 w-full sm:w-auto sm:min-w-[9rem] max-w-[14rem] max-sm:min-h-8"
             value={activeEnvironmentId || ''}
-            onChange={(v) => setActiveEnvironmentId(v || null)}
-            options={[{ value: '', label: 'No environment' }, ...environments.map((env) => { const n = env.variables.filter(v => v.enabled).length; return { value: env._id, label: env.name, description: `${n} variable${n === 1 ? '' : 's'}` }; })]}
+            onChange={(v) => chooseEnvironment(v || null)}
+            options={envOptions()}
             header="Send requests with"
             footer={[
               ...(canWriteEnvs ? [{ label: <span className="inline-flex items-center gap-1.5"><Plus size={14} aria-hidden="true" />New environment…</span>, testId: 'env-new', onSelect: requestNewEnvironment }] : []),

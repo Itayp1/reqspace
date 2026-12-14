@@ -22,6 +22,8 @@ import { removeTemp } from '../../store/fileStore';
 import { TEMP_SCOPE } from '../request/FileField';
 import { useFileStore, fileBytes, uploadVariableFile } from '../../store/fileStore';
 import { formatFileSize } from '../request/FileField';
+import { useCollectionStore } from '../../store/collectionStore';
+import { attachEnvironment, canAttachEnvironments, collectionsOfEnvironment, openCollectionEnvironments } from '../../utils/collectionEnvironments';
 import { FileVariableRow, PasteBase64Dialog, fileFromBase64, camelName, isFileRow, isPlaceholder, limitLabel, nameError, stemMatch, type FileRowUi, type ScopeFile } from './FileVariableRow';
 
 type FileVar = EnvironmentVariable & { _new?: string };
@@ -680,6 +682,7 @@ export function EnvironmentTabEditor() {
           </tbody>
         </table>
       </div>
+      {!isGlobal && <EnvironmentAttachedTo envId={env._id} envName={env.name} canWrite={canWrite} />}
       {(fileCount > 0 || storageWarn) && (
         <div data-testid="env-files-footer" className="flex flex-wrap justify-between gap-2 mt-2 text-xs text-text-muted">
           <span>{`${fileCount} file variable${fileCount === 1 ? '' : 's'} here · up to ${limitLabel(limits.maxVariableBytes)} each`}</span>
@@ -703,6 +706,56 @@ export function EnvironmentTabEditor() {
         </div>
       )}
       {pasteFor && <PasteBase64Dialog onClose={() => setPasteFor(null)} onSave={(file) => { const v = pasteFor; setPasteFor(null); void putFile(v, file); }} />}
+    </div>
+  );
+}
+
+/**
+ * The collections an environment is attached to (collection-environment-spec): a chip each (`· default` where it is the
+ * default) that opens the collection's Edit settings > Environments; editors attach it to another collection here.
+ */
+function EnvironmentAttachedTo({ envId, envName, canWrite }: { envId: string; envName: string; canWrite: boolean }) {
+  const collections = useCollectionStore((s) => s.collections);
+  const attached = collectionsOfEnvironment(envId, collections);
+  const choices = canWrite ? collections.filter((c) => !c.environmentIds?.includes(envId) && canAttachEnvironments(c._id)) : [];
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => { if (e.type === 'keydown' ? (e as KeyboardEvent).key === 'Escape' : !menuRef.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('mousedown', away);
+    document.addEventListener('keydown', away);
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', away); };
+  }, [open]);
+  return (
+    <div data-testid="env-attached-to" className="mt-3 flex flex-wrap items-center gap-2 text-xs text-text-muted">
+      {attached.length ? <>
+        <span>Attached to</span>
+        {attached.map(({ collection, isDefault }) => (
+          <button key={collection._id} type="button" data-testid={`env-attached-col-${collection._id}`} onClick={() => openCollectionEnvironments(collection._id)}
+            className="h-7 px-2 rounded-full border border-border bg-surface text-text hover:bg-hover pointer-coarse:min-h-11">
+            <bdi>{collection.name}</bdi>{isDefault ? ' · default' : ''}
+          </button>
+        ))}
+      </> : <span>Not attached to any collection. Limited members can't see it.</span>}
+      {choices.length > 0 && (
+        <div ref={menuRef} className="relative">
+          <button type="button" data-testid="env-attach-to-collection" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}
+            className="h-7 px-2 rounded border border-border text-text hover:bg-hover inline-flex items-center gap-1 pointer-coarse:min-h-11">
+            <Plus size={12} aria-hidden="true" /> Attach to a collection
+          </button>
+          {open && (
+            <div role="menu" data-testid="env-attach-menu" className="absolute z-50 bottom-full mb-1 left-0 min-w-[14rem] max-h-64 overflow-y-auto rounded-lg border border-border bg-surface-raised shadow-(--shadow-raised) py-1">
+              <div className="px-3 pt-1.5 pb-1 text-2xs font-semibold uppercase tracking-wider text-text-muted truncate">Attach <bdi>{envName}</bdi> to</div>
+              {choices.map((c) => (
+                <button key={c._id} type="button" role="menuitem" data-testid={`env-attach-opt-${c._id}`}
+                  onClick={() => { setOpen(false); void attachEnvironment(c._id, { _id: envId, name: envName }); }}
+                  className="w-full text-left px-3 py-2 text-sm text-text hover:bg-hover truncate"><bdi>{c.name}</bdi></button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

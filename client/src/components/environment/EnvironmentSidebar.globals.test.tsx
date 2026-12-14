@@ -22,9 +22,10 @@ vi.mock('../../store/requestStore', () => ({
   }),
 }));
 
+const auth = vi.hoisted(() => ({ myRole: undefined as string | undefined }));
 vi.mock('../../store/authStore', () => ({
   useAuthStore: () => ({
-    activeWorkspace: { _id: 'ws-1', name: 'Workspace' },
+    activeWorkspace: { _id: 'ws-1', name: 'Workspace', myRole: auth.myRole },
   }),
 }));
 
@@ -59,5 +60,16 @@ describe('EnvironmentSidebar globals', () => {
     const globals = document.querySelector('[data-testid="env-globals-btn"]');
     expect(globals).toBeTruthy();
     expect(globals!.textContent).toContain('Globals');
+  });
+
+  it('COLLECTION-ENV: a limited member with no environment is told why, with no Create button', async () => {
+    auth.myRole = 'limited';
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root.render(<ContextMenuProvider><EnvironmentSidebar /></ContextMenuProvider>); });
+    expect(document.querySelector('[data-testid="side-env-empty"]')!.textContent).toContain('No environments shared with you');
+    expect(document.querySelector('[data-testid="env-empty-state"]')).toBeNull();
+    auth.myRole = undefined;
   });
 });

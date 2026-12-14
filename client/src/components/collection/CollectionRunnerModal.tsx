@@ -8,6 +8,7 @@ import { useScriptHostStore } from '../../store/scriptHostStore';
 import { useEscape } from '../../hooks/useEscape';
 import { X, Play, CheckCircle, XCircle, Loader2, RotateCcw } from 'lucide-react';
 import { useEnvironmentStore } from '../../store/environmentStore';
+import { attachedEnvironments } from '../../utils/collectionEnvironments';
 import { variableLookup } from '../../utils/variables';
 import { runPreRequestScript, runTestScript, diffRequestMods } from '../../utils/scripts';
 import { useCollectionStore, type Folder } from '../../store/collectionStore';
@@ -122,7 +123,10 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   const environments = useEnvironmentStore(s => s.environments);
   // The runner's environment is for the run only: it is the active one while the run goes (so {{vars}} and
   // pm.environment writes use it), and the app's own choice comes back when the run ends.
-  const [runEnvId, setRunEnvId] = useState(() => useEnvironmentStore.getState().activeEnvironmentId || '');
+  // Starts on the collection's default environment (collection-environment-spec), else the active one.
+  const runCollection = useCollectionStore(s => s.collections.find(c => c._id === collectionId));
+  const attachedEnvs = attachedEnvironments(runCollection, environments);
+  const [runEnvId, setRunEnvId] = useState(() => attachedEnvironments(useCollectionStore.getState().collections.find(c => c._id === collectionId), useEnvironmentStore.getState().environments)[0]?._id || useEnvironmentStore.getState().activeEnvironmentId || '');
   const appEnv = useRef<{ app: string | null; run: string | null } | null>(null);
   const applyRunEnv = (envId = runEnvId) => {
     const app = appEnv.current ? appEnv.current.app : useEnvironmentStore.getState().activeEnvironmentId;
@@ -501,12 +505,20 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
             <select
               className="h-7 bg-background border border-border rounded px-2 text-text focus-visible:outline-none focus-visible:border-primary"
               aria-label="Environment"
+              data-testid="runner-env"
               value={runEnvId}
               disabled={isRunning}
               onChange={e => setRunEnvId(e.target.value)}
             >
               <option value="">No Environment</option>
-              {environments.map(e => (
+              {attachedEnvs.length ? <>
+                <optgroup label={`Attached to ${collectionName}`}>
+                  {attachedEnvs.map((e, i) => <option key={e._id} value={e._id}>{e.name}{i === 0 ? ' (default)' : ''}</option>)}
+                </optgroup>
+                {environments.length > attachedEnvs.length && <optgroup label="Other environments">
+                  {environments.filter(e => !attachedEnvs.includes(e)).map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
+                </optgroup>}
+              </> : environments.map(e => (
                 <option key={e._id} value={e._id}>{e.name}</option>
               ))}
             </select>

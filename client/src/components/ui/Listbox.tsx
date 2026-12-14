@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { ModalOverlay } from '../common/ModalOverlay';
@@ -10,6 +10,14 @@ export interface ListboxOption {
   description?: string;
   /** A CSS colour for a leading dot. */
   dot?: string;
+  /** A heading shown over the first option of each run of options with the same group. */
+  group?: string;
+  groupTestId?: string;
+  /** A small tag after the label (e.g. "default"). */
+  tag?: string;
+  /** Text shown under this option (not selectable), e.g. why the list is empty. */
+  note?: ReactNode;
+  noteTestId?: string;
 }
 
 interface ListboxProps {
@@ -223,8 +231,11 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
       >
         {shown.length === 0 && <div className="px-3 py-2 text-sm text-text-muted">No matches</div>}
         {shown.map((o, i) => (
+          <Fragment key={o.value}>
+          {o.group && o.group !== shown[i - 1]?.group && (
+            <div role="presentation" data-testid={o.groupTestId} className={`px-3 pt-2 pb-1 text-2xs font-semibold uppercase tracking-wider text-text-muted truncate ${i > 0 ? 'mt-1 border-t border-border' : ''}`}>{o.group}</div>
+          )}
           <div
-            key={o.value}
             id={optId(i)}
             role="option"
             aria-selected={o.value === value}
@@ -235,11 +246,13 @@ export function Listbox({ value, onChange, options, 'aria-label': ariaLabel, 'da
           >
             {o.dot !== undefined && <span aria-hidden="true" className="mt-1.5 w-2 h-2 rounded-full shrink-0" style={{ background: o.dot || 'var(--color-border)' }} />}
             <span className="flex-1 min-w-0">
-              <span className="block truncate">{o.label}</span>
+              <span className="flex items-center gap-1.5 min-w-0"><span className="truncate">{o.label}</span>{o.tag && <span className="shrink-0 text-2xs px-1.5 rounded bg-surface border border-border text-text-muted">{o.tag}</span>}</span>
               {o.description && <span className="block text-xs text-text-muted">{o.description}</span>}
             </span>
             {o.value === value && <Check className="w-4 h-4 mt-0.5 text-primary-strong dark:text-primary shrink-0" aria-hidden="true" />}
           </div>
+          {o.note && <div role="note" data-testid={o.noteTestId} className="px-3 py-2 text-xs text-text-muted">{o.note}</div>}
+          </Fragment>
         ))}
       </div>
       {(Array.isArray(footer) ? footer : footer ? [footer] : []).map((f, n) => (

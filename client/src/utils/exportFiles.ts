@@ -23,13 +23,13 @@ export async function exportCollection(id: string, name: string, canEdit: boolea
  * `quiet`: the caller says what was exported. `files`: the bytes of the file variables, by sha256 (base64), written
  * under `_reqSpace_files`; without them a file variable is exported by name only.
  */
-export function exportEnvironment(name: string | undefined, variables: any[], isGlobal = false, quiet = false, files?: Record<string, { contentType: string; data: string }>) {
+export function exportEnvironment(name: string | undefined, variables: any[], isGlobal = false, quiet = false, files?: Record<string, { contentType: string; data: string }>, fileName?: string) {
   const exportable = environmentFile(name, variables, isGlobal, files);
   // A Blob and an object URL: a data: URL cannot hold megabytes of files.
   const url = URL.createObjectURL(new Blob([JSON.stringify(exportable, null, 2)], { type: 'application/json' }));
   const a = document.createElement('a');
   a.setAttribute("href", url);
-  a.setAttribute("download", `${name}.reqspace_environment.json`);
+  a.setAttribute("download", fileName ?? `${name}.reqspace_environment.json`);
   document.body.appendChild(a);
   a.click();
   a.remove();

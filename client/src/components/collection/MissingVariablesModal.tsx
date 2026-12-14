@@ -103,6 +103,11 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, onCreated
   const activeEnvironmentId = useEnvironmentStore(s => s.activeEnvironmentId);
   const environments = useEnvironmentStore(s => s.environments);
   const defaultEnvId = activeEnvironmentId || environments[0]?._id || '';
+  const collection = useCollectionStore(s => s.collections.find(c => c._id === collectionId));
+  const attachedIds = collection?.environmentIds ?? [];
+  // A secret whose value this person can't see (viewers, limited members): the server sends it blank.
+  const hiddenSecrets = missing.map(m => ({ name: m.name, env: environments.find(e => e.variables?.some((v: any) => v.key === m.name && v.type === 'secret' && v.enabled !== false && !v.initialValue && !v.currentValue && !v.value)) }))
+    .filter((x): x is { name: string; env: NonNullable<typeof x.env> } => !!x.env);
   // Personal is per-user, so it is the only scope a viewer may change.
   const disabledReason = (s: Scope): string | null => {
     if (s === 'profile') return null;
@@ -117,7 +122,8 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, onCreated
     .filter(e => e._id !== activeEnvironmentId)
     .map(e => ({ env: e, names: missing.map(m => m.name).filter(n => e.variables?.some((v: any) => v.key === n && v.enabled !== false)) }))
     .filter(x => x.names.length > 0)
-    .sort((x, y) => y.names.length - x.names.length);
+    // Environments attached to the collection come first among those that cover as many (collection-environment-spec).
+    .sort((x, y) => y.names.length - x.names.length || Number(attachedIds.includes(y.env._id)) - Number(attachedIds.includes(x.env._id)));
   // Names the active environment supplies that nothing else would after a switch (globals, the collection and
   // Personal stay in effect). An environment that lacks one is not switched to: its values are copied instead.
   const has = (vars: any[] | undefined, n: string) => !!vars?.some((v: any) => v.key === n && v.enabled !== false);
@@ -215,12 +221,17 @@ function WorkspaceMissingVariables({ missing, used = [], collectionId, onCreated
           <button type="button" onClick={onCancel} disabled={busy} aria-label="Close" className="p-1 hover:bg-hover rounded focus-visible:ring-2 focus-visible:ring-primary"><X className="w-5 h-5" aria-hidden="true" /></button>
         </div>
         <div className="p-4 overflow-y-auto space-y-3">
+          {hiddenSecrets.map(({ name, env }) => (
+            <p key={name} data-testid="missing-var-secret-note" className="text-sm text-text-muted">
+              <span className="font-mono" translate="no">{`{{${name}}}`}</span> is a secret in <bdi>{env.name}</bdi>, so its value is hidden from you. Type your own value; it is saved for you only.
+            </p>
+          ))}
           {!canWrite && <p className="text-sm text-text-muted">You have view-only access, so these are saved to your Personal variables only (visible only to you, in all workspaces).</p>}
           {best && (
-            <div className="bg-surface border border-border rounded-lg p-3 flex items-center gap-3 max-sm:flex-col max-sm:items-stretch">
+            <div data-testid="missing-var-best" className="bg-surface border border-border rounded-lg p-3 flex items-center gap-3 max-sm:flex-col max-sm:items-stretch">
               <div className="min-w-0 flex-1 text-sm">
                 <div>
-                  <strong>{best.env.name}</strong> defines {best.names.length === missing.length ? (missing.length === 1 ? <>
+                  <strong>{best.env.name}</strong>{collection && attachedIds.includes(best.env._id) && <> is attached to <bdi>{collection.name}</bdi> and</>} defines {best.names.length === missing.length ? (missing.length === 1 ? <>
                     <span className="font-mono" translate="no">{best.names[0]}</span></> : (missing.length === 2 ? 'both variables' : `all ${missing.length} variables`)) : <>{best.names.length} of {missing.length} variables: {best.names.map((n, i) => <span key={n}>{i > 0 && ', '}<span className="font-mono" translate="no">{n}</span></span>)}</>}
                 </div>
                 <div className="text-xs text-text-muted">{activeEnvName ? `Active environment: ${activeEnvName}.` : 'You have no active environment.'}</div>

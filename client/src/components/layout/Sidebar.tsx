@@ -44,9 +44,11 @@ export default function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   useEffect(() => {
     const openEnvs = () => setActiveTab('environments');
     window.addEventListener('reqspace:open-environments', openEnvs);
+    const openCols = () => setActiveTab('collections');
+    window.addEventListener('reqspace:open-collections', openCols);
     const f = () => openWsModal('members');
     window.addEventListener('open-workspace-members', f);
-    return () => { window.removeEventListener('open-workspace-members', f); window.removeEventListener('reqspace:open-environments', openEnvs); };
+    return () => { window.removeEventListener('open-workspace-members', f); window.removeEventListener('reqspace:open-environments', openEnvs); window.removeEventListener('reqspace:open-collections', openCols); };
   }, []);
   const [showImportModal, setShowImportModal] = useState(false);
   const [importTab, setImportTab] = useState<'wsdl' | 'curl' | undefined>();

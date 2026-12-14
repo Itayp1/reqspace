@@ -11,6 +11,9 @@ import { useAuthStore } from '../../store/authStore';
 import { useContextMenu } from '../common/ContextMenuProvider';
 import { InlineNameInput } from '../common/InlineNameInput';
 import { CopyToWorkspaceModal } from '../collection/CopyToWorkspaceModal';
+import ConfirmModal from '../common/ConfirmModal';
+import { useCollectionStore } from '../../store/collectionStore';
+import { collectionsOfEnvironment } from '../../utils/collectionEnvironments';
 
 export default function EnvironmentSidebar() {
   const { environments } = useEnvironmentStore();
@@ -23,6 +26,9 @@ export default function EnvironmentSidebar() {
   const canWrite = useAuthStore(s => !s.activeWorkspace || ['editor', 'owner'].includes(s.activeWorkspace.myRole) || !!s.user?.isSuperAdmin);
   const { showContextMenu } = useContextMenu();
   const [copyEnv, setCopyEnv] = useState<{ id: string, name: string } | null>(null);
+  // Deleting an environment attached to collections asks first, naming them (collection-environment-spec).
+  const [deleting, setDeleting] = useState<{ id: string; name: string; collections: string[] } | null>(null);
+  const isLimited = activeWorkspace?.myRole === 'limited';
 
   // "New environment…" in the top bar's menu opens this panel with the name field ready.
   const [creating, setCreating] = useState(() => canWrite && takeNewEnvironmentRequest());
@@ -60,9 +66,12 @@ export default function EnvironmentSidebar() {
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (id: string, confirmed = false) => {
+    const env = useEnvironmentStore.getState().environments.find((e) => e._id === id);
+    const attachedTo = collectionsOfEnvironment(id, useCollectionStore.getState().collections).map((x) => x.collection.name);
+    if (!confirmed && env && attachedTo.length) { setDeleting({ id, name: env.name, collections: attachedTo }); return; }
     const { customConfirm } = await import('../../utils/dialog');
-    if (!(await customConfirm('Confirm Deletion', 'Delete environment?', 'Delete'))) return;
+    if (!confirmed && !(await customConfirm('Confirm Deletion', 'Delete environment?', 'Delete'))) return;
     try {
       await api.delete(`/environments/${id}`);
       applyEnvironmentDeleted(id);
@@ -175,7 +184,14 @@ export default function EnvironmentSidebar() {
               </div>
             );
           })}
-          {environments.length === 0 && !creating && (
+          {environments.length === 0 && !creating && isLimited && (
+            <div data-testid="side-env-empty" className="text-center mt-6 px-4">
+              <Layers size={28} className="mx-auto text-text-muted/50 mb-2" aria-hidden="true" />
+              <p className="text-xs font-semibold text-text mb-1">No environments shared with you</p>
+              <p className="text-xs text-text-muted">Environments appear here when a collection shared with you has one attached.</p>
+            </div>
+          )}
+          {environments.length === 0 && !creating && !isLimited && (
             <div data-testid="env-empty-state" className="text-center mt-6 px-4">
               <Layers size={28} className="mx-auto text-text-muted/50 mb-2" aria-hidden="true" />
               <p className="text-xs text-text-muted mb-3">No environments yet. Use one to switch values like base URLs and tokens.</p>
@@ -200,6 +216,21 @@ export default function EnvironmentSidebar() {
           )}
         </div>
         
+        {deleting && (
+          <ConfirmModal
+            testId="env-delete-dialog"
+            title={`Delete ${deleting.name}?`}
+            message={<>
+              <span data-testid="env-delete-attached" className="block"><bdi>{deleting.name}</bdi> is attached to <bdi>{deleting.collections.join(', ')}</bdi>. It will be removed from {deleting.collections.length > 1 ? 'those collections' : 'that collection'}, and limited members who saw it only there lose it.</span>
+              <span className="block mt-2">This can't be undone.</span>
+            </>}
+            confirmLabel="Delete"
+            confirmTestId="env-delete-confirm"
+            enterConfirms={false}
+            onCancel={() => setDeleting(null)}
+            onConfirm={() => { const id = deleting.id; setDeleting(null); void handleDelete(id, true); }}
+          />
+        )}
         {copyEnv && (
           <CopyToWorkspaceModal
             type="environment"
