@@ -750,6 +750,21 @@ test.describe('Runner, empty URL, code snippets', () => {
     // R5-RUN-FAILED-FETCH: a dead host is named, not just "Failed to fetch".
     await expect(modal.getByTestId('runner-fail-reason')).toHaveText('Could not connect to rcu.example.test');
   });
+
+  // R6-BLOCKED-ROW-CUT: a script call the workspace's Script hosts list blocks is shown in full on the row, with the remedy.
+  test('[R6-BLOCKED-ROW-CUT] a row failed by a blocked script call shows the whole reason and where to allow the host', async ({ page }) => {
+    const u = await newUser('blk');
+    await mkCollection(u.ctx, u.wsId, 'BlkCol', [
+      { name: 'Blocked', url: 'http://runner-test.local/b', testScript: "pm.sendRequest('http://127.0.0.1:3199/x', function (err) { pm.test('reaches the host', function () { pm.expect(err).to.be.undefined; }); });" }]);
+    await page.route('http://runner-test.local/*', (r) => r.fulfill({ status: 200, body: 'ok' }));
+    await loginAndOpenRunner(page, u.email, 'BlkCol');
+    await page.getByTestId('collection-runner-run-btn').click();
+    const modal = page.getByTestId('collection-runner-modal');
+    await expect(modal).toContainText('Failed1');
+    const reason = modal.getByTestId('runner-fail-reason');
+    await expect(reason).toContainText("is not in this workspace's Script allowed hosts");
+    await expect(reason).toHaveAttribute('title', /Add the host in Workspace settings > Script hosts/);
+  });
 });
 });
 

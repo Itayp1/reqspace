@@ -818,7 +818,9 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                   {res?.status !== undefined && !res.passed && (() => {
                     const t = res.tests?.find(x => !x.passed);
                     const why = t ? `${t.name}${t.error ? `: ${t.error}` : ''}` : res.error || (res.status >= 400 ? `Status ${res.status}` : '');
-                    return why ? <div data-testid="runner-fail-reason" className="basis-full mt-1 pl-6 text-delete truncate" title={why}>{why}</div> : null;
+                    // R6-BLOCKED-ROW-CUT: the whole reason wraps; a blocked script call also names where to allow the host.
+                    const blocked = !!res.blockedHosts?.length;
+                    return why ? <div data-testid="runner-fail-reason" className="basis-full mt-1 pl-6 text-delete [overflow-wrap:anywhere]" title={blocked ? `${why}\nAdd the host in Workspace settings > Script hosts` : why}>{why}</div> : null;
                   })()}
                 </div>
                 {isOpen && <RunRowDetails result={res} />}
