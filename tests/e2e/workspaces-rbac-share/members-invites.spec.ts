@@ -236,6 +236,7 @@ test.describe('Workspace Management', () => {
     await expect(confirm).toContainText('Member User');
     await expect(confirm).toContainText(memberEmail);
     await expect(confirm).toContainText(wsName);
+    await expect(confirm).toContainText('open invite links stop working');
     await expect(ownerPage.getByTestId('confirm-btn')).toHaveText('Remove');
     const removed = ownerPage.waitForResponse(
       (r) => r.url().includes('/members/') && r.request().method() === 'DELETE' && r.ok(),
@@ -533,6 +534,21 @@ test.describe('invite links API', () => {
     expect(await again.json()).toMatchObject({ alreadyMember: true, role: 'editor' });
     expect((await (await joiner.ctx.get(`/api/invite-links/${token}`)).json()).alreadyMember).toBe(true);
     expect((await (await owner.ctx.get(`/api/workspaces/${ws}/invite-links`)).json())[0].useCount).toBe(1);
+  });
+
+  // EXPLORE-R2-RELINK: a member removed by an owner came straight back through a link made before the removal.
+  test('removing a member turns off the open invite links, so they cannot come back through one', async () => {
+    const owner = await makeUser('rl_owner');
+    const joiner = await makeUser('rl_joiner');
+    const ws = await makeWorkspace(owner.ctx, 'Relink WS');
+    const { token } = await createLink(owner.ctx, ws, { role: 'viewer' });
+    expect((await joiner.ctx.post(`/api/invite-links/${token}/accept`)).status()).toBe(200);
+    const removed = await owner.ctx.delete(`/api/workspaces/${ws}/members/${joiner.id}`);
+    expect(removed.status()).toBe(200);
+    expect((await removed.json()).linksRevoked).toBe(1);
+    expect((await joiner.ctx.post(`/api/invite-links/${token}/accept`)).status()).toBe(410);
+    expect((await members(owner.ctx, ws)).some(m => m.userId._id === joiner.id)).toBe(false);
+    expect(await (await owner.ctx.get(`/api/workspaces/${ws}/invite-links`)).json()).toEqual([]);
   });
 
   test('an owner link makes an owner', async () => {

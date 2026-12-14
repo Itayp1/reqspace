@@ -183,7 +183,7 @@ export default function WorkspaceSettingsModal({ onClose, initialTab = 'general'
     setConfirmConfig({
       isOpen: true,
       title: 'Remove member',
-      message: `Remove ${who} from ${activeWorkspace?.name || 'this workspace'}? They lose access to all of its collections.`,
+      message: `Remove ${who} from ${activeWorkspace?.name || 'this workspace'}? They lose access to all of its collections, and open invite links stop working, so no one comes back through one.`,
       confirmLabel: 'Remove',
       onConfirm: () => {
         setConfirmConfig(prev => ({ ...prev, isOpen: false }));

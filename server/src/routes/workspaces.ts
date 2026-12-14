@@ -499,8 +499,11 @@ router.delete(
     revokeWorkspaceAccess(req.params.userId, req.params.id);
     // Their forks of this workspace's collections stay, detached, unless they can still read it (public).
     await detachForksWithoutSourceAccess(req.params.id);
+    // EXPLORE-R2-RELINK: a link is not tied to one person, so a removed member could come back through any open one.
+    const linksRevoked = isSelf ? 0 : await WorkspaceRepository.revokeAllInviteLinks(req.params.id);
+    if (linksRevoked) emitToWorkspace(req.params.id, 'workspace:members_changed', { workspaceId: req.params.id });
 
-    return res.json({ message: 'Member removed' });
+    return res.json({ message: 'Member removed', linksRevoked });
   }
 );
 

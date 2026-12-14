@@ -178,6 +178,12 @@ export const WorkspaceRepository = {
     return n > 0;
   },
 
+  /** Turns off every link of the workspace that can still be used; returns how many. */
+  async revokeAllInviteLinks(workspaceId: string): Promise<number> {
+    const [n] = await SqlWorkspaceInviteLink.update({ revokedAt: new Date() }, { where: { workspaceId, revokedAt: null, expiresAt: { [Op.gt]: new Date() } } });
+    return n;
+  },
+
   findInviteLinkByToken(token: string) {
     return SqlWorkspaceInviteLink.findOne({ where: { tokenHash: hashToken(token) } });
   },
