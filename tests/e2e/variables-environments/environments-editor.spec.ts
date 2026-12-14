@@ -1,5 +1,5 @@
 import { test, expect, API_URL, registerApi } from '../fixtures';
-import { pickOption, registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, apiAs, expandNode } from '../helpers';
+import { pickOption, registerUser, expectToast, selectWorkspace, activeWorkspaceId, expectWorkspaceListed, openNewWorkspace, apiAs, expandNode, openNodeMenu } from '../helpers';
 import { mockServer, scene, envVar, fileVar } from '../scene';
 import { request as pwRequest } from '@playwright/test';
 import fs from 'fs';
@@ -1375,5 +1375,64 @@ test.describe('[FILE-VARS] too-long values and "Used by"', () => {
     await expect(confirm).toContainText('1 request uses it: Req. It will show {{contract}} as not set.');
     await page.getByTestId('confirm-cancel-btn').click();
     expect((await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables).toHaveLength(2);
+  });
+});
+
+test.describe('[COLLECTION-ENV] environments attached to a collection', () => {
+  test('the default is picked on open, the picker lists it first, the hint offers it, and deleting it asks first', async ({ page }) => {
+    const { wsId, colId } = await scene(page);
+    const mk = async (name: string) => (await (await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name, variables: [envVar('baseUrl', `https://${name}.test`)] } })).json())._id as string;
+    const dev = await mk('dev');
+    const staging = await mk('staging');
+    await mk('prod');
+    expect((await page.request.put(`/api/collections/${colId}/environments`, { data: { environmentIds: [dev, staging] } })).ok()).toBeTruthy();
+    await page.reload();
+    await page.getByTestId('node-Col').click();
+    await page.getByTestId('node-Req').click();
+    // No environment and no choice yet: the collection's default becomes active.
+    await expectToast(page, 'info', 'The default environment of Col.');
+    await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', dev);
+    await expect(page.getByTestId('env-mismatch-hint')).toHaveCount(0);
+
+    // The picker: "For Col" with dev (default) and staging, then the others.
+    await page.getByTestId('env-select').click();
+    await expect(page.getByTestId('env-menu-for')).toHaveText('For Col');
+    await expect(page.getByTestId(`env-select-option-${dev}`)).toContainText('default');
+    await expect(page.getByTestId('env-select-list')).toContainText('Other environments');
+    await page.getByTestId('env-select-list').getByRole('option').filter({ hasText: 'prod' }).click();
+
+    // On prod: the hint under the URL offers the default; Switch goes back to it.
+    await expect(page.getByTestId('env-mismatch-hint')).toHaveText(/Col runs on dev or staging\. You're on prod\./);
+    await page.getByTestId('env-mismatch-switch').click();
+    await expect(page.getByTestId('env-select')).toHaveAttribute('data-value', dev);
+    await expect(page.getByTestId('env-mismatch-hint')).toHaveCount(0);
+
+    // The environment page says where it is attached; deleting it names the collection first.
+    await page.getByTestId('tab-environments').click();
+    await page.getByTestId('env-node-staging').click();
+    await expect(page.getByTestId('env-attached-to')).toContainText('Attached to');
+    await expect(page.getByTestId(`env-attached-col-${colId}`)).toHaveText('Col');
+    await page.getByRole('button', { name: 'Actions for staging' }).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await expect(page.getByTestId('env-delete-attached')).toContainText('staging is attached to Col. It will be removed from that collection');
+    await page.getByTestId('env-delete-confirm').click();
+    await expect(page.getByTestId('env-node-staging')).toHaveCount(0);
+    const col = ((await (await page.request.get(`/api/workspaces/${wsId}/collections`)).json()) as any[]).find((c) => (c._id ?? c.id) === colId);
+    expect(col.environmentIds).toEqual([dev]);
+  });
+
+  test('the runner starts on the default and its Newman command names that file', async ({ page }) => {
+    const { wsId, colId } = await scene(page);
+    const dev = (await (await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'dev', variables: [envVar('baseUrl', 'https://dev.test')] } })).json())._id;
+    expect((await page.request.put(`/api/collections/${colId}/environments`, { data: { environmentIds: [dev] } })).ok()).toBeTruthy();
+    await page.reload();
+    await openNodeMenu(page, 'Col');
+    await page.getByTestId('action-menu-run-collection').click();
+    await expect(page.getByTestId('runner-env')).toHaveValue(dev);
+    await page.getByTestId('collection-runner-cli-btn').click();
+    await expect(page.getByTestId('collection-runner-cli-newman')).toContainText('-e dev.postman_environment.json');
+    await page.getByTestId('runner-env').selectOption('');
+    await expect(page.getByTestId('runner-cli-export-env')).toBeDisabled();
+    await expect(page.getByTestId('runner-cli-export-env')).toHaveAttribute('title', 'Select an environment first');
   });
 });
