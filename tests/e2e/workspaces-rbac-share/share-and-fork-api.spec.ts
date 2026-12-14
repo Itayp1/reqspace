@@ -270,6 +270,42 @@ test.describe('Share links and forks (API + share page)', () => {
     expect((await owner.ctx.post(`/api/share/${byEditor}/fork`, { data: { workspaceId: wsId } })).status()).toBe(404);
   });
 
+  test('[SHARE-version] the page polls a version: it changes with what the page shows (not with a hidden secret), answers 404 once revoked and 403 without the code, and does not count as a visit', async () => {
+    const u = await newUser('shver');
+    const { colId, reqs } = await mkCollection(u.ctx, u.wsId, 'Shared', [{ name: 'S', url: 'http://x.test/a', headers: [{ key: 'Authorization', value: 'Bearer ONE', enabled: true }] }]);
+    const id = await share(u.ctx, colId);
+    const anon = await newCtx();
+    const version = async () => {
+      const res = await anon.get(`/api/share/${id}/version`);
+      expect(res.status()).toBe(200);
+      expect(res.headers()['cache-control']).toBe('no-store');
+      return (await res.json()) as { v: string; pollAfterMs: number };
+    };
+    const first = await version();
+    expect(first.pollAfterMs).toBe(30000);
+    expect((await (await anon.get(`/api/share/${id}`)).json()).version).toBe(first.v);
+    const visits = async () => (await (await u.ctx.get(`/api/share/collection/${colId}/links`)).json()).find((l: any) => l.shortId === id).accessCount;
+    const counted = await visits();
+    for (let i = 0; i < 3; i++) expect((await version()).v).toBe(first.v);
+    expect(await visits()).toBe(counted);
+
+    // The Authorization header never reaches the page, so changing it changes nothing there.
+    expect((await u.ctx.put(`/api/requests/${idOf(reqs[0])}`, { data: { headers: [{ key: 'Authorization', value: 'Bearer TWO', enabled: true }] } })).ok()).toBeTruthy();
+    expect((await version()).v).toBe(first.v);
+    expect((await u.ctx.put(`/api/requests/${idOf(reqs[0])}`, { data: { name: 'S renamed' } })).ok()).toBeTruthy();
+    const renamed = await version();
+    expect(renamed.v).not.toBe(first.v);
+    expect((await (await anon.get(`/api/share/${id}`)).json()).version).toBe(renamed.v);
+
+    const coded = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 7 } })).json();
+    expect((await anon.get(`/api/share/${coded.shortId}/version`)).status()).toBe(403);
+    const { token } = await (await anon.post(`/api/share/${coded.shortId}/unlock`, { data: { code: coded.accessCode } })).json();
+    expect((await anon.get(`/api/share/${coded.shortId}/version`, { headers: { 'x-share-token': token } })).status()).toBe(200);
+
+    expect((await u.ctx.delete(`/api/share/${id}`)).ok()).toBeTruthy();
+    expect((await anon.get(`/api/share/${id}/version`)).status()).toBe(404);
+  });
+
   test('[SHARE-code] the access code gates the link, 3 wrong codes lock it for everyone, the creator unlocks or re-codes it', async () => {
     const u = await newUser('shcode');
     const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared', [{ name: 'S', url: 'http://x.test' }]);

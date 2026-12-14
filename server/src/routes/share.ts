@@ -1,10 +1,10 @@
 import { validate } from '../middleware/validate';
 import * as schemas from '../schemas/share.schemas';
 import { Router, Request, Response } from 'express';
-import { SqlSharedLink, SqlCollection, SqlWorkspace } from '../db/sql-models';
+import { SqlSharedLink, SqlCollection, SqlWorkspace, SqlRequest, SqlFolder, SqlRequestSnapshot } from '../db/sql-models';
 import crypto from 'crypto';
 import { z } from 'zod';
-import { Op, literal } from 'sequelize';
+import { Op, literal, fn, col } from 'sequelize';
 import { sealValue } from '../utils/fieldSecrets';
 import { EnvironmentRepository, type IEnvironmentRecord } from '../repositories/EnvironmentRepository';
 import { authenticate, AuthRequest } from '../middleware/auth';
@@ -359,15 +359,8 @@ router.get('/:shortId/snapshots/:key', shareGetLimiter, shareLinkLimiter, async 
   return res.json(safeSnapshot(found.link.id, rec));
 });
 
-router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, res: Response) => {
-  // The body can hold variable values: nothing may cache it, index it, or leak the id in a Referer.
-  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
-  const found = await findLiveLink(String(req.params.shortId));
-  if (!found) return res.status(404).json({ message: GONE });
-  const { link, collection } = found;
-  // Without the code, the page learns only that one is needed (and whether the link is locked), never the collection.
-  if (!codeSatisfied(link, req)) return res.json(codeState(link));
-
+/** The page's view of a collection through a link: exactly what GET /:shortId returns, minus the code state. */
+async function buildPublicView(link: SqlSharedLink, collection: any) {
   const rawRequests = await RequestRepository.findByCollection(String(collection.id));
   // Folders are exposed by position only (no internal ids, no auth or scripts),
   // so the page can group requests the way the sidebar does (UX-023).
@@ -388,9 +381,7 @@ router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, 
     order: r.order ?? 0,
     snapshots: snapshots.filter(sn => sn.requestId === r.id).map(sn => safeSnapshotSummary(link.id, sn)),
   }));
-
-  noteAccess(link.id);
-  return res.json({
+  return {
     collection: {
       name: collection.name,
       description: collection.description
@@ -402,8 +393,63 @@ router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, 
     variables: linkVariables(link).map(v => ({ key: v.key, value: v.value ?? null, secret: !!v.secret, ...(v.notShared ? { file: v.file, notShared: true } : {}) })),
     usedVariables: usedVariableNames(safeRequests.map(({ snapshots: _s, ...r }) => r)),
     expiresAt: link.expiresAt,
-    requiresCode: false,
-  });
+  };
+}
+
+/** The version of a view: a hash of what the visitor sees, so a hidden secret edit leaves it the same. */
+const viewVersion = (view: unknown) => crypto.createHash('sha256').update(JSON.stringify(view)).digest('base64url').slice(0, 22);
+
+/**
+ * A cheap stamp of everything the view is built from (no trash filter needed: deleting removes the rows). Same stamp,
+ * same view, so the memo skips building and hashing it. Keyed by link: the request keys differ per link.
+ */
+async function viewStamp(link: SqlSharedLink, collection: any): Promise<{ stamp: string; latest: number }> {
+  const agg = (M: any) => M.findOne({ where: { collectionId: collection.id }, attributes: [[fn('COUNT', col('id')), 'n'], [fn('MAX', col('updatedAt')), 'u']], raw: true });
+  const [r, f, s] = await Promise.all([agg(SqlRequest), agg(SqlFolder), agg(SqlRequestSnapshot)]);
+  const latest = Math.max(0, ...[collection.updatedAt, r?.u, f?.u, s?.u].map((d: any) => (d ? new Date(d).getTime() || 0 : 0)));
+  return { stamp: JSON.stringify([collection.updatedAt, link.showName, r, f, s]), latest };
+}
+const versionMemo = new Map<string, { stamp: string; v: string; at: number }>();
+async function currentVersion(link: SqlSharedLink, collection: any): Promise<string> {
+  const { stamp, latest } = await viewStamp(link, collection);
+  const hit = versionMemo.get(link.id);
+  // A database that keeps whole seconds gives an edit in the same second the same stamp: trust the memo only when it
+  // was made at least a second after the latest change.
+  if (hit && hit.stamp === stamp && hit.at - latest >= 1000) return hit.v;
+  const v = viewVersion(await buildPublicView(link, collection));
+  versionMemo.delete(link.id);
+  versionMemo.set(link.id, { stamp, v, at: Date.now() });
+  if (versionMemo.size > 1000) versionMemo.delete(versionMemo.keys().next().value as string);
+  return v;
+}
+
+// The open page polls every 30 s: its own budget, so polling never eats into share-get (page loads, unlock).
+const sharePollLimiter = rateLimit({ name: 'share-poll', windowMs: 15 * 60 * 1000, max: 240, message: 'Too many requests', keyBy: (req) => 'ip:' + (req.ip ?? 'unknown') + ':' + String(req.params.shortId) });
+const sharePollLinkLimiter = rateLimit({ name: 'share-poll-link', windowMs: 15 * 60 * 1000, max: 6000, message: 'Too many requests for this link', keyBy: (req) => 'link:' + String(req.params.shortId) });
+
+/** Has the shared view changed? Every poll checks the link is still live and the code still satisfied. */
+router.get('/:shortId/version', sharePollLimiter, sharePollLinkLimiter, async (req: Request, res: Response) => {
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
+  const found = await findLiveLink(String(req.params.shortId));
+  if (!found) return res.status(404).json({ message: GONE });
+  if (!codeSatisfied(found.link, req)) return res.status(403).json({ message: 'Access code required', ...codeState(found.link) });
+  return res.json({ v: await currentVersion(found.link, found.collection), pollAfterMs: 30_000 });
+});
+
+router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, res: Response) => {
+  // The body can hold variable values: nothing may cache it, index it, or leak the id in a Referer.
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
+  const found = await findLiveLink(String(req.params.shortId));
+  if (!found) return res.status(404).json({ message: GONE });
+  const { link, collection } = found;
+  // Without the code, the page learns only that one is needed (and whether the link is locked), never the collection.
+  if (!codeSatisfied(link, req)) return res.json(codeState(link));
+
+  const view = await buildPublicView(link, collection);
+  noteAccess(link.id);
+  // "Updated <when>": the collection's last visible change time is not sent (it would date hidden edits); the page shows
+  // when it last saw the version change.
+  return res.json({ ...view, version: viewVersion(view), requiresCode: false });
 });
 
 router.post('/:shortId/unlock', shareGetLimiter, shareLinkLimiter, validate(schemas.unlockShareSchema), async (req: Request, res: Response) => {

@@ -1090,6 +1090,53 @@ describe('E2E Share - SEC-0.6', () => {
     expect(Array.isArray(await res.json())).toBe(true);
     expect((await fetch(`${BASE_URL}/api/share/collection/${collectionId}/used-variables`)).status).toBe(401);
   });
+
+  it('[SHARE-LIVE] GET /share/:id/version: v follows what the page shows (not hidden secrets), 404 once revoked, 403 without the code', async () => {
+    const col = (await call('POST', `/workspaces/${workspaceId}/collections`, cookie, { name: 'Live Col' })).data;
+    const colId = col.id || col._id;
+    const r1 = (await call('POST', `/collections/${colId}/requests`, cookie, { name: 'One', method: 'GET', url: 'https://api.example.com/one', headers: [{ key: 'Authorization', value: 'Bearer A', enabled: true }] })).data;
+    const folder = (await call('POST', `/collections/${colId}/folders`, cookie, { name: 'Group' })).data;
+    const link = (await call('POST', `/share/collection/${colId}`, cookie, { expiresInDays: 7, accessCode: { enabled: false } })).data;
+    const version = async () => { const r = await call('GET', `/share/${link.shortId}/version`, ''); expect(r.status).toBe(200); return r.data; };
+
+    const first = await version();
+    expect(typeof first.v).toBe('string');
+    expect(first.pollAfterMs).toBe(30000);
+    expect((await version()).v).toBe(first.v); // stable
+    const view = (await call('GET', `/share/${link.shortId}`, '')).data;
+    expect(view.version).toBe(first.v); // the page knows which version it shows
+
+    // A hidden secret (an Authorization header the view leaves out) changes nothing the visitor sees.
+    expect((await call('PUT', `/requests/${r1._id || r1.id}`, cookie, { headers: [{ key: 'Authorization', value: 'Bearer B', enabled: true }] })).status).toBe(200);
+    expect((await version()).v).toBe(first.v);
+
+    let last = first.v;
+    const changed = async () => { const { v } = await version(); expect(v).not.toBe(last); last = v; };
+    const r2 = (await call('POST', `/collections/${colId}/requests`, cookie, { name: 'Two', method: 'GET', url: 'https://api.example.com/two' })).data;
+    await changed(); // added
+    expect((await call('PUT', `/requests/${r2._id || r2.id}`, cookie, { name: 'Two renamed' })).status).toBe(200);
+    await changed(); // renamed
+    expect((await call('PUT', `/folders/${folder._id || folder.id}`, cookie, { name: 'Group renamed' })).status).toBe(200);
+    await changed(); // folder renamed
+    expect((await call('DELETE', `/requests/${r2._id || r2.id}`, cookie)).status).toBe(200);
+    await changed(); // deleted
+    expect((await call('GET', `/share/${link.shortId}`, '')).data.version).toBe(last);
+
+    // Polls do not count as visits.
+    const before = (await call('GET', `/share/collection/${colId}/links`, cookie)).data.find((l: any) => l.shortId === link.shortId).accessCount;
+    await version();
+    expect((await call('GET', `/share/collection/${colId}/links`, cookie)).data.find((l: any) => l.shortId === link.shortId).accessCount).toBe(before);
+
+    // A code link answers 403 without its token, 200 with it.
+    const coded = (await call('POST', `/share/collection/${colId}`, cookie, { expiresInDays: 7 })).data;
+    expect((await call('GET', `/share/${coded.shortId}/version`, '')).status).toBe(403);
+    const token = (await call('POST', `/share/${coded.shortId}/unlock`, '', { code: coded.accessCode })).data.token;
+    expect((await call('GET', `/share/${coded.shortId}/version`, '', undefined, { 'x-share-token': token })).status).toBe(200);
+
+    // Revoked: the same 404 as an unknown link.
+    expect((await call('DELETE', `/share/${link.shortId}`, cookie)).status).toBe(200);
+    expect((await call('GET', `/share/${link.shortId}/version`, '')).status).toBe(404);
+  });
 });
 });
 
