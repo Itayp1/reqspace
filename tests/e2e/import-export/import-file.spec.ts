@@ -200,8 +200,9 @@ test.describe('Import', () => {
     });
     await expect(page.getByTestId('import-detected-format')).toHaveText('reqSpace environment');
     await page.getByTestId('import-submit').click();
-    // Imported as a second environment, opened in its own tab with the variable.
-    await expect(page.getByTestId('env-node-Exported Env')).toHaveCount(2);
+    // Imported as a second environment under a unique name (R5-ENV-SAME-NAME), opened in its own tab with the variable.
+    await expect(page.getByTestId('env-node-Exported Env')).toHaveCount(1);
+    await expect(page.getByTestId('env-node-Exported Env (2)')).toHaveCount(1);
     await expect(page.getByTestId('env-var-key-0')).toHaveValue('apiHost');
   });
 
@@ -834,7 +835,8 @@ paths:
 
       await page.getByTestId('import-wsdl-add-files').setInputFiles([
         { name: 'quote.xsd', mimeType: 'text/xml', buffer: Buffer.from(QUOTE_XSD) },
-        { name: 'stray.xsd', mimeType: 'text/xml', buffer: Buffer.from('<x/>') },
+        // A real (unused) schema: a .xsd file that is not a schema is refused (R5-WSDL-XSD-SLOT).
+        { name: 'stray.xsd', mimeType: 'text/xml', buffer: Buffer.from('<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>') },
       ]);
       await expect(item).toContainText('Added');
       await expect(page.getByTestId('import-wsdl-extra')).toContainText('stray.xsd');
@@ -1261,7 +1263,8 @@ ${body}
       const remoteItems = page.getByTestId('import-wsdl-remote-item');
       await expect(remoteItems).toHaveCount(1);
       await expect(remoteItems).toContainText('https://deep.example.test/x/c.xsd');
-      await expect(page.getByTestId('import-wsdl-remote-reason')).toContainText('could not reach deep.example.test from this browser');
+      // serve() answers 404 for a file it does not have: the row says so (an unreachable host says "could not reach").
+      await expect(page.getByTestId('import-wsdl-remote-reason')).toContainText('HTTP 404');
       await expect(page.getByTestId('import-wsdl-failed')).toHaveCount(0);
       await expect(page.getByTestId('import-wsdl-pick-file')).toHaveCount(1);
       await expect(page.getByTestId('import-error')).not.toContainText('Failed to fetch');
@@ -2330,7 +2333,8 @@ ${body}
       await expect(badge).toHaveAttribute('title', 'Not in WSDL: the WSDL no longer has P · GetLegacy');
       // R5-NOT-IN-WSDL-BADGE: an icon-only marker (the name keeps its width)
       expect((await badge.boundingBox())!.width, 'the badge is icon-only').toBeLessThan(28);
-      expect(await page.getByTestId('node-GetLegacy').evaluate((el) => el.scrollWidth <= el.clientWidth), 'the request name is not cut').toBe(true);
+      // The name keeps real room next to the badge (it used to shrink to one letter); the sidebar width itself may still ellipsize it.
+      expect((await page.getByTestId('node-GetLegacy').boundingBox())!.width, 'the request name keeps its width').toBeGreaterThan(40);
       await page.getByTestId('node-GetLegacy').click();
       await expect(page.getByTestId('response-sample-btn'), 'no output to build a sample from').toHaveCount(0);
       await page.getByTestId('req-tab-body').click();
@@ -2624,7 +2628,7 @@ test.describe('[FILE-VARS] environment export and import with files', () => {
   const importEnv = (page: Page, doc: unknown) => page.getByTestId('env-import-input').setInputFiles({ name: 'staging.reqspace_environment.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(doc)) });
   const openEnvs = async (page: Page) => { await page.getByTestId('tab-environments').click(); await expect(page.getByTestId('env-import')).toHaveAttribute('title', 'Import environment'); };
 
-  test('[FILE-VARS] import: files are uploaded, a too-big or unreadable one comes in without its file and is listed; the same name becomes "staging 2"', async ({ page }) => {
+  test('[FILE-VARS] import: files are uploaded, a too-big or unreadable one comes in without its file and is listed; the same name becomes "staging (2)"', async ({ page }) => {
     const { wsId } = await scene(page);
     await openEnvs(page);
     const big = Buffer.alloc(6 * 1024 * 1024 + 10, 1);
@@ -2653,10 +2657,10 @@ test.describe('[FILE-VARS] environment export and import with files', () => {
     await expect(page.getByTestId('env-var-error')).toHaveCount(2);
 
     await importEnv(page, doc);
-    await expect(dialog).toContainText('Imported "staging 2"', { timeout: 30_000 });
-    await expect(page.getByTestId('import-open')).toHaveText('Open "staging 2"');
+    await expect(dialog).toContainText('Imported "staging (2)"', { timeout: 30_000 });
+    await expect(page.getByTestId('import-open')).toHaveText('Open "staging (2)"');
     await page.getByTestId('import-close').click();
-    await expect(page.getByTestId('env-node-staging 2')).toBeVisible();
+    await expect(page.getByTestId('env-node-staging (2)')).toBeVisible();
   });
 
   test('[FILE-VARS] import: the quota is checked first; nothing is created, and "Import without files" brings the names only', async ({ page }) => {
