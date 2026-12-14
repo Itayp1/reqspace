@@ -554,6 +554,8 @@ export function remapToRaw(issues: ValidationIssue[], raw: string, resolved: str
 /** Line and column out of a browser XML parser error (Chrome: "error on line 6 at column 23: ...", Firefox: "Line Number 4, Column 9"). */
 export function parseXmlParserError(text: string, xml?: string): { message: string; line?: number; column?: number } {
   const p = parseXmlParserPosition(text);
+  // The parser may write {namespace}ns1:id: the prefix already says it, as the document does.
+  p.message = p.message.replace(/\{[^}\s]*\}(?=[A-Za-z_][\w.-]*:)/g, '');
   return xml && p.line ? unfinishedTagAt(xml, p) ?? p : p;
 }
 

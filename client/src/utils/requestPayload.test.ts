@@ -569,6 +569,11 @@ describe('WSDL validate: pure helpers', () => {
       .toMatchObject({ line: 2, column: 9 });
   });
 
+  it('EXPLORE-R2-SOAP: a parser message names elements as written (ns1:id), not as {namespace}ns1:id', () => {
+    const msg = 'error on line 8 at column 18: Unexpected closing tag: {http://mock.local/calc}ns1:GetUser != {http://mock.local/calc}ns1:id';
+    expect(parseXmlParserError(msg).message).toBe('Unexpected closing tag: ns1:GetUser != ns1:id');
+  });
+
   it('EXPLORE-B5: a required element that is absent is reported as missing, not as the next element being unexpected', () => {
     const xml = '<q:GetUser xmlns:q="urn:u">\n  <q:email>a@b.c</q:email>\n</q:GetUser>';
     const [missing] = parseLibxmlErrors([{ rawMessage: "p.xml:2: element email: Schemas validity error : Element '{urn:u}email': This element is not expected. Expected is ( {urn:u}id )." }], scanElements(xml), xml);
