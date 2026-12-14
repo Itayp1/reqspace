@@ -726,7 +726,8 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     // A later visit lists what changed since the last one (this browser keeps what it saw).
     expect((await u.ctx.put(`/api/requests/${idByName('Get order')}`, { data: { name: 'Get an order' } })).ok()).toBeTruthy();
     await page.reload();
-    await expect(page.getByTestId('share-update-title')).toContainText('Changed since you last opened this page (');
+    // Seen earlier today: the time says when, not only the date (EXPLORE-R3-SEENTIME).
+    await expect(page.getByTestId('share-update-title')).toHaveText(/^Changed since you last opened this page \(today \d{1,2}:\d{2}/);
     await expect(page.getByTestId('share-update-summary')).toHaveText('1 request renamed.');
     await expect(row('Get an order').getByTestId('shared-change-badge')).toHaveText('Renamed · was “Get one order”');
     await page.getByTestId('share-changes-ok').click();

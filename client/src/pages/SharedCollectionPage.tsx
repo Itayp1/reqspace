@@ -93,6 +93,13 @@ function whenText(iso: string): string {
   return `${d.toLocaleDateString(undefined, { dateStyle: 'medium' })} (${rel})`;
 }
 
+/** When this browser last opened the page: "today 11:45" for today (a date alone says nothing then), else "Dec 14". */
+function lastOpenedText(t: number): string {
+  const d = new Date(t);
+  if (d.toDateString() === new Date().toDateString()) return `today ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
 /** "Test and Production", "Test, Staging and Production". */
 const listNames = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
@@ -285,7 +292,7 @@ export default function SharedCollectionPage() {
       const d = diffSharedViews(seen.view, next);
       if (d.changes.length || d.collection) { setChangeBase({ view: seen.view, at: seen.at, live: false }); return; }
     }
-    const changed = seen?.v === view.version ? seen.changedAt : undefined;
+    const changed = seen?.v === view.version ? seen?.changedAt : undefined;
     setChangedAt(changed ?? null);
     keep(changed);
   };
@@ -767,7 +774,7 @@ export default function SharedCollectionPage() {
                   <div className="flex-1 min-w-48">
                     <p data-testid="share-update-title" className="font-medium">{changeBase!.live
                       ? `${who || 'The person who shared this link'} updated this collection just now`
-                      : `Changed since you last opened this page (${new Date(changeBase!.at ?? Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})`}</p>
+                      : `Changed since you last opened this page (${lastOpenedText(changeBase!.at ?? Date.now())})`}</p>
                     <p data-testid="share-update-summary">{[changeCounts(diff.changes), diff.collection ? 'The collection’s name or description changed.' : '', keptEdits.length ? `Your edits to ${keptEdits.join(', ')} are kept.` : ''].filter(Boolean).join(' ')}</p>
                   </div>
                   <div className="ml-auto flex gap-2">
