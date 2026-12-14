@@ -752,6 +752,7 @@ function EnvironmentAttachedTo({ envId, envName, canWrite }: { envId: string; en
           </button>
         ))}
       </> : <span>Not attached to any collection. Limited members can't see it.</span>}
+      {!canWrite && <span data-testid="env-attach-hint" className="basis-full">Only editors can attach environments to collections.</span>}
       {noRight.length > 0 && <span data-testid="env-attach-hint" className="basis-full">You can only view {noRight.length === 1 ? <bdi>{noRight[0].name}</bdi> : 'the other collections'}, so you can't attach this environment to {noRight.length === 1 ? 'it' : 'them'}.</span>}
       {choices.length > 0 && (
         <div ref={menuRef} className="relative">

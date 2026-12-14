@@ -6,6 +6,7 @@ import { useEnvironmentStore } from '../../store/environmentStore';
 const mocks = vi.hoisted(() => ({
   updateActiveRequest: vi.fn(),
   markSaved: vi.fn(),
+  myRole: 'editor' as 'editor' | 'viewer',
   activeRequest: {
     tabId: 'tab-env',
     environmentId: 'env-1',
@@ -23,10 +24,13 @@ vi.mock('../../api/axios', () => ({
 }));
 
 vi.mock('../../store/authStore', () => ({
-  useAuthStore: () => ({
-    workspaces: [{ _id: 'ws-1', name: 'Workspace' }],
-    activeWorkspace: { _id: 'ws-1', name: 'Workspace' },
-  }),
+  useAuthStore: (select?: (s: any) => unknown) => {
+    const state = {
+      workspaces: [{ _id: 'ws-1', name: 'Workspace' }],
+      activeWorkspace: { _id: 'ws-1', name: 'Workspace', myRole: mocks.myRole },
+    };
+    return select ? select(state) : state;
+  },
 }));
 
 // The request store is a double here: the used-by scan has nothing to read.
@@ -188,6 +192,15 @@ describe('EnvironmentTabEditor refresh', () => {
     expect(container.querySelector('[data-testid^="env-file-row-"]')).toBeNull();
     expect((container.querySelector('[data-testid="env-var-initial-0"]') as HTMLInputElement).value).toBe('my draft');
     mocks.activeRequest.isDirty = false;
+  });
+
+  it('[R6-VIEWER-ATTACH-REASON] a workspace viewer gets no attach button, and is told why', async () => {
+    mocks.myRole = 'viewer';
+    try {
+      await renderEditor();
+      expect(container.querySelector('[data-testid="env-attach-to-collection"]')).toBeNull();
+      expect(container.querySelector('[data-testid="env-attach-hint"]')!.textContent).toBe('Only editors can attach environments to collections.');
+    } finally { mocks.myRole = 'editor'; }
   });
 
   it('[R5-ENV-SCRIPT-VALUES] says script values are session-only, and warns before unloading unsaved edits', async () => {
