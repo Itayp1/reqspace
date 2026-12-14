@@ -189,7 +189,7 @@ export function CollectionPeopleTab({ collectionId }: { collectionId: string }) 
           ))}
           {view.people.map((p) => {
             const k = keyOf(p);
-            const label = p.invited ? `${p.email} · Invited, joins when they sign in` : `${p.email} · ${WS_LABEL[p.workspaceRole ?? ''] ?? p.workspaceRole}`;
+            const label = p.invited ? `${p.email} · Invited, joins when they sign in` : `${p.email ? `${p.email} · ` : ''}${WS_LABEL[p.workspaceRole ?? ''] ?? p.workspaceRole}`;
             const back = view.access === 'everyone' && !p.invited && p.workspaceRole && p.workspaceRole !== 'limited';
             return (
               <li key={k} data-testid={`share-person-${k}`} className="flex items-center gap-2 p-2">

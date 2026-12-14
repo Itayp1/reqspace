@@ -1279,10 +1279,14 @@ async function accessView(req: AuthRequest, collectionId: string) {
   const ids = [...new Set(members.map((m) => String(m.userId)))];
   const users = ids.length ? await SqlUser.findAll({ where: { id: ids }, attributes: ['id', 'name', 'email'], raw: true }) as any[] : [];
   const byId = new Map(users.map((u) => [String(u.id), u]));
-  const person = (userId: string) => ({ userId, name: byId.get(userId)?.name || byId.get(userId)?.email || 'Unknown user', email: byId.get(userId)?.email ?? '' });
   const roleOf = new Map(members.map((m) => [String(m.userId), m.role]));
+  // A limited member has no Members tab (collection-access-spec): they see names here, never emails or pending invites.
+  const limited = !req.user!.isSuperAdmin && roleOf.get(String(req.user!._id)) === 'limited';
+  const person = (userId: string) => (limited
+    ? { userId, name: byId.get(userId)?.name || 'Unknown user', email: '' }
+    : { userId, name: byId.get(userId)?.name || byId.get(userId)?.email || 'Unknown user', email: byId.get(userId)?.email ?? '' });
   const canManage = !!req.user!.isSuperAdmin || roleOf.get(String(req.user!._id)) === 'owner';
-  const people = peopleOf(c).filter((e) => !e.userId || (roleOf.has(e.userId) && roleOf.get(e.userId) !== 'owner')).map((e) => (e.userId
+  const people = peopleOf(c).filter((e) => (e.userId ? roleOf.has(e.userId) && roleOf.get(e.userId) !== 'owner' : !limited)).map((e) => (e.userId
     ? { ...person(e.userId), workspaceRole: roleOf.get(e.userId), role: e.role }
     : { email: e.email!, role: e.role, invited: true }));
   const now = new Date();

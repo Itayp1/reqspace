@@ -1170,5 +1170,13 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       const unknown = await presence('editor', randomUUID());
       expect(unknown.viaSocket.concat(unknown.viaIo)).toEqual([]);
     });
+
+    it('ACCESS-VIEW: a limited member listed as editor sees names in Share > People, not emails', async () => {
+      const body = (await as('limited').get(`/api/collections/${shut.id}/access`).expect(200)).body;
+      expect(body.owners.map((o: any) => o.name)).toEqual(['CA owner']);
+      const text = JSON.stringify(body);
+      for (const k of ['owner', 'editor', 'limited']) expect(text).not.toContain(U[k].email);
+      expect(text).not.toContain('@');
+    });
   });
 });
