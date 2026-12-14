@@ -108,7 +108,7 @@ const nowhere: Room = { emit: () => {}, except: () => nowhere };
 export async function collectionRoom(workspaceId: string, collection: AccessCollection | string | null | undefined): Promise<Room> {
   if (!workspaceId) return nowhere;
   const c = typeof collection === 'string' ? await accessRow(collection) : collection;
-  if (!c) return io.to('workspace:' + workspaceId);
+  if (!c) return nowhere; // fail closed: who may receive it cannot be worked out
   return roomWhere(workspaceId, (uid, wsRole) => !!effectiveRole(uid, wsRole, c), !isListed(c), true);
 }
 

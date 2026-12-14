@@ -1178,5 +1178,13 @@ describe('COLLECTION-ACCESS per-collection access', () => {
       for (const k of ['owner', 'editor', 'limited']) expect(text).not.toContain(U[k].email);
       expect(text).not.toContain('@');
     });
+
+    it('FAIL-CLOSED: an event about a collection that cannot be found goes nowhere', async () => {
+      const { emitToCollection } = await import('../utils/collectionAccess');
+      const rooms: any[] = [];
+      const spy = jest.spyOn(io, 'to').mockImplementation(((room: any) => { rooms.push(room); return { emit: () => true, except: () => ({ emit: () => true }) }; }) as any);
+      try { await emitToCollection(ws.id, randomUUID(), 'request:updated', {}); } finally { spy.mockRestore(); }
+      expect(rooms).toEqual([]);
+    });
   });
 });
