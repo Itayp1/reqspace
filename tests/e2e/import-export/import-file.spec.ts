@@ -1127,7 +1127,8 @@ ${body}
       await openWsdl(page, 'wsdl_deep_url');
       await page.getByTestId('import-wsdl-input').fill('https://deep.example.test/svc/main.wsdl?wsdl');
       await page.getByTestId('import-submit').click();
-      await expect(page.getByTestId('import-error')).toContainText('other hosts');
+      await expect(page.getByTestId('import-wsdl-blocked')).toContainText('other hosts');
+      await expect(page.getByTestId('import-error'), 'R5: the reason is shown once, next to the button').toHaveCount(0);
       await expect(page.getByTestId('import-wsdl-remote')).toContainText('https://other.example.test/d.xsd');
       expect(hits).not.toContain('https://other.example.test/d.xsd');
       await allowOtherHosts(page);
@@ -1217,13 +1218,15 @@ ${body}
       await openWsdl(page, 'wsdl_deep_remote');
       await page.getByTestId('import-wsdl-text').fill(dwsdl({ types: IMPORT_A('https://deep.example.test/svc/xsd/a.xsd?v=1') }));
       await expect(page.getByTestId('import-wsdl-remote')).toContainText('https://deep.example.test/svc/xsd/a.xsd?v=1');
-      await page.getByTestId('import-submit').click();
-      await expect(page.getByTestId('import-error')).toContainText('other hosts');
+      // R5-WSDL-IMPORT-BUTTON: Import is disabled while an import on another host waits for the OK, and says why
+      await expect(page.getByTestId('import-submit')).toBeDisabled();
+      await expect(page.getByTestId('import-submit')).toHaveAttribute('title', /other hosts/);
+      await expect(page.getByTestId('import-wsdl-blocked')).toContainText('other hosts');
       expect(hits).toEqual([]);
       await page.getByTestId('import-wsdl-allow-remote').check();
       await page.getByTestId('import-submit').click();
       // WSDL-N13: a.xsd -> b.xsd reach another host the user had not seen: listed, not fetched, asked again
-      await expect(page.getByTestId('import-error')).toContainText('other hosts');
+      await expect(page.getByTestId('import-wsdl-blocked')).toContainText('other hosts');
       await expect(page.getByTestId('import-wsdl-remote')).toContainText('https://other.example.test/d.xsd');
       await expect(page.getByTestId('import-wsdl-allow-remote')).not.toBeChecked();
       expect(hits).toContain('https://deep.example.test/svc/xsd/a.xsd?v=1');
@@ -1254,10 +1257,16 @@ ${body}
       await openWsdl(page, 'wsdl_remote_fail');
       await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl({ types: IMPORT_A('https://deep.example.test/x/c.xsd') })) });
       await allowOtherHosts(page);
-      const failedBox = page.getByTestId('import-wsdl-failed');
-      await expect(failedBox).toContainText('https://deep.example.test/x/c.xsd');
+      // R5-WSDL-IMPORT-ERRORS: the file is listed once (with the other-host imports), with the reason, not in a second box
+      const remoteItems = page.getByTestId('import-wsdl-remote-item');
+      await expect(remoteItems).toHaveCount(1);
+      await expect(remoteItems).toContainText('https://deep.example.test/x/c.xsd');
+      await expect(page.getByTestId('import-wsdl-remote-reason')).toContainText('could not reach deep.example.test from this browser');
+      await expect(page.getByTestId('import-wsdl-failed')).toHaveCount(0);
+      await expect(page.getByTestId('import-wsdl-pick-file')).toHaveCount(1);
+      await expect(page.getByTestId('import-error')).not.toContainText('Failed to fetch');
       await page.getByTestId('import-wsdl-add-files').setInputFiles([{ name: 'c.xsd', mimeType: 'text/xml', buffer: Buffer.from(C_XSD) }]);
-      await expect(page.getByTestId('import-wsdl-missing-item').filter({ hasText: 'Added' })).toHaveCount(1);
+      await expect(remoteItems.filter({ hasText: 'Added' })).toHaveCount(1);
     });
 
     // EXPLORE-R3-WSDL-2: a WSDL whose import is on another host (a WCF ?wsdl=wsdl0), "Fetch them from this machine"
@@ -1269,9 +1278,9 @@ ${body}
       await page.getByTestId('import-wsdl-file').setInputFiles({ name: 'main.wsdl', mimeType: 'text/xml', buffer: Buffer.from(dwsdl({ imports: WCF_IMPORT })) });
       const reason = page.getByTestId('import-wsdl-blocked');
       await expect(reason).toContainText('Fetch them from this machine');
-      await page.getByTestId('import-submit').click();
+      await expect(page.getByTestId('import-submit')).toBeDisabled(); // R5-WSDL-IMPORT-BUTTON
+      await expect(page.getByTestId('import-submit')).toHaveAttribute('title', /Fetch them from this machine/);
       await expect(reason).toBeInViewport();
-      await expect(reason).toContainText('Fetch them from this machine');
       expect(hits).toEqual([]);
       await page.getByTestId('import-wsdl-allow-remote').check();
       await expect(reason).toHaveCount(0);
@@ -1317,6 +1326,12 @@ ${body}
       await page.getByTestId('import-wsdl-pick-file-input').setInputFiles({ name: 'downloaded (1).xml', mimeType: 'text/xml', buffer: Buffer.from('<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" targetNamespace="urn:a"/>') });
       await expect(item).toContainText('Added');
       await expect(item.getByTestId('import-wsdl-pick-file')).toHaveCount(0);
+      // R5-WSDL-XSD-SLOT: a WSDL picked for an xsd slot is refused with a clear message
+      const xsdRow = page.getByTestId('import-wsdl-missing').getByTestId('import-wsdl-missing-item').filter({ hasText: 'a.xsd' });
+      await xsdRow.getByTestId('import-wsdl-pick-file').click();
+      await page.getByTestId('import-wsdl-pick-file-input').setInputFiles({ name: 'wrong.xml', mimeType: 'text/xml', buffer: Buffer.from('<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" targetNamespace="urn:a"/>') });
+      await expect(page.getByTestId('import-error')).toContainText('is a WSDL, not a schema');
+      await expect(xsdRow).toContainText('Missing');
       const rel = page.getByTestId('import-wsdl-missing').getByTestId('import-wsdl-missing-item');
       for (const [name, body] of [['a.xsd', A_XSD('b.xsd')], ['b.xsd', B_XSD('c.xsd')], ['c.xsd', C_XSD]]) {
         const row = rel.filter({ hasText: name });

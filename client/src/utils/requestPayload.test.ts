@@ -8,7 +8,7 @@ import { filePart, binaryBody, fileProblem } from './fileBody';
 import { useAuthStore } from '../store/authStore';
 import { attachFile, savedHash, hasFile, useFileStore, fileBytes, byteCacheKeys, BYTE_CACHE_MAX } from '../store/fileStore';
 import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from './objectToJson';
-import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName, nameForImport } from './wsdlBundle';
+import { sameNameNote, slotProblem, fetchFailure, listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName, nameForImport } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
 import { decodeResponseText } from '../transport/browser';
 import { cutSampleIssues, dropUnmappedLines, scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem, soapFaultSummary } from '../validation/soap';
@@ -1424,6 +1424,40 @@ describe('SOAP-FAULT-SUMMARY: the one-line summary of a SOAP Fault response', ()
     expect(soapFaultSummary('{"faultcode":"x"}')).toBeNull();
     expect(soapFaultSummary('<Fault><faultcode>x</faultcode></Fault>')).toBeNull();
     expect(soapFaultSummary('<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault>')).toBeNull();
+  });
+});
+
+describe('R5-WSDL-IMPORT-ERRORS: a fetch failure says why', () => {
+  it('"Failed to fetch" names the host that could not be reached', () => {
+    expect(fetchFailure('http://wcf.test/Service.svc?wsdl=wsdl0', 'Failed to fetch')).toBe('Could not load http://wcf.test/Service.svc?wsdl=wsdl0 (could not reach wcf.test from this browser)');
+    expect(fetchFailure('http://a.test/x', 'Network Error')).toContain('could not reach a.test from this browser');
+  });
+  it('a timeout and other messages are kept', () => {
+    expect(fetchFailure('http://a.test/x', 'Request timed out')).toMatch(/\(timed out after \d+ s\)$/);
+    expect(fetchFailure('http://a.test/x', 'CORS blocked')).toBe('Could not load http://a.test/x (CORS blocked)');
+  });
+});
+
+describe('R5-WSDL-REIMPORT-DUP: importing a WSDL whose collection name exists says so', () => {
+  it('names the collection and points to Refresh WSDL; no note for a new name', () => {
+    expect(sameNameNote('Orders', ['Orders', 'Other'])).toContain('Refresh WSDL');
+    expect(sameNameNote('Orders', ['Orders'])).toContain('“Orders”');
+    expect(sameNameNote('New', ['Orders'])).toBeNull();
+  });
+});
+
+describe('R5-WSDL-XSD-SLOT: the file for a slot must be the kind the slot names', () => {
+  const wsdl = '<?xml version="1.0"?><wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"/>';
+  const xsd = '<!-- c --><xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>';
+  it('a WSDL in an xsd slot is refused, and a schema in a wsdl slot', () => {
+    expect(slotProblem('*xsd0.xsd', wsdl)).toBe('This file is a WSDL, not a schema, so it cannot be used for *xsd0.xsd.');
+    expect(slotProblem('a.wsdl', xsd)).toContain('a schema (xsd), not a WSDL');
+  });
+  it('the right kind, other extensions and unreadable content pass', () => {
+    expect(slotProblem('a.xsd', xsd)).toBeNull();
+    expect(slotProblem('*wsdl0.wsdl', wsdl)).toBeNull();
+    expect(slotProblem('a.xml', wsdl)).toBeNull();
+    expect(slotProblem('a.xsd', 'not xml')).toBeNull();
   });
 });
 
