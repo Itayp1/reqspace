@@ -2676,6 +2676,16 @@ test.describe('[FILE-VARS] environment export and import with files', () => {
     expect(globals.variables.map((v: any) => [v.key, v.initialValue])).toEqual([['keep', '1'], ['org', 'acme'], ['region', 'eu']]);
   });
 
+  test('[EXPLORE-R3-PMGLOBALS] the main Import dialog names a Postman globals file and merges it into Globals', async ({ page }) => {
+    const { wsId } = await scene(page);
+    await page.getByTestId('import-btn').click();
+    await page.getByTestId('import-file-input').setInputFiles({ name: 'globals.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ name: 'G', _postman_variable_scope: 'globals', values: [{ key: 'org', value: 'acme', enabled: true }] })) });
+    await expect(page.getByTestId('import-detected-format')).toHaveText('Postman globals');
+    await page.getByTestId('import-submit').click();
+    await expect.poll(async () => ((await (await page.request.get(`/api/workspaces/${wsId}/global-environment`)).json()).variables ?? []).map((v: any) => v.key)).toContain('org');
+    expect(await (await page.request.get(`/api/workspaces/${wsId}/environments`)).json()).toHaveLength(0);
+  });
+
   test('[FILE-VARS] a workspace export carries the files of file variables and the Globals', async ({ page }) => {
     const { wsId } = await scene(page);
     await fileVar(page, wsId, 'logo', xml, { name: 'logo.xml', contentType: 'application/xml', mode: 'asis' });
