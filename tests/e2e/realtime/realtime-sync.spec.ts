@@ -1064,6 +1064,10 @@ for (const what of ['folder', 'collection'] as const) {
     await expect(page.getByRole('tab', { name: /CleanOne/ })).toHaveCount(0);
     // The request outside the folder stays; one in a deleted collection goes with it.
     await expect(page.getByRole('tab', { name: /Req26/ })).toHaveCount(what === 'folder' ? 1 : 0);
+    // EXPLORE-R3-CLOSED-TOAST: the clean tabs say why they closed, in one toast for the whole delete.
+    await expect(page.getByText(what === 'folder'
+      ? '“CleanOne” was closed: it was deleted.'
+      : /^2 tabs were closed because their requests were deleted: .*CleanOne/)).toBeVisible();
   });
 }
 
@@ -1091,6 +1095,8 @@ test('[FOLDER-DELETE-TABS] deleting a folder closes your own tabs of the request
   await expect(page.getByRole('tab', { name: /DsKeep/ })).toHaveCount(1);
   await page.waitForTimeout(1000);
   expect(gone).toEqual([]);
+  // EXPLORE-R3-CLOSED-TOAST: your own delete needs no "was closed" toast.
+  await expect(page.getByText(/was closed: it was deleted|tabs were closed because/)).toHaveCount(0);
 });
 
 // SAVE-FALSE-CONFLICT-2: after a clean tab silently took another window's save, Ctrl+Z brought back the

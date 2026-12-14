@@ -333,14 +333,28 @@ function requestIdsUnder(rootId: string, state: Pick<CollectionStore, 'foldersBy
   return ids;
 }
 
+/** Folders and collections this client deleted itself: their echo closes tabs without a toast. */
+const ownTreeDeletes = new Set<string>();
+
 /** FOLDER-DELETE-TABS: a folder or collection is gone; ask the server which open requests went with it. */
-async function syncTabsAfterTreeDelete() {
+async function syncTabsAfterTreeDelete(id: string) {
+  const own = ownTreeDeletes.delete(id);
   const { useRequestStore } = await import('./requestStore');
-  for (const t of useRequestStore.getState().tabs) {
-    const id = t._id;
-    if (!id || t.tabType === 'environment') continue;
-    api.get(`/requests/${id}`).catch((e) => { if (e?.response?.status === 404) void syncOpenTabsRequest(id, 'deleted-remotely'); });
-  }
+  const closed: string[] = [];
+  await Promise.all(useRequestStore.getState().tabs.map(async (t) => {
+    const rid = t._id;
+    if (!rid || t.tabType === 'environment') return;
+    try { await api.get(`/requests/${rid}`); } catch (e: any) {
+      if (e?.response?.status !== 404) return;
+      // EXPLORE-R3-CLOSED-TOAST: a clean tab no longer disappears silently (a dirty one has its own toast).
+      for (const x of useRequestStore.getState().tabs) if (x._id === rid && x.tabType !== 'environment' && !x.isDirty) closed.push(x.name);
+      await syncOpenTabsRequest(rid, 'deleted-remotely');
+    }
+  }));
+  if (own || !closed.length) return;
+  useToastStore.getState().addToast('info', closed.length === 1
+    ? `“${closed[0]}” was closed: it was deleted.`
+    : `${closed.length} tabs were closed because their requests were deleted: ${closed.map((n) => `“${n}”`).join(', ')}`);
 }
 
 // R3-5: the open collections and folders are kept on this device, per user and workspace (oldest opened drop out first).
@@ -381,7 +395,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     collections: state.collections.map(c => (c._id === id ? { ...c, isFork: false, forkSyncError: null } : c)),
   })),
   applyCollectionDeleted: (id) => set((state) => {
-    void syncTabsAfterTreeDelete();
+    void syncTabsAfterTreeDelete(id);
     const nextF = { ...state.foldersByCollection };
     const nextR = { ...state.requestsByFolder };
     for (const k of subtreeIds(id, state.foldersByCollection)) { delete nextR[k]; delete nextF[k]; }
@@ -415,7 +429,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
     };
   }),
   applyFolderDeleted: (id) => set((state) => {
-    void syncTabsAfterTreeDelete();
+    void syncTabsAfterTreeDelete(id);
     const nextF = { ...state.foldersByCollection };
     for (const key of Object.keys(nextF)) {
       if (Array.isArray(nextF[key])) {
@@ -731,6 +745,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   },
 
   deleteCollection: async (id) => {
+    ownTreeDeletes.add(id);
     dropCopyInside(id);
     // The deleter's own tabs of requests inside it close, as they do for every other member.
     for (const rid of requestIdsUnder(id, get())) void syncOpenTabsRequest(rid, 'deleted');
@@ -829,6 +844,7 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   },
 
   deleteFolder: async (id) => {
+    ownTreeDeletes.add(id);
     dropCopyInside(id);
     // The deleter's own tabs of requests inside it close, as they do for every other member.
     for (const rid of requestIdsUnder(id, get())) void syncOpenTabsRequest(rid, 'deleted');

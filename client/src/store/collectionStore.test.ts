@@ -195,3 +195,20 @@ describe('EXPLORE-R3-MOVE-TAB: a request moved by someone else moves its open ta
     expect(s.activeRequest).toMatchObject({ collectionId: 'c2', folderId: 'f2' });
   });
 });
+
+describe('EXPLORE-R3-CLOSED-TOAST: a teammate deletes a folder with open tabs inside', () => {
+  it('the clean tabs close with one info toast for the whole delete; the unsaved tab stays', async () => {
+    const { useRequestStore } = await import('./requestStore');
+    const { useToastStore } = await import('./toastStore');
+    useToastStore.setState({ toasts: [] });
+    const t = (id: string, isDirty = false) => ({ tabId: id, _id: id, name: `Req ${id}`, collectionId: 'c1', folderId: 'f1', isDirty } as any);
+    useRequestStore.setState({ tabs: [t('a'), t('b'), t('d', true)], activeTabId: 'd', activeRequest: t('d', true) });
+    apiGet.mockReset();
+    apiGet.mockRejectedValue({ response: { status: 404 } });
+    useCollectionStore.getState().applyFolderDeleted('f1');
+    for (let i = 0; i < 5; i++) await flush();
+    expect(useRequestStore.getState().tabs.map((x) => x._id)).toEqual(['d']);
+    const closed = useToastStore.getState().toasts.filter((x) => /closed/.test(x.message));
+    expect(closed.map((x) => x.message)).toEqual(['2 tabs were closed because their requests were deleted: “Req a”, “Req b”']);
+  });
+});
