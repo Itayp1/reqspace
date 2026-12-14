@@ -390,7 +390,7 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await expect(page.getByTestId('collection-runner-modal')).toHaveCount(0);
       await openRunner(page, 'RunCol');
       await expect(page.getByTestId('collection-runner-rerun-failed-btn')).toBeVisible();
-      await expect(page.getByText('Gone')).toBeVisible();
+      await expect(page.getByTestId('collection-runner-modal').getByText('Gone').first()).toBeVisible();
     });
 
     test('[R4-RERUN-PENDING] after a stop, Rerun failed keeps "Not run (stopped)" on the rows that never ran and says what happened', async ({ page }) => {

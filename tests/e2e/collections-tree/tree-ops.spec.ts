@@ -1028,11 +1028,13 @@ test.describe('[DESCRIPTIONS] collection and folder description in Edit settings
     // Load server version replaces the draft.
     await dialog.getByTestId('group-conflict-load').click();
     await page.getByTestId('confirm-btn').click(); // "Load server version": discard my edits
-    await expect(dialog.getByTestId('group-desc-input')).toHaveValue('Theirs');
+    // The loaded text opens in Preview (like any saved description).
+    await expect(dialog.getByTestId('group-desc-preview')).toContainText('Theirs');
     await expect(dialog.getByTestId('group-conflict-banner')).toHaveCount(0);
     // A tab marker is never the unsaved dot.
     await expect(dialog.getByTestId('group-tab-Description')).not.toContainText('●');
     // Discard drops the draft: reopening shows the server text.
+    await dialog.getByTestId('group-desc-write').click();
     await dialog.getByTestId('group-desc-input').fill('Unsaved again');
     await dialog.getByTestId('group-edit-cancel').click();
     await page.getByTestId('discard-confirm').click();
