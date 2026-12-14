@@ -364,7 +364,8 @@ test.describe('Share links and forks (API + share page)', () => {
 
     // The gate shows the real attempt numbers and never the collection.
     const gate = await (await anon.get(`/api/share/${id}`)).json();
-    expect(gate).toEqual({ requiresCode: true, locked: false, attemptsLeft: 3, attemptsUsed: 0, maxAttempts: 3 });
+    expect(gate).toMatchObject({ requiresCode: true, locked: false, attemptsLeft: 3, attemptsUsed: 0, maxAttempts: 3, collectionName: 'Shared' });
+    expect(gate.requests).toBeUndefined();
     const wrong = created.accessCode === '000000' ? '111111' : '000000';
     const w1 = await unlock(wrong);
     expect(w1.status()).toBe(401);

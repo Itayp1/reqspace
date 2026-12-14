@@ -469,6 +469,10 @@ describe('share link access code', () => {
     const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { code: 'right-code-2' } });
     const unlock = (code: string, client: string) => request(server).post(`/api/share/${created.body.shortId}/unlock`).set('x-share-client', client).send({ code });
 
+    // R5-SHARE-GATE: the code gate names the collection and who shared it, and nothing else of it.
+    const gate = await request(server).get(`/api/share/${created.body.shortId}`);
+    expect(gate.body).toMatchObject({ requiresCode: true, collectionName: 'Shared2', sharedBy: 'Sharer2' });
+    expect(Object.keys(gate.body).sort()).toEqual(['attemptsLeft', 'attemptsUsed', 'collectionName', 'locked', 'maxAttempts', 'requiresCode', 'sharedBy']);
     // Changing the browser id on every try buys no more guesses: 3 are checked, the rest wait.
     const tries = [];
     for (let i = 0; i < 6; i++) tries.push(await unlock('wrong-code-1', `attacker-browser-${i}-xx`));

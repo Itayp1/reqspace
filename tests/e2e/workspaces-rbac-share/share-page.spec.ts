@@ -205,6 +205,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     expect(page.url()).not.toContain(link.accessCode);
     await expect(page.getByTestId('share-code-gate')).toBeVisible();
     await expect(page.getByTestId('share-code-status')).toHaveText(''); // no counter before a wrong code
+    await expect(page.getByTestId('share-code-owner')).toContainText('“Coded”'); // R5-SHARE-GATE: whose link it is, nothing more
     await expect(page.getByTestId('shared-collection-name')).toHaveCount(0);
 
     await page.getByTestId('share-code-input').fill(wrong);
@@ -215,7 +216,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await page.getByTestId('share-code-input').fill(wrong);
     await page.getByTestId('share-code-submit').click();
     await expect(page.getByTestId('share-code-status')).toHaveText('Wrong code. 1 try left.');
-    await expect(page.getByTestId('share-code-warning')).toHaveText('Last try. Another wrong code makes this browser wait before it can try again.');
+    await expect(page.getByTestId('share-code-warning')).toHaveText('Last try. Another wrong code makes this network wait before it can try again.');
     await expect(page.getByTestId('share-code-status')).toHaveAttribute('aria-live', 'polite');
 
     await page.getByTestId('share-code-input').fill(wrong);

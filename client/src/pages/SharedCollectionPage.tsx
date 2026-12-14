@@ -23,7 +23,7 @@ import {
 import { rememberActiveEnvironment } from '../store/environmentStore';
 import { Markdown } from '../components/common/Description';
 
-interface CodeGate { locked: boolean; attemptsUsed: number; maxAttempts: number; wrong?: boolean; /** Too many wrong codes from this browser: the server's message about the wait. */ wait?: string }
+interface CodeGate { locked: boolean; attemptsUsed: number; maxAttempts: number; wrong?: boolean; /** Too many wrong codes from this network: the server's message about the wait. */ wait?: string; /** Whose link it is (the gate shows no more than this). */ collectionName?: string; sharedBy?: string | null }
 interface LinkVar { key: string; value: string | null; secret: boolean; /** A file variable of the shared environment: listed, never sent. */ file?: { name: string; size: number }; notShared?: boolean }
 
 const tokenKey = (id: string) => `reqspace.share.${id}.token`;
@@ -270,7 +270,7 @@ export default function SharedCollectionPage() {
     .then(res => {
       if (res.data?.requiresCode) {
         write(tokenKey(shortId), null);
-        setGate({ locked: !!res.data.locked, attemptsUsed: res.data.attemptsUsed ?? 0, maxAttempts: res.data.maxAttempts ?? 3 });
+        setGate({ locked: !!res.data.locked, attemptsUsed: res.data.attemptsUsed ?? 0, maxAttempts: res.data.maxAttempts ?? 3, collectionName: res.data.collectionName, sharedBy: res.data.sharedBy });
         setData(null);
       } else { setGate(null); setData(res.data); arrive(res.data, null); }
     })
@@ -388,7 +388,7 @@ export default function SharedCollectionPage() {
     } catch (err: any) {
       const d = err.response?.data;
       // The numbers come from the server, so a reload shows the same count.
-      if (d && typeof d.attemptsUsed === 'number') setGate({ locked: !!d.locked, attemptsUsed: d.attemptsUsed, maxAttempts: d.maxAttempts ?? 3, wrong: !d.locked, wait: d.blocked ? d.message : undefined });
+      if (d && typeof d.attemptsUsed === 'number') setGate(g => ({ locked: !!d.locked, attemptsUsed: d.attemptsUsed, maxAttempts: d.maxAttempts ?? 3, wrong: !d.locked, wait: d.blocked ? d.message : undefined, collectionName: g?.collectionName, sharedBy: g?.sharedBy }));
       else setError(d?.message || 'Could not check the code');
       setCode('');
     }
@@ -561,9 +561,10 @@ export default function SharedCollectionPage() {
           <div className="flex flex-col items-center mb-4 text-center">
             <Lock size={28} className="text-text-muted mb-2" aria-hidden="true" />
             <h1 className="text-xl font-bold text-balance">{gate.locked ? 'This link is locked' : 'Enter the access code'}</h1>
+            {gate.collectionName && <p data-testid="share-code-owner" dir="auto" className="mt-1 text-sm text-text-muted break-words">{gate.sharedBy ? `${gate.sharedBy} shared “${gate.collectionName}” with you.` : `“${gate.collectionName}” was shared with you.`}</p>}
           </div>
           <p data-testid="share-code-status" role="status" aria-live="polite" className={'text-sm ' + (status ? 'mb-3 ' : '') + (gate.wrong || gate.locked ? 'text-delete' : 'text-text-muted')}>{status}</p>
-          {last && <p data-testid="share-code-warning" role="alert" className="text-sm font-medium text-delete mb-3 flex gap-2"><TriangleAlert size={16} className="shrink-0 mt-0.5" aria-hidden="true" />Last try. Another wrong code makes this browser wait before it can try again.</p>}
+          {last && <p data-testid="share-code-warning" role="alert" className="text-sm font-medium text-delete mb-3 flex gap-2"><TriangleAlert size={16} className="shrink-0 mt-0.5" aria-hidden="true" />Last try. Another wrong code makes this network wait before it can try again.</p>}
           {!gate.locked && (
             <>
               <label htmlFor="share-code" className="block text-sm font-medium mb-1">Access code</label>

@@ -521,7 +521,8 @@ router.get('/:shortId', shareGetLimiter, shareLinkLimiter, async (req: Request, 
   if (!found) return res.status(404).json({ message: GONE });
   const { link, collection } = found;
   // Without the code, the page learns only that one is needed (and whether the link is locked), never the collection.
-  if (!codeSatisfied(link, req)) return res.json(codeState(link, req));
+  // R5-SHARE-GATE: the gate says whose collection it is (its name and, when the creator shows theirs, who shared it), nothing more.
+  if (!codeSatisfied(link, req)) return res.json({ ...codeState(link, req), collectionName: collection.name, sharedBy: link.showName === false ? null : await creatorName(link) });
 
   const view = await buildPublicView(link, collection);
   noteAccess(link.id);
