@@ -13,11 +13,14 @@ import { SharedSnapshots } from '../components/share/SharedSnapshots';
 import { useShareDrafts, summarizeView, diffSharedViews, changeCounts, readSeen, writeSeen, type SharedSummary, type ShareChange } from '../utils/shareDrafts';
 import { customConfirm } from '../utils/dialog';
 import { MissingVariablesModal } from '../components/collection/MissingVariablesModal';
+import { ModalOverlay, CONFIRM_Z } from '../components/common/ModalOverlay';
 import { rememberFork } from '../components/share/ShareCopyBar';
 import {
   shareVarsKey, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, privateTargetNotice, hostPort, buildShareSend,
-  type MissingVariable,
+  shareServerKey, pickedServer, needsLiveConfirm, leadingVariable,
+  type MissingVariable, type ShareServer,
 } from '../utils/missingVariables';
+import { rememberActiveEnvironment } from '../store/environmentStore';
 
 interface CodeGate { locked: boolean; attemptsUsed: number; maxAttempts: number; wrong?: boolean }
 interface LinkVar { key: string; value: string | null; secret: boolean; /** A file variable of the shared environment: listed, never sent. */ file?: { name: string; size: number }; notShared?: boolean }
@@ -89,6 +92,9 @@ function whenText(iso: string): string {
   const rel = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(days, 'day');
   return `${d.toLocaleDateString(undefined, { dateStyle: 'medium' })} (${rel})`;
 }
+
+/** "Test and Production", "Test, Staging and Production". */
+const listNames = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
 /** "just now", "5 minutes ago", "2 days ago". */
 function agoText(t: number): string {
@@ -206,7 +212,25 @@ export default function SharedCollectionPage() {
   const poll = useRef({ timer: undefined as ReturnType<typeof setTimeout> | undefined, fails: 0, stopped: false, busy: false, last: 0, offline: false });
 
   const linkVars: LinkVar[] = data?.variables ?? [];
-  const lookup = useMemo(() => makeShareLookup(session, linkVars), [session, data]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Servers (public-link-clarity §4): with 2 or 3 the visitor picks one (or types another address) and it sets the host
+  // variable; with one, its address is the host variable's value from the link, as before.
+  const servers: ShareServer[] = data?.servers ?? [];
+  const hostVar: string = data?.hostVariable || 'baseUrl';
+  const multi = servers.length > 1;
+  const [srvChoice, setSrvChoice] = useState<{ pick?: string; other?: string }>(() => { try { return JSON.parse(read(shareServerKey(shortId)) || '{}'); } catch { return {}; } });
+  const chooseServer = (next: { pick?: string; other?: string }) => setSrvChoice(prev => { const v = { ...prev, ...next }; write(shareServerKey(shortId), JSON.stringify(v)); return v; });
+  const chosen = pickedServer(servers, srvChoice.pick);
+  const hostValue = chosen === 'other' ? (srvChoice.other ?? '').trim() : chosen?.address;
+  const effVars: LinkVar[] = servers.length ? [...linkVars.filter(v => v.key !== hostVar), { key: hostVar, value: hostValue || null, secret: false }] : linkVars;
+  /** A lookup over typed values and the link's; with a server switch the host variable is the chosen server's. */
+  const lookFor = (values: Record<string, string>) => {
+    if (!multi || !(hostVar in values)) return makeShareLookup(values, effVars);
+    const { [hostVar]: _typed, ...rest } = values;
+    return makeShareLookup(rest, effVars);
+  };
+  const lookup = useMemo(() => lookFor(session), [session, data, srvChoice]); // eslint-disable-line react-hooks/exhaustive-deps
+  const liveOkKey = `reqspace.share.${shortId}.liveOk`;
+  const [liveAsk, setLiveAsk] = useState<{ req: any; values: Record<string, string>; dontAsk: boolean } | null>(null);
   // A secret the link supplies is never shown, not even on request; a name that looks secret is masked until revealed.
   const linkSecret = (name: string) => !!linkVars.find(v => v.key === name)?.secret;
   const isSecret = (name: string) => linkSecret(name) || SECRET_NAME.test(name);
@@ -355,6 +379,18 @@ export default function SharedCollectionPage() {
     setUnlocking(false);
   };
 
+  /**
+   * A copy made each server an environment: the one chosen here (the default after "Other address") becomes the active
+   * one. Answers "2 environments: Test and Production" for the toast, or '' when the link has no servers.
+   */
+  const activateServerEnv = (workspaceId: string, envs: { id?: string; _id?: string; name: string }[] | undefined): string => {
+    if (!Array.isArray(envs) || !envs.length) return '';
+    const want = chosen && chosen !== 'other' ? chosen.name : (servers.find(x => x.default) ?? servers[0])?.name;
+    const env = envs.find(e => e.name === want) ?? envs[0];
+    rememberActiveEnvironment(workspaceId, String(env.id ?? env._id));
+    return `${envs.length} environment${envs.length === 1 ? '' : 's'}: ${listNames(envs.map(e => e.name))}`;
+  };
+
   // A signed-in viewer can take a copy into the workspace they are working in.
   const forkToWorkspace = async () => {
     if (!activeWorkspace) return;
@@ -363,7 +399,8 @@ export default function SharedCollectionPage() {
       const res = await api.post('/share/' + shortId + '/fork', { workspaceId: activeWorkspace._id }, { headers: authHeaders() });
       // A fork is a snapshot (option A): only the user who forked it is reminded where it came from (this browser).
       if (res.data?.collectionId) rememberFork(String(res.data.collectionId), { shortId, sharedBy: data?.sharedBy ?? null, at: new Date().toISOString() });
-      useToastStore.getState().addToast('success', 'It won’t get later updates from this link.', undefined, 'Collection forked to your workspace');
+      const envs = activateServerEnv(activeWorkspace._id, res.data?.environments);
+      useToastStore.getState().addToast('success', `${envs ? `${data.collection.name} is in your workspace, with ${envs}. ` : ''}It won’t get later updates from this link.`, undefined, 'Collection forked to your workspace');
       navigate('/');
     } catch (err: any) {
       useToastStore.getState().addToast('error', err.response?.data?.message || 'Fork failed');
@@ -376,9 +413,10 @@ export default function SharedCollectionPage() {
   const saveToLocal = async () => {
     setForking(true);
     try {
-      await api.post('/workspaces/local/share-copy', { view: { ...data, requests }, origin: { shortId } });
+      const res = await api.post('/workspaces/local/share-copy', { view: { ...data, requests }, origin: { shortId } });
       setHasCopy(true);
-      useToastStore.getState().addToast('success', `${data.collection.name} is in your Local workspace and will get ${data.sharedBy ? `${data.sharedBy}’s updates` : 'the updates from this link'}.`, undefined, 'Saved');
+      const envs = activateServerEnv(res.data?.workspaceId || 'local', res.data?.environments);
+      useToastStore.getState().addToast('success', `${data.collection.name} is in your Local workspace${envs ? `, with ${envs},` : ''} and will get ${data.sharedBy ? `${data.sharedBy}’s updates` : 'the updates from this link'}.`, undefined, 'Saved');
       navigate('/');
     } catch {
       useToastStore.getState().addToast('error', 'The copy could not be saved in this browser.');
@@ -388,12 +426,12 @@ export default function SharedCollectionPage() {
 
   const send = async (req: any, values: Record<string, string>) => {
     const index = req.key as string;
-    const look = makeShareLookup(values, linkVars);
+    const look = lookFor(values);
     const shown = (name: string) => { const v = look(name); return v && isSecret(name) ? MASK : v; };
     setRowNotes(n => { const { [index]: _gone, ...rest } = n; return rest; });
     const host = emptyHostVariable(req.url, look);
     if (host) {
-      setRowNotes(n => ({ ...n, [index]: { kind: 'block', text: `Nothing was sent: {{${host}}} is empty and it is part of the host. Fill it in under Variables.` } }));
+      setRowNotes(n => ({ ...n, [index]: { kind: 'block', text: multi && host === hostVar ? 'Nothing was sent: type the address under Server, Other address.' : `Nothing was sent: {{${host}}} is empty and it is part of the host. Fill it in under Variables.` } }));
       return;
     }
     const target = substituteVars(req.url, look);
@@ -418,7 +456,8 @@ export default function SharedCollectionPage() {
         const where = privateTargetNotice(target, pageHost()) === 'loopback' ? 'on your computer' : 'on your network';
         const v = varsInHost(req.url)[0];
         const who = data?.sharedBy || 'the person who shared this link';
-        setRowNotes(n => ({ ...n, [index]: { kind: 'block', changeVar: v, text: `Nothing answered at ${hostPort(shownTarget)} ${where}. Is this API running there? ${v ? `If it runs somewhere else, put its address in ${v} under Variables.` : `If you don’t run it yourself, ask ${who} for the API’s address.`}` } }));
+        const onServer = multi && v === hostVar;
+        setRowNotes(n => ({ ...n, [index]: { kind: 'block', changeVar: onServer ? undefined : v, text: `Nothing answered at ${hostPort(shownTarget)} ${where}. Is this API running there? ${onServer ? 'Or choose another server above.' : v ? `If it runs somewhere else, put its address in ${v} under Variables.` : `If you don’t run it yourself, ask ${who} for the API’s address.`}` } }));
       } else if (looksLikeCors(err)) {
         setRowNotes(n => ({ ...n, [index]: { kind: 'cors', text: `Couldn't get a response from ${hostName ? new URL(normalizeRequestUrl(shownTarget)).origin : shownTarget}. Either the server can't be reached from your browser, or it doesn't accept requests from other sites (CORS). The browser extension or the desktop app avoids the second problem.` } }));
       } else {
@@ -432,13 +471,19 @@ export default function SharedCollectionPage() {
   const run = (orig: any) => {
     const req = drafts.effective(orig);
     const rows: MissingVariable[] = usedIn(req)
+      .filter(({ name }) => !(multi && name === hostVar)) // the server switch sets it
       .filter(({ name }) => !(linkSecret(name) && lookup(name) && !session[name])) // supplied by the link and hidden: nothing to ask or show
       .map(({ name, fields }) => {
         const value = lookup(name) ?? '';
         return { name, usedIn: fields, value, from: session[name] ? 'you' as const : 'link' as const };
       }).sort((a, b) => Number(!!a.value) - Number(!!b.value));
     if (rows.some(r => !r.value)) { setPending({ req, missing: rows }); return; }
-    send(req, session);
+    go(req, session);
+  };
+  /** Sends, but asks first before a request that can change data goes to a live server (unless told not to in this tab). */
+  const go = (req: any, values: Record<string, string>) => {
+    if (multi && needsLiveConfirm(req, chosen, hostVar) && !read(liveOkKey)) { setLiveAsk({ req, values, dontAsk: false }); return; }
+    send(req, values);
   };
 
   const resetOne = (req: any) => {
@@ -520,8 +565,9 @@ export default function SharedCollectionPage() {
 
   // The panel lists the link's variables, then any name the requests need, as edited in this tab, that nobody provided.
   const neededNames = [...new Set(requests.flatMap(r => usedIn(drafts.effective(r)).map(u => u.name)))];
-  const panelNames = [...linkVars.map(v => v.key), ...neededNames.filter(u => !linkVars.some(v => v.key === u))];
-  const toFill = panelNames.filter(n => !lookup(n) && !linkVars.find(v => v.key === n)?.notShared).length;
+  // With a server switch the host variable is chosen there, not under Variables.
+  const panelNames = [...effVars.map(v => v.key), ...neededNames.filter(u => !effVars.some(v => v.key === u))].filter(n => !(multi && n === hostVar));
+  const toFill = panelNames.filter(n => !lookup(n) && !effVars.find(v => v.key === n)?.notShared).length;
 
   const who = data.sharedBy as string | null;
   // What the sharer changed since the banner's base view; badges stay on the requests until OK.
@@ -539,6 +585,10 @@ export default function SharedCollectionPage() {
   const localFirst = localRows.find(t => t.kind === localKind && varsInHost(t.raw).length) ?? localRows.find(t => t.kind === localKind);
   const localVar = localFirst ? varsInHost(localFirst.raw)[0] : undefined;
   const kindOf = new Map(targets.map(t => [t.key, t.kind]));
+  // With a server switch, the note is about the chosen server, and the next step is another server, not Variables.
+  const onServer = multi && !!localVar && localVar === hostVar;
+  const localServer = onServer && chosen !== 'other' ? chosen : null;
+  const altServer = localServer ? servers.find(x => x !== localServer && !privateTargetNotice(x.address, pageHost())) : undefined;
 
   const renderRequest = (orig: any) => {
     const key: string = orig.key;
@@ -567,6 +617,7 @@ export default function SharedCollectionPage() {
             <div className="flex flex-1 flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3 min-w-0">
               <span data-testid="shared-request-name" dir="auto" title={req.name} onClick={toggle} className="font-medium truncate sm:shrink-0 sm:max-w-[65%] cursor-pointer">{req.name}</span>
               {edited && <Badge tone="info" data-testid="shared-request-edited-badge" title="Your changes stay in this browser tab. The shared original is not changed." className="shrink-0 self-start sm:self-auto">Edited</Badge>}
+              {multi && leadingVariable(req.url) !== hostVar && <Badge data-testid="shared-fixed-tag" title="This request doesn’t change with the server you choose." className="shrink-0 self-start sm:self-auto">Same on every server</Badge>}
               {kind && <Badge data-testid="shared-target-tag" data-kind={kind} title={TARGET_TAG[kind].title} className="shrink-0 self-start sm:self-auto gap-1"><Info size={12} aria-hidden="true" />{TARGET_TAG[kind].label}</Badge>}
               {(badges.get(key) ?? []).map(c => <Badge key={c.kind} tone="info" data-testid="shared-change-badge" data-kind={c.kind} className="shrink-0 self-start sm:self-auto">{changeBadge(c)}</Badge>)}
               <span data-testid="shared-request-url" title={shownUrl} className="text-text-muted text-sm font-mono truncate sm:flex-1 sm:min-w-0">
@@ -764,7 +815,7 @@ export default function SharedCollectionPage() {
           {(isGuest || (isAuthenticated && activeWorkspace)) && (
             <p data-testid="share-copy-help" className="mt-1 text-xs text-text-muted">{isGuest
               ? `It keeps getting ${who ? `${who}’s` : 'this link’s'} updates. Your own edits to it are kept.`
-              : `Your fork won’t change when ${who || 'the person who shared it'} updates this collection. This link always shows the latest version.`}</p>
+              : `Your fork won’t change when ${who || 'the person who shared it'} updates this collection. This link always shows the latest version.`}{multi && ` ${listNames(servers.map(x => x.name))} come with it as environments.`}</p>
           )}
         </div>
 
@@ -775,7 +826,7 @@ export default function SharedCollectionPage() {
               {Object.keys(session).length > 0 && <button type="button" data-testid="share-vars-clear" onClick={clearMyValues} className="ml-2 underline text-text hover:text-primary-strong">Clear my values</button>}</p>
             <div className="grid gap-2 sm:grid-cols-2">
               {panelNames.map(name => {
-                const lv = linkVars.find(v => v.key === name);
+                const lv = effVars.find(v => v.key === name);
                 const secret = isSecret(name);
                 const shown = reveal[name] || !secret;
                 // A secret the link supplies is used but never shown: there is nothing to reveal .
@@ -809,18 +860,52 @@ export default function SharedCollectionPage() {
           <p data-testid="share-bar" className="mb-4 rounded border border-border bg-surface px-3 py-2 text-sm text-text-muted">Shared link · read-only. Files are not included: they show as Not shared.</p>
         )}
 
+        {multi && (
+          <div data-testid="share-server-bar" className="mb-4 rounded-lg border border-border bg-surface p-3 space-y-2 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span id="share-server-label" className="font-semibold">Server</span>
+              <div role="radiogroup" aria-labelledby="share-server-label" className="inline-flex flex-wrap rounded border border-border overflow-hidden">
+                {[...servers.map(x => ({ id: x.name, label: x.name, live: x.live, testId: `share-server-${x.name}` })), { id: 'other', label: 'Other address', live: false, testId: 'share-server-other' }].map(o => {
+                  const on = o.id === 'other' ? chosen === 'other' : chosen !== 'other' && chosen?.name === o.id;
+                  return (
+                    <button key={o.id} type="button" role="radio" aria-checked={on} data-testid={o.testId} dir="auto"
+                      onClick={() => { chooseServer({ pick: o.id }); if (o.id === 'other') setTimeout(() => document.getElementById('share-server-other-input')?.focus()); }}
+                      className={'px-3 py-1.5 pointer-coarse:min-h-11 inline-flex items-center gap-1.5 border-r border-border last:border-r-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 ' + (on ? 'bg-primary/10 text-text font-medium' : 'bg-background text-text-muted hover:bg-hover')}>
+                      {o.label}{o.live && <span title="Live server" className="text-[10px] font-semibold uppercase px-1 rounded bg-warning-subtle text-warning">Live</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {chosen === 'other' ? (
+              <label className="flex flex-wrap items-center gap-2">
+                <span>Address</span>
+                <input id="share-server-other-input" data-testid="share-server-other-input" value={srvChoice.other ?? ''} onChange={e => chooseServer({ other: e.target.value })}
+                  placeholder="https://api.example.com" autoComplete="off" spellCheck={false} className="flex-1 min-w-48 p-2 pointer-coarse:min-h-11 border border-border rounded bg-background font-mono text-sm" />
+              </label>
+            ) : (
+              <p data-testid="share-server-address" className="text-text-muted">Requests go to <span className="font-mono text-text">{chosen?.address}</span></p>
+            )}
+            {chosen && chosen !== 'other' && chosen.live && (
+              <p data-testid="share-server-live-note" role="note" className="text-warning flex gap-1.5"><TriangleAlert size={16} className="shrink-0 mt-0.5" aria-hidden="true" />{chosen.name} is a live server. Requests here use real data.</p>
+            )}
+          </div>
+        )}
+
         {localFirst && (
           <div data-testid="share-local-note" data-kind={localKind} role="note" className="mb-4 rounded border border-info/40 bg-info-subtle px-3 py-2 text-sm text-text flex gap-2">
             <Info size={16} className="shrink-0 mt-0.5 text-info" aria-hidden="true" />
             <div className="space-y-2">
-              <p className="font-medium">{localRows.length === requests.length
+              <p className="font-medium">{localServer ? `${localServer.name} is ${localKind === 'loopback' ? 'on your own computer' : 'on a private network'}` : localRows.length === requests.length
                 ? (localKind === 'loopback' ? 'These requests go to your own computer' : 'These requests go to a private network')
                 : (localKind === 'loopback' ? 'Requests marked “Your computer” go to your own computer' : 'Requests marked “Private network” go to a private network')}</p>
               <p>{localKind === 'loopback'
                 ? `Their address is ${hostPort(localFirst.url)}. localhost means the computer you are using now, not ${who ? `${who}’s` : 'the sharer’s'}. They work only if this API is running on your computer.`
                 : `Their address is ${hostPort(localFirst.url)}, inside a private network. They work only if your computer is on that network.`}
-                {localVar ? ` If the API runs somewhere else, put its address in ${localVar} under Variables.` : ` If you can’t reach it, ask ${who || 'the person who shared this link'} for the API’s address.`}</p>
-              {localVar && <button type="button" data-testid="share-local-change-var" onClick={() => focusVar(localVar, true)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Change {localVar}</button>}
+                {onServer ? (altServer ? ` ${altServer.name} uses ${altServer.address}.` : localServer ? ' If the API runs somewhere else, choose Other address.' : ' If the API runs somewhere else, type its address under Server.')
+                  : localVar ? ` If the API runs somewhere else, put its address in ${localVar} under Variables.` : ` If you can’t reach it, ask ${who || 'the person who shared this link'} for the API’s address.`}</p>
+              {altServer && <button type="button" data-testid="share-local-switch" onClick={() => chooseServer({ pick: altServer.name })} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Switch to {altServer.name}</button>}
+              {localVar && !onServer && <button type="button" data-testid="share-local-change-var" onClick={() => focusVar(localVar, true)} className="px-3 py-1.5 pointer-coarse:min-h-11 border border-border rounded bg-background text-text hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary/40">Change {localVar}</button>}
             </div>
           </div>
         )}
@@ -842,11 +927,26 @@ export default function SharedCollectionPage() {
             setSession(next);
             write(shareVarsKey(shortId), JSON.stringify(next));
             const p = pending; setPending(null);
-            send(p.req, next);
+            go(p.req, next);
           }}
-          onRunAnyway={() => { const p = pending; setPending(null); send(p.req, session); }}
+          onRunAnyway={() => { const p = pending; setPending(null); go(p.req, session); }}
           onCancel={() => setPending(null)}
         />
+      )}
+      {liveAsk && chosen && chosen !== 'other' && (
+        <ModalOverlay z={CONFIRM_Z} role="presentation" onClick={() => setLiveAsk(null)}>
+          <div role="alertdialog" aria-modal="true" aria-labelledby="live-confirm-title" aria-describedby="live-confirm-body" data-testid="share-live-confirm"
+            onClick={e => e.stopPropagation()} onKeyDown={e => { if (e.key === 'Escape') setLiveAsk(null); }}
+            className="bg-background border border-border rounded-lg shadow-xl w-full max-w-md p-6 space-y-4">
+            <h2 id="live-confirm-title" className="text-base font-semibold">Send to {chosen.name}?</h2>
+            <p id="live-confirm-body" className="text-sm text-text-muted">{chosen.name} is {who ? `${who}’s` : 'the sharer’s'} live server (<span className="font-mono">{chosen.address}</span>). <b className="text-text" dir="auto">{liveAsk.req.method} {liveAsk.req.name}</b> can change real data there.</p>
+            <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11"><input type="checkbox" data-testid="live-dont-ask" checked={liveAsk.dontAsk} onChange={e => setLiveAsk(a => (a ? { ...a, dontAsk: e.target.checked } : a))} className="accent-primary" /> Don’t ask again in this tab</label>
+            <div className="flex gap-3 justify-end max-md:flex-col-reverse">
+              <button type="button" autoFocus data-testid="live-cancel" onClick={() => setLiveAsk(null)} className="px-4 py-2 text-sm rounded-lg text-text hover:bg-hover border border-border max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
+              <button type="button" data-testid="live-send" onClick={() => { const a = liveAsk; setLiveAsk(null); if (a.dontAsk) write(liveOkKey, '1'); send(a.req, a.values); }} className="px-4 py-2 text-sm rounded-lg bg-danger text-white font-medium hover:opacity-90 max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2">Send to {chosen.name}</button>
+            </div>
+          </div>
+        </ModalOverlay>
       )}
     </div>
   );

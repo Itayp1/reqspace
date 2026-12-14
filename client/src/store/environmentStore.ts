@@ -50,6 +50,13 @@ function selectionKey(workspaceId: string | null): string | null {
   return base && workspaceId ? `${base}:${workspaceId}` : null;
 }
 
+/** Makes `envId` the selected environment the next time `workspaceId` loads (a copy of a shared link with servers). */
+export function rememberActiveEnvironment(workspaceId: string, envId: string) {
+  const key = selectionKey(workspaceId);
+  try { if (key) localStorage.setItem(key, envId); } catch { /* storage unavailable */ }
+  if (selectionWorkspaceId === workspaceId) useEnvironmentStore.getState().setActiveEnvironmentId(envId);
+}
+
 export const useEnvironmentStore = create<EnvironmentStore>((set, get) => ({
   environments: [],
   activeEnvironmentId: null,

@@ -420,6 +420,31 @@ describe('a copy of a shared link that follows it (SHARE-COPY)', () => {
     expect((await rows()).map((r) => r.name).sort()).toEqual(['C', 'My B']);
   });
 
+  it('[SHARE-SERVERS] each server becomes an environment with the link\'s other values (no secrets); Get updates moves a changed address', async () => {
+    const { call } = setup();
+    const withServers = (v: string, prodAddress: string) => ({
+      ...view(v, [req('a', 'A', '{{baseUrl}}/a')]),
+      hostVariable: 'baseUrl',
+      servers: [{ name: 'Test', address: 'https://test.acme.test', live: false, default: true }, { name: 'Production', address: prodAddress, live: true, default: false }],
+      variables: [{ key: 'baseUrl', value: 'https://ignored.test', secret: false }, { key: 'tenant', value: 'acme', secret: false }, { key: 'token', value: 'S3CRET', secret: true }],
+    });
+    const col = (await call('POST', `${WS}/share-copy`, { view: withServers('v1', 'https://api.acme.test'), origin: { shortId: 'S1' } })).data;
+    expect(col.environments.map((e: any) => e.name)).toEqual(['Test', 'Production']);
+    const envs = (await call('GET', `${WS}/environments`)).data;
+    const prod = envs.find((e: any) => e.name === 'Production');
+    expect(prod.variables.map((x: any) => [x.key, x.initialValue])).toEqual([['baseUrl', 'https://api.acme.test'], ['tenant', 'acme']]);
+    expect(JSON.stringify(envs)).not.toContain('S3CRET');
+
+    await call('POST', `/collections/${col._id}/share-update`, { view: withServers('v2', 'https://api2.acme.test') });
+    const after = (await call('GET', `${WS}/environments`)).data;
+    expect(after.find((e: any) => e.name === 'Production').variables[0].initialValue).toBe('https://api2.acme.test');
+    expect(after.find((e: any) => e.name === 'Test').variables[0].initialValue).toBe('https://test.acme.test');
+
+    // A link without servers makes no environment.
+    const plain = (await call('POST', `${WS}/share-copy`, { view: view('v1', []), origin: { shortId: 'S2' } })).data;
+    expect(plain.environments).toEqual([]);
+  });
+
   it('answers 404 for a collection that is not a copy', async () => {
     const { call } = setup();
     const col = (await call('POST', `${WS}/collections`, { name: 'C' })).data;

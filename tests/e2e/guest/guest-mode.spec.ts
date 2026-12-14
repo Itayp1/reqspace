@@ -473,6 +473,32 @@ test.describe('guest mode', () => {
     await expect(page.getByTestId('copy-info')).toContainText('Updated just now');
   });
 
+  test('[GUEST-3] [SHARE-SERVERS] a copy of a link with servers brings them as environments, the server chosen on the page active', async ({ page, context }) => {
+    const email = await makeAccount('servers');
+    const owner = await pwRequest.newContext({ baseURL: API_URL });
+    await owner.post('/api/auth/login', { data: { email, password: 'password123' } });
+    const list = await (await owner.get('/api/workspaces')).json();
+    const ws = (Array.isArray(list) ? list : list.workspaces)[0];
+    const col = await (await owner.post(`/api/workspaces/${ws._id ?? ws.id}/collections`, { data: { name: 'Orders API' } })).json();
+    await owner.post(`/api/collections/${col._id ?? col.id}/requests`, { data: { name: 'Get order', method: 'GET', url: '{{baseUrl}}/orders/7' } });
+    const servers = { items: [{ name: 'Test', address: 'https://test.guest.example.test' }, { name: 'Production', address: 'https://guest.example.test', live: true }] };
+    const link = await (await owner.post(`/api/share/collection/${col._id ?? col.id}`, { data: { expiresInDays: 7, accessCode: { enabled: false }, servers } })).json();
+    await owner.dispose();
+
+    await guestServer(context);
+    await page.goto('/');
+    await expect(page.getByTestId('guest-identity')).toBeVisible();
+    await page.goto(`/share/${link.shortId}`);
+    await expect(page.getByTestId('share-copy-help')).toContainText('Your own edits to it are kept. Test and Production come with it as environments.');
+    await page.getByTestId('share-server-Production').click();
+    await page.getByTestId('share-page-save-local').click();
+    await expect(page.getByText(/Orders API is in your Local workspace, with 2 environments: Test and Production, and will get/)).toBeVisible();
+    await expect(page.getByTestId('env-select')).toHaveText('Production');
+    await expandNode(page, 'Orders API');
+    await page.getByTestId('node-Get order').click();
+    await expect(page.getByTestId('env-select')).toHaveText('Production');
+  });
+
   test('[GUEST-3] [SHARE-COPY] the saved copy offers the sharer\'s changes, applies them only on Get updates, and says when the link is off', async ({ page, context }) => {
     const email = await makeAccount('follow');
     const owner = await pwRequest.newContext({ baseURL: API_URL });

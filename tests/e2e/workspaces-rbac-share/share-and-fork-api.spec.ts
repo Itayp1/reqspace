@@ -1250,6 +1250,55 @@ test.describe('[SHARE-ux] creator dialog and link lists', () => {
     await expect(page.getByTestId('share-link-existing-new-code-value')).toContainText('The old code no longer works.');
     await anon.dispose();
   });
+
+  test('[SHARE-SERVERS] the sharer adds a typed Test and a Production environment, makes Test the default, fixes the request written with Test\'s address, and the link carries both', async ({ page }) => {
+    await registerUser(page, 'sharesrv');
+    const origin = { origin: new URL(page.url()).origin };
+    const wsId = (await (await page.request.get('/api/workspaces')).json())[0]._id as string;
+    await page.request.post(`/api/workspaces/${wsId}/environments`, { headers: origin, data: { name: 'Production', variables: [{ key: 'baseUrl', initialValue: 'https://api.acme.test', enabled: true }] } });
+    const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { headers: origin, data: { name: 'Orders API' } })).json();
+    const colId = col._id ?? col.id;
+    for (const [name, url] of [['Get order', '{{baseUrl}}/orders/7'], ['Login', 'https://test.api.acme.test/login'], ['Health', 'https://status.acme.test/health']]) {
+      expect((await page.request.post(`/api/collections/${colId}/requests`, { headers: origin, data: { name, method: 'GET', url } })).ok()).toBeTruthy();
+    }
+    await page.reload();
+    await openNodeMenu(page, 'Orders API');
+    await page.getByTestId('action-menu-share').click();
+    await page.getByTestId('share-link-require-code').uncheck();
+    const box = page.getByTestId('dlg-servers');
+    await expect(box).toContainText('Add servers to let the visitor choose where requests go, e.g. Test and Production.');
+    await page.getByTestId('dlg-server-add').click();
+    await expect(page.getByTestId('dlg-server-name-0')).toBeVisible();
+    await page.getByTestId('dlg-server-name-0').fill('Test');
+    await page.getByTestId('dlg-server-value-0').fill('https://test.api.acme.test');
+    await page.getByTestId('dlg-server-add').click();
+    await page.getByTestId('dlg-server-src-1').selectOption({ label: 'From environment: Production' });
+    await expect(page.getByTestId('dlg-server-name-1')).toHaveValue('Production'); // named after the environment
+    await expect(page.getByTestId('dlg-server-value-1')).toHaveValue('https://api.acme.test');
+    await expect(page.getByTestId('dlg-server-value-1')).toHaveAttribute('readonly', '');
+    await expect(page.getByTestId('dlg-server-live-1')).toBeChecked(); // prod: ask visitors before sending
+    await expect(page.getByTestId('dlg-server-live-0')).not.toBeChecked();
+    await expect(page.getByTestId('dlg-server-default-0')).toBeChecked();
+    await expect(page.getByTestId('dlg-server-coverage')).toHaveText('Each server sets {{baseUrl}}. It changes 1 of 3 requests.');
+    const hard = page.getByTestId('dlg-server-hardcoded');
+    await expect(hard).toContainText('2 requests don’t use {{baseUrl}}, so the server choice won’t change them:');
+    await expect(hard).toContainText('Login · https://test.api.acme.test/login (same address as Test)');
+    await page.getByTestId('dlg-server-fix').click();
+    await expect(page.getByText('Login now uses {{baseUrl}}')).toBeVisible();
+    await expect(page.getByTestId('dlg-server-coverage')).toHaveText('Each server sets {{baseUrl}}. It changes 2 of 3 requests.');
+    await expect(hard).toContainText('1 request doesn’t use {{baseUrl}}');
+    await expect(page.getByTestId('dlg-server-fix')).toHaveCount(0); // Health is on another host: listed, not rewritten
+    const saved = await (await page.request.get(`/api/collections/${colId}/requests`)).json();
+    expect(saved.find((r: any) => r.name === 'Login').url).toBe('{{baseUrl}}/login');
+
+    const created = page.waitForResponse(r => /\/api\/share\/collection\/[^/]+$/.test(r.url()) && r.request().method() === 'POST');
+    await page.getByTestId('share-link-generate-btn').click();
+    const link = await (await created).json();
+    expect(link.servers).toEqual([
+      { name: 'Test', address: 'https://test.api.acme.test', live: false, default: true },
+      { name: 'Production', address: 'https://api.acme.test', live: true, default: false },
+    ]);
+  });
 });
 
 test('[SHARE-asked] the creator summary counts variables the requests use but the creator left out, like the recipient sees', async ({ page }) => {

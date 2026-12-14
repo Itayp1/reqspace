@@ -738,6 +738,96 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     await expect(row.getByTestId('shared-request-url-input')).toHaveValue('https://api.example.test/orders?mine=1');
     await ctx.close();
   });
+
+  // SHARE-SERVERS (public-link-clarity §4). The page runs on localhost, so Test is 127.0.0.1 (the page's own host gets no note).
+  test('[SHARE-SERVERS] the visitor picks a server: the address and every "Will send to" follow, the local note offers the other server, a live server asks before POST, Other address, kept after a reload', async ({ browser }) => {
+    const { link } = await seed('shpsrv', [
+      { name: 'Get order', url: '{{baseUrl}}/orders/7' },
+      { name: 'Create order', method: 'POST', url: '{{baseUrl}}/orders', body: { mode: 'raw', raw: '{"qty":1}' } },
+      { name: 'Health', url: 'https://status.example.test/health' },
+    ], {
+      accessCode: { enabled: false },
+      variables: { mode: 'custom', items: [{ key: 'baseUrl', value: 'https://ignored.example.test' }] },
+      servers: { items: [{ name: 'Test', address: 'http://127.0.0.1:9' }, { name: 'Production', address: 'https://api.example.test', live: true }] },
+    });
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    const seen = await echo(page, 'api.example.test');
+    await page.goto(`/share/${link.shortId}`);
+    const row = (n: string) => page.getByTestId('shared-request-row').filter({ hasText: n });
+    const bar = page.getByTestId('share-server-bar');
+    await expect(bar.getByRole('radio')).toHaveText(['Test', /^Production\s*Live$/, 'Other address']);
+    await expect(page.getByTestId('share-server-Test')).toHaveAttribute('aria-checked', 'true'); // the default: the first one
+    await expect(page.getByTestId('share-server-address')).toHaveText('Requests go to http://127.0.0.1:9');
+    await expect(page.getByTestId('share-server-live-note')).toHaveCount(0);
+    await expect(page.getByTestId('share-var-input-baseUrl')).toHaveCount(0); // chosen above, not under Variables
+    await expect(row('Get order').getByTestId('shared-resolved-url')).toHaveText('Will send to: http://127.0.0.1:9/orders/7');
+    await expect(row('Health').getByTestId('shared-fixed-tag')).toHaveText('Same on every server');
+    await expect(row('Health').getByTestId('shared-fixed-tag')).toHaveAttribute('title', 'This request doesn’t change with the server you choose.');
+    await expect(row('Get order').getByTestId('shared-fixed-tag')).toHaveCount(0);
+
+    // Test is on the visitor's computer: the note names it and offers Production instead of "Change baseUrl".
+    const note = page.getByTestId('share-local-note');
+    await expect(note).toContainText('Test is on your own computer');
+    await expect(note).toContainText('Their address is 127.0.0.1:9. localhost means the computer you are using now, not ');
+    await expect(note).toContainText('They work only if this API is running on your computer. Production uses https://api.example.test.');
+    await expect(note.getByTestId('share-local-change-var')).toHaveCount(0);
+    await row('Get order').getByTestId('shared-request-run-btn').click();
+    await expect(row('Get order').getByTestId('shared-block-note')).toContainText('Nothing answered at 127.0.0.1:9 on your computer. Is this API running there? Or choose another server above.', { timeout: 15000 });
+    await note.getByTestId('share-local-switch').click();
+
+    await expect(page.getByTestId('share-server-Production')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('share-server-address')).toHaveText('Requests go to https://api.example.test');
+    await expect(page.getByTestId('share-server-live-note')).toHaveText('Production is a live server. Requests here use real data.');
+    await expect(row('Get order').getByTestId('shared-resolved-url')).toHaveText('Will send to: https://api.example.test/orders/7');
+    await expect(page.getByTestId('share-local-note')).toHaveCount(0);
+
+    // GET goes without asking; POST to the live server asks first, Cancel sends nothing.
+    await row('Get order').getByTestId('shared-request-run-btn').click();
+    await expect(row('Get order').getByTestId('shared-request-result')).toContainText('200', { timeout: 15000 });
+    await row('Create order').getByTestId('shared-request-run-btn').click();
+    const ask = page.getByTestId('share-live-confirm');
+    await expect(ask).toBeVisible();
+    await expect(ask).toContainText('Send to Production?');
+    await expect(ask).toContainText(/Production is .+ live server \(https:\/\/api\.example\.test\)\. POST Create order can change real data there\./);
+    await expect(page.getByTestId('live-cancel')).toBeFocused();
+    await page.getByTestId('live-cancel').click();
+    await expect(ask).toHaveCount(0);
+    expect(seen.filter(r => r.method === 'POST')).toHaveLength(0);
+    await row('Create order').getByTestId('shared-request-run-btn').click();
+    await page.getByTestId('live-dont-ask').check();
+    await page.getByTestId('live-send').click();
+    await expect(row('Create order').getByTestId('shared-request-result')).toContainText('200', { timeout: 15000 });
+    expect(seen.filter(r => r.method === 'POST').map(r => r.url)).toEqual(['https://api.example.test/orders']);
+    await row('Create order').getByTestId('shared-request-run-btn').click(); // not asked again in this tab
+    await expect.poll(() => seen.filter(r => r.method === 'POST').length).toBe(2);
+    await expect(ask).toHaveCount(0);
+
+    // Other address: an Address field; the requests follow what is typed. The choice is kept after a reload.
+    await page.getByTestId('share-server-other').click();
+    await expect(page.getByTestId('share-server-other-input')).toBeFocused();
+    await page.getByTestId('share-server-other-input').fill('https://mine.example.test');
+    await expect(row('Get order').getByTestId('shared-resolved-url')).toHaveText('Will send to: https://mine.example.test/orders/7');
+    await page.reload();
+    await expect(page.getByTestId('share-server-other')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('share-server-other-input')).toHaveValue('https://mine.example.test');
+    await ctx.close();
+  });
+
+  test('[SHARE-SERVERS-one] with one server there is no switch: its address is baseUrl under Variables, from the link', async ({ browser }) => {
+    const { link } = await seed('shpsrv1', [{ name: 'Get order', url: '{{baseUrl}}/orders/7' }], {
+      accessCode: { enabled: false },
+      servers: { items: [{ name: 'Production', address: 'https://api.example.test' }] },
+    });
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(`/share/${link.shortId}`);
+    await expect(page.getByTestId('shared-request-row')).toHaveCount(1);
+    await expect(page.getByTestId('share-server-bar')).toHaveCount(0);
+    await expect(page.getByTestId('share-var-input-baseUrl')).toHaveValue('https://api.example.test');
+    await expect(page.getByTestId('share-var-card').filter({ hasText: 'baseUrl' })).toContainText('from the link');
+    await expect(page.getByTestId('shared-fixed-tag')).toHaveCount(0);
+    await expect(page.getByTestId('shared-resolved-url')).toHaveText('Will send to: https://api.example.test/orders/7');
+  });
 });
 
 test.describe("smart-fork", () => {

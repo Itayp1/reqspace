@@ -191,6 +191,25 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
     return row._id;
   };
   const viewKeys = (view: any) => (view.requests ?? []).map((r: any) => r.key).filter(Boolean);
+  /**
+   * Servers on the link (public-link-clarity §4): each becomes an environment named after it, holding the host variable
+   * and the link's other values the page shows (secrets and files stay out). It remembers which copy and server it is.
+   */
+  const serverEnvs = async (collectionId: string, view: any) => {
+    const servers: any[] = Array.isArray(view.servers) ? view.servers : [];
+    const hostVar = String(view.hostVariable || 'baseUrl');
+    const others = (view.variables ?? []).filter((v: any) => v?.key && v.key !== hostVar && v.value && !v.secret && !v.notShared)
+      .map((v: any) => ({ key: v.key, value: String(v.value), initialValue: String(v.value), enabled: true, type: 'default' }));
+    const out: any[] = [];
+    for (const srv of servers) {
+      const now = clock();
+      const row = withId({ _id: newId(), workspaceId: LOCAL_WORKSPACE_ID, name: String(srv.name), variables: [{ key: hostVar, value: String(srv.address), initialValue: String(srv.address), enabled: true, type: 'default' }, ...others],
+        shareCopyOf: collectionId, shareServer: String(srv.name), createdBy: GUEST_ID, version: 0, updatedBy: null, updatedBySession: null, createdAt: now, updatedAt: now });
+      await store.put('environments', row);
+      out.push(row);
+    }
+    return out;
+  };
   on('POST', '/workspaces/:id/share-copy', async (c) => {
     const { view, origin } = c.body ?? {};
     if (!view?.collection?.name || !origin?.shortId) return fail(400, 'view and origin required');
@@ -202,7 +221,7 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
       const made = new Map<number, string>();
       for (const f of view.folders ?? []) await copyFolder(collection._id, view, f.key, made);
       for (const r of view.requests ?? []) await newRequest(collection._id, { ...copyFields(r), folderId: await copyFolder(collection._id, view, r.folder, made), order: r.order ?? 0 });
-      return collection;
+      return { ...collection, environments: await serverEnvs(collection._id, view) };
     }), 201);
   });
   /** `dryRun` answers what Get updates would do; without it the copy takes the link's view (never on its own). */
@@ -225,6 +244,14 @@ export function createLocalBackend(store: LocalStore, clock: () => string = () =
       for (const { row, req } of plan.keep) {
         const { shareKey: _k, shareBase: _b, shareName: _n, ...detached } = row;
         await store.put('requests', req ? { ...row, shareBase: copyFields(req).shareBase, shareName: String(req.name ?? '') } : detached);
+      }
+      // A server whose address changed on the link updates its environment's host variable.
+      const hostVar = String(view.hostVariable || 'baseUrl');
+      for (const env of (await store.all('environments')).filter((e: any) => e.shareCopyOf === id)) {
+        const srv = (Array.isArray(view.servers) ? view.servers : []).find((x: any) => x.name === env.shareServer);
+        const v = (env.variables ?? []).find((x: any) => x.key === hostVar);
+        if (!srv || !v || (v.initialValue ?? v.value) === srv.address) continue;
+        await store.put('environments', envNow(env, c, env.variables.map((x: any) => (x === v ? { ...x, value: srv.address, initialValue: srv.address } : x))));
       }
       const next = { ...col, shareOrigin: { ...col.shareOrigin, v: String(view.version ?? ''), updatedAt: now, sharedBy: view.sharedBy ?? col.shareOrigin.sharedBy ?? null, keys: viewKeys(view) } };
       await store.put('collections', next);
