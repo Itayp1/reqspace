@@ -35,6 +35,9 @@ export interface Collection extends CollectionItem {
   /** Sent by the tree: this collection is synced from a source, and why that last failed. */
   isFork?: boolean;
   forkSyncError?: string | null;
+  /** Collection access: who can open it, and the caller's access on it (absent: the workspace role). */
+  access?: 'everyone' | 'listed';
+  myRole?: 'viewer' | 'editor' | 'owner';
   workspaceId?: string;
   preRequestScript?: string;
   testScript?: string;
