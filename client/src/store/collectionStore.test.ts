@@ -158,3 +158,27 @@ describe('loadWorkspace collection visibility', () => {
   });
 });
 });
+
+describe('EXPLORE-R2-COUNT: a live delete takes the whole subtree out of the store', () => {
+  const R = (id: string, folderId: string | null) => ({ _id: id, name: id, collectionId: 'c1', folderId } as any);
+  const seed = () => useCollectionStore.setState({
+    collections: [{ _id: 'c1', name: 'C' } as any],
+    foldersByCollection: { c1: [{ _id: 'f1' } as any], f1: [{ _id: 'f2' } as any], f2: [] },
+    requestsByFolder: { c1: [R('r0', null)], f1: [R('r1', 'f1')], f2: [R('r2', 'f2'), R('r3', 'f2')] },
+  });
+  const count = () => Object.values(useCollectionStore.getState().requestsByFolder).reduce((n, r) => n + (Array.isArray(r) ? r.length : 0), 0);
+
+  it('a folder delete drops its sub-folders and their requests (the home counter read 3 with 1 left)', () => {
+    seed();
+    useCollectionStore.getState().applyFolderDeleted('f1');
+    expect(count()).toBe(1);
+    expect(Object.keys(useCollectionStore.getState().foldersByCollection).sort()).toEqual(['c1']);
+  });
+
+  it('a collection delete drops every folder of it', () => {
+    seed();
+    useCollectionStore.getState().applyCollectionDeleted('c1');
+    expect(count()).toBe(0);
+    expect(useCollectionStore.getState().foldersByCollection).toEqual({});
+  });
+});

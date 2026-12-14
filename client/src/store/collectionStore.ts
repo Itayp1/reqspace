@@ -302,6 +302,16 @@ async function syncOpenTabsRequest(id: string, change: { name: string } | 'delet
 }
 
 /** Ids of the loaded requests under a collection or folder, at any depth (read before the store drops them). */
+/** The id and every folder id below it (a collection or a folder). */
+function subtreeIds(rootId: string, foldersByCollection: CollectionStore['foldersByCollection']): string[] {
+  const out = [rootId];
+  for (let i = 0; i < out.length && out.length < 10000; i++) {
+    const kids = foldersByCollection[out[i]];
+    if (Array.isArray(kids)) for (const f of kids) if (!out.includes(f._id)) out.push(f._id);
+  }
+  return out;
+}
+
 function requestIdsUnder(rootId: string, state: Pick<CollectionStore, 'foldersByCollection' | 'requestsByFolder'>): string[] {
   const ids: string[] = [];
   const stack = [rootId];
@@ -365,9 +375,8 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
   applyCollectionDeleted: (id) => set((state) => {
     void syncTabsAfterTreeDelete();
     const nextF = { ...state.foldersByCollection };
-    delete nextF[id];
     const nextR = { ...state.requestsByFolder };
-    delete nextR[id];
+    for (const k of subtreeIds(id, state.foldersByCollection)) { delete nextR[k]; delete nextF[k]; }
     return {
       collections: state.collections.filter(c => c._id !== id),
       foldersByCollection: nextF,
@@ -406,7 +415,8 @@ export const useCollectionStore = create<CollectionStore>((set, get) => ({
       }
     }
     const nextR = { ...state.requestsByFolder };
-    delete nextR[id];
+    // EXPLORE-R2-COUNT: the sub-folders go too, or their requests stay counted (home summary).
+    for (const k of subtreeIds(id, state.foldersByCollection)) { delete nextR[k]; delete nextF[k]; }
     return { foldersByCollection: nextF, requestsByFolder: nextR };
   }),
   applyRequestUpserted: (r) => {
