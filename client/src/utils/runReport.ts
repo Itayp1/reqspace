@@ -93,6 +93,20 @@ export function failedRows(results: RunResult[]): number[] {
   return results.flatMap((r, i) => (r.status !== undefined && r.passed === false ? [i] : []));
 }
 
+/** The runner's "Run in CI" command for its current settings: the Docker image of `version` runs the exported files. */
+export function runnerCommand(version: string, o: { environment?: boolean; globals?: boolean; dataFile?: string; iterations?: number; bail?: boolean }): string {
+  const arg = (s: string) => (/^[\w./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+  return [
+    `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work itayp/reqspace:${version} reqspace run collection.json`,
+    o.environment && '-e environment.json',
+    o.globals && '-g globals.json',
+    o.dataFile && `-d ${arg(o.dataFile)}`,
+    (o.iterations || 1) > 1 && `-n ${o.iterations}`,
+    o.bail && '--bail',
+    '--reporter junit --out results.xml',
+  ].filter(Boolean).join(' ');
+}
+
 export function reportFileName(collection: string, kind: ReportKind): string {
   const base = collection.replace(/[^\p{L}\p{N}._-]+/gu, '_') || 'collection';
   return base + { html: '-run-report.html', junit: '-run-junit.xml', json: '-run-results.json' }[kind];

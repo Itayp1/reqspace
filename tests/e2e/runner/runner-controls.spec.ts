@@ -138,7 +138,12 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await link.click();
       const panel = page.getByTestId('collection-runner-cli-panel');
       await expect(panel).toContainText('Run this collection without the browser');
-      await expect(page.getByTestId('collection-runner-cli-command')).toContainText('reqspace run collection.json -e environment.json --reporter junit --out results.xml');
+      // R4-CI-FLAGS: the command follows the runner's settings (no environment selected here).
+      const command = page.getByTestId('collection-runner-cli-command');
+      await expect(command).toContainText('reqspace run collection.json --reporter junit --out results.xml');
+      await page.getByTestId('collection-runner-bail').check();
+      await page.getByTestId('collection-runner-iterations').fill('3');
+      await expect(command).toContainText('reqspace run collection.json -n 3 --bail --reporter junit --out results.xml');
       await expect(panel.getByRole('button', { name: 'Export environment' })).toBeDisabled();
       const dl = page.waitForEvent('download');
       await panel.getByRole('button', { name: 'Export collection' }).click();

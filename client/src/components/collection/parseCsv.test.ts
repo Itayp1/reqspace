@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
 import { parseCsv } from '../../utils/dataFile';
-import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, type RunReport } from '../../utils/runReport';
+import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
 
 describe('parseCsv', () => {
@@ -76,6 +76,15 @@ describe('run reports', () => {
     const json = toJson(withDetails);
     expect(json).not.toMatch(/s3cret|details/);
     expect(JSON.parse(json).results[0].url).toBe('{{base}}/a');
+  });
+
+  it('[R4-CI-FLAGS] the Run in CI command follows the runner settings', () => {
+    const base = 'docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work itayp/reqspace:1.2.3 reqspace run collection.json';
+    const tail = ' --reporter junit --out results.xml';
+    expect(runnerCommand('1.2.3', {})).toBe(base + tail);
+    expect(runnerCommand('1.2.3', { environment: true, globals: true, bail: true, dataFile: 'my data.csv', iterations: 3 }))
+      .toBe(`${base} -e environment.json -g globals.json -d 'my data.csv' -n 3 --bail${tail}`);
+    expect(runnerCommand('1.2.3', { dataFile: 'data.csv', iterations: 1 })).toBe(`${base} -d data.csv${tail}`);
   });
 
   it('names the files, keeping Unicode letters', () => {
