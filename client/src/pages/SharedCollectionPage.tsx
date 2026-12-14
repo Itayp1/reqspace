@@ -198,7 +198,7 @@ export default function SharedCollectionPage() {
   const navigate = useNavigate();
   const { isAuthenticated: signedIn, activeWorkspace: openWorkspace, workspaces, user } = useAuthStore();
   // A snapshot goes to the visitor's own personal workspace, never into a team workspace that happens to be open.
-  const activeWorkspace = snapshotTarget(workspaces, openWorkspace);
+  const activeWorkspace = snapshotTarget(workspaces, openWorkspace, user?.id);
   // A guest has no account to fork into: the page treats them as a visitor, who can copy into the Local workspace instead.
   const isAuthenticated = signedIn && !user?.isGuest;
   const isGuest = signedIn && !!user?.isGuest;

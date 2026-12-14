@@ -361,6 +361,13 @@ describe('[R5-SHARE-SNAPSHOT-WS][R5-SHARE-DUP-COPY] share copy targets', () => {
     expect(snapshotTarget([alice, mine], alice)).toBe(mine);
     expect(snapshotTarget([alice], alice)).toBe(alice);
   });
+  it('[R6-SNAPSHOT-TARGET] never picks another user\'s personal workspace', async () => {
+    const { snapshotTarget } = await import('./shareDrafts');
+    const alicePersonal = { _id: 'ap', name: 'Alice', isPersonal: true, ownerId: 'alice' };
+    const mine = { _id: 'p', name: 'Bob', isPersonal: true, ownerId: 'bob' };
+    expect(snapshotTarget([alicePersonal, mine], alicePersonal, 'bob')).toBe(mine);
+    expect(snapshotTarget([alicePersonal], alicePersonal, 'bob')).toBe(alicePersonal);
+  });
   it('finds a synced copy of the same link only', async () => {
     const { findSyncedCopy } = await import('./shareDrafts');
     const cols = [{ _id: '1', shareOrigin: { shortId: 'A' } }, { _id: '2' }];

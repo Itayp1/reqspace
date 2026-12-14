@@ -22,6 +22,7 @@ export interface Workspace {
   myRole: string;
   isPublic?: boolean;
   isPersonal?: boolean;
+  ownerId?: string;
 }
 
 interface AuthState {

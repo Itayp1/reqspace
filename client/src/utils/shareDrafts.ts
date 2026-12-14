@@ -304,8 +304,11 @@ export function planCopyUpdate(rows: any[], keys: string[] | undefined, view: an
 }
 
 /** Where a visitor's snapshot goes: their personal workspace, not whichever workspace happens to be open (R5-SHARE-SNAPSHOT-WS). */
-export function snapshotTarget<W extends object>(workspaces: W[], active: W | null): W | null {
-  return workspaces.find(w => (w as { isPersonal?: boolean }).isPersonal) ?? active;
+export function snapshotTarget<W extends object>(workspaces: W[], active: W | null, userId?: string): W | null {
+  const personal = workspaces.filter(w => (w as { isPersonal?: boolean }).isPersonal);
+  // A super admin or member can see someone else's personal workspace: pick the one the viewer owns (R6-SNAPSHOT-TARGET).
+  const own = userId ? personal.find(w => String((w as { ownerId?: string }).ownerId) === userId) : personal[0];
+  return own ?? active;
 }
 
 /** The copy of this link already in the Local workspace, if any (R5-SHARE-DUP-COPY). */
