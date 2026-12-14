@@ -1184,6 +1184,7 @@ test('[COLLECTION-ACCESS] a public link keeps working after the collection is re
   const wsId = ws._id ?? ws.id;
   const other = await makeUser('ca_link_member');
   expect((await api.post(`/api/workspaces/${wsId}/members`, { data: { email: other.email, role: 'viewer' } })).ok()).toBeTruthy();
+  await other.ctx.get('/api/workspaces'); // signed in: the invite is redeemed, so restricting takes access from someone
   const col = (await (await api.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Linked API' } })).json())._id;
   expect((await api.post(`/api/collections/${col}/requests`, { data: { name: 'Get', method: 'GET', url: 'https://x.test/g' } })).ok()).toBeTruthy();
   const link = await (await api.post(`/api/share/collection/${col}`, { data: { expiresInDays: 7, accessCode: { enabled: false } } })).json();
