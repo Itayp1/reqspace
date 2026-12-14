@@ -235,7 +235,7 @@ export default function TopBar({ onMenu, menuOpen = false }: { onMenu?: () => vo
         <button
           onClick={onMenu}
           data-testid="sidebar-open"
-          className="hidden md:flex min-[1000px]:hidden mr-auto p-1.5 hover:bg-border rounded text-text-muted hover:text-text shrink-0 items-center justify-center min-w-10 min-h-10"
+          className="hidden md:max-[999px]:flex mr-auto p-1.5 hover:bg-border rounded text-text-muted hover:text-text shrink-0 items-center justify-center min-w-10 min-h-10"
           aria-label="Show sidebar"
           title="Show sidebar"
           aria-expanded={menuOpen}
