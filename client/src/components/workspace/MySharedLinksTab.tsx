@@ -9,6 +9,7 @@ export interface ShareLinkInfo {
   shortId: string;
   url: string;
   expiresAt: string | null;
+  createdAt?: string | null;
   label: string | null;
   envMode: string;
   environmentName?: string | null;
@@ -95,7 +96,7 @@ function vars(l: ShareLinkInfo) {
   return `${l.variablesSet} shared · ${l.variablesAsked} to fill in`;
 }
 
-function when(iso: string | null) { return iso ? new Date(iso).toLocaleDateString() : 'Never'; }
+function when(iso: string | null) { return iso ? new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'Never'; }
 
 /** "3 min ago", "yesterday", "never". Per-minute precision is all the server records. */
 function ago(iso: string | null) {
@@ -126,7 +127,7 @@ export function ShareLinksTable({ links, prefix, onChanged, showCollection, coll
             <span className="shrink-0"><Status l={l} /></span>
           </div>
           {sub(l) && <div className="text-xs text-text-muted truncate">{sub(l)}</div>}
-          <div className="text-xs text-text-muted">Expires {when(l.expiresAt)} · {vars(l)} · last opened <span title={l.lastAccessedAt ? new Date(l.lastAccessedAt).toLocaleString() : undefined}>{ago(l.lastAccessedAt)}</span>
+          <div className="text-xs text-text-muted">{l.createdAt ? <span data-testid="share-link-created">Created {when(l.createdAt)} · </span> : null}Expires {when(l.expiresAt)}{l.environmentName ? <span data-testid="share-link-env"> · {l.environmentName}</span> : null} · {vars(l)} · last opened <span title={l.lastAccessedAt ? new Date(l.lastAccessedAt).toLocaleString() : undefined}>{ago(l.lastAccessedAt)}</span>
             {!!l.failedAttempts && <span data-testid="share-link-wrong-codes" title="Each visitor who enters 3 wrong codes waits before trying again; the link keeps working for everyone else."> · {l.failedAttempts} wrong code{l.failedAttempts === 1 ? '' : 's'} tried</span>}</div>
           <LinkActions l={l} prefix={prefix} onChanged={onChanged} collectionName={collectionName} />
         </li>

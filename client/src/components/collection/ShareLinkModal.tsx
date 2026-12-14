@@ -103,7 +103,6 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
     <optgroup label={`Attached to ${collectionName}`}>{attachedEnvs.map(e => <option key={e._id || e.id} value={e._id || e.id}>{label(e)}</option>)}</optgroup>
     {otherEnvs.length > 0 && <optgroup label="Other environments">{otherEnvs.map(e => <option key={e._id || e.id} value={e._id || e.id}>{label(e)}</option>)}</optgroup>}
   </> : envs.map(e => <option key={e._id || e.id} value={e._id || e.id}>{label(e)}</option>);
-  const sharedNames = env ? (env.variables || []).filter((v: any) => v.enabled !== false && v.key && !(v.type === 'secret' || v.isSecret)).map((v: any) => v.key) : [];
   useEffect(() => {
     if (mode === 'none') { setRows([]); return; }
     if (mode === 'custom') { setRows(r => r.filter(x => x.origin === 'own')); return; }
@@ -130,6 +129,8 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
 
   const included = rows.filter(r => r.include);
   const sharedSecrets = included.filter(r => r.secret && r.value).map(r => r.key);
+  // The caption lists exactly what will be shared: the ticked rows of the environment (R5-SHARE-CAPTION).
+  const sharedNames = rows.filter(r => r.origin === 'env' && r.include && r.value).map(r => r.key);
   const withValue = included.filter(r => r.value).length;
   // Same rule as the server's variablesAsked: included variables with no value, plus names the requests use that are not included.
   const notShared = used.filter(n => !included.some(r => r.key === n)).length;
@@ -327,7 +328,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
                     {envOptions(e => e.name)}
                   </select>
                   {env && attachedIds.includes(envId) && <p data-testid="share-values-caption" className="text-xs text-text-muted mt-1">
-                    <bdi>{env.name}</bdi> is attached to <bdi>{collectionName}</bdi>.{sharedNames.length ? <> Shares <span className="font-mono" translate="no">{sharedNames.join(', ')}</span>.</> : ''} Secret values are never shared.
+                    <bdi>{env.name}</bdi> is attached to <bdi>{collectionName}</bdi>.{sharedNames.length ? <> Shares <span className="font-mono" translate="no">{sharedNames.join(', ')}</span>.</> : ''} Secret values are left out unless you tick them.
                   </p>}
                   {prod && <p role="note" data-testid="share-prod-warning" className="text-xs text-delete mt-1">“{env.name}” looks like a production environment. Check each value before you share it.</p>}
                 </div>
@@ -514,7 +515,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
       {secretAsk !== null && (
         <ConfirmModal
           title="Share a secret value?"
-          message={<>“<bdi className="font-semibold text-text">{rows[secretAsk]?.key}</bdi>” looks like a secret. Anyone who opens this link will see its value, until the link is revoked or expires. It is stored encrypted and deleted with the link.</>}
+          message={<>“<bdi className="font-semibold text-text">{rows[secretAsk]?.key}</bdi>” looks like a secret. Anyone who has this link can read its value, even where the page shows it as hidden, until the link is revoked or expires. It is stored encrypted and deleted with the link.</>}
           confirmLabel="Share this value"
           onConfirm={() => { patch(secretAsk, { include: true, secretOk: true }); setSecretAsk(null); }}
           onCancel={() => setSecretAsk(null)}
@@ -523,7 +524,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
       {secretsAsk && (
         <ConfirmModal
           title={secretsAsk.length === 1 ? 'Share a secret value?' : `Share ${secretsAsk.length} secret values?`}
-          message={<><bdi className="font-semibold text-text">{secretsAsk.join(', ')}</bdi> {secretsAsk.length === 1 ? 'looks like a secret' : 'look like secrets'}. Anyone who opens this link will see {secretsAsk.length === 1 ? 'its value' : 'their values'}, until the link is revoked or expires. {secretsAsk.length === 1 ? 'It is' : 'They are'} stored encrypted and deleted with the link.</>}
+          message={<><bdi className="font-semibold text-text">{secretsAsk.join(', ')}</bdi> {secretsAsk.length === 1 ? 'looks like a secret' : 'look like secrets'}. Anyone who has this link can read {secretsAsk.length === 1 ? 'its value' : 'their values'}, even where the page shows {secretsAsk.length === 1 ? 'it' : 'them'} as hidden, until the link is revoked or expires. {secretsAsk.length === 1 ? 'It is' : 'They are'} stored encrypted and deleted with the link.</>}
           confirmLabel={secretsAsk.length === 1 ? 'Share this value' : 'Share these values'}
           onConfirm={() => { const keys = secretsAsk; setSecretsAsk(null); setRows(rs => rs.map(r => (keys.includes(r.key) ? { ...r, secretOk: true } : r))); void handleShare(keys); }}
           onCancel={() => setSecretsAsk(null)}
