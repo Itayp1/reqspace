@@ -1214,3 +1214,16 @@ describe('Proxy scope', () => {
     expect(await sent('http://example.org/x', '')).toBeUndefined();
   });
 });
+
+describe('EXPLORE-R2-PARAMS: Params follow the URL typed', () => {
+  const row = (key: string, value: string, enabled = true, description = '') => ({ key, value, enabled, description });
+  it('a URL without a query leaves only the unchecked rows (an enabled row the URL lost is gone)', async () => {
+    const { paramsForUrl } = await import('./urlParams');
+    expect(paramsForUrl('http://h/soap', [row('ms', '8000'), row('debug', '1', false)])).toEqual([row('debug', '1', false)]);
+  });
+  it('keeps descriptions of the rows still in the URL, and the unchecked rows', async () => {
+    const { paramsForUrl } = await import('./urlParams');
+    expect(paramsForUrl('http://h/p?phone=1&x=2', [row('phone', '0', true, 'Customer phone'), row('off', 'y', false)]))
+      .toEqual([row('phone', '1', true, 'Customer phone'), row('x', '2'), row('off', 'y', false)]);
+  });
+});

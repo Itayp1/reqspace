@@ -36,7 +36,7 @@ import { useFileStore } from '../../store/fileStore';
 import { openSaveTemps } from './SaveTempsDialog';
 import { bodyWithoutFiles } from '../../utils/historySnapshot';
 import { waitForUploads } from '../../store/fileStore';
-import { buildUrlWithParams, parseUrlParams } from '../../utils/urlParams';
+import { buildUrlWithParams, parseUrlParams, paramsForUrl } from '../../utils/urlParams';
 import { prepareRequest, scriptChain, scriptRequest } from '../../utils/prepareRequest';
 import { appRequestContext } from '../../utils/appRequestContext';
 import { variableLookup } from '../../utils/variables';
@@ -220,8 +220,7 @@ export function UrlBar() {
 
   const handleUrlChange = useCallback((newUrl: string) => {
     if (!activeRequest) return;
-    const parsedParams = parseUrlParams(newUrl);
-    updateActiveRequest({ url: newUrl, params: parsedParams.length > 0 ? parsedParams : activeRequest.params });
+    updateActiveRequest({ url: newUrl, params: paramsForUrl(newUrl, activeRequest.params || []) });
   }, [activeRequest, updateActiveRequest]);
 
   // Pasting a whole cURL command fills in method, URL, headers, body and auth.
