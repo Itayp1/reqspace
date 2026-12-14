@@ -1314,7 +1314,7 @@ export const CollectionExplorer: React.FC = () => {
     collectionId: '',
     collectionName: '',
   });
-  const [variablesConfig, setVariablesConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; type: 'collection' | 'folder'; tab?: 'wsdl' }>({
+  const [variablesConfig, setVariablesConfig] = useState<{ isOpen: boolean; collectionId: string; collectionName: string; type: 'collection' | 'folder'; tab?: 'wsdl' | 'description' }>({
     isOpen: false,
     collectionId: '',
     collectionName: '',
