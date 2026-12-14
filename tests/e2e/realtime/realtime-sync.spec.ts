@@ -214,6 +214,25 @@ test('a request and a folder moved by a teammate appear once, in their new place
 });
 
 
+// Alice has a request of a team workspace open in her tab; Bob (an editor there) can save it from his own session.
+async function openTeamRequest(page: Page, prefix: string) {
+  await registerUser(page, `${prefix}a`, 'Alice Editor');
+  const bobEmail = `${prefix}b_${Date.now()}_${Math.floor(Math.random() * 1e5)}@example.com`;
+  expect((await registerApi(await pwRequest.newContext({ baseURL: API_URL }), { name: 'Bob Editor', email: bobEmail, password: 'password123' })).ok()).toBeTruthy();
+  const ws = await (await page.request.post('/api/workspaces', { data: { name: `Team ${prefix} ${Date.now()}` } })).json();
+  const wsId = ws.id ?? ws._id;
+  expect((await page.request.post(`/api/workspaces/${wsId}/members`, { data: { email: bobEmail, role: 'editor' } })).ok()).toBeTruthy();
+  const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Col26' } })).json();
+  const created = await (await page.request.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'Req26', method: 'GET', url: 'https://mock.test/a' } })).json();
+  await page.reload();
+  await selectWorkspace(page, wsId);
+  await page.getByTestId('node-Col26').click();
+  const loaded = page.waitForResponse(r => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'GET');
+  await page.getByTestId('node-Req26').click();
+  await loaded;
+  return { id: (created.id ?? created._id) as string, bob: await apiAs(bobEmail) };
+}
+
 // EXPLORE-R3-MOVE-TAB: a teammate's move left the open tab's breadcrumb and "Bulk edit … in" label on the old path until reload.
 test('[EXPLORE-R3-MOVE-TAB] a request or folder moved by a teammate updates the open tab breadcrumb and Bulk edit label', async ({ page }) => {
   const { id, bob } = await openTeamRequest(page, 'movetab');
@@ -770,24 +789,6 @@ test.describe('Conflict Resolution', () => {
 });
 
 
-// Alice has a request of a team workspace open in her tab; Bob (an editor there) can save it from his own session.
-async function openTeamRequest(page: Page, prefix: string) {
-  await registerUser(page, `${prefix}a`, 'Alice Editor');
-  const bobEmail = `${prefix}b_${Date.now()}_${Math.floor(Math.random() * 1e5)}@example.com`;
-  expect((await registerApi(await pwRequest.newContext({ baseURL: API_URL }), { name: 'Bob Editor', email: bobEmail, password: 'password123' })).ok()).toBeTruthy();
-  const ws = await (await page.request.post('/api/workspaces', { data: { name: `Team ${prefix} ${Date.now()}` } })).json();
-  const wsId = ws.id ?? ws._id;
-  expect((await page.request.post(`/api/workspaces/${wsId}/members`, { data: { email: bobEmail, role: 'editor' } })).ok()).toBeTruthy();
-  const col = await (await page.request.post(`/api/workspaces/${wsId}/collections`, { data: { name: 'Col26' } })).json();
-  const created = await (await page.request.post(`/api/collections/${col.id ?? col._id}/requests`, { data: { name: 'Req26', method: 'GET', url: 'https://mock.test/a' } })).json();
-  await page.reload();
-  await selectWorkspace(page, wsId);
-  await page.getByTestId('node-Col26').click();
-  const loaded = page.waitForResponse(r => /\/api\/requests\/[^/]+$/.test(r.url()) && r.request().method() === 'GET');
-  await page.getByTestId('node-Req26').click();
-  await loaded;
-  return { id: (created.id ?? created._id) as string, bob: await apiAs(bobEmail) };
-}
 
 // QA-26 / QA-39: the conflict dialog must say who updated the request and when.
 test('[QA-26] conflict dialog names the other editor and when they saved', async ({ page }) => {

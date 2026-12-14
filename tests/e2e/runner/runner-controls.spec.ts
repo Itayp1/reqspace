@@ -260,6 +260,7 @@ test.describe('runner controls: iterations, data files, stop, export', () => {
       await page.request.post(`/api/workspaces/${wsId}/environments`, { data: { name: 'EnvB', variables: [envVar('seg', 'b')] } });
       await page.reload();
       await expect(page.getByTestId('workspace-select')).toBeVisible();
+      await pickOption(page, 'env-select', 'EnvA');
       const appEnv = await page.getByTestId('env-select').getAttribute('data-value');
       expect(appEnv).toBeTruthy();
       await openRunner(page, 'Col');

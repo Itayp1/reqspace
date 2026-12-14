@@ -334,7 +334,8 @@ export function UrlBar() {
       const preResult = await runPreRequestScript(scripts.preRequest, colId, undefined, localVariables, origRequest, abortController.signal);
       // EXPLORE-R3-PRESCRIPT: like Postman, a pre-request script that fails stops the send (the runner already fails the row).
       const preError = preResult?.testResults?.find((t: any) => t.name === SCRIPT_ERROR_TEST && !t.passed);
-      if (preError && preError.error !== 'Canceled' && !abortController.signal.aborted) {
+      // A script cut off by the time limit still lets the request go (BUG-10); one that throws stops it.
+      if (preError && preError.error !== 'Canceled' && !/^Script timed out/.test(String(preError.error)) && !abortController.signal.aborted) {
         throw Object.assign(new Error(`Nothing was sent: the pre-request script failed.\n\n${preError.error}`), { code: 'PRE_SCRIPT' });
       }
 
