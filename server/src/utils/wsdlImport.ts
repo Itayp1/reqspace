@@ -550,7 +550,7 @@ class SampleBuilder {
       if (!g) return `${indent}<${this.tag(q.ns, q.local)}>?</${this.tag(q.ns, q.local)}>`;
       // A recursive element ref: an optional one is left out, a required one stays empty.
       const ek = `e:{${q.ns}}${q.local}`;
-      if (stack.includes(ek) || depth > SAMPLE_MAX_DEPTH) return optional ? '' : `${indent}<${this.tag(q.ns, q.local)}/>`;
+      if (stack.includes(ek) || depth > SAMPLE_MAX_DEPTH) return optional ? '' : `${indent}<${this.tag(q.ns, q.local)}><!-- recursive element: the sample stops here --></${this.tag(q.ns, q.local)}>`;
       stack = [...stack, ek];
       decl = g.node; dsd = g.sd; qualifiedOverride = true;
     }
@@ -1268,7 +1268,10 @@ export async function buildWsdlImport(files: BundleFile[], mainId: string, opts:
 
   const firstService = plannedServices[0]?.name;
   const fromUrl = (() => { const u = sanitizeSourceUrl(opts.sourceUrl); return u ? basename(u.split('?')[0]) : ''; })();
-  const name = (opts.name?.trim()) || attr(mainDefs, 'name') || firstService || fromUrl || 'WSDL Service';
+  // R5-WSDL-COLLECTION-NAME: "S" and "SA" tell collections apart no better than nothing: the file (or URL) name does.
+  const fromFile = (() => { const f = basename(files.find((x) => x.id === mainId)?.name || '').replace(/\.(wsdl|xml)$/i, ''); return /^service$/i.test(f) ? '' : f; })();
+  const guess = attr(mainDefs, 'name') || firstService;
+  const name = (opts.name?.trim()) || (guess && guess.length <= 2 ? fromFile || fromUrl.replace(/\.wsdl$/i, '') || guess : guess) || fromUrl || 'WSDL Service';
   const validationJson = JSON.stringify(validation);
   const storedFiles = reachable.filter((p) => !p.file.id.startsWith('wk-')).map((p) => ({ id: p.file.id, name: p.file.name, ...(p.file.url ? { url: p.file.url } : {}), content: p.file.content }));
   return {

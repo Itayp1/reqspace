@@ -5,7 +5,7 @@ export const SOAP11_NS = 'http://schemas.xmlsoap.org/soap/envelope/';
 export const SOAP12_NS = 'http://www.w3.org/2003/05/soap-envelope';
 
 export type Severity = 'error' | 'warning' | 'info';
-export type IssueCode = 'not-well-formed' | 'envelope' | 'operation-mismatch' | 'xsd' | 'header' | 'unresolved-variable' | 'encoded-binding' | 'schema-missing' | 'schema-unusable' | 'not-validatable' | 'fault' | 'undeclared-fault' | 'not-xml' | 'one-way' | 'not-in-wsdl';
+export type IssueCode = 'not-well-formed' | 'envelope' | 'operation-mismatch' | 'xsd' | 'header' | 'unresolved-variable' | 'encoded-binding' | 'schema-missing' | 'schema-unusable' | 'not-validatable' | 'fault' | 'undeclared-fault' | 'not-xml' | 'one-way' | 'not-in-wsdl' | 'sample-cut';
 
 export interface ValidationIssue {
   severity: Severity;
@@ -548,6 +548,27 @@ export function remapToRaw(issues: ValidationIssue[], raw: string, resolved: str
     const p = pos(m.o);
     if (m.span) return { ...i, line: p.line, column: p.column, token: raw.slice(m.span.rawStart, m.span.rawEnd).split('\n')[0] };
     return i.column === undefined ? { ...i, line: p.line } : { ...i, ...p };
+  });
+}
+
+/**
+ * R5-SOAP-RECURSIVE-SAMPLE: a generated sample that was cut (a recursive or huge schema) carries a comment saying so;
+ * what the schema finds missing after that comment is the cut, so the errors become one warning.
+ */
+export function cutSampleIssues(text: string, issues: ValidationIssue[]): ValidationIssue[] {
+  const errors = issues.filter((i) => i.severity === 'error' && i.code === 'xsd');
+  if (!errors.length || !/<!--[^>]*the sample (?:body )?stops here/.test(text)) return issues;
+  const note: ValidationIssue = { severity: 'warning', code: 'sample-cut', message: `The generated sample was cut where the schema repeats itself or is very large (see the comment in the body), so ${errors.length === 1 ? '1 required element is' : `${errors.length} required elements are`} missing. Fill in the rest to validate it fully.` };
+  return [...issues.filter((i) => !errors.includes(i)), note];
+}
+
+/** R5-SOAP-VALIDATE-LINES: an issue whose line is past the end of the body points into an internal document; drop its position. */
+export function dropUnmappedLines(issues: ValidationIssue[], raw: string): ValidationIssue[] {
+  const lines = raw.split('\n').length;
+  return issues.map((i) => {
+    if (i.line === undefined || i.line <= lines) return i;
+    const { line: _l, column: _c, endLine: _e, endColumn: _ec, ...rest } = i as any;
+    return rest as ValidationIssue;
   });
 }
 

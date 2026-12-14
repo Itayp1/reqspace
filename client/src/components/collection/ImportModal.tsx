@@ -15,7 +15,7 @@ import { LockPanel } from '../common/GuestLock';
 import { useRequestStore } from '../../store/requestStore';
 import { useCollectionStore } from '../../store/collectionStore';
 import { useToastStore } from '../../store/toastStore';
-import { collectWsdlBundle, planWsdlBundle, decodeXmlBytes, isLocalAddress, matchRemoteExtras, remoteFileName, nameForImport } from '../../utils/wsdlBundle';
+import { sameNameNote, slotProblem, collectWsdlBundle, planWsdlBundle, decodeXmlBytes, isLocalAddress, matchRemoteExtras, remoteFileName, nameForImport } from '../../utils/wsdlBundle';
 
 // Follows an internal `#/a/b` reference. External refs are never fetched (no
 // SSRF, no hanging): they resolve to undefined and the caller falls back.
@@ -236,7 +236,10 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
   const handleWsdlExtras = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []);
     e.target.value = '';
-    const read = await Promise.all(picked.map(async (f) => ({ name: f.name, content: decodeXmlBytes(await f.arrayBuffer()) })));
+    const all = await Promise.all(picked.map(async (f) => ({ name: f.name, content: decodeXmlBytes(await f.arrayBuffer()) })));
+    const bad = all.map((r) => { const p = slotProblem(r.name, r.content); return p ? `${r.name}: ${p}` : ''; }).filter(Boolean);
+    if (bad.length) setError(bad.join(' '));
+    const read = all.filter((r) => !slotProblem(r.name, r.content));
     setWsdlExtras((prev) => [...prev.filter((p) => !read.some((r) => r.name === p.name)), ...read]);
   };
 
@@ -247,6 +250,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
     e.target.value = '';
     if (!f || !pickFor.current) return;
     const read = { name: nameForImport(pickFor.current), content: decodeXmlBytes(await f.arrayBuffer()) };
+    const bad = slotProblem(read.name, read.content);
+    if (bad) { setError(`${f.name}: ${bad}`); return; }
     setWsdlExtras((prev) => [...prev.filter((p) => p.name !== read.name), read]);
   };
   const missingBadge = (loc: string) => (
@@ -266,11 +271,12 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
   // Every absolute import waiting for the user's OK: one checkbox allows all of their hosts.
   // Files that could not be loaded: all of them for a URL import; for a document, those on other hosts (the panel
   // below already lists its relative imports).
-  const wsdlFailedShown = wsdlText.trim() ? wsdlFailed.filter((f) => /^https?:\/\//i.test(f.location)) : wsdlFailed;
   const wsdlRemote = useMemo(
     () => Array.from(new Set([...(wsdlText.trim() ? wsdlPlan?.remote ?? [] : []), ...wsdlRemoteFound])),
     [wsdlText, wsdlPlan, wsdlRemoteFound],
   );
+  // R5-WSDL-IMPORT-ERRORS: a file already listed with the other-host imports is not listed a second time.
+  const wsdlFailedShown = (wsdlText.trim() ? wsdlFailed.filter((f) => /^https?:\/\//i.test(f.location)) : wsdlFailed).filter((f) => !wsdlRemote.includes(f.location));
 
   // Every import on another host still waits for the user's OK: Import cannot go on, and says so next to the button.
   const wsdlOtherHosts = (n: number) => `This WSDL imports ${n === 1 ? 'a file' : `${n} files`} from other hosts. Check "Fetch them from this machine" to load ${n === 1 ? 'it' : 'them'} from your machine, or add ${n === 1 ? 'it as a file' : 'them as files'}.`;
@@ -506,12 +512,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
         if (!wsdlUrl.trim() && !wsdlText.trim()) { setError('Please enter a WSDL URL or provide a WSDL document.'); setLoading(false); return; }
         // Everything is fetched from the user's own machine (not the server) so internal hosts work and the server is not a request relay.
         const useText = !!wsdlText.trim();
-        const otherHosts = wsdlOtherHosts;
-        if (wsdlBlocked) {
-          setError(wsdlBlocked);
-          setLoading(false);
-          return;
-        }
+        if (wsdlBlocked) { setLoading(false); return; } // the reason is next to the button
         const allowHosts = wsdlAllowRemote ? wsdlRemote.map((u) => { try { return new URL(u).host; } catch { return ''; } }) : [];
         const { files, failed, remote } = await collectWsdlBundle(useText
           ? { text: wsdlText, name: wsdlFileName || 'service.wsdl', extras: wsdlExtras, allowHosts }
@@ -522,7 +523,10 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
           // hosts the user has not seen yet (a URL import's other hosts, or reached through a fetched file): ask again
           setWsdlRemoteFound((prev) => Array.from(new Set([...prev, ...remote])));
           setWsdlAllowRemote(false);
-          throw new Error([failedMsg, otherHosts(remote.length)].filter(Boolean).join(' '));
+          // the other-hosts reason shows next to the button, not here again
+          if (failedMsg) throw new Error(failedMsg);
+          setLoading(false);
+          return;
         }
         if (failedMsg) throw new Error(failedMsg);
         // EXPLORE-R3-WSDL-6: an API answering JSON is not "not well-formed XML": say what the URL returned.
@@ -531,6 +535,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
           try { JSON.parse(files[0].content); json = true; } catch { /* not JSON: the server names the XML problem */ }
           if (json) throw new Error(`${wsdlUrl.trim()} returned JSON, not XML. Use the address of the WSDL document (often the service address with ?wsdl).`);
         }
+        const before = useCollectionStore.getState().collections.map((c) => c.name);
         const res = await api.post(`/import/wsdl`, {
           workspaceId: activeWorkspace._id,
           main: 'f0',
@@ -541,7 +546,8 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
         await loadWorkspace(activeWorkspace._id);
         const d = res.data ?? {};
         const unusable = await wsdlSchemaProblem(d.schemaId);
-        const warnings = [...(d.warnings ?? []), ...(unusable ? [{ code: 'schema-unusable', message: unusable }] : [])];
+        const dup = sameNameNote(d.name, before);
+        const warnings = [...(dup ? [{ code: 'same-name', message: dup }] : []), ...(d.warnings ?? []), ...(unusable ? [{ code: 'schema-unusable', message: unusable }] : [])];
         if (warnings.length) {
           setWsdlResult({ collectionId: d.collectionId, name: d.name, requestCount: d.requestCount ?? 0, folderCount: d.folderCount ?? 0, ports: d.ports ?? [], warnings });
           setLoading(false);
@@ -554,8 +560,9 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
       let message: string = err.response?.data?.message || err.message || 'Import failed';
       // EXPLORE-R3-WSDL-6: pasted text is sent as service.wsdl; the user never named it so.
       if (activeTab === 'wsdl' && !wsdlFileName && wsdlText.trim()) message = message.replace(/^service\.wsdl\b/, 'The pasted text').replace(/\bservice\.wsdl\b/g, 'the pasted text');
+      if (activeTab === 'wsdl' && !wsdlText.trim() && /could not reach/.test(message)) message += ' Upload or paste the WSDL document instead.';
       setError(message);
-      useToastStore.getState().addToast('error', message);
+      if (activeTab !== 'wsdl') useToastStore.getState().addToast('error', message); // the WSDL tab shows it in the box above the form
     } finally {
       setLoading(false);
     }
@@ -790,6 +797,7 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
                         <span className="min-w-0 truncate" title={u}>
                           <span className="font-mono">{u}</span>{isLocalAddress(u) && <span className="ml-1.5 text-warning">(local or private network address)</span>}
                           <span className="block text-text-muted">file name: <span className="font-mono">{remoteFileName(u) || '—'}</span></span>
+                          {wsdlFailed.find((f) => f.location === u) && !wsdlRemoteAdded.has(u) && <span data-testid="import-wsdl-remote-reason" className="block text-warning">{wsdlFailed.find((f) => f.location === u)!.reason.replace(/^Could not load \S+ /, '').replace(/^\((.*)\)$/, '$1')}; add the file here</span>}
                         </span>
                         {wsdlRemoteAdded.has(u)
                           ? <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-success-subtle text-success"><CircleCheck className="w-3 h-3" aria-hidden="true" />Added</span>
@@ -879,8 +887,9 @@ export default function ImportModal({ onClose, initialFiles, initialTab, initial
               <Button
                 data-testid="import-submit"
                 onClick={handleImport}
+                title={wsdlBlocked || undefined}
                 disabled={
-                  loading || !!curlError || (activeTab === 'wsdl' && isGuest) || (activeTab === 'file' && fileQueue.some(f => !f.title.trim())) ||
+                  loading || !!wsdlBlocked || !!curlError || (activeTab === 'wsdl' && isGuest) || (activeTab === 'file' && fileQueue.some(f => !f.title.trim())) ||
                   (activeTab === 'file' ? fileQueue.length === 0 : activeTab === 'openapi' ? !openApiRaw.trim() : (activeTab === 'curl' || activeTab === 'raw') ? !rawData.trim() : !wsdlUrl.trim() && !wsdlText.trim())
                 }
                 size="sm"

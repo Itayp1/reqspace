@@ -8,12 +8,12 @@ import { filePart, binaryBody, fileProblem } from './fileBody';
 import { useAuthStore } from '../store/authStore';
 import { attachFile, savedHash, hasFile, useFileStore, fileBytes, byteCacheKeys, BYTE_CACHE_MAX } from '../store/fileStore';
 import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from './objectToJson';
-import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName, nameForImport } from './wsdlBundle';
+import { sameNameNote, slotProblem, fetchFailure, listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName, nameForImport } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
 import { decodeResponseText } from '../transport/browser';
-import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem, soapFaultSummary } from '../validation/soap';
+import { cutSampleIssues, dropUnmappedLines, scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem, soapFaultSummary } from '../validation/soap';
 import { chipOf } from '../validation/store';
-import { insertInBody } from './bodyInsert';
+import { insertInBody, setBodyEditor } from './bodyInsert';
 import { useRequestStore } from '../store/requestStore';
 
 describe('cleanSettings', () => {
@@ -1427,6 +1427,69 @@ describe('SOAP-FAULT-SUMMARY: the one-line summary of a SOAP Fault response', ()
   });
 });
 
+describe('R5-WSDL-IMPORT-ERRORS: a fetch failure says why', () => {
+  it('"Failed to fetch" names the host that could not be reached', () => {
+    expect(fetchFailure('http://wcf.test/Service.svc?wsdl=wsdl0', 'Failed to fetch')).toBe('Could not load http://wcf.test/Service.svc?wsdl=wsdl0 (could not reach wcf.test from this browser)');
+    expect(fetchFailure('http://a.test/x', 'Network Error')).toContain('could not reach a.test from this browser');
+  });
+  it('a timeout and other messages are kept', () => {
+    expect(fetchFailure('http://a.test/x', 'Request timed out')).toMatch(/\(timed out after \d+ s\)$/);
+    expect(fetchFailure('http://a.test/x', 'CORS blocked')).toBe('Could not load http://a.test/x (CORS blocked)');
+  });
+});
+
+describe('R5-WSDL-REIMPORT-DUP: importing a WSDL whose collection name exists says so', () => {
+  it('names the collection and points to Refresh WSDL; no note for a new name', () => {
+    expect(sameNameNote('Orders', ['Orders', 'Other'])).toContain('Refresh WSDL');
+    expect(sameNameNote('Orders', ['Orders'])).toContain('“Orders”');
+    expect(sameNameNote('New', ['Orders'])).toBeNull();
+  });
+});
+
+describe('R5-WSDL-XSD-SLOT: the file for a slot must be the kind the slot names', () => {
+  const wsdl = '<?xml version="1.0"?><wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"/>';
+  const xsd = '<!-- c --><xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>';
+  it('a WSDL in an xsd slot is refused, and a schema in a wsdl slot', () => {
+    expect(slotProblem('*xsd0.xsd', wsdl)).toBe('This file is a WSDL, not a schema, so it cannot be used for *xsd0.xsd.');
+    expect(slotProblem('a.wsdl', xsd)).toContain('a schema (xsd), not a WSDL');
+  });
+  it('the right kind, other extensions and unreadable content pass', () => {
+    expect(slotProblem('a.xsd', xsd)).toBeNull();
+    expect(slotProblem('*wsdl0.wsdl', wsdl)).toBeNull();
+    expect(slotProblem('a.xml', wsdl)).toBeNull();
+    expect(slotProblem('a.xsd', 'not xml')).toBeNull();
+  });
+});
+
+describe('R5-SOAP-RECURSIVE-SAMPLE: a cut sample is not reported as a pile of errors', () => {
+  const errs = [1, 2, 3].map((n) => ({ severity: 'error', code: 'xsd', message: `m${n}`, line: n }) as any);
+  it('with the cut comment in the body, the schema errors become one warning', () => {
+    const out = cutSampleIssues('<a><!-- recursive element: the sample stops here --></a>', errs);
+    expect(out).toHaveLength(1);
+    expect(out[0].severity).toBe('warning');
+    expect(out[0].message).toContain('3 required elements');
+    expect(cutSampleIssues('<a><!-- truncated: the sample body stops here (schema too large to expand) --></a>', errs)).toHaveLength(1);
+  });
+  it('without it, nothing changes', () => {
+    expect(cutSampleIssues('<a/>', errs)).toEqual(errs);
+  });
+});
+
+describe('R5-SOAP-VALIDATE-LINES: an error never points at a line the body does not have', () => {
+  it('drops a line (and column) past the end of the body, keeps the others', () => {
+    const body = '<a>\n  <b/>\n</a>';
+    const out = dropUnmappedLines([
+      { severity: 'error', code: 'xsd', message: 'x', line: 458, column: 21, path: 'a' },
+      { severity: 'error', code: 'xsd', message: 'y', line: 2, column: 3 },
+      { severity: 'error', code: 'xsd', message: 'z' },
+    ] as any, body);
+    expect(out[0].line).toBeUndefined();
+    expect(out[0].column).toBeUndefined();
+    expect(out[1].line).toBe(2);
+    expect(out[2].line).toBeUndefined();
+  });
+});
+
 describe('SOAP-INSERT-FILE: Insert file with no caret goes inside the Body, never after the root element', () => {
   const env = (p: string) => `<?xml version="1.0"?>\n<${p}:Envelope xmlns:${p}="http://schemas.xmlsoap.org/soap/envelope/">\n  <${p}:Body>\n    <GetUser/>\n  </${p}:Body>\n</${p}:Envelope>\n`;
   const put = (raw: string) => {
@@ -1439,6 +1502,36 @@ describe('SOAP-INSERT-FILE: Insert file with no caret goes inside the Body, neve
     expect(out).toContain(`{{temp.frag}}</${p}:Body>`);
     expect(out.trimEnd().endsWith(`</${p}:Envelope>`)).toBe(true);
     expect(xmlWellFormedProblem(out)).toBeFalsy();
+  });
+  describe('R5-SOAP-INSERT-CARET: the editor is open and the caret was never placed', () => {
+    const run = (raw: string, offset: number) => {
+      let value = raw;
+      const pos = (o: number) => { const t = value.slice(0, o).split('\n'); return { lineNumber: t.length, column: t[t.length - 1].length + 1 }; };
+      const off = (p: any) => value.split('\n').slice(0, p.lineNumber - 1).reduce((n, l) => n + l.length + 1, 0) + p.column - 1;
+      const model = { isDisposed: () => false, getValue: () => value, getPositionAt: pos, getOffsetAt: off };
+      const ed = {
+        getModel: () => model, pushUndoStop: () => {},
+        getSelection: () => ({ getStartPosition: () => pos(offset), getEndPosition: () => pos(offset) }),
+        executeEdits: (_s: string, e: any[]) => { const o = off({ lineNumber: e[0].range.startLineNumber, column: e[0].range.startColumn }); value = value.slice(0, o) + e[0].text + value.slice(o); },
+      };
+      useRequestStore.setState({ activeTabId: 'soap-ins2', tabs: [], activeRequest: { name: 'x', body: { mode: 'raw', raw } } as any });
+      setBodyEditor(ed);
+      try { insertInBody('{{temp.frag}}'); } finally { setBodyEditor(null); }
+      return value;
+    };
+    const raw = env('soapenv');
+    it('caret at the end (after the envelope): inside Body', () => {
+      const out = run(raw, raw.length);
+      expect(out).toContain('{{temp.frag}}</soapenv:Body>');
+      expect(xmlWellFormedProblem(out)).toBeFalsy();
+    });
+    it('caret at the very start: inside Body', () => {
+      expect(run(raw, 0)).toContain('{{temp.frag}}</soapenv:Body>');
+    });
+    it('caret inside the root: kept', () => {
+      const at = raw.indexOf('<GetUser/>');
+      expect(run(raw, at)).toContain('{{temp.frag}}<GetUser/>');
+    });
   });
   it('plain XML (no Body): before the root closing tag; other text: at the end', () => {
     expect(put('<a>\n  <b/>\n</a>')).toBe('<a>\n  <b/>\n{{temp.frag}}</a>');
