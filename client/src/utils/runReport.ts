@@ -32,24 +32,32 @@ export interface RunDetails {
   responseBody?: string;
   /** Bytes of the whole response. */
   size?: number;
-  /** A body was cut at RUN_BODY_CAP. */
-  truncated?: boolean;
+  /** The request body was cut at RUN_BODY_CAP; its whole length. */
+  requestSize?: number;
+  requestTruncated?: boolean;
+  /** The response body was cut at RUN_BODY_CAP. */
+  responseTruncated?: boolean;
 }
 
 /** Per row, so a long run keeps memory sane. */
 export const RUN_BODY_CAP = 256 * 1024;
 
+const sizeLabel = (n: number) => (n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`);
+
+/** The note under a body the details cut at RUN_BODY_CAP. `size`: the whole body. */
+export const truncatedNote = (size: number) => `Truncated: showing ${RUN_BODY_CAP / 1024} KB of ${sizeLabel(size)}`;
+
 const fileLabel = (name?: string) => (name ? `[file ${name}]` : '[file]');
 
 /** A body as the details keep it: text up to `cap` characters. Form data and files are named, not read. */
-export function capBody(body: unknown, cap = RUN_BODY_CAP): { text: string; truncated: boolean } {
+export function capBody(body: unknown, cap = RUN_BODY_CAP): { text: string; truncated: boolean; size?: number } {
   let text: string;
   if (body === undefined || body === null) text = '';
   else if (typeof body === 'string') text = body;
   else if ((body as any)._isFormData) text = ((body as any).items || []).map((i: any) => `${i.key}: ${i.type === 'file' ? fileLabel(i.filename || i.name) : i.value ?? ''}`).join('\n');
   else if ((body as any)._isBinary) text = fileLabel((body as any).filename);
   else text = JSON.stringify(body);
-  return text.length > cap ? { text: text.slice(0, cap), truncated: true } : { text, truncated: false };
+  return text.length > cap ? { text: text.slice(0, cap), truncated: true, size: text.length } : { text, truncated: false };
 }
 
 export interface RunReport {
@@ -83,6 +91,20 @@ export function jumpIndex(list: { name?: string; _id?: string }[], i: number, ne
 /** The rows Rerun failed runs again: those that ran and failed (not the ones a stop left unrun). */
 export function failedRows(results: RunResult[]): number[] {
   return results.flatMap((r, i) => (r.status !== undefined && r.passed === false ? [i] : []));
+}
+
+/** The runner's "Run in CI" command for its current settings: the Docker image of `version` runs the exported files. */
+export function runnerCommand(version: string, o: { environment?: boolean; globals?: boolean; dataFile?: string; iterations?: number; bail?: boolean }): string {
+  const arg = (s: string) => (/^[\w./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+  return [
+    `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work itayp/reqspace:${version} reqspace run collection.json`,
+    o.environment && '-e environment.json',
+    o.globals && '-g globals.json',
+    o.dataFile && `-d ${arg(o.dataFile)}`,
+    (o.iterations || 1) > 1 && `-n ${o.iterations}`,
+    o.bail && '--bail',
+    '--reporter junit --out results.xml',
+  ].filter(Boolean).join(' ');
 }
 
 export function reportFileName(collection: string, kind: ReportKind): string {

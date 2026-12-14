@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { compareVersions, listedVersions, parseChangelog, unseenVersions, whatsNewOnOpen } from '../../utils/changelog';
 import { looksImportable } from '../../utils/importable';
 import { parseCsv } from '../../utils/dataFile';
-import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, type RunReport } from '../../utils/runReport';
+import { capBody, failedRows, jumpIndex, reportFileName, toJson, requestPassed, toHtml, toJUnit, inTreeOrder, truncatedNote, runnerCommand, type RunReport } from '../../utils/runReport';
 import { runCollection } from '../../cli/run';
 
 describe('parseCsv', () => {
@@ -65,14 +65,26 @@ describe('run reports', () => {
   });
 
   it('RUNNER-DETAILS: row details keep bodies up to a cap, and reports leave them out', () => {
-    expect(capBody('abcdef', 4)).toEqual({ text: 'abcd', truncated: true });
+    expect(capBody('abcdef', 4)).toEqual({ text: 'abcd', truncated: true, size: 6 });
     expect(capBody('abc', 4)).toEqual({ text: 'abc', truncated: false });
     expect(capBody(undefined)).toEqual({ text: '', truncated: false });
+    // R4-TRUNC-NOTE: a cut body says how much of how much is shown.
+    expect(truncatedNote(300 * 1024)).toBe('Truncated: showing 256 KB of 300.0 KB');
+    expect(truncatedNote(3 * 1024 * 1024)).toBe('Truncated: showing 256 KB of 3.0 MB');
     expect(capBody({ _isFormData: true, items: [{ type: 'text', key: 'a', value: '1' }, { type: 'file', key: 'f', filename: 'x.png' }] }).text).toBe('a: 1\nf: [file x.png]');
     const withDetails: RunReport = { ...report, results: [{ ...report.results[0], details: { method: 'GET', url: 'http://h/a', requestHeaders: { Authorization: 'Bearer s3cret' }, responseBody: 'body' } }] };
     const json = toJson(withDetails);
     expect(json).not.toMatch(/s3cret|details/);
     expect(JSON.parse(json).results[0].url).toBe('{{base}}/a');
+  });
+
+  it('[R4-CI-FLAGS] the Run in CI command follows the runner settings', () => {
+    const base = 'docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work itayp/reqspace:1.2.3 reqspace run collection.json';
+    const tail = ' --reporter junit --out results.xml';
+    expect(runnerCommand('1.2.3', {})).toBe(base + tail);
+    expect(runnerCommand('1.2.3', { environment: true, globals: true, bail: true, dataFile: 'my data.csv', iterations: 3 }))
+      .toBe(`${base} -e environment.json -g globals.json -d 'my data.csv' -n 3 --bail${tail}`);
+    expect(runnerCommand('1.2.3', { dataFile: 'data.csv', iterations: 1 })).toBe(`${base} -d data.csv${tail}`);
   });
 
   it('names the files, keeping Unicode letters', () => {

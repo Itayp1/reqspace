@@ -36,6 +36,7 @@ export const ACTION_TEXT: Record<string, string> = {
   'share.revoke': 'revoked a public share link',
   'share.expire': 'had a public share link expire',
   'share.locked': 'had a public share link locked after wrong access codes',
+  'share.code-blocked': 'had a visitor of a public share link made to wait after wrong access codes',
   'share.unlock': 'unlocked a public share link',
   'share.code_reset': 'issued a new access code for a public share link',
   'workspace.member.role_change': 'changed a member’s role',

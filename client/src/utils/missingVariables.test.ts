@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm } from './missingVariables';
-import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields } from './shareDrafts';
+import { usedVariableNames, renameVariable, findMissingVariables, makeShareLookup, substituteVars, splitVarChips, emptyHostVariable, isPrivateTarget, privateTargetKind, privateTargetNotice, hostPort, buildShareSend, neededShareVariables, originOf, leadingVariable, hostVariableOf, onAddress, serverCoverage, withHostVariable, pickedServer, needsLiveConfirm, valuesToCreate } from './missingVariables';
+import { summarizeView, diffSharedViews, changeCounts, planCopyUpdate, copyFields, rememberShareAccess, shareAccessToken } from './shareDrafts';
 
 describe('findMissingVariables', () => {
   it('reports only names with no record; empty values and disabled records count as defined', () => {
@@ -18,6 +18,13 @@ describe('findMissingVariables', () => {
       [],
     );
     expect(out).toEqual([]);
+  });
+
+  it('[R4-EMPTY-SECRET] the dialog creates only the names given a value: an empty one stays missing and is asked again', () => {
+    const rows = { baseUrl: { value: 'https://api.test' }, apiKey: { value: '' } };
+    expect(valuesToCreate(rows).map(([k]) => k)).toEqual(['baseUrl']);
+    const next = findMissingVariables([{ label: 'R', fields: { url: '{{baseUrl}}/x', headers: [{ key: 'X-Api-Key', value: '{{apiKey}}' }] } }], valuesToCreate(rows).map(([k]) => k));
+    expect(next.map((m) => m.name)).toEqual(['apiKey']);
   });
 });
 
@@ -194,6 +201,18 @@ describe('[SHARE-LIVE] diffSharedViews: what the sharer changed, per request key
   });
 });
 
+describe('[R4-GETUPDATES-WHERE] the access code entered on the share page serves the synced copy in any tab', () => {
+  it('a token the page stored is read by another tab (localStorage), this tab first', () => {
+    sessionStorage.clear(); localStorage.clear();
+    rememberShareAccess('lnk1', 'tok-A');
+    sessionStorage.clear(); // another tab of the same browser
+    expect(shareAccessToken('lnk1')).toBe('tok-A');
+    sessionStorage.setItem('reqspace.share.lnk1.token', 'tok-tab');
+    expect(shareAccessToken('lnk1')).toBe('tok-tab');
+    expect(shareAccessToken('other')).toBeNull();
+  });
+});
+
 describe('[SHARE-COPY] planCopyUpdate: what Get updates does to a copy that follows a link', () => {
   const shared = (key: string, name: string, url: string) => ({ key, name, method: 'GET', url, headers: [], params: [], body: { mode: 'none' }, auth: { type: 'none' } });
   const row = (r: any, mine: Partial<any> = {}) => ({ _id: 'id-' + r.key, ...copyFields(r), ...mine });
@@ -203,12 +222,30 @@ describe('[SHARE-COPY] planCopyUpdate: what Get updates does to a copy that foll
     expect(planCopyUpdate([row(a, { url: 'https://mine' })], ['a'], { requests: [a] }).changes).toEqual([]);
   });
 
-  it('a change upstream updates an unchanged request but keeps an edited one, and says so', () => {
+  it('a change upstream updates an unchanged request, and an edited one keeps its own edits, and says so', () => {
     const a = shared('a', 'A', 'https://x/a'), b = shared('b', 'B', 'https://x/b');
     const plan = planCopyUpdate([row(a), row(b, { name: 'My B' })], ['a', 'b'], { requests: [shared('a', 'A', 'https://x/a2'), shared('b', 'B', 'https://x/b2')] });
-    expect(plan.update.map(u => u.row._id)).toEqual(['id-a']);
+    expect(plan.update.map(u => u.row._id)).toEqual(['id-a', 'id-b']);
+    expect(plan.update[1].fields).toMatchObject({ name: 'My B', url: 'https://x/b2' });
     expect(plan.kept).toEqual(['My B']);
     expect(changeCounts(plan.changes)).toBe('2 requests changed.');
+  });
+
+  it("[R4-GETUPDATES-MERGE] an edited request is merged part by part: the source's changes come in, the visitor's other edits stay, and a clash goes to the source and is named", () => {
+    const a = { ...shared('a', 'A', 'https://x/a'), headers: [{ key: 'X-Src', value: '1', enabled: true }] };
+    const b = shared('b', 'B', 'https://x/b');
+    const myHeaders = [{ key: 'X-Mine', value: 'v', enabled: true }];
+    const rows = [row(a, { headers: myHeaders }), row(b, { url: 'https://mine/b' })];
+    const next = [{ ...a, url: 'https://x/a2' }, { ...shared('b', 'B', 'https://x/b2') }];
+    const plan = planCopyUpdate(rows, ['a', 'b'], { requests: next });
+    const ua = plan.update.find(u => u.row._id === 'id-a')!;
+    expect(ua.fields.url).toBe('https://x/a2'); // only the source changed it
+    expect(ua.fields.headers).toEqual(myHeaders); // only the visitor changed them
+    const ub = plan.update.find(u => u.row._id === 'id-b')!;
+    expect(ub.fields.url).toBe('https://x/b2'); // both changed it: the source wins
+    expect(plan.kept).toEqual(['A']);
+    expect(plan.conflicts).toEqual(['B']);
+    expect(plan.keep).toEqual([]);
   });
 
   it('new upstream is added unless the visitor deleted it; removed upstream is deleted when unchanged', () => {

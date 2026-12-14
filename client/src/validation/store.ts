@@ -35,8 +35,10 @@ export const useValidationStore = create<State>((set) => ({
   drop: (tabId) => set((s) => { const { [tabId]: _gone, ...rest } = s.byTab; return { byTab: rest }; }),
 }));
 
-export const chipOf = (t: TabValidation | undefined): { tone: 'success' | 'danger' | 'warning' | 'info' | 'neutral'; text: string } | null => {
+/** `currentBody`: the body as it is now; a result for other text no longer says anything about it (R4-SOAP-SEND-XML). */
+export const chipOf = (t: TabValidation | undefined, currentBody?: string): { tone: 'success' | 'danger' | 'warning' | 'info' | 'neutral'; text: string } | null => {
   if (!t || t.running && t.status === 'loading') return null;
+  if (t.result && !t.running && currentBody !== undefined && currentBody !== t.bodyAtRun) return { tone: 'neutral', text: 'Not checked · edited' };
   if (t.status === 'loadfail') return { tone: 'danger', text: 'Not checked' };
   if (t.status === 'nolink') return { tone: 'neutral', text: 'No schema' };
   if (t.status === 'encoded') return { tone: 'info', text: 'Not checked' };

@@ -1287,13 +1287,13 @@ ${body}
       const remote = page.getByTestId('import-wsdl-remote');
       const item = remote.getByTestId('import-wsdl-remote-item');
       await expect(item).toContainText('http://wcf.test/Service.svc?wsdl=wsdl0');
-      await expect(item).toContainText('Service.svc');
+      await expect(item).toContainText('file name: *wsdl0.wsdl'); // R4-WCF-IMPORT: told apart by the query, as a browser saves it
       await expect(item).toContainText('Missing');
       await expect(remote.getByTestId('import-wsdl-add-files-btn')).toBeVisible();
       await expect(page.getByTestId('import-wsdl-missing')).toBeVisible();
       await expect(page.locator('[id="import-wsdl-add-files"]')).toHaveCount(1);
       await page.getByTestId('import-wsdl-add-files').setInputFiles([
-        { name: 'Service.svc', mimeType: 'text/xml', buffer: Buffer.from('<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" targetNamespace="urn:a"/>') },
+        { name: 'Service.svc.wsdl0.wsdl', mimeType: 'text/xml', buffer: Buffer.from('<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" targetNamespace="urn:a"/>') },
         { name: 'a.xsd', mimeType: 'text/xml', buffer: Buffer.from(A_XSD('b.xsd')) },
         { name: 'b.xsd', mimeType: 'text/xml', buffer: Buffer.from(B_XSD('c.xsd')) },
         { name: 'c.xsd', mimeType: 'text/xml', buffer: Buffer.from(C_XSD) },

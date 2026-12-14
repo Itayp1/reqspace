@@ -62,6 +62,15 @@ export function findMissingVariables(
     .map(([name, where]) => ({ name, usedIn: [...where] }));
 }
 
+/**
+ * The Missing variables dialog's rows that become variables: only those given a value. A name left empty is not
+ * created (an empty record would count as defined and the dialog would never ask again, R4-EMPTY-SECRET), so the
+ * next Send or run asks for it again. An empty value the user wants is set in the variable editors.
+ */
+export function valuesToCreate<R extends { value: string }>(rows: Record<string, R>): [string, R][] {
+  return Object.entries(rows).filter(([, r]) => r.value !== '');
+}
+
 /** A request as the scans below read it (a saved one or an open tab). */
 interface Scanned { url?: unknown; params?: unknown; headers?: unknown; body?: any }
 

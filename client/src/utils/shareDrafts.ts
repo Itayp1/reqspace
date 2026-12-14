@@ -115,6 +115,20 @@ export function changeCounts(changes: ShareChange[]): string {
   return parts.length ? parts.join(', ') + '.' : '';
 }
 
+const shareTokenKey = (shortId: string) => `reqspace.share.${shortId}.token`;
+/**
+ * The share page keeps an access code's token in its own tab (sessionStorage), and also for this browser
+ * (localStorage), so the synced copy can get its updates from any tab once the code was entered (R4-GETUPDATES-WHERE).
+ * The token carries its own expiry; the server refuses it after that, or once the code changes.
+ */
+export function rememberShareAccess(shortId: string, token: string) {
+  try { sessionStorage.setItem(shareTokenKey(shortId), token); localStorage.setItem(shareTokenKey(shortId), token); } catch { /* private mode */ }
+}
+/** This tab's token for a link, else the one this browser remembers. */
+export function shareAccessToken(shortId: string): string | null {
+  try { return sessionStorage.getItem(shareTokenKey(shortId)) ?? localStorage.getItem(shareTokenKey(shortId)); } catch { return null; }
+}
+
 export const shareSeenKey = (shortId: string) => `reqspace.share.${shortId}.seen`;
 export interface ShareSeen { v: string; at: number; view: SharedSummary; /** When this browser saw the current version arrive, if it did. */ changedAt?: number }
 export function readSeen(shortId: string): ShareSeen | null {
@@ -206,22 +220,55 @@ export function useShareDrafts(shortId: string, requests: { key: string }[]) {
  */
 export interface ShareOrigin { shortId: string; v: string; savedAt: string; sharedBy: string | null; updatedAt?: string; keys?: string[] }
 
+/** The parts of a copied request that Get updates merges one by one (the URL goes with its params). */
+const COPY_PARTS = {
+  name: (r: any) => String(r.name ?? ''),
+  description: (r: any) => String(r.description ?? ''),
+  method: (r: any) => toDraft(r).method,
+  url: (r: any) => [toDraft(r).url, normSection(toDraft(r), 'params')],
+  headers: (r: any) => normSection(toDraft(r), 'headers'),
+  body: (r: any) => normSection(toDraft(r), 'body'),
+  auth: (r: any) => normSection(toDraft(r), 'auth'),
+};
+type CopyPart = keyof typeof COPY_PARTS;
+const PART_FIELDS: Record<CopyPart, string[]> = { name: ['name'], description: ['description'], method: ['method'], url: ['url', 'params'], headers: ['headers'], body: ['body'], auth: ['auth'] };
+/** A fingerprint of each part, kept on the copy as it was at the last sync, to tell who changed what. */
+function partPrints(r: any): Record<CopyPart, string> {
+  return Object.fromEntries(Object.entries(COPY_PARTS).map(([k, f]) => [k, fnv(JSON.stringify(f(r)))])) as Record<CopyPart, string>;
+}
+
 /** What a copy's fields would be for one shared request, and the fingerprint it is compared by. */
 export const copyFields = (r: any) => ({
   name: String(r.name ?? ''), method: r.method || 'GET', url: r.url || '', description: r.description || '',
   params: Array.isArray(r.params) ? r.params : [], headers: Array.isArray(r.headers) ? r.headers : [],
   body: r.body && r.body.mode ? r.body : { mode: 'none' }, auth: r.auth && r.auth.type ? r.auth : { type: 'none' },
-  shareKey: r.key, shareBase: hashDraft(toDraft(r)), shareName: String(r.name ?? ''),
+  shareKey: r.key, shareBase: hashDraft(toDraft(r)), shareName: String(r.name ?? ''), shareParts: partPrints(r),
 });
 
-export interface CopyPlan { changes: ShareChange[]; update: { row: any; req: any }[]; add: any[]; remove: any[]; keep: { row: any; req: any | null }[]; kept: string[] }
+/**
+ * `update[].fields` is what the request becomes; `kept` names requests whose own edits stay, `conflicts` those where
+ * the visitor and the source changed the same part, so the source's version was taken (R4-GETUPDATES-MERGE).
+ */
+export interface CopyPlan { changes: ShareChange[]; update: { row: any; req: any; fields: any }[]; add: any[]; remove: any[]; keep: { row: any; req: any | null }[]; kept: string[]; conflicts: string[] }
+
+/** Part by part: what only the source changed comes in, what only the visitor changed stays, a clash takes the source. */
+function mergeCopy(row: any, req: any): { fields: any; mine: boolean; clash: boolean } {
+  const base = row.shareParts as Record<CopyPart, string>, src = partPrints(req), here = partPrints(row);
+  const fields: any = copyFields(req);
+  let mine = false, clash = false;
+  for (const part of Object.keys(COPY_PARTS) as CopyPart[]) {
+    if (here[part] === base[part]) continue; // the visitor did not change it
+    if (src[part] === base[part]) { for (const f of PART_FIELDS[part]) fields[f] = row[f]; mine = true; } else if (here[part] !== src[part]) clash = true;
+  }
+  return { fields, mine, clash };
+}
 
 /**
  * "Get updates" on a copy, item by item (the same rule as fork sync): changed only upstream → update; new → add;
  * removed upstream and unchanged here → delete; changed here too → keep it (the copy's owner is told).
  */
 export function planCopyUpdate(rows: any[], keys: string[] | undefined, view: any): CopyPlan {
-  const plan: CopyPlan = { changes: [], update: [], add: [], remove: [], keep: [], kept: [] };
+  const plan: CopyPlan = { changes: [], update: [], add: [], remove: [], keep: [], kept: [], conflicts: [] };
   const mine = (row: any) => hashDraft(toDraft(row)) !== row.shareBase || row.name !== row.shareName;
   const known = new Set(keys ?? []);
   const inView = new Set<string>();
@@ -240,7 +287,11 @@ export function planCopyUpdate(rows: any[], keys: string[] | undefined, view: an
     if (!renamed && !changed) continue;
     if (renamed) plan.changes.push({ kind: 'renamed', key: r.key, name: String(r.name ?? ''), from: row.shareName });
     if (changed) plan.changes.push({ kind: 'changed', key: r.key, name: String(r.name ?? '') });
-    if (mine(row)) { plan.keep.push({ row, req: r }); plan.kept.push(row.name); } else plan.update.push({ row, req: r });
+    if (!mine(row)) { plan.update.push({ row, req: r, fields: copyFields(r) }); continue; }
+    if (!row.shareParts) { plan.keep.push({ row, req: r }); plan.kept.push(row.name); continue; } // a copy from before parts were kept
+    const m = mergeCopy(row, r);
+    plan.update.push({ row, req: r, fields: m.fields });
+    if (m.clash) plan.conflicts.push(row.name); else if (m.mine) plan.kept.push(row.name);
   }
   for (const row of rows) {
     if (!row.shareKey || inView.has(row.shareKey)) continue;

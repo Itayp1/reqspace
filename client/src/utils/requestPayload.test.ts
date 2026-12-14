@@ -11,7 +11,8 @@ import { objectToJson, detectState, bodyIndent, type ObjectToJsonResult } from '
 import { listWsdlRefs, planWsdlBundle, collectWsdlBundle, decodeXmlBytes, matchRemoteExtras, remoteFileName } from './wsdlBundle';
 import { classifyXmllintExit, splitXmllintErrors } from '../validation/xsdWorker';
 import { decodeResponseText } from '../transport/browser';
-import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml } from '../validation/soap';
+import { scanElements, checkSoap, buildXsdDocument, parseLibxmlErrors, parseXmlParserError, unresolvedVarIssues, blankPrologDoctype, remapToRaw, substituteWithMap, checkSoapResponse, prettyKeepsText, formatXml, xmlWellFormedProblem } from '../validation/soap';
+import { chipOf } from '../validation/store';
 
 describe('cleanSettings', () => {
   it('saves connection passwords and tokens with the request', () => {
@@ -293,7 +294,7 @@ describe('WSDL bundle collection (pure parts)', () => {
     const main = `<wsdl:definitions ${W}><wsdl:import namespace="http://tempuri.org/" location="http://wcf.test/Service.svc?wsdl=wsdl0"/></wsdl:definitions>`;
     const wsdl0 = `<wsdl:definitions ${W} ${X}><wsdl:types><xs:schema><xs:import schemaLocation="http://wcf.test/Service.svc?xsd=xsd0"/></xs:schema></wsdl:types></wsdl:definitions>`;
     const extras = [{ name: 'Service.svc', content: wsdl0 }];
-    expect(remoteFileName('http://wcf.test/Service.svc?wsdl=wsdl0')).toBe('Service.svc');
+    expect(remoteFileName('http://wcf.test/Service.svc?wsdl=wsdl0')).toBe('*wsdl0.wsdl'); // R4-WCF-IMPORT: told apart by the query
     const plan = planWsdlBundle({ content: main }, extras);
     expect(plan.unused).toEqual([]);
     expect(plan.remote).toEqual(['http://wcf.test/Service.svc?wsdl=wsdl0', 'http://wcf.test/Service.svc?xsd=xsd0']);
@@ -302,6 +303,31 @@ describe('WSDL bundle collection (pure parts)', () => {
     const out = await collectWsdlBundle({ text: main, extras, fetchText });
     expect(out.files.map((f) => [f.name, f.url])).toEqual([['service.wsdl', undefined], ['Service.svc', 'http://wcf.test/Service.svc?wsdl=wsdl0']]);
     expect(out.remote).toEqual(['http://wcf.test/Service.svc?xsd=xsd0']);
+  });
+
+  // R4-WCF-IMPORT: every WCF import ends in Service.svc, so downloaded files named after the query (…wsdl0.wsdl,
+  // …xsd2.xsd) matched none of them and were called unused.
+  it('matches a downloaded WCF file to its import by the query part (wsdl0, xsd2)', async () => {
+    const X = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+    const W = 'xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"';
+    const imp = (n: string) => `<xs:import schemaLocation="http://wcf.test/Service.svc?xsd=${n}"/>`;
+    const main = `<wsdl:definitions ${W}><wsdl:import namespace="http://tempuri.org/" location="http://wcf.test/Service.svc?wsdl=wsdl0"/></wsdl:definitions>`;
+    const wsdl0 = `<wsdl:definitions ${W} ${X}><wsdl:types><xs:schema>${imp('xsd0')}${imp('xsd1')}${imp('xsd2')}${imp('xsd3')}</xs:schema></wsdl:types></wsdl:definitions>`;
+    const xsd = (body = '') => `<xs:schema ${X}>${body}</xs:schema>`;
+    const extras = [
+      { name: 'real-wcf-wsdl0.wsdl', content: wsdl0 }, { name: 'real-wcf-xsd0.xsd', content: xsd(imp('xsd2') + imp('xsd1')) },
+      { name: 'real-wcf-xsd1.xsd', content: xsd() }, { name: 'real-wcf-xsd2.xsd', content: xsd(imp('xsd1') + imp('xsd3')) }, { name: 'real-wcf-xsd3.xsd', content: xsd() },
+    ];
+    expect(remoteFileName('http://wcf.test/Service.svc?xsd=xsd2')).toBe('*xsd2.xsd');
+    const plan = planWsdlBundle({ content: main }, extras);
+    expect(plan.unused).toEqual([]);
+    expect([...matchRemoteExtras(plan.remote, extras).values()].sort()).toEqual(extras.map((e) => e.name).sort());
+    const out = await collectWsdlBundle({ text: main, extras, fetchText: async (u) => { throw new Error(`fetched ${u}`); } });
+    expect(out.remote).toEqual([]);
+    expect(out.files.map((f) => [f.name, f.url])).toEqual([
+      ['service.wsdl', undefined], ['real-wcf-wsdl0.wsdl', 'http://wcf.test/Service.svc?wsdl=wsdl0'],
+      ...[0, 1, 2, 3].map((n) => [`real-wcf-xsd${n}.xsd`, `http://wcf.test/Service.svc?xsd=xsd${n}`]),
+    ]);
   });
 
   // WSDL-M5: one unreachable import (often a W3C/OASIS schema from an intranet) failed the whole URL import.
@@ -335,6 +361,16 @@ describe('WSDL validate: pure helpers', () => {
   const env = (body: string, ns = S11, header = '') => `<soap:Envelope xmlns:soap="${ns}" xmlns:q="urn:quote">\n${header}  <soap:Body>\n${body}\n  </soap:Body>\n</soap:Envelope>`;
   const op = { soapVersion: '1.1' as const, use: 'literal' as const, soapAction: 'urn:quote#GetQuote', inputElement: { ns: 'urn:quote', local: 'GetQuote' } };
   const good = env('    <q:GetQuote><q:symbol>ACME</q:symbol></q:GetQuote>');
+
+  // R4-SOAP-SEND-XML: the Valid chip stayed green on a body edited into broken XML, and Send said nothing.
+  it('a body edited after the check is Not checked, and a malformed body is named before sending', () => {
+    const t = { status: 'ready' as const, result: { valid: true, issues: [] } as any, bodyAtRun: good, open: false, running: false };
+    expect(chipOf(t, good)).toEqual({ tone: 'success', text: 'Valid' });
+    expect(chipOf(t, good.replace('</q:symbol>', '</q:symbl>'))).toEqual({ tone: 'neutral', text: 'Not checked · edited' });
+    expect(xmlWellFormedProblem(good)).toBeNull();
+    expect(xmlWellFormedProblem(good.replace('</q:symbol>', '</q:symbl>'))).toMatch(/\S/);
+    expect(xmlWellFormedProblem('{{body}}')).toBeNull(); // not XML at all: nothing to say
+  });
 
   it('scans elements with line, column, resolved namespace and nesting', () => {
     const els = scanElements('<a xmlns="urn:d" xmlns:p="urn:p">\n  <p:b x="1"/><!-- <c> -->\n  <![CDATA[<z>]]><d>t</d></a>');

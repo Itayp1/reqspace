@@ -147,6 +147,8 @@ export interface ResponseData {
   oversized?: OversizedResponse;
   /** A big body, kept as bytes for the download (`body` is then empty). */
   blob?: Blob;
+  /** Sent, but something about the request is worth saying (a SOAP body that is not well-formed XML). */
+  sendWarning?: string;
 }
 
 /** TABS-LIMIT: what a full tab bar holds back until the limit dialog closes tabs (or is cancelled). */
@@ -588,7 +590,9 @@ export const useRequestStore = create<RequestStore>()(
         if (historyMap[tabId]) historyMap[tabId] = { undo: [], redo: [], lastPush: Date.now() };
       },
 
-      takeServerVersion: (tabId, fresh) => {
+      takeServerVersion: (tabId, server) => {
+        // The tab now holds the stored version: it is clean, whatever the caller's object says (R4-STALE-DIRTY).
+        const fresh = { ...server, isDirty: false };
         const st = get();
         const before = st.activeTabId === tabId ? st.activeRequest : st.tabs.find(t => t.tabId === tabId);
         // The echo of our own save is the text we already have: take only the server metadata, so it adds

@@ -352,7 +352,7 @@ test.describe('Share links and forks (API + share page)', () => {
     expect((await anon.get(`/api/share/${id}/version`)).status()).toBe(404);
   });
 
-  test('[SHARE-code] the access code gates the link, 3 wrong codes lock it for everyone, the creator unlocks or re-codes it', async () => {
+  test('[SHARE-code][R4-LINK-LOCK] the access code gates the link, 3 wrong codes make only that visitor wait, the creator re-codes it', async () => {
     const u = await newUser('shcode');
     const { colId } = await mkCollection(u.ctx, u.wsId, 'Shared', [{ name: 'S', url: 'http://x.test' }]);
     const anon = await newCtx();
@@ -360,7 +360,7 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(created.accessCode).toMatch(/^\d{6}$/);
     expect(created.url).not.toContain(created.accessCode);
     const id = created.shortId;
-    const unlock = (code: string) => anon.post(`/api/share/${id}/unlock`, { data: { code } });
+    const unlock = (code: string, client = 'visitor-browser-a') => anon.post(`/api/share/${id}/unlock`, { data: { code }, headers: { 'x-share-client': client } });
 
     // The gate shows the real attempt numbers and never the collection.
     const gate = await (await anon.get(`/api/share/${id}`)).json();
@@ -370,17 +370,18 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(w1.status()).toBe(401);
     expect(await w1.json()).toMatchObject({ attemptsUsed: 1, maxAttempts: 3, attemptsLeft: 2, locked: false });
     // A reload (new request) sees the server's count, not a client one.
-    expect(await (await anon.get(`/api/share/${id}`)).json()).toMatchObject({ attemptsUsed: 1, maxAttempts: 3 });
+    expect(await (await anon.get(`/api/share/${id}`, { headers: { 'x-share-client': 'visitor-browser-a' } })).json()).toMatchObject({ attemptsUsed: 1, maxAttempts: 3 });
     expect((await unlock(wrong)).status()).toBe(401);
     const w3 = await unlock(wrong);
-    expect(w3.status()).toBe(423);
-    expect(await w3.json()).toMatchObject({ locked: true, attemptsUsed: 3 });
-    expect((await unlock(created.accessCode)).status()).toBe(423);
-    expect(await (await anon.get(`/api/share/${id}`)).json()).toMatchObject({ requiresCode: true, locked: true });
+    expect(w3.status()).toBe(429);
+    expect(await w3.json()).toMatchObject({ locked: false, blocked: true });
+    // That visitor waits, the right code included; another visitor is not affected and the link never locks.
+    expect((await unlock(created.accessCode)).status()).toBe(429);
+    expect(await (await anon.get(`/api/share/${id}`, { headers: { 'x-share-client': 'visitor-browser-b' } })).json()).toMatchObject({ requiresCode: true, locked: false, attemptsUsed: 0 });
 
-    // The list shows it as locked; unlock lets the right code in.
+    // The owner's list shows the wrong codes tried, never the code; the reset lifts the wait.
     const row = (await (await u.ctx.get(`/api/share/collection/${colId}/links`)).json()).find((l: any) => l.shortId === id);
-    expect(row).toMatchObject({ hasCode: true, locked: true });
+    expect(row).toMatchObject({ hasCode: true, locked: false, failedAttempts: 3 });
     expect(JSON.stringify(row)).not.toContain(created.accessCode);
     expect((await u.ctx.post(`/api/share/${id}/reset`, { data: { action: 'unlock' } })).status()).toBe(200);
     const ok = await unlock(created.accessCode);
@@ -403,7 +404,7 @@ test.describe('Share links and forks (API + share page)', () => {
     expect(text).not.toContain(created.accessCode);
     expect(text).not.toContain('fresh-code-9');
     const actions = activity.map((a: any) => a.action);
-    for (const a of ['share.create', 'share.locked', 'share.unlock', 'share.code_reset']) expect(actions, a).toContain(a);
+    for (const a of ['share.create', 'share.code-blocked', 'share.unlock', 'share.code_reset']) expect(actions, a).toContain(a);
 
     // Own code, bad own code, and "anyone with the link".
     const own = await (await u.ctx.post(`/api/share/collection/${colId}`, { data: { expiresInDays: 1, accessCode: { code: 'abc-1234' } } })).json();
@@ -1278,7 +1279,7 @@ test.describe('[SHARE-ux] creator dialog and link lists', () => {
 
     const code = page.getByTestId('share-link-require-code');
     await expect(code).toBeChecked();
-    await expect(page.getByTestId('share-code-hint')).toContainText('3 wrong codes lock the link');
+    await expect(page.getByTestId('share-code-hint')).toContainText('After 3 wrong codes, that visitor waits');
     await page.getByTestId('share-vars-environment').click();
     await page.getByTestId('share-env-select').selectOption({ label: 'QA' });
     await expect(page.getByTestId('share-var-row')).toHaveCount(6);
@@ -1302,7 +1303,7 @@ test.describe('[SHARE-ux] creator dialog and link lists', () => {
     await page.getByRole('button', { name: 'Cancel' }).last().click();
   });
 
-  test('a locked link shows a red "1 locked" badge; Unlock and New code answer in the row', async ({ page, browser }) => {
+  test('[R4-LINK-LOCK] wrong codes never lock a link: the owner sees how many were tried, and New code answers in the row', async ({ page, browser }) => {
     await registerUser(page, 'shareux2');
     await createCollectionUi(page, 'LockedCol');
     await openNodeMenu(page, 'LockedCol');
@@ -1317,10 +1318,10 @@ test.describe('[SHARE-ux] creator dialog and link lists', () => {
     await openNodeMenu(page, 'LockedCol');
     await page.getByTestId('action-menu-share').click();
     await page.getByTestId('share-tab-link').click(); // Share opens on People (collection access)
-    await expect(page.getByTestId('share-active-locked')).toHaveText('1 locked');
+    await expect(page.getByTestId('share-active-locked')).toHaveCount(0);
     await page.getByTestId('share-tab-active').click();
-    await page.getByTestId('share-link-existing-unlock').click();
-    await expect(page.getByTestId('share-link-existing-unlocked-note')).toHaveText('Unlocked. The current code works again; 3 tries.');
+    await expect(page.getByTestId('share-link-wrong-codes')).toContainText('3 wrong codes tried');
+    await expect(page.getByTestId('share-link-locked')).toHaveCount(0);
     await page.getByTestId('share-link-existing-new-code').click();
     await expect(page.getByTestId('share-link-existing-new-code-value')).toContainText('The old code no longer works.');
     await anon.dispose();

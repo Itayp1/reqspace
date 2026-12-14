@@ -23,7 +23,7 @@ interface Props {
 }
 
 type Mode = 'none' | 'environment' | 'custom';
-interface Row { key: string; value: string; include: boolean; edited: boolean; secret: boolean; origin: 'env' | 'own' }
+interface Row { key: string; value: string; include: boolean; edited: boolean; secret: boolean; origin: 'env' | 'own'; /** The owner said yes to sharing this secret value. */ secretOk?: boolean }
 /** A server the visitor can choose (public-link-clarity §4): a typed address, or an environment's host variable. */
 interface ServerRow { name: string; address: string; envId: string; live: boolean }
 const ADDRESS_RE = /^https?:\/\/[^\s/?#]+\S*$/i;
@@ -52,6 +52,8 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
   const [rows, setRows] = useState<Row[]>([]);
   const [newKey, setNewKey] = useState('');
   const [secretAsk, setSecretAsk] = useState<number | null>(null);
+  // R4-MANUAL-SECRET: secret values typed under "Choose values myself" get the same question, on Generate.
+  const [secretsAsk, setSecretsAsk] = useState<string[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [sharedLink, setSharedLink] = useState('');
@@ -118,6 +120,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
   };
 
   const included = rows.filter(r => r.include);
+  const sharedSecrets = included.filter(r => r.secret && r.value).map(r => r.key);
   const withValue = included.filter(r => r.value).length;
   // Same rule as the server's variablesAsked: included variables with no value, plus names the requests use that are not included.
   const notShared = used.filter(n => !included.some(r => r.key === n)).length;
@@ -167,7 +170,9 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
     setFixing(false);
   };
 
-  const handleShare = async () => {
+  const handleShare = async (confirmed: string[] = []) => {
+    const unconfirmed = rows.filter(r => r.include && r.secret && r.value && !r.secretOk && !confirmed.includes(r.key)).map(r => r.key);
+    if (unconfirmed.length) { setSecretsAsk(unconfirmed); return; }
     try {
       setLoading(true);
       setError('');
@@ -218,7 +223,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
   const valid = (mode !== 'environment' || !!envId) && (!ownCode || (ownCode.length >= 4 && ownCode.length <= 12)) && servers.every(serverOk) && namesDiffer;
 
   const hint = requireCode
-    ? 'People need the link and a code to open it. 3 wrong codes lock the link until you unlock it.'
+    ? 'People need the link and a code to open it. After 3 wrong codes, that visitor waits before trying again; the link keeps working for everyone else.'
     : 'Anyone who has the link can open it. Use this only for collections with nothing private.';
 
   return (
@@ -403,7 +408,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
             <details>
               <summary className="text-xs text-text-muted cursor-pointer">What’s shared?</summary>
               <p data-testid="share-link-exposure" className="text-xs text-text-muted mt-1">
-                Shared: request names, methods, URLs, descriptions, bodies, params and headers (a header or auth value is kept only when it is a {'{{variable}}'}). Not shared: auth credentials, secret-looking values, scripts, or environment values you do not choose above. The link expires automatically and you can revoke it at any time. The collection stays live; variable values are frozen when you create the link.
+                Shared: request names, methods, URLs, descriptions, bodies, params and headers (a header or auth value is kept only when it is a {'{{variable}}'}). Not shared: auth credentials, scripts, secret-looking values and environment values you do not choose above.{sharedSecrets.length > 0 && <> Secret values you chose to share: <span className="font-mono">{sharedSecrets.join(', ')}</span>.</>} The link expires automatically and you can revoke it at any time. The collection stays live; variable values are frozen when you create the link.
               </p>
             </details>
           </div>
@@ -473,7 +478,7 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
             <button onClick={onClose} className="px-4 py-2 pointer-coarse:min-h-11 hover:bg-surface rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40">Cancel</button>
             <button
               data-testid="share-link-generate-btn"
-              onClick={handleShare}
+              onClick={() => handleShare()}
               disabled={loading || !valid}
               className="bg-primary-strong text-white px-4 py-2 pointer-coarse:min-h-11 rounded text-sm font-medium hover:bg-primary/90 disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
@@ -499,8 +504,17 @@ export function ShareLinkModal({ collectionId, collectionName, onClose, initialS
           title="Share a secret value?"
           message={<>“<bdi className="font-semibold text-text">{rows[secretAsk]?.key}</bdi>” looks like a secret. Anyone who opens this link will see its value, until the link is revoked or expires. It is stored encrypted and deleted with the link.</>}
           confirmLabel="Share this value"
-          onConfirm={() => { patch(secretAsk, { include: true }); setSecretAsk(null); }}
+          onConfirm={() => { patch(secretAsk, { include: true, secretOk: true }); setSecretAsk(null); }}
           onCancel={() => setSecretAsk(null)}
+        />
+      )}
+      {secretsAsk && (
+        <ConfirmModal
+          title={secretsAsk.length === 1 ? 'Share a secret value?' : `Share ${secretsAsk.length} secret values?`}
+          message={<><bdi className="font-semibold text-text">{secretsAsk.join(', ')}</bdi> {secretsAsk.length === 1 ? 'looks like a secret' : 'look like secrets'}. Anyone who opens this link will see {secretsAsk.length === 1 ? 'its value' : 'their values'}, until the link is revoked or expires. {secretsAsk.length === 1 ? 'It is' : 'They are'} stored encrypted and deleted with the link.</>}
+          confirmLabel={secretsAsk.length === 1 ? 'Share this value' : 'Share these values'}
+          onConfirm={() => { const keys = secretsAsk; setSecretsAsk(null); setRows(rs => rs.map(r => (keys.includes(r.key) ? { ...r, secretOk: true } : r))); void handleShare(keys); }}
+          onCancel={() => setSecretsAsk(null)}
         />
       )}
     </ModalOverlay>

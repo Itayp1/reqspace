@@ -742,6 +742,20 @@ test('missing variable scope defaults to Personal', async ({ page }) => {
   await expect(dialog.getByLabel('Scope for seg')).toHaveValue('profile');
 });
 
+test('[R4-EMPTY-SECRET] a missing variable left empty is not created: the next run asks for it again', async ({ page }) => {
+  await registerUser(page, 'mvt-empty');
+  const dialog = await openMissingModal(page, ['seg', 'apiKey']);
+  await page.getByTestId('missing-var-value-seg').fill('v1');
+  await expect(page.getByTestId('missing-variables-create')).toHaveText('Create & Run (1)');
+  await page.getByTestId('missing-variables-create').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId('collection-runner-row').first()).toContainText('200');
+  await page.getByTestId('collection-runner-reset-btn').click();
+  await page.getByTestId('collection-runner-run-btn').click();
+  await expect(dialog).toContainText('apiKey');
+  await expect(dialog).not.toContainText('seg');
+});
+
 test('missing variable can be created in a chosen environment', async ({ page }) => {
   const email = await registerUser(page, 'mvt2');
   const wsId = await activeWorkspaceId(page);

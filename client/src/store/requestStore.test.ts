@@ -191,6 +191,19 @@ describe('requestStore save metadata', () => {
       spy.mockRestore();
     }
   });
+
+  // R4-STALE-DIRTY: Get updates on a synced copy passed the stored row (no isDirty) and the clean tab read as edited.
+  it('a clean tab that takes a newer server version stays clean', () => {
+    const s = () => useRequestStore.getState();
+    s().newTab();
+    const tabId = s().activeTabId!;
+    s().updateActiveRequest({ url: '/old' });
+    s().markSaved(true);
+    s().takeServerVersion(tabId, { url: '/new', version: 2 });
+    expect(s().activeRequest?.url).toBe('/new');
+    expect(s().activeRequest?.isDirty).toBe(false);
+    expect(s().tabs.find(t => t.tabId === tabId)?.isDirty).toBe(false);
+  });
 });
 });
 

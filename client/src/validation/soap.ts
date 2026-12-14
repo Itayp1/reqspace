@@ -552,6 +552,18 @@ export function remapToRaw(issues: ValidationIssue[], raw: string, resolved: str
 }
 
 /** Line and column out of a browser XML parser error (Chrome: "error on line 6 at column 23: ...", Firefox: "Line Number 4, Column 9"). */
+/**
+ * Why a body that looks like XML is not well-formed (the parser's first line), or null when it is fine or is not XML
+ * at all. Cheap: a DOMParser pass, for the warning on Send (R4-SOAP-SEND-XML).
+ */
+export function xmlWellFormedProblem(text: string): string | null {
+  if (!text.trimStart().startsWith('<') || typeof DOMParser === 'undefined') return null;
+  const err = new DOMParser().parseFromString(text, 'application/xml').querySelector('parsererror');
+  if (!err) return null;
+  const { message, line } = parseXmlParserError(err.textContent || '', text);
+  return (message || 'not well-formed').split('\n')[0].trim() + (line ? ` (line ${line})` : '');
+}
+
 export function parseXmlParserError(text: string, xml?: string): { message: string; line?: number; column?: number } {
   const p = parseXmlParserPosition(text);
   // The parser may write {namespace}ns1:id: the prefix already says it, as the document does.

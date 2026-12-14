@@ -562,7 +562,8 @@ test.describe('guest mode', () => {
     await page.getByTestId('node-Plain Req').click();
     const bar = page.getByTestId('copy-update-bar');
     await expect(bar).toContainText('updated the shared Follow Copy: 1 request added, 2 changed.');
-    await expect(bar).toContainText('You changed Kept Req too: Get updates keeps your version of it.');
+    // [R4-GETUPDATES-MERGE] both changed the URL of Kept Req: the shared version wins, and it is named.
+    await expect(bar).toContainText('You and the sharer both changed the same part of Kept Req: Get updates takes the shared version there.');
     // Nothing is applied before the click.
     await expect(page.getByTestId('node-New Req')).toHaveCount(0);
 
@@ -572,12 +573,12 @@ test.describe('guest mode', () => {
     await expect(bar).toBeVisible();
 
     await page.getByTestId('copy-get-updates').click();
-    await expect(page.getByText('Follow Copy now matches the shared link.')).toBeVisible();
+    await expect(page.getByText('Follow Copy got the shared link's updates. Kept Req: you and the sharer changed the same part, so the shared version was taken.')).toBeVisible();
     await expect(page.getByTestId('node-New Req')).toBeVisible();
     await expect(page.getByTestId('copy-info')).toContainText('Synced copy of');
     await expect(page.getByTestId('request-url-input')).toHaveValue('https://guest.example.test/plain-v2');
     await page.getByTestId('node-Kept Req').click();
-    await expect(page.getByTestId('request-url-input')).toHaveValue('https://guest.example.test/mine');
+    await expect(page.getByTestId('request-url-input')).toHaveValue('https://guest.example.test/kept-v2');
 
     // The sharer turns the link off: the copy stays and says so.
     await owner.delete(`/api/share/${link.shortId}`);

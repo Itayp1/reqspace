@@ -3,6 +3,7 @@ import type React from 'react';
 import { withoutFileContent } from '../../utils/historySnapshot';
 import { matchesShortcut, DEFAULT_SHORTCUTS } from '../../utils/shortcuts';
 import { runValidation, afterResponse } from '../../validation/run';
+import { xmlWellFormedProblem } from '../../validation/soap';
 import { useSampleStore } from '../../store/sampleStore';
 import { saveShortcutClaimed } from '../../hooks/useSaveShortcut';
 import { useState, useCallback, useEffect, useRef } from 'react';
@@ -376,6 +377,11 @@ export function UrlBar() {
         });
       }
 
+      // A SOAP body (WSDL-linked, or an XML body with an Envelope) that is not well-formed is sent anyway, with a note.
+      const rawBody = activeRequest.body?.mode === 'raw' && activeRequest.body.rawLanguage === 'xml' && typeof requestBody === 'string' ? requestBody : '';
+      const xmlProblem = rawBody && (activeRequest.settings?.schema || /:Envelope\b|<Envelope\b/.test(rawBody)) ? xmlWellFormedProblem(rawBody) : null;
+      const sendWarning = xmlProblem ? `The body is not well-formed XML: ${xmlProblem}. Sent anyway.` : undefined;
+
       // File variables are filled in only here, for the transport: history, the Console and the scripts keep `payload`.
       const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
       // Capture Set-Cookie into the jar when the transport exposes it
@@ -429,6 +435,7 @@ export function UrlBar() {
         oversized: res.oversized,
         blob: res.blob,
         viaProxy: !!payload.localProxy && !(transport instanceof BrowserTransport),
+        sendWarning,
         testResults,
         visualizerData,
       } as any);

@@ -24,7 +24,7 @@ import { RunExportMenu } from './RunExportMenu';
 import { RunnerCliPanel } from './RunnerCliPanel';
 import { MAX_ITERATIONS, parseDataFile } from '../../utils/dataFile';
 import { formatXml } from '../../validation/soap';
-import { capBody, failedRows, RUN_BODY_CAP, formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunDetails, type RunResult, type RunTest } from '../../utils/runReport';
+import { capBody, failedRows, truncatedNote, formatReport, inTreeOrder, jumpIndex, reportFileName, requestPassed, type ReportKind, type RunDetails, type RunResult, type RunTest } from '../../utils/runReport';
 
 /** A response body as the response pane shows it in Pretty: indented JSON or XML; anything else (or a cut body) as is. */
 function prettyBody(body: string, headers: Record<string, string | string[]> = {}): string {
@@ -92,6 +92,7 @@ function RunRowDetails({ result }: { result: RunResult }) {
       {d?.requestBody && (
         <section>
           <h4 className={detailHeading}>Request body</h4>
+          {d.requestTruncated && <p data-testid="runner-details-request-truncated" className="text-warning mb-1">{truncatedNote(d.requestSize || 0)}</p>}
           <pre dir="ltr" className={detailPre}>{d.requestBody}</pre>
         </section>
       )}
@@ -99,10 +100,10 @@ function RunRowDetails({ result }: { result: RunResult }) {
       {d?.responseBody !== undefined && (
         <section>
           <h4 className={detailHeading}>Response body</h4>
+          {d.responseTruncated && <p data-testid="runner-details-truncated" className="text-warning mb-1">{truncatedNote(d.size || 0)}</p>}
           {d.responseBody ? <pre dir="ltr" data-testid="runner-details-body" className={detailPre}>{body}</pre> : <p className="text-text-muted">Empty</p>}
         </section>
       )}
-      {d?.truncated && <p data-testid="runner-details-truncated" className="text-warning">Truncated: only the first {RUN_BODY_CAP / 1024} KB of a body is kept here.</p>}
     </div>
   );
 }
@@ -259,6 +260,10 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
   // What the last run used, so Rerun failed runs those rows the same way (requests, data rows, environment).
   const lastRunRef = useRef<{ runList: ApiRequest[]; data: Record<string, any>[]; envId: string } | null>(null);
   const [currentRow, setCurrentRow] = useState(-1);
+  // The last full run ended early (Stop, Stop on first failure): rows without a result never ran, also during a rerun.
+  const [stopped, setStopped] = useState(false);
+  // The rows the last Rerun failed took, for its summary line.
+  const [rerunRows, setRerunRows] = useState<number[] | null>(null);
   const [openRow, setOpenRow] = useState<number | null>(null); // the result row whose details are open
 
   interface RunCtx { collection: any; folders: Folder[]; localVariables: Map<string, string>; abortController: AbortController }
@@ -310,7 +315,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       const { payload, wire } = await prepareRequest(req, appRequestContext(collectionId, { collection, folders, mods, scriptHeaders: preRes }, { iterationData, localVariables }));
       const { method: reqMethod, url: sentUrl, headers: sentHeaders = {}, body: requestBody } = payload;
       const reqBody = capBody(bodyWithoutFiles(requestBody));
-      sent = { method: reqMethod, url: sentUrl, requestHeaders: { ...sentHeaders }, requestBody: reqBody.text || undefined, truncated: reqBody.truncated };
+      sent = { method: reqMethod, url: sentUrl, requestHeaders: { ...sentHeaders }, requestBody: reqBody.text || undefined, requestTruncated: reqBody.truncated, requestSize: reqBody.size };
 
       // The transport gets the file variables filled in; history and the scripts keep `payload` ({{name}} as written).
       const res = await sendRequest({ ...(await wire()), signal: abortController.signal });
@@ -348,7 +353,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       }
       const testPassed = requestPassed(statusCode, testResults, preTests);
       const resBody = res.isBase64 ? { text: `[binary, ${res.size || 0} bytes]`, truncated: false } : capBody(responseBody);
-      const details: RunDetails = { ...sent, responseHeaders: res.headers || {}, responseBody: resBody.text, size: res.size, truncated: sent.truncated || resBody.truncated };
+      const details: RunDetails = { ...sent, responseHeaders: res.headers || {}, responseBody: resBody.text, size: res.size || resBody.size, responseTruncated: resBody.truncated };
 
       setResults(prev => prev.map((item, idx) => idx !== rowIdx ? item : {
         ...item,
@@ -414,6 +419,8 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     }
     setResults(allRuns);
     setOpenRow(null);
+    setStopped(false);
+    setRerunRows(null);
     const ctx = await beginRun(); // localVariables persist across the entire runner session
 
     for (let iter = 0; iter < iterations; iter++) {
@@ -423,7 +430,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
         if (stopRequestedRef.current) break;
         // The row of this request in this iteration (setNextRequest jumps `i`).
         const outcome = await runOne(runList[i], iterationData, iter * runList.length + i, ctx);
-        if (outcome.halt) { setIsRunning(false); return; }
+        if (outcome.halt) { setStopped(true); setIsRunning(false); return; }
         if (outcome.next === null) break; // Stop iteration
         i = jumpIndex(runList, i, outcome.next); // will be incremented by loop
 
@@ -433,6 +440,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
       if (stopRequestedRef.current) break;
     }
 
+    if (stopRequestedRef.current) setStopped(true);
     setIsRunning(false);
   };
 
@@ -441,6 +449,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
     const last = lastRunRef.current;
     if (!last) return;
     const rows = failedRows(results);
+    setRerunRows(rows);
     applyRunEnv(last.envId);
     try {
       const ctx = await beginRun();
@@ -657,6 +666,18 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           </div>
         )}
 
+        {!isRunning && (stopped || rerunRows) && results.length > 0 && (
+          <p data-testid="collection-runner-summary" className="px-3 py-1.5 text-xs text-text border-b border-border">
+            {stopped && `Stopped after ${completedCount} of ${results.length} · ${results.length - completedCount} not run`}
+            {stopped && rerunRows && ' · '}
+            {rerunRows && (() => {
+              const ran = rerunRows.filter(i => results[i]?.status !== undefined);
+              const passed = ran.filter(i => results[i].passed).length;
+              return `Reran ${ran.length} failed: ${passed} passed, ${ran.length - passed} failed`;
+            })()}
+          </p>
+        )}
+
         {completedCount > 0 && failedCount > 0 && (
           <p data-testid="collection-runner-fail-hint" className="px-3 py-1.5 text-2xs text-text-muted border-b border-border">
             Requests without tests count as failed on a 4xx/5xx status or a network error.
@@ -729,7 +750,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
                     ) : isRunning && currentRow === idx ? (
                       <Loader2 size={14} className="animate-spin text-primary-strong dark:text-primary" />
                     ) : results.length > 0 ? (
-                      <span className="text-text-muted">{!isRunning && stopRequestedRef.current ? 'Not run (stopped)' : 'Pending'}</span>
+                      <span className="text-text-muted">{stopped ? 'Not run (stopped)' : 'Pending'}</span>
                     ) : null}
                   </div>
                   {/* EXPLORE-R2-RUN-WHY: a failed row says why (the first failed test, or the error), without opening the request. */}
@@ -746,7 +767,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           )}
         </div>
 
-        {showCli && <RunnerCliPanel id="collection-runner-cli" collectionId={collectionId} collectionName={collectionName} />}
+        {showCli && <RunnerCliPanel id="collection-runner-cli" collectionId={collectionId} collectionName={collectionName} envId={runEnvId} dataFile={dataFileName || undefined} iterations={iterationsValid ? iterations : 1} bail={bail} />}
 
         {/* Footer */}
         <div className="relative sm:static p-3 border-t border-border flex flex-wrap justify-end gap-2">
@@ -773,7 +794,7 @@ export const CollectionRunnerModal: React.FC<CollectionRunnerModalProps> = ({
           {results.length > 0 && !isRunning && (
             <button
               data-testid="collection-runner-reset-btn"
-              onClick={() => { setResults([]); setOpenRow(null); }}
+              onClick={() => { setResults([]); setOpenRow(null); setStopped(false); setRerunRows(null); }}
               className="px-4 py-1.5 text-xs rounded border border-border text-text-muted hover:bg-surface"
             >
               Clear results

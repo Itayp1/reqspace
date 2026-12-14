@@ -426,21 +426,66 @@ describe('Smart Fork (collection fork + auto-sync)', () => {
 });
 
 describe('share link access code', () => {
-  it('tries at most 3 codes however many arrive at once, then locks the link', async () => {
-    const owner = await SqlUser.create({ name: 'Sharer', email: 'sharer@example.com', passwordHash: 'hash' });
-    const ws = await SqlWorkspace.create({ name: 'Shared WS', ownerId: owner.id });
-    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
-    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'Shared', createdBy: owner.id });
-    const cookie = `token=${sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
-    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { code: 'right-code-1' } });
+  it('[R4-REMOVED-CREATOR-TEXT] a creator who lost edit access is told why, not that only the creator may manage the link', async () => {
+    const owner = await SqlUser.create({ name: 'Own3', email: 'own3@example.com', passwordHash: 'hash' });
+    const maker = await SqlUser.create({ name: 'Maker3', email: 'maker3@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'WS3', ownerId: owner.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }, { userId: maker.id, role: 'editor' }]);
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'C3', createdBy: owner.id });
+    const cookie = `token=${sign({ sub: maker.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1 });
     expect(created.status).toBe(200);
-    const unlock = (code: string) => request(server).post(`/api/share/${created.body.shortId}/unlock`).send({ code });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }, { userId: maker.id, role: 'viewer' }]);
+    applyCacheInvalidation({ cache: 'role', op: 'delete', key: `${maker.id}:${ws.id}` });
+    const res = await request(server).post(`/api/share/${created.body.shortId}/reset`).set('Cookie', cookie).send({ action: 'new-code' });
+    expect(res.status).toBe(403);
+    expect(res.body.message).toBe('You no longer have edit access to this collection, so only a workspace owner can manage this link.');
+  });
 
-    const burst = await Promise.all(Array.from({ length: 20 }, () => unlock('wrong-code-1')));
+  it('[R4-DOCS-MASK] Download HTML (docs export) masks a body password field like the public link does', async () => {
+    const owner = await SqlUser.create({ name: 'Doc4', email: 'doc4@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'WS4', ownerId: owner.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'C4', createdBy: owner.id });
+    await RequestRepository.create({ collectionId: col._id, name: 'Login', method: 'POST', url: 'http://x.test/login', createdBy: owner.id,
+      body: { mode: 'raw', rawLanguage: 'json', raw: '{"user":"dana","password":"Hunter2-Secret"}' } } as any);
+    const cookie = `token=${sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+    const doc = await request(server).get(`/api/share/collection/${col._id}/docs-export`).set('Cookie', cookie);
+    expect(doc.status).toBe(200);
+    expect(JSON.stringify(doc.body)).not.toContain('Hunter2-Secret');
+    expect(doc.body.requests[0].body.raw).toContain('"password": "{{password}}"');
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { enabled: false } });
+    const view = await request(server).get(`/api/share/${created.body.shortId}`);
+    expect(JSON.stringify(view.body)).not.toContain('Hunter2-Secret');
+    expect(JSON.stringify(view.body)).toContain('dana');
+  });
+
+  it('[R4-LINK-LOCK] wrong codes block only the visitor who sent them, never the link for others', async () => {
+    const owner = await SqlUser.create({ name: 'Sharer2', email: 'sharer2@example.com', passwordHash: 'hash' });
+    const ws = await SqlWorkspace.create({ name: 'Shared WS2', ownerId: owner.id });
+    await writeWorkspaceMembers(ws.id, [{ userId: owner.id, role: 'owner' }]);
+    const col = await CollectionRepository.create({ workspaceId: ws.id, name: 'Shared2', createdBy: owner.id });
+    const cookie = `token=${sign({ sub: owner.id }, getJwtSecret() as string, { expiresIn: '1h' })}`;
+    const created = await request(server).post(`/api/share/collection/${col._id}`).set('Cookie', cookie).send({ expiresInDays: 1, accessCode: { code: 'right-code-2' } });
+    const unlock = (code: string, client: string) => request(server).post(`/api/share/${created.body.shortId}/unlock`).set('x-share-client', client).send({ code });
+
+    // A burst of wrong codes from one browser: 3 are checked, the rest wait; that browser is blocked for a while.
+    const burst = await Promise.all(Array.from({ length: 20 }, () => unlock('wrong-code-1', 'attacker-browser-1')));
+    expect(burst.filter(r => r.status === 401)).toHaveLength(2); // the 3rd miss answers with the wait
+    expect(burst.filter(r => r.status === 429)).toHaveLength(18);
+    expect(burst[19].body).toMatchObject({ locked: false, blocked: true });
+    expect((await unlock('right-code-2', 'attacker-browser-1')).status).toBe(429);
+    // Another visitor (same network) still gets in, and the link is never locked.
+    const ok = await unlock('right-code-2', 'partner-browser-1');
+    expect(ok.status).toBe(200);
     const link = await SqlSharedLink.findOne({ where: { shortId: created.body.shortId } });
-    expect(Number(link!.codeAttempts)).toBe(3);
-    expect(link!.lockedAt).toBeTruthy();
-    expect(burst.filter(r => r.status === 200)).toHaveLength(0);
-    expect((await unlock('right-code-1')).status).toBe(423);
+    expect(link!.lockedAt).toBeFalsy();
+    // The owner still sees how many wrong codes were tried.
+    const mine = await request(server).get('/api/share/mine').set('Cookie', cookie);
+    expect(mine.body.find((l: any) => l.shortId === created.body.shortId)).toMatchObject({ failedAttempts: 3, locked: false });
+    // Wrong-code wording is per visitor.
+    const w = await unlock('nope', 'partner-browser-2');
+    expect(w.status).toBe(401);
+    expect(w.body).toMatchObject({ attemptsLeft: 2, locked: false });
   });
 });

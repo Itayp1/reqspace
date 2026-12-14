@@ -182,8 +182,8 @@ test.describe('Shared page, viewer fork, fork options', () => {
 });
 
 test.describe('Share page: access code, variables, sessionStorage', () => {
-  // wrong codes and a locked link answer 401/423 on purpose
-  test.use({ allowFpErrors: [/status code 40[134]|status code 423|responded (40[134]|423)/] });
+  // wrong codes answer 401, and 429 once this browser must wait
+  test.use({ allowFpErrors: [/status code 40[134]|status code 429|responded (40[134]|429)/] });
   const idOf = (o: any) => (o.id ?? o._id) as string;
 
   async function seed(prefix: string, requests: Array<Record<string, any>>, share: Record<string, any>) {
@@ -195,7 +195,7 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
     return { u, link, col };
   }
 
-  test('[SHARE-code] the page asks for the code, counts attempts from the server, warns before the last one, locks, and the creator unlocks', async ({ browser }) => {
+  test('[SHARE-code][R4-LINK-LOCK] the page asks for the code, counts this browser\'s attempts, warns before the last one, makes only this browser wait', async ({ browser }) => {
     const { u, link } = await seed('shpc', [{ name: 'Ping', url: 'https://public.example.com/ping' }], {});
     const wrong = link.accessCode === '000000' ? '111111' : '000000';
     const ctx = await browser.newContext();
@@ -209,23 +209,27 @@ test.describe('Share page: access code, variables, sessionStorage', () => {
 
     await page.getByTestId('share-code-input').fill(wrong);
     await page.getByTestId('share-code-submit').click();
-    await expect(page.getByTestId('share-code-status')).toHaveText('Wrong code. 2 tries left before this link locks for everyone.');
+    await expect(page.getByTestId('share-code-status')).toHaveText('Wrong code. 2 tries left.');
     await page.reload();
-    await expect(page.getByTestId('share-code-status')).toHaveText('2 tries left before this link locks.'); // the server's count, not the page's
+    await expect(page.getByTestId('share-code-status')).toHaveText('2 tries left.'); // the server's count, not the page's
     await page.getByTestId('share-code-input').fill(wrong);
     await page.getByTestId('share-code-submit').click();
-    await expect(page.getByTestId('share-code-status')).toHaveText('Wrong code. 1 try left before this link locks for everyone.');
-    await expect(page.getByTestId('share-code-warning')).toHaveText('Last try. Another wrong code locks this link for everyone.');
+    await expect(page.getByTestId('share-code-status')).toHaveText('Wrong code. 1 try left.');
+    await expect(page.getByTestId('share-code-warning')).toHaveText('Last try. Another wrong code makes this browser wait before it can try again.');
     await expect(page.getByTestId('share-code-status')).toHaveAttribute('aria-live', 'polite');
 
     await page.getByTestId('share-code-input').fill(wrong);
     await page.getByTestId('share-code-submit').click();
-    await expect(page.getByTestId('share-code-status')).toContainText('locked after too many wrong codes');
-    // Locked for everyone, the right code included.
+    await expect(page.getByTestId('share-code-status')).toContainText('Too many wrong codes from this browser. Try again in');
+    // Another browser is not affected: no "locked for everyone".
     const other = await (await browser.newContext()).newPage();
     await other.goto(`/share/${link.shortId}`);
-    await expect(other.getByTestId('share-code-status')).toContainText('locked after too many wrong codes');
+    await expect(other.getByTestId('share-code-status')).toHaveText('');
+    await other.getByTestId('share-code-input').fill(link.accessCode);
+    await other.getByTestId('share-code-submit').click();
+    await expect(other.getByTestId('shared-collection-name')).toHaveText('Coded');
 
+    // The creator's reset lifts this browser's wait.
     expect((await u.ctx.post(`/api/share/${link.shortId}/reset`, { data: { action: 'unlock' } })).ok()).toBeTruthy();
     await page.reload();
     await page.getByTestId('share-code-input').fill(link.accessCode);
